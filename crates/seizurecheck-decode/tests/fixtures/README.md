@@ -709,6 +709,32 @@ timecode tag, and `timecode-10h-flash.mov` in a timecode track. `timecode-drop-f
 runs at 29.97 frames a second and states 00:00:59;00 in drop frame, so its count passes a minute
 in which two labels are left out. `timecode-gop-flash.ts` states 10:00:00:00 only in the group of
 pictures headers of its MPEG-2 video, which the decoder hands out as a tag of the first frame.
+The H.264 transport streams keep the pictures of two of those files.
+`h264-strobe-1080i25.ts` copies the 27 pictures of the MOV strobe.
+`h264-field-patch-tff.ts` copies the 25 pictures of the MP4 patch, with B pictures
+that put the PES times out of display order. In display order the times step by
+3600 ticks of the 90 kHz clock, in agreement with the 25 frames a second in the
+sequence parameter set. In `h264-strobe-vui-30.ts` the VUI timing states 30 frames
+a second and the PES times still step by 3600 ticks. In `h264-strobe-missing-pts.ts`
+and `h264-strobe-missing-a-late-pts.ts` stuffing replaces the times of the second
+and twentieth PES respectively. The field model stops when it loses the timing
+evidence. It keeps the flash it found before the twentieth PES.
+In `h264-field-patch-missing-pts.ts` the 21st PES has no time. The decoder still
+holds an earlier picture when it reads that packet. Its two fields complete the
+38 fields before the gap. In `h264-field-patch-bad-marker.ts` a flipped bit clears
+the last marker of the same timestamp. FFmpeg gives the packet its original time,
+but the field model stops at the same picture as for a missing time.
+
+`h264-strobe-pts-wrap.ts` copies the 27 pictures of the transport stream strobe
+with the first timestamp 68400 ticks before the 33-bit clock wraps. The twentieth
+picture starts at zero. The frame clock corrects the wrap and the field pass
+keeps the first 38 fields.
+
+`h264-hrd.ts` holds ten interlaced frames at 25 Hz. Its hypothetical reference decoder
+timing lets FFmpeg recover the sixth picture's time of 144000 ticks from the H.264
+picture timing message. In `h264-hrd-missing-pts.ts` stuffing replaces that PES time.
+Both copies decode to the same frames. The field model measures all 20 fields of the
+original and stops after 10 fields of the copy.
 
 Five files lay out their sample tables as cameras, phones, editors and DASH packagers do, and
 must open past seizurecheck's reading of those tables: `sample-table-beside-timecode-and-audio.mov`,

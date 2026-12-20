@@ -336,7 +336,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on an object that moves across the picture, and on interlaced files
   flashes between the two fields, as not checked, narrowed by ADR 0362 and ADR 0364
-- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364 and ADR 0368
+- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368 and ADR 0425
 - [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): an interlaced
   file the field model admits is measured as frames and as fields, a rule set fails when either
   fails, and each failure names the measurement that found it
@@ -346,6 +346,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0428](adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): when a MOV, MP4 or MXF
   track states the other field order than the one measured, the report names flashes shown in
   that order as not checked
+- [ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md): H.264 frame pictures in a transport
+  stream need a timestamp each and matching sequence timing
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210

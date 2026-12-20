@@ -208,6 +208,174 @@ fn mpeg_ts_field_presentation_preserves_source_times_through_b_picture_reorderin
 }
 
 #[test]
+fn h264_transport_fields_follow_pes_times_in_display_order() {
+    use seizurecheck_core::frame::TimeBase;
+    use seizurecheck_core::presentation::IntervalOrigin;
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    // The first four PES times are 133200, 147600, 140400 and 136800. The
+    // B pictures belong between the first two, each with two 1800-tick fields.
+    let mut shown = PresentedVideo::open_with(
+        super::fixture("h264-field-patch-tff.ts"),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    for index in 0..50 {
+        let frame = shown.next().expect("all fifty fields").unwrap();
+        assert_eq!(frame.timestamp().pts, 133_200 + index * 1_800);
+        assert_eq!(
+            frame.timestamp().time_base,
+            TimeBase::new(1, 90_000).unwrap()
+        );
+    }
+    assert!(shown.next().is_none());
+    assert_eq!(
+        shown.state().unwrap().interval_origin,
+        IntervalOrigin::H264Vui
+    );
+    assert_eq!(shown.end().unwrap().pts, 223_200);
+}
+
+#[test]
+fn h264_transport_fields_keep_reordered_pictures_before_a_missing_time() {
+    assert_first_38_fields(
+        "h264-field-patch-missing-pts.ts",
+        133_200,
+        "a packet of the video holds a picture and no PES time",
+    );
+}
+
+#[test]
+fn h264_transport_fields_keep_reordered_pictures_before_a_bad_marker() {
+    // The decoder still owes us picture 18 when it reads packet 21.
+    assert_first_38_fields(
+        "h264-field-patch-bad-marker.ts",
+        133_200,
+        "the field model cannot verify a picture's time in its video PES header",
+    );
+}
+
+#[test]
+fn h264_transport_fields_stop_at_timestamp_wrap_and_keep_the_frame_clock() {
+    let raw: Vec<_> = open("h264-strobe-pts-wrap.ts", &once())
+        .map(|frame| frame.unwrap().timestamp().pts)
+        .collect();
+    assert_eq!(raw.len(), 27);
+    assert_eq!(&raw[18..21], &[-3_600, 0, 3_600]);
+    assert_first_38_fields(
+        "h264-strobe-pts-wrap.ts",
+        8_589_866_192,
+        "the decoder gives a picture a time at or before the picture shown before it",
+    );
+}
+
+fn assert_first_38_fields(name: &str, start: i64, reason: &str) {
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    for index in 0..38 {
+        let field = shown.next().expect("a field before the gap").unwrap();
+        assert_eq!(field.timestamp().pts, start + index * 1_800, "{name}");
+    }
+    let Some(Err(PresentationDecodeError::UnprovedSource(why))) = shown.next() else {
+        panic!("{name}: the field pass must stop at picture 19");
+    };
+    assert_eq!(why.condition, FieldCondition::ExactTiming);
+    assert_eq!(why.found, reason, "{name}");
+    assert!(shown.next().is_none());
+}
+
+#[test]
+fn h264_transport_fields_stop_at_a_missing_pes_time() {
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let name = "h264-strobe-missing-pts.ts";
+    assert_eq!(open(name, &once()).map(Result::unwrap).count(), 27);
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    let error = shown.by_ref().take(3).find_map(Result::err);
+    let Some(PresentationDecodeError::UnprovedSource(why)) = error else {
+        panic!("the second PES has no time");
+    };
+    assert_eq!(why.condition, FieldCondition::ExactTiming);
+    assert_eq!(
+        why.found,
+        "a packet of the video holds a picture and no PES time"
+    );
+    assert!(shown.next().is_none());
+}
+
+#[test]
+fn h264_transport_fields_require_a_pes_time_even_when_hrd_supplies_the_same_time() {
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    for (name, fields) in [("h264-hrd.ts", 20), ("h264-hrd-missing-pts.ts", 10)] {
+        assert_eq!(
+            open(name, &once()).map(Result::unwrap).count(),
+            10,
+            "{name}"
+        );
+        let mut shown = PresentedVideo::open_with(
+            super::fixture(name),
+            &once(),
+            Presentation::SpatialBobRepeat,
+        )
+        .unwrap();
+        for index in 0..fields {
+            let field = shown.next().expect("each field before the gap").unwrap();
+            assert_eq!(field.timestamp().pts, 126_000 + index * 1_800, "{name}");
+        }
+        if fields == 10 {
+            // FFmpeg supplies 144000 from the picture timing message even with NOFILLIN.
+            let Some(Err(PresentationDecodeError::UnprovedSource(why))) = shown.next() else {
+                panic!("the sixth picture needs its own PES time");
+            };
+            assert_eq!(why.condition, FieldCondition::ExactTiming);
+            assert_eq!(
+                why.found,
+                "a packet of the video holds a picture and no PES time"
+            );
+        }
+        assert!(shown.next().is_none(), "{name}");
+    }
+}
+
+#[test]
+fn h264_transport_fields_refuse_pes_times_that_disagree_with_the_sequence() {
+    use seizurecheck_core::presentation::PresentationError;
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let name = "h264-strobe-vui-30.ts";
+    assert_eq!(open(name, &once()).map(Result::unwrap).count(), 27);
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    // The VUI gives the first picture 3000 ticks but the next PES time is 3600 ticks later.
+    assert_eq!(shown.next().unwrap().unwrap().timestamp().pts, 126_000);
+    assert_eq!(shown.next().unwrap().unwrap().timestamp().pts, 127_500);
+    assert!(matches!(
+        shown.next(),
+        Some(Err(PresentationDecodeError::Prepare(
+            PresentationError::InexactTiming
+        )))
+    ));
+    assert!(shown.next().is_none());
+}
+
+#[test]
 fn mpeg_ts_missing_pes_pts_keeps_raw_decoding_but_refuses_field_presentation() {
     use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
     let name = "mpeg2-field-patch-missing-pts.ts";

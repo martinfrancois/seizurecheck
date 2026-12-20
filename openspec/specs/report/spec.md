@@ -23,6 +23,13 @@ every JSON report SHALL be valid against it.
 - **WHEN** a field of the report changes and the checked-in schema is not regenerated
 - **THEN** the tests fail and name the command that regenerates the schema
 
+#### Scenario: H.264 sequence timing in a transport stream
+
+- **WHEN** a report describes fields measured at the rate in the H.264 video usability
+  information
+- **THEN** the JSON interval origin is `h264-vui`
+- **AND** the HTML report names the H.264 sequence timing
+
 ### Requirement: Schema changes are versioned
 
 From the first release on, a change that removes or renames a field, changes its type or meaning,
@@ -1216,10 +1223,18 @@ ADR 0364 (`docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.
 
 #### Scenario: A picture without a timestamp part way through
 
-- **GIVEN** a transport stream the model admits whose 20th picture has no timestamp
+- **GIVEN** an MPEG-2 transport stream the model admits whose 20th picture has no timestamp
 - **WHEN** the command writes its reports
 - **THEN** the JSON report gives the stop at 18/25 s with the model's reason
 - **AND** the HTML report says the fields were measured up to 0:00.72 only
+
+#### Scenario: An H.264 picture without a PES time
+
+- **GIVEN** an H.264 transport stream with 19 consecutive 25 Hz frames in display order
+  followed by a frame without a PES time
+- **WHEN** the command checks it with one thread and with twenty threads
+- **THEN** both reports count 38 fields and give the stop at 19/25 s
+- **AND** both keep the failures detected in those fields
 
 #### Scenario: A field failure after the stop
 

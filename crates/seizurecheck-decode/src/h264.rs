@@ -29,6 +29,7 @@ use sha3::{Digest as _, Sha3_256};
 use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Mixed, SEQUENCE_PARAMETER_SETS};
 use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
+use crate::info::Rational;
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
 /// A frame number that does not follow the one before.
@@ -50,6 +51,26 @@ impl fmt::Display for Gap {
     }
 }
 
+/// What the active sequence declares for one frame coded as a single picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Presentation {
+    pub(crate) raster: (u32, u32),
+    pub(crate) period: Rational,
+}
+
+/// A packet supplies one PES time. Only the slices of one frame may share it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PacketPicture {
+    Empty,
+    Frame {
+        picture_set: u32,
+        number: u32,
+        idr: bool,
+        presentation: Presentation,
+    },
+    Unread,
+}
+
 /// What a slice header needs from its sequence parameter set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Sequence {
@@ -62,6 +83,8 @@ struct Sequence {
     /// Whether every picture is a frame, `frame_mbs_only_flag`, or `None` when the set is cut
     /// short before it.
     frames_only: Option<bool>,
+    /// Absent when this set cannot describe an interlaced frame for the field model.
+    presentation: Option<Presentation>,
     /// How the set describes the colours when FFmpeg made it up, which counts once a slice uses
     /// the set. `None` for every other set, whose description counted when the set was read.
     made_up: Option<Description>,
@@ -152,6 +175,7 @@ mod unit_type {
     pub(super) const SEI: u8 = 6;
     pub(super) const SEQUENCE_PARAMETER_SET: u8 = 7;
     pub(super) const PICTURE_PARAMETER_SET: u8 = 8;
+    pub(super) const FILLER_DATA: u8 = 12;
 }
 
 /// The low five bits of a unit's header byte are its type.
@@ -184,8 +208,9 @@ pub(crate) struct FrameNumbers {
     /// Replacing an SPS must not change an existing PPS: FFmpeg retains its SPS object.
     /// See docs/adr/0258-h264-picture-sets-retain-their-sequence-description.md.
     pictures: BTreeMap<u32, Sequence>,
-    /// The last reference-frame number and the description used to read it.
-    previous: Option<(u32, Sequence)>,
+    /// Last reference-frame number, its bit width and whether gaps were allowed.
+    previous: Option<(u32, u32, bool)>,
+    picture: PacketPicture,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
     /// What the made-up sets of the first configuration state, which has not counted when they
@@ -215,6 +240,7 @@ impl Default for FrameNumbers {
             sequences: BTreeMap::new(),
             pictures: BTreeMap::new(),
             previous: None,
+            picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             held_back: Some(Vec::new()),
             rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
@@ -318,6 +344,7 @@ impl FrameNumbers {
 
     /// Reads a packet of the stream. An error is a frame number that skips at least one frame.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Gap> {
+        self.picture = PacketPicture::Empty;
         if self.lengths && is_configuration_record(data) {
             self.configure(data);
             return Ok(());
@@ -332,6 +359,15 @@ impl FrameNumbers {
             return Ok(());
         }
         units(data, |rest| split_length(rest, size)).try_for_each(|unit| self.unit(unit))
+    }
+
+    /// The frame and tick declarations of the packet just read, before the
+    /// decoder checks field order, repeated fields and the displayed raster.
+    pub(crate) fn presentation(&self) -> Option<Presentation> {
+        match self.picture {
+            PacketPicture::Frame { presentation, .. } => Some(presentation),
+            PacketPicture::Empty | PacketPicture::Unread => None,
+        }
     }
 
     /// Follows FFmpeg's H.264 decoder, which reads a packet with start codes although the
@@ -359,11 +395,21 @@ impl FrameNumbers {
     fn unit(&mut self, unit: &[u8]) -> Result<(), Gap> {
         self.parameter_set(unit, Origin::Stream);
         if let Some((&header, payload)) = unit.split_first() {
-            match header & TYPE_BITS {
+            let kind = header & TYPE_BITS;
+            // Accept ordinary and IDR slices and the non-picture units from
+            // SEI through filler data. A partition or extension can carry
+            // another picture whose header we do not follow.
+            if header & FORBIDDEN_BIT != 0
+                || !matches!(
+                    kind,
+                    unit_type::SLICE | unit_type::IDR_SLICE..=unit_type::FILLER_DATA
+                )
+            {
+                self.picture = PacketPicture::Unread;
+            }
+            match kind {
                 unit_type::SEI => self.transfers.unit(&without_emulation_prevention(payload)),
-                kind @ (unit_type::SLICE
-                | unit_type::SLICE_DATA_PARTITION_A
-                | unit_type::IDR_SLICE)
+                unit_type::SLICE | unit_type::SLICE_DATA_PARTITION_A | unit_type::IDR_SLICE
                     if starts_picture(payload) =>
                 {
                     // Once per picture, or the second slice of an IDR picture counts as a picture
@@ -373,6 +419,8 @@ impl FrameNumbers {
                 }
                 _ => {}
             }
+        } else {
+            self.picture = PacketPicture::Unread;
         }
         self.slice(unit)
     }
@@ -475,12 +523,13 @@ impl FrameNumbers {
         let mut head_buf = [0_u8; SLICE_HEADER_BYTES];
         let head = without_emulation_prevention_into(head, &mut head_buf);
         let reference = is_idr || header & REFERENCE_BITS != 0;
-        let read = self.frame_number(head);
+        let read = self.frame_number(head, is_idr);
         #[cfg(test)]
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
         }
         let Some((number, sequence)) = read else {
+            self.picture = PacketPicture::Unread;
             // The count starts again at the next picture others depend on.
             self.previous = None;
             if starts_picture(head) {
@@ -495,15 +544,14 @@ impl FrameNumbers {
         if starts_picture(head) {
             self.take_place(head, sequence, is_idr, reference);
         }
-        if self.previous.is_some_and(|(_, previous)| {
-            previous.frame_number_bits != sequence.frame_number_bits
-                || previous.gaps_allowed != sequence.gaps_allowed
+        if self.previous.is_some_and(|(_, bits, gaps)| {
+            bits != sequence.frame_number_bits || gaps != sequence.gaps_allowed
         }) {
             self.previous = None;
         }
         let gap = self.gap(number, sequence).filter(|_| !is_idr);
         if reference {
-            self.previous = Some((number, sequence));
+            self.previous = Some((number, sequence.frame_number_bits, sequence.gaps_allowed));
         }
         gap.map_or(Ok(()), Err)
     }
@@ -539,14 +587,35 @@ impl FrameNumbers {
         }
     }
 
-    /// The frame number in a slice header, with the sequence parameter set the slice uses.
-    fn frame_number(&self, head: &[u8]) -> Option<(u32, Sequence)> {
+    /// Read the frame number and note which picture this slice belongs to.
+    fn frame_number(&mut self, head: &[u8], is_idr: bool) -> Option<(u32, Sequence)> {
         let mut bits = Bits::new(head);
-        let _first_macroblock = bits.unsigned()?;
-        let _slice_type = bits.small()?;
-        let picture = bits.unsigned()?;
-        let sequence = *self.pictures.get(&picture)?;
-        Some((bits.take(sequence.frame_number_bits)?, sequence))
+        let first_macroblock = bits.unsigned()?;
+        let slice_type = bits.small()?;
+        let picture_set = bits.unsigned()?;
+        let sequence = *self.pictures.get(&picture_set)?;
+        let number = bits.take(sequence.frame_number_bits)?;
+        // Only interlace-capable sets carry presentation evidence. Their
+        // next bit is field_pic_flag. Two fields can share a frame number.
+        self.picture = match sequence.presentation {
+            Some(presentation) if slice_type <= 9 && bits.take(1) == Some(0) => {
+                let frame = PacketPicture::Frame {
+                    picture_set,
+                    number,
+                    idr: is_idr,
+                    presentation,
+                };
+                if (first_macroblock == 0 && self.picture == PacketPicture::Empty)
+                    || (first_macroblock != 0 && self.picture == frame)
+                {
+                    frame
+                } else {
+                    PacketPicture::Unread
+                }
+            }
+            _ => PacketPicture::Unread,
+        };
+        Some((number, sequence))
     }
 
     /// Whether `number` skips a frame after the last frame that others depend on.
@@ -556,7 +625,7 @@ impl FrameNumbers {
     /// marks every earlier frame as unused the count starts again, and that mark lies deep in
     /// the slice header, where this module does not read.
     fn gap(&self, number: u32, sequence: Sequence) -> Option<Gap> {
-        let (previous, _) = self.previous?;
+        let (previous, ..) = self.previous?;
         let after = (previous + 1) % (1 << sequence.frame_number_bits);
         let follows = number == previous || number == after || number <= 1;
         (!follows && !sequence.gaps_allowed).then_some(Gap {
@@ -711,27 +780,56 @@ fn sequence(payload: &[u8]) -> Option<(u32, Option<Sequence>, Usability)> {
     let profile = bits.take(8)?;
     let _constraints_and_level = bits.take(16)?;
     let id = bits.small()?;
-    let sequence = sequence_fields(profile, &mut bits);
-    let usability = sequence
-        .and_then(|_| usability(&mut bits))
+    let mut fields = sequence_fields(profile, &mut bits);
+    let usability = fields
+        .as_mut()
+        .and_then(|(sequence, chroma)| usability(&mut bits, sequence, *chroma))
         .unwrap_or(Usability {
             colours: Description::Unread,
             rate: false,
         });
-    Some((id, sequence, usability))
+    Some((id, fields.map(|(sequence, _)| sequence), usability))
 }
 
-/// Whether the video usability information states a frame rate, from the fields after the
+/// The ticks in the video usability information, from the fields after the
 /// colour description: `chroma_loc_info_present_flag` and its two fields, then
 /// `timing_info_present_flag`, `num_units_in_tick` and `time_scale`, as
 /// `decode_vui_parameters` in FFmpeg's `libavcodec/h264_ps.c` reads them. `None` when the set is
 /// cut short.
-fn stated_rate(bits: &mut Bits) -> Option<bool> {
+fn stated_ticks(bits: &mut Bits) -> Option<Ticks> {
     if bits.take(1)? == 1 {
         let _top_field_chroma_location = bits.unsigned()?;
         let _bottom_field_chroma_location = bits.unsigned()?;
     }
-    Some(TimingInformation::read(bits)?.states_a_rate(Ticks::state_an_h264_rate))
+    match TimingInformation::read(bits)? {
+        TimingInformation::Present(ticks) => Some(ticks),
+        TimingInformation::Absent => None,
+    }
+}
+
+/// In an interlace-capable sequence a map unit spans two macroblock rows.
+/// H.264 7.4.2.1.1 gives the crop units in luma samples. Keep the stored
+/// origin so the field model knows which row comes first.
+fn interlaced_raster(
+    width_minus_one: u32,
+    height_minus_one: u32,
+    chroma: u32,
+    [left, right, top, bottom]: [u32; 4],
+) -> Option<(u32, u32)> {
+    if left != 0 || top != 0 {
+        return None;
+    }
+    let (across, down) = match chroma {
+        0 | 3 => (1, 2), // monochrome or 4:4:4
+        1 => (2, 4),     // 4:2:0
+        2 => (2, 2),     // 4:2:2
+        _ => return None,
+    };
+    let width = width_minus_one.checked_add(1)?.checked_mul(16)?;
+    let height = height_minus_one.checked_add(1)?.checked_mul(32)?;
+    let width = width.checked_sub(right.checked_mul(across)?)?;
+    let height = height.checked_sub(bottom.checked_mul(down)?)?;
+    (width > 0 && height > 0).then_some((width, height))
 }
 
 /// What a sequence parameter set says about showing its frames, from the fields after
@@ -739,17 +837,19 @@ fn stated_rate(bits: &mut Bits) -> Option<bool> {
 /// `libavcodec/h264_ps.c` reads them. A set without video usability information describes no
 /// colours and states no rate. `None` when the set is cut short before the end of its colour
 /// description.
-fn usability(bits: &mut Bits) -> Option<Usability> {
-    let _width = bits.unsigned()?;
-    let _height = bits.unsigned()?;
+fn usability(bits: &mut Bits, sequence: &mut Sequence, chroma: u32) -> Option<Usability> {
+    let width_minus_one = bits.unsigned()?;
+    let height_minus_one = bits.unsigned()?;
     let frames_only = bits.take(1)? == 1;
+    sequence.frames_only = Some(frames_only);
     if !frames_only {
         let _adaptive_frame_field = bits.take(1)?;
     }
     let _direct_8x8_inference = bits.take(1)?;
+    let mut crop = [0; 4];
     if bits.take(1)? == 1 {
-        for _cropping in 0..4 {
-            bits.unsigned()?;
+        for offset in &mut crop {
+            *offset = bits.unsigned()?;
         }
     }
     if bits.take(1)? == 0 {
@@ -759,13 +859,23 @@ fn usability(bits: &mut Bits) -> Option<Usability> {
         });
     }
     let colours = colour_descriptions::signal_type(bits)?;
+    let ticks = stated_ticks(bits);
+    // A zero fixed_frame_rate_flag leaves the cadence to the PES times.
+    // Require the flag itself before the stop bit for the field model.
+    if !frames_only
+        && bits.left_before_stop_bit() > 0
+        && let Some(period) = ticks.and_then(Ticks::h264_frame_period)
+        && let Some(raster) = interlaced_raster(width_minus_one, height_minus_one, chroma, crop)
+    {
+        sequence.presentation = Some(Presentation { raster, period });
+    }
     Some(Usability {
         colours,
-        rate: stated_rate(bits).unwrap_or(false),
+        rate: ticks.is_some_and(Ticks::state_an_h264_rate),
     })
 }
 
-/// What a slice header needs from a sequence parameter set, from the fields after the set's
+/// The slice header fields and chroma format, from the fields after the set's
 /// number: `seq_parameter_set_data` in H.264 up to `gaps_in_frame_num_value_allowed_flag`,
 /// read as `ff_h264_decode_seq_parameter_set` in FFmpeg's `libavcodec/h264_ps.c` reads them.
 ///
@@ -773,7 +883,7 @@ fn usability(bits: &mut Bits) -> Option<Usability> {
 /// reports most such sets as an error, which ends the decoding. For a chroma format it does
 /// not know and for luma and chroma of different bit depths it only warns and keeps the set
 /// it had.
-fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
+fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
     /// The chroma format without subsampling, 4:4:4, which is the highest there is.
     const CHROMA_444: u32 = 3;
     /// The highest bit depth FFmpeg decodes, counted from 8 bits.
@@ -783,7 +893,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
     /// The longest cycle of picture order counts.
     const MAX_ORDER_COUNT_CYCLE: u32 = 255;
 
-    if PROFILES_WITH_CHROMA_FORMAT.contains(&profile) {
+    let chroma = if PROFILES_WITH_CHROMA_FORMAT.contains(&profile) {
         let chroma_format = bits.small().filter(|&format| format <= CHROMA_444)?;
         // FFmpeg decodes no stream that stores its colour planes apart.
         if chroma_format == CHROMA_444 && bits.take(1)? == 1 {
@@ -800,7 +910,10 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
                 }
             }
         }
-    }
+        chroma_format
+    } else {
+        1 // The profiles without chroma_format_idc use 4:2:0.
+    };
     let frame_number_bits = bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4;
     let order = match bits.small()? {
         0 => OrderCount::LowBits(bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4),
@@ -825,19 +938,17 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<Sequence> {
         .small()
         .filter(|&frames| frames <= MOST_PICTURES_BUFFERED)?;
     let gaps_allowed = bits.take(1)? == 1;
-    let mut ahead = *bits;
-    let frames_only = (|| {
-        let _width = ahead.unsigned()?;
-        let _height = ahead.unsigned()?;
-        Some(ahead.take(1)? == 1)
-    })();
-    Some(Sequence {
-        frame_number_bits,
-        gaps_allowed,
-        order,
-        frames_only,
-        made_up: None,
-    })
+    Some((
+        Sequence {
+            frame_number_bits,
+            gaps_allowed,
+            order,
+            frames_only: None,
+            presentation: None,
+            made_up: None,
+        },
+        chroma,
+    ))
 }
 
 /// Where a slice header that starts a picture says the picture is shown.
@@ -1582,6 +1693,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            presentation: None,
             made_up: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
@@ -1617,6 +1729,7 @@ mod tests {
             gaps_allowed: false,
             order: OrderCount::DecodingOrder,
             frames_only: None,
+            presentation: None,
             made_up: None,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
@@ -1667,6 +1780,7 @@ mod tests {
             gaps_allowed: true,
             order: OrderCount::Cycle,
             frames_only: None,
+            presentation: None,
             made_up: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
@@ -2279,6 +2393,149 @@ mod tests {
     fn rate_of(set: &[u8]) -> bool {
         let payload = without_emulation_prevention(&set[1..]);
         sequence(&payload).expect("the number can be read").2.rate
+    }
+
+    /// A Main profile sequence of 120 by 34 map units. The usual 1080i
+    /// picture crops two units of four rows from the bottom of 1088.
+    fn broadcast_set(crop: [u32; 4], rate: Option<u32>, frames_only: bool) -> Vec<u8> {
+        let mut set = Writer::default()
+            .put(77, 8)
+            .put(40, 16)
+            .unsigned(0)
+            .unsigned(0)
+            .unsigned(2)
+            .unsigned(1)
+            .put(0, 1)
+            .unsigned(119)
+            .unsigned(33)
+            .put(u32::from(frames_only), 1);
+        if !frames_only {
+            set = set.put(1, 1); // MBAFF
+        }
+        set = set.put(1, 1).put(1, 1);
+        for offset in crop {
+            set = set.unsigned(offset);
+        }
+        let vui = without_signal_type(set.put(1, 1)).put(0, 1);
+        let timing = match rate {
+            // As in the broadcast fixture, fixed_frame_rate_flag is zero.
+            Some(rate) => vui
+                .put(1, 1)
+                .put(UNITS_IN_TICK, 32)
+                .put(rate * 2 * UNITS_IN_TICK, 32)
+                .put(0, 1),
+            None => vui.put(0, 1),
+        };
+        [vec![0x67], timing.put(0, 4).bytes()].concat()
+    }
+
+    fn broadcast_slice(first: u32, field: Option<bool>) -> Vec<u8> {
+        let head = Writer::default()
+            .unsigned(first)
+            .unsigned(0)
+            .unsigned(0)
+            .put(1, 4);
+        let head = match field {
+            Some(bottom) => head.put(1, 1).put(u32::from(bottom), 1),
+            None => head.put(0, 1),
+        };
+        [vec![REFERENCE], head.bytes()].concat()
+    }
+
+    #[test]
+    fn a_frame_uses_the_raster_and_ticks_its_picture_set_bound() {
+        let mut numbers = FrameNumbers::new(&[]);
+        let initial = broadcast_set([0, 0, 0, 2], Some(25), false);
+        let frame = broadcast_slice(0, None);
+        let first = [
+            initial,
+            picture_set(),
+            frame.clone(),
+            broadcast_slice(120, None),
+        ];
+        numbers.packet(&with_start_codes(&first)).unwrap();
+        let expected = Presentation {
+            raster: (1920, 1080),
+            period: Rational {
+                numerator: 1,
+                denominator: 25,
+            },
+        };
+        assert_eq!(numbers.presentation(), Some(expected));
+
+        // Reusing the sequence number leaves the old picture set intact.
+        let changed = broadcast_set([0, 1, 0, 0], Some(30), false);
+        numbers
+            .packet(&with_start_codes(&[changed.clone(), frame.clone()]))
+            .unwrap();
+        assert_eq!(numbers.presentation(), Some(expected));
+        numbers
+            .packet(&with_start_codes(&[changed, picture_set(), frame]))
+            .unwrap();
+        assert_eq!(
+            numbers.presentation(),
+            Some(Presentation {
+                raster: (1918, 1088),
+                period: Rational {
+                    numerator: 1,
+                    denominator: 30
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn only_one_complete_frame_picture_supplies_transport_timing() {
+        let sets = [broadcast_set([0, 0, 0, 2], Some(25), false), picture_set()];
+        let mut numbers = FrameNumbers::new(&with_start_codes(&sets));
+        let frame = broadcast_slice(0, None);
+        numbers
+            .packet(&with_start_codes(std::slice::from_ref(&frame)))
+            .unwrap();
+        assert!(numbers.presentation().is_some());
+        for units in [
+            vec![picture_set()],
+            vec![broadcast_slice(120, None)],
+            vec![broadcast_slice(0, Some(false))],
+            vec![
+                broadcast_slice(0, Some(false)),
+                broadcast_slice(0, Some(true)),
+            ],
+            vec![frame.clone(), frame.clone()],
+            vec![frame.clone(), broadcast_slice(120, Some(true))],
+            vec![frame.clone(), slice_naming(REFERENCE, 1, 1, 4)],
+            vec![frame.clone(), vec![0x74, 0x80]], // coded slice extension
+            vec![slice(REFERENCE, 1, 4)],          // ends before field_pic_flag
+        ] {
+            numbers.packet(&with_start_codes(&units)).unwrap();
+            assert_eq!(numbers.presentation(), None, "{units:?}");
+        }
+    }
+
+    #[test]
+    fn the_chroma_format_sets_the_crop_units_of_an_interlaced_picture() {
+        let size = |chroma| interlaced_raster(119, 33, chroma, [0, 1, 0, 2]);
+        assert_eq!(size(0), Some((1919, 1084)));
+        assert_eq!(size(1), Some((1918, 1080)));
+        assert_eq!(size(2), Some((1918, 1084)));
+        assert_eq!(size(3), Some((1919, 1084)));
+        assert_eq!(interlaced_raster(119, 33, 1, [0, 961, 0, 0]), None);
+    }
+
+    #[test]
+    fn a_frame_needs_an_interlaced_raster_with_row_zero_and_a_stated_rate() {
+        for set in [
+            broadcast_set([0, 0, 0, 2], None, false),
+            broadcast_set([0, 0, 0, 0], Some(25), true),
+            broadcast_set([0, 0, 1, 1], Some(25), false),
+            broadcast_set([1, 0, 0, 0], Some(25), false),
+            broadcast_set([0, 0, 0, 272], Some(25), false),
+        ] {
+            let mut numbers = FrameNumbers::new(&[]);
+            let packet = with_start_codes(&[set, picture_set(), broadcast_slice(0, None)]);
+            numbers.packet(&packet).unwrap();
+            assert_eq!(numbers.presentation(), None, "{packet:?}");
+        }
     }
 
     #[test]

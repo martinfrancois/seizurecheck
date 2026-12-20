@@ -2242,6 +2242,8 @@ pub enum PresentationIntervalOrigin {
     AviStreamHeader,
     /// Exact MPEG-2 sequence rate.
     Mpeg2Sequence,
+    /// Two clock ticks from the active H.264 sequence's video usability information.
+    H264Vui,
     /// The edit rate of an MXF track, each picture one edit unit.
     MxfEditRate,
     /// The sample table of an MP4 or MOV track, every sample of one duration.
