@@ -510,15 +510,18 @@ picture, and `--distance` the distance from the viewer's eyes. Each value needs 
 
 | Screen | Option | What seizurecheck takes |
 | --- | --- | --- |
-| A diagonal | `--screen 27in` | A screen of the video's own shape, the largest picture a 27-inch screen shows |
+| A diagonal | `--screen 27in` | A screen of the video's own shape, the largest picture a 27-inch screen shows; for patterns also a 16:9 screen of 27 inches turned the other way |
 | Width and height | `--screen 598x336mm` or `--screen 59.8x33.6cm` | That picture; the video fills it as far as its shape allows |
 | Distance | `--distance 70cm`, the same as `0.7m` or `700mm` | That distance |
 
 A diagonal gives the smallest windows, and so the lowest flash area limits, of any screen of that
-size. For patterns it can be less strict: on a screen of another shape than the video, such as a
-vertical video on a monitor, the real picture is smaller and its stripes finer, so stripes too
-coarse to count on the picture of the diagonal can count on the real one. State the width and
-height of the screen's picture for the exact verdict.
+size. Stripes look finer on a smaller picture, so for patterns a diagonal also counts the coarse
+stripes that a 16:9 screen of that diagonal shows, turned the other way from the video: a
+vertical video as on a monitor, a landscape video as on a phone held upright
+([ADR 0442](adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md)).
+A screen longer than 16:9, such as most phones, shows the video smaller still, and stripes too
+coarse to count on the 16:9 screen can count there. State the width and height of the screen's
+picture for the exact verdict.
 
 The example below is the 23-inch screen seen from 711 mm that the Trace Center proposal works out
 its 416 by 416 window for. There WCAG measures 468 by 351 pixels, and the Trace proposal its

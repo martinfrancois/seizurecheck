@@ -9,6 +9,7 @@
 
 mod coarse_stripes;
 mod default_viewing;
+mod diagonal;
 mod fine_dots;
 mod fine_gratings;
 mod frame_rates;

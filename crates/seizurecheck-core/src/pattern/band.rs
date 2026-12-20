@@ -44,11 +44,14 @@ pub(crate) const CHAIN_PERIOD_UNITS: u32 = 16;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Band {
     /// Pixels of the frame per degree of the viewer's vision at the centre of the screen, from
-    /// the stated viewing distance or from the nearest default one.
+    /// the stated viewing distance on the stated picture or from the nearest default distance.
+    /// The fine end is taken here.
     pub(crate) pixels_per_degree: f64,
-    /// The same from the farthest default viewing distance, and `None` under a stated viewing
-    /// condition, which has one distance.
-    pub(crate) pixels_per_degree_from_afar: Option<f64>,
+    /// The same where the coarse end is taken: from the farthest default viewing distance, or
+    /// for a screen stated by its diagonal on a 16:9 screen of that diagonal turned the other
+    /// way. `None` for a screen stated by its width and height, whose one picture and one
+    /// distance give both ends.
+    pub(crate) pixels_per_degree_at_coarse_end: Option<f64>,
     /// The shortest period that counts, in 1/256 pixel.
     pub(crate) finest: u64,
     /// The longest period that counts, in 1/256 pixel.
@@ -66,7 +69,7 @@ impl Band {
         reason = "the band is the pattern check's one floating-point result, worked out once per video with libm, see docs/agents/rust-style.md"
     )]
     pub(crate) fn new(viewing_condition: ViewingCondition, width: u32, height: u32) -> Self {
-        let (pixels_per_degree, pixels_per_degree_from_afar) = match viewing_condition {
+        let (pixels_per_degree, pixels_per_degree_at_coarse_end) = match viewing_condition {
             ViewingCondition::Default => {
                 let scale = (f64::from(width) / f64::from(DEFAULT_DISPLAY_WIDTH))
                     .max(f64::from(height) / f64::from(DEFAULT_DISPLAY_HEIGHT));
@@ -82,30 +85,38 @@ impl Band {
                 let down = f64::from(height) / f64::from(shown.height().get());
                 from_the_default_distances(across.min(down), across.max(down))
             }
+            // A diagonal leaves the screen's shape open. The picture of the video's own shape is
+            // the largest that diagonal shows and gives the fine end. A 16:9 screen turned the
+            // other way shows the video smaller, and its stripes finer, so the coarse end comes
+            // from there, see docs/adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md.
             ViewingCondition::Stated(stated) => {
-                let (picture_width, picture_height) = stated.picture(width, height);
-                let pixels_per_millimetre = (f64::from(width) / millimetres(picture_width))
-                    .max(f64::from(height) / millimetres(picture_height));
-                let pixels_per_degree = 1.0
-                    / degrees_of_one_pixel(
-                        millimetres(stated.distance().micrometres()) * pixels_per_millimetre,
-                    );
-                (pixels_per_degree, None)
+                let distance = millimetres(stated.distance().micrometres());
+                let on = |(screen_width, screen_height): (u64, u64)| {
+                    // The video fills the screen as far as its shape allows.
+                    let pixels_per_millimetre = (f64::from(width) / millimetres(screen_width))
+                        .max(f64::from(height) / millimetres(screen_height));
+                    1.0 / degrees_of_one_pixel(distance * pixels_per_millimetre)
+                };
+                (
+                    on(stated.picture(width, height)),
+                    stated.coarse_end_screen(width, height).map(on),
+                )
             }
         };
         let units = f64::from(u32::try_from(PERIOD_UNITS).expect("a small constant"));
         let finest = rounded(units * pixels_per_degree / FINEST_CYCLES_PER_DEGREE);
-        // Stripes look finer from further away, so a coarse pair counts when it is in the band
-        // from the farthest distance. With the nearest one here, a still grating of 180 pixels
-        // a pair over a 1920 x 1080 frame would pass under the default viewing condition.
+        // Stripes look finer from further away and on a smaller picture, so a coarse pair counts
+        // when it is in the band from the farthest distance or on the smallest picture. With the
+        // nearest distance here, a still grating of 180 pixels a pair over a 1920 x 1080 frame
+        // would pass under the default viewing condition.
         let coarsest = rounded(
-            units * pixels_per_degree_from_afar.unwrap_or(pixels_per_degree)
+            units * pixels_per_degree_at_coarse_end.unwrap_or(pixels_per_degree)
                 / COARSEST_CYCLES_PER_DEGREE,
         );
         let (widening, of) = SCAN_WIDENING;
         Self {
             pixels_per_degree,
-            pixels_per_degree_from_afar,
+            pixels_per_degree_at_coarse_end,
             finest,
             coarsest,
             coarsest_along_a_line: (coarsest * widening).div_ceil(of),
@@ -177,7 +188,7 @@ fn tile_side(width: u32, height: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::Band;
-    use crate::viewing_condition::{Length, Screen, ViewingCondition};
+    use crate::viewing_condition::{Length, LengthUnit, Screen, ViewingCondition};
 
     /// The rows of the band table of `docs/architecture/pattern-model.md`, whose values were
     /// worked out outside this code base.
@@ -186,6 +197,13 @@ mod tests {
         let stated = |distance| {
             ViewingCondition::stated(Screen::millimetres(480, 270), Length::millimetres(distance))
                 .expect("a screen")
+        };
+        let diagonal = |diagonal, distance| {
+            ViewingCondition::stated(
+                Screen::Diagonal(Length::new(diagonal, LengthUnit::Inch)),
+                Length::new(distance, LengthUnit::Centimetre),
+            )
+            .expect("a screen")
         };
         let shown_at =
             |width, height| ViewingCondition::shown_at(width, height).expect("a size above 0");
@@ -222,6 +240,22 @@ mod tests {
             ),
             (stated(432), 1920, 1080, [417, 18_831, 20_376, 16]),
             (stated(1728), 1920, 1080, [1669, 75_325, 81_505, 16]),
+            // A diagonal of 27 inches seen from 70 cm: the fine end on the picture of the
+            // frame's own shape, 336.222 by 597.727 mm for 1080 x 1920, and the coarse end on a
+            // 16:9 screen of 27 inches turned the other way, 597.726 by 336.221 mm. A frame of
+            // 1920 x 1080 gets the same band from the screen standing upright.
+            (
+                diagonal(685_800, 700_000),
+                1080,
+                1920,
+                [543, 43_562, 47_136, 28],
+            ),
+            (
+                diagonal(685_800, 700_000),
+                1920,
+                1080,
+                [543, 43_562, 47_136, 16],
+            ),
             // A size shown at scales the frame to its CSS pixels as the default display does,
             // with the default distances: two pixels per CSS pixel give the periods of a
             // 3840 x 2160 frame by default, one pixel per CSS pixel those of 1920 x 1080. The
@@ -255,6 +289,24 @@ mod tests {
                 ],
                 expected,
                 "{width} x {height} under {viewing_condition:?}"
+            );
+        }
+    }
+
+    /// A diagonal of a micrometre, which the command reads, gives a 16:9 screen whose short
+    /// side rounds down to nothing. The side stays at a micrometre, so the band stays finite.
+    #[test]
+    fn a_diagonal_of_a_micrometre_gives_a_band() {
+        for (width, height) in [(1920, 1080), (1080, 1920)] {
+            let viewing_condition = ViewingCondition::stated(
+                Screen::Diagonal(Length::new(1, LengthUnit::Millimetre)),
+                Length::new(1, LengthUnit::Millimetre),
+            )
+            .expect("a screen");
+            let band = Band::new(viewing_condition, width, height);
+            assert!(
+                band.finest <= band.coarsest && band.coarsest <= band.coarsest_along_a_line,
+                "{width} x {height}: {band:?}"
             );
         }
     }

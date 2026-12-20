@@ -654,12 +654,12 @@ pub fn itu_pattern() -> RuleSetResult {
                 shortest_period: StripePeriod {
                     pixels: number(9.9375),
                     cycles_per_degree: number(5.69),
-                    cycles_per_degree_from_farthest: Some(number(17.071)),
+                    cycles_per_degree_at_coarse_end: Some(number(17.071)),
                 },
                 longest_period: StripePeriod {
                     pixels: Number::from(20),
                     cycles_per_degree: number(2.827),
-                    cycles_per_degree_from_farthest: Some(number(8.482)),
+                    cycles_per_degree_at_coarse_end: Some(number(8.482)),
                 },
                 even_pixels: 687_360,
             }),

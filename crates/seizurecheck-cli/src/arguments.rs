@@ -117,7 +117,9 @@ struct Arguments {
     /// The screen: its diagonal, such as 27in, or the width and height of its picture, such as
     /// 509x286mm or 50.9x28.6cm. Units: mm, cm, m or in, written right after the number. A
     /// diagonal is taken as a screen of the video's own shape, the largest picture a screen of
-    /// that diagonal shows; state the width and height for the exact picture. Needs --distance.
+    /// that diagonal shows, and for coarse stripes also as a 16:9 screen of that diagonal turned
+    /// the other way from the video; state the width and height for the exact picture. Needs
+    /// --distance.
     #[arg(long, value_name = "SIZE", value_parser = quantity::screen)]
     screen: Option<Screen>,
 
