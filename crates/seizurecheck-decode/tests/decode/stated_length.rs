@@ -65,9 +65,7 @@ fn a_file_that_falls_short_of_what_its_container_states_is_damaged() {
         (
             "damaged-cut-at-a-frame-boundary.nut",
             0,
-            "the final NUT index is missing or unreadable. This happens both when a recording \
-             ends early and when it was written without an index. FFmpeg reported: nut: \
-             read_timestamp failed.",
+            "nut: read_timestamp failed.",
         ),
     ] {
         let (frames, error) = error_of(name);

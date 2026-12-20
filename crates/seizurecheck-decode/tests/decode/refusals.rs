@@ -26,6 +26,54 @@ fn damage(name: &str) -> String {
 }
 
 #[test]
+fn opening_a_nut_recording_explains_the_missing_index_once() {
+    for name in [
+        "written-without-an-index.nut",
+        "damaged-cut-at-a-frame-boundary.nut",
+    ] {
+        let (_, error) = error_of(name);
+        assert_eq!(
+            error.to_string(),
+            "the file is damaged at frame 1: the final NUT index is missing or unreadable. \
+             This happens both when a recording ends early and when it was written without \
+             an index. FFmpeg reported: nut: read_timestamp failed.",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_explanation_keeps_the_whole_sequence_of_diagnostics() {
+    for (diagnostics, reason) in [
+        (
+            "h264: Invalid level prefix; h264: error while decoding MB 1 0",
+            "part of the H.264 picture is cut or damaged",
+        ),
+        (
+            "flv: Keyframe index parsing failed; flv: Missing AMF_END_OF_OBJECT in \
+             AMF_DATA_TYPE_MIXEDARRAY, found 0",
+            "the FLV metadata has no end marker",
+        ),
+        (
+            "flv: Keyframe index parsing failed",
+            "the reader cannot read the index of keyframes in the FLV metadata",
+        ),
+    ] {
+        let error = DecodeError::Damaged {
+            position: Position {
+                frame: 0,
+                byte: None,
+            },
+            message: diagnostics.to_owned(),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("the file is damaged at frame 1: {reason}. {diagnostics}")
+        );
+    }
+}
+
+#[test]
 fn a_timestamp_error_alone_does_not_identify_a_missing_index() {
     let error = DecodeError::Damaged {
         position: Position {
