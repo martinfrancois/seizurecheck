@@ -203,9 +203,10 @@ changes a verdict.
 _Avoid_: Prolonged flashing, long flash
 
 **Near the limit**:
-A frame is near the limit of a rule set with extended flashing when its pixels with four or more
-runs in the last second cover more than the rule set's area limit. Four runs are two flashes a
-second. The time near the limit decides the extended-flashing warning.
+A frame is near the limit of a rule set with extended flashing, for luminance flashes or apart from
+them for red flashes, when its pixels with four or more runs of that kind in the last second cover
+more than the rule set's area limit. Four runs are two flashes a second. The time near the limit
+decides the extended-flashing warning.
 _Avoid_: Close to failing, borderline
 
 **Lit area**:

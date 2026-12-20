@@ -50,7 +50,7 @@ struct BatchPlan {
     long_det: usize,
     short_det: usize,
     near_place: Option<usize>,
-    lum_counts: Vec<usize>,
+    near_counts: Vec<usize>,
     need_near_area: Vec<[bool; MAX_BATCH_FRAMES]>,
     red_needs_count: Vec<bool>,
 }
@@ -557,7 +557,7 @@ impl Analyzer {
             {
                 return None;
             }
-            if let Some(ext) = &rule.extended {
+            for ext in rule.extended.iter().flatten() {
                 let place = runs_over(ext.near_limit()) - 1;
                 if let Some(prev) = near_place
                     && prev != place
@@ -567,7 +567,9 @@ impl Analyzer {
                 near_place = Some(place);
             }
         }
-        let mut lum_counts = Vec::new();
+        // The stages whose rings the warning for extended flashing reads: every stage of
+        // luminance transitions, and those of red transitions a warning reads.
+        let mut near_counts = Vec::new();
         for (ci, stage) in self.countings.iter().enumerate() {
             if stage.stand_in.is_some()
                 || !stage.is_admit_all()
@@ -577,8 +579,8 @@ impl Analyzer {
             {
                 return None;
             }
-            if matches!(stage.detection, Detection::Luminance(_)) {
-                lum_counts.push(ci);
+            if matches!(stage.detection, Detection::Luminance(_)) || self.extended_reads(ci) {
+                near_counts.push(ci);
             }
         }
         let CodeValueHistory::Eight(code_hist) = &self.code_values else {
@@ -706,7 +708,7 @@ impl Analyzer {
 
         let mut need_near_area = vec![[false; MAX_BATCH_FRAMES]; self.countings.len()];
         if let Some(np) = near_place {
-            for &ci in &lum_counts {
+            for &ci in &near_counts {
                 let stage = &self.countings[ci];
                 for (f, need) in need_near_area[ci]
                     .iter_mut()
@@ -733,7 +735,7 @@ impl Analyzer {
             long_det,
             short_det,
             near_place,
-            lum_counts,
+            near_counts,
             need_near_area,
             red_needs_count,
         })
@@ -938,15 +940,15 @@ impl Analyzer {
         let num_counts = self.countings.len();
 
         let near_place = plan.near_place;
-        let lum_count_flags: Vec<bool> = (0..num_counts)
-            .map(|ci| plan.lum_counts.contains(&ci))
+        let near_count_flags: Vec<bool> = (0..num_counts)
+            .map(|ci| plan.near_counts.contains(&ci))
             .collect();
         let init_near_table: Vec<Vec<FrameNumber>> = (0..num_bands)
             .map(|b| {
                 (0..num_counts)
                     .map(|ci| {
                         if let Some(np) = near_place
-                            && lum_count_flags[ci]
+                            && near_count_flags[ci]
                         {
                             self.countings[ci].counter.band_newest_at(b, np)
                         } else {
@@ -1130,7 +1132,7 @@ impl Analyzer {
         let red_distances_ref = &red_distances;
         let red_is_gradual_ref = &red_is_gradual;
         let count_detections_ref = &count_detections;
-        let lum_count_flags_ref = &lum_count_flags;
+        let near_count_flags_ref = &near_count_flags;
         let need_near_area_ref = &plan.need_near_area;
         let samples_ref = self.samples.as_deref();
         let sample_photo_read = self.lit_areas.iter().any(|area| area.photometry == 0);
@@ -1754,7 +1756,7 @@ impl Analyzer {
                                 );
                                 if let Some(ref r) = slot
                                     && let Some(np) = near_place
-                                    && lum_count_flags_ref[ci]
+                                    && near_count_flags_ref[ci]
                                 {
                                     near_newest[ci] = near_newest[ci].max(r.newest_at(np));
                                 }
@@ -2395,7 +2397,7 @@ impl Analyzer {
                         let rec = if has_tr {
                             let r = ring.record(tr_slice, tr_masks, rec_plan);
                             if let Some(np) = near_place
-                                && lum_count_flags_ref[ci]
+                                && near_count_flags_ref[ci]
                             {
                                 near_newest[ci] = near_newest[ci].max(r.newest_at(np));
                             }
