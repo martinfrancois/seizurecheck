@@ -363,6 +363,31 @@ fn diagnostic_reason(message: &str) -> Option<&'static str> {
     }
 }
 
+fn explain_damage(
+    formatter: &mut fmt::Formatter<'_>,
+    position: &Position,
+    message: &str,
+) -> fmt::Result {
+    write!(formatter, "the file is damaged {position}: ")?;
+    // Before the first packet, the NUT reader calls find_duration
+    // when find_and_decode_index cannot read the final index. A
+    // later seek uses the same timestamp reader (ADR 0234).
+    if position.frame == 0
+        && position.byte.is_none()
+        && message
+            .split("; ")
+            .any(|line| line == "nut: read_timestamp failed.")
+    {
+        return write!(
+            formatter,
+            "the final NUT index is missing or unreadable. This happens both when a \
+             recording ends early and when it was written without an index. \
+             FFmpeg reported: {message}"
+        );
+    }
+    explain(formatter, damage_reason(message), message)
+}
+
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -410,26 +435,7 @@ impl fmt::Display for DecodeError {
                     property.choices()
                 )
             }
-            Self::Damaged { position, message } => {
-                write!(formatter, "the file is damaged {position}: ")?;
-                // Before the first packet, the NUT reader calls find_duration
-                // when find_and_decode_index cannot read the final index. A
-                // later seek uses the same timestamp reader (ADR 0234).
-                if position.frame == 0
-                    && position.byte.is_none()
-                    && message
-                        .split("; ")
-                        .any(|line| line == "nut: read_timestamp failed.")
-                {
-                    return write!(
-                        formatter,
-                        "the final NUT index is missing or unreadable. This happens both when a \
-                         recording ends early and when it was written without an index. \
-                         FFmpeg reported: {message}"
-                    );
-                }
-                explain(formatter, damage_reason(message), message)
-            }
+            Self::Damaged { position, message } => explain_damage(formatter, position, message),
             Self::NotRead { position, reason }
                 if reason == "Not yet implemented in FFmpeg, patches welcome" =>
             {

@@ -1379,11 +1379,12 @@ fn a_cut_h264_picture_explains_the_macroblock_error() {
     std::fs::write(&clip, &video[..766]).expect("cut the first picture short");
     let output = seizurecheck([clip.as_os_str()]);
     assert_no_verdict(&output);
-    // FFmpeg counts bytes past the end of the cut picture. Linux and Windows
-    // builds of the decoder read different amounts before reporting the cut.
+    // The pinned FFmpeg builds report different offsets for the same cut.
+    // In order below, macOS, Linux and Windows all stop in the first macroblock.
     let diagnostic = stderr(&output);
     assert!(
         [
+            "h264: error while decoding MB 0 0, bytestream -5",
             "h264: error while decoding MB 0 0, bytestream -19",
             "h264: error while decoding MB 0 0, bytestream -21",
         ]
