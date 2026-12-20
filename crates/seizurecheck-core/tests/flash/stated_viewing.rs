@@ -7,8 +7,9 @@
 //! viewing distance. Under the Trace Center 2024 proposal it is the square
 //! with the area of a 10 degree circle seen head-on, whose side is
 //! `sqrt(pi) * tan(5 degrees)` = 0.15507 times the viewing distance. Both
-//! are in pixels of the frame as the screen shows it. The window is the
-//! field rounded up, and the area limit is a share of the field's own area:
+//! also measure a rectangle as tall as the circle, and Trace measures its
+//! transpose too. Each window rounds the field up to whole pixels of the
+//! displayed frame. The area limit uses the field's own area in pixels,
 //! rounded down for WCAG's "more than" and up for Trace's "or more". The
 //! sizes here were worked out outside this code base in exact rational
 //! arithmetic.
@@ -340,6 +341,17 @@ fn on_a_stated_screen_trace_fails_a_quarter_of_its_field() {
 }
 
 #[test]
+fn on_the_desktop_screen_trace_fails_a_quarter_of_the_rectangle_of_the_circle() {
+    // Only the rectangle lying down can hold all 470 columns. A quarter
+    // of its field is 43,335.9 pixels, below a quarter of the 470 by 369
+    // window. The last row of the block must count toward the limit.
+    let one_less = flashing_block((1920, 1080), (700, 500), 470, 43_335);
+    let exactly = flashing_block((1920, 1080), (700, 500), 470, 43_336);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &one_less), Pass);
+    assert_eq!(verdict(desktop(), &TRACE_2024, &exactly), Fail);
+}
+
+#[test]
 fn a_full_width_band_fails_wcag_on_the_reference_display_from_88_rows() {
     // The rectangle's window holds 469 pixels of each row of the band, and
     // 88 rows of 469 are 41,272, more than a quarter of the field on either
@@ -365,19 +377,13 @@ fn column(columns: u32) -> VideoDefinition {
 }
 
 #[test]
-fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
-    // The rectangle's window stands 352 rows high, and 118 columns of 352
-    // are 41,536, more than 41,237.2 on the reference display. On the
-    // desktop screen, 117 columns of 352 are 41,184, more than 41,165.2,
-    // although the field's 351.45 rows of them hold 41,120: the window
-    // holds the whole row the field reaches into. A circle of 10 degrees,
-    // about 470 pixels across, holds a quarter of its area in a column of
-    // 93: the row "The 10 degree field on a stated screen" of
-    // docs/what-a-pass-does-not-cover.md.
-    for (screen, first_failing) in [(reference_display(), 118), (desktop(), 117)] {
-        let passing = column(first_failing - 1);
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &passing), Pass);
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(first_failing)), Fail);
+fn a_full_height_column_fails_wcag_on_a_stated_screen_from_93_columns() {
+    // The standing window holds 470 rows on the desktop and 471 on the
+    // reference display. At 92 columns that gives 43,240 and 43,332 pixels,
+    // below the field limits of 43,335.9 and 43,411.8. At 93 both fail.
+    for screen in [reference_display(), desktop()] {
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(92)), Pass);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(93)), Fail);
     }
     // By default 86 columns of 256 are 22,016, more than 21,824.
     let default = ViewingCondition::Default;
@@ -386,20 +392,54 @@ fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
 }
 
 #[test]
-fn a_full_width_band_fails_trace_from_about_104_rows_whether_the_screen_is_stated_or_not() {
-    // On its own screen the proposal's square of the circle is close to its
-    // default window, 416 pixels a side: 104 rows of 416 are 43,264. On the
-    // stated screens the window is 417 wide: 104 rows of 417 are 43,368,
-    // under 43,411.8 on the reference display and over 43,335.9 on the
-    // desktop screen.
-    for (screen, first_failing) in [
-        (reference_display(), 105),
-        (desktop(), 104),
-        (ViewingCondition::Default, 104),
-    ] {
-        assert_eq!(verdict(screen, &TRACE_2024, &band(first_failing - 1)), Pass);
-        assert_eq!(verdict(screen, &TRACE_2024, &band(first_failing)), Fail);
+fn a_full_height_column_fails_trace_on_a_stated_screen_from_93_columns() {
+    for screen in [reference_display(), desktop()] {
+        assert_eq!(verdict(screen, &TRACE_2024, &column(92)), Pass);
+        assert_eq!(verdict(screen, &TRACE_2024, &column(93)), Fail);
     }
+    // The default square holds 104 columns of 416 pixels in a quarter.
+    let default = ViewingCondition::Default;
+    assert_eq!(verdict(default, &TRACE_2024, &column(103)), Pass);
+    assert_eq!(verdict(default, &TRACE_2024, &column(104)), Fail);
+}
+
+#[test]
+fn a_full_width_band_fails_trace_from_93_rows_on_a_stated_screen_and_from_104_by_default() {
+    // The rectangle lying down holds as many pixels of a band as the
+    // standing rectangle holds of a column of the same width.
+    for screen in [reference_display(), desktop()] {
+        assert_eq!(verdict(screen, &TRACE_2024, &band(92)), Pass);
+        assert_eq!(verdict(screen, &TRACE_2024, &band(93)), Fail);
+    }
+    let default = ViewingCondition::Default;
+    assert_eq!(verdict(default, &TRACE_2024, &band(103)), Pass);
+    assert_eq!(verdict(default, &TRACE_2024, &band(104)), Fail);
+}
+
+#[test]
+fn a_stated_screen_also_measures_the_rectangles_of_the_circle() {
+    let definition = flashing_block((1920, 1080), (100, 100), 155, 1);
+    let other_windows = |result: &RuleSetResult| {
+        result
+            .other_windows
+            .iter()
+            .map(|window| (window.width, window.height, window.field_pixels()))
+            .collect::<Vec<_>>()
+    };
+    // The same field rounds down for WCAG and up for Trace.
+    let analysis = analyse_under(desktop(), &definition, &WINDOWED);
+    assert_eq!(other_windows(&analysis.results[0]), [(369, 470, 173_343)]);
+    assert_eq!(
+        other_windows(&analysis.results[1]),
+        [(369, 470, 173_344), (470, 369, 173_344)]
+    );
+    let analysis = analyse_under(ViewingCondition::Default, &definition, &WINDOWED);
+    assert!(
+        analysis
+            .results
+            .iter()
+            .all(|result| result.other_windows.is_empty())
+    );
 }
 
 #[test]
@@ -543,6 +583,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "runs-in-a-half-open-second",
             "wcag-concurrent-flash-area",
             "ten-degree-field-as-the-known-display-rectangle",
+            "ten-degree-field-also-as-tall-as-the-circle",
             "red-on-linear-light-counted-apart",
         ]
     );
@@ -553,6 +594,7 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "runs-in-a-half-open-second",
             "transitions-pass-a-synchrony-gate",
             "ten-degree-field-as-a-square",
+            "ten-degree-field-also-as-tall-as-the-circle",
             "red-on-linear-light-counted-apart",
         ]
     );

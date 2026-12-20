@@ -981,6 +981,7 @@ mod tests {
             verdict_under_lenient_readings: Verdict::Fail,
             window: None,
             also_measured_with: Vec::new(),
+            other_windows: Vec::new(),
             photometric_model: PhotometricModel {
                 curve: Curve::Bt1886,
                 peak_cd_m2: 200,

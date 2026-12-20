@@ -15,8 +15,9 @@ use super::interpretation::{
     QUALIFIED_LUMINANCE_EXTREMA, RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE,
     RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_SHARE_IN_BT709_PRIMARIES, RED_TRANSITION_WITHIN_66_MS,
     RUNS_IN_A_HALF_OPEN_SECOND, SDR_VIDEO_ON_A_BT1886_DISPLAY,
-    TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE, WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL,
-    WINDOW_SCALES_WITH_THE_FRAME, WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
+    TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE, TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE,
+    WCAG_FLASH_AREA_IS_COUNTED_PER_PIXEL, WINDOW_SCALES_WITH_THE_FRAME,
+    WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
 };
 use super::{
     Admission, AreaLimit, BalanceLimit, ChromaticityDistance, Comparison, CriticalDifference,
@@ -24,7 +25,7 @@ use super::{
     TRANSITION_LOOKBACK, VisualAngle,
 };
 use crate::photometry::{SDR_WHITE_CD_M2, SdrVideoDisplay};
-use crate::viewing_condition::StatedField;
+use crate::viewing_condition::{StatedField, TEN_DEGREE_CIRCLE_STANDING};
 
 /// Definition of a general flash: opposing changes in relative luminance of
 /// "10% or more of the maximum relative luminance (1.0)".
@@ -79,6 +80,12 @@ const AREA_LIMIT: AreaLimit = AreaLimit {
         width: FIELD_WIDTH_CSS_PIXELS,
         height: FIELD_HEIGHT_CSS_PIXELS,
         stated: KNOWN_DISPLAY_FIELD,
+        // The 10 degree field is round: a column through its middle fills a
+        // quarter of it before it fills a quarter of the rectangle above,
+        // which is 7.5 degrees high. A band of rows fills a quarter of that
+        // rectangle first, so the rectangle of the circle lies down for the
+        // Trace proposal alone.
+        also_stated: &[TEN_DEGREE_CIRCLE_STANDING],
     },
     numerator: 25,
     denominator: 100,
@@ -183,6 +190,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
         WINDOW_SCALES_WITH_THE_FRAME,
         WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT,
         TEN_DEGREE_FIELD_AS_THE_KNOWN_DISPLAY_RECTANGLE,
+        TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE,
         FINE_BALANCED_PATTERNS_DO_NOT_COUNT,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
         RED_SHARE_IN_BT709_PRIMARIES,

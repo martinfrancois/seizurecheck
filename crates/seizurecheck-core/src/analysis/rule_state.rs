@@ -106,6 +106,10 @@ pub(super) struct RuleState {
     /// [`crate::rule_set::LuminanceTransition::Either`], or its red flashes
     /// under the second red test.
     pub(super) joins_the_state_before: bool,
+    /// Whether it measures the area limit in another field of a stated
+    /// screen and joins the state of the rule set's own field, see
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+    pub(super) other_field: bool,
     /// The place of the rule set in the selection, which orders the results.
     pub(super) selection: usize,
     /// The photometric model its verdict is measured with.

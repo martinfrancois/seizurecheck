@@ -11,6 +11,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use seizurecheck_report::{
     BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Number, Report,
     ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
+    WindowSize,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
@@ -879,6 +880,32 @@ fn gives_the_window_of_a_rule_set_and_none_for_the_whole_frame() {
         value["rule_sets"][0]["window"],
         serde_json::json!({ "width": 341, "height": 256, "field_pixels": 87_296 })
     );
+}
+
+#[test]
+fn gives_the_other_windows_of_a_rule_set_only_when_it_has_any() {
+    let mut stated = wcag();
+    stated.other_windows = vec![WindowSize {
+        width: NonZeroU32::new(369).expect("non-zero"),
+        height: NonZeroU32::new(470).expect("non-zero"),
+        field_pixels: NonZeroU64::new(173_343).expect("non-zero"),
+    }];
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        not_checked(),
+        vec![stated, nhk()],
+    )
+    .expect("the report is consistent");
+    let value = json_value(&report);
+
+    assert_eq!(
+        value["rule_sets"][0]["other_windows"],
+        serde_json::json!([{ "width": 369, "height": 470, "field_pixels": 173_343 }])
+    );
+    assert!(value["rule_sets"][1].get("other_windows").is_none());
 }
 
 #[test]

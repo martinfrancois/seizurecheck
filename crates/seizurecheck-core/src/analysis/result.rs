@@ -316,8 +316,17 @@ impl Failure {
         self.bounds = self.bounds.union(newest.bounds);
         self.balanced_transitions =
             BalancedTransitions::sum(self.balanced_transitions, newest.balanced_transitions);
-        if newest.area_pixels > self.area_pixels {
+        // Compare shares of the fields before their sides round up to
+        // whole pixels. Keep the window that held the larger share.
+        let larger = if self.window.is_some() && newest.window.is_some() {
+            u128::from(newest.area_pixels) * u128::from(self.region_pixels)
+                > u128::from(self.area_pixels) * u128::from(newest.region_pixels)
+        } else {
+            newest.area_pixels > self.area_pixels
+        };
+        if larger {
             self.area_pixels = newest.area_pixels;
+            self.region_pixels = newest.region_pixels;
             self.window = newest.window;
         }
     }
@@ -436,6 +445,13 @@ pub struct RuleSetResult {
     /// under the viewing condition of the analysis. `None` for a rule set
     /// that measures the whole frame.
     pub window: Option<Window>,
+    /// The other windows the area limit was measured in on a stated screen,
+    /// in pixels of the frame: the rectangles 10 degrees high with the area
+    /// of a 10 degree circle that the rule set also takes for its field, see
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+    /// A failure was measured in [`Self::window`] or in one of these. Empty
+    /// without a stated screen.
+    pub other_windows: Vec<Window>,
 }
 
 /// What the analysis found, per rule set.

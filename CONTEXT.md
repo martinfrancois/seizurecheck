@@ -370,10 +370,11 @@ most pixels over the count limit at its first reported frame. It is a viewing ai
 measured region or the bounds of every failing pixel in the span.
 
 **Window**:
-A rectangle of whole pixels of the frame that holds a 10 degree field: the field's width and
-height rounded up, so that it holds every pixel the field reaches into. A rule set that limits
-flashes to a share of that field tests the window at every position and compares its flashing
-pixels with the share of the field's own area.
+A rectangle of whole pixels of the frame that holds a 10 degree field. Its width and height
+are the field's rounded up, so it holds every pixel the field reaches into. A rule set tests
+the window at every position and compares its flashing pixels with a share of the field's own
+area. On a stated screen a rule set can measure the field with more than one window. A frame
+fails when it fails in any of them.
 _Avoid_: Region of interest, tile, field
 
 **10 degree field**:

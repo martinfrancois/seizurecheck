@@ -2,12 +2,12 @@
 
 mod support;
 
-use std::num::{NonZeroU32, NonZeroUsize};
+use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
-    UnstatedLength, Verdict, ViewingCondition,
+    UnstatedLength, Verdict, ViewingCondition, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -757,6 +757,43 @@ fn shows_the_window_a_rule_set_measured_in() {
 }
 
 #[test]
+fn shows_the_other_windows_a_rule_set_measured_in_on_a_stated_screen() {
+    let size = |width, height, field_pixels| WindowSize {
+        width: NonZeroU32::new(width).expect("non-zero"),
+        height: NonZeroU32::new(height).expect("non-zero"),
+        field_pixels: NonZeroU64::new(field_pixels).expect("non-zero"),
+    };
+    let mut stated = wcag();
+    stated.window = Some(size(469, 352, 164_660));
+    stated.other_windows = vec![size(369, 470, 173_343)];
+    let html = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        ViewingCondition::Stated {
+            screen: "509x286mm".to_owned(),
+            screen_diagonal_mm: None,
+            screen_width_mm: 509.into(),
+            screen_height_mm: 286.into(),
+            distance: "711mm".to_owned(),
+            viewing_distance_mm: 711.into(),
+        },
+        not_checked(),
+        vec![stated],
+    )
+    .expect("the report is consistent")
+    .to_html(&[still("wcag-2-3-1", 0)])
+    .expect("the stills match failures");
+
+    assert!(html.contains(
+        "Windows of the area limit: 469 x 352 pixels of the frame, holding a 10 degree field of \
+         164,660 pixels and 369 x 470 pixels of the frame, holding a 10 degree field of 173,343 \
+         pixels. The limit is a share of each field. A frame \
+         fails when it fails in any of them."
+    ));
+}
+
+#[test]
 fn says_how_each_verdict_measured_the_light() {
     let html = html();
 
@@ -929,8 +966,8 @@ fn pattern_failure_shown_at(width: u32, height: u32, farthest: [f64; 2]) -> Stri
         .as_mut()
         .expect("a pattern failure");
     let [shortest, longest] = farthest.map(number);
-    found.shortest_period.cycles_per_degree_from_farthest = Some(shortest);
-    found.longest_period.cycles_per_degree_from_farthest = Some(longest);
+    found.shortest_period.cycles_per_degree_at_coarse_end = Some(shortest);
+    found.longest_period.cycles_per_degree_at_coarse_end = Some(longest);
     let shown_at = ViewingCondition::ShownAt {
         shown_width_css_px: NonZeroU32::new(width).expect("above 0"),
         shown_height_css_px: NonZeroU32::new(height).expect("above 0"),

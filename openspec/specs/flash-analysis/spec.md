@@ -736,11 +736,11 @@ ADR 0046.
 
 ### Requirement: A failure says where its area was measured
 
-Where the area limit is measured in a window, the area of a failure SHALL be the most pixels of
-the flash area that one window holds, the region SHALL be the window's field, and the failure SHALL
-name the first window in row order that holds that many. Where the area limit applies to each
-transition, the area SHALL be every pixel over the count, and the failure SHALL name no window.
-This holds for failures of both kinds.
+For either kind of flash, each window size SHALL use the position holding the most flash
+pixels, first in row order on a tie. A failure measured in a window SHALL give that count,
+the window and its 10 degree field's area in whole pixels as the region. Across sizes it SHALL
+keep the largest share of a field. With a limit per transition it SHALL give all pixels over
+the count and no window. Joined failures without a window SHALL keep the larger count.
 
 #### Scenario: A failure in a window
 
@@ -1547,11 +1547,11 @@ luminance, red, scene changes. Other content SHALL keep the order of ADR 0325. S
 
 ### Requirement: A red failure of both red tests is one failure
 
-A red failure that both red tests find SHALL be one span that holds the frames of both, with the
-larger of the two flash areas and the rectangle around both. Where the two areas are equal, it
-SHALL name the first window in row order. Under the Trace Center 2024 proposal its focus SHALL
-be that of the test whose failure begins first and, where both begin at one frame, the focus
-that holds more pixels over the limit, then the first in row order. This is recorded in ADR 0334.
+A red failure under both tests SHALL cover both spans in one, with the larger flash area and
+the rectangle around both. Equal areas SHALL take the first window in row order. Across tests
+and windows of a stated screen, the Trace Center 2024 proposal SHALL take the focus of the
+earlier failure. If both start together it SHALL take the focus holding more pixels over the
+limit, then the first in row order (ADR 0334 and ADR 0445).
 
 #### Scenario: A Trace focus where both tests begin at one frame
 

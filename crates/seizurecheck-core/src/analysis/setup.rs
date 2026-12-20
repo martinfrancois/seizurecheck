@@ -24,7 +24,7 @@ use crate::rule_set::{
 use crate::viewing_condition::{ViewingCondition, Window};
 use core::num::NonZeroUsize;
 
-use super::counting::{AdmissionRule, window_of};
+use super::counting::{AdmissionRule, other_windows_of, window_of};
 use super::red_cohorts::{self, CohortAdmission};
 use super::result::{AnalysisError, Stages};
 use super::rule_state::{
@@ -44,6 +44,12 @@ struct Reading {
     luminance: LuminanceTransition,
     red_test: RedTest,
     joins: bool,
+    /// The window the state measures its area limit in, or `None` for the
+    /// whole frame.
+    window: Option<Window>,
+    /// Whether the window is one of the other fields of a stated screen, see
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+    other_field: bool,
 }
 
 /// How many rule states and stages of each kind an analysis has.
@@ -314,7 +320,9 @@ impl Analyzer {
     /// lookback, which joins its findings to the state before it, see
     /// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
     /// Content with a second red test adds a state that joins in the same
-    /// way.
+    /// way. On a stated screen, each other field of the rule set's area
+    /// limit adds a state for each of those, measured in its window, that
+    /// joins in the same way.
     fn add_rule_set(
         &mut self,
         rule_set: &RuleSet,
@@ -324,10 +332,14 @@ impl Analyzer {
         band: Band,
         pixels: usize,
     ) {
+        let limit = &rule_set.luminance_flash.area;
+        let window = window_of(limit, self.viewing_condition, &self.format);
         let state = |luminance, joins| Reading {
             luminance,
             red_test: RedTest::Own,
             joins,
+            window,
+            other_field: false,
         };
         let mut readings = match rule_set.luminance_flash.luminance_transition {
             LuminanceTransition::Either => vec![
@@ -347,6 +359,21 @@ impl Analyzer {
                 ..readings[0]
             });
         }
+        // A frame fails when it fails in any of the fields, so the states
+        // of the other fields join as a second reading does.
+        let other_fields: Vec<Reading> =
+            other_windows_of(limit, self.viewing_condition, &self.format)
+                .into_iter()
+                .flat_map(|window| {
+                    readings.iter().map(move |&reading| Reading {
+                        joins: true,
+                        window: Some(window),
+                        other_field: true,
+                        ..reading
+                    })
+                })
+                .collect();
+        readings.extend(other_fields);
         let first = self.rules.len();
         for reading in readings {
             self.add_rule_state(rule_set, reading, selection, numbers, level, band, pixels);
@@ -447,16 +474,30 @@ impl Analyzer {
             reading.red_test,
             None,
         );
-        let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format);
-        let mut kinds = self.kind_states(rule_set, detection, red_detection, admission, pixels);
-        // Each red test has its gradual readings once: the state that joins
-        // for its reading of luminance transitions shares the red test of
-        // the state before it.
-        let reads_gradual_red = !reading.joins || reading.red_test == RedTest::Bt709;
+        let window = reading.window;
+        let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format, window);
+        let mut kinds = self.kind_states(
+            rule_set,
+            detection,
+            red_detection,
+            admission,
+            window,
+            pixels,
+        );
+        // Each red test has its gradual readings once in each field: the
+        // state that joins for its reading of luminance transitions shares
+        // the red test of the state before it.
+        let reads_gradual_red =
+            !reading.joins || reading.red_test == RedTest::Bt709 || reading.other_field;
         if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| reads_gradual_red)
         {
-            kinds[1].cohorts =
-                self.gradual_red_cohorts(photometry, rule_set, cohort_admission, reading.red_test);
+            kinds[1].cohorts = self.gradual_red_cohorts(
+                photometry,
+                rule_set,
+                cohort_admission,
+                reading.red_test,
+                window,
+            );
         }
         let scene = rule_set
             .scene_change
@@ -477,12 +518,14 @@ impl Analyzer {
                 self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
             PatternRuleState::new(pattern, detector, evaluated.clone())
         });
-        let window = window_of(&rule.area, self.viewing_condition, &self.format);
         let region = window.map_or(frame_pixels(self.frame), Window::field_pixels);
-        let judges_luminance = reading.red_test == RedTest::Own;
+        // The state of another field warns of extended flashing no more than
+        // a second reading does.
+        let judges_luminance = reading.red_test == RedTest::Own && !reading.other_field;
         self.rules.push(RuleState {
             rule_set: *rule_set,
             joins_the_state_before: reading.joins,
+            other_field: reading.other_field,
             red_test: reading.red_test,
             small_bursts: SmallBursts::for_rule(rule, region),
             selection,
@@ -513,6 +556,7 @@ impl Analyzer {
         detection: usize,
         red_detection: usize,
         admission: AdmissionRule,
+        window: Option<Window>,
         pixels: usize,
     ) -> [KindState; 2] {
         let rule = &rule_set.luminance_flash;
@@ -537,6 +581,7 @@ impl Analyzer {
                 rule,
                 asked,
                 admission,
+                window,
                 rule_set.leading_edges_frames_apart(),
                 pixels,
             );
@@ -695,21 +740,17 @@ impl Analyzer {
     }
 
     /// The counts of the readings of gradual red changes that `rule_set`
-    /// selects, under the red test `test`, each with a detection stage of
-    /// its own.
+    /// selects, under the red test `test`, in `window` or on the whole
+    /// frame, each with a detection stage of its own.
     fn gradual_red_cohorts(
         &mut self,
         photometry: usize,
         rule_set: &RuleSet,
         admission: CohortAdmission,
         test: RedTest,
+        window: Option<Window>,
     ) -> Vec<usize> {
-        let window = window_of(
-            &rule_set.luminance_flash.area,
-            self.viewing_condition,
-            &self.format,
-        )
-        .unwrap_or_else(|| Window::whole(self.format.width, self.format.height));
+        let window = window.unwrap_or_else(|| Window::whole(self.format.width, self.format.height));
         let red_rule = &rule_set.red_flash;
         // The order decides which reading's area a failure reports, see
         // docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md.

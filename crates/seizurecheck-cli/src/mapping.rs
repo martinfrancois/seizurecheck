@@ -278,7 +278,7 @@ struct Mapping<'a> {
     result: &'a RuleSetResult,
     /// The decoder's interpretations, which can decide every failure.
     decoder: &'a [report::Interpretation],
-    window: Option<Window>,
+    format: &'a FrameFormat,
     frame: NonZeroU32,
     clock: Clock,
 }
@@ -295,7 +295,7 @@ fn entry(
         rule_set,
         result,
         decoder,
-        window: result.window,
+        format,
         frame: frame_pixels(format)?,
         clock,
     };
@@ -355,6 +355,12 @@ fn entry(
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
         also_measured_with: Vec::new(),
+        other_windows: result
+            .other_windows
+            .iter()
+            .copied()
+            .map(window_size)
+            .collect::<Result<_, _>>()?,
         photometric_model: photometric_model(result.photometric_model),
         evidence_notes: vec![report::EvidenceNote {
             id: evidence.id.to_owned(),
@@ -776,27 +782,45 @@ impl Mapping<'_> {
                 number("area limit", 0.0)?,
                 report::Comparison::MoreThan,
             )),
-            AreaTest::FlashArea => match (flash.area.region, self.window, failure.window) {
-                (Region::WholeFrame, None, None) => {
-                    self.whole_frame_area(&flash.area, failure.area_pixels, failure.region_pixels)
+            AreaTest::FlashArea => {
+                match (flash.area.region, self.measured_in(failure), failure.window) {
+                    (Region::WholeFrame, None, None) if self.result.window.is_none() => self
+                        .whole_frame_area(&flash.area, failure.area_pixels, failure.region_pixels),
+                    (Region::Window { .. }, Some(whole), Some(placed)) => {
+                        Ok(report::Area::part_of_window(
+                            self.pixels(failure.area_pixels, whole.pixels())?,
+                            placed_window(placed)?,
+                            window_size(whole)?,
+                            field_share(&flash.area, whole)?,
+                            comparison(flash.area.comparison),
+                        ))
+                    }
+                    (Region::WholeFrame | Region::Window { .. }, _, _) => Err(error(format!(
+                        "a failure of {} gives a region that does not fit the rule set's area limit",
+                        self.standard()
+                    ))),
                 }
-                (Region::Window { .. }, Some(whole), Some(placed))
-                    if failure.region_pixels == whole.field_pixels() =>
-                {
-                    Ok(report::Area::part_of_window(
-                        self.pixels(failure.area_pixels, whole.pixels())?,
-                        placed_window(placed)?,
-                        window_size(whole)?,
-                        field_share(&flash.area, whole)?,
-                        comparison(flash.area.comparison),
-                    ))
-                }
-                (Region::WholeFrame | Region::Window { .. }, _, _) => Err(error(format!(
-                    "a failure of {} gives a region that does not fit the rule set's area limit",
-                    self.standard()
-                ))),
-            },
+            }
         }
+    }
+
+    /// The window that held the flash area. Two fields on a stated screen can round to
+    /// the same number of pixels, so also match the window's size inside the frame.
+    /// Where both match, both windows cover the same pixels with the same limit and
+    /// the first wins the tie as it does when the core joins the two results.
+    fn measured_in(&self, failure: &Failure) -> Option<Window> {
+        let placed = failure.window?;
+        let width = placed.right.checked_sub(placed.left)?;
+        let height = placed.bottom.checked_sub(placed.top)?;
+        self.result
+            .window
+            .into_iter()
+            .chain(self.result.other_windows.iter().copied())
+            .find(|window| {
+                window.field_pixels() == failure.region_pixels
+                    && window.width.min(self.format.width) == width
+                    && window.height.min(self.format.height) == height
+            })
     }
 
     /// An area on the whole frame against `limit`, whose region must be the whole frame.
@@ -1454,6 +1478,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "window",
             "the window and the share of a windowed area",
+        ),
+        (
+            "RuleSetResult",
+            "other_windows",
+            "the share of an area measured in another field",
         ),
         ("Failure", "kind", "the failure's kind, with its limit"),
         ("Failure", "clause", "the clause"),

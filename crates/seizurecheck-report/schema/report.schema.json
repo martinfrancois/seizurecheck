@@ -1289,6 +1289,13 @@
           "description": "The standard, or the proposal, as a reader knows it.",
           "type": "string"
         },
+        "other_windows": {
+          "description": "The other windows the area limit was also measured in, in pixels of the frame: on a\nstated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails\nwhen it fails in any window. Present only when there are any. In the report since schema\nversion 2.0.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WindowSize"
+          }
+        },
         "pattern_rule": {
           "description": "Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG\n2.3.1 and the Trace Center 2024 proposal, the verdict says nothing about patterns.",
           "type": "boolean"

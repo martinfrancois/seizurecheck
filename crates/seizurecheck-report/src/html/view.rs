@@ -902,22 +902,40 @@ fn rule_set_view(
                 id: note.id.clone(),
             })
             .collect(),
-        window: rule_set.window.map(window_text),
+        window: rule_set
+            .window
+            .map(|window| window_text(window, &rule_set.other_windows)),
         photometric_model: displays_in_words(rule_set),
         timeline: timeline(rule_set, drawn),
         chart: chart(rule_set, drawn),
     }
 }
 
-/// The window of a rule set's area limit and the field it holds.
-fn window_text(window: WindowSize) -> String {
-    format!(
-        "Window of the area limit: {} x {} pixels of the frame, holding a 10 degree field of {} \
-         pixels that the limit is a share of.",
-        window.width,
-        window.height,
-        format::grouped(window.field_pixels.get())
-    )
+/// Each window of the area limit and the field it holds.
+fn window_text(window: WindowSize, other_windows: &[WindowSize]) -> String {
+    let describe = |size: &WindowSize| {
+        format!(
+            "{} x {} pixels of the frame, holding a 10 degree field of {} pixels",
+            size.width,
+            size.height,
+            format::grouped(size.field_pixels.get())
+        )
+    };
+    match other_windows {
+        [] => format!(
+            "Window of the area limit: {} that the limit is a share of.",
+            describe(&window)
+        ),
+        others => format!(
+            "Windows of the area limit: {}. The limit is a share of each field. A frame fails \
+             when it fails in any of them.",
+            std::iter::once(&window)
+                .chain(others)
+                .map(describe)
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ),
+    }
 }
 
 /// The shares of the frame an uncounted pattern was dropped for, each reason on its own.
