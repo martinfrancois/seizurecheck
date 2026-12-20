@@ -420,6 +420,7 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
         );
     }
     let guide = seizurecheck_report::reading_the_output_url();
+    let recording = seizurecheck_report::recording_web_content_url();
     let _ = write!(
         after,
         "\nWithout --shown-at, --screen and --distance, every rule set assumes the video fills a \
@@ -442,6 +443,9 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
          \n\
          Reading the output\n\
          {guide}\n\
+         \n\
+         Recording what a web page draws\n\
+         {recording}\n\
          \n\
          Decoding uses FFmpeg {ffmpeg_version}, built into this program. FFmpeg is free software \
          under the GNU Lesser General Public License (LGPL), version 2.1 or later: \

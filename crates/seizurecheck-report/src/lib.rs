@@ -53,6 +53,16 @@ pub fn reading_the_output_url() -> String {
     html::repository_url(READING_THE_OUTPUT)
 }
 
+/// The page that says how to record what a web page draws, as a path from the repository root.
+pub const RECORDING_WEB_CONTENT: &str = "docs/recording-web-content.md";
+
+/// The address of the page that says how to record what a web page draws, at the same Git
+/// reference as [`what_a_pass_does_not_cover_url`].
+#[must_use]
+pub fn recording_web_content_url() -> String {
+    html::repository_url(RECORDING_WEB_CONTENT)
+}
+
 /// The page that says what to change so each kind of failure or warning passes, as a path from
 /// the repository root.
 pub const FIXING_A_FAILURE: &str = "docs/fixing-a-failure.md";

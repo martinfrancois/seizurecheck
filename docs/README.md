@@ -10,6 +10,8 @@ the specifications are under [openspec/](../openspec/).
 - To know what a pass does not cover, read
   [what a pass does not cover](what-a-pass-does-not-cover.md).
 - To change a video until each failure passes, read [fixing a failure](fixing-a-failure.md).
+- To check what a web page draws, such as CSS animation or a canvas, read
+  [recording what a web page draws](recording-web-content.md).
 - For the words the output uses, such as transition, critical difference or interpretation, see
   the [glossary](../CONTEXT.md).
 - To learn how seizurecheck measures a flash and turns the measurement into a verdict, read the
@@ -234,6 +236,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0424](adr/0424-png-icc-profiles-are-recognised-by-their-contents.md):
   recognise the embedded sRGB and Display P3 profiles of Compact ICC Profiles v4 by their
   contents and refuse other profiles by name when they determine the colours
+- [ADR 0435](adr/0435-a-screen-recording-states-the-srgb-curve-through-its-transfer-tag.md):
+  a screen recording of a web page gets the sRGB curve by changing its transfer tag, as the
+  recording guide shows, not through an option or a summary pointer
 - [ADR 0278](adr/0278-cinema-white-p3-keeps-independent-colour-tags.md): cinema-white P3 keeps independent colour tags,
   native-white SDR/PQ measurements and an explicit HLG analysis refusal
 - [ADR 0090](adr/0090-hdr-signals-end-at-their-nominal-peak-and-ignore-their-metadata.md): HDR
