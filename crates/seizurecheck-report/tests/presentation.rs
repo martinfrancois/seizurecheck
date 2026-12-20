@@ -593,6 +593,27 @@ fn presentation_html_rejects_a_still_from_another_time() {
 }
 
 #[test]
+fn presentation_html_names_the_source_of_the_first_and_the_last_still() {
+    let report = report(presentation()).unwrap();
+    let still_at = |numerator| {
+        let mut still = support::still("wcag-2-3-1", 0);
+        still.time = support::time(numerator, 30);
+        still
+    };
+    let html = report.to_html(&[still_at(67), still_at(105)]).unwrap();
+    assert!(html.contains(
+        "First frame at 0:02.23, flash area outlined; source picture 33, bottom field, \
+         presentation sample 67"
+    ));
+    assert!(html.contains(
+        "Last frame at 0:03.50, flash area outlined; source picture 52, bottom field, \
+         presentation sample 105"
+    ));
+    // A still between the first and the last failing sample has no source the report names.
+    assert!(report.to_html(&[still_at(67), still_at(104)]).is_err());
+}
+
+#[test]
 fn the_field_measurement_satisfies_the_schema_and_fixed_names_reject_typos() {
     let schema: serde_json::Value =
         serde_json::from_str(&seizurecheck_report::json_schema()).unwrap();

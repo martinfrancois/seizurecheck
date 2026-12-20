@@ -2288,7 +2288,7 @@ pub struct PresentationFailure {
     pub last: SourceSample,
     /// Sample whose display focus is shown, when that failure has a focus.
     pub focus: Option<SourceSample>,
-    /// Sample used for the HTML still.
+    /// Sample of the first HTML still; a longer failure's last still shows `last`.
     pub still: SourceSample,
 }
 

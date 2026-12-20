@@ -364,6 +364,47 @@ fn shows_still_frames_with_the_area_outlined() {
 }
 
 #[test]
+fn names_the_first_and_the_last_frame_of_a_failure() {
+    let still_at = |numerator| {
+        let mut still = still("wcag-2-3-1", 0);
+        still.time = time(numerator, 30);
+        still
+    };
+    let html = example()
+        .to_html(&[still_at(67), still_at(105)])
+        .expect("the stills match a failure");
+    let first = html
+        .find("First frame at 0:02.23, flash area outlined")
+        .expect("the first frame");
+    let last = html
+        .find("Last frame at 0:03.50, flash area outlined")
+        .expect("the last frame");
+    assert!(first < last);
+}
+
+#[test]
+fn calls_the_still_of_a_failure_of_one_frame_a_frame() {
+    let mut one_frame = wcag();
+    one_frame.failures[0].end = one_frame.failures[0].start;
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        not_checked(),
+        vec![one_frame],
+    )
+    .expect("a report with a failure of one frame");
+    let mut still = still("wcag-2-3-1", 0);
+    still.time = time(67, 30);
+
+    let html = report.to_html(&[still]).expect("the still matches a failure");
+
+    assert!(html.contains("Frame at 0:02.23, flash area outlined"), "{html}");
+    assert!(!html.contains("First frame at"));
+}
+
+#[test]
 fn refuses_a_still_for_a_failure_that_does_not_exist() {
     let error = example()
         .to_html(&[still("itu-r-bt1702-3", 2)])

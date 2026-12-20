@@ -252,7 +252,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 - **HTML report.** Written to the current folder, or to the temporary folder when the current one
   takes no file ([ADR 0356](docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md)).
   - It never animates ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)).
-  - It shows a still frame of every failure
+  - It shows the first and the last frame of every failure as stills
     ([an example](crates/seizurecheck-report/tests/data/example-report.html)).
   - For a PDF, print it from a browser
     ([issue 559](https://github.com/martinfrancois/seizurecheck/issues/559)).
