@@ -39,6 +39,8 @@ const DOWNLOAD_FILE: &str = ".download.tar.xz";
 /// change, so its output is removed after every fetch.
 const BINDINGS_CRATE: &str = "ffmpeg-sys-next";
 
+const FUZZ_WORKSPACE: &str = "crates/seizurecheck-decode/fuzz";
+
 const RELEASE_PLACEHOLDER: &str = "{release}";
 const TARGET_PLACEHOLDER: &str = "{target}";
 const DIGEST_HEX_DIGITS: usize = 64;
@@ -400,20 +402,29 @@ pub fn forget_bindings(repository: &Path) -> Result<(), String> {
 /// [`forget_bindings`] with the Cargo commands `cargo` makes, which a test points at a target
 /// directory of its own.
 fn forget_bindings_with(repository: &Path, cargo: &dyn Fn() -> Command) -> Result<(), String> {
-    // The archive is already in place, so the next fetch does not clean again.
-    let by_hand = |error: String| {
-        format!(
-            "{error}. Run `cargo clean --package {BINDINGS_CRATE}` and `cargo clean --release --package {BINDINGS_CRATE}` by hand: the next `cargo xtask fetch-ffmpeg` finds the archive in place and does not clean again."
-        )
+    let target = host_target();
+    let clean = |directory: &Path, options: &[&str]| {
+        let mut args = vec!["clean", "--package", BINDINGS_CRATE];
+        args.extend_from_slice(options);
+        run(cargo().args(&args).current_dir(directory)).map_err(|error| {
+            let args = args.join(" ");
+            format!(
+                "{error}. Run `cargo {args}` in {} and the remaining \
+                 clean commands in ADR 0072. The archive is already in place, so the next fetch \
+                 skips this step.",
+                directory.display()
+            )
+        })
     };
-    run(cargo()
-        .args(["clean", "--package", BINDINGS_CRATE])
-        .current_dir(repository))
-    .map_err(by_hand)?;
-    run(cargo()
-        .args(["clean", "--release", "--package", BINDINGS_CRATE])
-        .current_dir(repository))
-    .map_err(by_hand)
+    clean(repository, &[])?;
+    clean(repository, &["--release"])?;
+    // Use the same working directory as the decoder workspace, so even a
+    // relative CARGO_TARGET_DIR points at its own build of the bindings.
+    let fuzz = repository.join(FUZZ_WORKSPACE);
+    if fuzz.join("Cargo.toml").is_file() {
+        clean(&fuzz, &["--release", "--target", &target, "--locked"])?;
+    }
+    Ok(())
 }
 
 /// [`forget_bindings`] for the release build of `target`, which Cargo keeps apart from the build
@@ -538,6 +549,76 @@ mod tests {
 
         assert_eq!(bindings_output(&target, "debug"), Vec::<String>::new());
         assert_eq!(bindings_output(&target, "release"), Vec::<String>::new());
+    }
+
+    /// The second workspace links a stand-in for the bindings. Its build
+    /// script reads the pin when it runs, but Cargo only watches the path.
+    #[test]
+    fn a_native_release_of_the_second_workspace_links_the_new_pin() {
+        let scratch = Scratch::new("native-bindings");
+        let root = &scratch.0;
+        let fuzz = root.join(FUZZ_WORKSPACE);
+        fs::create_dir_all(root.join("src")).expect("create the bindings crate");
+        fs::create_dir_all(fuzz.join("src")).expect("create the second workspace");
+        fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = \"{BINDINGS_CRATE}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n"),
+        )
+        .expect("write the test input");
+        fs::write(
+            root.join("build.rs"),
+            r#"fn main() {
+    println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    let dir = std::path::PathBuf::from(std::env::var_os("FFMPEG_DIR").expect("the test supplies the pin"));
+    let pin = std::fs::read_to_string(dir.join("pin")).expect("write the test input");
+    println!("cargo:rustc-env=PIN={pin}");
+}"#,
+        )
+        .expect("write the test input");
+        fs::write(
+            root.join("src/lib.rs"),
+            r#"pub const PIN: &str = env!("PIN");"#,
+        )
+        .expect("write the test input");
+        fs::write(
+            fuzz.join("Cargo.toml"),
+            format!("[package]\nname = \"consumer\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n[dependencies]\n{BINDINGS_CRATE} = {{ path = \"../../..\" }}\n"),
+        )
+        .expect("write the test input");
+        fs::write(
+            fuzz.join("src/main.rs"),
+            r#"fn main() { print!("{}", ffmpeg_sys_next::PIN); }"#,
+        )
+        .expect("write the test input");
+
+        let cargo_here = || {
+            let mut command = cargo();
+            command
+                .env("CARGO_TARGET_DIR", "target")
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env("CARGO_HOME", root.join("cargo-home"))
+                .env("CARGO_NET_OFFLINE", "true")
+                .env(DIRECTORY_VARIABLE, root);
+            command
+        };
+        let linked = || {
+            let output = cargo_here()
+                .args(["run", "--release", "--target", &host_target()])
+                .current_dir(&fuzz)
+                .output()
+                .expect("run the consumer");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output.stdout
+        };
+        fs::write(root.join("pin"), "first").expect("write the test input");
+        assert_eq!(linked(), b"first");
+        fs::write(root.join("pin"), "second").expect("write the test input");
+        forget_bindings_with(root, &cargo_here).expect("cargo clean runs");
+        assert_eq!(linked(), b"second");
     }
 
     #[test]
