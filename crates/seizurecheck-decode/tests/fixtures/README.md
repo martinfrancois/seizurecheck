@@ -103,6 +103,14 @@ footage, or a picture or sound from anywhere else.
   features of the machine that ran the script, which would make the bytes differ between
   machines. The Xvid file carries the encoder's name and build number, `XviD0069`.
 
+The script turns off the worker pool of x265, except for the ASF files, which use a pool of one
+worker. A pool changes which B pictures x265 chooses, and Docker and Podman differ in whether x265
+starts one ([ADR 0480](../../../../docs/adr/0480-x265-encodes-the-fixtures-without-a-worker-pool.md)).
+
+`hevc-b-pictures.hevc` holds 24 pictures. The 20 packets that
+`cut-after-a-picture-shown-later.hevc` keeps of it include picture 21 but not pictures 18 and
+20, counting from zero. That is the gap of two pictures its test expects.
+
 The script is the record of how each file was made: it holds every FFmpeg command line. It runs a
 fixed FFmpeg in a container, because the FFmpeg that seizurecheck links has no encoder, and a fixed
 GStreamer for `asfmux-packet-length-without-its-padding.asf` and
