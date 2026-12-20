@@ -161,6 +161,50 @@ fn unpack(archive: &Path, into: &Path) -> Result<PathBuf, String> {
     }
 }
 
+fn command_output(program: &Path, option: &str) -> Result<String, String> {
+    let output = Command::new(program)
+        .arg(option)
+        .output()
+        .map_err(|error| cannot("start", program, &error))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{} {option} exited with {}: {}",
+            program.display(),
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|error| {
+        format!(
+            "{} {option} did not print UTF-8: {error}",
+            program.display()
+        )
+    })
+}
+
+fn check_guide_links(program: &Path) -> Result<(), String> {
+    let path = program.with_file_name("README.txt");
+    let readme = fs::read_to_string(&path).map_err(|error| cannot("read", &path, &error))?;
+    let output = command_output(program, "--version")?;
+    let version = output
+        .trim_end()
+        .strip_prefix("seizurecheck ")
+        .ok_or_else(|| format!("unexpected version output: {output}"))?;
+    let docs = format!("{}/blob/v{version}/docs", env!("CARGO_PKG_REPOSITORY"));
+    let guide = format!("{docs}/reading-the-output.md");
+    let limits = format!("{docs}/what-a-pass-does-not-cover.md");
+    for url in [guide.as_str(), limits.as_str()] {
+        if !readme.lines().any(|line| line.trim() == url) {
+            return Err(format!("{} lacks {url}", path.display()));
+        }
+    }
+    let help = command_output(program, "--help")?;
+    if !help.lines().any(|line| line == guide) {
+        return Err(format!("{} --help lacks {guide}", program.display()));
+    }
+    Ok(())
+}
+
 fn built_program(repository: &Path) -> Result<PathBuf, String> {
     ffmpeg::run(
         ffmpeg::cargo()
@@ -183,7 +227,11 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
     let program = match program {
         Program::Build => built_program(repository)?,
         Program::Path(path) => path,
-        Program::Archive(archive) => unpack(&archive, &scratch.0.join("archive"))?,
+        Program::Archive(archive) => {
+            let program = unpack(&archive, &scratch.0.join("archive"))?;
+            check_guide_links(&program)?;
+            program
+        }
     };
     // The program runs in the scratch directory, so a relative path must not resolve there. A
     // bare name is looked up on PATH and stays as it is.

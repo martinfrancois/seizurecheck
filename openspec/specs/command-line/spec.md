@@ -9,10 +9,15 @@ person or a script can rely on the result of a run.
 ### Requirement: Version report
 
 The command SHALL print its name and its tool version, separated by one space and followed by a
-line feed, to standard output and exit with code 0 when it is called with `--version` as its only
-argument. It SHALL print nothing to standard error in that case. When `--version` comes with any
+line feed, to standard output and exit with code 0 when it is called with `--version` or `-V` as its only
+argument. It SHALL print nothing to standard error in that case. When either comes with any
 other argument, the command SHALL check no file, print nothing to standard output, say on standard
 error that `--version` takes no other argument, and exit with code 2.
+
+#### Scenario: Short version option
+
+- **WHEN** a user runs `seizurecheck -V`
+- **THEN** the output and exit code match `seizurecheck --version`
 
 #### Scenario: Version is requested
 
@@ -31,11 +36,16 @@ error that `--version` takes no other argument, and exit with code 2.
 
 ### Requirement: Help lists the rule sets
 
-`seizurecheck --help` SHALL print the usage to standard output and exit with code 0. The usage SHALL
+`seizurecheck --help` or `seizurecheck -h` SHALL print the usage to standard output and exit with code 0. The usage SHALL
 list every rule set the command offers in the order of the summary, each with the identifier
 `--standard` takes, its short name, its name and its edition, taken from the rule sets
 themselves, and SHALL name the FFmpeg version built into the program and its licence. When
-`--help` comes with any other argument, the command SHALL check no file and exit with code 2.
+either comes with any other argument, the command SHALL check no file and exit with code 2.
+
+#### Scenario: Short help option
+
+- **WHEN** a user runs `seizurecheck -h`
+- **THEN** the output and exit code match `seizurecheck --help`
 
 #### Scenario: Help is requested
 
@@ -59,7 +69,8 @@ output, say on standard error what was wrong, and exit with code 2.
 #### Scenario: No file
 
 - **WHEN** a user runs `seizurecheck` without arguments
-- **THEN** the exit code is 2
+- **THEN** standard error gives usage and points to `--help`
+- **AND** the exit code is 2
 - **AND** standard output is empty
 
 #### Scenario: Two files
@@ -406,7 +417,8 @@ both options. Refer to ADRs 0021, 0070, 0339 and 0369.
 
 - **WHEN** a user runs `seizurecheck --screen 27in video.mp4`
 - **THEN** the exit code is 2 and the message is "seizurecheck: --screen needs --distance, the
-  distance from the viewer's eyes to the screen, such as --distance 70cm"
+  distance from the viewer's eyes to the screen, such as --distance 70cm. Run seizurecheck
+  --help for the options."
 
 ### Requirement: Reports on request
 
@@ -1341,7 +1353,7 @@ gives an example (ADR 0369).
 #### Scenario: A value without a unit
 
 - **WHEN** a user runs `seizurecheck --screen 23 --distance 70cm video.mp4`
-- **THEN** the exit code is 2 and the message ends "23 has no unit; write one of mm, cm, m or in
+- **THEN** the exit code is 2 and the message includes "23 has no unit; write one of mm, cm, m or in
   right after the number, such as 23in"
 
 #### Scenario: A unit seizurecheck does not read
@@ -1392,7 +1404,7 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 - **WHEN** a user runs `seizurecheck --shown-at 300x200px --screen 27in --distance 70cm video.mp4`
 - **THEN** the exit code is 2 and the message is "seizurecheck: --shown-at is the size a web page
   shows the file at, and --screen and --distance describe a screen seen from a distance: give
-  one or the other"
+  one or the other. Run seizurecheck --help for the options."
 
 ### Requirement: A report path that takes no file is refused before the file is read
 
@@ -1444,3 +1456,51 @@ and the reason in words, and not the side file written beside it.
 
 - **WHEN** a user runs `seizurecheck --json <regular file>/report.json missing.mp4`
 - **THEN** standard error names no `.seizurecheck-partial` file
+
+### Requirement: Finding the right option
+
+Every argument refusal SHALL start with `seizurecheck:` and end with
+`Run seizurecheck --help for the options.` The command SHALL suggest a similar option
+when clap finds one.
+
+#### Scenario: A mistyped report option
+
+- **WHEN** the user runs `seizurecheck --jsn report.json film.mp4`
+- **THEN** the message suggests `--json` and ends with the help hint
+- **AND** the exit code is 2
+
+### Requirement: Help fits the terminal
+
+The command SHALL wrap help at word boundaries to the terminal width up to 100 columns.
+A URL SHALL stay intact even when wider than the terminal. The command SHALL leave one line
+per option when standard output is redirected.
+
+#### Scenario: A terminal below the cap
+
+- **WHEN** a terminal has 99 columns
+- **THEN** help wraps at 99 columns
+
+#### Scenario: A terminal above the cap
+
+- **WHEN** a terminal has 101 columns
+- **THEN** help wraps at 100 columns
+
+#### Scenario: Piped output
+
+- **WHEN** the user pipes help into a text search
+- **THEN** each option and its description share a line
+
+### Requirement: Help links the guide to reading the output
+
+Near the end of the help, seizurecheck MUST print the URL of `docs/reading-the-output.md` on
+its own line. The link MUST use the same Git reference as the summary.
+
+#### Scenario: Help from a release archive
+
+- **WHEN** a user runs `seizurecheck --help` from the archive of version 1.2.3
+- **THEN** the help includes `https://github.com/martinfrancois/seizurecheck/blob/v1.2.3/docs/reading-the-output.md` on its own line
+
+#### Scenario: Help from a development build
+
+- **WHEN** a user runs `seizurecheck --help` from a local build without a release tag
+- **THEN** the help includes `https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md` on its own line
