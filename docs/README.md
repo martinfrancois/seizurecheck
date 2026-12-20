@@ -233,7 +233,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0332](adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md):
   content that states a display gamma of 2.2, as a PNG with a `gAMA` chunk of 1 / 2.2 does, is
   measured with a 2.2 power where SDR video gets BT.1886; a stated gamma of 2.8 stays SDR video;
-  narrowed by ADR 0346
+  narrowed by ADR 0346 and ADR 0433
+- [ADR 0433](adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md):
+  a file that states a display gamma of 2.2 or 2.8 is measured with that power and on the BT.1886
+  display of a television, a rule set fails when either fails, and each failure names its display
 - [ADR 0346](adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
   a PNG whose `gAMA` chunk states a gamma FFmpeg names no transfer function for, such as
   1 / 1.8, gets no verdict instead of the sRGB reading, and so does one with two `gAMA` chunks

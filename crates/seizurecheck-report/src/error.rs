@@ -6,6 +6,14 @@ use crate::model::FailureKind;
 /// report would mislead a reader if it were written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReportError {
+    /// The displays a rule set's result was measured on contradict its failures and warnings,
+    /// or the results to combine are not of one rule set measured on different displays.
+    Displays {
+        /// The rule set's identifier.
+        rule_set: String,
+        /// The consistency requirement that failed.
+        reason: &'static str,
+    },
     /// Explicit presentation metadata contradicts the report or its source mapping.
     Presentation {
         /// The consistency requirement that failed.
@@ -129,6 +137,10 @@ impl fmt::Display for ReportError {
             Self::Presentation { reason } => write!(
                 formatter,
                 "cannot report presentation \"spatial-bob-repeat\": {reason}"
+            ),
+            Self::Displays { rule_set, reason } => write!(
+                formatter,
+                "rule set {rule_set} names the displays it was measured on wrongly: {reason}"
             ),
             Self::NameHoldsDirectory { name } => {
                 write!(formatter, "the input file name {name:?} holds a directory")

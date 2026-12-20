@@ -1,7 +1,8 @@
 //! Reporting of the field measurement of an interlaced file.
 
 use seizurecheck_core::analysis::FrameTime;
-use seizurecheck_core::frame::FieldOrder;
+use seizurecheck_core::colour::{ColourDescription, Transfer};
+use seizurecheck_core::frame::{FieldOrder, FrameFormat};
 use seizurecheck_core::presentation::{IntervalOrigin, SourceField};
 use seizurecheck_decode::{Notes, PresentationState};
 use seizurecheck_report::{
@@ -18,7 +19,8 @@ pub const ASSUMPTION: &str = "spatial-bob-repeat repeats rows from the same fiel
 /// The field measurement as the report states it: the model, its counts, where it stopped if it
 /// did, and the source picture and field of each failure of `entries`, the fields' own. A
 /// rule set's failures found in the fields follow those of `frames`, its entries measured on the
-/// frames as decoded.
+/// frames as decoded. The source picture is described with `stated`, the transfer function the
+/// file states, which the fields lose when they are measured on another display.
 pub fn report(
     state: PresentationState,
     stopped: Option<FieldsStopped>,
@@ -26,6 +28,7 @@ pub fn report(
     frames: &[mapping::Entry],
     clock: Clock,
     notes: &Notes,
+    stated: Transfer,
 ) -> Result<PresentationReport, String> {
     let locate = |frame: FrameTime| -> Result<SourceSample, String> {
         let origin = state.source_at(frame.frame).ok_or_else(|| {
@@ -84,8 +87,19 @@ pub fn report(
     Ok(PresentationReport {
         model: PresentationModel::SpatialBobRepeat,
         assumption: ASSUMPTION.to_owned(),
-        source_video: mapping::video(&state.source_format, None, notes, clock)
-            .map_err(|error| error.to_string())?,
+        source_video: mapping::video(
+            &FrameFormat {
+                colour: ColourDescription {
+                    transfer: stated,
+                    ..state.source_format.colour
+                },
+                ..state.source_format
+            },
+            None,
+            notes,
+            clock,
+        )
+        .map_err(|error| error.to_string())?,
         source_field_order: match state.field_order {
             FieldOrder::TopFieldFirst => PresentationOrder::TopFieldFirst,
             FieldOrder::BottomFieldFirst => PresentationOrder::BottomFieldFirst,
@@ -111,6 +125,47 @@ pub fn report(
 mod tests {
     use super::{FieldOrder, IntervalOrigin, Notes, PresentationState, report};
 
+    /// The fields of a file that states a display gamma of 2.8 are given the transfer function of
+    /// SDR video to measure them on a television. The source picture the report describes is
+    /// still the file's, with the transfer function it states.
+    #[test]
+    fn the_source_picture_keeps_the_transfer_function_the_file_states() {
+        use seizurecheck_core::colour::{ColourDescription, Transfer};
+        use seizurecheck_core::frame::FrameFormat;
+
+        let (format, clock, fields) = crate::mapping::tests::flash_entries();
+        let on_a_television = FrameFormat {
+            field_order: FieldOrder::TopFieldFirst,
+            colour: ColourDescription {
+                transfer: Transfer::SdrVideo,
+                ..format.colour
+            },
+            ..format
+        };
+        let state = PresentationState {
+            source_format: on_a_television,
+            analysis_format: on_a_television,
+            field_order: FieldOrder::TopFieldFirst,
+            interval_origin: IntervalOrigin::CallerDeclared,
+            // Enough fields for every still of the entries.
+            samples: 2_048,
+            source_pictures: 1_024,
+        };
+
+        let presentation = report(
+            state,
+            None,
+            &fields,
+            &fields,
+            clock,
+            &Notes::default(),
+            Transfer::Gamma28,
+        )
+        .expect("a complete field measurement");
+
+        assert_eq!(presentation.source_video.colour.transfer, "bt470bg");
+    }
+
     #[test]
     fn missing_field_details_name_what_the_report_needs() {
         let (format, clock, mut fields) = crate::mapping::tests::flash_entries();
@@ -127,8 +182,16 @@ mod tests {
         };
         let frames = fields.clone();
         let problem = |entries: &[crate::mapping::Entry], frames: &[crate::mapping::Entry]| {
-            report(state, None, entries, frames, clock, &Notes::default())
-                .expect_err("the field results are incomplete")
+            report(
+                state,
+                None,
+                entries,
+                frames,
+                clock,
+                &Notes::default(),
+                format.colour.transfer,
+            )
+            .expect_err("the field results are incomplete")
         };
         assert_eq!(
             problem(&fields, &[]),

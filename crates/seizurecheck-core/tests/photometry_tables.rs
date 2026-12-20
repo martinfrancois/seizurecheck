@@ -15,7 +15,7 @@ use sha3::{Digest, Sha3_256};
 
 /// Model, range, bit depth and the SHA3-256 digest of the table: every entry
 /// as four little-endian bytes, from code value 0 upwards.
-const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 108] = [
+const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 126] = [
     (
         PhotometricModel::Srgb,
         Range::Full,
@@ -449,6 +449,114 @@ const TABLE_DIGESTS: [(PhotometricModel, Range, u8, &str); 108] = [
         "9e19bdb16d81e0e467f8b34f685bc85d01adabf142878ce4ebc42faf09d3f280",
     ),
     (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        8,
+        "dade35a4cd94467004add14d2f0bd8743583cdb959d600ef4ac6b07e11a52878",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        9,
+        "7ccd0ef9c7e3c7c6d766de05fda2b23cd6ab30ff928d02b8b43ec620e47a775c",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        10,
+        "75577a375abe8dd478a744a7e95096d03fcf8df8cbd36f44de6baaf8c6cd0018",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        11,
+        "e0d1f31568d727f5fedfec3f8bb70cfe95f4e23ee9d0f8f655f4baef0b7001a1",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        12,
+        "c406a18b9a84b11f36b5ecc77804da029613f2fb50fde58a149f2842243517ee",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        13,
+        "b0b47b9163d4d2759af1e6094428254725e4fb4e0d878dfc078d97392d1ea72f",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        14,
+        "fc60bc84640f46da65b070e6cd382783b97d5049c72bbd4a8a07bff5382d867e",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        15,
+        "fd6a9b931e0e838b42256e05f286a96a18b7baadb6215f719cb24e84ed27c690",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Full,
+        16,
+        "249e8020491d174c06c1934299b304755a15998b35a9a928243f603b38c22f59",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        8,
+        "9242e692517b088ab2819f5cd744dfdf77e55f82bb23fc082b40c0578b82ac16",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        9,
+        "61bed32c424c8b0dfd7f16df80b16daa1381dbb620dca468eb75cd53d29aa41d",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        10,
+        "178a9352e5dc3d01a1034debc19d69b8ffd90cc4db786f16562dcb02d41fb794",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        11,
+        "64567f72a45ac3cb7670db7e28bda21ca090513fa9bcf53df5c6a5570db81b29",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        12,
+        "7eb1d8ed20eb045f91c91bea3e53e5c93e480399f1fdf8524f6788f8d5854e04",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        13,
+        "303c45d6876654c7cdc22da8d332b3e2e4160cec6b962ba9cff7dbd22c87ed81",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        14,
+        "62366d3587b6bbf57291b5fa204812ac7a9b812f9c73b7c81112e13391b63fa2",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        15,
+        "a4e819db14b077811094225b7daa90e597760b50648606053c722fb5100a1759",
+    ),
+    (
+        PhotometricModel::Gamma28,
+        Range::Narrow,
+        16,
+        "381817e6998a9aa31c54c7dd8801c52c0c9ec32ae2ab0cf761a774cb02547a3e",
+    ),
+    (
         PhotometricModel::Pq,
         Range::Full,
         8,
@@ -691,31 +799,33 @@ fn hex_digest(hasher: Sha3_256) -> String {
 fn eight_bit_chromaticity_tables_match_independent_channel_contributions() {
     // For each set of primaries, hash the eight-bit entries in TABLE_DIGESTS order.
     // Each channel contributes 4X, 9Y and X + 15Y + 3Z as little-endian u64 values.
-    // Independent decimal calculations at 60 and 90 digits gave the same digests.
+    // Independent decimal calculations at 60 and 90 digits gave the digests before the gamma 2.8
+    // tables. The current ones were recomputed outside this code base from the tables pinned in
+    // TABLE_DIGESTS, and the same calculation gives the earlier digests without the gamma 2.8 rows.
     for (primaries, expected) in [
         (
             Primaries::Bt709,
-            "55ac6ee8c963ce02f895318f3fb66f334069850c59d03bd3b3dd4cd0bb7ac093",
+            "4bbfcb80f9bcf96fc7d9204b39cd0a593992358bab3a1583b2395b8170ce7f59",
         ),
         (
             Primaries::Bt601Line525,
-            "32b74567617577dd338e4584bcb8f3345f44d0c781add5272963ec3484bc40aa",
+            "b5ed5b942837e135fd209e6f9a351eeb7b38f2936ef2215ecac9d2543537eee0",
         ),
         (
             Primaries::Bt601Line625,
-            "d8d1d1ffd010c22e95e99247bcc92072fbd34dbc3c464db3b625a633b601ded8",
+            "a9885ec135f707067d7f6abe2c4d750a0080610ad3f13bd554db881b209314b5",
         ),
         (
             Primaries::Bt2020,
-            "d3fb0b8b40b88ea918d6f9b3b6fbbe9d79bf9b4cad4c02cecf2b3902c6fec22e",
+            "53772a65c47e6fa5a7ece7e6727a65f88c27db3f1df4c698df1ba158a2e36ba7",
         ),
         (
             Primaries::P3D65,
-            "1c0acc9c95939e5411e3b6fb5ad9648701b5c87b4fae0755fb2054b40b55c7ba",
+            "191d1699774c55f4dd6544866e3d216940d90847a314e96f099fe48d73a81de7",
         ),
         (
             Primaries::P3Cinema,
-            "90dc3bb646d20d27be2108a29d54e59ada9957dd66eea605e9b4cc4243a5c6a7",
+            "083f60fa89399f7cea2b9260ddb243f057f609083e44fbe234f66dbd9d54dd01",
         ),
     ] {
         let mut hasher = Sha3_256::new();
@@ -759,6 +869,7 @@ fn every_model_range_and_bit_depth_is_pinned() {
         PhotometricModel::Bt1886,
         PhotometricModel::OfcomTable,
         PhotometricModel::Gamma22,
+        PhotometricModel::Gamma28,
         PhotometricModel::Pq,
         PhotometricModel::Hlg,
     ];

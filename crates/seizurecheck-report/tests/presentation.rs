@@ -6,10 +6,10 @@ mod schema_check;
 mod support;
 
 use seizurecheck_report::{
-    CountStretch, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FoundIn,
-    PresentationFailure, PresentationField, PresentationIntervalOrigin, PresentationModel,
-    PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult, SourceSample,
-    Verdict,
+    CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FoundIn,
+    PhotometricModel, PresentationFailure, PresentationField, PresentationIntervalOrigin,
+    PresentationModel, PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult,
+    SourceSample, Verdict,
 };
 
 /// `result` as a pass: no failure, no warning and no count.
@@ -193,6 +193,58 @@ fn each_warning_names_the_measurement_that_gave_it() {
         ]
         .concat()
     );
+}
+
+/// A result with no other display to combine with stays measured on one display, so the
+/// report accepts it.
+#[test]
+fn a_result_measured_on_its_stated_display_alone_names_no_display() {
+    let combined = RuleSetResult::measured_on_displays(support::wcag(), vec![]).unwrap();
+
+    assert_eq!(combined, support::wcag());
+}
+
+/// The fields of a file that states a display gamma of 2.8 are measured on the television, one
+/// of the displays its frames were measured on, and each field failure names that display.
+#[test]
+fn fields_measured_on_another_display_of_the_frames_name_it() {
+    let bt1886 = support::wcag().photometric_model;
+    let gamma28 = PhotometricModel {
+        curve: Curve::Gamma28,
+        ..bt1886
+    };
+    let stated = RuleSetResult {
+        photometric_model: gamma28,
+        ..passing(support::wcag())
+    };
+    let frames =
+        RuleSetResult::measured_on_displays(stated, vec![passing(support::wcag())]).unwrap();
+
+    let combined = RuleSetResult::measured_both_ways(frames, support::wcag()).unwrap();
+
+    assert_eq!(combined.verdict, Verdict::Fail);
+    assert_eq!(combined.photometric_model, gamma28);
+    assert!(
+        combined
+            .failures
+            .iter()
+            .all(|failure| failure.found_in == Some(FoundIn::Fields)
+                && failure.measured_with == Some(bt1886))
+    );
+}
+
+/// Fields measured on a display the frames were not measured on do not combine with them.
+#[test]
+fn fields_measured_on_a_display_the_frames_do_not_list_do_not_combine() {
+    let frames = RuleSetResult {
+        photometric_model: PhotometricModel {
+            curve: Curve::Gamma28,
+            ..support::wcag().photometric_model
+        },
+        ..passing(support::wcag())
+    };
+
+    assert!(RuleSetResult::measured_both_ways(frames, support::wcag()).is_err());
 }
 
 #[test]

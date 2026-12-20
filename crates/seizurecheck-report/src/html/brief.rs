@@ -7,14 +7,16 @@
 use super::format;
 use super::view::kind_label;
 use crate::model::{
-    Area, Comparison, Failure, FoundIn, Limit, Measurement, Number, Quantity, Region, TimeRange,
-    ViewingCondition, Warning, WarningKind,
+    Area, Comparison, Curve, Failure, FoundIn, Limit, Measurement, Number, PhotometricModel,
+    Quantity, Region, TimeRange, ViewingCondition, Warning, WarningKind,
 };
 
 /// A failure, for example "luminance flashes: 7+ transitions a second (max 6), 56.2% of the
 /// frame (max 25%)". A failure of a relaxed tier says so after its kind, since the limits it
-/// gives are the tier's, and one of an interlaced file measured both ways names the measurement
-/// that found it, for example "luminance flashes in the fields: ...".
+/// gives are the tier's, one of an interlaced file measured both ways names the measurement
+/// that found it, for example "luminance flashes in the fields: ...", and one of a file measured
+/// on several displays names its display, for example "luminance flashes on a display with a
+/// gamma of 2.2: ...".
 pub(crate) fn failure(failure: &Failure) -> String {
     let tier = match failure.limit {
         Limit::RelaxedFlashes | Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. } => {
@@ -29,11 +31,26 @@ pub(crate) fn failure(failure: &Failure) -> String {
         .chain([failure_area(failure)])
         .collect();
     format!(
-        "{}{tier}{}: {}",
+        "{}{tier}{}{}: {}",
         lower_first(kind_label(failure.kind)),
         found_in(failure.found_in),
+        failure.measured_with.map(on_display).unwrap_or_default(),
         parts.join(", ")
     )
+}
+
+/// The display a failure or a warning was measured on, as it follows the kind in the summary.
+fn on_display(model: PhotometricModel) -> String {
+    let display = match model.curve {
+        Curve::Srgb => "the sRGB curve",
+        Curve::Bt1886 => "a BT.1886 display",
+        Curve::OfcomTable => "Ofcom's voltage table",
+        Curve::Gamma22 => "a display with a gamma of 2.2",
+        Curve::Gamma28 => "a display with a gamma of 2.8",
+        Curve::Pq => "the PQ curve",
+        Curve::Hlg => "an HLG display",
+    };
+    format!(" on {display}")
 }
 
 /// The measurement that found a failure or a warning, as it follows the kind in the summary, or
@@ -73,10 +90,12 @@ pub(crate) fn warning(warning: &Warning) -> String {
              seizurecheck counts a pattern from 0.5 s on"
         ),
     };
+    let display = warning.measured_with.map(on_display).unwrap_or_default();
     match warning.found_in {
-        Some(FoundIn::Frames) => format!("{words}; found in the frames"),
-        Some(FoundIn::Fields) => format!("{words}; found in the fields"),
-        None => words,
+        Some(FoundIn::Frames) => format!("{words}; found in the frames{display}"),
+        Some(FoundIn::Fields) => format!("{words}; found in the fields{display}"),
+        None if display.is_empty() => words,
+        None => format!("{words}; measured{display}"),
     }
 }
 
