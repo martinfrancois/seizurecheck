@@ -2301,6 +2301,46 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 }
 
 #[test]
+fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
+    // Under all six rule sets, 160 MB and 414,720 pixels at 950 bytes each make 553,984,000 bytes
+    // and at 1,415 bytes 746,828,800; 345,600 pixels make 488,320,000 and 649,024,000 bytes. Both
+    // DV systems stay at or under 60 frames per second, which adds nothing. A raw DV file whose
+    // estimate counted FFmpeg's 60,000 frames per second would need about 100 GB. Each file holds
+    // one picture, so an analysis that starts ends with the message for a still image.
+    let cases = [
+        ("dv25-pal.dv", "720 by 576", "0.6 GB", "0.8 GB"),
+        ("dv25-pal.avi", "720 by 576", "0.6 GB", "0.8 GB"),
+        ("dv25-ntsc.dv", "720 by 480", "0.5 GB", "0.7 GB"),
+    ];
+    for (name, size, needed, at_most) in cases {
+        let video = fixture(name);
+        let output = seizurecheck([
+            "--no-html".as_ref(),
+            "--memory-mb".as_ref(),
+            "600".as_ref(),
+            video.as_os_str(),
+        ]);
+
+        assert!(
+            stderr(&output).contains(&format!(
+                "{}: the analysis of pictures of {size} pixels needs about {needed} of memory \
+                 under the selected rule sets, about {at_most} if the video flashes over much of \
+                 the frame, and --memory-mb allows 0.6 GB. The analysis starts;",
+                video.display()
+            )),
+            "{name}: {}",
+            stderr(&output)
+        );
+        assert!(
+            stderr(&output)
+                .contains("the file holds one picture, and a still image gets no verdict"),
+            "{name}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
 fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
 
