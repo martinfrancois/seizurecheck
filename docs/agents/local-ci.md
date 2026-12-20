@@ -135,8 +135,8 @@ from `mise.toml`, and builds cargo-fuzz with that Rust. Then `ci/check.sh` runs 
 directly. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
 the image has and some machines lack, and `curl` and `tar` with xz support for
 `cargo xtask fetch-ffmpeg`. See [Dependencies](dependencies.md#the-ffmpeg-libraries).
-The container run is the reference: a pass without it does not replace `ci/run` before a pull
-request.
+The container run is the reference: when a change needs the complete check locally before a
+push, a pass without the container does not replace `ci/run`.
 
 Review `mise.toml` in each new checkout or worktree before running mise. An interactive
 command can record trust automatically. Shims and noninteractive runs still need a trusted

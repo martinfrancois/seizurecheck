@@ -20,6 +20,10 @@ Narrowed by [ADR 0417](0417-main-has-no-merge-queue-because-a-personal-account-o
 several ready pull requests can land together through one integration pull request that passes the
 same rule.
 
+Narrowed by [ADR 0438](0438-the-hosted-checks-are-the-merge-gate-and-checks-run-locally-before-a-push.md): each
+pull request needs focused local tests. A pull request of a milestone needs the Linux check, and the
+milestone's integration needs all three and one complete local `ci/run`.
+
 Narrowed by [ADR 0464](0464-a-change-of-markdown-alone-is-checked-on-linux-only.md): for a change of
 Markdown alone, the macOS and Windows checks pass without running their parts.
 
