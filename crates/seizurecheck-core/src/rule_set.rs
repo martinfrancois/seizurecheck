@@ -1221,12 +1221,12 @@ impl RuleSet {
             )
     }
 
-    /// The fewest frames between leading edges that the lenient reading of
+    /// The shortest time between leading edges that the lenient reading of
     /// one of its interpretations accepts, when it has such a reading.
     #[must_use]
-    pub fn leading_edges_frames_apart(&self) -> Option<u32> {
+    pub fn leading_edges_apart(&self) -> Option<Interval> {
         self.evaluated().find_map(|(_, reading)| match reading {
-            LenientReading::LeadingEdgesFramesApart { frames } => Some(frames),
+            LenientReading::LeadingEdgesApart { apart } => Some(apart),
             LenientReading::DirectionNeverExpires
             | LenientReading::NoRedRule
             | LenientReading::PatternRuleLeftOut

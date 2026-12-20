@@ -898,12 +898,28 @@ fn flashes_apart(directory: &Path, apart: usize) -> PathBuf {
     path
 }
 
+/// A whole frame at 30 frames per second that turns white and black at the frames of the clip of
+/// issue 418: its rises are 11 frames, 366.7 ms, apart, and its falls only 1 frame before the next
+/// rise, so seven changes fall within one second. In an animated PNG.
+fn rises_apart(directory: &Path) -> PathBuf {
+    let path = directory.join("rises-apart.apng");
+    let changes = [2, 12, 13, 23, 24, 34, 35, 40];
+    let frames: Vec<Picture> = (0..60)
+        .map(|frame| {
+            let lit = changes.iter().filter(|&&change| change <= frame).count() % 2 == 1;
+            whole(if lit { WHITE } else { BLACK })
+        })
+        .collect();
+    write_apng(&path, 30, frames.iter());
+    path
+}
+
 #[test]
 fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     let directory = scratch("a_failure_that_rests_on_an_interpretation_alone");
-    // Ofcom's 9 frames are read as 360 ms, so flashes 300 ms apart fail; read as 9 frames of the
-    // video, they would pass.
-    let path = flashes_apart(&directory, 9);
+    // The allowance applies only when the rises and the falls are both 360 ms apart, so flashes
+    // whose rises alone are fail; read leniently in either direction, they would pass.
+    let path = rises_apart(&directory);
 
     let (code, report, html, summary) = run(&directory, &path, &["--standard", "ofcom-annex-1"]);
 
@@ -915,19 +931,20 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     assert_eq!(failure["rests_on_interpretation"], true, "{failure}");
     assert_eq!(
         failure["rests_on"],
-        serde_json::json!(["nine-frames-are-360-ms"])
+        serde_json::json!(["ofcom-pacing-follows-from-the-count"])
     );
     assert_eq!(failure["removed_under_lenient_readings"], true);
     let listed = entry["interpretations"]
         .as_array()
         .expect("a list")
         .iter()
-        .find(|interpretation| interpretation["id"] == "nine-frames-are-360-ms")
+        .find(|interpretation| interpretation["id"] == "ofcom-pacing-follows-from-the-count")
         .unwrap_or_else(|| panic!("the rule set does not list the interpretation: {entry}"));
     assert_eq!(listed["lenient_reading"], "evaluated");
     let rests_on = "This failure rests on one interpretation alone, and under its lenient \
-                    reading seizurecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 \
-                    frames per second (nine-frames-are-360-ms).";
+                    reading seizurecheck would not report it: the allowance applies only when the \
+                    rises and the falls are both far enough apart \
+                    (ofcom-pacing-follows-from-the-count).";
     let would_pass = "The video would pass under the lenient readings seizurecheck evaluates for this \
                       rule set.";
     assert!(html.contains(rests_on), "{html}");
@@ -940,7 +957,7 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
 #[test]
 fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_on() {
     let directory = scratch("a_failure_that_remains_names_the_decoders_interpretations");
-    // 8 frames apart are less than 9 frames under either reading of Ofcom's allowance. The
+    // 8 frames apart are less than 9 frames and less than 360 ms in either direction. The
     // decoder repeats an animated image as a loop, a reading seizurecheck does not evaluate.
     let path = flashes_apart(&directory, 8);
 

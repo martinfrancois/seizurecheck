@@ -426,13 +426,14 @@ the measurements behind the box, the share of one eighth and the floor.
 An interpretation has a lenient reading: the reading of the text under which the fewest videos
 fail. The verdict is always the one of the readings seizurecheck applies. For some interpretations
 seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as
-`nine-frames-are-360-ms`: seizurecheck reads Ofcom's nine frames as 360 ms, and their lenient reading
-is nine frames of the video. Under each failure the HTML report says one of these things:
+`ofcom-pacing-follows-from-the-count`: seizurecheck applies Ofcom's allowance for flashes 9 frames
+apart only when a pixel's rises and its falls are both 360 ms or more apart, and its lenient
+reading accepts a pixel whose rises or whose falls are. Under each failure the HTML report says one of these things:
 
 - The failure rests on an interpretation alone: under its lenient reading seizurecheck would not
   report it. For example, "This failure rests on one interpretation alone, and under its lenient
-  reading seizurecheck would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
-  (nine-frames-are-360-ms)." When several readings each remove it alone, the report names them
+  reading seizurecheck would not report it: the allowance applies only when the rises and the falls
+  are both far enough apart (ofcom-pacing-follows-from-the-count)." When several readings each remove it alone, the report names them
   all.
 - No lenient reading alone removes the failure, but all those seizurecheck evaluates for it remove it
   together.

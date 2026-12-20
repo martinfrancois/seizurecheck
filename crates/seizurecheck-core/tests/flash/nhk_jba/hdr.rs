@@ -514,15 +514,16 @@ fn on_hdr_content_the_rule_set_detects_and_counts_transitions_together_with_itu_
         }
         // With all six, Ofcom and ISO detect with the contrast rule of ITU-R
         // too: two detections for the four, one for WCAG and one for the
-        // Trace proposal. Counting keeps six stages. Two serve ITU-R, Ofcom
-        // and NHK/JBA, with rings of seven and of eleven places. ISO merges
-        // fast flashes and counts through another stage only while that
-        // stage has the same rings, so it keeps its two. WCAG and the Trace
-        // proposal have one each.
+        // Trace proposal. Counting keeps six stages. Two serve ITU-R and
+        // NHK/JBA, with rings of seven and of eleven places, and two Ofcom,
+        // which keeps the leading edges closer than its own time between
+        // them. ISO merges fast flashes and counts through another stage only
+        // while that stage has the same rings, so it counts through Ofcom's.
+        // WCAG and the Trace proposal have one each.
         let stages = super::results::stage_counts_after(&RULE_SETS, &lit, 1);
-        // The second red test doubles the four detection stages and nine
+        // The second red test doubles the four detection stages and ten
         // counts that content in BT.709 primaries has for red.
-        assert_eq!(stages, [1, 4, 6, 8, 18]);
+        assert_eq!(stages, [1, 4, 6, 8, 20]);
     }
 }
 

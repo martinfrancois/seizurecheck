@@ -1,8 +1,11 @@
 //! The pacing allowances of ITU-R BT.1702-3 and Ofcom. Flashes whose leading
 //! edges are far enough apart are acceptable: 360 ms or more at 50 Hz and
 //! 334 ms or more at 60 Hz under ITU-R, 9 frames or more under Ofcom. seizurecheck
-//! has no test of its own for them. With leading edges that far apart the
-//! seventh transition comes a second or more after the first.
+//! has no test of its own for them, so the count decides. The flashes here
+//! last two frames, so their rises and their falls are both that far apart,
+//! and the seventh transition comes a second or more after the first. Where
+//! only one direction is paced, seven transitions can fall within one second;
+//! `lenient_readings.rs` tests that case.
 
 use crate::support::{ALL_FAIL, ALL_PASS, BLACK, Verdicts, Video, WHITE, toggling};
 
@@ -73,4 +76,13 @@ fn at_30000_over_1001_frames_per_second_the_count_decides_between_9_and_10_frame
     // 10 frames are 333.67 ms, 9 frames 300.3 ms.
     assert_eq!(flashes((30_000, 1_001), 10), ALL_PASS);
     assert_eq!(flashes((30_000, 1_001), 9), ALL_FAIL);
+}
+
+#[test]
+fn a_flash_8_frames_on_and_1_off_at_25_frames_per_second_passes() {
+    // Rises at frames 2, 11, 20 and 29 and falls at frames 10, 19, 28 and
+    // 37: both are 9 frames, 360 ms, apart, and the seven changes from frame
+    // 10 to frame 37 span 1.08 s.
+    let colours = toggling(BLACK, WHITE, &[2, 10, 11, 19, 20, 28, 29, 37], 50);
+    assert_eq!(Video::full_frame((25, 1), colours).verdicts(), ALL_PASS);
 }

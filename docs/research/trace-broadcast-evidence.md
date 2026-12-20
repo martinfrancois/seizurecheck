@@ -203,6 +203,12 @@ files by the Trace generator, under the three rule sets. All 24 results fail. Pe
 | Luminance flashes of the two `fl` videos | As listed, and under Ofcom they rest on `nine-frames-are-360-ms` alone too |
 | Red flashes under ISO, luminance flashes under ITU-R and ISO | The failure remains under every lenient reading seizurecheck evaluates |
 
+Since [ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md),
+no failure rests on `nine-frames-are-360-ms`: its lenient reading is no longer evaluated, and each
+Ofcom failure names it among the readings seizurecheck does not evaluate. The luminance failures
+under Ofcom then remain under every evaluated reading, and the red failure of `f008_002fl` rests
+on `red-flash-by-the-iso-definition` alone.
+
 The report names the reading and does not claim that the failure would go without it, because
 seizurecheck does not run the reading of neighbouring frames.
 [Issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) holds that second run. Under

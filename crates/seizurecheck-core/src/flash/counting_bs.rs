@@ -10,12 +10,13 @@
 use super::balance::Boxes;
 use super::clock::FrameNumber;
 use super::counting::{
-    BatchOverSnap, BatchTierSnap, Bounds, FlashArea, HeadSlot, RING_BLOCK, Run, Since,
+    BatchOverSnap, BatchTierSnap, Bounds, EdgeReach, FlashArea, HeadSlot, RING_BLOCK, Run, Since,
     SnapBlockCache,
 };
 use super::detection::Direction;
 use super::tier::{Flashing, TierStrongRef};
 use super::window::COARSE_TILE;
+use crate::rule_set::Interval;
 
 /// Power-of-two frame ring width (`slot = (frame as usize) & 63`).
 /// Supports counting windows + batch lookbacks up to 64 frames (covers 24/25/30/50/60 fps
@@ -3540,7 +3541,7 @@ impl BitSlicedBand {
     #[inline]
     #[expect(
         clippy::too_many_arguments,
-        reason = "block index, bit-sliced counts, active/wo/paused masks, window bounds, and edge frames"
+        reason = "block index, bit-sliced counts, active/wo/paused masks, window bounds, and edge reach"
     )]
     pub(crate) fn close_edges_masks(
         &self,
@@ -3551,7 +3552,7 @@ impl BitSlicedBand {
         paused_in_win: u64,
         target_frame: FrameNumber,
         target_wf: FrameNumber,
-        ef: u32,
+        reach: &EdgeReach,
     ) -> (u64, u64) {
         let slots = self.build_close_window_slots(target_frame, target_wf);
         self.close_edges_masks_with_slots(
@@ -3562,7 +3563,7 @@ impl BitSlicedBand {
             paused_in_win,
             target_frame,
             target_wf,
-            ef,
+            reach,
             &slots,
         )
     }
@@ -3613,7 +3614,7 @@ impl BitSlicedBand {
         paused_in_win: u64,
         target_frame: FrameNumber,
         target_wf: FrameNumber,
-        ef: u32,
+        reach: &EdgeReach,
         slots: &CloseWindowSlots,
     ) -> (u64, u64) {
         self.close_edges_masks_with_slots_cur(
@@ -3624,7 +3625,7 @@ impl BitSlicedBand {
             paused_in_win,
             target_frame,
             target_wf,
-            ef,
+            reach,
             slots,
             None,
         )
@@ -3646,24 +3647,22 @@ impl BitSlicedBand {
         paused_in_win: u64,
         target_frame: FrameNumber,
         target_wf: FrameNumber,
-        ef: u32,
+        reach: &EdgeReach,
         slots: &CloseWindowSlots,
         pause_cur: Option<&[([u64; 6], FrameNumber)]>,
     ) -> (u64, u64) {
-        let d = target_frame.saturating_sub(target_wf);
-        let pigeon = if 3 * ef >= d {
-            let ge8 = cnt_ge_mask(cnt, 8);
-            let ge9 = cnt_ge_mask(cnt, 9);
-            (ge8 & !paused_in_win) | ge9
-        } else {
-            0
-        };
+        // Four runs of one direction within a counting window always hold a
+        // close pair, see `EdgeReach`, and a pixel asked about has 4 runs of
+        // Parity 0 and, with 8 runs, of both parities.
+        debug_assert!(target_wf <= target_frame, "the window starts by its frame");
+        let ge8 = cnt_ge_mask(cnt, 8);
+        let ge9 = cnt_ge_mask(cnt, 9);
+        let pigeon = (ge8 & !paused_in_win) | ge9;
         let need = active_mask & !pigeon;
         if need == 0 {
             return (active_mask, wo_mask);
         }
 
-        let ef_usize = ef as usize;
         let bw = blk >> 6;
         let bbit = 1_u64 << (blk & 63);
         let (tile, t_blk) = self.tile_pos(blk);
@@ -3674,13 +3673,13 @@ impl BitSlicedBand {
         let tile_bmp0 = tile * BS_RING_W * tbw + tw;
         let tile_ring0 = tile * BS_RING_W * tb + t_blk;
         let need_paused = need & paused_in_win;
-        let p0_guaranteed = 3 * ef > d;
 
-        // Fast path (~95%+ of blocks at 25/30/50/60 fps): Parity 0 is guaranteed by pigeonhole
-        // (4 runs of Parity 0 in `0..=d < 3*ef`), and no pixel in `need` is paused. Track ONLY
-        // Parity 1 with compact non-zero history (zero 1 KiB memset) and early-exit on resolution.
-        if p0_guaranteed && need_paused == 0 {
-            let mut nz_step = [0_u8; BS_RING_W];
+        // Fast path (~95%+ of blocks): Parity 0 is guaranteed by pigeonhole (4 runs of Parity 0
+        // within the counting window), and no pixel in `need` is paused. Track ONLY Parity 1 with
+        // compact non-zero history (zero 1 KiB memset) and early-exit on resolution. `nz_from`
+        // holds the oldest frame close to each kept run.
+        if need_paused == 0 {
+            let mut nz_from = [0 as FrameNumber; BS_RING_W];
             let mut nz_p1 = [0_u64; BS_RING_W];
             let mut nz_len = 0_usize;
             let mut tail = 0_usize;
@@ -3702,8 +3701,9 @@ impl BitSlicedBand {
                 let s_p1 = s & parity;
                 parity ^= s;
                 if s_p1 != 0 {
+                    let t = slots.frame[step];
                     if nz_len != 0 {
-                        while tail < nz_len && usize::from(nz_step[tail]) + ef_usize <= step {
+                        while tail < nz_len && nz_from[tail] > t {
                             tail += 1;
                         }
                         let mut rec1 = 0_u64;
@@ -3718,10 +3718,7 @@ impl BitSlicedBand {
                             }
                         }
                     }
-                    #[expect(clippy::cast_possible_truncation, reason = "step < BS_RING_W = 64")]
-                    {
-                        nz_step[nz_len] = step as u8;
-                    }
+                    nz_from[nz_len] = reach.oldest_close(t);
                     nz_p1[nz_len] = s_p1;
                     nz_len += 1;
                 }
@@ -3760,17 +3757,13 @@ impl BitSlicedBand {
                 None
             };
 
-        let mut nz_step = [0_u8; BS_RING_W];
+        let mut nz_from = [0 as FrameNumber; BS_RING_W];
         let mut nz_p0 = [0_u64; BS_RING_W];
         let mut nz_p1 = [0_u64; BS_RING_W];
         let mut nz_len = 0_usize;
         let mut tail = 0_usize;
         let mut parity = 0_u64;
-        let mut close_p0 = if p0_guaranteed {
-            need & !need_paused
-        } else {
-            0
-        };
+        let mut close_p0 = need & !need_paused;
         let mut close_p1 = 0_u64;
         let mut close_wo_p0 = close_p0;
         let mut close_wo_p1 = 0_u64;
@@ -3790,9 +3783,10 @@ impl BitSlicedBand {
             let s_p0 = s & !parity;
             let s_p1 = s & parity;
             parity ^= s;
+            let t = slots.frame[step];
 
             if nz_len != 0 {
-                while tail < nz_len && usize::from(nz_step[tail]) + ef_usize <= step {
+                while tail < nz_len && nz_from[tail] > t {
                     tail += 1;
                 }
                 let mut rec0 = 0_u64;
@@ -3807,7 +3801,6 @@ impl BitSlicedBand {
                 close_p1 |= hit1;
 
                 if (hit0 | hit1) != 0 {
-                    let t = slots.frame[step];
                     let not_paused_here = if let Some((ref p_off, p_epoch)) = pb
                         && need_paused != 0
                         && p_epoch != 0
@@ -3831,10 +3824,7 @@ impl BitSlicedBand {
                     }
                 }
             }
-            #[expect(clippy::cast_possible_truncation, reason = "step < BS_RING_W = 64")]
-            {
-                nz_step[nz_len] = step as u8;
-            }
+            nz_from[nz_len] = reach.oldest_close(t);
             nz_p0[nz_len] = s_p0;
             nz_p1[nz_len] = s_p1;
             nz_len += 1;
@@ -4271,7 +4261,7 @@ impl BitSlicedBand {
         first_row: usize,
         rows: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, TierStrongRef<'_>, bool)>,
         boxes_arg: Option<(Boxes, &[u64], &[u64])>,
         target_frame: FrameNumber,
@@ -4286,7 +4276,7 @@ impl BitSlicedBand {
             first_row,
             rows,
             place,
-            edge_frames,
+            edges,
             tier,
             boxes_arg,
             target_frame,
@@ -4310,7 +4300,7 @@ impl BitSlicedBand {
         first_row: usize,
         rows: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, TierStrongRef<'_>, bool)>,
         boxes_arg: Option<(Boxes, &[u64], &[u64])>,
         target_frame: FrameNumber,
@@ -4328,7 +4318,7 @@ impl BitSlicedBand {
             first_row,
             rows,
             place,
-            edge_frames,
+            edges,
             tier,
             boxes_arg,
             target_frame,
@@ -4352,7 +4342,7 @@ impl BitSlicedBand {
         first_row: usize,
         rows: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, TierStrongRef<'_>, bool)>,
         boxes_arg: Option<(Boxes, &[u64], &[u64])>,
         target_frame: FrameNumber,
@@ -4370,7 +4360,7 @@ impl BitSlicedBand {
             first_row,
             rows,
             place,
-            edge_frames,
+            edges,
             tier,
             boxes_arg,
             target_frame,
@@ -4398,7 +4388,7 @@ impl BitSlicedBand {
         first_row: usize,
         rows: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, TierStrongRef<'_>, bool)>,
         boxes_arg: Option<(Boxes, &[u64], &[u64])>,
         target_frame: FrameNumber,
@@ -4462,7 +4452,7 @@ impl BitSlicedBand {
                 .is_none()
                 .then(|| p.build_delta_plan(target_frame, target_wf))
         });
-        let need_slots = edge_frames.is_some() || !since_saturated;
+        let need_slots = edges.is_some() || !since_saturated;
         let self_close_slots =
             need_slots.then(|| self.build_close_window_slots(target_frame, target_wf));
         let parent_close_slots = need_slots
@@ -4497,7 +4487,7 @@ impl BitSlicedBand {
                     }
                     let bx = blk - row_start;
                     let row_y = u32::try_from(first_row + row).expect("row fits u32");
-                    let (paused, wo) = if edge_frames.is_none() && tier.is_none() {
+                    let (paused, wo) = if edges.is_none() && tier.is_none() {
                         let eq = cnt_eq_mask(&cnt, thresh);
                         if eq == 0 {
                             (0_u64, active)
@@ -4525,7 +4515,7 @@ impl BitSlicedBand {
                         (p, w)
                     };
                     let col0 = u32::try_from(bx * RING_BLOCK).expect("col fits u32");
-                    if let Some(ef) = edge_frames {
+                    if let Some(reach) = edges {
                         let slots = self_close_slots.as_ref().expect("self close slots");
                         let (e_ok, ewo_ok) = self.close_edges_masks_with_slots_cur(
                             blk,
@@ -4535,7 +4525,7 @@ impl BitSlicedBand {
                             paused,
                             target_frame,
                             target_wf,
-                            ef,
+                            reach,
                             slots,
                             self_pause_cur,
                         );
@@ -4713,7 +4703,7 @@ impl BitSlicedBand {
                     } else {
                         continue;
                     };
-                    let (paused, wo) = if edge_frames.is_none() && tier.is_none() {
+                    let (paused, wo) = if edges.is_none() && tier.is_none() {
                         let eq = cnt_eq_mask(&cnt, thresh);
                         if eq == 0 {
                             (0_u64, active)
@@ -4741,7 +4731,7 @@ impl BitSlicedBand {
                         (p, w)
                     };
                     let col0 = (bx * RING_BLOCK) as u32;
-                    if let Some(ef) = edge_frames {
+                    if let Some(reach) = edges {
                         let slots = if use_parent {
                             parent_close_slots.as_ref().expect("parent close slots")
                         } else {
@@ -4755,7 +4745,7 @@ impl BitSlicedBand {
                             paused,
                             target_frame,
                             target_wf,
-                            ef,
+                            reach,
                             slots,
                             pause_cur,
                         );
@@ -4936,7 +4926,7 @@ impl BitSlicedBand {
                         let col0 = col as u32;
                         let active = active_raw >> shift;
                         let wo = wo_raw >> shift;
-                        if let Some(ef) = edge_frames {
+                        if let Some(reach) = edges {
                             let slots = if use_parent {
                                 parent_close_slots.as_ref().expect("parent close slots")
                             } else {
@@ -4950,7 +4940,7 @@ impl BitSlicedBand {
                                 paused_raw,
                                 target_frame,
                                 target_wf,
-                                ef,
+                                reach,
                                 slots,
                                 pause_cur,
                             );
@@ -5107,7 +5097,7 @@ impl BitSlicedBand {
         blk1: usize,
         ring: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, TierStrongRef<'_>, FrameNumber, bool)>,
         boxes_arg: Option<(Boxes, &[u64], &[u64])>,
         cur_frame: FrameNumber,
@@ -5116,7 +5106,7 @@ impl BitSlicedBand {
         first_row: usize,
         rows: usize,
         mut write_cache: Option<&mut [SnapBlockCache]>,
-        read_cache: Option<(&[SnapBlockCache], Option<u32>)>,
+        read_cache: Option<(&[SnapBlockCache], Option<Interval>)>,
     ) -> Option<BatchOverSnap> {
         debug_assert!(width.is_multiple_of(RING_BLOCK));
         let blocks_per_row = width / RING_BLOCK;
@@ -5174,8 +5164,8 @@ impl BitSlicedBand {
                             }
                             continue;
                         }
-                        if let Some(ef) = edge_frames
-                            && rc_ef != Some(ef)
+                        if let Some(reach) = edges
+                            && rc_ef != Some(reach.apart())
                         {
                             let cnt = src.core[blk].cnt;
                             let paused = src.paused_in_win_mask(blk, cur_frame, window_from);
@@ -5187,7 +5177,7 @@ impl BitSlicedBand {
                                 paused,
                                 cur_frame,
                                 window_from,
-                                ef,
+                                reach,
                             );
                             if let Some(wc) = write_cache.as_deref_mut() {
                                 wc[t_blk] = SnapBlockCache {
@@ -5205,12 +5195,12 @@ impl BitSlicedBand {
                                 Some(paused),
                             )
                         } else {
-                            let e_ok = if edge_frames.is_some() {
+                            let e_ok = if edges.is_some() {
                                 c.under[2]
                             } else {
                                 c.active_mask
                             };
-                            let ewo_ok = if edge_frames.is_some() {
+                            let ewo_ok = if edges.is_some() {
                                 c.under[3]
                             } else {
                                 c.wo_mask
@@ -5233,7 +5223,7 @@ impl BitSlicedBand {
                             }
                             continue;
                         }
-                        let (paused_opt, wo) = if edge_frames.is_none() {
+                        let (paused_opt, wo) = if edges.is_none() {
                             let eq = cnt_eq_mask(&cnt, thresh);
                             if eq == 0 {
                                 (None, active)
@@ -5250,16 +5240,16 @@ impl BitSlicedBand {
                             };
                             (Some(p), w)
                         };
-                        let (e_ok, ewo_ok) = if let Some(ef) = edge_frames {
+                        let (e_ok, ewo_ok) = if let Some(reach) = edges {
                             src.close_edges_masks(
                                 blk,
                                 &cnt,
                                 active,
                                 wo,
-                                paused_opt.expect("paused computed for edge_frames"),
+                                paused_opt.expect("paused computed for edges"),
                                 cur_frame,
                                 window_from,
-                                ef,
+                                reach,
                             )
                         } else {
                             (active, wo)
@@ -5275,7 +5265,7 @@ impl BitSlicedBand {
                     };
                 any_hit = true;
                 let col0 = (bx * RING_BLOCK) as u32;
-                if edge_frames.is_some() {
+                if edges.is_some() {
                     include_mask_area(&mut area, active, wo, e_ok, ewo_ok, col0, row_y);
                 } else {
                     include_mask_area_no_edges(&mut area, active, wo, col0, row_y);
@@ -6147,7 +6137,7 @@ impl BitSlicedBand {
     pub(crate) fn unpack_to_dense(
         &self,
         ring: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         heads: &mut [HeadSlot],
         places: &mut [&mut [Run]],
         mut close: Option<&mut [[Run; 2]]>,
@@ -6185,7 +6175,7 @@ impl BitSlicedBand {
             let scan_from = cur_wf.min(last_now.saturating_sub(BS_RING_W as u32 - 1).max(1));
             let mut runs_buf = [[0_u32; 16]; 64];
             let mut runs_len = [0_u8; 64];
-            let track_close = edge_frames.is_some() && close.is_some();
+            let track_close = edges.is_some() && close.is_some();
             let mut runs_total = [0_u8; 64];
             let mut prev_dir_f = [[0_u32; 2]; 64];
             let mut newest_close_f = [[0_u32; 2]; 64];
@@ -6202,12 +6192,14 @@ impl BitSlicedBand {
                         }
                         if t >= cur_wf
                             && track_close
-                            && let Some(ef) = edge_frames
+                            && let Some(reach) = edges
                         {
                             let total = usize::from(runs_total[bit]);
                             let parity = total & 1;
                             let newer_f = prev_dir_f[bit][parity];
-                            if newer_f != 0 && newest_close_f[bit][parity] == 0 && newer_f - t < ef
+                            if newer_f != 0
+                                && newest_close_f[bit][parity] == 0
+                                && reach.close(t, newer_f)
                             {
                                 newest_close_f[bit][parity] = t;
                             }
@@ -6259,7 +6251,7 @@ impl BitSlicedBand {
                             places[r][local] = run;
                         }
                     }
-                    if edge_frames.is_some()
+                    if edges.is_some()
                         && let Some(cl) = close.as_deref_mut()
                     {
                         let mut newest_close = [Run::NONE; 2];
@@ -6321,7 +6313,8 @@ mod tests {
         let bands = Bands::new(width);
         let ring = 11;
         let ef = 9_u32;
-        let mut ref_c = Counter::new(
+        let reach = EdgeReach::of_frames(ef, 4_096);
+        let mut ref_c = Counter::with_edge_frames(
             u32::try_from(width).expect("width fits u32"),
             pixels,
             &[6, 10],
@@ -6392,7 +6385,7 @@ mod tests {
                 0,
                 rows,
                 6,
-                Some(ef),
+                Some(&reach),
                 None,
                 None,
                 f,
@@ -6419,13 +6412,13 @@ mod tests {
         // (including with a pause at frame 2).
         let seq = [2_u32, 3, 4, 5, 13, 14, 22, 23];
         for with_pause_at_2 in [false, true] {
-            let mut ref_ofcom = Counter::new(
+            let mut ref_ofcom = Counter::with_edge_frames(
                 u32::try_from(width).expect("width fits u32"),
                 pixels,
                 &[6],
                 Some(ef),
             );
-            let mut bs_ofcom = Counter::new(
+            let mut bs_ofcom = Counter::with_edge_frames(
                 u32::try_from(width).expect("width fits u32"),
                 pixels,
                 &[6],
@@ -6514,7 +6507,7 @@ mod tests {
             let mut close = vec![[Run::NONE; 2]; pixels];
             bs_direct.unpack_to_dense(
                 7,
-                Some(ef),
+                Some(&reach),
                 &mut heads,
                 &mut places_slices,
                 Some(&mut close),
@@ -6739,7 +6732,8 @@ mod tests {
                 Some((&parent, &detached)),
             );
 
-            for parent_ef in [None, Some(9_u32)] {
+            let reach = EdgeReach::of_frames(9, 4_096);
+            for parent_ef in [None, Some(&reach)] {
                 let mut cache = vec![SnapBlockCache::default(); num_blocks];
                 let _p_snap = parent.over_snapshot_tile(
                     None,
@@ -6774,7 +6768,7 @@ mod tests {
                         0,
                         rows,
                         None,
-                        Some((&cache, parent_ef)),
+                        Some((&cache, parent_ef.map(EdgeReach::apart))),
                     );
                     let without_rc = child.over_snapshot_tile(
                         Some((&parent, &detached)),
@@ -7376,6 +7370,7 @@ mod tests {
             }
 
             // 2. Verify `BandDeltaPlan`, `CloseWindowSlots`, and `update_since_block_with_slots`!
+            let reach = EdgeReach::of_frames(4, 4_096);
             for &(tf, twf) in &[frames[8], frames[12], frames[17]] {
                 let dp_t = tiled.build_delta_plan(tf, twf);
                 let dp_f = flat.build_delta_plan(tf, twf);
@@ -7394,10 +7389,10 @@ mod tests {
                         let pf = flat.paused_in_win_mask_with_cur(blk, tf, twf, None);
                         assert_eq!(pt, pf);
                         let et = tiled.close_edges_masks_with_slots(
-                            blk, &cnt, act, act, pt, tf, twf, 4, &sl_t,
+                            blk, &cnt, act, act, pt, tf, twf, &reach, &sl_t,
                         );
                         let ef = flat.close_edges_masks_with_slots(
-                            blk, &cnt, act, act, pf, tf, twf, 4, &sl_f,
+                            blk, &cnt, act, act, pf, tf, twf, &reach, &sl_f,
                         );
                         assert_eq!(et, ef, "close_edges mismatch w={width} tf={tf} blk={blk}");
                         tiled.update_since_block_with_slots(

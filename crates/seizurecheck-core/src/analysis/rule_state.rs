@@ -1121,8 +1121,9 @@ pub(super) fn luminance_limits_asked(rule_set: &RuleSet) -> [u32; 2] {
 fn run_readings(readings: Readings) -> RunReadings {
     RunReadings {
         direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
-        leading_edges_apart: readings
-            .contains(LenientReading::LeadingEdgesFramesApart { frames: 0 }),
+        leading_edges_apart: readings.contains(LenientReading::LeadingEdgesApart {
+            apart: crate::rule_set::Interval::milliseconds(0),
+        }),
     }
 }
 

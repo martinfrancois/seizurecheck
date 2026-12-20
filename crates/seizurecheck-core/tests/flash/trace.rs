@@ -406,7 +406,7 @@ const SATURATED_REDS: [[u16; 3]; 3] = [[158, 5, 81], [149, 34, 68], [139, 50, 50
 
 const NINE_FRAMES: &str = "nine-frames-are-360-ms";
 const ISO_RED: &str = "red-flash-by-the-iso-definition";
-const LUMINANCE_RESTS_ON: [&[&str]; 3] = [&[], &[NINE_FRAMES], &[]];
+const LUMINANCE_RESTS_ON: [&[&str]; 3] = [&[], &[], &[]];
 const RED_RESTS_ON: [&[&str]; 3] = [&[ISO_RED], &[ISO_RED], &[]];
 
 /// A luminance control changes one row, an end of a single change that takes two frames: it
@@ -431,7 +431,7 @@ const BROADCAST_DISPOSITIONS: [BroadcastDisposition; 8] = [
     BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f001_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 36, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
     BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f007_001p", listed_luminance: TraceVerdict::Pass, listed_kinds: Some((TraceVerdict::Pass, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 36, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
     BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f006_001fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 34, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
-    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f008_002fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: [&[ISO_RED], &[NINE_FRAMES, ISO_RED], &[]], layer: 0, control: Control::OneRed },
+    BroadcastDisposition { set: "broadcast_30fps_combo01", test: "f008_002fl", listed_luminance: TraceVerdict::Fail, listed_kinds: Some((TraceVerdict::Fail, TraceVerdict::Pass)), kind: FlashKind::Red, first_frame: 40, rests_on: RED_RESTS_ON, layer: 0, control: Control::OneRed },
 ];
 
 impl BroadcastDisposition {
@@ -466,7 +466,8 @@ impl BroadcastDisposition {
 
 /// The lists stay as published and the measured failures stay beside them. Each failure names
 /// the 66 ms among the readings the analysis does not evaluate, which every flash failure does,
-/// and says which evaluated readings it rests on.
+/// each Ofcom failure also its 9 frames read as frames of the video, and each failure says which
+/// evaluated readings it rests on.
 #[test]
 fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_measured_failures() {
     for case in &BROADCAST_DISPOSITIONS {
@@ -533,6 +534,18 @@ fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_mea
                         .not_evaluated_for_flash(failure)
                         .any(|interpretation| interpretation.id == reading),
                     "{set}/{name}, {standard}: the failure does not name {reading}"
+                );
+                // At 30 frames per second the flashes' leading edges are 9 frames, 300 ms,
+                // apart: Ofcom's 9 frames read as frames of the video would pass them, which
+                // needs a second count, so each Ofcom failure names that reading as not
+                // evaluated, see
+                // `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
+                assert_eq!(
+                    measured
+                        .not_evaluated_for_flash(failure)
+                        .any(|interpretation| interpretation.id == NINE_FRAMES),
+                    measured.rule_set.id == OFCOM_ANNEX_1.id,
+                    "{set}/{name}, {standard}: {NINE_FRAMES}"
                 );
             }
         }

@@ -668,9 +668,9 @@ impl Failure {
 
     /// Which interpretations the failure rests on in the words of the HTML report, for example
     /// "This failure rests on one interpretation alone, and under its lenient reading seizurecheck
-    /// would not report it: the 9 frames are 360 ms, 9 frames at 25 frames per second
-    /// (nine-frames-are-360-ms)." `interpretations` is the list of the failure's rule set, which
-    /// gives the words each interpretation is named by.
+    /// would not report it: the allowance applies only when the rises and the falls are both far
+    /// enough apart (ofcom-pacing-follows-from-the-count)." `interpretations` is the list of the
+    /// failure's rule set, which gives the words each interpretation is named by.
     #[must_use]
     pub fn lenient_readings_in_words(&self, interpretations: &[Interpretation]) -> String {
         view::lenient_readings(self, interpretations)

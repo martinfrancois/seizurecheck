@@ -50,6 +50,7 @@ struct BatchPlan {
     lum_counts: Vec<usize>,
     need_near_area: Vec<[bool; MAX_BATCH_FRAMES]>,
     red_needs_count: Vec<bool>,
+    reach: super::counting::PlannedReach,
 }
 
 #[derive(Default)]
@@ -597,6 +598,7 @@ impl Analyzer {
         let mut sim_clock = self.clock.clone();
         let mut expected_ts = self.offered_end;
         let mut frame_plans = Vec::with_capacity(k_safe);
+        let mut reach = super::counting::PlannedReach::default();
         let base_pos = self.gate.skipped + self.frames;
         for (idx, (frame, next)) in batch[..k_safe].iter().enumerate() {
             if *frame.format() != self.format {
@@ -622,13 +624,7 @@ impl Analyzer {
             if !(1..=26).contains(&hist_span) {
                 return None;
             }
-            for stage in &self.countings {
-                if let Some(ef) = stage.counter.leading_edge_frames()
-                    && window_from > number.saturating_sub(ef).saturating_add(1)
-                {
-                    return None;
-                }
-            }
+            reach.plan(&self.countings, &sim_clock, number);
             let lum_from = oldest_frame_compared(&sim_clock, self.detections[short_det].lookback);
             let lum_delta = number.checked_sub(lum_from)?;
             if !(1..=2).contains(&lum_delta) {
@@ -711,6 +707,7 @@ impl Analyzer {
             lum_counts,
             need_near_area,
             red_needs_count,
+            reach,
         })
     }
 
@@ -745,6 +742,7 @@ impl Analyzer {
             self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());
         }
 
+        plan.reach.take_in(&mut self.countings);
         let k = plan.frames.len();
         let width = self.frame.width;
         let height = self.frame.height;

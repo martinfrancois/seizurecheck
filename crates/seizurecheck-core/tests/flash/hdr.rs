@@ -223,12 +223,16 @@ fn a_bright_hdr_flash_failure_under_ofcom_and_iso_names_the_limit_taken_from_itu
             "transitions-within-66-ms-or-between-turning-points",
             "flash-area-is-counted-per-pixel",
         ];
+        // Ofcom also names its 9 frames read as frames of the video, which
+        // needs a second count.
+        let mut ofcom = taken.clone();
+        ofcom.insert(3, "nine-frames-are-360-ms");
         let stated = vec![
             display,
             "transitions-within-66-ms-or-between-turning-points",
             "flash-area-is-counted-per-pixel",
         ];
-        assert_eq!(named, [taken.clone(), taken, stated]);
+        assert_eq!(named, [ofcom, taken, stated]);
     }
 }
 

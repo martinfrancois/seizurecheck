@@ -1926,6 +1926,7 @@ impl Analyzer {
                 }
                 ClockError::TooManyFrames => AnalysisError::TooManyFrames,
             })?;
+        counting::reach_leading_edges(&mut self.countings, &self.clock, number);
 
         let keep_from = self.oldest_frame_reached();
         if self.countings.iter().any(|s| s.counter.is_bitsliced()) {
@@ -3346,6 +3347,7 @@ impl Analyzer {
                 result = Err(AnalysisError::TimestampNotIncreasing { frame: position });
                 break;
             };
+            counting::reach_leading_edges(&mut self.countings, &self.clock, number);
             let mut plan_groups_pre: Vec<Option<Vec<_>>> = Vec::with_capacity(num_plans);
             if raw_repeat[f] {
                 for plan in &photo_plans {

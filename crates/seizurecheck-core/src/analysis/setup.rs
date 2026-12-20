@@ -537,7 +537,7 @@ impl Analyzer {
                 rule,
                 asked,
                 admission,
-                rule_set.leading_edges_frames_apart(),
+                rule_set.leading_edges_apart(),
                 pixels,
             );
             KindState::new(kind, clause, counting)

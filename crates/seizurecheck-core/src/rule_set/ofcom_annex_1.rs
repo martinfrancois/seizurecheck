@@ -5,7 +5,7 @@ use super::interpretation::PATTERN_INTERPRETATIONS;
 use super::interpretation::{
     FLASH_AREA_IS_COUNTED_PER_PIXEL, GAMMA_2_2_CONTENT_ON_THE_OFCOM_TABLE,
     GAMMA_2_8_CONTENT_ON_THE_OFCOM_TABLE, HDR_LIMITS_FROM_ITU_R, HLG_ON_A_1000_CD_M2_DISPLAY,
-    MOTION_COUNTS_AS_FLASHING, NINE_FRAMES_ARE_360_MS, PACING_FOLLOWS_FROM_THE_COUNT,
+    MOTION_COUNTS_AS_FLASHING, NINE_FRAMES_ARE_360_MS, OFCOM_PACING_FOLLOWS_FROM_THE_COUNT,
     PNG_GAMMA_CONTENT_ON_A_POWER_OF_ITS_GAMMA, PQ_AT_ITS_ABSOLUTE_LUMINANCE,
     RED_AGAINST_BLACK_COUNTS, RED_DISTANCE_HAS_THIN_EVIDENCE, RED_FLASH_BY_THE_ISO_DEFINITION,
     RED_ON_LINEAR_LIGHT_COUNTED_APART, RED_SHARE_IN_BT709_PRIMARIES,
@@ -81,14 +81,16 @@ const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
 ///
 /// Paragraph 3.1.1 also accepts flashes whose leading edges are 9 frames or
 /// more apart. seizurecheck reads them as 9 frames of the United Kingdom's 25 per
-/// second, 360 ms. That allowance needs no number here: such flashes never
-/// put seven transitions within one second.
+/// second, 360 ms. The allowance has no test of its own: flashes whose rises
+/// and falls are both that far apart never put seven transitions within one
+/// second, and flashes paced in one direction only fail on their count, see
+/// `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
 pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
     id: RuleSetId::OfcomAnnex1,
     standard: "Ofcom Guidance Notes, Section 2, Annex 1",
     short_name: "Ofcom",
     edition: "issue of 18 July 2017",
-    analysis_version: 3,
+    analysis_version: 4,
     // Footnotes 1 and 2 and the voltage table of the annex.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
     // The text sets no level of light for its numbers for HDR content.
@@ -158,7 +160,7 @@ pub const OFCOM_ANNEX_1: RuleSet = RuleSet {
         TRANSITIONS_WITHIN_66_MS_OR_BETWEEN_TURNING_POINTS,
         RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS,
         RUNS_IN_A_HALF_OPEN_SECOND,
-        PACING_FOLLOWS_FROM_THE_COUNT,
+        OFCOM_PACING_FOLLOWS_FROM_THE_COUNT,
         NINE_FRAMES_ARE_360_MS,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,

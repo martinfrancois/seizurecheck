@@ -10,7 +10,7 @@ use crate::flash::admission::{
 };
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
-use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings, WindowBandCheck};
+use crate::flash::counting::{Bounds, Counter, EdgeReach, FlashArea, RunReadings, WindowBandCheck};
 use crate::flash::detection::Direction;
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
@@ -173,9 +173,9 @@ pub(super) struct CountingStage {
     /// the transition limit itself, and the one of a relaxed tier. Sorted,
     /// each once.
     limits: Vec<u32>,
-    /// The fewest frames between leading edges that a rule set counting
-    /// here reads leniently, when one does.
-    leading_edges: Option<u32>,
+    /// The time between leading edges that a rule set counting here reads
+    /// leniently, when one does.
+    pub(super) leading_edges: Option<Interval>,
     pub(super) merge_interval: Option<Interval>,
     pub(super) admission: AdmissionRule,
     admitter: Admitter,
@@ -225,6 +225,74 @@ pub(super) struct CountingStage {
     /// The buffers the admission rule works in, the stage's own so that the
     /// stages admit and count a frame at the same time.
     scratch: Scratch,
+}
+
+/// For the frames of a batch, how far back each reaches for close leading
+/// edges in each counting stage that keeps them, worked out on the clock the
+/// batch is planned on, so the stages can take it in before they record or
+/// answer for those frames.
+#[derive(Debug, Default)]
+pub(super) struct PlannedReach {
+    /// Per frame and stage: the stage, the frame, the oldest close frame and
+    /// the start of the frame's counting window.
+    steps: Vec<(usize, FrameNumber, FrameNumber, FrameNumber)>,
+}
+
+impl PlannedReach {
+    /// Adds frame `number`, the newest on `clock`.
+    pub(super) fn plan(&mut self, countings: &[CountingStage], clock: &Clock, number: FrameNumber) {
+        let mut window_from = None;
+        for (index, stage) in countings.iter().enumerate() {
+            if let Some(apart) = stage.leading_edges {
+                let window_from = *window_from
+                    .get_or_insert_with(|| clock.oldest_within(COUNTING_WINDOW, Edge::Outside));
+                let from = clock.oldest_within(apart, Edge::Outside);
+                self.steps.push((index, number, from, window_from));
+            }
+        }
+    }
+
+    /// Gives every planned frame of stage `index` to `reach`, a copy of the
+    /// stage's own.
+    pub(super) fn take_in_copy(&self, index: usize, reach: &mut EdgeReach) {
+        for &(stage, frame, from, window_from) in &self.steps {
+            if stage == index {
+                reach.add(frame, from, window_from);
+            }
+        }
+    }
+
+    /// Gives every planned frame to its stages.
+    pub(super) fn take_in(&self, countings: &mut [CountingStage]) {
+        for &(index, frame, from, window_from) in &self.steps {
+            countings[index]
+                .counter
+                .reach_leading_edges(frame, from, window_from);
+        }
+    }
+}
+
+/// Panics unless three times `apart` lasts a counting window or longer, so
+/// that four runs of one direction within a counting window hold two less
+/// than `apart` apart, as the rings take for granted.
+fn assert_spans_a_third_of_a_counting_window(apart: Interval) {
+    let three_times = Interval::fraction(apart.numerator() * 3, apart.denominator());
+    assert!(
+        !COUNTING_WINDOW.is_longer_than(three_times),
+        "the time between leading edges spans a third of a counting window"
+    );
+}
+
+/// Gives frame `number`, the newest on `clock`, to every counting stage that
+/// keeps close leading edges, before any stage records it.
+pub(super) fn reach_leading_edges(
+    countings: &mut [CountingStage],
+    clock: &Clock,
+    number: FrameNumber,
+) {
+    let mut planned = PlannedReach::default();
+    planned.plan(countings, clock, number);
+    planned.take_in(countings);
 }
 
 impl CountingStage {
@@ -1027,17 +1095,26 @@ impl Analyzer {
     /// `detection` within the limits of `rule` and under `admission`, in
     /// rings that can also tell when a pixel has more runs than each limit
     /// of `asked` above 0, added when no rule set before asked for it. With
-    /// `leading_edges`, the rings also keep the close leading edges of that
-    /// many frames.
+    /// `leading_edges`, the rings also keep the leading edges closer than
+    /// that time, and a stage that keeps them for another time is not shared.
+    ///
+    /// # Panics
+    ///
+    /// When three times `leading_edges` is shorter than a counting window:
+    /// the rings then can't tell from a count alone that four runs of one
+    /// direction hold a close pair.
     pub(super) fn counting_stage(
         &mut self,
         detection: Detection,
         rule: &FlashRule,
         asked: [u32; 2],
         admission: AdmissionRule,
-        leading_edges: Option<u32>,
+        leading_edges: Option<Interval>,
         pixels: usize,
     ) -> usize {
+        if let Some(apart) = leading_edges {
+            assert_spans_a_third_of_a_counting_window(apart);
+        }
         let transition_limit = rule.transition_limit();
         let region_pixels = window_of(rule.area.region, self.viewing_condition, &self.format)
             .map_or_else(|| frame_pixels(self.frame), Window::pixels);
@@ -1051,6 +1128,10 @@ impl Analyzer {
                 && stage.transition_limit == transition_limit
                 && stage.merge_interval == rule.merge_interval
                 && stage.admission == admission
+                && (leading_edges.is_none()
+                    || stage
+                        .leading_edges
+                        .is_none_or(|apart| Some(apart) == leading_edges))
         }) {
             // The first places of a larger ring hold the same runs as a
             // smaller ring, so one ring serves every limit of every rule set
@@ -1072,12 +1153,8 @@ impl Analyzer {
             }
             // The close leading edges change no count, so the rule sets
             // that read them share the stage with those that do not.
-            if let Some(frames) = leading_edges {
-                assert!(
-                    stage.leading_edges.is_none_or(|stage| stage == frames),
-                    "one number of frames between leading edges per stage"
-                );
-                changed |= stage.leading_edges.replace(frames).is_none();
+            if let Some(apart) = leading_edges {
+                changed |= stage.leading_edges.replace(apart).is_none();
             }
             if changed {
                 let mut counter = Counter::new(

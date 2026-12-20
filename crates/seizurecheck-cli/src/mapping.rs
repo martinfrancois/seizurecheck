@@ -1963,7 +1963,7 @@ pub(crate) mod tests {
             sampled
                 .lenient_readings_evaluated
                 .iter()
-                .any(|id| id == "nine-frames-are-360-ms")
+                .any(|id| id == "ofcom-pacing-follows-from-the-count")
         );
         assert!(
             synchronized
@@ -1975,7 +1975,7 @@ pub(crate) mod tests {
             !synchronized
                 .lenient_readings_evaluated
                 .iter()
-                .any(|id| id == "nine-frames-are-360-ms")
+                .any(|id| id == "ofcom-pacing-follows-from-the-count")
         );
         let input = report::InputFile {
             name: "pacing.mkv".to_owned(),

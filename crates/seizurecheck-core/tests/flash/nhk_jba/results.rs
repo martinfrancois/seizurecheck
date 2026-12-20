@@ -410,8 +410,8 @@ fn the_rule_set_shares_photometry_and_the_red_stages_with_itu_r() {
     // So it adds two detection stages and two counting stages for luminance
     // transitions to those of the five other rule sets, and no stage for
     // red transitions.
-    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 4, 4, 9]);
-    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 5, 6, 4, 9]);
+    assert_eq!(stage_counts(&WITHOUT_A_TIER, &srgb), [1, 3, 6, 4, 10]);
+    assert_eq!(stage_counts(&RULE_SETS, &srgb), [1, 5, 8, 4, 10]);
     assert_eq!(stage_counts(&WITHOUT_A_TIER, &video), [2, 5, 6, 7, 12]);
     assert_eq!(stage_counts(&RULE_SETS, &video), [2, 7, 8, 7, 12]);
 }

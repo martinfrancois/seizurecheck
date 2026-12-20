@@ -15,6 +15,7 @@
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::{Direction, transitions_mask};
 use crate::bands::Bands;
+use crate::rule_set::Interval;
 
 /// One run, or a pixel's last transition: the frame of the run's first member
 /// or of the transition, its direction, and whether it started after a pause,
@@ -376,16 +377,142 @@ pub(crate) struct Counter {
     last_recorded_frame: FrameNumber,
 }
 
+/// Which frames are less than the time between leading edges before each
+/// recent frame, for the lenient reading of an allowance for leading edges
+/// far enough apart: per frame, the oldest frame less than that time before
+/// it, as the clock works it out, see
+/// `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
+/// Two successive runs of a pixel in one direction are close when the older
+/// one starts at or after that frame of the newer one.
+///
+/// The time is at least a third of the counting window, so four runs of one
+/// direction within a counting window always hold a close pair: three gaps
+/// of that time or more would last a second or more.
+#[derive(Clone, Debug)]
+pub(crate) struct EdgeReach {
+    /// The time between leading edges.
+    apart: Interval,
+    /// The frame of the first entry of `from`.
+    first: FrameNumber,
+    /// The oldest close frame of each frame from `first` on.
+    from: std::collections::VecDeque<FrameNumber>,
+    /// The most frames a counting window of a frame so far held, plus a
+    /// margin for the frames a batch counts before it asks about them.
+    keep: usize,
+}
+
+/// The frames a test of the rings alone can take, see
+/// [`Counter::with_edge_frames`].
+#[cfg(test)]
+const TEST_FRAMES: FrameNumber = 4_096;
+
+impl EdgeReach {
+    /// Frames a batch can count ahead of the frame it asks about, with room
+    /// to spare.
+    const BATCH_MARGIN: usize = 64;
+
+    /// A reach for leading edges `apart` apart, with no frame taken in yet.
+    pub(crate) fn new(apart: Interval) -> Self {
+        Self {
+            apart,
+            first: 0,
+            from: std::collections::VecDeque::new(),
+            keep: 0,
+        }
+    }
+
+    /// The time between leading edges. Two reaches with the same time, fed
+    /// from one clock, tell the same runs close.
+    pub(crate) const fn apart(&self) -> Interval {
+        self.apart
+    }
+
+    /// The reach of a video whose frames each take one frame number per
+    /// `1 / frames` of the time between leading edges: frame `n` reaches
+    /// back to frame `n - frames + 1`. For tests of the rings alone.
+    #[cfg(test)]
+    pub(crate) fn of_frames(frames: u32, newest: FrameNumber) -> Self {
+        let mut reach = Self::new(Interval::fraction(frames, 1));
+        for frame in 1..=newest {
+            reach.add(frame, (frame + 1).saturating_sub(frames).max(1), 1);
+        }
+        reach
+    }
+
+    /// Takes in that frame `frame` reaches back to frame `from` and that its
+    /// counting window starts at frame `window_from`. A frame that was added
+    /// before keeps its entry. Frames the clock skipped between two calls
+    /// get the reach of the next frame, which no run of them can ask for,
+    /// because a frame without a call recorded no run.
+    pub(crate) fn add(&mut self, frame: FrameNumber, from: FrameNumber, window_from: FrameNumber) {
+        let next = self.first + u32::try_from(self.from.len()).expect("frames fit 32 bits");
+        if self.from.is_empty() {
+            self.first = frame;
+        } else if frame < next {
+            debug_assert_eq!(
+                self.from[(frame - self.first) as usize],
+                from,
+                "a frame reaches back to one frame"
+            );
+            return;
+        }
+        let start = if self.from.is_empty() { frame } else { next };
+        for _ in start..=frame {
+            self.from.push_back(from);
+        }
+        let window = (frame - window_from.min(frame)) as usize + 1;
+        self.keep = self.keep.max(window + Self::BATCH_MARGIN);
+        while self.from.len() > self.keep {
+            self.from.pop_front();
+            self.first += 1;
+        }
+    }
+
+    /// The oldest frame that is close to frame `newer`. Frames before the
+    /// kept ones are older than every counting window still asked about, and
+    /// nothing before them is close.
+    ///
+    /// # Panics
+    ///
+    /// When `newer` was not added yet.
+    #[inline]
+    pub(crate) fn oldest_close(&self, newer: FrameNumber) -> FrameNumber {
+        match newer.checked_sub(self.first) {
+            Some(offset) => *self
+                .from
+                .get(offset as usize)
+                .expect("the frame of a run was added to the reach"),
+            None => newer + 1,
+        }
+    }
+
+    /// Whether a run at frame `older` and the next run in its direction at
+    /// frame `newer` are close.
+    #[inline]
+    pub(crate) fn close(&self, older: FrameNumber, newer: FrameNumber) -> bool {
+        older >= self.oldest_close(newer)
+    }
+}
+
+/// Whether a pixel with `active_runs` runs within a counting window has a
+/// close pair in both directions whatever their frames: from 8 runs on each
+/// direction has 4 within less than a second, so two of them are less than
+/// the time between leading edges apart, see [`EdgeReach`].
+#[inline]
+const fn pigeonhole_close(active_runs: u32) -> bool {
+    active_runs >= 8
+}
+
 /// The newest two successive runs of a pixel in each direction that are
-/// closer than a number of frames, for the lenient reading of
-/// `nine-frames-are-360-ms`, see
+/// close, for the lenient reading of an allowance for leading edges far
+/// enough apart, see
 /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`. A
 /// flash's leading edge can be its rise or its fall, so the lenient reading
 /// accepts a pixel whose runs in either direction are far enough apart.
 #[derive(Clone, Debug)]
 struct LeadingEdges {
-    /// Two runs fewer frames apart than this are close.
-    frames: u32,
+    /// Which runs are close.
+    reach: EdgeReach,
     /// Per pixel and direction, in the order of [`Direction::index`], the
     /// older run of the newest close pair, or [`Run::NONE`]. Runs alternate
     /// within a counting window, so a pair found later has the newer older
@@ -393,6 +520,9 @@ struct LeadingEdges {
     /// direction lies within it. Empty with `places`.
     close: Vec<[Run; 2]>,
 }
+
+/// One band's part of the close leading edges of [`LeadingEdges::close`].
+type CloseChunk<'a> = &'a mut [[Run; 2]];
 
 /// Cached per-band as-applied flash area for one ring place.
 #[derive(Clone, Copy, Debug, Default)]
@@ -695,7 +825,7 @@ fn unpack_close_from_bits(
     newest_dir: usize,
     mut starts: u32,
     paused: bool,
-    edge_frames: u32,
+    reach: &EdgeReach,
 ) -> [Run; 2] {
     let mut prev_age: [Option<u32>; 2] = [None; 2];
     let mut close = [Run::NONE; 2];
@@ -705,7 +835,7 @@ fn unpack_close_from_bits(
         let dir = newest_dir ^ (rank & 1);
         if let Some(newer_age) = prev_age[dir]
             && close[dir] == Run::NONE
-            && age - newer_age < edge_frames
+            && reach.close(newest_frame - age, newest_frame - newer_age)
         {
             let pause = paused && starts.is_power_of_two();
             close[dir] =
@@ -752,18 +882,7 @@ fn unpack_run(head: Run, history: Run, place: usize) -> Run {
     Run((frame << 2) | dir | (u32::from(pause) << 1))
 }
 
-#[inline]
-const fn ofcom_pigeonhole_close(active_runs: u32, d: u32, ef: u32) -> bool {
-    active_runs >= 7
-        && d <= (active_runs / 2 - 1) * ef
-            + if (active_runs & 1) != 0 && ef >= 2 {
-                1
-            } else {
-                0
-            }
-}
-
-fn unpack_close(head: Run, history: Run, edge_frames: u32) -> [Run; 2] {
+fn unpack_close(head: Run, history: Run, reach: &EdgeReach) -> [Run; 2] {
     if history.0 & 1 == 0 {
         return [Run::NONE; 2];
     }
@@ -779,7 +898,7 @@ fn unpack_close(head: Run, history: Run, edge_frames: u32) -> [Run; 2] {
         let dir = head_dir ^ (rank & 1);
         if let Some(newer_age) = prev_age[dir]
             && close[dir] == Run::NONE
-            && age - newer_age < edge_frames
+            && reach.close(head_frame - age, head_frame - newer_age)
         {
             let pause = marked && starts.is_power_of_two();
             close[dir] =
@@ -799,7 +918,10 @@ fn unpack_close(head: Run, history: Run, edge_frames: u32) -> [Run; 2] {
 enum CloseSource<'a> {
     None,
     Plane(&'a [[Run; 2]]),
-    Packed { slots: &'a [HeadSlot], frames: u32 },
+    Packed {
+        slots: &'a [HeadSlot],
+        reach: &'a EdgeReach,
+    },
 }
 
 impl CloseSource<'_> {
@@ -808,9 +930,9 @@ impl CloseSource<'_> {
         match self {
             Self::None => None,
             Self::Plane(plane) => Some(plane[index]),
-            Self::Packed { slots, frames } => {
+            Self::Packed { slots, reach } => {
                 let s = slots[index];
-                Some(unpack_close(s.head, s.last, frames))
+                Some(unpack_close(s.head, s.last, reach))
             }
         }
     }
@@ -820,9 +942,9 @@ impl CloseSource<'_> {
         match self {
             Self::None => Self::None,
             Self::Plane(plane) => Self::Plane(&plane[start..start + len]),
-            Self::Packed { slots, frames } => Self::Packed {
+            Self::Packed { slots, reach } => Self::Packed {
                 slots: &slots[start..start + len],
-                frames,
+                reach,
             },
         }
     }
@@ -1250,10 +1372,28 @@ impl<'a> RunSource<'a> {
 }
 
 impl Counter {
+    /// [`Self::new`] for tests of the rings alone, with leading edges less
+    /// than `edge_frames` frames apart close, as [`EdgeReach::of_frames`] says.
+    #[cfg(test)]
+    pub(crate) fn with_edge_frames(
+        width: u32,
+        pixels: usize,
+        limits: &[u32],
+        edge_frames: Option<u32>,
+    ) -> Self {
+        let mut counter = Self::new(width, pixels, limits, None);
+        counter.edges = edge_frames.map(|frames| LeadingEdges {
+            reach: EdgeReach::of_frames(frames, TEST_FRAMES),
+            close: Vec::new(),
+        });
+        counter
+    }
+
     /// Rings for a frame of `pixels` pixels in rows of `width` that can tell
-    /// when a pixel has more runs than each of `limits`, and, when
-    /// `leading_edges` names a number of frames, which pixels have two
-    /// successive runs in one direction fewer frames apart.
+    /// when a pixel has more runs than each of `limits`, and, with
+    /// `leading_edges`, the time between leading edges, which pixels have two
+    /// successive runs in one direction closer than that time, as
+    /// [`Self::reach_leading_edges`] says for each frame.
     ///
     /// # Panics
     ///
@@ -1262,7 +1402,7 @@ impl Counter {
         width: u32,
         pixels: usize,
         limits: &[u32],
-        leading_edges: Option<u32>,
+        leading_edges: Option<Interval>,
     ) -> Self {
         // A pixel has more runs than a limit when the place that many runs
         // back holds one, so a limit is also the index of its place.
@@ -1312,8 +1452,8 @@ impl Counter {
                 .map(|place| AskedPlace { place, newest: 0 })
                 .collect(),
             newest_after_a_pause: 0,
-            edges: leading_edges.map(|frames| LeadingEdges {
-                frames,
+            edges: leading_edges.map(|apart| LeadingEdges {
+                reach: EdgeReach::new(apart),
                 close: Vec::new(),
             }),
             bs_mode: false,
@@ -1586,7 +1726,8 @@ impl Counter {
         let num_bands = self.bs.len();
         let width = usize::try_from(self.width).expect("width fits usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
-        let edge_frames = self.edges.as_ref().map(|e| e.frames);
+        // Taken out while the bands unpack into its close pairs, and put back.
+        let mut edges = self.edges.take();
         let ring = self.ring;
         self.heads = vec![HeadSlot::NONE; self.pixels];
         self.places = (0..ring)
@@ -1598,7 +1739,7 @@ impl Counter {
                 }
             })
             .collect();
-        if let Some(edges) = &mut self.edges {
+        if let Some(edges) = &mut edges {
             edges.close = vec![[Run::NONE; 2]; self.pixels];
         }
         self.uniform = (0..num_bands)
@@ -1616,11 +1757,14 @@ impl Counter {
             })
             .collect();
         let mut head_chunks: Vec<&mut [HeadSlot]> = self.heads.chunks_mut(band_pixels).collect();
-        let mut close_chunks: Vec<Option<&mut [[Run; 2]]>> = if let Some(edges) = &mut self.edges {
-            edges.close.chunks_mut(band_pixels).map(Some).collect()
-        } else {
-            (0..num_bands).map(|_| None).collect()
-        };
+        let (reach, mut close_chunks): (Option<&EdgeReach>, Vec<Option<CloseChunk<'_>>>) =
+            match &mut edges {
+                Some(LeadingEdges { reach, close }) => (
+                    Some(&*reach),
+                    close.chunks_mut(band_pixels).map(Some).collect(),
+                ),
+                None => (None, (0..num_bands).map(|_| None).collect()),
+            };
         let mut place_iters: Vec<Vec<&mut [Run]>> = self
             .places
             .iter_mut()
@@ -1655,13 +1799,14 @@ impl Counter {
             .collect();
         if let Some(bands) = bands {
             bands.run(jobs, |(bs_band, h, mut pl, cl)| {
-                bs_band.unpack_to_dense(ring, edge_frames, h, &mut pl, cl);
+                bs_band.unpack_to_dense(ring, reach, h, &mut pl, cl);
             });
         } else {
             for (bs_band, h, mut pl, cl) in jobs {
-                bs_band.unpack_to_dense(ring, edge_frames, h, &mut pl, cl);
+                bs_band.unpack_to_dense(ring, reach, h, &mut pl, cl);
             }
         }
+        self.edges = edges;
         for cache in &mut self.decoded {
             cache.take();
         }
@@ -1710,7 +1855,7 @@ impl Counter {
         } else {
             CloseSource::Packed {
                 slots: &self.heads,
-                frames: edges.frames,
+                reach: &edges.reach,
             }
         }
     }
@@ -1757,10 +1902,9 @@ impl Counter {
         Some(
             self.decoded_close
                 .get_or_init(|| {
-                    let frames = edges.frames;
                     self.heads
                         .iter()
-                        .map(|slot| unpack_close(slot.head, slot.last, frames))
+                        .map(|slot| unpack_close(slot.head, slot.last, &edges.reach))
                         .collect()
                 })
                 .as_slice(),
@@ -1798,11 +1942,10 @@ impl Counter {
                 }
             }
         }
-        if let Some(edges) = &mut self.edges {
-            let frames = edges.frames;
-            edges.close.resize(self.pixels, [Run::NONE; 2]);
-            for (dst, slot) in edges.close.iter_mut().zip(&self.heads) {
-                *dst = unpack_close(slot.head, slot.last, frames);
+        if let Some(LeadingEdges { reach, close }) = &mut self.edges {
+            close.resize(self.pixels, [Run::NONE; 2]);
+            for (dst, slot) in close.iter_mut().zip(&self.heads) {
+                *dst = unpack_close(slot.head, slot.last, reach);
             }
         }
         for slot in &mut self.heads {
@@ -2114,11 +2257,11 @@ impl Counter {
             self.edges.is_none() || merge_from.is_none(),
             "leading edges are kept only where no run merges"
         );
-        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
-        let keep_floor = match edge_frames {
-            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
-            None => window_from,
-        };
+        let edge_from = self
+            .edges
+            .as_ref()
+            .map(|edges| edges.reach.oldest_close(now));
+        let keep_floor = edge_from.map_or(window_from, |from| window_from.min(from));
         let track_hist =
             if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
                 let span = (now - window_from) as usize + 1;
@@ -2142,7 +2285,7 @@ impl Counter {
         let merge_from = merge_from.filter(|&start| self.direct == 0 || start < now);
         self.prepare_history(hist_span, keep_floor, window_from, merge_from.is_some());
         let direct = self.direct;
-        let record_edge_frames = if direct != 0 { None } else { edge_frames };
+        let record_edge_from = if direct != 0 { None } else { edge_from };
         let mut plane_bands: Vec<_> = self
             .places
             .iter_mut()
@@ -2213,7 +2356,7 @@ impl Counter {
                 window_from,
                 keep_floor,
                 merge_from,
-                edge_frames: record_edge_frames,
+                edge_from: record_edge_from,
                 hist_span,
                 track_hist,
             },
@@ -2355,9 +2498,29 @@ impl Counter {
         self.band_newest.len()
     }
 
-    /// Leading-edge frame span if configured on this counter.
-    pub(crate) fn leading_edge_frames(&self) -> Option<u32> {
-        self.edges.as_ref().map(|e| e.frames)
+    /// Which runs are close leading edges, when the rings keep them.
+    pub(crate) fn leading_edges(&self) -> Option<&EdgeReach> {
+        self.edges.as_ref().map(|edges| &edges.reach)
+    }
+
+    /// Whether the rings keep close leading edges.
+    pub(crate) fn has_leading_edges(&self) -> bool {
+        self.edges.is_some()
+    }
+
+    /// Takes in that frame `frame`, whose counting window starts at frame
+    /// `window_from`, reaches back to frame `from` for close leading edges,
+    /// when the rings keep them. Every frame is taken in before the rings
+    /// record it or answer for it.
+    pub(crate) fn reach_leading_edges(
+        &mut self,
+        frame: FrameNumber,
+        from: FrameNumber,
+        window_from: FrameNumber,
+    ) {
+        if let Some(edges) = &mut self.edges {
+            edges.reach.add(frame, from, window_from);
+        }
     }
 
     /// Allocates ring storage if still lazily empty, so batched band handles can borrow it.
@@ -2958,11 +3121,11 @@ impl Counter {
                 edges.close = vec![[Run::NONE; 2]; self.pixels];
             }
         }
-        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
-        let keep_floor = match edge_frames {
-            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
-            None => window_from,
-        };
+        let edge_from = self
+            .edges
+            .as_ref()
+            .map(|edges| edges.reach.oldest_close(now));
+        let keep_floor = edge_from.map_or(window_from, |from| window_from.min(from));
         let track_hist =
             if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
                 let span = (now - window_from) as usize + 1;
@@ -2986,7 +3149,7 @@ impl Counter {
         let merge_from = merge_from.filter(|&start| self.direct == 0 || start < now);
         self.prepare_history(hist_span, keep_floor, window_from, merge_from.is_some());
         let direct = self.direct;
-        let record_edge_frames = if direct != 0 { None } else { edge_frames };
+        let record_edge_from = if direct != 0 { None } else { edge_from };
         let mut plane_bands: Vec<_> = self
             .places
             .iter_mut()
@@ -3069,7 +3232,7 @@ impl Counter {
                     window_from,
                     keep_floor,
                     merge_from,
-                    record_edge_frames,
+                    record_edge_from,
                     hist_span,
                 ),
             )
@@ -3080,7 +3243,7 @@ impl Counter {
                 window_from,
                 keep_floor,
                 merge_from,
-                edge_frames: record_edge_frames,
+                edge_from: record_edge_from,
                 hist_span,
                 track_hist,
             },
@@ -4120,15 +4283,15 @@ impl Counter {
             if asked.newest < window_from || window_from > LAST_FRAME_NUMBER {
                 return FlashArea::default();
             }
-            let edge_frames = if count_under_readings {
-                self.leading_edge_frames()
+            let edges = if count_under_readings {
+                self.leading_edges()
             } else {
                 None
             };
             let mut area = self.flash_area_at_frame_parallel(
                 None,
                 asked.place,
-                edge_frames,
+                edges,
                 self.bs[0].last_now,
                 window_from,
                 bands,
@@ -4883,7 +5046,9 @@ pub(crate) struct BandRecordPlan {
     pub(crate) window_from: FrameNumber,
     keep_floor: FrameNumber,
     merge_from: Option<FrameNumber>,
-    edge_frames: Option<u32>,
+    /// The oldest frame whose run is close to a run of `now`, when the rings
+    /// keep close leading edges unpacked.
+    edge_from: Option<FrameNumber>,
     hist_span: usize,
     track_hist: bool,
 }
@@ -4900,7 +5065,7 @@ impl BandRecordPlan {
             window_from,
             keep_floor: window_from,
             merge_from: None,
-            edge_frames: None,
+            edge_from: None,
             hist_span,
             track_hist: true,
         }
@@ -5738,7 +5903,7 @@ impl BandRing<'_> {
         let ring_len = self.places.len();
         debug_assert_eq!(self.direct, 1);
         debug_assert!(ring_len <= 11);
-        debug_assert!(plan.edge_frames.is_none() && plan.merge_from.is_none());
+        debug_assert!(plan.edge_from.is_none() && plan.merge_from.is_none());
         if ring_len <= 7 {
             self.record_direct1_into_const_bits::<7>(rise, fall, plan, out_slot, dep_scratch);
         } else {
@@ -5848,7 +6013,7 @@ impl BandRing<'_> {
         out_child_ns_pn: Option<(&mut [u64], &mut [u64])>,
     ) -> bool {
         debug_assert_eq!(self.direct, 1);
-        debug_assert!(plan.edge_frames.is_none() && plan.merge_from.is_none());
+        debug_assert!(plan.edge_from.is_none() && plan.merge_from.is_none());
         if self.bs.is_some() {
             let pr = self.bs_ring;
             let cr = twin.ring.bs_ring;
@@ -5948,7 +6113,7 @@ impl BandRing<'_> {
         dep_scratch: &mut TwinDepScratch,
     ) {
         debug_assert_eq!(self.direct, 1);
-        debug_assert!(plan.edge_frames.is_none() && plan.merge_from.is_none());
+        debug_assert!(plan.edge_from.is_none() && plan.merge_from.is_none());
         debug_assert!(!twins.is_empty() && twins.len() <= 4);
         if self.bs.is_some() {
             self.record_twin_group_bits_bs(
@@ -6703,7 +6868,7 @@ impl BandRing<'_> {
             plan.window_from,
             plan.keep_floor,
             plan.merge_from,
-            plan.edge_frames,
+            plan.edge_from,
             plan.hist_span,
         );
         self.block_newest = band.block_newest;
@@ -8878,7 +9043,7 @@ impl BandRing<'_> {
         if self.direct != 1
             || self.places.len() != N
             || plan.merge_from.is_some()
-            || plan.edge_frames.is_some()
+            || plan.edge_from.is_some()
             || !plan.track_hist
             || self.heads.len() != rise_words.len() * RING_BLOCK
             || rise_words.len() != fall_words.len()
@@ -9145,14 +9310,14 @@ impl BandRing<'_> {
         &self,
         parent: Option<(&Self, &[u64], usize)>,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, super::tier::TierStrongRef<'_>, FrameNumber, bool)>,
         boxes: Option<(super::balance::Boxes, &[u64], &[u64])>,
         window_from: FrameNumber,
         width: usize,
         first_row: usize,
         write_cache: Option<&mut [SnapBlockCache]>,
-        read_cache: Option<(&[SnapBlockCache], Option<u32>)>,
+        read_cache: Option<(&[SnapBlockCache], Option<Interval>)>,
     ) -> Option<BatchOverSnap> {
         if let Some(bs) = self.bs.as_deref() {
             let p_arg = parent.map(|(p, det, _)| (p.bs.as_deref().expect("parent bs"), det));
@@ -9163,7 +9328,7 @@ impl BandRing<'_> {
                 self.bs_blk1,
                 self.bs_ring,
                 place,
-                edge_frames,
+                edges,
                 tier,
                 boxes,
                 self.bs_last_now,
@@ -9300,16 +9465,16 @@ impl BandRing<'_> {
                                 let without = !has_pause || total_runs != place_u32 + 1;
                                 area.include_row(row_y, col, col + span, span);
                                 let mut block_under = [0_u64; 4];
-                                if let Some(ef) = edge_frames {
+                                if let Some(reach) = edges {
                                     let s64 = span as u64;
-                                    if !has_pause && ofcom_pigeonhole_close(active_runs, d, ef) {
+                                    if !has_pause && pigeonhole_close(active_runs) {
                                         block_under = [s64; 4];
                                         for dst in &mut area.under {
                                             *dst += s64;
                                         }
                                     } else {
                                         let run = unpack_run(head_run, slot.last, place);
-                                        let close = unpack_close(head_run, slot.last, ef);
+                                        let close = unpack_close(head_run, slot.last, reach);
                                         let kept = kept_under(run, Some(close), window_from);
                                         for ((dst, bu), &k) in
                                             area.under.iter_mut().zip(&mut block_under).zip(&kept)
@@ -9444,7 +9609,7 @@ impl BandRing<'_> {
                                 col += span;
                                 continue;
                             }
-                            if tier.is_none() && p_ef == edge_frames {
+                            if tier.is_none() && p_ef == edges.map(EdgeReach::apart) {
                                 cached_under = Some(ce.under);
                             } else if let Some((fast_place, strengths, now, _)) = tier {
                                 let fast_u32 = u32::try_from(fast_place).expect("place fits u32");
@@ -9491,7 +9656,7 @@ impl BandRing<'_> {
                                         }
                                     }
                                 }
-                            } else if let Some(ef) = edge_frames {
+                            } else if edges.is_some() {
                                 let mut cm = active_mask;
                                 while cm != 0 {
                                     let k = cm.trailing_zeros() as usize;
@@ -9502,7 +9667,7 @@ impl BandRing<'_> {
                                         let d = (slot.head.frame() - window_from).min(31);
                                         let start_bits = hist & STARTS;
                                         let active_runs = (start_bits << (31 - d)).count_ones();
-                                        if ofcom_pigeonhole_close(active_runs, d, ef) {
+                                        if pigeonhole_close(active_runs) {
                                             pigeon_mask |= 1_u64 << k;
                                         }
                                     }
@@ -9580,7 +9745,7 @@ impl BandRing<'_> {
                                         }
                                     }
                                 }
-                            } else if let Some(ef) = edge_frames {
+                            } else if edges.is_some() {
                                 while cm != 0 {
                                     let k = cm.trailing_zeros() as usize;
                                     cm &= cm - 1;
@@ -9601,7 +9766,7 @@ impl BandRing<'_> {
                                     let has_pause = (hist & PAUSE) != 0;
                                     if !has_pause {
                                         wo_mask |= bit;
-                                        if ofcom_pigeonhole_close(active_runs, d, ef) {
+                                        if pigeonhole_close(active_runs) {
                                             pigeon_mask |= bit;
                                         }
                                     } else if start_bits.count_ones() != place_u32 + 1 {
@@ -9643,7 +9808,7 @@ impl BandRing<'_> {
                                 for (dst, &u) in area.under.iter_mut().zip(&cu) {
                                     *dst += u;
                                 }
-                            } else if let Some(ef) = edge_frames {
+                            } else if let Some(reach) = edges {
                                 let pcnt = u64::from(pigeon_mask.count_ones());
                                 if pcnt > 0 {
                                     block_under = [pcnt; 4];
@@ -9654,7 +9819,7 @@ impl BandRing<'_> {
                                     m &= m - 1;
                                     let slot = h_blk[k];
                                     let run = unpack_run(slot.head, slot.last, place);
-                                    let close = unpack_close(slot.head, slot.last, ef);
+                                    let close = unpack_close(slot.head, slot.last, reach);
                                     let kept = kept_under(run, Some(close), window_from);
                                     for (bu, &flag) in block_under.iter_mut().zip(&kept) {
                                         *bu += u64::from(flag);
@@ -9762,9 +9927,9 @@ impl BandRing<'_> {
                                 0
                             };
                             let without = !has_pause || total_runs != place_u32 + 1;
-                            if let Some(ef) = edge_frames {
+                            if let Some(reach) = edges {
                                 let run = unpack_run(head_run, slot.last, place);
-                                let close = unpack_close(head_run, slot.last, ef);
+                                let close = unpack_close(head_run, slot.last, reach);
                                 let kept = kept_under(run, Some(close), window_from);
                                 for (dst, &flag) in area.under.iter_mut().zip(&kept) {
                                     *dst += u64::from(flag);
@@ -9799,7 +9964,7 @@ impl BandRing<'_> {
                             let left = col + active_mask.trailing_zeros() as usize;
                             let right = col + RING_BLOCK - active_mask.leading_zeros() as usize;
                             area.include_row(row_y, left, right, active_mask.count_ones() as usize);
-                            if edge_frames.is_none() {
+                            if edges.is_none() {
                                 area.under[1] += u64::from(wo_count);
                             }
                             if fast_mask != 0 {
@@ -9854,7 +10019,7 @@ impl BandRing<'_> {
         if area.pixels == 0 {
             return None;
         }
-        if edge_frames.is_none() {
+        if edges.is_none() {
             area.under = [area.pixels, area.under[1], area.pixels, area.under[1]];
         }
         let tier_snap = tier.map(|_| {
@@ -10684,7 +10849,9 @@ impl Counter {
         bands: &Bands,
     ) -> Option<BatchOverSnap> {
         let width = self.width as usize;
-        let edge_frames = self.leading_edge_frames();
+        // A copy, since the rings below borrow the counter.
+        let reach = self.leading_edges().cloned();
+        let edges = reach.as_ref();
         let band_pixels = width * crate::bands::BAND_ROWS;
         let active_mask: Vec<bool> = (0..self.band_newest.len())
             .map(|b| {
@@ -10721,7 +10888,7 @@ impl Counter {
                 ring.over_snapshot_tile(
                     Some((&p_ring, detached[band].as_slice(), 0)),
                     place,
-                    edge_frames,
+                    edges,
                     tier_arg,
                     None,
                     window_from,
@@ -10752,7 +10919,7 @@ impl Counter {
                 ring.over_snapshot_tile(
                     None,
                     place,
-                    edge_frames,
+                    edges,
                     tier_arg,
                     None,
                     window_from,
@@ -10902,7 +11069,7 @@ impl Counter {
         parent_cnt: Option<&[[u64; 6]]>,
         band_idx: usize,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         tier: Option<(usize, super::tier::TierStrongRef<'_>, bool)>,
         boxes_arg: Option<(super::balance::Boxes, &[u64], &[u64])>,
         target_frame: FrameNumber,
@@ -10929,7 +11096,7 @@ impl Counter {
                 first_row,
                 rows,
                 place,
-                edge_frames,
+                edges,
                 tier,
                 boxes_arg,
                 target_frame,
@@ -11130,19 +11297,19 @@ impl Counter {
                                         }
                                     }
                                 }
-                                if let Some(ef) = edge_frames {
+                                if let Some(reach) = edges {
                                     let newest_f = slot.head.frame().min(target_frame);
-                                    let span_d = (newest_f - target_wf).min(31);
                                     let s64 = span as u64;
-                                    if !paused && ofcom_pigeonhole_close(active_runs, span_d, ef) {
+                                    if !paused && pigeonhole_close(active_runs) {
                                         for dst in &mut area.under {
                                             *dst += s64;
                                         }
                                     } else {
                                         let run =
                                             Run::packed(newest_f, Direction::Rising, !without);
-                                        let close =
-                                            unpack_close_from_bits(newest_f, 0, in_win, paused, ef);
+                                        let close = unpack_close_from_bits(
+                                            newest_f, 0, in_win, paused, reach,
+                                        );
                                         let kept = kept_under(run, Some(close), target_wf);
                                         for (dst, &k) in area.under.iter_mut().zip(&kept) {
                                             if k {
@@ -11252,17 +11419,16 @@ impl Counter {
                             let bit = 1_u64 << k;
                             active_mask |= bit;
                             let without = !paused || active_runs != place_u32 + 1;
-                            if let Some(ef) = edge_frames {
+                            if let Some(reach) = edges {
                                 let newest_f = hf.min(target_frame);
-                                let span_d = (newest_f - target_wf).min(31);
-                                if !paused && ofcom_pigeonhole_close(active_runs, span_d, ef) {
+                                if !paused && pigeonhole_close(active_runs) {
                                     for dst in &mut area.under {
                                         *dst += 1;
                                     }
                                 } else {
                                     let run = Run::packed(newest_f, Direction::Rising, !without);
                                     let close =
-                                        unpack_close_from_bits(newest_f, 0, in_win, paused, ef);
+                                        unpack_close_from_bits(newest_f, 0, in_win, paused, reach);
                                     let kept = kept_under(run, Some(close), target_wf);
                                     for (dst, &flag) in area.under.iter_mut().zip(&kept) {
                                         if flag {
@@ -11346,7 +11512,7 @@ impl Counter {
                                     }
                                 }
                             }
-                            if edge_frames.is_none() {
+                            if edges.is_none() {
                                 area.under[1] += wo_count;
                             }
                             if fast_mask != 0 {
@@ -11380,7 +11546,7 @@ impl Counter {
         if area.pixels == 0 {
             return None;
         }
-        if edge_frames.is_none() {
+        if edges.is_none() {
             area.under[0] = area.pixels;
             area.under[2] = area.pixels;
             area.under[3] = area.under[1];
@@ -11427,7 +11593,7 @@ impl Counter {
         &self,
         parent: Option<(&Self, &[Vec<u64>])>,
         place: usize,
-        edge_frames: Option<u32>,
+        edges: Option<&EdgeReach>,
         target_frame: FrameNumber,
         target_wf: FrameNumber,
         bands: &Bands,
@@ -11462,7 +11628,7 @@ impl Counter {
                         first_row,
                         rows,
                         place,
-                        edge_frames,
+                        edges,
                         None,
                         None,
                         target_frame,
@@ -11544,12 +11710,13 @@ impl Counter {
                                     area.include_row(row_y, col, col + span, span);
                                     let active_runs = in_win.count_ones();
                                     let without = !paused || active_runs != place_u32 + 1;
-                                    if let Some(ef) = edge_frames {
+                                    if let Some(reach) = edges {
                                         let newest_f = slot.head.frame().min(target_frame);
                                         let run =
                                             Run::packed(newest_f, Direction::Rising, !without);
-                                        let close =
-                                            unpack_close_from_bits(newest_f, 0, in_win, paused, ef);
+                                        let close = unpack_close_from_bits(
+                                            newest_f, 0, in_win, paused, reach,
+                                        );
                                         let kept = kept_under(run, Some(close), target_wf);
                                         let s64 = span as u64;
                                         for (dst, &k) in area.under.iter_mut().zip(&kept) {
@@ -11618,11 +11785,11 @@ impl Counter {
                                 }
                                 active_mask |= 1_u64 << k;
                                 let without = !paused || active_runs != place_u32 + 1;
-                                if let Some(ef) = edge_frames {
+                                if let Some(reach) = edges {
                                     let newest_f = hf.min(target_frame);
                                     let run = Run::packed(newest_f, Direction::Rising, !without);
                                     let close =
-                                        unpack_close_from_bits(newest_f, 0, in_win, paused, ef);
+                                        unpack_close_from_bits(newest_f, 0, in_win, paused, reach);
                                     let kept = kept_under(run, Some(close), target_wf);
                                     for (dst, &flag) in area.under.iter_mut().zip(&kept) {
                                         if flag {
@@ -11642,7 +11809,7 @@ impl Counter {
                                     right,
                                     active_mask.count_ones() as usize,
                                 );
-                                if edge_frames.is_none() {
+                                if edges.is_none() {
                                     area.under[1] += wo_count;
                                 }
                             }
@@ -11651,7 +11818,7 @@ impl Counter {
                     col += span;
                 }
             }
-            if edge_frames.is_none() {
+            if edges.is_none() {
                 area.under[0] = area.pixels;
                 area.under[2] = area.pixels;
                 area.under[3] = area.under[1];
@@ -12481,7 +12648,7 @@ impl Counter {
                     rb.uniform[blk] = false;
                 }
                 let mut newest = RingNewest::zeroes(ring);
-                match (plan.edge_frames, plan.merge_from) {
+                match (plan.edge_from, plan.merge_from) {
                     (None, None) => rb.record_pixel_plain(
                         local_px,
                         dir,
@@ -12493,13 +12660,13 @@ impl Counter {
                         &mut recorded,
                         newest.as_slice_mut(),
                     ),
-                    (Some(frames), None) => rb.record_pixel_with_edges(
+                    (Some(from), None) => rb.record_pixel_with_edges(
                         local_px,
                         dir,
                         plan.now,
                         plan.window_from,
                         plan.keep_floor,
-                        frames,
+                        from,
                         1,
                         span,
                         &mut recorded,
@@ -14787,15 +14954,16 @@ impl RingBand<'_, '_> {
     }
 
     /// Records the transitions of frame `now` as [`Counter::record`] says,
-    /// for the ring places `asked`. Two runs in one direction fewer than
-    /// `edge_frames` apart are a close pair, when that is given.
+    /// for the ring places `asked`. A run in one direction from frame
+    /// `edge_from` on and the next run in that direction at `now` are a close
+    /// pair, when that is given.
     fn record(
         mut self,
         now: FrameNumber,
         window_from: FrameNumber,
         keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
-        edge_frames: Option<u32>,
+        edge_from: Option<FrameNumber>,
         hist_span: usize,
     ) -> Recorded {
         self.record_in_place(
@@ -14803,7 +14971,7 @@ impl RingBand<'_, '_> {
             window_from,
             keep_floor,
             merge_from,
-            edge_frames,
+            edge_from,
             hist_span,
         )
     }
@@ -14969,7 +15137,7 @@ impl RingBand<'_, '_> {
         &mut self,
         now: FrameNumber,
         window_from: FrameNumber,
-        edge_frames: Option<u32>,
+        edge_from: Option<FrameNumber>,
         span: usize,
     ) -> Recorded {
         let direct = if DIRECT != 0 { DIRECT } else { self.direct };
@@ -15110,14 +15278,14 @@ impl RingBand<'_, '_> {
                 departures[1][second_age as usize] += weight;
                 newest[2] |= prior;
                 prior &= prior.wrapping_sub(1);
-                if direct & 4 != 0 || edge_frames.is_some() {
+                if direct & 4 != 0 || edge_from.is_some() {
                     let flag = marked && prior == 0;
                     let second =
                         Run(((now - second_age) << 2) | (run.0 & 1) | (u32::from(flag) << 1));
                     if direct & 4 != 0 {
                         rest[1][first + offset] = second;
                     }
-                    if edge_frames.is_some_and(|frames| second_age < frames) {
+                    if edge_from.is_some_and(|from| now - second_age >= from) {
                         self.close.as_deref_mut().expect("edge tracking")[first + offset]
                             [direction.index()] = second;
                     }
@@ -15183,20 +15351,20 @@ impl RingBand<'_, '_> {
         window_from: FrameNumber,
         keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
-        edge_frames: Option<u32>,
+        edge_from: Option<FrameNumber>,
         hist_span: usize,
     ) -> Recorded {
         let ring = self.places.len();
         if self.direct != 0 {
             match ring {
-                7 if self.direct == 1 && edge_frames.is_none() => {
+                7 if self.direct == 1 && edge_from.is_none() => {
                     return self.record_packed::<7, 1>(now, window_from, None, hist_span);
                 }
-                11 if self.direct == 1 && edge_frames.is_none() => {
+                11 if self.direct == 1 && edge_from.is_none() => {
                     return self.record_packed::<11, 1>(now, window_from, None, hist_span);
                 }
-                7 => return self.record_packed::<7, 0>(now, window_from, edge_frames, hist_span),
-                11 => return self.record_packed::<11, 0>(now, window_from, edge_frames, hist_span),
+                7 => return self.record_packed::<7, 0>(now, window_from, edge_from, hist_span),
+                11 => return self.record_packed::<11, 0>(now, window_from, edge_from, hist_span),
                 _ => {}
             }
         }
@@ -15244,7 +15412,7 @@ impl RingBand<'_, '_> {
                             window_from,
                             keep_floor,
                             merge_from,
-                            edge_frames,
+                            edge_from,
                             weight,
                             hist_span,
                             &mut recorded,
@@ -15271,7 +15439,7 @@ impl RingBand<'_, '_> {
                 window_from,
                 keep_floor,
                 merge_from,
-                edge_frames,
+                edge_from,
                 hist_span,
                 &mut recorded,
                 newest,
@@ -15301,12 +15469,12 @@ impl RingBand<'_, '_> {
         window_from: FrameNumber,
         keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
-        edge_frames: Option<u32>,
+        edge_from: Option<FrameNumber>,
         hist_span: usize,
         recorded: &mut Recorded,
         newest: &mut [FrameNumber],
     ) {
-        match (edge_frames, merge_from) {
+        match (edge_from, merge_from) {
             (None, None) => {
                 while mask != 0 {
                     let offset = mask.trailing_zeros() as usize;
@@ -15325,7 +15493,7 @@ impl RingBand<'_, '_> {
                     );
                 }
             }
-            (Some(frames), None) => {
+            (Some(from), None) => {
                 while mask != 0 {
                     let offset = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
@@ -15336,7 +15504,7 @@ impl RingBand<'_, '_> {
                         now,
                         window_from,
                         keep_floor,
-                        frames,
+                        from,
                         1,
                         hist_span,
                         recorded,
@@ -15382,7 +15550,7 @@ impl RingBand<'_, '_> {
         direction: Direction,
         now: FrameNumber,
         window_from: FrameNumber,
-        edge: Option<(u32, Direction)>,
+        edge: Option<(FrameNumber, Direction)>,
         weight: i32,
         span: usize,
         recorded: &mut Recorded,
@@ -15456,8 +15624,8 @@ impl RingBand<'_, '_> {
             }
             let flag = pause && prior == 0;
             if place == 2
-                && let Some((frames, dir)) = edge
-                && age < frames
+                && let Some((from, dir)) = edge
+                && frame >= from
             {
                 self.close.as_deref_mut().expect("edge tracking")[pixel][dir.index()] =
                     Run::packed(frame, dir, flag);
@@ -15541,7 +15709,7 @@ impl RingBand<'_, '_> {
         now: FrameNumber,
         window_from: FrameNumber,
         keep_floor: FrameNumber,
-        frames: u32,
+        edge_from: FrameNumber,
         weight: i32,
         hist_span: usize,
         recorded: &mut Recorded,
@@ -15553,7 +15721,7 @@ impl RingBand<'_, '_> {
                 direction,
                 now,
                 window_from,
-                Some((frames, direction)),
+                Some((edge_from, direction)),
                 weight,
                 hist_span,
                 recorded,
@@ -15576,13 +15744,13 @@ impl RingBand<'_, '_> {
 
         if let Some(close) = self.close.as_deref_mut() {
             let head = self.heads[pixel].head;
-            if head != Run::NONE && now - head.frame() < frames {
+            if head != Run::NONE && head.frame() >= edge_from {
                 if head.has_direction(direction) {
                     close[pixel][direction.index()] = head;
                 } else {
                     for plane in &self.places.as_slice()[1..] {
                         let earlier = plane[pixel];
-                        if earlier == Run::NONE || now - earlier.frame() >= frames {
+                        if earlier == Run::NONE || earlier.frame() < edge_from {
                             break;
                         }
                         if earlier.has_direction(direction) {
@@ -15665,13 +15833,13 @@ impl RingBand<'_, '_> {
         window_from: FrameNumber,
         keep_floor: FrameNumber,
         merge_from: Option<FrameNumber>,
-        edge_frames: Option<u32>,
+        edge_from: Option<FrameNumber>,
         weight: i32,
         hist_span: usize,
         recorded: &mut Recorded,
         block_newest: &mut [FrameNumber],
     ) {
-        match (edge_frames, merge_from) {
+        match (edge_from, merge_from) {
             (None, None) => {
                 self.record_pixel_plain(
                     pixel,
@@ -15685,13 +15853,13 @@ impl RingBand<'_, '_> {
                     block_newest,
                 );
             }
-            (Some(frames), None) => self.record_pixel_with_edges(
+            (Some(from), None) => self.record_pixel_with_edges(
                 pixel,
                 direction,
                 now,
                 window_from,
                 keep_floor,
-                frames,
+                from,
                 weight,
                 hist_span,
                 recorded,
@@ -15815,8 +15983,12 @@ mod tests {
             let pixels = width * 17;
             let bands = Bands::new(width);
             for edges in [None, Some(5)] {
-                let mut grouped =
-                    Counter::new(u32::try_from(width).expect("width"), pixels, &[1, 3], edges);
+                let mut grouped = Counter::with_edge_frames(
+                    u32::try_from(width).expect("width"),
+                    pixels,
+                    &[1, 3],
+                    edges,
+                );
                 let mut separate = grouped.clone();
                 // Pre-initialize `separate` with uniform tracking disabled so it always
                 // updates every pixel independently as the reference oracle.
@@ -16154,12 +16326,16 @@ fn check_coarse_counts(
 )]
 fn packed_histogram_and_coarse_counts_match_ordered_planes() {
     let mut seed = 583_960_243_u32;
-    for (edge, local) in [(None, true), (None, false), (Some(9), false)] {
+    // Leading edges 14 frames apart: three times that spans the longest
+    // counting window here, 41 frames, as the time between leading edges
+    // spans a third of a counting window.
+    for (edge, local) in [(None, true), (None, false), (Some(14), false)] {
         for width in [9, 64, 67, 128] {
             let bands = Bands::new(width);
             let pixels = width * 17;
             for limits in [&[6][..], &[3, 6], &[5, 6], &[6, 10], &[4, 6, 10], &[4]] {
-                let mut old = Counter::new(u32::try_from(width).unwrap(), pixels, limits, edge);
+                let mut old =
+                    Counter::with_edge_frames(u32::try_from(width).unwrap(), pixels, limits, edge);
                 let mut packed = old.clone().compact(limits, local);
                 let mut transitions = vec![Some(Direction::Rising); pixels];
                 for now in 1_u32..=121 {
@@ -17573,7 +17749,7 @@ fn record_bs_tile_active_bitmap_pure_expiry_and_cached_det_match_ref() {
             window_from: new_wf,
             keep_floor: 0,
             merge_from: None,
-            edge_frames: None,
+            edge_from: None,
             hist_span: 1,
             track_hist: true,
         };

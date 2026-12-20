@@ -206,7 +206,7 @@ use crate::flash::admission::PackedBandBits;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
 use crate::flash::concurrent::{changed_bounds_from_mask_64, changed_bounds_masked_8_soa};
 use crate::flash::counting::{
-    BandRecordPlan, BandRing, BatchOverSnap, Bounds, FlashArea, Recorded, RunReadings,
+    BandRecordPlan, BandRing, BatchOverSnap, Bounds, EdgeReach, FlashArea, Recorded, RunReadings,
     SnapBlockCache, TwinBandBits, TwinDepScratch,
 };
 use crate::flash::counting::{Counter, WindowBandCheck};
@@ -220,8 +220,8 @@ use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, Tier
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::RedTest;
 use crate::rule_set::{
-    AreaLimit, AreaTest, COUNTING_WINDOW, Comparison, CriticalDifference, LuminanceTransition,
-    MichelsonContrast, StrengthLimit,
+    AreaLimit, AreaTest, COUNTING_WINDOW, Comparison, CriticalDifference, Interval,
+    LuminanceTransition, MichelsonContrast, StrengthLimit,
 };
 use crate::viewing_condition::Window;
 
@@ -277,8 +277,9 @@ pub(super) struct All6BatchPlan {
     need_near_area: Vec<[bool; ALL6_MAX_BATCH_FRAMES]>,
     /// Per `batch_counts` entry, fail ring place (`transition_limit` as `usize`).
     fail_place: Vec<usize>,
-    /// Per `batch_counts` entry, leading-edge frames (`Some(ef)` for Ofcom).
-    edge_frames: Vec<Option<u32>>,
+    /// Per `batch_counts` entry, a copy of the stage's reach for close
+    /// leading edges with the planned frames taken in, when it keeps them.
+    edge_reach: Vec<Option<EdgeReach>>,
     /// Per `batch_counts` entry, whether `over_snapshot_tile` may be needed on frame `f`.
     need_over_area: Vec<[bool; ALL6_MAX_BATCH_FRAMES]>,
     /// Pre-batch conservative `need_over_area` before lazy clearing, so Phase 1 knows when
@@ -307,6 +308,8 @@ pub(super) struct All6BatchPlan {
     deferred_red_mask: u8,
     /// Per-photometry flag indicating whether Pass 1 must pack sparse 1-bit saturated-red bands.
     deferred_red_photo: [bool; 2],
+    /// How far back each planned frame reaches for close leading edges.
+    reach: super::counting::PlannedReach,
 }
 
 /// Reusable per-worker 2-tier `(new_start, paused_new)` bitmask buffer (2×64 words = 1 KiB).
@@ -585,7 +588,9 @@ struct FusedSnapTask {
     parent_ci: Option<usize>,
     ring: usize,
     place: usize,
-    ef: Option<u32>,
+    /// The time between leading edges, when the stage keeps close leading
+    /// edges.
+    ef: Option<Interval>,
     tier: Option<(usize, usize, bool)>,
     balance_di: Option<usize>,
     balance_only: bool,
@@ -615,6 +620,8 @@ struct All6FusedSnapsPlan {
     reuse_balance_pairs: Vec<(usize, usize, usize)>,
     band_tier_undo: BandTierUndo,
     wcag_di: usize,
+    /// Per `batch_counts` entry, as [`All6BatchPlan::edge_reach`] says.
+    edge_reach: Vec<Option<EdgeReach>>,
 }
 
 /// Prepared state for running Phase 1b (`cohorts`, `WCAG`, `Trace`) concurrently with `p1(N+1)`
@@ -1008,7 +1015,7 @@ impl Analyzer {
             .collect();
 
         // Map active twin parents inside `batch_counts`.
-        // `direct == 1` counters store identical `HeadSlot` state regardless of `leading_edge_frames()`
+        // `direct == 1` counters store identical `HeadSlot` state regardless of `leading_edges()`
         // (which is query-only via `unpack_close`), so Ofcom Red (`C11`) pairs cleanly under ITU-R/NHK
         // Red (`C8`).
         let mut twin_parent_pos: Vec<Option<usize>> = vec![None; batch_counts.len()];
@@ -1053,13 +1060,13 @@ impl Analyzer {
         //   `over_snapshot_parallel` and lazy Phase-2 `near_area`!
         let mut min_fp_place = usize::MAX;
         let mut fail_place = Vec::with_capacity(batch_counts.len());
-        let mut edge_frames = Vec::with_capacity(batch_counts.len());
+        let mut edge_reach = Vec::with_capacity(batch_counts.len());
         for &ci in &batch_counts {
             let stage = &self.countings[ci];
             let fp_place = usize::try_from(stage.transition_limit).ok()?;
             min_fp_place = min_fp_place.min(fp_place);
             fail_place.push(fp_place);
-            edge_frames.push(stage.counter.leading_edge_frames());
+            edge_reach.push(stage.counter.leading_edges().cloned());
         }
         // Ensure at most one tiered rule maps to any Phase-1 `batch_counts` entry.
         let mut tier_seen = vec![false; batch_counts.len()];
@@ -1090,6 +1097,7 @@ impl Analyzer {
         let mut sim_clock = clock.clone();
         let mut expected_ts = offered_end;
         let mut frame_plans: Vec<All6FramePlan> = Vec::with_capacity(k_safe);
+        let mut reach = super::counting::PlannedReach::default();
         let base_pos = self.gate.skipped + frames;
         let joint_lookback = self.detections[joint[0]].lookback;
         let plain_lookback = self.detections[plain[1]].lookback;
@@ -1121,13 +1129,7 @@ impl Analyzer {
             if !(1..=26).contains(&hist_span) {
                 return None;
             }
-            for &ci in &batch_counts {
-                if let Some(ef) = self.countings[ci].counter.leading_edge_frames()
-                    && window_from > number.saturating_sub(ef).saturating_add(1)
-                {
-                    return None;
-                }
-            }
+            reach.plan(&self.countings, &sim_clock, number);
             // Ensure no merging stand-in (e.g. ISO) detaches mid-batch.
             for stage in &self.countings {
                 if stage.stand_in.is_some()
@@ -1236,7 +1238,7 @@ impl Analyzer {
             .map(|bpos| {
                 spill_ok
                     && (!currently_exceeding[bpos]
-                        || (edge_frames[bpos].is_none() && !has_tier_bpos[bpos]))
+                        || (edge_reach[bpos].is_none() && !has_tier_bpos[bpos]))
             })
             .collect();
         if spill_ok {
@@ -1352,6 +1354,11 @@ impl Analyzer {
             twin_groups.push((bpos, children, n_children));
         }
 
+        for (copy, &ci) in edge_reach.iter_mut().zip(&batch_counts) {
+            if let Some(copy) = copy {
+                reach.take_in_copy(ci, copy);
+            }
+        }
         Some(All6BatchPlan {
             frames: frame_plans,
             turns,
@@ -1365,7 +1372,7 @@ impl Analyzer {
             near_place,
             need_near_area,
             fail_place,
-            edge_frames,
+            edge_reach,
             need_over_area,
             need_lazy_over,
             spill_ok,
@@ -1379,6 +1386,7 @@ impl Analyzer {
             dual_photo_b_subset_of_a,
             deferred_red_mask,
             deferred_red_photo,
+            reach,
         })
     }
 
@@ -1388,6 +1396,7 @@ impl Analyzer {
         batch: &[(Arc<Frame>, Option<Timestamp>)],
         plan: All6BatchPlan,
     ) -> All6P1Raw {
+        plan.reach.take_in(&mut self.countings);
         self.materialize_detection_stand_ins();
         for &ci in &plan.batch_counts {
             let was_bs = self.countings[ci].counter.is_bitsliced();
@@ -5171,7 +5180,9 @@ fn run_all6_p1_parts(
                                                 .then(|| {
                                                     (
                                                         &scratch.snap_caches[ppos][..t_blocks],
-                                                        plan_ref.edge_frames[ppos],
+                                                        plan_ref.edge_reach[ppos]
+                                                            .as_ref()
+                                                            .map(EdgeReach::apart),
                                                     )
                                                 })
                                         });
@@ -5183,7 +5194,7 @@ fn run_all6_p1_parts(
                                         .over_snapshot_tile(
                                         parent_arg,
                                         fp_place,
-                                        plan_ref.edge_frames[bpos],
+                                        plan_ref.edge_reach[bpos].as_ref(),
                                         tier_arg,
                                         boxes_arg,
                                         fp.window_from,
@@ -6013,7 +6024,7 @@ impl Analyzer {
                         || st.detection != Detection::Luminance(plan.joint[0])
                         || !st.counter.is_spill_eligible()
                         || st.transition_limit != 6
-                        || st.counter.leading_edge_frames().is_some()
+                        || st.counter.has_leading_edges()
                         || wcag_p1b_ready.is_some_and(|(wci, ..)| wci == ci)
                     {
                         return None;
@@ -6034,21 +6045,22 @@ impl Analyzer {
                                 continue;
                             }
                             if ks.kind != crate::rule_set::FlashKind::Luminance
-                            || !ks.cohorts.is_empty()
-                            || rule.tier.is_some()
-                            || rule.extended.is_some()
-                            || rule.small_bursts.is_some()
-                            || rule.rule_set.luminance_flash.area_test() != AreaTest::EachTransition
-                            || rule.rule_set.luminance_flash.transition_limit() != 6
-                            || rule.evaluated.iter().any(|ev| {
-                                matches!(
-                                    ev,
-                                    crate::rule_set::LenientReading::LeadingEdgesFramesApart { .. }
-                                )
-                            })
-                        {
-                            return None;
-                        }
+                                || !ks.cohorts.is_empty()
+                                || rule.tier.is_some()
+                                || rule.extended.is_some()
+                                || rule.small_bursts.is_some()
+                                || rule.rule_set.luminance_flash.area_test()
+                                    != AreaTest::EachTransition
+                                || rule.rule_set.luminance_flash.transition_limit() != 6
+                                || rule.evaluated.iter().any(|ev| {
+                                    matches!(
+                                        ev,
+                                        crate::rule_set::LenientReading::LeadingEdgesApart { .. }
+                                    )
+                                })
+                            {
+                                return None;
+                            }
                             found_rule = true;
                         }
                     }
@@ -6074,7 +6086,7 @@ impl Analyzer {
                     || !plan.red_needs_sparse_dirs[ri]
                     || !st.counter.is_spill_eligible()
                     || st.transition_limit != 6
-                    || st.counter.leading_edge_frames().is_some()
+                    || st.counter.has_leading_edges()
                     || wcag_p1b_ready.is_some_and(|(wci, ..)| wci == ci)
                     || wcag_red_p1b_ready.is_some_and(|(wci, ..)| wci == ci)
                     || trace_p1b_cfg.is_some_and(|(tci, ..)| tci == ci)
@@ -6106,7 +6118,7 @@ impl Analyzer {
                             || rule.evaluated.iter().any(|ev| {
                                 matches!(
                                     ev,
-                                    crate::rule_set::LenientReading::LeadingEdgesFramesApart { .. }
+                                    crate::rule_set::LenientReading::LeadingEdgesApart { .. }
                                 )
                             })
                         {
@@ -6461,7 +6473,7 @@ impl Analyzer {
                         .iter()
                         .any(|&(limit, region)| limit.is_exceeded(active_fail, region));
                     if exceeds_any {
-                        let ef = plan.edge_frames[bpos];
+                        let ef = plan.edge_reach[bpos].as_ref().map(EdgeReach::apart);
                         let wo_lb = active_fail.saturating_sub(paused_ub);
                         let wo_proven_exceeds = newest_pause < fp.window_from
                             || (!self.countings[ci].area_checks.is_empty()
@@ -6808,6 +6820,7 @@ impl Analyzer {
                 reuse_balance_pairs,
                 band_tier_undo,
                 wcag_di,
+                edge_reach: plan.edge_reach.clone(),
             });
 
         let frames_after = self.frames + k as u64;
@@ -6889,6 +6902,9 @@ impl Analyzer {
         next: Option<NextAll6Batch<'_>>,
         window: Option<&super::parallel::ReplayWindow>,
     ) -> All6P1bAndNextOut {
+        if let Some((_, next_plan)) = &next {
+            next_plan.reach.take_in(&mut self.countings);
+        }
         let wcag_p1b_ci = prep.wcag_p1b_ready.map(|(wci, _, _, _)| wci);
         let wcag_red_p1b_ci = prep.wcag_red_p1b_ready.map(|(wci, _, _, _)| wci);
         let trace_p1b_ci = prep.trace_p1b_ready.map(|(tci, _)| tci);
@@ -9185,7 +9201,7 @@ fn run_all6_fused_snaps(
     struct ComputedBandTask {
         ci: usize,
         place: usize,
-        ef: Option<u32>,
+        ef: Option<Interval>,
         bal_di: Option<usize>,
         bal_only: bool,
         t_idx: usize,
@@ -9714,7 +9730,7 @@ fn run_all6_fused_snaps(
                                 first_row,
                                 rows,
                                 task.place,
-                                task.ef,
+                                fs.edge_reach[task.bpos].as_ref(),
                                 tier_arg,
                                 bal_src,
                                 task.target_frame,
@@ -9727,7 +9743,7 @@ fn run_all6_fused_snaps(
                                 parent_cnt,
                                 band_idx,
                                 task.place,
-                                task.ef,
+                                fs.edge_reach[task.bpos].as_ref(),
                                 tier_arg,
                                 bal_src,
                                 task.target_frame,
@@ -10095,7 +10111,7 @@ fn run_fused_snaps_on_band(
     struct ComputedBandTask {
         ci: usize,
         place: usize,
-        ef: Option<u32>,
+        ef: Option<Interval>,
         bal_di: Option<usize>,
         bal_only: bool,
         t_idx: usize,
@@ -10445,7 +10461,7 @@ fn run_fused_snaps_on_band(
                     first_row,
                     rows,
                     task.place,
-                    task.ef,
+                    fs.edge_reach[task.bpos].as_ref(),
                     tier_arg,
                     bal_src,
                     task.target_frame,

@@ -414,7 +414,7 @@ fn a_custom_mix_of_wcag_red_and_ofcom_pacing_discloses_the_unevaluated_count() {
     let reading = rule
         .interpretations
         .iter()
-        .find(|reading| reading.id == "nine-frames-are-360-ms")
+        .find(|reading| reading.id == "ofcom-pacing-follows-from-the-count")
         .unwrap();
     assert!(matches!(
         OFCOM_ANNEX_1.lenient_of(reading),
@@ -435,7 +435,7 @@ fn a_custom_mix_of_wcag_red_and_ofcom_pacing_discloses_the_unevaluated_count() {
     assert!(
         !analysis.results[0]
             .evaluated_for_flash(&failure)
-            .any(|reading| reading.id == "nine-frames-are-360-ms")
+            .any(|reading| reading.id == "ofcom-pacing-follows-from-the-count")
     );
     assert!(
         analysis.results[0]

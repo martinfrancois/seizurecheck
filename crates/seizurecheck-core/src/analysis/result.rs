@@ -520,7 +520,7 @@ impl RuleSetResult {
                 let Lenient::Evaluated(choice) = lenient else {
                     return None;
                 };
-                (!synchronized || !matches!(choice, LenientReading::LeadingEdgesFramesApart { .. }))
+                (!synchronized || !matches!(choice, LenientReading::LeadingEdgesApart { .. }))
                     .then_some(reading)
             })
     }

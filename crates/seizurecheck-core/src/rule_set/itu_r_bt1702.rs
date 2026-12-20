@@ -93,14 +93,17 @@ pub(super) const CHANGING_PATTERN_AREA: AreaLimit = AreaLimit {
 /// ITU-R BT.1702-3 (11/2023).
 ///
 /// The guideline also accepts flashes whose leading edges are 360 ms or more
-/// apart at 50 Hz and 334 ms or more at 60 Hz. That allowance needs no number
-/// here: such flashes never put seven transitions within one second.
+/// apart at 50 Hz and 334 ms or more at 60 Hz. The allowance has no test of
+/// its own: flashes whose rises and falls are both that far apart never put
+/// seven transitions within one second, and flashes paced in one direction
+/// only fail on their count, see
+/// `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
 pub const ITU_R_BT1702_3: RuleSet = RuleSet {
     id: RuleSetId::ItuRBt1702,
     standard: "ITU-R BT.1702-3",
     short_name: "ITU-R BT.1702-3",
     edition: "11/2023",
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex 2 Table 1 gives SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
     // The text sets no level of light for its numbers for HDR content.

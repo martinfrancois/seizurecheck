@@ -341,7 +341,7 @@ impl Found {
             && interpretations.iter().any(|reading| {
                 matches!(
                     rule_set.lenient_of(reading),
-                    Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
+                    Lenient::Evaluated(LenientReading::LeadingEdgesApart { .. })
                 )
             })
         {

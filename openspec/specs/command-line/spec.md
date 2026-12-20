@@ -1260,8 +1260,8 @@ model of each verdict. Why:
 
 #### Scenario: What the summary leaves to the reports
 
-- **WHEN** a video fails Ofcom only because its leading edges are 9 frames apart at 30 frames per
-  second
+- **WHEN** a video fails Ofcom only because its rises alone are 360 ms or more apart, at 30
+  frames per second
 - **THEN** the HTML report says the failure rests on one interpretation alone, and the summary
   does not
 

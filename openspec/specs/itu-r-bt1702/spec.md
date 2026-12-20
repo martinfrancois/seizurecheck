@@ -67,12 +67,13 @@ the flash area is more than 25% of the pixels of the frame. An area of exactly 2
 - **WHEN** 518,401 pixels have seven transitions within one second
 - **THEN** the rule set fails, and the failure names Annex 1, Guideline 1
 
-### Requirement: The pacing allowances follow from the count
+### Requirement: The pacing allowances apply when both directions are far enough apart
 
 ITU-R BT.1702-3 (11/2023), Annex 1, Guideline 1 accepts flashes whose leading edges are 360 ms
 or more apart at 50 Hz and 334 ms or more at 60 Hz. seizurecheck SHALL have no separate test for
-this: such flashes never put seven transitions within one second. This is an interpretation,
-recorded in ADR 0157.
+this, so a pixel SHALL fail on its count alone: when the rises and the falls are both that far
+apart, seven transitions never fall within one second; when only one direction is, they can, and
+the count still applies. This is an interpretation, recorded in ADR 0157 and ADR 0449.
 
 #### Scenario: Leading edges 360 ms apart at 50 frames per second
 
@@ -379,3 +380,41 @@ text does not name such content. This is an interpretation, recorded in ADR 0441
   curve, on every frame at 10 frames a second for 3 seconds
 - **THEN** the rule set fails, each failure names the sRGB curve, and the rule set passes under
   the lenient reading
+
+### Requirement: The leading-edge allowance is read leniently in either direction
+
+Every verdict under the rule set SHALL list `pacing-follows-from-the-count`, and its lenient
+reading SHALL be evaluated: a pixel whose runs in either direction are each at least 334 ms apart
+on the frames' times within the counting window is acceptable. This is an interpretation,
+recorded in ADR 0449.
+
+#### Scenario: Rises 360 ms apart with close falls
+
+- **WHEN** the whole frame rises at frames 2, 11, 20 and 29 at 25 frames per second, falls one
+  frame before each later rise and falls again at frame 34
+- **THEN** the rule set fails, each failure rests on `pacing-follows-from-the-count` alone, and
+  the video would pass under the lenient readings
+- **AND** the same holds at 30 frames per second with the rises 11 frames apart and at 50 frames
+  per second with the rises 18 frames apart
+
+#### Scenario: One direction 334 ms apart at each frame rate
+
+- **WHEN** the rises, or the falls, of seven transitions within one second are the fewest whole
+  frames apart that last 334 ms or more, at 24, 24,000/1,001, 25, 30,000/1,001, 30, 50,
+  60,000/1,001, 60 or 120 frames per second
+- **THEN** the rule set fails, and each failure rests on `pacing-follows-from-the-count` alone
+- **AND** with one frame less no failure rests on it
+
+#### Scenario: One direction 334 ms and 333 ms apart
+
+- **WHEN** the rises of seven transitions within one second are 334 frames apart at 1,000 frames
+  per second
+- **THEN** each failure rests on `pacing-follows-from-the-count` alone
+- **AND** at 333 frames none does
+
+#### Scenario: Variable frame times
+
+- **WHEN** frames come 17, 33 and 50 ms apart in turn, with an extra frame at each change, and the
+  rises of seven transitions within one second are 334 ms apart
+- **THEN** each failure rests on `pacing-follows-from-the-count` alone
+- **AND** with the rises 333 ms apart none does
