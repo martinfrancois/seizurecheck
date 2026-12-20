@@ -3,6 +3,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
 
 use crate::colour::ColourTags;
@@ -65,6 +66,11 @@ pub struct VideoInfo {
     /// Which parts of the colour description the file states. The others were filled in by the
     /// rule for files without colour tags, which a report lists as an interpretation.
     pub tagged: ColourTags,
+    /// For a PNG that states a gamma, which its frames are given as [`Transfer::PngGamma`]: the
+    /// transfer function FFmpeg's tag names for that value, a display gamma of 2.2 or 2.8 for
+    /// two narrow ranges of values, which a player that goes by FFmpeg's tags shows. `None` for
+    /// every other value and every other file.
+    pub png_gamma_tag: Option<Transfer>,
     /// The time base of the timestamps of the yielded frames. It is finer than the container's
     /// when the container cannot hold the exact frame times.
     pub time_base: TimeBase,

@@ -436,6 +436,10 @@ pub(crate) fn photometric_model(model: PhotometricModel) -> String {
         Curve::OfcomTable => format!("Ofcom's voltage table, white at {peak} cd/m2"),
         Curve::Gamma22 => format!("a display with a gamma of 2.2, white at {peak} cd/m2"),
         Curve::Gamma28 => format!("a display with a gamma of 2.8, white at {peak} cd/m2"),
+        Curve::PngGamma => format!(
+            "a display with {}, white at {peak} cd/m2",
+            format::png_power(model.stated_gamma)
+        ),
         Curve::Pq => format!("the PQ curve at the luminance it codes, up to {peak} cd/m2"),
         Curve::Hlg => format!("an HLG reference display with its peak at {peak} cd/m2"),
     }

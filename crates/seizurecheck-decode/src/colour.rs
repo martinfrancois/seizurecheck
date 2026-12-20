@@ -9,7 +9,7 @@
 use std::fmt;
 
 use ffmpeg_next::color;
-use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use seizurecheck_core::colour::{ColourDescription, Matrix, PngGamma, Primaries, Range, Transfer};
 
 use crate::error::{ColourProperty, DecodeError};
 
@@ -300,6 +300,19 @@ pub(crate) fn describe(
             .unwrap_or(if rgb { Range::Full } else { Range::Narrow }),
     };
     Ok((description, tagged))
+}
+
+/// Gives the frames of a PNG that states `gamma` the transfer function of that gamma, which the
+/// file states, in `description` and `tagged`. Returns the transfer function FFmpeg's tag named
+/// for the value before, or `None` where it named none. Why:
+/// `docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md`.
+pub(crate) fn with_png_gamma(
+    gamma: PngGamma,
+    description: &mut ColourDescription,
+    tagged: &mut ColourTags,
+) -> Option<Transfer> {
+    description.transfer = Transfer::PngGamma(gamma);
+    tagged.transfer.replace(Transfer::PngGamma(gamma))
 }
 
 /// Whether a grey picture is R', G' and B' at once: [`describe`] gives it the identity matrix

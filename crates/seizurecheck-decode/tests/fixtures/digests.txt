@@ -10,7 +10,9 @@ fd7f25c56d6c31ba9d956c9ad3a188920bf2a83313f5398b67e9cee8a0179727  apng-delays-of
 f55719365336e0b1dedb83b6425a3bb1af1fb8fabad3111e5a8c2bab637f3ceb  apng-delays-of-a-thirtieth.apng
 591cf23ffa809903a13245598a00caee86e5e6a6cf26d96a06a53c437285b566  apng-display-p3-and-gama.apng
 dbc987e4e3ff88d6e9cd72dd5ac7a9f598a49b7fd895cd41c76fe8a85a4bcc2a  apng-frames-of-two-chunks.apng
-354da16f1a8657311cd793402b1004763385821919a43463cf31cce34dcc5621  apng-gama-of-1-over-2.2.apng
+aee3d7b67b78133762aa80e86f3df40f12f6f1add432c6f82f636c5042a6c6eb  apng-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng
+aee3d7b67b78133762aa80e86f3df40f12f6f1add432c6f82f636c5042a6c6eb  apng-gama-of-1-over-1.8.apng
+e0db36dfbdb2249833db3d278cebc65fa73c31b5e156bcc3601264bddf0b2a52  apng-gama-of-1-over-2.2.apng
 23d2156c286516e1b5797b888d318b0d971a282375232dedcbce08b4a6250c42  apng-gama-of-zero.apng
 22db87d966605c175bb6b500619bb7b044f6c2c64108c14b9742219ee89fc110  apng-gray-8.apng
 2d89cfee95cc4c21d7cef7a77147d559379861a29066292afbbcda7742906b96  apng-graya-16.apng
@@ -457,6 +459,7 @@ refused  not-read-idct-arithmetic.m2v
 refused  pixel-format-changes.h264
 refused  pixel-format-changes.m2v
 refused  playlist.ffconcat
+a4fa82a16df70f6e7b04fa459101cca0d384755a8db8b959423fe6522772e482  png-gama-of-1-over-1.8.png
 e5d52044c8da71442068dfdf451896c0e779af8a7e78c7dfab0453c720e105c0  portrait-coarse-stripes-stored-on-its-side.mov
 e5d52044c8da71442068dfdf451896c0e779af8a7e78c7dfab0453c720e105c0  portrait-coarse-stripes-stored-on-its-side.mp4
 35ea677c7dc55ebfee23ad427a002aa2d289ade116b846e5ccf4450ad7a3d389  portrait-coarse-stripes-stored-upright.mp4
@@ -603,9 +606,6 @@ refused  unproven-field-picture.m2v
 refused  unproven-frame-rate-after-none.hevc
 refused  unproven-full-range-after-no-colour-description.h264
 refused  unproven-gama-chunk-of-five-bytes.apng
-refused  unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng
-refused  unproven-gama-of-1-over-1.8.apng
-refused  unproven-gama-of-1-over-1.8.png
 refused  unproven-group-that-starts-with-a-p-picture.m2v
 refused  unproven-h264-no-transfer-message-after-one.h264
 refused  unproven-h264-other-transfer-message.h264

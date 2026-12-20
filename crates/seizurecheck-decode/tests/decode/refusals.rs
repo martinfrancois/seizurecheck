@@ -411,28 +411,6 @@ fn colour_tags_without_a_description_are_refused_by_name() {
     }
 }
 
-/// FFmpeg's decoder names a transfer function for four ranges of values of a `gAMA` chunk and
-/// hands on the frames of every other value as if the file stated none. Each of the files
-/// states 55,556, which is 1 / 1.8: an animated PNG with the chunk before its first `fcTL`
-/// chunk, one with the chunk after it, and a still picture. Why they are not read as sRGB:
-/// docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md.
-#[test]
-fn a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_is_not_read() {
-    for name in [
-        "unproven-gama-of-1-over-1.8.apng",
-        "unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng",
-        "unproven-gama-of-1-over-1.8.png",
-    ] {
-        assert_eq!(
-            not_read(name),
-            "the gAMA chunk of the PNG states a gamma of 0.55556, and FFmpeg gives the frames no \
-             transfer function to measure it with",
-            "{name}"
-        );
-        assert_eq!(error_of(name).0, 0, "{name}");
-    }
-}
-
 #[test]
 fn an_unsupported_profile_or_incomplete_cicp_stops_the_animation_before_its_first_frame() {
     for (name, reason) in [

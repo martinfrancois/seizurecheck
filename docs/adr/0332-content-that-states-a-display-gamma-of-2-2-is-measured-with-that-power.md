@@ -16,6 +16,10 @@ Narrowed by [ADR 0433](0433-a-file-that-states-a-display-gamma-is-also-measured-
 a file tagged code 4 or code 5 is measured on the display it states and on the BT.1886 display
 of a television, and code 5 gets a 2.8 power of its own.
 
+Narrowed by [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md):
+a PNG whose `gAMA` chunk FFmpeg reads as code 4 is measured with the power that chunk states,
+and on the sRGB curve as well.
+
 ## Context and Problem Statement
 
 [ADR 0075](0075-colour-tags-are-taken-as-stated-or-refused-by-name.md) counted seven transfer

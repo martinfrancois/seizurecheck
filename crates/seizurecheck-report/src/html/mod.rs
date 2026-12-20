@@ -947,6 +947,7 @@ mod tests {
             photometric_model: PhotometricModel {
                 curve: Curve::Bt1886,
                 peak_cd_m2: 200,
+                stated_gamma: None,
             },
             count_limits: vec![CountLimit {
                 kind: FailureKind::LuminanceFlash,

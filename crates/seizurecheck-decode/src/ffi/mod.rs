@@ -33,6 +33,7 @@ use ffmpeg_sys_next as sys;
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, frame, media, picture};
+use seizurecheck_core::colour::PngGamma;
 use seizurecheck_core::frame::FieldOrder;
 use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
@@ -48,7 +49,7 @@ use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::orientation::DisplayMatrix;
 use crate::picture_metadata::{FieldCondition, Unproved};
-use crate::png::{AnimationHeader, ColourChunks, Gamma, StatedGamma};
+use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
@@ -314,6 +315,9 @@ pub(crate) struct FrameFacts {
     pub(crate) duration: i64,
     /// The four colour tags.
     pub(crate) tags: Tags,
+    /// The gamma a PNG states where its frames carry FFmpeg's transfer tag for that gamma or
+    /// none, as `Source::stated_png_gamma` reads it.
+    pub(crate) png_gamma: Option<PngGamma>,
     /// Whether the frame holds two fields.
     pub(crate) interlaced: bool,
     /// Whether the top field of an interlaced frame is first in time.
@@ -462,14 +466,6 @@ fn carries_a_coded_alpha_picture(codec: codec::Id, packet: &Packet) -> bool {
 /// Why a PNG whose `gAMA` chunks before its picture data are not read gets no frames.
 fn one_gamma(stated: StatedGamma) -> Result<(), String> {
     stated.map(drop).map_err(|unread| unread.to_string())
-}
-
-/// Why a PNG that states `gamma`, and whose frames carry no transfer tag, is not read.
-fn gamma_without_a_transfer_tag(gamma: Gamma) -> String {
-    format!(
-        "the gAMA chunk of the PNG states a gamma of {gamma}, and FFmpeg gives the frames no \
-         transfer function to measure it with"
-    )
 }
 
 /// The enumerator a stored colour tag stands for, looked up by its number. An enumerator a
@@ -2091,24 +2087,28 @@ impl Source {
         error.filter(|&code| code < 0)
     }
 
-    /// The gamma the PNG states, where the frame carries no transfer tag: FFmpeg names a
-    /// transfer function for four ranges of values of a `gAMA` chunk and hands on every other
-    /// value without one. Reading such a frame as sRGB, as a PNG without colour chunks is read,
-    /// would measure another picture than a viewer that follows the chunk shows. See
-    /// `docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md`.
-    fn gamma_without_a_transfer_tag(
-        &self,
-        transfer: Tag<color::TransferCharacteristic>,
-    ) -> Option<Gamma> {
-        if transfer != Tag::Named(color::TransferCharacteristic::Unspecified) {
-            return None;
-        }
-        let stated = match &self.packet_rule {
-            PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => chunks.gamma(),
-            PacketRule::Apng { header, .. } => header.gamma(),
-            _ => Ok(None),
+    /// The gamma the PNG states, where the frame carries the transfer tag FFmpeg derives from
+    /// it or none. FFmpeg names transfer code 4 or 5 for two narrow ranges of values of a `gAMA`
+    /// chunk, refuses two more by name, and hands on every other value without a tag. A viewer
+    /// that follows the chunk shows the stated power in each case, so the frames are measured
+    /// with it. A tag beside a `cICP` chunk comes from that chunk, which the PNG specification
+    /// puts before the gamma. See
+    /// `docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md`.
+    fn stated_png_gamma(&self, transfer: Tag<color::TransferCharacteristic>) -> Option<PngGamma> {
+        use color::TransferCharacteristic as Stated;
+        let (stated, cicp) = match &self.packet_rule {
+            PacketRule::Png(chunks) | PacketRule::PngPipe { chunks, .. } => {
+                (chunks.gamma(), chunks.cicp())
+            }
+            PacketRule::Apng { header, .. } => (header.gamma(), header.cicp()),
+            _ => return None,
         };
-        stated.ok().flatten()
+        let from_the_gamma = match transfer {
+            Tag::Named(Stated::Unspecified) => true,
+            Tag::Named(Stated::GAMMA22 | Stated::GAMMA28) => !cicp,
+            _ => false,
+        };
+        stated.ok().flatten().filter(|_| from_the_gamma)
     }
 
     /// FFmpeg reads the header once, then forgets sRGB, cICP and iCCP before the
@@ -2186,9 +2186,7 @@ impl Source {
             return Err(self.not_read(reason.to_owned()));
         }
         let tags = self.png_tags(&frame, tags)?;
-        if let Some(gamma) = self.gamma_without_a_transfer_tag(tags.transfer) {
-            return Err(self.not_read(gamma_without_a_transfer_tag(gamma)));
-        }
+        let png_gamma = self.stated_png_gamma(tags.transfer);
         if self.exporting_motion_vectors && frame.kind() != picture::Type::B {
             self.exporting_motion_vectors = false;
             // FFmpeg returns the first I or P picture after every B picture before the stream's
@@ -2221,6 +2219,7 @@ impl Source {
             best_effort: frame.timestamp(),
             duration,
             tags,
+            png_gamma,
             interlaced: frame.is_interlaced(),
             top_field_first: frame.is_top_first(),
             repeated_fields,

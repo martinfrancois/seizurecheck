@@ -389,19 +389,28 @@ content with can depend on its light, see numbers for HDR content.
 _Avoid_: HDR video when a file's brightness is meant, wide colour gamut
 
 **Content that states a display gamma of 2.2**:
-Content whose colour description has transfer code 4 of ITU-T H.273, which FFmpeg also gives a PNG
-whose `gAMA` chunk states 1 / 2.2. It is SDR content and not SDR video. Its photometric model is a
+Content whose colour description has transfer code 4 of ITU-T H.273. A PNG whose `gAMA` value
+FFmpeg turns into this code is a PNG that states a gamma instead. It is SDR content and not SDR
+video. Its photometric model is a
 2.2 power where a rule set measures SDR video on the BT.1886 display, and the Ofcom table model
 under Ofcom and ISO. Content that states a display gamma of 2.8, transfer code 5, is the same with
 a 2.8 power. Both are measured on a television as well.
 _Avoid_: Gamma 2.2 video, BT.470 System M content
 
+**PNG that states a gamma**:
+A PNG whose `gAMA` chunk before its picture data has a value other than 0, with no `iCCP` chunk
+there and no transfer tag from an `sRGB` or a `cICP` chunk. Its photometric model is a power of
+1 / gamma under every rule set. It is SDR content.
+_Avoid_: Gamma-corrected PNG, PNG with gamma 1.8
+
 **Stated display and television**:
-The two displays content that states a display gamma is measured on, under the rule sets whose
+The displays content that states a display gamma is measured on, under the rule sets whose
 photometric model differs between them. The stated display is the power the transfer code names;
-the television is the BT.1886 display, which shows every SDR signal whatever its tag says. A rule
-set fails when either fails, and each failure names the display it was measured on.
-_Avoid_: Second photometry, alternative display, reading, for the measurement on the television
+the television is the BT.1886 display, which shows every SDR signal whatever its tag says. A PNG
+that states a gamma has its power as the stated display, and is measured on the sRGB curve too,
+and with FFmpeg's display gamma and on a television where FFmpeg's tag names one. A rule set fails
+when any display fails, and each failure names the display it was measured on.
+_Avoid_: Second photometry, alternative display, reading, for the measurement on another display
 
 **Code value**:
 The whole number a file stores for one component of one pixel, from 0 to the highest value of its

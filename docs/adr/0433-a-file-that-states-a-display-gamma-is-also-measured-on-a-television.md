@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A file that states a display gamma is also measured on a television
 
+Narrowed by [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md):
+a PNG whose `gAMA` chunk FFmpeg reads as code 4 or code 5 is measured with the power that chunk
+states, with the tag's display gamma, on a television and on the sRGB curve.
+
 ## Context and Problem Statement
 
 This record narrows

@@ -289,6 +289,7 @@ pub fn itu() -> RuleSetResult {
         photometric_model: PhotometricModel {
             curve: Curve::Bt1886,
             peak_cd_m2: 200,
+            stated_gamma: None,
         },
         evidence_notes: vec![red_distance_note()],
         pattern_rule: true,
@@ -356,6 +357,7 @@ pub fn wcag() -> RuleSetResult {
         photometric_model: PhotometricModel {
             curve: Curve::Srgb,
             peak_cd_m2: 200,
+            stated_gamma: None,
         },
         evidence_notes: vec![red_distance_note()],
         pattern_rule: false,
@@ -399,6 +401,7 @@ pub fn nhk() -> RuleSetResult {
         photometric_model: PhotometricModel {
             curve: Curve::Pq,
             peak_cd_m2: 10_000,
+            stated_gamma: None,
         },
         evidence_notes: vec![],
         pattern_rule: true,
@@ -562,6 +565,7 @@ pub fn iso() -> RuleSetResult {
         photometric_model: PhotometricModel {
             curve: Curve::OfcomTable,
             peak_cd_m2: 200,
+            stated_gamma: None,
         },
         evidence_notes: vec![red_distance_note()],
         pattern_rule: true,
