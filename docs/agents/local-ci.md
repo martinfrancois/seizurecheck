@@ -83,8 +83,8 @@ The checks, in the order `ci/check.sh` runs them:
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
-| Shell script lint | `shellcheck` on `ci/check.sh`, `ci/run`, `ci/in-container.sh`, `ci/issue.sh` and its tests, the script that generates the decoder fixtures, the Trace vendoring script and the three scripts of the README's demo |
-| The issue script's corrections and audit | `bats ci/tests`, against a stand-in for `gh` that answers from the issues each test writes |
+| Shell script lint | `shellcheck` on the CI scripts and their tests, the decoder fixture generator, the Trace vendoring script, the release installer and the three scripts of the README's demo |
+| Issue handling, test parts, platform checks and run reuse | `bats ci/tests` with stand-ins for `gh` and `cargo` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline harmless` |
@@ -151,7 +151,11 @@ The repository is public, so GitHub runs these jobs at no cost:
   part runs `ci/run ci/check.sh all <part> ubuntu-24.04`. On macOS and Windows it runs
   `ci/check.sh platform <part> <os>`, which fetches the FFmpeg libraries of the platform and runs Clippy
   in part 0 and the part's tests. The other checks read text that is the same everywhere and run
-  in part 0 on Linux only. The job `Check on <os>` passes when every part of its platform passed.
+  in part 0 on Linux only. The job `Check on <os>` runs `ci/check-parts.sh` to check the
+  latest attempt of each part, even when only the summary ran again. If GitHub fails to return
+  the jobs or omits a part or its conclusion, the script waits ten seconds between reads, up
+  to seven reads in all. A failed or cancelled part fails the check immediately. The check
+  passes only when one complete response shows that every required part succeeded.
 - A push to `main` first looks for a run of a pull request, or a run by hand, that passed all
   three platforms on the same tree. `ci/passed-run.sh` finds it through the artifact
   `passed-<os>-<tree>` that each passing `Check on <os>` job saves. When one exists, the push
