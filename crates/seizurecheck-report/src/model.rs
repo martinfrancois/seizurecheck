@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "2.0";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -73,9 +73,9 @@ impl Report {
     /// alone without naming one or names one without saying so, a failure rests on or lists a
     /// lenient reading that its interpretation's `lenient_reading` contradicts, the verdict under
     /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
-    /// kind, a stripe period lacks the figure from the farthest default distance under the
-    /// default viewing condition or a size shown at, or gives one under a stated viewing
-    /// condition, two stretches of
+    /// kind, a stripe period lacks the figure where the coarse end of the band is taken under
+    /// the default viewing condition, a size shown at or a screen stated by its diagonal, or
+    /// gives one for a screen stated by its width and height, two stretches of
     /// one kind overlap, a rule set gives two count limits with one kind and effect, a rule
     /// set appears twice, or a failure or warning names the measurement that found it, which
     /// only [`Report::measured_both_ways`] takes.
@@ -150,7 +150,7 @@ impl Report {
         if input.name.contains(['/', '\\']) {
             return Err(ReportError::NameHoldsDirectory { name: input.name });
         }
-        let two_distances = !matches!(viewing_condition, ViewingCondition::Stated { .. });
+        let two_viewings = viewing_condition.has_a_second_viewing_for_patterns();
         let mut seen = std::collections::BTreeSet::new();
         for rule_set in &rule_sets {
             if !seen.insert(rule_set.id.as_str()) {
@@ -159,7 +159,7 @@ impl Report {
                 });
             }
             rule_set.check()?;
-            if !rule_set.stripe_periods_fit(two_distances) {
+            if !rule_set.stripe_periods_fit(two_viewings) {
                 return Err(ReportError::StripePeriodContradictsViewingCondition {
                     rule_set: rule_set.id.clone(),
                 });
@@ -539,7 +539,8 @@ pub enum ViewingCondition {
         /// The diagonal in millimetres when the user gave one, or null for a width and height.
         screen_diagonal_mm: Option<Number>,
         /// Width of the screen's picture in millimetres, to the micrometre: the width the user
-        /// gave, or for a diagonal the width of a picture of the video's own shape.
+        /// gave, or for a diagonal the width of a picture of the video's own shape. The flash
+        /// windows and the fine end of the pattern band are taken on this picture.
         screen_width_mm: Number,
         /// Height of the screen's picture in millimetres, in the same way.
         screen_height_mm: Number,
@@ -586,6 +587,19 @@ impl ViewingCondition {
             }
             Self::Default { .. } | Self::Stated { .. } => false,
         }
+    }
+
+    /// Whether the coarse end of the pattern band comes from another viewing than the fine
+    /// end: the farthest default distance, or a 16:9 screen of a stated diagonal turned the
+    /// other way. A screen stated by its width and height has one picture and one distance.
+    pub(crate) const fn has_a_second_viewing_for_patterns(&self) -> bool {
+        !matches!(
+            self,
+            Self::Stated {
+                screen_diagonal_mm: None,
+                ..
+            }
+        )
     }
 }
 
@@ -1090,14 +1104,14 @@ impl RuleSetResult {
             .any(|pair| pair[0].kind == pair[1].kind && pair[0].end.is_after(pair[1].start))
     }
 
-    /// Whether each stripe period of a pattern failure gives the figure from the farthest
-    /// default distance exactly when the viewing condition has two distances, the default one.
-    fn stripe_periods_fit(&self, two_distances: bool) -> bool {
+    /// Whether each stripe period of a pattern failure gives the figure where the coarse end of
+    /// the band is taken exactly when the viewing condition takes it from a second viewing.
+    fn stripe_periods_fit(&self, two_viewings: bool) -> bool {
         self.failures
             .iter()
             .filter_map(|failure| failure.pattern.as_ref())
             .flat_map(|found| [found.shortest_period, found.longest_period])
-            .all(|period| period.cycles_per_degree_from_farthest.is_some() == two_distances)
+            .all(|period| period.cycles_per_degree_at_coarse_end.is_some() == two_viewings)
     }
 
     fn has_two_limits_for_one_kind(&self) -> bool {
@@ -1482,16 +1496,17 @@ pub struct StripePeriod {
     /// The mean period along the scan line with the shortest one, in pixels of the frame, in
     /// steps of 1/16 pixel, rounded down.
     pub pixels: Number,
-    /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from
-    /// the stated viewing distance or from the nearest default one. Under a size shown at of
-    /// another shape than the frame, which the page stretches, it is a lower bound: it is taken
-    /// along the direction in which the page draws a pixel larger, not along the stripes.
+    /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000, at
+    /// the fine end of the band. This uses the stated picture and distance or the nearest
+    /// default distance. When the page stretches the picture, the direction in which it draws
+    /// a pixel larger gives a lower bound for the stripes in their own direction.
     pub cycles_per_degree: Number,
-    /// The same from the farthest default viewing distance. Null under a stated viewing
-    /// condition, which has one distance. Under a size shown at of another shape than the frame
-    /// it is an upper bound: it is taken along the direction in which the page draws a pixel
-    /// smaller.
-    pub cycles_per_degree_from_farthest: Option<Number>,
+    /// The same at the coarse end of the band, from the farthest default viewing distance
+    /// or on a 16:9 screen of the stated diagonal turned the other way. When the page
+    /// stretches the picture, the direction in which it draws a pixel smaller gives an upper
+    /// bound. Null for a screen stated by width and height, whose one picture and distance
+    /// give both ends.
+    pub cycles_per_degree_at_coarse_end: Option<Number>,
 }
 
 /// The limit a failure broke. A clause can have several, as rule 1 (3) of the NHK/JBA guideline

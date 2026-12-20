@@ -15,7 +15,7 @@ every JSON report SHALL be valid against it.
 #### Scenario: A report is written
 
 - **WHEN** a report is written as JSON
-- **THEN** its `schema_version` is `1.1`
+- **THEN** its `schema_version` is `2.0`
 - **AND** the document is valid against the JSON Schema in the repository
 
 #### Scenario: The model changes without the schema
@@ -88,11 +88,12 @@ of seconds.
 
 ### Requirement: A pattern failure says what the pattern check found
 
-A pattern failure SHALL also give when the pattern came on screen, its shortest and longest
-stripe period, and its pixels with even stripes. Each stripe period SHALL be given in pixels and
-in cycles per degree. Under the default viewing condition and under a size shown at it SHALL give
-the cycles per degree from the nearest and from the farthest default viewing distance, and under
-a stated viewing condition from the stated distance alone.
+A pattern failure SHALL give the onset, pixels with even stripes and shortest and longest
+stripe periods. Each period SHALL give pixels and cycles per degree at the fine end
+(`cycles_per_degree`) and coarse end (`cycles_per_degree_at_coarse_end`). By default and at
+a size shown at, these SHALL use the nearest and farthest default distances respectively.
+For a stated screen both SHALL use the stated distance, with the coarse figure null for a
+screen stated by width and height.
 
 #### Scenario: What the pattern check found
 
@@ -106,20 +107,38 @@ a stated viewing condition from the stated distance alone.
   of 9.9375 and 20 pixels are 5.690 and 2.827 cycles per degree from the nearest distance and
   17.071 and 8.482 from the farthest
 - **THEN** the JSON report gives the four figures, the farthest as
-  `cycles_per_degree_from_farthest`
+  `cycles_per_degree_at_coarse_end`
 - **AND** the HTML report says "2.83 to 5.69 cycles per degree from the nearest viewing
   distance, 8.48 to 17.07 from the farthest"
 
-#### Scenario: One figure under a stated viewing condition
+#### Scenario: Two figures on a screen stated by its diagonal
 
-- **WHEN** a pattern fails under a stated viewing condition
-- **THEN** `cycles_per_degree_from_farthest` is null and the HTML report gives one figure in
+- **GIVEN** a screen stated by its diagonal
+- **WHEN** the report gives a stripe period
+- **THEN** the fine figure uses the picture of the video's shape at that diagonal
+- **AND** the coarse figure uses the video fitted to a 16:9 screen of the same diagonal turned
+  the other way
+
+#### Scenario: A diagonal of 24 inches
+
+- **WHEN** a 640 by 360 video with stripes of 10 pixels a pair is checked with
+  `--screen 24in --distance 70cm`
+- **THEN** the JSON report gives 1.472 cycles per degree and 2.616 as
+  `cycles_per_degree_at_coarse_end`
+- **AND** the HTML report says "1.47 cycles per degree on the picture of the video's shape,
+  2.62 on a 16:9 screen turned the other way"
+
+#### Scenario: One figure for a screen stated by width and height
+
+- **WHEN** a pattern fails for a screen stated by its width and height
+- **THEN** `cycles_per_degree_at_coarse_end` is null and the HTML report gives one figure in
   cycles per degree
 
 #### Scenario: Periods that do not fit the viewing condition
 
-- **WHEN** a stripe period of a pattern failure lacks the figure from the farthest distance
-  under the default viewing condition, or gives one under a stated viewing condition
+- **WHEN** a stripe period of a pattern failure lacks the figure at the coarse end under the
+  default viewing condition, at a size shown at or for a screen stated by its diagonal, or gives
+  one for a screen stated by its width and height
 - **THEN** the report is refused
 
 ### Requirement: The limit a failure broke
@@ -1522,9 +1541,11 @@ and where the file states it.
 
 ### Requirement: The cycles per degree of a stretched picture are called bounds
 
-Under a size shown at of another shape than the frame, which the page stretches, the HTML report
-SHALL say that the cycles per degree of a stripe period are bounds: the stripes have at least the
-figures from the nearest distance and at most those from the farthest, whatever their direction.
+When a size shown at stretches the picture, the HTML report SHALL call the figures in cycles
+per degree bounds. Whatever the direction of the stripes, a stripe period has at least the
+figure from the nearest distance and at most the figure from the farthest. The JSON schema
+SHALL describe `cycles_per_degree` as the lower bound and `cycles_per_degree_at_coarse_end` as
+the upper bound for a stretched picture.
 
 #### Scenario: Bounds on a stretched picture
 

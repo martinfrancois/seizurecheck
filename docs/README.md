@@ -212,7 +212,11 @@ How gaps in the standards are filled:
   ADR 0049 and ADR 0070
 - [ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md): `--screen` and
   `--distance` take a number with its unit, `mm`, `cm`, `m` or `in`, to the micrometre; a
-  diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362
+  diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362, narrowed
+  by ADR 0442
+- [ADR 0442](adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md):
+  a screen stated by its diagonal takes the fine end of the pattern band from the picture of the
+  video's own shape and the coarse end from a 16:9 screen of that diagonal turned the other way
 - [ADR 0370](adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md): `--shown-at`
   takes the size in CSS pixels at which a web page shows the file, and WCAG and the Trace
   proposal scale their CSS-pixel windows to it, narrowed by ADR 0431

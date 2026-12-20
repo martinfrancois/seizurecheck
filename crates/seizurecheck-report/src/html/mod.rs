@@ -649,9 +649,9 @@ impl Failure {
     }
 
     /// What the pattern check found in a failing pattern, one statement each, or none for a
-    /// flash or a scene change. The figures in cycles per degree are bounds when
-    /// `viewing_condition` is a size shown at of another shape than `video`'s frame, which the
-    /// page stretches, and the words say so.
+    /// flash or a scene change. The report's viewing condition and video tell us which views
+    /// give the cycles per degree and whether the page stretches the picture. On a stretched
+    /// picture these figures are bounds.
     #[must_use]
     pub fn pattern_found_in_words(
         &self,
@@ -659,7 +659,12 @@ impl Failure {
         video: &Video,
     ) -> Vec<String> {
         self.pattern.as_ref().map_or_default(|found| {
-            view::pattern_found(found, &self.area, viewing_condition.stretches(video))
+            view::pattern_found(
+                found,
+                &self.area,
+                viewing_condition,
+                viewing_condition.stretches(video),
+            )
         })
     }
 

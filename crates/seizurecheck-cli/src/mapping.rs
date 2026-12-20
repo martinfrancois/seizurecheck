@@ -1062,8 +1062,8 @@ fn stripe_period(period: StripePeriod) -> Result<report::StripePeriod, MappingEr
             ratio(u64::from(period.sixteenths_of_a_pixel), 16),
         )?,
         cycles_per_degree: cycles(period.millicycles_per_degree)?,
-        cycles_per_degree_from_farthest: period
-            .millicycles_per_degree_from_afar
+        cycles_per_degree_at_coarse_end: period
+            .millicycles_per_degree_at_coarse_end
             .map(cycles)
             .transpose()?,
     })
@@ -1596,8 +1596,8 @@ pub(crate) mod tests {
         ),
         (
             "StripePeriod",
-            "millicycles_per_degree_from_afar",
-            "the period in cycles per degree from the farthest default viewing distance",
+            "millicycles_per_degree_at_coarse_end",
+            "the period in cycles per degree where the coarse end of the band is taken",
         ),
         ("FrameTime", "frame", "which frame the still frame shows"),
         ("FrameTime", "timestamp", "the time"),

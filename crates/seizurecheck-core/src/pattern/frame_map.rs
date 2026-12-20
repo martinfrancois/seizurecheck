@@ -4853,7 +4853,7 @@ mod tests {
 
         let make_band = |side: u32| Band {
             pixels_per_degree: 60.0,
-            pixels_per_degree_from_afar: None,
+            pixels_per_degree_at_coarse_end: None,
             finest: 64,
             coarsest: 16 * PERIOD_UNITS,
             coarsest_along_a_line: 16 * PERIOD_UNITS,

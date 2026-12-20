@@ -65,6 +65,8 @@ pub enum ReliedOn {
     DefaultViewingCondition,
     /// When the caller stated a viewing condition.
     StatedViewingCondition,
+    /// When the caller stated the screen by its diagonal.
+    ScreenDiagonal,
     /// When the caller stated the size in CSS pixels at which a web page
     /// shows the video.
     ShownAt,
@@ -903,6 +905,16 @@ pub(super) const PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT: Interpretation = Interpret
     applies_to: Findings::PATTERNS,
 };
 
+pub(super) const PATTERN_COARSE_END_ON_A_16_9_SCREEN: Interpretation = Interpretation {
+    id: "pattern-coarse-end-on-a-16-9-screen",
+    summary: "A screen stated by its diagonal can have another shape than the video. The fine end of the pattern band is taken from the picture of the video's own shape at that diagonal, the largest any screen of the diagonal shows, and the coarse end from the video on a 16:9 screen of that diagonal turned the other way, standing upright for a landscape video and lying for a vertical one, where the picture is smaller and its stripes look finer.",
+    applied_reading: "coarse end on a 16:9 screen turned the other way",
+    record: "docs/adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md",
+    relied_on: ReliedOn::ScreenDiagonal,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
+};
+
 pub(super) const PATTERN_BAND_ENDS_WIDENED: Interpretation = Interpretation {
     id: "pattern-band-ends-widened",
     summary: "The ends of the band are widened for stripes at an angle to the scan lines and for the rounding of the period, so no stripe inside the band is missed.",
@@ -1147,6 +1159,7 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE,
     PATTERN_DEFAULT_VIEWING_DISTANCE,
     PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT,
+    PATTERN_COARSE_END_ON_A_16_9_SCREEN,
     PATTERN_BAND_ENDS_WIDENED,
     PATTERNS_ARE_CHAINS_OF_EDGES,
     PERIODS_MAY_DIFFER_BY_3_8,

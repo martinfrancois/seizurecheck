@@ -1189,13 +1189,13 @@ pub(crate) fn labelled_area(failure: &Failure) -> String {
     format!("{}: {}", area_label(&failure.limit), failure_area(failure))
 }
 
-/// The period, the even stripes and the onset of a failing pattern. On a picture the page
-/// stretches, `stretched`, the cycles per degree from the nearest distance come from the
-/// direction that holds fewer pixels per CSS pixel and those from the farthest from the one that
-/// holds more, so they bound the figures of the stripes' own direction from below and above.
+/// The period, the even stripes and the onset of a failing pattern, seen under
+/// `viewing_condition`. A page that stretches the picture gives a lower and an upper bound
+/// on cycles per degree across all stripe directions.
 pub(crate) fn pattern_found(
     found: &PatternFound,
     pattern_area: &Area,
+    viewing_condition: &ViewingCondition,
     stretched: bool,
 ) -> Vec<String> {
     let pixels = |period: StripePeriod| format::decimal(period.pixels.value(), PERIOD_PLACES);
@@ -1212,16 +1212,22 @@ pub(crate) fn pattern_found(
         format::number(longest.cycles_per_degree),
         format::number(shortest.cycles_per_degree),
     );
-    let farthest = longest
-        .cycles_per_degree_from_farthest
-        .zip(shortest.cycles_per_degree_from_farthest)
+    let coarse_end = longest
+        .cycles_per_degree_at_coarse_end
+        .zip(shortest.cycles_per_degree_at_coarse_end)
         .map(|(longest, shortest)| range(format::number(longest), format::number(shortest)));
-    let frequency = match farthest {
-        Some(farthest) => format!(
-            "{nearest} cycles per degree from the nearest viewing distance, {farthest} from the \
-             farthest"
+    let frequency = match (coarse_end, viewing_condition) {
+        (None, _) => format!("{nearest} cycles per degree"),
+        (Some(coarse_end), ViewingCondition::Stated { .. }) => format!(
+            "{nearest} cycles per degree on the picture of the video's shape, {coarse_end} on a \
+             16:9 screen turned the other way"
         ),
-        None => format!("{nearest} cycles per degree"),
+        (Some(coarse_end), ViewingCondition::Default { .. } | ViewingCondition::ShownAt { .. }) => {
+            format!(
+                "{nearest} cycles per degree from the nearest viewing distance, {coarse_end} from \
+                 the farthest"
+            )
+        }
     };
     let bounds = if stretched {
         ". The page stretches the picture, so these figures are bounds: the stripes have at least \

@@ -687,7 +687,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.1"));
+    assert!(html.contains("JSON schema version 2.0"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -895,8 +895,8 @@ fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
     // 3.016 cycles per degree.
     found.shortest_period.cycles_per_degree = Number::new(6.07).expect("a number");
     found.longest_period.cycles_per_degree = Number::new(3.016).expect("a number");
-    found.shortest_period.cycles_per_degree_from_farthest = None;
-    found.longest_period.cycles_per_degree_from_farthest = None;
+    found.shortest_period.cycles_per_degree_at_coarse_end = None;
+    found.longest_period.cycles_per_degree_at_coarse_end = None;
     let stated = ViewingCondition::Stated {
         screen: "480x270mm".to_owned(),
         screen_diagonal_mm: None,

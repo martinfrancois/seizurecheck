@@ -9,7 +9,7 @@ mod support;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
-    BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Report,
+    BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Number, Report,
     ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
 };
 use support::{
@@ -959,7 +959,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "1.1");
+    assert_eq!(value["schema_version"], "2.0");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1256,12 +1256,12 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
             "shortest_period": {
                 "pixels": 9.9375,
                 "cycles_per_degree": 5.69,
-                "cycles_per_degree_from_farthest": 17.071
+                "cycles_per_degree_at_coarse_end": 17.071
             },
             "longest_period": {
                 "pixels": 20,
                 "cycles_per_degree": 2.827,
-                "cycles_per_degree_from_farthest": 8.482
+                "cycles_per_degree_at_coarse_end": 8.482
             },
             "even_pixels": 687_360
         })
@@ -1311,10 +1311,22 @@ fn no_more_transitions_are_balanced_than_there_are() {
     assert!(BalancedTransitions::new(ten, 11).is_none());
 }
 
+/// A screen stated as 22 inches seen from 864 mm, with the picture of a 16:9 video.
+fn stated_by_its_diagonal() -> ViewingCondition {
+    ViewingCondition::Stated {
+        screen: "22in".to_owned(),
+        screen_diagonal_mm: Number::new(558.8),
+        screen_width_mm: Number::new(487.037).expect("a number"),
+        screen_height_mm: Number::new(273.958).expect("a number"),
+        distance: "864mm".to_owned(),
+        viewing_distance_mm: 864.into(),
+    }
+}
+
 #[test]
 fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
-    /// Which of the two periods of a pattern failure give the figure from the farthest
-    /// distance.
+    /// Which of the two periods of a pattern failure give the figure where the coarse end of
+    /// the band is taken.
     #[derive(Clone, Copy, Debug)]
     enum FarFigure {
         Both,
@@ -1360,11 +1372,17 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         (default_viewing_condition(), ShortestOnly, false),
         (default_viewing_condition(), LongestOnly, false),
         (default_viewing_condition(), Neither, false),
-        // A stated viewing condition has one distance, so no period gives a second figure.
+        // A screen stated by its width and height has one picture and one distance, so no
+        // period gives a second figure.
         (stated(), Neither, true),
         (stated(), ShortestOnly, false),
         (stated(), LongestOnly, false),
         (stated(), Both, false),
+        // A diagonal takes the coarse end from a second picture.
+        (stated_by_its_diagonal(), Both, true),
+        (stated_by_its_diagonal(), ShortestOnly, false),
+        (stated_by_its_diagonal(), LongestOnly, false),
+        (stated_by_its_diagonal(), Neither, false),
         // A size shown at keeps the default's two distances.
         (shown_at(), Both, true),
         (shown_at(), ShortestOnly, false),
@@ -1377,10 +1395,10 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
             .as_mut()
             .expect("a pattern failure");
         if matches!(far_figure, LongestOnly | Neither) {
-            found.shortest_period.cycles_per_degree_from_farthest = None;
+            found.shortest_period.cycles_per_degree_at_coarse_end = None;
         }
         if matches!(far_figure, ShortestOnly | Neither) {
-            found.longest_period.cycles_per_degree_from_farthest = None;
+            found.longest_period.cycles_per_degree_at_coarse_end = None;
         }
         let expected = if fits {
             Ok(())
@@ -1405,7 +1423,7 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         .as_mut()
         .expect("a pattern failure")
         .longest_period
-        .cycles_per_degree_from_farthest = None;
+        .cycles_per_degree_at_coarse_end = None;
     second.failures.push(later);
     assert_eq!(
         report(default_viewing_condition(), vec![wcag(), second]),
