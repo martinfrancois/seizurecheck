@@ -13,8 +13,8 @@ use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
 
 use crate::support::{
     ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn_by_key, drawn_by_key_analysis, drawn_columns,
-    drawn_columns_analysis, drawn_columns_at, fill_row_from, found, largest, on_four_threads,
-    repeat_first_row,
+    drawn_columns_analysis, drawn_columns_analysis_at, drawn_columns_at, fill_row_from, found,
+    largest, on_four_threads, repeat_first_row,
 };
 
 /// One pixel, in 1,024ths of a pixel.
@@ -204,6 +204,127 @@ fn issue_234_stripes_pulsing_at_two_pixels_per_frame_are_changing() {
             assert!(largest(&analysis, PatternKind::Changing) > 1_920 * 1_080 / 4);
         }
     }
+}
+
+/// Flashes also fail the 30 fps clip. Check the kind and area in each pattern result.
+fn check_pan(fps: u32, expected: bool, grey: impl Fn(u32, u32) -> u16) {
+    let analysis = drawn_columns_analysis_at(
+        1_920,
+        1_080,
+        [1, fps],
+        &(0..45).collect::<Vec<_>>(),
+        |frame| frame,
+        |&frame, x| grey(frame, x),
+        &WITH_A_PATTERN_RULE,
+    );
+    for result in &analysis.results {
+        let pattern = result.pattern.as_ref().expect("a pattern check");
+        let changing = pattern.failures.iter().any(|failure| {
+            failure.kind == PatternKind::Changing && failure.area_pixels > 1_920 * 1_080 / 4
+        });
+        assert_eq!(changing, expected, "{:?}, {fps} fps", result.rule_set.id);
+        if !expected {
+            assert_eq!(pattern.failures, []);
+        }
+    }
+}
+
+#[test]
+fn issue_299_the_displayed_pulse_counts_during_a_pan() {
+    for fps in [15, 30] {
+        check_pan(fps, true, |frame, x| {
+            if COLUMNS.contains(&x) {
+                pulsing_with(
+                    dip(frame),
+                    3 * i64::from(frame) * PIXEL,
+                    x,
+                    20,
+                    Pulse::Light,
+                )
+            } else {
+                128
+            }
+        });
+    }
+}
+
+#[test]
+fn issue_299_partial_replacement_with_and_without_a_fixed_column() {
+    // Each step exposes another panel, with 517 columns of the old picture still visible.
+    // The light stripes of the 900-column panel on screen pulse as a group.
+    for fixed in [false, true] {
+        check_pan(15, true, |frame, x| {
+            if fixed && x == 1 {
+                return 0;
+            }
+            let position = i64::from(x) - 1_403 * i64::from(frame) - 800;
+            let panel = position.div_euclid(1_400);
+            let offset = position.rem_euclid(1_400);
+            if offset >= 900 {
+                80 + 3 * u16::try_from((offset - 900) / 20).expect("a strip of the surround")
+            } else if offset % 100 < 50 {
+                255 - dip(u32::try_from((-panel).rem_euclid(10)).expect("a frame of the cycle"))
+            } else {
+                20
+            }
+        });
+    }
+}
+
+#[test]
+fn issue_299_a_drift_with_steady_levels_is_not_a_pulse() {
+    // At 23 pixels per frame one stripe appears to move three samples and pulse,
+    // but the adjacent light stripes show different parts of the cycle.
+    for speed in [3, 23] {
+        check_pan(15, false, |frame, x| {
+            if !COLUMNS.contains(&x) {
+                return 128;
+            }
+            let stripe = stripe_at(x, 20, speed * i64::from(frame) * PIXEL);
+            if stripe % 2 != 0 {
+                20
+            } else if speed == 3 {
+                255
+            } else {
+                255 - dip(u32::try_from((stripe / 2).rem_euclid(10)).expect("a stripe in the cycle"))
+            }
+        });
+    }
+}
+
+#[test]
+fn issue_299_a_pulse_over_only_half_the_patch_does_not_fail_the_whole() {
+    check_pan(15, false, |frame, x| {
+        if !COLUMNS.contains(&x) {
+            return 128;
+        }
+        let dipped = if x < 394 { dip(frame) } else { 0 };
+        pulsing_with(dipped, 3 * i64::from(frame) * PIXEL, x, 20, Pulse::Light)
+    });
+}
+
+#[test]
+fn issue_299_thin_stripes_with_a_widening_gap_pass() {
+    // The peak changes when a stripe lies between samples. Its light is conserved.
+    check_pan(15, false, |frame, x| {
+        if !COLUMNS.contains(&x) {
+            return 128;
+        }
+        for k in -12..12 {
+            let centre = 2 * (394 + 40 * k) + i64::from(frame) * if k < 6 { 1 } else { 3 };
+            let codes: &[u16] = if centre % 2 == 0 {
+                &[188, 255, 188]
+            } else {
+                &[138, 225, 225, 138]
+            };
+            if let Ok(index) = usize::try_from(i64::from(x) - centre.div_euclid(2) + 1)
+                && let Some(&code) = codes.get(index)
+            {
+                return code;
+            }
+        }
+        20
+    });
 }
 
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
