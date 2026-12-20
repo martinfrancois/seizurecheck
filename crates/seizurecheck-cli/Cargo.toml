@@ -26,7 +26,7 @@ anstyle = { version = "=1.0.14", default-features = false, features = ["std"] }
 anstream = { version = "=1.0.0", default-features = false, features = ["auto", "wincon"] }
 # Parses the options. Its own --help and --version are switched off, see
 # docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md
-clap = { version = "=4.6.7", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"] }
+clap = { version = "=4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"] }
 # The fingerprint of the input file.
 sha3 = { version = "=0.12.0", default-features = false }
 # The memory the system has available, and the limit of a container, before an analysis starts.
