@@ -1444,7 +1444,9 @@ impl Analyzer {
                     if near_active.is_none() {
                         sync_all_bands = true;
                     } else if let Some(px) = near_active
-                        && rule.rule_set.luminance_flash.area.is_exceeded(px, region)
+                        && ext
+                            .rule()
+                            .may_be_near(&rule.rule_set.luminance_flash.area, px, region)
                     {
                         let p = near_runs - 1;
                         sync_from_place = Some(sync_from_place.map_or(p, |cur| cur.min(p)));
@@ -1496,6 +1498,26 @@ impl Analyzer {
                 .iter()
                 .zip(&rule.extended)
                 .any(|(state, ext)| ext.is_some() && self.counting_for(state.counting) == index)
+        })
+    }
+
+    /// Whether the flash area of the pixels with the runs that put a pixel near the limit must
+    /// be measured when `active` pixels of the counting stage at `index` have them: when they
+    /// may put a frame near the limit of a warning for extended flashing that reads the stage.
+    pub(super) fn near_area_may_matter(&self, index: usize, active: u64) -> bool {
+        let frame_px = frame_pixels(self.frame);
+        self.rules.iter().any(|rule| {
+            let region = rule.window.map_or(frame_px, Window::field_pixels);
+            rule.kinds.iter().zip(&rule.extended).any(|(state, ext)| {
+                ext.as_ref().is_some_and(|ext| {
+                    self.counting_for(state.counting) == index
+                        && ext.rule().may_be_near(
+                            &rule.rule_set.luminance_flash.area,
+                            active,
+                            region,
+                        )
+                })
+            })
         })
     }
 

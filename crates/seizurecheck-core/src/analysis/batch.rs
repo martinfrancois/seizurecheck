@@ -718,10 +718,7 @@ impl Analyzer {
                     let step = f + 1;
                     let may_exceed = if step <= np {
                         let active = stage.counter.hist_total_at(np - step).unwrap_or(u64::MAX);
-                        stage
-                            .area_checks
-                            .iter()
-                            .any(|&(limit, region)| limit.is_exceeded(active, region))
+                        self.near_area_may_matter(ci, active)
                     } else {
                         true
                     };

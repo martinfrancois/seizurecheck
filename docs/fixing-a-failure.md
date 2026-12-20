@@ -164,7 +164,8 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
 **What the limit measures.** This is a warning, and it changes no verdict. A frame is near the
 limit when the pixels with 4 or more runs in the last second cover more than the rule set's area
-limit. Luminance flashes and red flashes count, each on its own. ITU-R BT.1702-3, Ofcom and
+limit, or when the pixels with more than 6 runs, over the count limit, cover more than 1.5% of the
+frame. Luminance flashes and red flashes count, each on its own. ITU-R BT.1702-3, Ofcom and
 ISO 9241-391 warn when that holds for at least 80% of any five-second span. Their texts say that
 flashing for more than five seconds may be a risk even within the limits, and set no limit.
 
@@ -172,13 +173,16 @@ flashing for more than five seconds may be a risk even within the limits, and se
 
 - Break the flashing with a pause: a five-second span needs 80% of its time near the limit, so keep
   flashing near the limit to less than four seconds in any five.
-- Reduce the area or the count, so fewer than 4 runs are over the area limit.
+- Reduce the area or the count, so the pixels with 4 or more runs stay within the area limit and
+  those with more than 6 within 1.5% of the frame. A small area flashing more than three times a
+  second passes, but it still draws the warning when it lasts.
 - Fix the failure first, if there is one: the warning sits beside flashing that is already close to
   a limit.
 
 **What the numbers point to.** The warning gives its time span and the largest area among its
-frames against the area limit. If that area is just over the limit, a small reduction helps. A long
-span needs a longer pause, not a smaller flash.
+frames against the area limit. If that area is just over the limit, a small reduction helps. If it is
+within the limit, flashing over the count limit on more than 1.5% of the frame drew the warning, so
+flash less often there. A long span needs a longer pause, not a smaller flash.
 
 Check the changed file again: a changed file needs a new check
 ([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no

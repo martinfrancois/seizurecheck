@@ -2,8 +2,9 @@
 //! draw a warning and never change a verdict. One state follows one kind of flash.
 //!
 //! The measure is decided in
-//! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md` and
-//! `docs/adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md`, and
+//! `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`,
+//! `docs/adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md` and
+//! `docs/adr/0472-extended-flashing-counts-small-areas-over-the-count-limit.md`, and
 //! how this code times it in
 //! `docs/adr/0149-extended-flashing-is-timed-on-whole-frames.md`.
 
@@ -15,8 +16,7 @@ use crate::analysis::{FrameTime, Warning, WarningKind};
 use crate::frame::TimeBase;
 use crate::rule_set::{ExtendedFlashing, Interval};
 
-/// The flash area of a frame near the limit: the pixels with the rule's runs, over the area
-/// limit.
+/// The flash area of a frame near the limit: the pixels with the rule's runs.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Near {
     pub(crate) area_pixels: u64,
@@ -69,6 +69,11 @@ impl ExtendedFlashingState {
     /// the limit the counter is asked about.
     pub(crate) const fn near_limit(&self) -> u32 {
         self.rule.near_limit()
+    }
+
+    /// The rule that says when a frame is near the limit.
+    pub(crate) const fn rule(&self) -> ExtendedFlashing {
+        self.rule
     }
 
     /// Takes the next judged frame, which began at `at`, with its flash area when it was near

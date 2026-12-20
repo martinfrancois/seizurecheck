@@ -1843,10 +1843,11 @@ pub struct Warning {
     pub start: Time,
     /// When it ends.
     pub end: Time,
-    /// The largest area the warning is about within its span, against the limit that area is
-    /// over: the flash area for a relaxed tier, the largest change of the lit area for a possible
-    /// flash on a moving object, estimated from a sample of the pixels, or the pixels of a pattern
-    /// warning.
+    /// The largest area the warning is about within its span, against its area limit: the flash
+    /// area for extended flashing and for a relaxed tier, the largest change of the lit area for a
+    /// possible flash on a moving object, estimated from a sample of the pixels, or the pixels of a
+    /// pattern warning. The area is over the limit, except where extended flashing is over the
+    /// count limit on a smaller area.
     pub area: Area,
     /// Identifiers of the interpretations it relied on.
     pub interpretations: Vec<String>,
