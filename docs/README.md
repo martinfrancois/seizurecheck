@@ -663,6 +663,8 @@ Platform, language and decoding:
 - [ADR 0184](adr/0184-the-decode-crate-is-built-as-one-codegen-unit-in-release-builds.md):
   release builds compile `seizurecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another, narrowed by ADR 0311
+- [ADR 0422](adr/0422-release-builds-check-integer-overflow-in-the-decode-crate.md):
+  release builds check integer overflow in the decode crate
 - [ADR 0191](adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md):
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every
