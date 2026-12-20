@@ -16,8 +16,7 @@ use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
     ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames,
-    analyse_frames_ending,
-    drawn_by_key, drawn_by_key_analysis, drawn_by_key_frames, drawn_columns,
+    analyse_frames_ending, drawn_by_key, drawn_by_key_analysis, drawn_by_key_frames, drawn_columns,
     drawn_columns_analysis, fill_row_from, found, from_3_2_picture_heights, largest, layer,
     on_four_threads, rect, repeat_first_row, warning_kinds,
 };
@@ -600,7 +599,7 @@ fn a_slanted_grating_finer_than_the_band_that_jumps_is_not_seen() {
         &times,
         |frame| frame / 15 % 2,
         |&jumped, samples| {
-            for (y, row) in (0_u32..).zip(samples.chunks_exact_mut(960 * 3)) {
+            for (y, row) in (0_u32..).zip(samples.as_chunks_mut::<{ 960 * 3 }>().0) {
                 fill_row_from(row, |x| match x {
                     320.. => 128,
                     _ if (x + 5 * y + jumped) % 40 < 20 => 255,

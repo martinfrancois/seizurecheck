@@ -338,7 +338,10 @@ const YIELDING_PERIOD: u32 = 3 * CHAIN_PERIOD_UNITS;
 /// Whether one of the chain along rows and the one along columns yields to the other, from
 /// their periods and whether each lies inside the band: where only one lies inside the band and
 /// the other has a period under [`YIELDING_PERIOD`].
-const fn one_yields((rows, rows_in_band): (u32, bool), (columns, columns_in_band): (u32, bool)) -> bool {
+const fn one_yields(
+    (rows, rows_in_band): (u32, bool),
+    (columns, columns_in_band): (u32, bool),
+) -> bool {
     rows_in_band != columns_in_band
         && (if rows < columns { rows } else { columns }) < YIELDING_PERIOD
 }
