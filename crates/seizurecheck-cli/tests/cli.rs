@@ -132,7 +132,7 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         (
             "wcag-2-3-1",
             "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
-            "text of WCAG 2.2",
+            "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula",
         ),
         (
             "iso-9241-391",
