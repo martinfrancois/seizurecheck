@@ -614,10 +614,10 @@ own explanation in the pull request.
 
 ## DV, DVCPRO50 and DVCPRO HD
 
-The seven `dv*` files hold one frame each of the test picture, scaled up to the sizes DV allows:
-DV25 PAL at 720 by 576 in 4:2:0 as raw DV and in MOV and AVI, DVCPRO50 at the same size in 4:2:2,
-and DVCPRO HD at 1280 by 1080 in 4:2:2, each in MOV and AVI. A DV frame has a fixed size for its
-format, so they are 144 to 486 kB.
+The eight `dv*` files hold one frame each of the test picture, scaled up to the sizes DV allows:
+DV25 PAL at 720 by 576 in 4:2:0 as raw DV and in MOV and AVI, DV25 NTSC at 720 by 480 in 4:1:1
+as raw DV, DVCPRO50 at 720 by 576 in 4:2:2, and DVCPRO HD at 1280 by 1080 in 4:2:2, each in MOV
+and AVI. A DV frame has a fixed size for its format, so they are 120 to 486 kB.
 
 ## DNxHD, DNxHR, 3GP and M2TS
 
