@@ -516,7 +516,7 @@
           "type": "boolean"
         },
         "start": {
-          "description": "When the failure starts.",
+          "description": "When the failure starts: the first frame checked at which the video breaks the limit. For\nflashes and scene changes, the transitions or scene changes counted towards it began up to\none second earlier. A duration failure starts once the flashing has gone on for too long,\nand `limit.since` gives when the flashing began. With a time range, a time before the\nrange is given as the range's first frame.",
           "$ref": "#/$defs/Time"
         }
       },
