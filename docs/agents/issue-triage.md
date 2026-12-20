@@ -211,6 +211,24 @@ Decide whether the proposed change serves the project's users and fits its scope
 6. Run `ci/issue.sh status <number>` and `ci/issue.sh audit`. The issue workflow also
    sets the status when the labels change.
 
+## Before version 1.0.0
+
+When opening or triaging an issue, including a problem found during other work, decide
+whether a production user can trust the result with that issue open. Assign an expected
+breaking change as defined in [CONTEXT.md](../../CONTEXT.md) or a problem that prevents production
+use to the release milestone that fits the fix. Check existing issues without a milestone
+at each release. Carry the fix through implementation and verification.
+
+Check for a pass on the wrong pictures, a missed failure, an unexplained false rejection,
+and a report or exit code that can mislead a caller. Consider supported machines, installation
+and resource limits too. Judge the effect on users even when the issue has low priority.
+Use the milestone descriptions to place the work. Settle changes to the public interfaces
+before the freeze and verify the release candidate before 1.0.0.
+
+If a possible fix needs research or a recording, state the evidence still needed. When
+the uncertainty itself prevents production use, keep a release issue for how the command
+handles the affected input. A research milestone alone cannot block a release.
+
 ## Creating an issue
 
 1. Search the open and closed issues for the same problem first. If one covers it, add what you
