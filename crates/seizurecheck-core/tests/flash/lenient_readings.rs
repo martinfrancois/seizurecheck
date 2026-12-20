@@ -583,3 +583,41 @@ fn adding_synchronized_red_keeps_ofcom_pacing_on_luminance_flashes() {
         )
     );
 }
+
+#[test]
+fn skipping_a_start_after_a_pause_exchanges_two_iso_patches() {
+    use crate::support::{layered, mask};
+    let patch = |left, right, first, paused| {
+        let colours = (0..=275)
+            .map(|i| {
+                grey(if i == 0 && paused {
+                    64
+                } else if i < first {
+                    109
+                } else if (i - first) % 2 == 0 {
+                    139
+                } else {
+                    64
+                })
+            })
+            .collect();
+        (mask(20, 10, |x, _| (left..right).contains(&x)), colours)
+    };
+    // At frame 275 the counts are 130, 7 and 7. Ignoring the two starts
+    // after pauses gives 129, 6 and 7. Each reading puts 30% over the limit.
+    let video = layered(
+        (144, 1),
+        vec![
+            patch(0, 4, 146, true),
+            patch(4, 8, 269, true),
+            patch(8, 10, 269, false),
+        ],
+    );
+    let result = result_of(&video, &ISO_9241_391);
+    assert_eq!(result.failures.len(), 1);
+    assert_eq!(result.failures[0].start.frame, 275);
+    assert_eq!(
+        outcomes(&result),
+        (vec![(FlashKind::Luminance, vec![], false)], Fail)
+    );
+}

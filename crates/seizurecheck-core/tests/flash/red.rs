@@ -1198,3 +1198,31 @@ fn an_unrelated_red_change_cannot_describe_a_failure_after_expiry() {
         Some(seizurecheck_core::analysis::RedTransition::NoCommonPair)
     );
 }
+
+#[test]
+fn replacing_an_expired_start_does_not_hide_the_new_red_pair() {
+    use crate::support::{layered, mask};
+    let video = layered(
+        (130, 1),
+        vec![
+            (
+                mask(16, 8, |x, _| x < 8),
+                toggling(GREY, RED, &(1..=131).collect::<Vec<_>>(), 132),
+            ),
+            (
+                mask(16, 8, |x, _| x >= 8),
+                toggling(GREY, RED, &(125..=131).collect::<Vec<_>>(), 132),
+            ),
+        ],
+    );
+    let analysis = analyse(&video, &[ISO_9241_391]);
+    let failure = analysis.results[0]
+        .failures
+        .iter()
+        .find(|f| f.kind == Red && f.start.frame == 131)
+        .expect("the second patch has seven changes");
+    assert!(matches!(
+        failure.red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::Measured { .. })
+    ));
+}
