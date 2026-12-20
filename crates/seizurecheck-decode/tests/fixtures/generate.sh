@@ -100,6 +100,13 @@ tags() {
 }
 bt709="$(tags tv bt709 bt709 bt709)"
 
+# The x265 settings every HEVC file starts from. x265 plans B pictures differently with a worker
+# pool than without one, and `-threads 1` does not switch the pool off. Without `pools=none` the
+# bytes depend on the container engine: Docker refuses the calls x265 counts the processors with,
+# so it starts no pool there, and Podman allows them. The ASF files ask for a pool of one.
+# See docs/adr/0480-x265-encodes-the-fixtures-without-a-worker-pool.md.
+x265_run=log-level=error:info=0:pools=none:frame-threads=1:lookahead-slices=0
+
 # --- Every pixel format, uncompressed -------------------------------------------------------
 # NUT holds raw video in any of these formats, so one fixture per format checks that the
 # decoder reads its planes, byte order, padding bits and chroma size.
@@ -126,7 +133,7 @@ encode h264-444-8.mkv yuv444p 16x8 3 -vf "$bt709" "${x264[@]}"
 encode h264-420-10.mkv yuv420p10le 16x8 3 -vf "$bt709" "${x264[@]}"
 encode hevc-420-10-bt2020-pq.mkv yuv420p10le 64x32 3 \
   -vf "$(tags tv bt2020 smpte2084 bt2020nc)" \
-  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0
+  -c:v libx265 -preset medium -x265-params "$x265_run:lossless=1"
 encode vp9-420-8.webm yuv420p 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 encode vp9-444-10.webm yuv444p10le 16x8 3 -vf "$bt709" -c:v libvpx-vp9 -lossless 1
 av1=(-c:v libaom-av1 -cpu-used 8 -aom-params lossless=1)
@@ -464,7 +471,7 @@ encode vp9-alpha-stated-without-alpha.webm yuv420p 16x8 3 -vf "$bt709" \
 encode mpeg2-program-stream.mpg yuv420p 64x32 9 -c:v mpeg2video -q:v 2 -f vob  # mpeg
 encode mpeg4-bare.m4v yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v                 # m4v
 encode hevc-bare.hevc yuv420p 64x32 3 \
-  -c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc  # hevc
+  -c:v libx265 -preset medium -x265-params "$x265_run:lossless=1" -f hevc  # hevc
 encode av1-bare.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu       # obu
 encode av1.ivf yuv420p 64x32 3 "${av1[@]}" -f ivf                              # ivf
 encode h264.flv yuv420p 16x8 3 "${x264[@]}" -f flv                             # flv
@@ -570,9 +577,9 @@ log h264-crop-resent.h264
 cat "$scratch/flash-head.h264" "$media/h264-crop-full.h264" > "$media/h264-crop-resent.h264"
 elementary_x265=(-c:v libx265 -preset medium -f hevc)
 RATE=50 encode hevc-at-50.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
-  -x265-params lossless=1:log-level=error:info=0
+  -x265-params "$x265_run:lossless=1"
 RATE=50 encode hevc-without-a-frame-rate.hevc yuv420p 64x32 3 "${elementary_x265[@]}" \
-  -x265-params lossless=1:log-level=error:info=0:vui-timing-info=0
+  -x265-params "$x265_run:lossless=1:vui-timing-info=0"
 # The parameter sets of one part state no rate, and those of the other part do.
 for parts in \
   "hevc-without-a-frame-rate hevc-at-50 unproven-frame-rate-after-none" \
@@ -617,7 +624,7 @@ high_rate() {
       # refuses one more than 128 frames away, which x264's groups of 250 pictures come to.
       *.mxf) encoder=("${x264[@]}" -g 120) ;;
       h264-*) encoder=("${x264[@]}") ;;
-      hevc-*) encoder=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0) ;;
+      hevc-*) encoder=(-c:v libx265 -preset medium -x265-params "$x265_run:lossless=1") ;;
       prores-*) encoder=(-c:v prores_ks -profile:v proxy -pix_fmt yuv422p10le) ;;
     esac
     log "$file"
@@ -2492,7 +2499,7 @@ moving() {
     -fflags +bitexact -flags:v +bitexact "$@" "$file"
 }
 moving "$media/h264-b-pictures.h264" 24 -c:v libx264 -preset medium -bf 3 -f h264
-moving "$media/hevc-b-pictures.hevc" 24 "${elementary_x265[@]}" -x265-params log-level=error:info=0
+moving "$media/hevc-b-pictures.hevc" 24 "${elementary_x265[@]}" -x265-params "$x265_run"
 moving "$media/mpeg2-b-pictures.m2v" 24 -c:v mpeg2video -g 12 -bf 2 -f mpeg2video
 # Open groups of 30 frames whose picture order count wraps every 32 frames, past two wraps.
 moving "$media/h264-open-groups.h264" 72 -c:v libx264 -preset medium -bf 3 \
@@ -2594,7 +2601,7 @@ fill "$media/damaged-audio-and-video.ts" "$data" "$((next_packet + 188))"
 encode "$scratch/no-description.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
 encode "$scratch/description.h264" yuv420p 16x8 3 -vf "$bt709" "${x264[@]}" -f h264
 encode "$scratch/full-range.h264" yuv420p 16x8 3 -vf setparams=range=pc "${x264[@]}" -f h264
-x265=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0 -f hevc)
+x265=(-c:v libx265 -preset medium -x265-params "$x265_run:lossless=1" -f hevc)
 encode "$scratch/no-description.hevc" yuv420p 64x32 3 "${x265[@]}"
 encode "$scratch/description.hevc" yuv420p 64x32 3 -vf "$bt709" "${x265[@]}"
 for parts in \
@@ -2889,7 +2896,7 @@ joined bt709.mov bt601.mov "$media/colour-changes.mov"
 # every key frame, an IDR picture. A key frame every third frame makes three sequences of nine
 # frames.
 hlg_sets="$(tags tv bt2020 bt2020-10 bt2020nc)"
-x265_options=lossless=1:log-level=error:info=0:keyint=3:min-keyint=3:scenecut=0
+x265_options=$x265_run:lossless=1:keyint=3:min-keyint=3:scenecut=0
 x264_options=keyint=3:min-keyint=3:scenecut=0
 encode hevc-hlg-message-every-sequence.mp4 yuv420p10le 64x32 9 -vf "$hlg_sets" -c:v libx265 \
   -preset medium -x265-params "$x265_options:atc-sei=18"
@@ -3000,7 +3007,7 @@ dolby_vision_box() {
   printf '00 00 00 20 %s 01 00 %s %s %s' "$1" "$2" "$3" \
     "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00"
 }
-dolby_vision=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0)
+dolby_vision=(-c:v libx265 -preset medium -x265-params "$x265_run:lossless=1")
 # Profile 5: the base layer is compatible with nothing (0), and the stream states no colours.
 encode "$scratch/dolby-vision-profile-5.mp4" yuv420p10le 64x32 3 "${dolby_vision[@]}"
 with_a_box_in_the_sample_entry "$scratch/dolby-vision-profile-5.mp4" \
