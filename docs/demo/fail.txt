@@ -2,7 +2,7 @@ $ seizurecheck teaser.mp4
 ✘ Fails 6 of 6 rule sets                                                              exit code 1
 
 ✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
-                                              100% of a 22×17 px window (max 25%)
+                                              100% of a 23×18 px window (max 23.369565%)
                                               frames 36–124 (89 frames)  +1 more failure
 ✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (any pixel over the count fails)

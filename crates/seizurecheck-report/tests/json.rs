@@ -877,7 +877,7 @@ fn gives_the_window_of_a_rule_set_and_none_for_the_whole_frame() {
     assert_eq!(value["rule_sets"][1]["window"], serde_json::Value::Null);
     assert_eq!(
         value["rule_sets"][0]["window"],
-        serde_json::json!({ "width": 341, "height": 256 })
+        serde_json::json!({ "width": 341, "height": 256, "field_pixels": 87_296 })
     );
 }
 
@@ -929,6 +929,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
     let whole = seizurecheck_report::WindowSize {
         width: std::num::NonZeroU32::new(2000).expect("non-zero"),
         height: std::num::NonZeroU32::new(2000).expect("non-zero"),
+        field_pixels: NonZeroU64::new(4_000_000).expect("non-zero"),
     };
     let area = seizurecheck_report::Area::part_of_window(
         1_000_001,

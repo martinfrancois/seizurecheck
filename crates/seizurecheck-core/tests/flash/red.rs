@@ -740,7 +740,7 @@ fn a_paused_red_excursion_does_not_count_twice() {
 
 #[test]
 fn slow_red_excursions_need_the_same_pixels_on_each_date() {
-    // A 10-degree window holds 850 pixels. Each 12 by 12 patch is below a
+    // A 10-degree field holds 872.96 pixels. Each 12 by 12 patch is below a
     // quarter. Together the patches exceed it in either relative phase.
     let ramp = [0, 61, 88, 110, 129, 147, 165, 183, 201, 220];
     for (offset, opposed, expected) in [

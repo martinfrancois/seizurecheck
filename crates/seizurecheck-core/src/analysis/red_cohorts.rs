@@ -988,7 +988,8 @@ impl Settings {
     }
 
     pub(super) fn exceeds(self, pixels: usize) -> bool {
-        self.limit.is_exceeded(pixels as u64, self.window.pixels())
+        self.limit
+            .is_exceeded(pixels as u64, self.window.field_pixels())
     }
 
     #[expect(
@@ -1006,7 +1007,7 @@ impl Settings {
     ) -> Option<OverTheLimit> {
         let exceeds = |pixels: u32| {
             self.limit
-                .is_exceeded(u64::from(pixels), self.window.pixels())
+                .is_exceeded(u64::from(pixels), self.window.field_pixels())
         };
         let mut pixels = 0;
         let mut bounds = None::<Bounds>;
@@ -1246,10 +1247,7 @@ mod tests {
                         denominator: 16,
                         comparison: Comparison::MoreThan,
                     },
-                    window: Window {
-                        width: 128,
-                        height: 64,
-                    },
+                    window: Window::whole(128, 64),
                     cap: 4,
                     merge_interval: None,
                 },
@@ -1265,10 +1263,7 @@ mod tests {
                         denominator: 8,
                         comparison: Comparison::OrMore,
                     },
-                    window: Window {
-                        width: 64,
-                        height: 32,
-                    },
+                    window: Window::whole(64, 32),
                     cap: 5,
                     merge_interval: Some(Interval::fraction(1, 15)),
                 },
@@ -1284,10 +1279,7 @@ mod tests {
                         denominator: 8,
                         comparison: Comparison::MoreThan,
                     },
-                    window: Window {
-                        width: 64,
-                        height: 32,
-                    },
+                    window: Window::whole(64, 32),
                     cap: 4,
                     merge_interval: None,
                 },

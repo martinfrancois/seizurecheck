@@ -737,7 +737,7 @@ ADR 0046.
 ### Requirement: A failure says where its area was measured
 
 Where the area limit is measured in a window, the area of a failure SHALL be the most pixels of
-the flash area that one window holds, the region SHALL be the whole window, and the failure SHALL
+the flash area that one window holds, the region SHALL be the window's field, and the failure SHALL
 name the first window in row order that holds that many. Where the area limit applies to each
 transition, the area SHALL be every pixel over the count, and the failure SHALL name no window.
 This holds for failures of both kinds.
@@ -1561,7 +1561,7 @@ that holds more pixels over the limit, then the first in row order. This is reco
   columns 130 through 151 and rows 60 through 81 between (64, 64, 748) and (544, 457, 311),
   which the BT.709 test alone counts, both at each of the frames 2 to 8
 - **THEN** the Trace Center 2024 proposal has one red failure from frame 8 with an area of 484
-  pixels, and its focus starts at column 111, row 41
+  pixels, and its focus starts at column 110, row 40
 - **AND** with the first block changing at each of the frames 1 to 7, the failure begins at
   frame 7 and its focus starts at column 0, row 0
 
@@ -1571,7 +1571,7 @@ that holds more pixels over the limit, then the first in row order. This is reco
   the frames 2 to 8, the one from column 130 between (544, 457, 311) and (600, 300, 300) and the
   one from column 10 between (64, 64, 748) and (544, 457, 311)
 - **THEN** WCAG 2.3.1 has one red failure with an area of 300 pixels that names the window of
-  columns 0 to 33 and rows 20 to 44
+  columns 0 to 34 and rows 19 to 44
 
 ### Requirement: A failure of the BT.709 test alone rests on that reading
 

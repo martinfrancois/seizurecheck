@@ -503,8 +503,11 @@ A rule set fails at that frame when the flash area is larger than its area limit
 
 ```text
 whole frame:    4 * pixels(flash area) > width * height
-window w x h:   some position (x0, y0) has 4 * pixels(flash area inside the window) > w * h
+window w x h:   some position (x0, y0) has 4 * pixels(flash area inside the window) > F
 ```
+
+`F` is the pixels of the 10 degree field that the `w x h` window holds, rounded as the comparison
+needs (ADR 0444, and Windows below).
 
 The WCAG sampled count includes the whole counting second and the lookback of each admitted transition. A luminance excursion
 from an extreme other than the preceding sample keeps the per-pixel reading. Otherwise WCAG
@@ -549,7 +552,7 @@ sync = 20 ms
 at frame f, for each kind and each direction:
     S = pixels with a transition of that kind and direction dated within sync of t[f]
     a pixel of S with a transition dated at f is admitted when some w x h window that contains
-    it has 4 * pixels(S inside the window) >= w * h
+    it has 4 * pixels(S inside the window) >= F
 only admitted transitions reach the counting stage
 the rule set fails at f when any pixel has count > limit
 ```
@@ -574,30 +577,41 @@ This is the stricter reading and is listed under
 
 ### Windows
 
-Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md).
+Decision records: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md),
+[ADR 0444](../adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md).
 
 | Rule set | Region | Area limit |
 | --- | --- | --- |
 | ITU-R, Ofcom, ISO, NHK/JBA | whole frame | more than 25% |
-| WCAG 2.2 | any 341 x 256 window, scaled | more than 25% of the window |
-| Trace 2024 | any 416 x 416 window, scaled | 25% of the window or more |
+| WCAG 2.2 | any 341 x 256 window, scaled | more than 25% of the field the window holds |
+| Trace 2024 | any 416 x 416 window, scaled | 25% of the field the window holds or more |
 
 - The whole frame is analysed. No overscan border is trimmed
   ([ADR 0036](../adr/0036-analyse-the-whole-frame.md)).
 - Scaling. Without user input the viewing condition is the video shown as large as it fits on a
   1920 x 1080 CSS-pixel display ([ADR
   0021](../adr/0021-viewing-condition-default-with-override.md)). With `k = max(width / 1920, height
-  / 1080)` the WCAG window is `floor(341 * k)` by `floor(256 * k)` pixels and the Trace window
-  `floor(416 * k)` square, each at least 1. A 1920 x 1080 file gets 341 x 256 (25% is 21,824
-  pixels), a 3840 x 2160 file 682 x 512. Rounding down is the stricter reading for a compact area.
+  / 1080)` the WCAG field is `341 * k` by `256 * k` pixels and the Trace field `416 * k` square.
+  A 1920 x 1080 file gets 341 x 256 (25% is 21,824 pixels), a 3840 x 2160 file 682 x 512.
+- Field and window. A field rarely covers whole pixels: a 1280 x 720 file gets a WCAG field of
+  227.33 x 170.67. The window is the field's width and height rounded up, at least 1, so it holds
+  every pixel the field reaches into, and a window at every position counts whole pixels. The
+  limit stays a share of the field's own area, kept as an exact fraction and rounded to whole pixels:
+  down for WCAG's "more than" and up for Trace's "or more", so that a count of whole pixels
+  breaks it exactly when it breaks the limit on the exact area. At 1280 x 720 the WCAG window is
+  228 x 171 and more than a quarter of the field's 38,798 pixels starts at 9,700. The flash area
+  under a field is largest where its edges lie on pixel edges, where a window holds the whole
+  field, so no placement of the field that breaks the limit passes. A flash spread to the
+  window's edges can fail a little early, by up to one partial row and column
+  ([ADR 0444](../adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md)).
 - A size shown at, `--shown-at WxHpx`, replaces the 1920 x 1080 display by the CSS size at which
-  a web page draws the file's picture, each direction on its own: the WCAG window is
-  `floor(341 * width / W)` by `floor(256 * height / H)` and the Trace window `floor(416 * width
-  / W)` by `floor(416 * height / H)`, each at least 1, which is the page's block on a picture it
-  stretches to W x H
+  a web page draws the file's picture, each direction on its own: the WCAG field is
+  `341 * width / W` by `256 * height / H` and the Trace field `416 * width / W` by
+  `416 * height / H`, which is the page's block on a picture it stretches to W x H
   ([ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md)). A 1920 x
-  1080 file shown at 2560 x 1440 gets 255 x 192 (12,240 pixels), a 300 x 200 file shown at 300 x
-  200 gets 341 x 256, larger than the frame, and shown at 600 x 200 gets 170 x 256.
+  1080 file shown at 2560 x 1440 gets a field of 255.75 x 192 in a window of 256 x 192 (a quarter
+  is 12,276 pixels), a 300 x 200 file shown at 300 x 200 gets 341 x 256, larger than the frame,
+  and shown at 600 x 200 gets 170.5 x 256 in a window of 171 x 256.
 - A stated viewing condition replaces the window by each rule set's field at that screen size
   and distance. For the Trace proposal it is a square with the pixel area of a 10 degree circle,
   which is how the proposal derives 416 from 0.0213 degrees per CSS pixel (step 1a). For WCAG it
@@ -605,7 +619,7 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
   (step 1a, [ADR
   0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
   If the window is larger than the frame, it is clipped to the frame and the limit stays a
-  quarter of the unclipped window. The same holds for a default window on a frame that is
+  quarter of the unclipped field. The same holds for a default window on a frame that is
   narrower or lower than it.
 - The stated values are the width and height of the screen's picture area, or its diagonal, and
   the viewing distance, each in whole micrometres
@@ -614,10 +628,10 @@ Decision record: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.
   gives the picture of the frame's own shape, each side rounded up to a micrometre. The video
   fills the picture as far as its shape allows, so a millimetre holds
   `s = max(width / picture width, height / picture height)` pixels. Seen head-on from the distance
-  `d`, the Trace square is `floor(sqrt(pi) * tan(5 degrees) * d * s)` pixels a side, and the WCAG
-  rectangle `floor(0.1745 * d * s)` by `floor(0.1309 * d * s)`, G176's factors, each at least 1. A
-  screen of 509 by 286 mm seen from 711 mm gives 416 by 416 and 468 by 351 pixels on a 1920 x 1080
-  frame.
+  `d`, the Trace square is `sqrt(pi) * tan(5 degrees) * d * s` pixels a side, and the WCAG
+  rectangle `0.1745 * d * s` by `0.1309 * d * s`, G176's factors, each field in a window rounded
+  up as above. A screen of 509 by 286 mm seen from 711 mm gives fields of 416.3 by 416.3 and
+  468.5 by 351.5 pixels on a 1920 x 1080 frame, in windows of 417 by 417 and 469 by 352.
 - The 416 x 416 window belongs to the Trace 2024 rule set only (ADR 0017). It is the proposal's
   limit for a screen of unknown type and size, and Trace's own lists expect it (step 1b). A stated
   viewing condition selects the proposal's limit for a known screen. The proposal's limit of 25%
@@ -628,7 +642,7 @@ Every window position is evaluated exactly with an integral image:
 ```text
 I[y][x] = number of flash-area pixels in rows < y and columns < x       # (H+1) x (W+1), 32 bit
 sum(x0, y0) = I[y0+h][x0+w] - I[y0][x0+w] - I[y0+h][x0] + I[y0][x0]
-fails = some x0 in 0..=W-w and y0 in 0..=H-h has 4 * sum(x0, y0) > w * h
+fails = some x0 in 0..=W-w and y0 in 0..=H-h has 4 * sum(x0, y0) > F
 ```
 
 If the whole flash area is not larger than the limit, no window can be, and the integral image is
@@ -1314,7 +1328,8 @@ The test generator needs definitions for each, on both sides of the limit:
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
 | Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
-| Windows scale with the frame and round down; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| Windows scale with the frame; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
+| A window is the 10 degree field rounded up, and the limit a share of the field's own pixels | step 1a for the share of the field; stricter reading for a pixel the field reaches into | [ADR 0444](../adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md) |
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | A screen stated by its diagonal is taken in the video's own shape | the largest picture of that diagonal gives the smallest window, the stricter reading for flashes | [ADR 0369](../adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md) |
 | A screen stated by its diagonal takes the coarse end of the pattern band from a 16:9 screen turned the other way | the smaller picture shows stripes finer, the stricter reading for patterns | [ADR 0442](../adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md) |

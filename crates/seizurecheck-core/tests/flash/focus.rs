@@ -7,8 +7,10 @@ use crate::support::{BLACK, RED, WHITE, analyse, layered, mask, toggling};
 
 #[test]
 fn trace_focus_selects_the_densest_failing_place_at_the_first_frame() {
-    // The default Trace window is 41 x 41 on a 192 x 108 frame. Each block
-    // exceeds its 421-pixel admission threshold; the right block is denser.
+    // The default Trace field is 41.6 pixels a side on a 192 x 108 frame, in
+    // a window of 42 x 42. Each block reaches its 433-pixel admission
+    // threshold, a quarter of the field's 1,730.56 pixels rounded up; the
+    // right block is denser.
     for colour in [WHITE, RED] {
         let pixels = mask(192, 108, |x, y| {
             (10..31).contains(&x) && (10..31).contains(&y)
@@ -37,8 +39,8 @@ fn trace_focus_selects_the_densest_failing_place_at_the_first_frame() {
             assert_eq!(
                 failure.focus,
                 Some(Bounds {
-                    left: 111,
-                    top: 41,
+                    left: 110,
+                    top: 40,
                     right: 152,
                     bottom: 82
                 })
@@ -78,18 +80,18 @@ fn trace_focus_ties_use_row_order_and_edges_clip_to_the_frame() {
     assert_eq!(
         result.results[0].failures[0].focus,
         Some(Bounds {
-            left: 30,
+            left: 29,
             top: 0,
             right: 71,
-            bottom: 41
+            bottom: 42
         })
     );
     for (definition, expected) in [
         (
             flashing_block((192, 108), (171, 87), 21, 441),
             Bounds {
-                left: 151,
-                top: 67,
+                left: 150,
+                top: 66,
                 right: 192,
                 bottom: 108,
             },
@@ -97,8 +99,8 @@ fn trace_focus_ties_use_row_order_and_edges_clip_to_the_frame() {
         (
             flashing_block((4, 4), (2, 2), 1, 1),
             Bounds {
-                left: 2,
-                top: 2,
+                left: 1,
+                top: 1,
                 right: 3,
                 bottom: 3,
             },
@@ -107,7 +109,7 @@ fn trace_focus_ties_use_row_order_and_edges_clip_to_the_frame() {
             flashing_block((20, 108), (0, 78), 20, 600),
             Bounds {
                 left: 0,
-                top: 67,
+                top: 66,
                 right: 20,
                 bottom: 108,
             },
@@ -131,8 +133,8 @@ fn a_larger_later_cluster_does_not_move_the_first_frame_focus() {
         Some(Bounds {
             left: 0,
             top: 0,
-            right: 41,
-            bottom: 41
+            right: 42,
+            bottom: 42
         })
     );
     assert_eq!(
@@ -206,8 +208,8 @@ fn a_time_range_focus_uses_its_first_reported_frame() {
     assert_eq!(
         failure.focus,
         Some(Bounds {
-            left: 121,
-            top: 51,
+            left: 120,
+            top: 50,
             right: 162,
             bottom: 92
         })
@@ -222,7 +224,8 @@ fn focus_uses_the_stated_viewing_window_and_is_independent_of_threads() {
 
     let definition = later_cluster();
     // At 0.1 pixels per millimetre and a 2000 mm viewing distance, the
-    // 10-degree square is 31 x 31 pixels, not the default 41 x 41.
+    // 10-degree square is 31.01 pixels a side, in a window of 32 x 32, not
+    // the default 42 x 42.
     let viewing =
         ViewingCondition::stated(Screen::millimetres(1920, 1080), Length::millimetres(2000))
             .unwrap();
@@ -240,8 +243,8 @@ fn focus_uses_the_stated_viewing_window_and_is_independent_of_threads() {
         Some(Bounds {
             left: 0,
             top: 0,
-            right: 31,
-            bottom: 31
+            right: 32,
+            bottom: 32
         })
     );
     for threads in [2, 3, 16] {

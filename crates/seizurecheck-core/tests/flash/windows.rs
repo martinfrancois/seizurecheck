@@ -5,8 +5,11 @@
 //! By default WCAG fails a flash area of more than 25% of any window of 341 by 256 CSS
 //! pixels. The proposal counts transitions on 25% or more of any window of
 //! 416 by 416 CSS pixels. A frame is taken to fill a display of 1920 by 1080
-//! CSS pixels as far as its shape allows, so a window measures the listed
-//! size times the larger of width / 1920 and height / 1080, rounded down.
+//! CSS pixels as far as its shape allows, so the field measures the listed
+//! size times the larger of width / 1920 and height / 1080. The window is
+//! the field's width and height rounded up, and the area limit is a share of
+//! the field's own area: rounded down for WCAG's "more than" and up for
+//! Trace's "or more", which keeps the comparison exact for whole pixels.
 //! The expected sizes and counts come from these ratios and, for the phone,
 //! the stated fields of ADR 0367, worked out independently of the analysis.
 
@@ -24,18 +27,21 @@ use crate::support::{
 
 const ONLY_TRACE_FAILS: WindowedVerdicts = [Pass, Fail];
 
-/// The window each of the two rule sets measured `definition` in.
-fn windows(definition: &VideoDefinition) -> [Window; 2] {
+/// The window each of the two rule sets measured `definition` in, as its
+/// width, its height and the pixels of the field the area limit is a share
+/// of.
+fn windows(definition: &VideoDefinition) -> [(u32, u32, u64); 2] {
     let analysis = analyse(definition, &WINDOWED);
     [0, 1].map(|index| {
-        analysis.results[index]
+        let window = analysis.results[index]
             .window
-            .expect("a rule set that measures windows")
+            .expect("a rule set that measures windows");
+        sizes(window)
     })
 }
 
-const fn window(width: u32, height: u32) -> Window {
-    Window { width, height }
+fn sizes(window: Window) -> (u32, u32, u64) {
+    (window.width, window.height, window.field_pixels())
 }
 
 // 1920 by 1080: the WCAG window is 341 by 256 pixels, 87,296 in all, and a
@@ -47,7 +53,10 @@ const FULL_HD: (u32, u32) = (1920, 1080);
 #[test]
 fn at_1920_by_1080_the_windows_have_their_listed_sizes() {
     let definition = flashing_block(FULL_HD, (0, 0), 341, 1);
-    assert_eq!(windows(&definition), [window(341, 256), window(416, 416)]);
+    assert_eq!(
+        windows(&definition),
+        [(341, 256, 87_296), (416, 416, 173_056)]
+    );
 }
 
 #[test]
@@ -126,9 +135,9 @@ fn a_window_fits_against_the_last_column_and_row_of_the_frame() {
     assert_eq!(windowed_verdicts(&corner), BOTH_FAIL);
 }
 
-// 480 by 270, a quarter of 1920 by 1080 each way: the WCAG window is 85 by
-// 64 pixels and a quarter of it 1,360; the Trace window is 104 by 104 and a
-// quarter of it 2,704. A window's area limit is a count of pixels at one
+// 480 by 270, a quarter of 1920 by 1080 each way: the WCAG field is 85.25
+// by 64 pixels, in a window of 86 by 64, and a quarter of it is 1,364; the
+// Trace window is 104 by 104 and a quarter of it 2,704. A window's area limit is a count of pixels at one
 // frame, so the frame rate can't move it, and the content changes only which
 // changes are transitions. The tests at 30 frames per second decide the
 // limits; this one checks them at 25 on every kind of content, for
@@ -145,50 +154,54 @@ fn the_window_limits_hold_at_25_frames_per_second_on_every_kind_of_content() {
                 let definition = block_showing((480, 270), (100, 100), row_width, pixels, colours);
                 windowed_verdicts(&in_content(definition, content, PAL.pair(), first))
             };
-            // 16 rows of 85 pixels are 1,360.
-            assert_eq!(block(85, 1_360), BOTH_PASS, "{at}");
-            assert_eq!(block(85, 1_361), ONLY_WCAG_FAILS, "{at}");
-            // 26 rows of 104 pixels are 2,704. A WCAG window holds 85
-            // columns of them, 2,210 pixels.
+            // 15 rows of 86 pixels and 74 more are 1,364.
+            assert_eq!(block(86, 1_364), BOTH_PASS, "{at}");
+            assert_eq!(block(86, 1_365), ONLY_WCAG_FAILS, "{at}");
+            // 26 rows of 104 pixels are 2,704. A WCAG window holds 86
+            // columns of them, 2,236 pixels.
             assert_eq!(block(104, 2_704), BOTH_FAIL, "{at}");
             assert_eq!(block(104, 2_703), ONLY_WCAG_FAILS, "{at}");
         }
     }
 }
 
-// 1280 by 720, two thirds of 1920 by 1080: the WCAG window is 227 by 170
-// pixels, 38,590 in all, so more than a quarter starts at 9,648. The Trace
-// window is 277 by 277, 76,729 in all, so a quarter or more starts at
-// 19,183.
+// 1280 by 720, two thirds of 1920 by 1080: the WCAG field is 227 1/3 by
+// 170 2/3 pixels, 38,798 2/9 in all, so the window is 228 by 171 and more
+// than a quarter of the field starts at 9,700 pixels. The Trace field is
+// 277 1/3 by 277 1/3, 76,913 7/9 in all, so the window is 278 by 278 and a
+// quarter or more starts at 19,229.
 
 const HD: (u32, u32) = (1280, 720);
 
 #[test]
 fn at_1280_by_720_the_windows_shrink_by_a_third() {
-    let definition = flashing_block(HD, (0, 0), 227, 1);
-    assert_eq!(windows(&definition), [window(227, 170), window(277, 277)]);
+    let definition = flashing_block(HD, (0, 0), 228, 1);
+    assert_eq!(
+        windows(&definition),
+        [(228, 171, 38_798), (278, 278, 76_914)]
+    );
 }
 
 #[test]
-fn at_1280_by_720_wcag_fails_from_9648_pixels() {
+fn at_1280_by_720_wcag_fails_from_9700_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(HD, (500, 300), 227, 9_647)),
+        windowed_verdicts(&flashing_block(HD, (500, 300), 228, 9_699)),
         BOTH_PASS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(HD, (500, 300), 227, 9_648)),
+        windowed_verdicts(&flashing_block(HD, (500, 300), 228, 9_700)),
         ONLY_WCAG_FAILS
     );
 }
 
 #[test]
-fn at_1280_by_720_trace_fails_from_19183_pixels() {
+fn at_1280_by_720_trace_fails_from_19229_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(HD, (500, 300), 277, 19_182)),
+        windowed_verdicts(&flashing_block(HD, (500, 300), 278, 19_228)),
         ONLY_WCAG_FAILS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(HD, (500, 300), 277, 19_183)),
+        windowed_verdicts(&flashing_block(HD, (500, 300), 278, 19_229)),
         BOTH_FAIL
     );
 }
@@ -202,7 +215,10 @@ const UHD: (u32, u32) = (3840, 2160);
 #[test]
 fn at_3840_by_2160_the_windows_double() {
     let definition = flashing_block(UHD, (0, 0), 682, 87_296);
-    assert_eq!(windows(&definition), [window(682, 512), window(832, 832)]);
+    assert_eq!(
+        windows(&definition),
+        [(682, 512, 349_184), (832, 832, 692_224)]
+    );
     assert_eq!(windowed_verdicts(&definition), BOTH_PASS);
     let one_more = flashing_block(UHD, (2_000, 1_000), 682, 87_297);
     assert_eq!(windowed_verdicts(&one_more), ONLY_WCAG_FAILS);
@@ -217,89 +233,103 @@ fn at_3840_by_2160_trace_fails_from_173056_pixels() {
 }
 
 // 640 by 480, a 4:3 frame: on a 1920 by 1080 display its height fills the
-// screen, so the scale is 480 / 1080 = 4/9. The WCAG window is 151 by 113
-// pixels, 17,063 in all, so more than a quarter starts at 4,266. The Trace
-// window is 184 by 184, 33,856 in all, and a quarter of it is 8,464.
+// screen, so the scale is 480 / 1080 = 4/9. The WCAG field is 151 5/9 by
+// 113 7/9 pixels, 17,243 53/81 in all, so the window is 152 by 114 and more
+// than a quarter starts at 4,311. The Trace field is 184 8/9 by 184 8/9,
+// 34,183 73/81 in all, so the window is 185 by 185 and a quarter or more
+// starts at 8,546.
 
 const VGA: (u32, u32) = (640, 480);
 
 #[test]
 fn a_4_to_3_frame_scales_by_its_height() {
-    let definition = flashing_block(VGA, (0, 0), 151, 1);
-    assert_eq!(windows(&definition), [window(151, 113), window(184, 184)]);
+    let definition = flashing_block(VGA, (0, 0), 152, 1);
+    assert_eq!(
+        windows(&definition),
+        [(152, 114, 17_243), (185, 185, 34_184)]
+    );
 }
 
 #[test]
-fn at_640_by_480_wcag_fails_from_4266_pixels() {
+fn at_640_by_480_wcag_fails_from_4311_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(VGA, (200, 100), 151, 4_265)),
+        windowed_verdicts(&flashing_block(VGA, (200, 100), 152, 4_310)),
         BOTH_PASS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(VGA, (200, 100), 151, 4_266)),
+        windowed_verdicts(&flashing_block(VGA, (200, 100), 152, 4_311)),
         ONLY_WCAG_FAILS
     );
 }
 
 #[test]
-fn at_640_by_480_trace_fails_from_8464_pixels() {
+fn at_640_by_480_trace_fails_from_8546_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(VGA, (200, 100), 184, 8_463)),
+        windowed_verdicts(&flashing_block(VGA, (200, 100), 185, 8_545)),
         ONLY_WCAG_FAILS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(VGA, (200, 100), 184, 8_464)),
+        windowed_verdicts(&flashing_block(VGA, (200, 100), 185, 8_546)),
         BOTH_FAIL
     );
 }
 
 // 1080 by 1920, a portrait frame: its height fills the screen, so the scale
-// is 1920 / 1080 = 16/9. The WCAG window is 606 by 455 pixels, 275,730 in
-// all, so more than a quarter starts at 68,933. The Trace window is 739 by
-// 739, 546,121 in all, so a quarter or more starts at 136,531.
+// is 1920 / 1080 = 16/9. The WCAG field is 606 2/9 by 455 1/9 pixels,
+// 275,898 38/81 in all, so the window is 607 by 456 and more than a quarter
+// starts at 68,975. The Trace field is 739 5/9 by 739 5/9, 546,942 34/81 in
+// all, so the window is 740 by 740 and a quarter or more starts at 136,736.
 
 const PORTRAIT: (u32, u32) = (1080, 1920);
 
 #[test]
 fn a_portrait_frame_scales_by_its_height() {
-    let definition = flashing_block(PORTRAIT, (0, 0), 606, 1);
-    assert_eq!(windows(&definition), [window(606, 455), window(739, 739)]);
+    let definition = flashing_block(PORTRAIT, (0, 0), 607, 1);
+    assert_eq!(
+        windows(&definition),
+        [(607, 456, 275_898), (740, 740, 546_943)]
+    );
 }
 
 #[test]
-fn at_1080_by_1920_wcag_fails_from_68933_pixels() {
+fn at_1080_by_1920_wcag_fails_from_68975_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 606, 68_932)),
+        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 607, 68_974)),
         BOTH_PASS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 606, 68_933)),
+        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 607, 68_975)),
         ONLY_WCAG_FAILS
     );
 }
 
 #[test]
-fn at_1080_by_1920_trace_fails_from_136531_pixels() {
+fn at_1080_by_1920_trace_fails_from_136736_pixels() {
     assert_eq!(
-        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 739, 136_530)),
+        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 740, 136_735)),
         ONLY_WCAG_FAILS
     );
     assert_eq!(
-        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 739, 136_531)),
+        windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 740, 136_736)),
         BOTH_FAIL
     );
 }
 
-/// Each block fits inside one window. Check the window, the last passing
-/// area and the first failing area for WCAG and then for Trace.
-fn check_limits(size: (u32, u32), viewing: ViewingCondition, limits: [(Window, u32, u32); 2]) {
+/// Each block fits inside one window. Check the window as its width, its
+/// height and the pixels of its field, the last passing area and the first
+/// failing area for WCAG and then for Trace.
+fn check_limits(
+    size: (u32, u32),
+    viewing: ViewingCondition,
+    limits: [((u32, u32, u64), u32, u32); 2],
+) {
     for (rule, (field, passes, fails)) in WINDOWED.into_iter().zip(limits) {
         for (pixels, expected) in [(passes, Pass), (fails, Fail)] {
-            let block = flashing_block(size, (0, 0), field.width, pixels);
+            let block = flashing_block(size, (0, 0), field.0, pixels);
             let analysis = analyse_under(viewing, &block, &[rule]);
             let result = &analysis.results[0];
             assert_eq!(
-                (result.window, result.verdict),
+                (result.window.map(sizes), result.verdict),
                 (Some(field), expected),
                 "{size:?}, {}, {pixels} flashing pixels",
                 rule.standard
@@ -311,14 +341,14 @@ fn check_limits(size: (u32, u32), viewing: ViewingCondition, limits: [(Window, u
 #[test]
 fn square_and_scope_keep_the_default_window_sizes() {
     // The square fills the height and the scope picture fills the width.
-    // Both keep the windows of a 1920 by 1080 picture.
+    // Both keep the fields of a 1920 by 1080 picture, whole pixels each way.
     for size in [(1080, 1080), (1920, 804)] {
         check_limits(
             size,
             ViewingCondition::Default,
             [
-                (window(341, 256), 21_824, 21_825),
-                (window(416, 416), 43_263, 43_264),
+                ((341, 256, 87_296), 21_824, 21_825),
+                ((416, 416, 173_056), 43_263, 43_264),
             ],
         );
     }
@@ -326,13 +356,15 @@ fn square_and_scope_keep_the_default_window_sizes() {
 
 #[test]
 fn a_four_by_five_frame_scales_the_windows_by_five_fourths() {
-    // 1350 rows fill the height. WCAG's 426.25 columns round down to 426.
+    // 1350 rows fill the height. WCAG's field is 426.25 by 320 pixels,
+    // 136,400 in all, in a window of 427 by 320; more than a quarter of the
+    // field starts at 34,101. Trace's 520 by 520 is whole.
     check_limits(
         (1080, 1350),
         ViewingCondition::Default,
         [
-            (window(426, 320), 34_080, 34_081),
-            (window(520, 520), 67_599, 67_600),
+            ((427, 320, 136_400), 34_100, 34_101),
+            ((520, 520, 270_400), 67_599, 67_600),
         ],
     );
 }
@@ -340,40 +372,46 @@ fn a_four_by_five_frame_scales_the_windows_by_five_fourths() {
 #[test]
 fn a_portrait_phone_fits_the_portrait_picture_to_its_width() {
     // At 1080 pixels per 70 mm, WCAG's G176 rectangle measures 52.35 by
-    // 39.27 mm. The square of the Trace proposal has a side of 46.52 mm.
+    // 39.27 mm, a field of 807.69 by 605.88 pixels, 489,360.62 in all. The
+    // square of the Trace proposal has a side of 46.52 mm, 717.75 pixels,
+    // 515,166.22 in all.
     let phone = ViewingCondition::stated(Screen::millimetres(70, 150), Length::millimetres(300))
         .expect("a phone held upright");
     check_limits(
         PORTRAIT,
         phone,
         [
-            (window(807, 605), 122_058, 122_059),
-            (window(717, 717), 128_522, 128_523),
+            ((808, 606, 489_360), 122_340, 122_341),
+            ((718, 718, 515_167), 128_791, 128_792),
         ],
     );
 }
 
 #[test]
-fn odd_frame_sizes_round_each_side_down_to_at_least_one_pixel() {
+fn odd_frame_sizes_round_each_side_up_to_at_least_one_pixel() {
+    // At 15 by 7 the scale is 1/128: WCAG's field is 2.66 by 2 pixels, 5.33
+    // in all, and Trace's 3.25 by 3.25, 10.56 in all.
     check_limits(
         (15, 7),
         ViewingCondition::Default,
-        [(window(2, 2), 1, 2), (window(3, 3), 2, 3)],
+        [((3, 2, 5), 1, 2), ((4, 4, 11), 2, 3)],
     );
+    // At 5 by 5 the scale is 1/216: WCAG's field is 1.58 by 1.19 pixels, 1.87
+    // in all, and Trace's 1.93 by 1.93, 3.71 in all.
     check_limits(
         (5, 5),
         ViewingCondition::Default,
-        [(window(1, 1), 0, 1), (window(1, 1), 0, 1)],
+        [((2, 2, 1), 0, 1), ((2, 2, 4), 0, 1)],
     );
 }
 
 #[test]
 fn a_single_row_and_a_narrow_strip_fill_less_than_a_quarter_of_either_window() {
     // At most 341 and 416 pixels of the row fit in a window. On the strip
-    // the windows hold at most 16 by 136 and 16 by 222 flashing pixels.
+    // the windows hold at most 16 by 137 and 16 by 223 flashing pixels.
     for (size, fields) in [
-        ((1920, 1), [window(341, 256), window(416, 416)]),
-        ((16, 577), [window(182, 136), window(222, 222)]),
+        ((1920, 1), [(341, 256, 87_296), (416, 416, 173_056)]),
+        ((16, 577), [(183, 137, 24_917), (223, 223, 49_396)]),
     ] {
         let whole = flashing_block(size, (0, 0), size.0, size.0 * size.1);
         assert_eq!(windows(&whole), fields, "{size:?}");
@@ -394,7 +432,10 @@ const STRIP: (u32, u32) = (100, 1080);
 #[test]
 fn a_window_wider_than_the_frame_keeps_its_size_for_the_limit() {
     let definition = flashing_block(STRIP, (0, 400), 100, 21_824);
-    assert_eq!(windows(&definition), [window(341, 256), window(416, 416)]);
+    assert_eq!(
+        windows(&definition),
+        [(341, 256, 87_296), (416, 416, 173_056)]
+    );
     // 218 rows and 24 pixels of the strip are a quarter of the WCAG window.
     assert_eq!(windowed_verdicts(&definition), BOTH_PASS);
     let one_more = flashing_block(STRIP, (0, 400), 100, 21_825);
@@ -411,11 +452,31 @@ fn a_frame_that_fills_less_than_a_quarter_of_the_trace_window_can_not_fail_trace
 }
 
 #[test]
-fn a_tiny_frame_has_a_window_of_one_pixel() {
-    // Four by four pixels: both windows round down to less than a pixel and
-    // are one pixel, so one flashing pixel is the whole window.
+fn on_a_tiny_frame_one_flashing_pixel_breaks_both_limits() {
+    // Four by four pixels, at a scale of 4/1080: the WCAG field is 1 71/270
+    // by 256/270 pixels, so the window is 2 by 1 and the field's 1.2 pixels
+    // round down to 1. The Trace field is 1 73/135 pixels each way, so the
+    // window is 2 by 2 and the field's 2.4 pixels round up to 3.
     let definition = flashing_block((4, 4), (2, 2), 1, 1);
-    assert_eq!(windows(&definition), [window(1, 1), window(1, 1)]);
+    assert_eq!(windows(&definition), [(2, 1, 1), (2, 2, 3)]);
+    assert_eq!(windowed_verdicts(&definition), BOTH_FAIL);
+}
+
+// 100 by 256: its height fills the display, so the scale is 256 / 1080. The
+// WCAG field is 80.8 by 60.7 pixels, 4,904.9 in all, so the window is 81 by
+// 61 and more than a quarter of the field starts at 1,227 pixels. A window
+// of 80 by 60, the field rounded down, left out the 81st column and the
+// 61st row that the field reaches into.
+
+#[test]
+fn a_window_holds_the_pixels_its_field_reaches_into() {
+    // Columns 0 to 19 and 80 to 99 flash at full height. The window at
+    // column 0 holds 21 of those columns over 61 rows, 1,281 pixels. A
+    // window of 80 by 60 held at most 20 columns over 60 rows, 1,200
+    // pixels: exactly a quarter of its 4,800, which passed WCAG.
+    let columns = mask(100, 256, |column, _| !(20..80).contains(&column));
+    let definition = layered((30, 1), vec![(columns, seven_transitions())]);
+    assert_eq!(windows(&definition), [(81, 61, 4_904), (99, 99, 9_724)]);
     assert_eq!(windowed_verdicts(&definition), BOTH_FAIL);
 }
 
@@ -505,5 +566,5 @@ fn a_trace_failure_reports_every_pixel_over_the_count() {
     );
     // The area limit was applied to each transition, not to this area.
     assert_eq!(failure.window, None);
-    assert_eq!(result.window, Some(window(416, 416)));
+    assert_eq!(result.window.map(sizes), Some((416, 416, 173_056)));
 }

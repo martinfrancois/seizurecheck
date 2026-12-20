@@ -7,7 +7,9 @@
 //! viewing distance. Under the Trace Center 2024 proposal it is the square
 //! with the area of a 10 degree circle seen head-on, whose side is
 //! `sqrt(pi) * tan(5 degrees)` = 0.15507 times the viewing distance. Both
-//! are in pixels of the frame as the screen shows it, rounded down. The
+//! are in pixels of the frame as the screen shows it. The window is the
+//! field rounded up, and the area limit is a share of the field's own area:
+//! rounded down for WCAG's "more than" and up for Trace's "or more". The
 //! sizes here were worked out outside this code base in exact rational
 //! arithmetic.
 
@@ -52,21 +54,19 @@ fn windowed(viewing_condition: ViewingCondition, definition: &VideoDefinition) -
     verdicts_of(viewing_condition, definition, &WINDOWED)
 }
 
-fn windows(viewing_condition: ViewingCondition, definition: &VideoDefinition) -> [Window; 2] {
+/// Each window as its width, its height and the pixels of the field the
+/// area limit is a share of.
+fn windows(
+    viewing_condition: ViewingCondition,
+    definition: &VideoDefinition,
+) -> [(u32, u32, u64); 2] {
     let analysis = analyse_under(viewing_condition, definition, &WINDOWED);
     [0, 1].map(|index| {
-        analysis.results[index]
+        let window: Window = analysis.results[index]
             .window
-            .expect("a rule set that measures windows")
+            .expect("a rule set that measures windows");
+        (window.width, window.height, window.field_pixels())
     })
-}
-
-const fn square(side: u32) -> Window {
-    rectangle(side, side)
-}
-
-const fn rectangle(width: u32, height: u32) -> Window {
-    Window { width, height }
 }
 
 /// The verdict of one rule set.
@@ -233,21 +233,17 @@ fn a_diagonal_gives_a_picture_of_the_frame_s_own_shape() {
 #[test]
 fn a_diagonal_sizes_the_windows_on_its_picture() {
     // 1920 pixels on 509.175 mm are 3.7708 pixels per millimetre. 0.1745 and 0.1309 times
-    // 711 mm are 467.8 by 350.9 pixels, and the square of the circle 415.7.
+    // 711 mm are 467.8 by 350.9 pixels, 164,188.4 in all, in a window of 468 by 351, and the
+    // square of the circle 415.7, 172,846.6 in all, in one of 416.
     let landscape = flashing_block((1920, 1080), (0, 0), 416, 1);
-    assert_eq!(
-        windows(diagonal_of_23_inches(), &landscape),
-        [rectangle(467, 350), square(415)]
-    );
+    let fields = [(468, 351, 164_188), (416, 416, 172_847)];
+    assert_eq!(windows(diagonal_of_23_inches(), &landscape), fields);
     // The rectangle stays 10 degrees wide on a portrait frame.
     let portrait = flashing_block((1080, 1920), (0, 0), 416, 1);
-    assert_eq!(
-        windows(diagonal_of_23_inches(), &portrait),
-        [rectangle(467, 350), square(415)]
-    );
-    // A quarter of 467 by 350 is 40,862.5 pixels.
-    let wcag_largest = flashing_block((1920, 1080), (0, 0), 467, 40_862);
-    let wcag_smallest = flashing_block((1920, 1080), (0, 0), 467, 40_863);
+    assert_eq!(windows(diagonal_of_23_inches(), &portrait), fields);
+    // A quarter of 164,188.4 pixels is 41,047.1.
+    let wcag_largest = flashing_block((1920, 1080), (0, 0), 468, 41_047);
+    let wcag_smallest = flashing_block((1920, 1080), (0, 0), 468, 41_048);
     assert_eq!(
         verdict(diagonal_of_23_inches(), &WCAG_2_3_1, &wcag_largest),
         Pass
@@ -260,9 +256,10 @@ fn a_diagonal_sizes_the_windows_on_its_picture() {
 
 #[test]
 fn a_screen_and_a_distance_stated_to_the_micrometre_size_the_windows() {
-    // 50.91 by 28.65 cm from 0.711 m: 1920 pixels on 509.1 mm are 3.7714 pixels per millimetre, so the WCAG
-    // rectangle is 467.9 by 351.0 pixels and the square 415.8. Rounded to whole millimetres the
-    // screen would give 468 by 351 at 509 by 286 mm and 467 by 350 at 510 by 287 mm.
+    // 50.91 by 28.65 cm from 0.711 m: 1920 pixels on 509.1 mm are 3.7714 pixels per
+    // millimetre, so the WCAG rectangle is 467.9 by 351.0002 pixels, in a window of 468 by 352,
+    // and the square 415.8, in one of 416. Rounded to whole millimetres the screen would give a
+    // rectangle of 468.5 by 351.5 at 509 by 286 mm and 467.1 by 350.4 at 510 by 287 mm.
     let screen = ViewingCondition::stated(
         Screen::Picture {
             width: Length::new(509_100, LengthUnit::Centimetre),
@@ -274,7 +271,7 @@ fn a_screen_and_a_distance_stated_to_the_micrometre_size_the_windows() {
     let definition = flashing_block((1920, 1080), (0, 0), 416, 1);
     assert_eq!(
         windows(screen, &definition),
-        [rectangle(467, 351), square(415)]
+        [(468, 352, 164_236), (416, 416, 172_898)]
     );
     // 509 by 286 mm from 71.25 cm: 1080 pixels on 286 mm are 3.7762 pixels per millimetre, so
     // the rectangle is 469.5 by 352.2 pixels and the square 417.2. From 712 mm they would be
@@ -286,62 +283,67 @@ fn a_screen_and_a_distance_stated_to_the_micrometre_size_the_windows() {
     .expect("a screen and a distance");
     assert_eq!(
         windows(farther, &definition),
-        [rectangle(469, 352), square(417)]
+        [(470, 353, 165_356), (418, 418, 174_076)]
     );
 }
 
 #[test]
 fn wcag_measures_the_known_display_rectangle_and_trace_the_square_of_the_circle() {
     // 1080 pixels on 286 mm are 3.776 pixels per millimetre. 0.1745 and
-    // 0.1309 times 711 mm are 124.07 and 93.07 mm: 468.5 by 351.5 pixels.
-    // 0.15507 times 711 mm are 110.25 mm: 416.3 pixels.
+    // 0.1309 times 711 mm are 124.07 and 93.07 mm: 468.5 by 351.5 pixels,
+    // 164,660.6 in all. 0.15507 times 711 mm are 110.25 mm: 416.3 pixels,
+    // 173,343.7 in all.
     let definition = flashing_block((1920, 1080), (0, 0), 416, 1);
     assert_eq!(
         windows(desktop(), &definition),
-        [rectangle(468, 351), square(416)]
+        [(469, 352, 164_660), (417, 417, 173_344)]
     );
     // 1920 pixels on 508 mm are 3.780 pixels per millimetre: 468.9 by 351.8
-    // and 416.7 pixels.
+    // pixels, 164,948.9 in all, and 416.7, 173,647.2 in all.
     assert_eq!(
         windows(reference_display(), &definition),
-        [rectangle(468, 351), square(416)]
+        [(469, 352, 164_948), (417, 417, 173_648)]
     );
 }
 
 #[test]
-fn on_the_reference_display_wcag_fails_above_a_quarter_of_468_by_351_pixels() {
-    // A quarter of 468 by 351 pixels is 41,067: 87 rows of 468 and 351 more.
-    let exactly = flashing_block((1920, 1080), (700, 500), 468, 41_067);
-    let one_more = flashing_block((1920, 1080), (700, 500), 468, 41_068);
-    for screen in [reference_display(), desktop()] {
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &exactly), Pass);
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &one_more), Fail);
+fn on_a_stated_screen_wcag_fails_above_a_quarter_of_its_field() {
+    // A quarter of 164,948.9 pixels is 41,237.2, and of 164,660.6 it is
+    // 41,165.2.
+    for (screen, largest) in [(reference_display(), 41_237), (desktop(), 41_165)] {
+        let block = |pixels| flashing_block((1920, 1080), (700, 500), 469, pixels);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &block(largest)), Pass);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &block(largest + 1)), Fail);
     }
     // By default WCAG measures 341 by 256 pixels, of which the block holds
-    // 341 columns of 88 rows.
+    // 341 columns of 87 rows and more.
+    let largest = flashing_block((1920, 1080), (700, 500), 469, 41_165);
     assert_eq!(
-        verdict(ViewingCondition::Default, &WCAG_2_3_1, &exactly),
+        verdict(ViewingCondition::Default, &WCAG_2_3_1, &largest),
         Fail
     );
 }
 
 #[test]
-fn on_the_reference_display_trace_fails_a_quarter_of_416_by_416_pixels() {
-    // A quarter of 416 by 416 pixels is 43,264: 104 rows of 416.
-    let one_less = flashing_block((1920, 1080), (700, 500), 416, 43_263);
-    let exactly = flashing_block((1920, 1080), (700, 500), 416, 43_264);
-    for screen in [reference_display(), desktop(), ViewingCondition::Default] {
-        assert_eq!(verdict(screen, &TRACE_2024, &one_less), Pass);
-        assert_eq!(verdict(screen, &TRACE_2024, &exactly), Fail);
+fn on_a_stated_screen_trace_fails_a_quarter_of_its_field() {
+    // A quarter of 173,647.2 pixels is 43,411.8, of 173,343.7 it is
+    // 43,335.9, and of the default 416 by 416 it is 43,264: 104 rows of 416.
+    for (screen, smallest) in [
+        (reference_display(), 43_412),
+        (desktop(), 43_336),
+        (ViewingCondition::Default, 43_264),
+    ] {
+        let block = |pixels| flashing_block((1920, 1080), (700, 500), 416, pixels);
+        assert_eq!(verdict(screen, &TRACE_2024, &block(smallest - 1)), Pass);
+        assert_eq!(verdict(screen, &TRACE_2024, &block(smallest)), Fail);
     }
 }
 
 #[test]
 fn a_full_width_band_fails_wcag_on_the_reference_display_from_88_rows() {
-    // The rectangle holds 468 pixels of each row of the band, and 88 rows
-    // of 468 are 41,184, more than 41,067. The square of the circle, 416
-    // pixels a side, passed bands up to 104 rows: 104 rows of 416 are
-    // exactly a quarter of it, which WCAG passes.
+    // The rectangle's window holds 469 pixels of each row of the band, and
+    // 88 rows of 469 are 41,272, more than a quarter of the field on either
+    // screen. 87 rows are 40,803.
     for screen in [reference_display(), desktop()] {
         assert_eq!(verdict(screen, &WCAG_2_3_1, &band(84)), Pass);
         assert_eq!(verdict(screen, &WCAG_2_3_1, &band(87)), Pass);
@@ -364,13 +366,18 @@ fn column(columns: u32) -> VideoDefinition {
 
 #[test]
 fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
-    // The rectangle stands 351 rows high, and 118 columns of 351 are 41,418,
-    // more than 41,067. A circle of 10 degrees, about 470 pixels across,
-    // holds a quarter of its area in a column of 93: the row "The 10 degree
-    // field on a stated screen" of docs/what-a-pass-does-not-cover.md.
-    for screen in [reference_display(), desktop()] {
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(117)), Pass);
-        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(118)), Fail);
+    // The rectangle's window stands 352 rows high, and 118 columns of 352
+    // are 41,536, more than 41,237.2 on the reference display. On the
+    // desktop screen, 117 columns of 352 are 41,184, more than 41,165.2,
+    // although the field's 351.45 rows of them hold 41,120: the window
+    // holds the whole row the field reaches into. A circle of 10 degrees,
+    // about 470 pixels across, holds a quarter of its area in a column of
+    // 93: the row "The 10 degree field on a stated screen" of
+    // docs/what-a-pass-does-not-cover.md.
+    for (screen, first_failing) in [(reference_display(), 118), (desktop(), 117)] {
+        let passing = column(first_failing - 1);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &passing), Pass);
+        assert_eq!(verdict(screen, &WCAG_2_3_1, &column(first_failing)), Fail);
     }
     // By default 86 columns of 256 are 22,016, more than 21,824.
     let default = ViewingCondition::Default;
@@ -379,12 +386,19 @@ fn a_full_height_column_fails_wcag_on_the_reference_display_from_118_columns() {
 }
 
 #[test]
-fn a_full_width_band_fails_trace_from_104_rows_whether_the_screen_is_stated_or_not() {
-    // On its own screen the proposal's square of the circle is its default
-    // window, 416 pixels a side: 104 rows of 416 are 43,264.
-    for screen in [reference_display(), desktop(), ViewingCondition::Default] {
-        assert_eq!(verdict(screen, &TRACE_2024, &band(103)), Pass);
-        assert_eq!(verdict(screen, &TRACE_2024, &band(104)), Fail);
+fn a_full_width_band_fails_trace_from_about_104_rows_whether_the_screen_is_stated_or_not() {
+    // On its own screen the proposal's square of the circle is close to its
+    // default window, 416 pixels a side: 104 rows of 416 are 43,264. On the
+    // stated screens the window is 417 wide: 104 rows of 417 are 43,368,
+    // under 43,411.8 on the reference display and over 43,335.9 on the
+    // desktop screen.
+    for (screen, first_failing) in [
+        (reference_display(), 105),
+        (desktop(), 104),
+        (ViewingCondition::Default, 104),
+    ] {
+        assert_eq!(verdict(screen, &TRACE_2024, &band(first_failing - 1)), Pass);
+        assert_eq!(verdict(screen, &TRACE_2024, &band(first_failing)), Fail);
     }
 }
 
@@ -396,35 +410,35 @@ fn a_wide_frame_on_a_square_screen_fills_its_width() {
     let small = flashing_block((1920, 1080), (100, 100), 155, 1);
     assert_eq!(
         windows(square_metre(), &small),
-        [rectangle(670, 502), square(595)]
+        [(671, 503, 336_819), (596, 596, 354_582)]
     );
 }
 
 #[test]
-fn a_square_metre_from_two_metres_has_windows_of_349_by_261_and_310_pixels() {
+fn a_square_metre_from_two_metres_has_fields_of_349_by_261_8_and_310_1_pixels() {
     // At one pixel per millimetre, 0.1745 and 0.1309 times 2,000 mm are 349
     // by 261.8 pixels, and 0.15507 times 2,000 mm are 310.1. A quarter of
-    // 349 by 261 pixels is 22,772.25: 65 rows of 349 and 87 more. A quarter
-    // of 310 by 310 is 24,025: 77 rows of 310 and 155 more.
-    let wcag_largest = flashing_block((1_000, 1_000), (400, 300), 349, 22_772);
-    let wcag_smallest = flashing_block((1_000, 1_000), (400, 300), 349, 22_773);
+    // 349 by 261.8 pixels is 22,842.05: 65 rows of 349 and 157 more. A
+    // quarter of 310.1 by 310.1 is 24,046.6: 77 rows of 311 and 99 more.
+    let wcag_largest = flashing_block((1_000, 1_000), (400, 300), 349, 22_842);
+    let wcag_smallest = flashing_block((1_000, 1_000), (400, 300), 349, 22_843);
     assert_eq!(
         windows(square_metre(), &wcag_largest),
-        [rectangle(349, 261), square(310)]
+        [(349, 262, 91_368), (311, 311, 96_187)]
     );
     assert_eq!(verdict(square_metre(), &WCAG_2_3_1, &wcag_largest), Pass);
     assert_eq!(verdict(square_metre(), &WCAG_2_3_1, &wcag_smallest), Fail);
-    let trace_largest = flashing_block((1_000, 1_000), (400, 300), 310, 24_024);
-    let trace_smallest = flashing_block((1_000, 1_000), (400, 300), 310, 24_025);
+    let trace_largest = flashing_block((1_000, 1_000), (400, 300), 311, 24_046);
+    let trace_smallest = flashing_block((1_000, 1_000), (400, 300), 311, 24_047);
     assert_eq!(verdict(square_metre(), &TRACE_2024, &trace_largest), Pass);
     assert_eq!(verdict(square_metre(), &TRACE_2024, &trace_smallest), Fail);
 }
 
 #[test]
 fn the_same_video_seen_from_further_away_can_pass() {
-    // From four metres the windows of the square metre are 698 by 523 and
-    // 620 by 620 pixels, and their quarters 91,263.5 and 96,100. From two
-    // metres they are 349 by 261 and 310 by 310.
+    // From four metres the fields of the square metre are 698 by 523.6 and
+    // 620.3 by 620.3 pixels, and their quarters 91,368.2 and 96,186.3. From
+    // two metres they are 349 by 261.8 and 310.1 by 310.1.
     let far = ViewingCondition::stated(
         Screen::millimetres(1_000, 1_000),
         Length::millimetres(4_000),
@@ -433,7 +447,7 @@ fn the_same_video_seen_from_further_away_can_pass() {
     let definition = flashing_block((1_000, 1_000), (100, 100), 620, 91_263);
     assert_eq!(
         windows(far, &definition),
-        [rectangle(698, 523), square(620)]
+        [(698, 524, 365_472), (621, 621, 384_746)]
     );
     assert_eq!(windowed(far, &definition), [Pass, Pass]);
     assert_eq!(windowed(square_metre(), &definition), [Fail, Fail]);
@@ -445,38 +459,38 @@ fn a_frame_that_does_not_fill_the_screen_is_scaled_by_its_longer_side() {
     // at one pixel per millimetre, and half its width. The rectangle stays
     // 10 degrees wide and 7.5 high, because it is the viewer's field, not
     // the frame's.
-    let portrait = flashing_block((500, 1_000), (100, 300), 310, 24_025);
+    let portrait = flashing_block((500, 1_000), (100, 300), 311, 24_047);
     assert_eq!(
         windows(square_metre(), &portrait),
-        [rectangle(349, 261), square(310)]
+        [(349, 262, 91_368), (311, 311, 96_187)]
     );
     // A frame of 500 by 500 pixels fills the screen at half a pixel per
     // millimetre: 174.5 by 130.9 and 155.07 pixels.
     let small = flashing_block((500, 500), (100, 100), 155, 1);
     assert_eq!(
         windows(square_metre(), &small),
-        [rectangle(174, 130), square(155)]
+        [(175, 131, 22_842), (156, 156, 24_047)]
     );
 }
 
 #[test]
 fn a_field_larger_than_the_frame_counts_the_frame_against_a_quarter_of_the_field() {
     // A frame of 320 by 180 pixels on the desktop screen, seen from four
-    // metres: 0.629 pixels per millimetre, so windows of 439.3 by 329.5 and
-    // 390.4 pixels. Their quarters are 36,107.75 and 38,025 pixels, of the
+    // metres: 0.629 pixels per millimetre, so fields of 439.3 by 329.5 and
+    // 390.4 pixels. Their quarters are 36,191.6 and 38,100.1 pixels, of the
     // 57,600 the frame has.
     let far = ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(4_000))
         .expect("a screen and a distance");
-    let wcag_largest = flashing_block((320, 180), (0, 0), 320, 36_107);
-    let wcag_smallest = flashing_block((320, 180), (0, 0), 320, 36_108);
+    let wcag_largest = flashing_block((320, 180), (0, 0), 320, 36_191);
+    let wcag_smallest = flashing_block((320, 180), (0, 0), 320, 36_192);
     assert_eq!(
         windows(far, &wcag_largest),
-        [rectangle(439, 329), square(390)]
+        [(440, 330, 144_766), (391, 391, 152_401)]
     );
     assert_eq!(verdict(far, &WCAG_2_3_1, &wcag_largest), Pass);
     assert_eq!(verdict(far, &WCAG_2_3_1, &wcag_smallest), Fail);
-    let trace_largest = flashing_block((320, 180), (0, 0), 320, 38_024);
-    let trace_smallest = flashing_block((320, 180), (0, 0), 320, 38_025);
+    let trace_largest = flashing_block((320, 180), (0, 0), 320, 38_100);
+    let trace_smallest = flashing_block((320, 180), (0, 0), 320, 38_101);
     assert_eq!(verdict(far, &TRACE_2024, &trace_largest), Pass);
     assert_eq!(verdict(far, &TRACE_2024, &trace_smallest), Fail);
 }

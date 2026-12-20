@@ -146,8 +146,10 @@ pub struct Failure {
     /// the most pixels that took part in one scene change of the span.
     pub area_pixels: u64,
     /// The pixels of the region the area limit is a share of: the whole
-    /// frame, or one window. A window can be larger than the frame, see
-    /// [`RuleSetResult::window`]. Where the area limit applies to each
+    /// frame, or the 10 degree field a window holds, see
+    /// [`Window::field_pixels`]. The field can be smaller than its window,
+    /// so `area_pixels` can be more than this number, and a window can be
+    /// larger than the frame, see [`RuleSetResult::window`]. Where the area limit applies to each
     /// transition, as under the Trace Center 2024 proposal, the flash area
     /// was not compared with it, and `area_pixels` can be any share of this
     /// number.

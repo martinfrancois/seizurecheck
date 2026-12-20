@@ -1254,7 +1254,7 @@ impl Analyzer {
                 let p = self.detections[rule.detection].photometry;
                 let region_pixels = rule
                     .window
-                    .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+                    .map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
                 let cand = (rule.rule_set.luminance_flash.area, region_pixels);
                 if let Some(prev) = photo_burst_limit[p] {
                     if prev != cand {
@@ -6168,7 +6168,7 @@ impl Analyzer {
                         && next.is_some_and(|t| clock_after.is_longer_apart(fp.timestamp, t, gap))
                         && counts
                             .into_iter()
-                            .all(|n| !gate_limit.is_exceeded(n as u64, gate_win.pixels())));
+                            .all(|n| !gate_limit.is_exceeded(n as u64, gate_win.field_pixels())));
                 trace_single_reject.push(rej);
             }
             if let Some((_, ri, gap, gate_win, gate_limit)) = trace_red_p1b_cfg {
@@ -6192,7 +6192,7 @@ impl Analyzer {
                         && next.is_some_and(|t| clock_after.is_longer_apart(fp.timestamp, t, gap))
                         && counts
                             .into_iter()
-                            .all(|n| !gate_limit.is_exceeded(n as u64, gate_win.pixels())));
+                            .all(|n| !gate_limit.is_exceeded(n as u64, gate_win.field_pixels())));
                 trace_red_single_reject.push(rej);
             }
         }
@@ -7885,7 +7885,7 @@ fn run_wcag_stage_p1b(
     let wcag_p1b_filtered: Vec<Option<Vec<Option<PackedBandBits>>>> = (0..k)
         .map(|f| wcag_p1b_dropped[f].then(|| core::mem::take(&mut filt_by_f[f])))
         .collect();
-    let win_px = wcag_win.pixels();
+    let win_px = wcag_win.field_pixels();
     let mut hist_totals_f: Vec<[u64; 7]> = Vec::with_capacity(k);
     let mut band_hist_f: Vec<Vec<u32>> = Vec::with_capacity(k);
     let mut newest_pause_f: Vec<FrameNumber> = Vec::with_capacity(k);

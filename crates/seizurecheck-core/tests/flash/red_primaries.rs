@@ -385,7 +385,7 @@ fn two_blocks(
 }
 
 /// The Trace Center 2024 proposal shows one focus per failure. Its window
-/// is 41 by 41 pixels on this frame. A block of 21 by 21 pixels, 441,
+/// is 42 by 42 pixels on this frame. A block of 21 by 21 pixels, 441,
 /// flashes under the own test alone, and one of 22 by 22, 484, under the
 /// BT.709 test alone. Where both begin at one frame, the focus is the one
 /// that holds more pixels, the block of 484. Where the own test begins a
@@ -400,8 +400,8 @@ fn a_trace_focus_is_the_denser_of_the_two_red_tests_at_the_first_frame() {
             [2, 3, 4, 5, 6, 7, 8],
             8,
             Bounds {
-                left: 111,
-                top: 41,
+                left: 110,
+                top: 40,
                 right: 152,
                 bottom: 82,
             },
@@ -412,8 +412,8 @@ fn a_trace_focus_is_the_denser_of_the_two_red_tests_at_the_first_frame() {
             Bounds {
                 left: 0,
                 top: 0,
-                right: 41,
-                bottom: 41,
+                right: 42,
+                bottom: 42,
             },
         ),
     ] {
@@ -437,7 +437,7 @@ fn a_trace_focus_is_the_denser_of_the_two_red_tests_at_the_first_frame() {
     }
 }
 
-/// WCAG 2.3.1 measures the flash area in a window of 34 by 25 pixels on
+/// WCAG 2.3.1 measures the flash area in a window of 35 by 26 pixels on
 /// this frame and names the first window in row order that holds the
 /// largest area. Two blocks of 20 by 15 pixels, 300 each, on the same rows:
 /// the right one flashes under the own test alone, the left one under the
@@ -457,8 +457,8 @@ fn a_window_tie_between_the_two_red_tests_goes_to_the_first_in_row_order() {
         failure.window,
         Some(Bounds {
             left: 0,
-            top: 20,
-            right: 34,
+            top: 19,
+            right: 35,
             bottom: 45
         })
     );

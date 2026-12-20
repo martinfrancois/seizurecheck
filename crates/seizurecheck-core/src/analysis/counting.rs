@@ -100,10 +100,8 @@ impl AdmissionRule {
             Admission::SynchronyGate(within) => Self::SynchronyGate {
                 within,
                 // On the whole frame the gate has one window, the frame.
-                window: window_of(rule.area.region, viewing_condition, format).unwrap_or(Window {
-                    width: format.width,
-                    height: format.height,
-                }),
+                window: window_of(&rule.area, viewing_condition, format)
+                    .unwrap_or_else(|| Window::whole(format.width, format.height)),
                 limit: rule.area,
             },
         }
@@ -121,17 +119,21 @@ impl AdmissionRule {
 /// The window `region` stands for on frames of `format`, or `None` for the
 /// whole frame.
 pub(super) fn window_of(
-    region: Region,
+    limit: &AreaLimit,
     viewing_condition: ViewingCondition,
     format: &FrameFormat,
 ) -> Option<Window> {
-    match region {
+    match limit.region {
         Region::WholeFrame => None,
         Region::Window {
             width,
             height,
             stated,
-        } => Some(viewing_condition.window(width, height, stated, format.width, format.height)),
+        } => Some(
+            viewing_condition
+                .field(width, height, stated, format.width, format.height)
+                .window_for(limit),
+        ),
     }
 }
 
@@ -1039,8 +1041,8 @@ impl Analyzer {
         pixels: usize,
     ) -> usize {
         let transition_limit = rule.transition_limit();
-        let region_pixels = window_of(rule.area.region, self.viewing_condition, &self.format)
-            .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+        let region_pixels = window_of(&rule.area, self.viewing_condition, &self.format)
+            .map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
         let rule_needs_any = rule.area_test() == AreaTest::EachTransition;
         let rule_windowed_only = rule.area_test() == AreaTest::FlashArea
             && !matches!(rule.area.region, Region::WholeFrame);
@@ -1401,7 +1403,7 @@ impl Analyzer {
                     let near_active = self.countings[ci]
                         .counter
                         .active_pixels(near_runs, window_from);
-                    let region = rule.window.map_or(frame_px, Window::pixels);
+                    let region = rule.window.map_or(frame_px, Window::field_pixels);
                     if near_active.is_none() {
                         sync_all_bands = true;
                     } else if let Some(px) = near_active
@@ -1493,7 +1495,7 @@ impl Analyzer {
             } else {
                 let region_pixels = rule
                     .window
-                    .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+                    .map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
                 let key_area = rule.rule_set.luminance_flash.area;
                 if let Some(&(_, _, _, found)) = cached_changes.iter().find(|&&(p, a, r, _)| {
                     p == detection.photometry && a == key_area && r == region_pixels
@@ -1723,7 +1725,7 @@ impl Analyzer {
                         && found.dir_counts.is_some_and(|counts| {
                             counts
                                 .into_iter()
-                                .all(|n| !limit.is_exceeded(n as u64, window.pixels()))
+                                .all(|n| !limit.is_exceeded(n as u64, window.field_pixels()))
                         })
                     {
                         found.any = false;
@@ -2304,7 +2306,7 @@ impl Analyzer {
                             && next.is_some_and(|t| clock.is_longer_apart(at.timestamp, t, gap))
                             && counts
                                 .into_iter()
-                                .all(|n| !limit.is_exceeded(n as u64, window.pixels()))
+                                .all(|n| !limit.is_exceeded(n as u64, window.field_pixels()))
                     };
                     match detection {
                         Detection::Luminance(di) => {

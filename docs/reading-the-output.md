@@ -495,10 +495,10 @@ for a stated screen. For a 1920 by 1080 video shown as large as the screen allow
 
 | Stated screen | Distance | WCAG window in pixels | Area against the default's 341 by 256 |
 | --- | --- | --- | --- |
-| 27-inch monitor, 598 by 336 mm | 700 mm | 392 by 294 | 1.3 times |
-| 14-inch laptop, 310 by 174 mm | 500 mm | 541 by 406 | 2.5 times |
-| 55-inch television, 1218 by 685 mm | 2,500 mm | 687 by 515 | 4.1 times |
-| 6.1-inch phone held sideways, 141 by 65 mm | 300 mm | 869 by 652 | 6.5 times |
+| 27-inch monitor, 598 by 336 mm | 700 mm | 393 by 295 | 1.3 times |
+| 14-inch laptop, 310 by 174 mm | 500 mm | 542 by 407 | 2.5 times |
+| 55-inch television, 1218 by 685 mm | 2,500 mm | 688 by 516 | 4.1 times |
+| 6.1-inch phone held sideways, 141 by 65 mm | 300 mm | 870 by 653 | 6.5 times |
 
 The window gets smaller as the viewer comes closer or the screen gets larger: the 27-inch
 monitor gives a smaller one than the default from 608 mm or closer.
@@ -524,8 +524,8 @@ coarse to count on the 16:9 screen can count there. State the width and height o
 picture for the exact verdict.
 
 The example below is the 23-inch screen seen from 711 mm that the Trace Center proposal works out
-its 416 by 416 window for. There WCAG measures 468 by 351 pixels, and the Trace proposal its
-default window. `--screen 23in --distance 71cm` states nearly the same screen by its diagonal:
+its 416 by 416 window for. There WCAG measures a field of 468.5 by 351.5 pixels, and the Trace
+proposal one of 416.3 by 416.3, nearly its default window. `--screen 23in --distance 71cm` states nearly the same screen by its diagonal:
 
 ```sh
 seizurecheck --screen 509x286mm --distance 711mm video.mp4
@@ -583,10 +583,10 @@ scaled to the file's pixels in each direction. Which size to state:
   zoom the page allows at which the image's drawn size differs. A full-screen video fills the
   screen at any zoom.
 - **A larger CSS viewport makes the WCAG limit smaller.** A 1920 by 1080 video full screen on a
-  display of 2560 by 1440 CSS pixels, such as a 1440p monitor at 100% scaling, gets a WCAG window
-  of 255 by 192 pixels of the frame and a limit of 12,240 flashing pixels, where the default's
-  window of 341 by 256 allows 21,824. A flash of between the two in one 255 by 192 window passes
-  by default and fails with `--shown-at 2560x1440px`.
+  display of 2560 by 1440 CSS pixels, such as a 1440p monitor at 100% scaling, gets a WCAG field
+  of 255.75 by 192 pixels of the frame, in a window of 256 by 192, and a limit of 12,276 flashing
+  pixels, where the default's window of 341 by 256 allows 21,824. A flash of between the two in
+  one 256 by 192 window passes by default and fails with `--shown-at 2560x1440px`.
 - **A small image gets the whole block.** A 300 by 200 GIF shown at 300 by 200 lies in one 341 by
   256 block, and a quarter of the block, 21,824 pixels, may flash: a flashing patch of 150 by 120
   passes and one of 200 by 150 fails. By default the same GIF fills a 1920 by 1080 display, 5.4
