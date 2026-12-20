@@ -232,25 +232,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           OS: ${{ matrix.os }}
           RUN: ${{ needs.passed-run.outputs.run || github.run_id }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs?filter=latest" \
-            --jq '.jobs[] | "\(.name)\t\(.conclusion)"' > jobs.tsv
-          # In a variable first, so that a failing list fails the step instead of checking no
-          # part. Every platform needs part 0 for the workspace checks.
-          parts="$(ci/check.sh parts "$OS")"
-          if ! grep -qx 0 <<<"$parts"; then
-            echo "ci/check.sh parts printed no part 0: $parts" >&2
-            exit 1
-          fi
-          status=0
-          for part in $parts; do
-            conclusion="$(awk -F '\t' -v name="Part $part on $OS" '$1 == name { print $2 }' jobs.tsv)"
-            echo "Part $part on $OS: ${conclusion:-no job}"
-            if [ "$conclusion" != success ]; then
-              status=1
-            fi
-          done
-          exit "$status"
+        run: ci/check-parts.sh "$OS" "$RUN"
 
       # What ci/passed-run.sh looks for when this tree reaches main. The checked-out commit is
       # the one the parts checked: on a pull request, its merge with the base branch. The name

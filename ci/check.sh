@@ -90,7 +90,7 @@ portable_checks() {
   step cargo deny --locked check
   step third_party_is_current
   step actionlint
-  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh ci/passed-run.sh \
+  step shellcheck ci/check.sh ci/run ci/in-container.sh ci/issue.sh ci/passed-run.sh ci/check-parts.sh \
     ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
