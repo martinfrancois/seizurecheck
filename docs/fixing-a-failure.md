@@ -164,9 +164,9 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
 **What the limit measures.** This is a warning, and it changes no verdict. A frame is near the
 limit when the pixels with 4 or more runs in the last second cover more than the rule set's area
-limit. ITU-R BT.1702-3, Ofcom and ISO 9241-391 warn when that holds for at least 80% of any
-five-second span. Their texts say that flashing for more than five seconds may be a risk even
-within the limits, and set no limit.
+limit. Luminance flashes and red flashes count, each on its own. ITU-R BT.1702-3, Ofcom and
+ISO 9241-391 warn when that holds for at least 80% of any five-second span. Their texts say that
+flashing for more than five seconds may be a risk even within the limits, and set no limit.
 
 **What to change.**
 

@@ -1031,10 +1031,12 @@ pub struct RedFlashRule {
 /// more than five seconds as a possible risk without a limit. It draws a warning and never changes
 /// a verdict, see `docs/adr/0035-extended-flashing-is-a-warning.md`.
 ///
-/// Near the limit at a frame means that the pixels with at least `runs` runs of luminance
-/// transitions within [`COUNTING_WINDOW`] are over the rule set's area limit. A warning covers
-/// the frames near the limit in any span of `span` in which they last `near_for` or longer, see
-/// `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md`.
+/// A frame is near the limit for luminance flashes, and apart from them for red flashes, when the
+/// pixels with at least `runs` runs of transitions of that kind within [`COUNTING_WINDOW`] are
+/// over the rule set's area limit. A warning covers the frames near the limit in any span of
+/// `span` in which they last `near_for` or longer, see
+/// `docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md` and
+/// `docs/adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ExtendedFlashing {
