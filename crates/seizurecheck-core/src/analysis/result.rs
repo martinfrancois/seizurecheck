@@ -122,6 +122,25 @@ pub enum Limit {
     MovingFlashes,
 }
 
+/// The sampled red change at the first frame of a failure. The luminances
+/// use the photometric model of the result, in units of 1/65,536 cd/m².
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RedTransition {
+    /// All sampled transitions of this red test used the same two colours.
+    Measured {
+        /// Luminance of the saturated red.
+        red: u32,
+        /// Luminance of the colour on the other side of the red test.
+        other: u32,
+    },
+    /// The sampled comparisons give no single pair of colours.
+    NoCommonPair,
+    /// Only the gradual reading fails on the first frame.
+    GradualOnly,
+    /// The time range may have cut off the start of the failure.
+    RangeStart,
+}
+
 /// One unbroken span of frames in which a limit of a rule set is broken.
 ///
 /// What a failure reports is decided in
@@ -180,6 +199,9 @@ pub struct Failure {
     /// of the failure, see
     /// `docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md`.
     pub balanced_transitions: Option<BalancedTransitions>,
+    /// The red transition at the first failing frame, or why its luminances
+    /// are unavailable. Present for red flash failures alone.
+    pub red_transition: Option<RedTransition>,
     /// What the lenient readings the rule set evaluates do to the failure.
     pub lenient: LenientOutcome,
     /// At least one reported frame has a synchronized red-flash witness.
@@ -245,6 +267,7 @@ impl Failure {
     pub(super) fn with_synchronized_area(mut self, sampled: Option<Self>) -> Self {
         self.synchronized_red = true;
         if let Some(other) = sampled {
+            self.red_transition = other.red_transition;
             let measure = |failure: Self| OverTheLimit {
                 area_pixels: failure.area_pixels,
                 bounds: failure.bounds,
@@ -255,6 +278,8 @@ impl Failure {
             self.bounds = both.bounds;
             self.window = both.window;
             self.lenient = self.lenient.and(other.lenient);
+        } else {
+            self.red_transition = Some(RedTransition::GradualOnly);
         }
         self
     }
@@ -305,6 +330,20 @@ impl Failure {
             },
             (limit, _) => limit,
         };
+        // If both red tests fail together, prefer a measured pair. Either
+        // test can show that sampled changes also broke the limit.
+        if self.start == other.start
+            && matches!(
+                (self.red_transition, other.red_transition),
+                (_, Some(RedTransition::Measured { .. }))
+                    | (
+                        Some(RedTransition::GradualOnly),
+                        Some(RedTransition::NoCommonPair)
+                    )
+            )
+        {
+            self.red_transition = other.red_transition;
+        }
         let end = later(self.end, other.end);
         self.extend_by(other);
         self.end = end;

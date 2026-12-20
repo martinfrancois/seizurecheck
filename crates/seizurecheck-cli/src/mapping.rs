@@ -16,7 +16,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_core::analysis::{
     Analysis, BalancedTransitions, Bounds, CountKind, Failure, FrameTime, LenientOutcome, Limit,
-    RuleSetResult, Verdict, Warning, WarningKind, Window,
+    RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
@@ -24,7 +24,7 @@ use seizurecheck_core::pattern::{
     PatternFailure, PatternKind, PatternResult, PatternWarning, PatternWarningKind, StripePeriod,
 };
 use seizurecheck_core::photometry::{
-    HLG_PEAK_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2,
+    HLG_PEAK_CD_M2, LUMINANCE_UNITS_PER_CD_M2, PQ_PEAK_CD_M2, PhotometricModel, SDR_WHITE_CD_M2,
 };
 use seizurecheck_core::rule_set::{
     AreaLimit, AreaTest, Comparison, ExtendedFlashing, Findings, FlashKind, Interval, Lenient,
@@ -660,14 +660,9 @@ impl Mapping<'_> {
             end: self.clock.time(failure.end.timestamp)?,
             measurements,
             area,
-            // The one the core names here describes what the failure was measured to hold:
-            // whether the video would pass without it is not known, see
-            // `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
-            interpretations: failure
-                .interpretations()
-                .map(|interpretation| interpretation.id.to_owned())
-                .collect(),
+            interpretations: interpretations(failure),
             pattern: None,
+            red_transition: failure.red_transition.map(red_transition).transpose()?,
             balanced_transitions: failure
                 .balanced_transitions
                 .map(|balanced| self.balanced_transitions(balanced))
@@ -1019,6 +1014,7 @@ impl Mapping<'_> {
                 longest_period: stripe_period(failure.longest_period)?,
                 even_pixels,
             }),
+            red_transition: None,
             balanced_transitions: None,
             found_in: None,
             measured_with: None,
@@ -1071,6 +1067,34 @@ impl Mapping<'_> {
             measured_with: None,
         })
     }
+}
+
+/// The interpretations the core names for a failure describe what the failure was measured to
+/// hold: whether the video would pass without them is not known, see
+/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
+fn interpretations(failure: &Failure) -> Vec<String> {
+    failure
+        .interpretations()
+        .map(|interpretation| interpretation.id.to_owned())
+        .collect()
+}
+
+fn red_transition(transition: RedTransition) -> Result<report::RedTransition, MappingError> {
+    let luminance = |units| {
+        number(
+            "red transition luminance",
+            f64::from(units) / f64::from(LUMINANCE_UNITS_PER_CD_M2),
+        )
+    };
+    Ok(match transition {
+        RedTransition::Measured { red, other } => report::RedTransition::Measured {
+            red_cd_m2: luminance(red)?,
+            other_cd_m2: luminance(other)?,
+        },
+        RedTransition::NoCommonPair => report::RedTransition::NoCommonPair,
+        RedTransition::GradualOnly => report::RedTransition::GradualOnly,
+        RedTransition::RangeStart => report::RedTransition::RangeStart,
+    })
 }
 
 fn flash_kind(kind: FlashKind) -> report::FailureKind {
@@ -1544,6 +1568,11 @@ pub(crate) mod tests {
             "Failure",
             "balanced_transitions",
             "the balanced transitions, and the interpretation a failure names from the share ADR 0158 gives",
+        ),
+        (
+            "Failure",
+            "red_transition",
+            "the endpoint luminances or the reason they are unavailable",
         ),
         (
             "Failure",
@@ -2545,6 +2574,11 @@ pub(crate) mod tests {
             report::BalancedTransitions::new(NonZeroU64::new(29_952).expect("non-zero"), 0)
         );
         assert_eq!(red.balanced_transitions, None);
+        assert_eq!(luminance.red_transition, None);
+        assert!(matches!(red.red_transition,
+            Some(report::RedTransition::Measured { red_cd_m2, other_cd_m2 })
+                if red_cd_m2 != report::Number::from(0) && other_cd_m2 == report::Number::from(0)
+        ));
         for failure in &result.failures {
             assert_eq!(failure.interpretations, Vec::<String>::new());
         }
@@ -2619,6 +2653,10 @@ pub(crate) mod tests {
                 "SceneChanges",
                 "MovingFlashes",
             ],
+        ),
+        (
+            "RedTransition",
+            &["Measured", "NoCommonPair", "GradualOnly", "RangeStart"],
         ),
         (
             "WarningKind",

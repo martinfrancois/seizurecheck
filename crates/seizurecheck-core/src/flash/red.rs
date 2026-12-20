@@ -40,6 +40,7 @@ impl<C> RedPlanes<'_, C> {
 /// A red transition of one pixel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RedTransition {
+    then: [u16; 3],
     direction: Direction,
     /// Whether the colour on the other side of the saturated red is black,
     /// which has no chromaticity.
@@ -210,6 +211,7 @@ fn transition<C: CodeValues>(
         };
         if separated {
             return Some(RedTransition {
+                then: then_code.rgb(),
                 direction: if red {
                     Direction::Rising
                 } else {
@@ -229,6 +231,42 @@ pub(crate) struct Detected {
     pub(crate) any: bool,
     /// Whether any red transition was between a saturated red and black.
     pub(crate) against_black: bool,
+    /// The common colours of all sampled transitions, if they agree. No
+    /// admission rule can then select a different pair. See
+    /// `docs/adr/0457-report-red-transition-luminances.md`.
+    pub(crate) pair: Option<Colours>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Colours {
+    pub(crate) red: [u16; 3],
+    pub(crate) other: [u16; 3],
+}
+
+impl Detected {
+    pub(crate) fn include(&mut self, other: Self) {
+        if !self.any {
+            self.pair = other.pair;
+        } else if other.any && self.pair != other.pair {
+            self.pair = None;
+        }
+        self.any |= other.any;
+        self.against_black |= other.against_black;
+    }
+
+    #[inline]
+    fn record(&mut self, red: bool, now: [u16; 3], then: [u16; 3], black: bool) {
+        if !self.any || self.pair.is_some() {
+            let (red, other) = if red { (now, then) } else { (then, now) };
+            self.include(Self {
+                any: true,
+                pair: Some(Colours { red, other }),
+                against_black: black,
+            });
+        } else {
+            self.against_black |= black;
+        }
+    }
 }
 
 /// The red transition of every pixel of a band of the newest frame.
@@ -279,8 +317,12 @@ pub(crate) fn detect<C: CodeValues>(
             &mut last_now,
             &mut last_pair,
         ) {
-            detected.any = true;
-            detected.against_black |= found.against_black;
+            detected.record(
+                now.saturated_red[pixel],
+                now.code_values[pixel].rgb(),
+                found.then,
+                found.against_black,
+            );
             transitions[pixel] = Some(found.direction);
         }
     };
@@ -397,8 +439,8 @@ pub(crate) fn detect_pair_fifth_8_soa(
             {
                 continue;
             }
-            let mut found_a: Option<bool> = None;
-            let mut found_b: Option<bool> = None;
+            let mut found_a = None;
+            let mut found_b = None;
             let mut now_uv: Option<[u64; 3]> = None;
             let mut now_uv32: Option<[u32; 3]> = None;
             for (&(ec_r, ec_g, ec_b), er) in earlier_codes.iter().zip(earlier_red_bits) {
@@ -435,10 +477,10 @@ pub(crate) fn detect_pair_fifth_8_soa(
                             && table[usize::from(non_red[1])] == 0
                             && table[usize::from(non_red[2])] == 0;
                         if found_a.is_none() {
-                            found_a = Some(blk);
+                            found_a = Some((blk, then_code));
                         }
                         if found_b.is_none() {
-                            found_b = Some(blk);
+                            found_b = Some((blk, then_code));
                         }
                         break;
                     }
@@ -506,28 +548,26 @@ pub(crate) fn detect_pair_fifth_8_soa(
                     (sa, sb, blk)
                 };
                 if found_a.is_none() && sep_a {
-                    found_a = Some(blk);
+                    found_a = Some((blk, then_code));
                 }
                 if found_b.is_none() && sep_b {
-                    found_b = Some(blk);
+                    found_b = Some((blk, then_code));
                 }
                 if found_a.is_some() && found_b.is_some() {
                     break;
                 }
             }
             let bit = 1_u64 << k;
-            if let Some(blk) = found_a {
-                det_a.any = true;
-                det_a.against_black |= blk;
+            if let Some((blk, then_code)) = found_a {
+                det_a.record(red, now_code.map(u16::from), then_code.map(u16::from), blk);
                 if red {
                     ra_w |= bit;
                 } else {
                     fa_w |= bit;
                 }
             }
-            if let Some(blk) = found_b {
-                det_b.any = true;
-                det_b.against_black |= blk;
+            if let Some((blk, then_code)) = found_b {
+                det_b.record(red, now_code.map(u16::from), then_code.map(u16::from), blk);
                 if red {
                     rb_w |= bit;
                 } else {
@@ -665,8 +705,7 @@ pub(crate) fn detect_sampled_fifth_8_soa(
                         let blk = table[usize::from(non_red[0])] == 0
                             && table[usize::from(non_red[1])] == 0
                             && table[usize::from(non_red[2])] == 0;
-                        det.any = true;
-                        det.against_black |= blk;
+                        det.record(red, now_code.map(u16::from), then_code.map(u16::from), blk);
                         let bit = 1_u64 << k;
                         if red {
                             r_w |= bit;
@@ -723,8 +762,7 @@ pub(crate) fn detect_sampled_fifth_8_soa(
                     (s, b)
                 };
                 if sep {
-                    det.any = true;
-                    det.against_black |= blk;
+                    det.record(red, now_code.map(u16::from), then_code.map(u16::from), blk);
                     let bit = 1_u64 << k;
                     if red {
                         r_w |= bit;
@@ -11169,8 +11207,12 @@ mod tests {
                     );
                     assert_eq!(direction, each.map(|t| t.direction));
                     if let Some(t) = each {
-                        expected.any = true;
-                        expected.against_black |= t.against_black;
+                        expected.record(
+                            now.saturated_red[index],
+                            now.code_values[index].rgb(),
+                            t.then,
+                            t.against_black,
+                        );
                     }
                 }
                 assert_eq!(found, expected);

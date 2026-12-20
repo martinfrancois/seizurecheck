@@ -993,7 +993,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.1");
+    assert_eq!(value["schema_version"], "2.2");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1468,6 +1468,15 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
 
 #[test]
 fn refuses_findings_that_do_not_fit_the_kind() {
+    let mut red_without_evidence = itu();
+    red_without_evidence.failures[1].red_transition = None;
+    let mut luminance_with_red = itu();
+    luminance_with_red.failures[0].red_transition = luminance_with_red.failures[1].red_transition;
+    let mut negative = itu();
+    negative.failures[1].red_transition = Some(seizurecheck_report::RedTransition::Measured {
+        red_cd_m2: number(-1.0),
+        other_cd_m2: number(0.0),
+    });
     let mut red_with_balanced_transitions = itu();
     red_with_balanced_transitions.failures[1].balanced_transitions =
         red_with_balanced_transitions.failures[0].balanced_transitions;
@@ -1497,6 +1506,9 @@ fn refuses_findings_that_do_not_fit_the_kind() {
             "balanced transitions on a red flash",
             red_with_balanced_transitions,
         ),
+        ("a red flash without evidence", red_without_evidence),
+        ("a luminance flash with red endpoints", luminance_with_red),
+        ("a negative endpoint", negative),
         ("a flash with pattern findings", flash_with_pattern),
         ("a pattern without them", pattern_without),
         ("an onset after the start", late_onset),
