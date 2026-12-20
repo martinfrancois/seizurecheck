@@ -1,0 +1,137 @@
+# What seizurecheck reads
+
+seizurecheck decodes with FFmpeg 9.0.3, built into the program. It opens a file only when FFmpeg
+picks one of the readers on the list below for it, and it decodes the video inside with any
+decoder FFmpeg has ([ADR 0079](adr/0079-only-listed-containers-are-opened.md)). FFmpeg picks the
+reader by what the file holds, so the file's name and extension do not matter.
+
+This page separates three things: the containers seizurecheck opens, the codecs that tests and
+checks by hand have read, and what it refuses on purpose. The facts about test files and clips
+were checked on 2026-12-20 with seizurecheck at analysis version 3.
+
+## Containers
+
+Each reader on the list has a test file in the decoder's tests, and
+`every_container_on_the_list_is_read` in `crates/seizurecheck-decode/tests/decode/facts.rs` reads
+it to the last frame. The list itself is `CONTAINERS` in
+`crates/seizurecheck-decode/src/ffi/mod.rs`.
+
+| Container | Usual extensions | FFmpeg's reader | Test file |
+| --- | --- | --- | --- |
+| MP4, QuickTime, 3GP, AVIF | `.mp4`, `.mov`, `.qt`, `.m4v`, `.3gp`, `.3g2`, `.avif` | `mov` | `h264-420-8-bt709.mp4` |
+| Matroska, WebM | `.mkv`, `.webm` | `matroska`, `webm` | `ffv1-gray-8.mkv` |
+| AVI | `.avi` | `avi` | `mjpeg-420-full-range.avi` |
+| MPEG transport stream | `.ts`, `.m2ts`, `.mts` | `mpegts` | `mpeg2-interlaced-tff.ts` |
+| MPEG program stream | `.mpg`, `.mpeg`, `.vob` | `mpeg` | `mpeg2-program-stream.mpg` |
+| Bare MPEG-1 or MPEG-2 video | `.m1v`, `.m2v` | `mpegvideo` | `field-order-changes.m2v` |
+| Bare MPEG-4 Part 2 video | `.m4v` | `m4v` | `mpeg4-bare.m4v` |
+| Bare H.264 | `.h264`, `.264` | `h264` | `h264-no-timestamps.h264` |
+| Bare HEVC | `.hevc`, `.265` | `hevc` | `hevc-bare.hevc` |
+| Bare AV1, low-overhead form | `.obu` | `obu` | `av1-bare.obu` |
+| IVF | `.ivf` | `ivf` | `av1.ivf` |
+| NUT | `.nut` | `nut` | `raw-yuv420p.nut` |
+| Flash video | `.flv` | `flv` | `h264.flv` |
+| ASF, Windows Media | `.asf`, `.wmv` | `asf` | `wmv2.asf` |
+| MXF | `.mxf` | `mxf` | `mpeg2.mxf` |
+| Raw DV | `.dv` | `dv` | `dv25-pal.dv`, but see [issue 787](https://github.com/martinfrancois/seizurecheck/issues/787): the command refuses raw DV for lack of memory |
+| Ogg | `.ogv`, `.ogg` | `ogg` | `theora.ogv` |
+| GIF | `.gif` | `gif` | `gif-transparent.gif` |
+| Animated PNG | `.apng`, `.png` | `apng` | `apng-rgb-8.apng` |
+| WebP, animated or still | `.webp` | `webp_anim`, `webp_pipe` | `webp-rgba.webp`, `still.webp` |
+| PNG still image | `.png` | `png_pipe` | `still.png` |
+| JPEG still image | `.jpg`, `.jpeg` | `jpeg_pipe` | `still.jpg` |
+
+A `.m4v` file from Apple's software is MP4, and FFmpeg reads it with `mov`. A still image opens,
+but with one picture it has no flash to count, and seizurecheck gives no verdict with exit code 2.
+
+## Codecs
+
+Three levels of evidence, from the broadest to the narrowest.
+
+**In the build.** The pinned FFmpeg build has all of FFmpeg's own decoders, and AV1 through dav1d,
+as the [build's list of what it holds](https://github.com/martinfrancois/ffmpeg-decode-static/tree/v9.0.3-3#what-is-in-the-build)
+says. A codec FFmpeg decodes is read in any container on the list, as long as its pictures are in
+a form seizurecheck measures (see [Refused on purpose](#refused-on-purpose)).
+
+**In the decoder's test files.** These codecs are in test files under
+`crates/seizurecheck-decode/tests/fixtures/media/` that decode without a refusal. Test files that
+hold one picture count here, since the decoder reads them; the command gives them no verdict.
+
+| Codec | Containers of the test files |
+| --- | --- |
+| H.264, AVC-Intra included | MP4 and MOV, Matroska, MPEG-TS, MXF, ASF, FLV, bare |
+| HEVC | MP4, Matroska, ASF, bare |
+| AV1 | MP4 and AVIF, IVF, bare `.obu` |
+| VP8, VP9 | WebM |
+| ProRes, 4444 with alpha included | MOV |
+| DNxHD, DNxHR | MOV |
+| DV, DVCPRO50, DVCPRO HD | AVI, MOV |
+| MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
+| MPEG-1 | MPEG-PS, AVI, bare |
+| MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |
+| Motion JPEG | AVI, JPEG still |
+| FFV1 | Matroska, AVI |
+| Uncompressed | AVI, NUT |
+| Theora | Ogg |
+| WMV2 | ASF |
+| Sorenson H.263 (FLV1) | FLV |
+| GIF, animated PNG, WebP, PNG | their own files; PNG in Matroska too |
+
+**Checked by hand.** Clips made with FFmpeg 8.1.2 from its test pattern, each given a verdict:
+
+| Codec | Container | Detail |
+| --- | --- | --- |
+| ProRes 422 HQ | MOV | 10 bit 4:2:2 |
+| DNxHD | MOV | 1280 by 720, 4:2:2 |
+| MPEG-2 | MXF, MOV | 4:2:2, interlaced |
+| H.264 | MPEG-TS | interlaced, top field first |
+| HEVC | MPEG-TS | |
+| VP9 | WebM | |
+| H.264 | Matroska | 29.97 and 23.976 frames a second |
+| H.264 | MP4 | variable frame rate |
+| HuffYUV | AVI | |
+| Ut Video | Matroska | |
+| CineForm | MOV | 10 bit 4:2:2 |
+| DV | AVI, MOV | 720 by 576 |
+
+## Refused on purpose
+
+Each of these gets exit code 2 and no verdict. Whatever the way round, give the new file the frame
+rate, frame size and colour description of what the viewer sees, and check that the report names
+the light model you expect.
+
+| Input | What seizurecheck does | Way round |
+| --- | --- | --- |
+| A playlist, such as HLS (`.m3u8`) | Refuses the format: a playlist names other files to open, and a file must not make seizurecheck open files nobody named | Join the parts by stream copy: `ffmpeg -i playlist.m3u8 -c copy joined.mkv` |
+| An FFmpeg concat list | Refuses the format, for the same reason | `ffmpeg -f concat -i list.ffconcat -c copy joined.mkv` |
+| An image sequence, such as numbered PNG, DPX or OpenEXR files | Reads one file at a time and never a sequence. DPX and OpenEXR files are refused as formats; a single PNG or JPEG opens as a still image and gets no verdict | Put the pictures into one video file at the sequence's frame rate, for PNG at 25 frames a second: `ffmpeg -framerate 25 -i frame%03d.png -c:v ffv1 sequence.mkv` |
+| A digital cinema package (DCP) | Its composition playlist is XML, not video. Its picture track opens, but its JPEG 2000 pictures are in CIE XYZ, which seizurecheck does not measure | Export a video file from the mastering tool |
+| An IMF package | Its composition playlist is XML, not video | Export a video file from the mastering tool |
+| A QuickTime reference movie | seizurecheck does not set FFmpeg's option to open the files a reference movie points to, so it reads none of their tracks. Not tested with a real reference movie | Export a self-contained movie |
+| RealMedia, GXF | Refuses the format: neither is on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Convert it to a listed container |
+| AV1 in its Annex B form | Refuses the format: FFmpeg's reader for it is not on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Put the stream in IVF, MP4 or Matroska |
+| A still image | Opens it and gives no verdict: one picture holds no flash | Check the animation or video it comes from |
+| A WebM or Matroska VP8 or VP9 video with transparency | Refuses it: FFmpeg's decoder leaves the transparency out, so a verdict would be about other pictures | Export it as animated WebP or APNG, which seizurecheck reads with their transparency |
+| Pictures in the memory of a graphics device, or with floating-point samples, samples that are not whole bytes, a Bayer mosaic or CIE XYZ components | Refuses the pixel format by name | Export the video in a common pixel format, such as 8 or 10 bit YUV 4:2:0 |
+
+## Telling a refusal from damage
+
+Every refusal gets exit code 2 and no verdict. After `seizurecheck:` and the file's name, the first
+words of the message say which kind it is. A refusal of a format says nothing about whether the file is sound; damage does.
+
+| The message starts with | What it means | Example |
+| --- | --- | --- |
+| `cannot open the file: seizurecheck does not read this file format.` | The file's container is off the list. The file can be sound, and FFmpeg's text that follows names the reader, such as `hls`, `concat`, `rm`, `gxf`, `dpx_pipe` or `exr_pipe` | `playlist.m3u8` |
+| `cannot open the file: no readable video header.` | No reader recognises the start of the file: it is no video, or its start is missing | A DCP's or IMF package's composition playlist |
+| `cannot open the file: the reader found no MP4 header describing the tracks` | An MP4 or MOV file without the header that lists its tracks, as a recording that stopped can leave | |
+| `unsupported pixel format` | The codec is read, but its pictures are in a form seizurecheck does not measure | `xyz12le` of a DCP |
+| `unsupported` and a colour property | A colour tag seizurecheck does not read | |
+| `no decoder for the codec` | FFmpeg has no decoder for the video | |
+| `seizurecheck does not read the layout of the video` | A layout that FFmpeg reads but that would give a verdict about other pictures than the viewer sees, with the reason. The file can be sound | VP9 with transparency |
+| `the video uses a feature the decoder does not support` | A feature FFmpeg has not implemented | |
+| `the file is damaged at frame` | Damage, with the frame and, where the container knows it, the byte of a packet at or shortly after the damage ([ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)) | An MP4 with bytes zeroed in its picture data |
+| `the file holds one picture` | A still image | `still.png` |
+
+[Reading the output](reading-the-output.md#exit-codes) lists every cause of exit code 2, and
+[Damaged and cut files](reading-the-output.md#damaged-and-cut-files) says what a damaged or cut
+file gets.
