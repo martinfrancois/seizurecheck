@@ -291,6 +291,8 @@ pub(crate) struct StreamFacts {
     /// Whether the stream says its frames are interlaced, and which field is first, when it
     /// says.
     pub(crate) field_order: Option<FieldOrder>,
+    /// The order in the container before FFmpeg probes the pictures.
+    pub(crate) container_field_order: Option<FieldOrder>,
     /// What the stream's display matrix asks a player to do with the picture.
     pub(crate) display_matrix: Option<DisplayMatrix>,
     /// The crop the container asks a player to make.
@@ -1086,7 +1088,7 @@ impl Source {
             let (input, mut header) = open_input(path, &sink, presentation)?;
             let stream = pick_stream(&input, wanted)?;
             let dolby_vision = check_dolby_vision(&input, &stream)?;
-            let mut facts = stream_facts(&input, &stream);
+            let mut facts = stream_facts(&input, &stream, &header);
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
                     message: format!(
@@ -2270,6 +2272,8 @@ struct Header {
     /// The streams whose decoder configuration the container stores. For every other stream
     /// FFmpeg takes the configuration from the first packet that holds one.
     configured: Vec<usize>,
+    /// One entry per stream in the header, in stream index order.
+    field_orders: Vec<Option<FieldOrder>>,
     /// The entries of the index of each stream of an AVI file, by stream number. Reading ahead,
     /// FFmpeg's reader adds and moves entries for the chunks it reads past the last one listed.
     indexed: Vec<Vec<Listed>>,
@@ -2352,6 +2356,19 @@ fn open_input(
             .filter(|stream| !extradata(&stream.parameters()).is_empty())
             .map(|stream| stream.index())
             .collect();
+        // Read before `avformat_find_stream_info`, which can replace the order the container
+        // states with one found in the stream. Without it the report could not tell the
+        // container's order from the stream's. Why: `docs/adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md`.
+        let field_orders = if presentation
+            && matches!(input.format().name().split(',').next(), Some("mov" | MXF))
+        {
+            input
+                .streams()
+                .map(|stream| stated_field_order(&stream.parameters()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         let indexed = if input.format().name() == AVI {
             let streams = input.streams().count();
             (0..streams)
@@ -2374,6 +2391,7 @@ fn open_input(
             input,
             Header {
                 configured,
+                field_orders,
                 indexed,
             },
         ))
@@ -2522,7 +2540,11 @@ fn unattached(best: Option<usize>, real: &[usize]) -> Option<usize> {
         .or_else(|| real.first().copied())
 }
 
-fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream) -> StreamFacts {
+fn stream_facts(
+    input: &format::context::Input,
+    stream: &format::stream::Stream,
+    header: &Header,
+) -> StreamFacts {
     let parameters = stream.parameters();
     let container = input.format().name().to_owned();
     let average = Rational::new((
@@ -2562,6 +2584,7 @@ fn stream_facts(input: &format::context::Input, stream: &format::stream::Stream)
         frames: stream.frames(),
         duration: Some(input.duration()).filter(|&duration| duration != sys::AV_NOPTS_VALUE),
         field_order: stated_field_order(&parameters),
+        container_field_order: header.field_orders.get(stream.index()).copied().flatten(),
         display_matrix: display_matrix(&parameters),
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),

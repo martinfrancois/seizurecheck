@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The field model reads the clock of MXF, MP4 and MOV files
 
+Narrowed by [ADR 0428](0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): where the track states the other field order, the
+report names flashes shown in that order as not checked.
+
 ## Context and Problem Statement
 
 [ADR 0364](0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) measures an

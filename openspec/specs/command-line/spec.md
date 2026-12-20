@@ -306,7 +306,7 @@ checked". The summary SHALL leave the interpretations and their count to the rep
 
 - **WHEN** any video is checked
 - **THEN** the value labelled "Not checked" starts with "flashes on an object that moves across
-  the picture; a pass says nothing about them"
+  the picture" and ends with "; a pass says nothing about them"
 
 #### Scenario: An interlaced file
 
@@ -321,6 +321,13 @@ checked". The summary SHALL leave the interpretations and their count to the rep
 - **THEN** the same value does not name flashes between the two fields of an interlaced frame
 - **AND** "Note" says that the file was measured as frames and as fields and that the fields
   assume how a player shows them
+
+#### Scenario: A container that states the other field order
+
+- **WHEN** the fields of an interlaced file are measured top field first and its MOV, MP4 or MXF
+  track states the bottom field first
+- **THEN** the same value also names "flashes when a player shows the bottom field first as the
+  container states (the fields were measured top field first)"
 
 #### Scenario: The interpretations
 

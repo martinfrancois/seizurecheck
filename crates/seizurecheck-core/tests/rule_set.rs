@@ -1188,8 +1188,14 @@ fn the_page_of_what_a_pass_does_not_cover_has_a_row_for_every_applied_reading_th
 
 #[test]
 fn the_page_of_what_a_pass_does_not_cover_has_a_row_for_everything_a_report_names_as_not_checked() {
+    use seizurecheck_core::analysis::{not_checked, unchecked_field_order};
+    use seizurecheck_core::frame::FieldOrder::{BottomFieldFirst, TopFieldFirst};
+
     let rows = page_rows();
-    for item in seizurecheck_core::analysis::not_checked(true) {
+    let mut limits = not_checked(true);
+    limits.push(unchecked_field_order(Some(BottomFieldFirst), TopFieldFirst).unwrap());
+    limits.push(unchecked_field_order(Some(TopFieldFirst), BottomFieldFirst).unwrap());
+    for item in limits {
         assert!(
             rows.iter()
                 .any(|row| row.group == NOT_LOOKED_FOR_GROUP
