@@ -77,10 +77,10 @@ second.
 ### Requirement: A transition counts when 25% or more of a window changes in step with it
 
 Under the Trace Center 2024 proposal, definitions of the potentially hazardous area threshold
-and of sufficiently synchronized transitions, a transition of a pixel SHALL be counted only when
-the pixels with a transition in the same direction within 20 ms of it fill 25% or more of a
-window that holds the pixel. Under the default viewing condition the window is 416 by 416 CSS
-pixels, scaled to the frame. This is an interpretation, recorded in ADR 0046 and ADR 0049.
+and of sufficiently synchronized transitions, a transition of a pixel SHALL count only when the
+pixels with a transition in its direction within 20 ms of it, in a window holding the pixel, are
+25% or more of that window's 10 degree field. By default the field is 416 by 416 CSS pixels,
+scaled to the frame. This is an interpretation, recorded in ADR 0046, ADR 0049 and ADR 0444.
 
 #### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
 
@@ -221,7 +221,8 @@ are counted apart from luminance transitions. This is an interpretation, recorde
 ### Requirement: A red transition counts when 25% or more of a window changes in step with it
 
 A red transition of a pixel SHALL be counted only when the pixels with a red transition in the
-same direction within 20 ms of it fill 25% or more of the window of the rule set. Red
+same direction within 20 ms of it, in a window of the rule set that holds the pixel, are 25% or
+more of the window's field. Red
 transitions in the same direction within 15 ms SHALL merge like luminance transitions. Red
 transitions and luminance transitions SHALL not add up to one area.
 
@@ -334,7 +335,8 @@ ADR 0253 records this display choice, not a rule of the proposal.
 #### Scenario: Two separated clusters
 
 - **WHEN** a 192 by 108 frame has 441 failing pixels in columns 10 through 30 and rows 10 through 30, and 484 in columns 130 through 151 and rows 60 through 81
-- **THEN** the default-viewing focus starts at column 111, row 41 and is 41 by 41 pixels
+- **THEN** the default-viewing focus starts at column 110, row 40 and is 42 by 42 pixels, the
+  window that holds the Trace field of 41.6 by 41.6 pixels
 - **AND** the total area remains 925 pixels and the full bounds include both clusters
 
 #### Scenario: Equal maxima
@@ -344,8 +346,8 @@ ADR 0253 records this display choice, not a rule of the proposal.
 
 #### Scenario: A window larger than the frame
 
-- **WHEN** a Trace failure has a 41 by 41 window on a 20 by 108 frame
-- **THEN** the focus width is 20 and its height is 41, without changing the region used by the rule
+- **WHEN** a Trace failure has a 42 by 42 window on a 20 by 108 frame
+- **THEN** the focus width is 20 and its height is 42, without changing the region used by the rule
 
 #### Scenario: A later cluster becomes larger
 

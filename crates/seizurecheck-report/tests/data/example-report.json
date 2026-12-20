@@ -156,7 +156,8 @@
       "transition_counts_scope": "failures_only",
       "window": {
         "width": 341,
-        "height": 256
+        "height": 256,
+        "field_pixels": 87296
       },
       "photometric_model": {
         "curve": "srgb",

@@ -207,7 +207,7 @@ impl RuleState {
 
     /// The pixels of the region the area limit is a share of.
     fn region_pixels(&self, frame_pixels: u64) -> u64 {
-        self.window.map_or(frame_pixels, Window::pixels)
+        self.window.map_or(frame_pixels, Window::field_pixels)
     }
 
     /// What the lenient readings the rule set evaluates do to a failure of
@@ -263,7 +263,7 @@ impl RuleState {
             (AreaTest::EachTransition, _) => kept > 0,
             (AreaTest::FlashArea, None) => flash.area.is_exceeded(kept, frame.pixels()),
             (AreaTest::FlashArea, Some(window)) => {
-                if !flash.area.is_exceeded(kept, window.pixels()) {
+                if !flash.area.is_exceeded(kept, window.field_pixels()) {
                     return false;
                 }
                 frame.any_window_exceeds(
@@ -271,7 +271,11 @@ impl RuleState {
                     pixels,
                     window,
                     area.bounds.map(|b| (kept, b)),
-                    |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                    |count| {
+                        flash
+                            .area
+                            .is_exceeded(u64::from(count), window.field_pixels())
+                    },
                 )
             }
         }
@@ -318,7 +322,7 @@ impl RuleState {
             (AreaTest::FlashArea, Some(window)) => {
                 // Where the whole flash area is within the limit, no window
                 // holds more of it.
-                if !flash.area.is_exceeded(area.pixels, window.pixels()) {
+                if !flash.area.is_exceeded(area.pixels, window.field_pixels()) {
                     return None;
                 }
                 if self.only_small_bursts(kind, frame) {
@@ -329,7 +333,11 @@ impl RuleState {
                     RunReadings::default(),
                     window,
                     area.bounds.map(|b| (area.pixels, b)),
-                    |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                    |count| {
+                        flash
+                            .area
+                            .is_exceeded(u64::from(count), window.field_pixels())
+                    },
                 )?;
                 let bounds = area.bounds.or_else(|| frame.area_with(runs).bounds)?;
                 Some(OverTheLimit {
@@ -610,7 +618,7 @@ impl RuleState {
             {
                 continue;
             }
-            let region_pixels = self.window.expect("WCAG rule has window").pixels();
+            let region_pixels = self.window.expect("WCAG rule has window").field_pixels();
             debug_assert!(self.tier.is_none());
             debug_assert!(self.extended.is_none());
             let kind = kind_state.kind;
@@ -1039,13 +1047,17 @@ impl RuleState {
                     (AreaTest::EachTransition, _) => pixels > 0,
                     (AreaTest::FlashArea, None) => flash.area.is_exceeded(pixels, frame.pixels()),
                     (AreaTest::FlashArea, Some(window)) => {
-                        flash.area.is_exceeded(pixels, window.pixels())
+                        flash.area.is_exceeded(pixels, window.field_pixels())
                             && frame.any_window_exceeds(
                                 runs,
                                 RunReadings::default(),
                                 window,
                                 None,
-                                |count| flash.area.is_exceeded(u64::from(count), window.pixels()),
+                                |count| {
+                                    flash
+                                        .area
+                                        .is_exceeded(u64::from(count), window.field_pixels())
+                                },
                             )
                     }
                 }
@@ -1081,7 +1093,8 @@ impl RuleState {
                 || (flash.area_test() == AreaTest::FlashArea
                     && !flash.area.is_exceeded(
                         pixels,
-                        self.window.map_or_else(|| frame.pixels(), Window::pixels),
+                        self.window
+                            .map_or_else(|| frame.pixels(), Window::field_pixels),
                     )))
         {
             None

@@ -78,9 +78,9 @@ within any one second. The text has no upper limit on the flash rate, so every t
 ### Requirement: The flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
 
 Under WCAG 2.2, definition of general flash and red flash thresholds with its note 1, the rule
-set SHALL fail at a frame when the flash area is more than 25% of a window that stands for a 10
-degree field of view, at any position. Exactly 25% passes. Under the default viewing condition
-the window is 341 by 256 CSS pixels, scaled to the frame. The failure SHALL name the clause
+set SHALL fail at a frame when the flash area that a window holds is more than 25% of the 10
+degree field of view the window stands for, at any position. Exactly 25% passes. Under the
+default viewing condition the field is 341 by 256 CSS pixels, scaled to the frame. The failure SHALL name the clause
 "general flash and red flash thresholds".
 
 #### Scenario: Exactly 25% of the window on a 1920 by 1080 frame
@@ -225,8 +225,8 @@ transitions. This is an interpretation, recorded in ADR 0048.
 
 ### Requirement: The red flash area may cover no more than 25% of any window of 341 by 256 CSS pixels
 
-The rule set SHALL fail at a frame when the red flash area is more than 25% of the window that
-its luminance flash area is measured in, at any position. Exactly 25% passes. The exception for
+The rule set SHALL fail at a frame when the red flash area that a window holds is more than 25%
+of the field of the window that its luminance flash area is measured in, at any position. Exactly 25% passes. The exception for
 fine, balanced patterns SHALL apply to red transitions as it does to luminance transitions,
 because the text excepts such patterns from both thresholds.
 

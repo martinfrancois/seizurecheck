@@ -12,6 +12,10 @@ Narrowed by [ADR 0367](0367-wcag-gets-the-known-display-rectangle-of-technique-g
 on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176, and the square
 with the area of a 10 degree circle holds for the Trace proposal only.
 
+Narrowed by [ADR 0444](0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md): a window
+is the field rounded up, not down, and the area limit is a share of the field's own area, so a
+compact area no longer fails early.
+
 ## Context and Problem Statement
 
 WCAG limits the flash area to 25% of any 10 degree field and estimates the field as 341 x 256

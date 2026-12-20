@@ -45,7 +45,7 @@ fn check_patch(analysis: &Analysis, start: u64, end: u64) -> Failure {
     let failure = one_red(analysis);
     assert_eq!((failure.start.frame, failure.end.frame), (start, end));
     assert_eq!(failure.transitions, 7);
-    assert_eq!((failure.area_pixels, failure.region_pixels), (288, 850));
+    assert_eq!((failure.area_pixels, failure.region_pixels), (288, 872));
     failure
 }
 
@@ -164,8 +164,9 @@ fn sampled() -> Vec<[u16; 3]> {
 
 #[test]
 fn groups_whose_legs_start_on_different_dates_do_not_pool_below_the_area_limit() {
-    // Both 12 by 12 patches fit in one 34 by 25 window. Each group has
-    // 144 pixels, below 212.5, even when all seven dates coincide.
+    // Both 12 by 12 patches fit in one 35 by 26 window. Each group has
+    // 144 pixels, below a quarter of the field's 872 pixels, even when all
+    // seven dates coincide.
     let video = layered(
         RATE,
         vec![
@@ -182,12 +183,13 @@ fn groups_whose_legs_start_on_different_dates_do_not_pool_below_the_area_limit()
 #[test]
 fn overlapping_seven_date_groups_keep_their_own_areas_and_expiry_dates() {
     // A one-frame delay interleaves the dates. A nine-frame delay leaves
-    // six shared dates. Only the 18 by 12 patch exceeds 212.5 pixels.
+    // six shared dates. Only the 19 by 12 patch exceeds 218 pixels, a
+    // quarter of the field's 872.
     for (delay, first_width, second_width, span) in [
-        (1, 18, 12, (63, 119)),
-        (1, 12, 18, (64, 120)),
-        (9, 18, 12, (63, 119)),
-        (9, 12, 18, (72, 128)),
+        (1, 19, 12, (63, 119)),
+        (1, 12, 19, (64, 120)),
+        (9, 19, 12, (63, 119)),
+        (9, 12, 19, (72, 128)),
     ] {
         let first = patch((74, 45), first_width, (0..130).map(slow).collect());
         let second = patch(
@@ -200,19 +202,19 @@ fn overlapping_seven_date_groups_keep_their_own_areas_and_expiry_dates() {
         let analysis = analyse(&layered(RATE, vec![first, second]), &[WCAG_2_3_1]);
         let failure = one_red(&analysis);
         assert_eq!((failure.start.frame, failure.end.frame), span);
-        assert_eq!((failure.area_pixels, failure.region_pixels), (216, 850));
+        assert_eq!((failure.area_pixels, failure.region_pixels), (228, 872));
     }
 }
 
 #[test]
 fn equally_large_sampled_and_slow_areas_choose_the_first_window_in_row_order() {
-    // A 34 by 25 window first covers a 24 by 12 patch ten columns to
-    // its left and thirteen rows above it, clipped at the picture edge.
+    // A 35 by 26 window first covers a 24 by 12 patch eleven columns to
+    // its left and fourteen rows above it, clipped at the picture edge.
     for (slow_at, sampled_at, first) in [
-        ((120, 10), (40, 80), (110, 0)),
-        ((120, 80), (40, 10), (30, 0)),
-        ((40, 80), (120, 80), (30, 67)),
-        ((120, 80), (40, 80), (30, 67)),
+        ((120, 10), (40, 80), (109, 0)),
+        ((120, 80), (40, 10), (29, 0)),
+        ((40, 80), (120, 80), (29, 66)),
+        ((120, 80), (40, 80), (29, 66)),
     ] {
         let video = layered(
             RATE,

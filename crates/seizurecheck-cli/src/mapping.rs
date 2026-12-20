@@ -781,13 +781,13 @@ impl Mapping<'_> {
                     self.whole_frame_area(&flash.area, failure.area_pixels, failure.region_pixels)
                 }
                 (Region::Window { .. }, Some(whole), Some(placed))
-                    if failure.region_pixels == whole.pixels() =>
+                    if failure.region_pixels == whole.field_pixels() =>
                 {
                     Ok(report::Area::part_of_window(
                         self.pixels(failure.area_pixels, whole.pixels())?,
                         placed_window(placed)?,
                         window_size(whole)?,
-                        share(&flash.area)?,
+                        field_share(&flash.area, whole)?,
                         comparison(flash.area.comparison),
                     ))
                 }
@@ -1046,6 +1046,19 @@ fn share(limit: &AreaLimit) -> Result<report::Number, MappingError> {
     )
 }
 
+/// The area limit, a share of the field `window` holds, as a share of the window's pixels. The
+/// window holds every pixel the field reaches into, so it can have more pixels than the field,
+/// see `docs/adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md`.
+fn field_share(limit: &AreaLimit, window: Window) -> Result<report::Number, MappingError> {
+    number(
+        "area limit",
+        ratio(
+            u64::from(limit.numerator) * window.field_pixels(),
+            u64::from(limit.denominator) * window.pixels(),
+        ),
+    )
+}
+
 fn seconds(interval: Interval) -> f64 {
     ratio(
         u64::from(interval.numerator()),
@@ -1117,8 +1130,13 @@ fn window_size(window: Window) -> Result<report::WindowSize, MappingError> {
     match (
         NonZeroU32::new(window.width),
         NonZeroU32::new(window.height),
+        NonZeroU64::new(window.field_pixels()),
     ) {
-        (Some(width), Some(height)) => Ok(report::WindowSize { width, height }),
+        (Some(width), Some(height), Some(field_pixels)) => Ok(report::WindowSize {
+            width,
+            height,
+            field_pixels,
+        }),
         _ => Err(error("a window has no pixels")),
     }
 }
@@ -1609,6 +1627,11 @@ pub(crate) mod tests {
         ("Bounds", "bottom", "a window's place or an outline"),
         ("Window", "width", "the window's size"),
         ("Window", "height", "the window's size"),
+        (
+            "Window",
+            "field_pixels",
+            "the window's field and the area limit as a share of the window",
+        ),
         ("RuleSet", "id", "the identifier and the kind"),
         ("RuleSet", "standard", "the name"),
         ("RuleSet", "short_name", "the short name"),

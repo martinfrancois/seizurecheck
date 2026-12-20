@@ -215,7 +215,7 @@ How gaps in the standards are filled:
   diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362
 - [ADR 0370](adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md): `--shown-at`
   takes the size in CSS pixels at which a web page shows the file, and WCAG and the Trace
-  proposal scale their CSS-pixel windows to it, narrowed by ADR 0431
+  proposal scale their CSS-pixel windows to it, narrowed by ADR 0431 and ADR 0444
 - [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks, superseded by ADR 0339
 - [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
   stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
@@ -310,7 +310,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   rule rests on
 - [ADR 0210](adr/0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
   compared on the exact fractions u' and v' are, not on their rounding
-- [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame, narrowed by ADR 0367
+- [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame, narrowed by ADR 0367 and ADR 0444
+- [ADR 0444](adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md): a flash
+  window is the 10 degree field rounded up to whole pixels, so it holds every pixel the field
+  reaches into, and the area limit stays a share of the field's own area; narrows ADR 0049 and
+  ADR 0370
 - [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211, ADR 0338 and ADR 0407
 - [ADR 0407](adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md): vivid red inside the luminance flash area refuses the NHK/JBA relaxed tier and fails rule 1 (3) at the three-flash limit
 - [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene

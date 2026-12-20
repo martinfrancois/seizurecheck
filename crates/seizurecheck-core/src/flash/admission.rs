@@ -2586,7 +2586,7 @@ impl<T: Copy> SynchronyGate<T> {
                         &other.transitions
                     })
                     .collect();
-                let window_pixels = self.window.pixels();
+                let window_pixels = self.window.field_pixels();
                 let limit = self.limit;
                 // Union size over `in_step` is bounded above by the sum of per-frame counts.
                 if !limit.is_exceeded(total_in_step, window_pixels) {
@@ -3163,7 +3163,7 @@ impl<T: Copy> SynchronyGate<T> {
                         &other.transitions
                     })
                     .collect();
-                let window_pixels = self.window.pixels();
+                let window_pixels = self.window.field_pixels();
                 let limit = self.limit;
                 if !limit.is_exceeded(total_in_step, window_pixels) {
                     continue;
@@ -4099,10 +4099,7 @@ mod tests {
             width: 256,
             height: 144,
         };
-        let window = Window {
-            width: 64,
-            height: 48,
-        };
+        let window = Window::whole(64, 48);
         let limit = AreaLimit {
             region: crate::rule_set::Region::WholeFrame,
             numerator: 1,

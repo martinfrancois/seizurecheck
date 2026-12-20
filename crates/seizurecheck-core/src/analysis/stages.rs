@@ -2969,7 +2969,7 @@ impl Analyzer {
                 let det = &self.detections[detection_for(&self.detections, rule.detection)];
                 let region_pixels = rule
                     .window
-                    .map_or_else(|| frame_pixels(self.frame), Window::pixels);
+                    .map_or_else(|| frame_pixels(self.frame), Window::field_pixels);
                 photo_burst_limit[det.photometry]
                     .get_or_insert((rule.rule_set.luminance_flash.area, region_pixels));
             }

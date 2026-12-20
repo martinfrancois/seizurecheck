@@ -750,7 +750,10 @@ fn prints_the_evidence_notes_of_a_rule_set() {
 
 #[test]
 fn shows_the_window_a_rule_set_measured_in() {
-    assert!(html().contains("Window of the area limit: 341 x 256 pixels of the frame."));
+    assert!(html().contains(
+        "Window of the area limit: 341 x 256 pixels of the frame, holding a 10 degree field of \
+         87,296 pixels that the limit is a share of."
+    ));
 }
 
 #[test]

@@ -24,7 +24,8 @@
 use core::fmt;
 use core::num::NonZeroU32;
 
-use crate::rule_set::VisualAngle;
+use crate::photometry::wide_product;
+use crate::rule_set::{AreaLimit, Comparison, VisualAngle};
 
 /// The width in CSS pixels of the display the default viewing condition
 /// assumes. Trace's test media for WCAG apply WCAG's 341 by 256 rectangle
@@ -349,20 +350,171 @@ impl core::error::Error for ViewingConditionError {}
 
 /// A window of the frame that stands for a 10 degree field of view, in
 /// pixels of the frame. It can be larger than the frame: the area limit is
-/// a share of the whole window also when only a part of it fits.
+/// a share of the whole field also when only a part of the window fits.
+///
+/// The field rarely covers whole pixels of the frame. The window is the
+/// field's width and height rounded up, so that it holds every pixel the
+/// field reaches into when an edge of the field lies on an edge of a pixel,
+/// and the area limit is a share of the field's own area, not of the
+/// window's pixels, see
+/// `docs/adr/0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Window {
     /// The width in pixels of the frame.
     pub width: u32,
     /// The height in pixels of the frame.
     pub height: u32,
+    /// See [`Self::field_pixels`].
+    field_pixels: u64,
 }
 
 impl Window {
+    /// A window that is its own field, such as the whole frame.
+    #[must_use]
+    pub fn whole(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            field_pixels: u64::from(width) * u64::from(height),
+        }
+    }
+
+    /// The area of the field the window stands for, in whole pixels of the
+    /// frame, which the area limit is a share of. It is rounded so that a
+    /// count of whole pixels breaks the limit exactly when it breaks the
+    /// limit's share of the field's exact area, see `Field::window_for`.
+    #[must_use]
+    pub const fn field_pixels(self) -> u64 {
+        self.field_pixels
+    }
+
     /// The pixels of the whole window.
     #[must_use]
     pub fn pixels(self) -> u64 {
         u64::from(self.width) * u64::from(self.height)
+    }
+}
+
+/// A 10 degree field on the frame: its width and height in pixels of the
+/// frame as exact fractions, each at most `u32::MAX` pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Field {
+    width: FieldLength,
+    height: FieldLength,
+    /// The width rounded up to whole pixels, at least 1.
+    window_width: u32,
+    /// The height rounded up to whole pixels, at least 1.
+    window_height: u32,
+}
+
+/// A length in pixels of the frame, `numerator / denominator`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FieldLength {
+    numerator: u128,
+    denominator: u128,
+}
+
+/// A length of `factor / divisor` units at `scale` pixels per unit: its
+/// whole pixels rounded up, at least 1 and at most `u32::MAX`, and the
+/// exact length, at most `u32::MAX` pixels.
+fn field_length(scale: Ratio, factor: u128, divisor: u128) -> (u32, FieldLength) {
+    let numerator = factor * scale.numerator;
+    let denominator = divisor * scale.denominator;
+    let whole = numerator / denominator;
+    let rest = numerator % denominator;
+    let rounded_up = saturated(whole + u128::from(rest != 0)).max(1);
+    if whole >= u128::from(u32::MAX) {
+        let longest = FieldLength {
+            numerator: u128::from(u32::MAX),
+            denominator: 1,
+        };
+        return (rounded_up, longest);
+    }
+    (
+        rounded_up,
+        FieldLength {
+            numerator,
+            denominator,
+        },
+    )
+}
+
+/// The area of `width` by `height` in whole pixels, rounded down, and
+/// whether a part of a pixel is left over. It is exact: the product of the
+/// numerators takes 256 bits, divided by one denominator and then by the
+/// other, which rounds down as dividing by their product would.
+fn area(width: FieldLength, height: FieldLength) -> (u128, bool) {
+    let product = wide_product(width.numerator, height.numerator);
+    let (quotient, first_rest) = wide_divided(product, width.denominator);
+    let ((high, whole), second_rest) = wide_divided(quotient, height.denominator);
+    let whole = if high == 0 { whole } else { u128::MAX };
+    (whole, first_rest != 0 || second_rest != 0)
+}
+
+/// A 256-bit number, as its high and low halves, divided by `divisor`,
+/// which is above 0: the quotient as its high and low halves, and the rest.
+fn wide_divided((high, low): (u128, u128), divisor: u128) -> ((u128, u128), u128) {
+    let quotient_high = high / divisor;
+    let mut rest = high % divisor;
+    let mut quotient_low = 0_u128;
+    for bit in (0..u128::BITS).rev() {
+        // The rest stays below the divisor, so doubling it and adding a bit
+        // stays below twice the divisor: one subtraction brings it back. A
+        // bit shifted out of the top is 2^128, more than any divisor.
+        let carried = rest >> (u128::BITS - 1) == 1;
+        rest = (rest << 1) | ((low >> bit) & 1);
+        if carried || rest >= divisor {
+            rest = rest.wrapping_sub(divisor);
+            quotient_low |= 1 << bit;
+        }
+    }
+    ((quotient_high, quotient_low), rest)
+}
+
+impl Field {
+    /// The field of `width` by `height` units at `width_scale` and
+    /// `height_scale` pixels per unit, each length `factor / divisor` units.
+    fn of(
+        (width_scale, width_factor): (Ratio, u128),
+        (height_scale, height_factor): (Ratio, u128),
+        divisor: u128,
+    ) -> Self {
+        let (window_width, width) = field_length(width_scale, width_factor, divisor);
+        let (window_height, height) = field_length(height_scale, height_factor, divisor);
+        Self {
+            width,
+            height,
+            window_width,
+            window_height,
+        }
+    }
+
+    /// The window that holds this field, for an area limit that is a share
+    /// of it.
+    ///
+    /// The area limit compares `pixels * denominator` with
+    /// `field * numerator`. Where the share reduces to one over a whole
+    /// number `k`, as a quarter does, that is `pixels * k` against the field,
+    /// and `pixels * k` is whole: it is more than the field exactly when it
+    /// is more than the field rounded down, and as large or larger exactly
+    /// when it is as large as the field rounded up. So the field's pixels are
+    /// rounded down for a limit broken by more than it and up for one broken
+    /// by the limit itself. Any other share gets the field rounded down, the
+    /// strict side.
+    pub(crate) fn window_for(self, limit: &AreaLimit) -> Window {
+        let (whole, has_fraction) = area(self.width, self.height);
+        let one_over_whole =
+            limit.numerator != 0 && limit.denominator.is_multiple_of(limit.numerator);
+        let rounded_up = one_over_whole && limit.comparison == Comparison::OrMore;
+        let field_pixels = whole.saturating_add(u128::from(rounded_up && has_fraction));
+        Window {
+            width: self.window_width,
+            height: self.window_height,
+            // A field under one pixel still counts one, as its window does,
+            // so that no share of it divides by zero. A flashing pixel breaks
+            // a share of one pixel just as it breaks a share of less.
+            field_pixels: u64::try_from(field_pixels).unwrap_or(u64::MAX).max(1),
+        }
     }
 }
 
@@ -438,10 +590,7 @@ fn css_window(scale: Ratio, css_width: u32, css_height: u32) -> Window {
 
 /// A window of this size, at least one pixel each way.
 fn at_least_one_pixel(width: u32, height: u32) -> Window {
-    Window {
-        width: width.max(1),
-        height: height.max(1),
-    }
+    Window::whole(width.max(1), height.max(1))
 }
 
 impl ViewingCondition {
@@ -522,52 +671,60 @@ impl ViewingCondition {
         )
     }
 
-    /// The window of a frame that stands for a 10 degree field of view.
+    /// The 10 degree field of view on a frame.
     ///
     /// By default it is a rule set's own estimate of `css_width` by
     /// `css_height` CSS pixels, scaled to the frame from the display as far
     /// as the frame's shape allows; at a size shown at the same estimate,
     /// scaled in each direction on its own. With a stated viewing
     /// condition it is the rule set's `stated` field on the stated screen.
-    /// Sizes are rounded down and are at least one pixel, so the window is
-    /// never larger than the field it stands for unless that is under one
-    /// pixel.
-    pub(crate) fn window(
+    pub(crate) fn field(
         self,
         css_width: u32,
         css_height: u32,
         stated: StatedField,
         frame_width: u32,
         frame_height: u32,
-    ) -> Window {
+    ) -> Field {
         if let Self::ShownAt(shown) = self {
             // Each direction on its own: the page draws the picture at the
             // stated size, stretched where it has another shape.
-            return at_least_one_pixel(
-                Ratio::of(frame_width, shown.width.get())
-                    .times_rounded_down(u128::from(css_width), 1),
-                Ratio::of(frame_height, shown.height.get())
-                    .times_rounded_down(u128::from(css_height), 1),
+            return Field::of(
+                (
+                    Ratio::of(frame_width, shown.width.get()),
+                    u128::from(css_width),
+                ),
+                (
+                    Ratio::of(frame_height, shown.height.get()),
+                    u128::from(css_height),
+                ),
+                1,
             );
         }
         let scale = self.frame_pixels_per_screen_unit(frame_width, frame_height);
         let Self::Stated(screen) = self else {
-            return css_window(scale, css_width, css_height);
+            return Field::of(
+                (scale, u128::from(css_width)),
+                (scale, u128::from(css_height)),
+                1,
+            );
         };
-        let pixels = |per_distance: u64| {
-            scale.times_rounded_down(
+        let length = |per_distance: u64| {
+            (
+                scale,
                 u128::from(per_distance) * u128::from(screen.distance.micrometres),
-                GEOMETRY_UNITS,
             )
         };
-        at_least_one_pixel(
-            pixels(stated.width_per_distance),
-            pixels(stated.height_per_distance),
+        Field::of(
+            length(stated.width_per_distance),
+            length(stated.height_per_distance),
+            GEOMETRY_UNITS,
         )
     }
 
     /// A window of `css_width` by `css_height` CSS pixels of the default
-    /// display, scaled to the frame as [`Self::window`] does by default.
+    /// display, scaled to the frame as the default viewing condition scales
+    /// a field, and rounded down.
     pub(crate) fn default_window(
         css_width: u32,
         css_height: u32,
