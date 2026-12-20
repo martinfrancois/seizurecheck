@@ -61,6 +61,13 @@ analyse within. Unset, a single test command uses 1.8 GB, and the complete check
 from the processors and the free memory of the machine and prints it;
 [Testing](testing.md#tests-give-the-same-result-everywhere) says what the limit does.
 
+On a shared machine, check available RAM and CPU load before starting a build and
+watch both while it runs. Include other checkouts, containers and build directories
+on memory-backed filesystems. Each run can budget for the same free memory. Leave
+room for other work and run heavy checks one at a time if their peaks could overlap.
+If memory pressure rises, stop the affected job and retry when there is room.
+A process killed by the system or a clip refused for lack of memory still needs a rerun.
+
 The complete check refuses to run if any `SEIZURECHECK_WRITE_*` variable is set, even to an
 empty value. Recording during the check would overwrite the files the tests compare against.
 Set `SEIZURECHECK_WRITE_SCHEMA`, `SEIZURECHECK_WRITE_EXAMPLE_JSON` or
@@ -123,6 +130,44 @@ different part or add a part to the matrix in `ci.yml`. A missing part fails the
 checks. Linux
 parts that only run core tests build the `core-checks` container stage. Its standalone Rust
 entry point calls the same memory estimator as `cargo xtask test-memory`.
+
+## Reusing a Rust build
+
+For repeated edits, stay in one checkout. Cargo's [development and test profiles](https://doc.rust-lang.org/cargo/reference/profiles.html#incremental)
+already compile workspace crates incrementally. Run the same focused command after each edit.
+For example, when changing the report, run only its HTML tests.
+
+```sh
+ci/run cargo test --locked -p seizurecheck-report --test html
+```
+
+For several trusted checkouts on one machine, [sccache](https://github.com/mozilla/sccache)
+can reuse a compiler result even when the second checkout has an empty build volume.
+It takes disk space and the first build still has to populate the cache. It cannot
+reuse every compiler call. Keep the ordinary command above for edits in one checkout.
+
+In each checkout, copy a verified [sccache release](https://github.com/mozilla/sccache/releases)
+to `target/sccache` and make it executable. Choose the Linux binary for the container's
+architecture, even on macOS. The example uses a separate build directory inside each
+checkout's volume. Only the compiler cache goes in the shared Cargo volume.
+
+```sh
+ci/run flock -n -E 75 /var/cache/seizurecheck/cargo/sccache.lock env \
+  RUSTC_WRAPPER=/work/target/sccache CARGO_INCREMENTAL=0 \
+  SCCACHE_DIR=/var/cache/seizurecheck/cargo/sccache SCCACHE_CACHE_SIZE=600M \
+  CARGO_TARGET_DIR=/var/cache/seizurecheck/target/cached \
+  cargo test --locked -p seizurecheck-report --test html
+```
+
+Replace the last line with the Cargo command you need. Run it in one checkout at a time.
+The [local cache supports one server](https://github.com/mozilla/sccache/blob/main/docs/Local.md).
+Exit 75 from `flock` means another command holds the lock. Wait for it to finish or use
+the ordinary command. The example turns off [incremental compilation](https://github.com/mozilla/sccache/blob/main/docs/Rust.md)
+for this command so sccache can reuse workspace crates. The 600 MiB limit covers only the
+compiler cache. Each checkout still needs its own build output.
+
+When a change needs the complete local check, run plain `ci/run`. It uses the usual build
+directory and needs no sccache.
 
 ## Without a container
 
