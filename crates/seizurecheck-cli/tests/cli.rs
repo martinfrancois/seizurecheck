@@ -2091,7 +2091,12 @@ fn an_elementary_field_picture_stream_without_container_timing_is_measured_as_fr
     );
     let report = support::json(&output);
     assert!(report.get("presentation").is_none(), "{report}");
-    assert!(report.get("fields_not_measured").is_some(), "{report}");
+    assert_eq!(
+        report["fields_not_measured"],
+        "seizurecheck does not read the field timing of this file (it reads the field \
+         timing of FFV1 video in AVI, of MPEG-2 video in an MPEG transport stream, and of \
+         MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)"
+    );
     assert_eq!(
         report["not_checked"],
         serde_json::json!([

@@ -4764,6 +4764,20 @@ mod tests {
     }
 
     #[test]
+    fn only_the_second_field_disagrees_with_the_chroma_layout() {
+        let mut syntax = Syntax::default();
+        syntax.packet(&first_of_fields(&fields(0, I, I))).unwrap();
+        assert!(syntax.presentation().is_some());
+
+        let mut wrong = field_coding(P, BOTTOM);
+        wrong.chroma_420_type = true;
+        syntax
+            .packet(&[field(1, P, TOP), field_coded(1, P, wrong)].concat())
+            .unwrap();
+        assert_eq!(syntax.presentation(), None);
+    }
+
+    #[test]
     fn a_pan_scan_offset_on_the_second_field_clears_the_presentation() {
         let mut syntax = Syntax::default();
         syntax
