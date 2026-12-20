@@ -112,7 +112,7 @@ jobs:
   assemble:
     name: Add the reference-set results and the checksums
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       # Reads the reference-set results of the release before.
@@ -188,7 +188,7 @@ jobs:
     name: Publish ${{ inputs.tag }}
     needs: assemble
     if: inputs.tag != ''
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       # Uploads to the draft release and publishes it.
