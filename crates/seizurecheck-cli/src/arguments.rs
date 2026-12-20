@@ -425,7 +425,7 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
         "\nWithout --shown-at, --screen and --distance, every rule set assumes the video fills a \
          display of {DEFAULT_DISPLAY_WIDTH} by {DEFAULT_DISPLAY_HEIGHT} CSS pixels: WCAG and \
          the Trace proposal for their flash windows, and the four rule sets with a pattern rule \
-         for the band of stripe widths they count, seen from 3.2 to 9 picture heights. For web \
+         for the band of stripe widths they count, seen from 3 to 9 picture heights. For web \
          content, whose viewers' screens are unknown, measure in CSS pixels, where WCAG's \
          window is WCAG's own estimate: keep this default, or give --shown-at for the size a \
          page shows the file at, or for a full-screen viewport larger than the default, which \

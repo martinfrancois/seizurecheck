@@ -3,7 +3,7 @@
 //! These are the only floating-point results of the pattern check. They are worked out once per
 //! video, in 64-bit floats with the `libm` crate, and every later step compares integers with
 //! them. `docs/adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md` decides the band and
-//! `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md` the
+//! `docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md` the
 //! default viewing distances.
 
 use crate::viewing_condition::{
@@ -194,31 +194,31 @@ mod tests {
                 ViewingCondition::Default,
                 1920,
                 1080,
-                [835, 105_925, 114_615, 16],
+                [783, 105_925, 114_615, 16],
             ),
             (
                 ViewingCondition::Default,
                 3840,
                 2160,
-                [1669, 211_851, 229_230, 32],
+                [1565, 211_851, 229_230, 32],
             ),
             (
                 ViewingCondition::Default,
                 1280,
                 720,
-                [556, 70_617, 76_410, 11],
+                [522, 70_617, 76_410, 11],
             ),
             (
                 ViewingCondition::Default,
                 720,
                 576,
-                [445, 56_493, 61_128, 9],
+                [417, 56_493, 61_128, 9],
             ),
             (
                 ViewingCondition::Default,
                 1080,
                 1920,
-                [1484, 188_312, 203_760, 28],
+                [1391, 188_312, 203_760, 28],
             ),
             (stated(432), 1920, 1080, [417, 18_831, 20_376, 16]),
             (stated(1728), 1920, 1080, [1669, 75_325, 81_505, 16]),
@@ -226,23 +226,23 @@ mod tests {
             // with the default distances: two pixels per CSS pixel give the periods of a
             // 3840 x 2160 frame by default, one pixel per CSS pixel those of 1920 x 1080. The
             // tile follows the frame alone.
-            (shown_at(960, 540), 1920, 1080, [1669, 211_851, 229_230, 16]),
+            (shown_at(960, 540), 1920, 1080, [1565, 211_851, 229_230, 16]),
             (
                 shown_at(1920, 1080),
                 1920,
                 1080,
-                [835, 105_925, 114_615, 16],
+                [783, 105_925, 114_615, 16],
             ),
             (
                 shown_at(3840, 2160),
                 3840,
                 2160,
-                [835, 105_925, 114_615, 32],
+                [783, 105_925, 114_615, 32],
             ),
             // Drawn at half its width, two pixels per CSS pixel across and one down: the fine
             // end at one, the coarse end at two. At half its height the same, the other way.
-            (shown_at(960, 1080), 1920, 1080, [835, 211_851, 229_230, 16]),
-            (shown_at(1920, 540), 1920, 1080, [835, 211_851, 229_230, 16]),
+            (shown_at(960, 1080), 1920, 1080, [783, 211_851, 229_230, 16]),
+            (shown_at(1920, 540), 1920, 1080, [783, 211_851, 229_230, 16]),
         ];
         for (viewing_condition, width, height, expected) in rows {
             let band = Band::new(viewing_condition, width, height);

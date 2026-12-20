@@ -41,7 +41,7 @@ $ seizurecheck intro.mp4
 ✔ Ofcom                pass
 ✔ NHK/JBA              pass
 
-Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
@@ -68,7 +68,7 @@ $ seizurecheck teaser.mp4
                                               second (more than 6), runs of more than 40 cd/m2 on
                                               55.4% of the frame (max 25%)  +3 more failures
 
-Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
@@ -248,7 +248,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | Condition | What seizurecheck does, and why | Option |
 | --- | --- | --- |
 | [Screen size](docs/reading-the-output.md#the-viewing-condition) | WCAG and the Trace proposal assume a 1920 by 1080 CSS-pixel display, the Trace Center's test video size; the summary names it ([ADR 0021](docs/adr/0021-viewing-condition-default-with-override.md)). For [content of a web page](docs/reading-the-output.md#checking-content-of-a-web-page), state the size the page shows it at. | `--shown-at`, `--screen`, `--distance` |
-| [Viewing distance](docs/reading-the-output.md#the-viewing-condition) | Patterns are seen from 3.2 to 9 picture heights, the two published for home television; the summary names it ([ADR 0339](docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)). | `--screen`, `--distance` |
+| [Viewing distance](docs/reading-the-output.md#the-viewing-condition) | Patterns are seen from 3 to 9 picture heights, the range published for home television; the summary names it ([ADR 0339](docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0431](docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md)). | `--screen`, `--distance` |
 | [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | About 2 GB at 1920 by 1080, 8 GB at 3840 by 2160; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0337](docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)). | `--memory-mb`, fewer rule sets |
 | [HDR](docs/architecture/analysis-model.md#which-display-each-rule-set-assumes) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
 | [Damaged file](docs/reading-the-output.md#damaged-and-cut-files) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |

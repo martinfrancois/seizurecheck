@@ -68,7 +68,7 @@ The command prints a short summary and writes the details into the
 ✔ Ofcom                pass
 ✔ NHK/JBA              pass
 
-Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
+Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
 Not checked  flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
@@ -302,9 +302,10 @@ display of 1920 by 1080 CSS pixels. For WCAG that is its own 341 by 256 pixel es
 of the field on the 1920 by 1080 frame of the Trace Center's WCAG test videos, and for the Trace
 Center proposal it is the screen of 1920 by 1080 pixels that the proposal works out its 416 by 416
 window for ([ADR 0021](adr/0021-viewing-condition-default-with-override.md)). For patterns it
-assumes viewers from 3.2 to 9 times the picture height away, two distances published for
+assumes viewers from 3 to 9 times the picture height away, the range published for
 television at home
-([ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)).
+([ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md),
+[ADR 0431](adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md)).
 Stripes look finer from further away, so a stripe pair counts when it is in the band of widths
 from any distance in that range, and a pattern failure gives its stripe period in cycles per
 degree from both ends of it.
@@ -406,7 +407,7 @@ scaled to the file's pixels in each direction. Which size to state:
   the direction that holds fewer pixels and the one that holds more, not the figure of the
   stripes' own direction.
 
-The patterns are seen from the default's distances, 3,456 to 9,720 CSS pixels, 3.2 to 9 heights
+The patterns are seen from the default's distances, 3,240 to 9,720 CSS pixels, 3 to 9 heights
 of a 1080-pixel-high display. `--shown-at` takes no `--screen` or `--distance`: those describe a
 screen in millimetres seen from a distance, and WCAG then measures another field. The summary's
 line labelled "Screen" reads "shown at 300×200 CSS pixels, as you stated", and the JSON report's

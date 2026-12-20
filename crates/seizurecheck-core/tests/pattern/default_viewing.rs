@@ -1,10 +1,14 @@
-//! Coarse stripes under the default viewing condition. Without a stated viewing condition the
-//! fine end of the band is taken from 3.2 picture heights and the coarse end from 9, because
-//! stripes look finer from further away. At 1920 x 1080 the coarse end is then 413.8 pixels a
-//! pair, and from 3.2 picture heights alone it would be 147.1, or 159.2 along a scan line. Six
-//! pairs of 413.8 pixels do not fit the frame, so by default the number of pairs bounds coarse
-//! stripes and the band does not. See
-//! `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md`.
+//! The ends of the band under the default viewing condition. Without a stated viewing condition
+//! the fine end of the band is taken from 3 picture heights and the coarse end from 9, because
+//! stripes look finer from further away. At 1920 x 1080 the fine end is then 3.06 pixels a pair
+//! and the coarse end 413.8. The tests compare with a stated distance of 3.2 picture heights,
+//! where the fine end is 3.26 pixels a pair and the coarse end 147.1, or 159.2 along a scan line.
+//! Six pairs of 413.8 pixels do not fit the frame, so by default the number of pairs bounds
+//! coarse stripes and the band does not. See
+//! `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md` for the
+//! coarse end and
+//! `docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md` for the fine
+//! end.
 
 use seizurecheck_core::analysis::Verdict;
 use seizurecheck_core::pattern::PatternKind;
@@ -177,4 +181,64 @@ fn the_default_coarse_end_holds_at_25_frames_per_second() {
     assert_eq!(at_25(180), ALL_STATIONARY);
     assert_eq!(at_25(320), ALL_BUT_ISO_STATIONARY);
     assert_eq!(at_25(384), ALL_PASS);
+}
+
+/// Bars of `widths` pixels along each row, light and dark in turn, repeated over the frame.
+fn upright_bars(widths: &[i64]) -> Pattern {
+    Pattern::Bars {
+        a: 1,
+        b: 0,
+        widths: widths.to_vec(),
+        light: 255,
+        dark: 0,
+    }
+}
+
+/// The kinds of the pattern failures on still upright bars of `widths` over a 1920 x 1080 frame
+/// under `viewing_condition`.
+fn bars_under(viewing_condition: ViewingCondition, widths: &[i64]) -> Kinds {
+    kinds(
+        still(1920, 1080, 30, upright_bars(widths)),
+        viewing_condition,
+    )
+}
+
+#[test]
+fn stripes_finer_than_3_2_picture_heights_allow_fail_without_a_stated_viewing_condition() {
+    // Pairs of 2 and 1 pixels six times, then of 2 and 2 once: a mean period of 22/7 pixels,
+    // 3.14. From 3 picture heights that is 18.0 cycles per degree, inside the band, and from
+    // 3.2 picture heights 19.2, past its fine end of 3.26 pixels a pair.
+    let mean_of_22_over_7 = [2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2];
+    assert_eq!(
+        bars_under(ViewingCondition::Default, &mean_of_22_over_7),
+        ALL_STATIONARY,
+        "a mean period of 22/7 pixels by default"
+    );
+    assert_eq!(
+        bars_under(from_3_2_picture_heights(), &mean_of_22_over_7),
+        ALL_PASS,
+        "a mean period of 22/7 pixels from 3.2 picture heights"
+    );
+}
+
+#[test]
+fn the_default_fine_end_counts_a_chain_from_a_mean_period_of_3_pixels() {
+    // The fine end from 3 picture heights is 783/256 pixels a pair, 3.06. A chain's mean period
+    // is held in 1/16 pixel, rounded down, and counts when its upper end is inside the band, so
+    // a mean of 3 pixels counts and one of 47/16 pixels, 2.94, does not. Stripes of 3 pixels a
+    // pair are 18.8 cycles per degree from 3 picture heights, 1.9% past the band.
+    assert_eq!(
+        kinds_under(ViewingCondition::Default, 3),
+        ALL_STATIONARY,
+        "3 pixels by default"
+    );
+    let mean_of_47_over_16 = [
+        2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1,
+        1, 1,
+    ];
+    assert_eq!(
+        bars_under(ViewingCondition::Default, &mean_of_47_over_16),
+        ALL_PASS,
+        "a mean period of 47/16 pixels by default"
+    );
 }

@@ -593,7 +593,7 @@ impl ViewingCondition {
     }
 
     /// What the default viewing condition assumes, for example "the video fills a 1920 x 1080
-    /// CSS-pixel display; patterns are seen from 3.2 to 9 picture heights", the part on patterns
+    /// CSS-pixel display; patterns are seen from 3 to 9 picture heights", the part on patterns
     /// only when `patterns` is true, or `None` for a stated screen or a stated size shown at.
     #[must_use]
     pub fn assumption_in_words(&self, patterns: bool) -> Option<String> {
@@ -601,7 +601,7 @@ impl ViewingCondition {
     }
 
     /// The viewing condition in the brief words of the terminal summary, for example "assumed
-    /// 1920×1080 full screen, patterns seen from 3.2–9 screen heights away", with the distances
+    /// 1920×1080 full screen, patterns seen from 3–9 screen heights away", with the distances
     /// of patterns only when `patterns` is true, "23in diagonal (509.2×286.4 mm), seen from
     /// 71cm (710 mm), as you stated", or "shown at 300×200 CSS pixels, as you stated".
     #[must_use]
@@ -990,7 +990,7 @@ mod tests {
             ViewingCondition::Default {
                 display_width_css_px: 1920,
                 display_height_css_px: 1080,
-                pattern_nearest_viewing_distance_picture_heights: Number::new(3.2).expect("finite"),
+                pattern_nearest_viewing_distance_picture_heights: Number::from(3),
                 pattern_farthest_viewing_distance_picture_heights: Number::from(9),
             },
             Vec::new(),

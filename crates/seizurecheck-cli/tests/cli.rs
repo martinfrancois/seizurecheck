@@ -202,7 +202,7 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
             "Without --shown-at, --screen and --distance, every rule set assumes the video \
              fills a display of 1920 by 1080 CSS pixels: WCAG and the Trace proposal for their \
              flash windows, and the four rule sets with a pattern rule for the band of stripe \
-             widths they count, seen from 3.2 to 9 picture heights."
+             widths they count, seen from 3 to 9 picture heights."
         ),
         "{help}"
     );
@@ -654,7 +654,7 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
     let summary = stdout(&output);
     assert!(
         summary.contains(
-            "\nScreen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen \
+            "\nScreen       assumed 1920×1080 full screen, patterns seen from 3–9 screen \
              heights away\n"
         ),
         "{summary}"
@@ -985,7 +985,7 @@ fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
         ("wcag-2-3-1", "shown at 300×200 CSS pixels, as you stated"),
         (
             "itu-r-bt1702-3",
-            "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,456–9,720 CSS \
+            "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,240–9,720 CSS \
              pixels\n             away",
         ),
     ] {
@@ -1015,7 +1015,7 @@ fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
             "source": "shown_at",
             "shown_width_css_px": 2560,
             "shown_height_css_px": 1440,
-            "pattern_nearest_viewing_distance_css_px": 3456,
+            "pattern_nearest_viewing_distance_css_px": 3240,
             "pattern_farthest_viewing_distance_css_px": 9720,
         })
     );

@@ -1,7 +1,7 @@
 //! Frames of another shape than 16:9. The default viewing condition fits the video to a
-//! 1920 x 1080 display and puts the viewers 3.2 to 9 heights of that display away, so a 4:3
+//! 1920 x 1080 display and puts the viewers 3 to 9 heights of that display away, so a 4:3
 //! picture 1080 rows high has the band of 1920 x 1080, and a portrait picture 1920 rows high is
-//! seen at 1920/1080 times as many pixels per degree, 107.2 from 3.2 heights. Its tiles are 28
+//! seen at 1920/1080 times as many pixels per degree, 100.5 from 3 heights. Its tiles are 28
 //! pixels, 16 scaled with the frame. The area limits are shares of the video's own frame.
 
 use seizurecheck_testgen::pattern::{Pattern, Shape};
@@ -35,13 +35,15 @@ fn level_stripes() -> Pattern {
 
 #[test]
 fn a_4_3_frame_has_the_band_of_1920_x_1080() {
-    // A period of 3 pixels is 20.1 cycles per degree and of 4 pixels 15.1, as at 1920 x 1080.
+    // A period of 2 pixels is 28.3 cycles per degree and of 3 pixels 18.8, as at 1920 x 1080. The
+    // band counts 3 pixels a pair, as it does at 1920 x 1080, because it widens its fine end for
+    // the rounding of the period.
     assert_eq!(
-        verdicts(1440, 1080, upright_stripes(3, 255, 0), Shape::Full),
+        verdicts(1440, 1080, upright_stripes(2, 255, 0), Shape::Full),
         ALL_PASS
     );
     assert_eq!(
-        verdicts(1440, 1080, upright_stripes(4, 255, 0), Shape::Full),
+        verdicts(1440, 1080, upright_stripes(3, 255, 0), Shape::Full),
         ALL_FAIL
     );
 }
@@ -71,8 +73,8 @@ fn the_area_limit_is_a_share_of_a_4_3_frame() {
 
 #[test]
 fn a_portrait_frame_is_seen_at_more_pixels_per_degree() {
-    // A period of 5 pixels is 21.4 cycles per degree, outside the band, though it counts at
-    // 1920 x 1080. A period of 6 pixels is 17.9 cycles per degree.
+    // A period of 5 pixels is 20.1 cycles per degree, outside the band, though it counts at
+    // 1920 x 1080. A period of 6 pixels is 16.8 cycles per degree.
     assert_eq!(
         verdicts(1080, 1920, upright_stripes(5, 255, 0), Shape::Full),
         ALL_PASS

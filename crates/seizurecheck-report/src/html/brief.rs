@@ -80,7 +80,7 @@ pub(crate) fn warning(warning: &Warning) -> String {
     }
 }
 
-/// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3.2–9
+/// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3–9
 /// screen heights away", with the distances only when `patterns` is true, or "23in diagonal
 /// (509.2×286.4 mm), seen from 71cm (710 mm), as you stated". The default measures flashes in
 /// a window of a 1920 x 1080 display and patterns over a band of distances; a stated one takes

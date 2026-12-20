@@ -1215,12 +1215,12 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
             "onset": { "seconds": 0, "numerator": 0, "denominator": 30 },
             "shortest_period": {
                 "pixels": 9.9375,
-                "cycles_per_degree": 6.07,
+                "cycles_per_degree": 5.69,
                 "cycles_per_degree_from_farthest": 17.071
             },
             "longest_period": {
                 "pixels": 20,
-                "cycles_per_degree": 3.016,
+                "cycles_per_degree": 2.827,
                 "cycles_per_degree_from_farthest": 8.482
             },
             "even_pixels": 687_360
@@ -1294,7 +1294,7 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
     let shown_at = || ViewingCondition::ShownAt {
         shown_width_css_px: NonZeroU32::new(300).expect("above 0"),
         shown_height_css_px: NonZeroU32::new(200).expect("above 0"),
-        pattern_nearest_viewing_distance_css_px: 3456,
+        pattern_nearest_viewing_distance_css_px: 3240,
         pattern_farthest_viewing_distance_css_px: 9720,
     };
     let report = |viewing_condition, rule_sets| {

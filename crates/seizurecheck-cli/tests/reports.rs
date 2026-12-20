@@ -1583,7 +1583,7 @@ fn a_stated_viewing_condition_is_recorded() {
             "source": "default",
             "display_width_css_px": 1920,
             "display_height_css_px": 1080,
-            "pattern_nearest_viewing_distance_picture_heights": 3.2,
+            "pattern_nearest_viewing_distance_picture_heights": 3,
             "pattern_farthest_viewing_distance_picture_heights": 9,
         })
     );
@@ -2938,7 +2938,7 @@ const PASS_SUMMARY: &str = concat!(
     "✔ Ofcom                pass\n",
     "✔ NHK/JBA              pass\n",
     "\n",
-    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
@@ -2979,7 +2979,7 @@ const FAIL_SUMMARY: &str = concat!(
     "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
     "                                          100% of the frame (limit 25%); changes no verdict\n",
     "\n",
-    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",

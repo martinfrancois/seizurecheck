@@ -774,7 +774,7 @@
   },
   {
    "id": "band-period-3",
-   "note": "period 3 px = 20.1 cycles per degree at the default",
+   "note": "period 3 px = 18.8 cycles per degree from 3 picture heights, the nearest default distance, inside the band as widened for the rounding of the period",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -800,15 +800,15 @@
     }
    ],
    "expect": {
-    "itu": "pass",
-    "ofcom": "pass",
-    "iso": "pass",
-    "nhk": "pass"
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
    }
   },
   {
    "id": "band-period-4",
-   "note": "period 4 px = 15.1 cycles per degree",
+   "note": "period 4 px = 14.1 cycles per degree",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -842,7 +842,7 @@
   },
   {
    "id": "band-period-23-over-7",
-   "note": "runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 18.4 cycles per degree",
+   "note": "runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 17.2 cycles per degree",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -891,7 +891,7 @@
   },
   {
    "id": "band-period-147",
-   "note": "period 147 px = 0.410 cycles per degree from 3.2 picture heights, the nearest default distance",
+   "note": "period 147 px = 0.385 cycles per degree from 3 picture heights, the nearest default distance",
    "width": 1920,
    "height": 1080,
    "fps": [
@@ -1191,7 +1191,7 @@
   },
   {
    "id": "uhd-period-6",
-   "note": "3840 x 2160, period 6 px = 20.1 cycles per degree",
+   "note": "3840 x 2160, period 6 px = 18.8 cycles per degree",
    "width": 3840,
    "height": 2160,
    "fps": [
@@ -1259,7 +1259,7 @@
   },
   {
    "id": "hd720-period-2",
-   "note": "1280 x 720, period 2 px = 20.1 cycles per degree",
+   "note": "1280 x 720, period 2 px = 18.8 cycles per degree, inside the band as widened for the rounding of the period",
    "width": 1280,
    "height": 720,
    "fps": [
@@ -1285,15 +1285,15 @@
     }
    ],
    "expect": {
-    "itu": "pass",
-    "ofcom": "pass",
-    "iso": "pass",
-    "nhk": "pass"
+    "itu": "fail",
+    "ofcom": "fail",
+    "iso": "fail",
+    "nhk": "fail"
    }
   },
   {
    "id": "hd720-period-3",
-   "note": "1280 x 720, period 3 px = 13.4 cycles per degree",
+   "note": "1280 x 720, period 3 px = 12.6 cycles per degree",
    "width": 1280,
    "height": 720,
    "fps": [

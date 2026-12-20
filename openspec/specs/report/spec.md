@@ -96,11 +96,11 @@ condition from the stated distance alone.
 #### Scenario: Two figures under the default viewing condition
 
 - **WHEN** a report under the default viewing condition holds a pattern failure whose periods
-  of 9.9375 and 20 pixels are 6.070 and 3.016 cycles per degree from the nearest distance and
+  of 9.9375 and 20 pixels are 5.690 and 2.827 cycles per degree from the nearest distance and
   17.071 and 8.482 from the farthest
 - **THEN** the JSON report gives the four figures, the farthest as
   `cycles_per_degree_from_farthest`
-- **AND** the HTML report says "3.02 to 6.07 cycles per degree from the nearest viewing
+- **AND** the HTML report says "2.83 to 5.69 cycles per degree from the nearest viewing
   distance, 8.48 to 17.07 from the farthest"
 
 #### Scenario: One figure under a stated viewing condition
@@ -220,7 +220,7 @@ the micrometre.
 
 - **WHEN** the user stated no viewing condition
 - **THEN** the report records the source `default`, a display of 1920 x 1080 CSS pixels, a
-  nearest pattern viewing distance of 3.2 picture heights and a farthest one of 9
+  nearest pattern viewing distance of 3 picture heights and a farthest one of 9
 
 #### Scenario: The user stated a viewing condition
 
@@ -378,7 +378,7 @@ it without the warning. Refer to ADR 0021
 
 - **WHEN** the user stated no viewing condition
 - **THEN** the report warns that the verdicts assume a 1920 x 1080 CSS-pixel display and patterns
-  seen from 3.2 to 9 picture heights
+  seen from 3 to 9 picture heights
 
 #### Scenario: Stated viewing condition
 
@@ -1258,7 +1258,7 @@ Refer to ADR 0370.
 
 - **WHEN** a user runs `seizurecheck --shown-at 2560x1440px --json - video.mp4`
 - **THEN** `viewing_condition` is `{"source": "shown_at", "shown_width_css_px": 2560,
-  "shown_height_css_px": 1440, "pattern_nearest_viewing_distance_css_px": 3456,
+  "shown_height_css_px": 1440, "pattern_nearest_viewing_distance_css_px": 3240,
   "pattern_farthest_viewing_distance_css_px": 9720}`
 
 ### Requirement: Each failure and warning links to its fixing section

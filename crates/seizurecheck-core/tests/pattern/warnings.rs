@@ -81,7 +81,7 @@ fn a_checkerboard_shown_for_less_than_half_a_second_is_no_uncounted_pattern() {
 
 /// The frames on which a checkerboard of squares of 2 pixels has its period along a diagonal,
 /// 2.83 pixels, in the band under the default viewing condition. At 1920 x 1080 the band ends at
-/// about 3.26 pixels.
+/// about 3.06 pixels.
 const FRAMES_WITH_A_DIAGONAL_IN_THE_BAND: [(u32, u32); 6] = [
     (64, 36),
     (128, 72),

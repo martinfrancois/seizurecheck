@@ -20,8 +20,8 @@ Checkerboards SHALL NOT count; the motion requirement below says which patterns 
 
 - **WHEN** still upright stripes with a period of 5 pixels fill a 1080 by 1920 frame under the
   default viewing condition, which fits it to a 1920 by 1080 display
-- **THEN** the video passes, because the period is 21.4 cycles per degree, and with a period of 6
-  pixels, 17.9 cycles per degree, it fails
+- **THEN** the video passes, because the period is 20.1 cycles per degree, and with a period of 6
+  pixels, 16.8 cycles per degree, it fails
 
 #### Scenario: A 4:3 frame
 
@@ -899,10 +899,11 @@ Under seizurecheck’s interpretation in ADR 0285, a held two-tone panel SHALL c
 ### Requirement: The default band takes each end from the distance that is strict for it
 
 Without a stated viewing condition the analysis core SHALL take the fine end of the band from
-3.2 picture heights of the 1920 by 1080 display and the coarse end from 9 picture heights, so
+3 picture heights of the 1920 by 1080 display and the coarse end from 9 picture heights, so
 that a stripe pair counts when it is between 0.41 and 18.5 cycles per degree from some distance
 between the two. Under a stated viewing condition both ends SHALL come from the stated distance.
-This is an interpretation, recorded in ADR 0339.
+This is an interpretation, recorded in ADR 0339 for the coarse end and in ADR 0431 for the fine
+end.
 
 #### Scenario: Coarse stripes without a stated viewing condition
 
@@ -940,10 +941,26 @@ This is an interpretation, recorded in ADR 0339.
 #### Scenario: The band in pixels
 
 - **WHEN** the band is set up for a 1920 by 1080 frame with no viewing condition stated
-- **THEN** it reaches from 835/256 to 105,925/256 pixels a pair, and to 114,615/256 along a scan
+- **THEN** it reaches from 783/256 to 105,925/256 pixels a pair, and to 114,615/256 along a scan
   line
 - **AND** for the same frame on a screen of 480 by 270 mm seen from 432 mm it reaches from
   417/256 to 18,831/256 pixels a pair, as before
+
+#### Scenario: Fine stripes without a stated viewing condition
+
+- **WHEN** still upright bars of 2 and 1 pixels six times and then of 2 and 2 pixels once, a mean
+  period of 22/7 pixels, fill a 1920 by 1080 frame for 16 frames at 30 frames per second, with no
+  viewing condition stated
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each fail for a stationary pattern
+- **AND** with a screen of 480 by 270 mm stated at 864 mm, 3.2 picture heights, each passes
+
+#### Scenario: The finest stripes that count by default
+
+- **WHEN** still upright stripes of 3 pixels a pair fill a 1920 by 1080 frame for 16 frames at
+  30 frames per second, with no viewing condition stated
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each fail for a stationary pattern
+- **AND** bars of 2 and 1 pixels fifteen times and then of 1 and 1 pixel once, a mean period of
+  47/16 pixels, pass the four rule sets
 
 ### Requirement: A stripe period says its cycles per degree from each default distance
 
@@ -955,6 +972,6 @@ carry them from the stated distance alone.
 
 - **WHEN** a pattern failure is found on stripes of 10 pixels a pair in a 640 by 360 frame with
   no viewing condition stated
-- **THEN** its period is 2.011 cycles per degree from the nearest distance and 5.655 from the
+- **THEN** its period is 1.885 cycles per degree from the nearest distance and 5.655 from the
   farthest
 - **AND** with a screen of 480 by 270 mm stated at 864 mm it has the 2.011 alone

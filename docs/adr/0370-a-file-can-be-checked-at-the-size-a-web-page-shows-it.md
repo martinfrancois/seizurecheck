@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A file can be checked at the size a web page shows it
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+a size shown at takes the fine end of the pattern band from 3,240 CSS pixels, 3 heights of the
+1920 x 1080 display, not 3,456.
+
 ## Context and Problem Statement
 
 A web auditor checks content at the size a page shows it: a GIF in an `img` element at 300 by

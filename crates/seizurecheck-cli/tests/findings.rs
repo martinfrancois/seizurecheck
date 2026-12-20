@@ -691,11 +691,11 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
             "{id}: {failure}"
         );
         assert_eq!(failure["area"]["limit"], 0.4, "{id}");
-        // A 640 x 360 frame fitted to the 1920 x 1080 display has 20.106 pixels per degree from
-        // 3.2 picture heights and 56.549 from 9.
+        // A 640 x 360 frame fitted to the 1920 x 1080 display has 18.850 pixels per degree from
+        // 3 picture heights and 56.549 from 9.
         let period = &failure["pattern"]["shortest_period"];
         assert_eq!(period["pixels"].as_f64(), Some(10.0), "{id}");
-        assert_eq!(period["cycles_per_degree"].as_f64(), Some(2.011), "{id}");
+        assert_eq!(period["cycles_per_degree"].as_f64(), Some(1.885), "{id}");
         assert_eq!(
             period["cycles_per_degree_from_farthest"].as_f64(),
             Some(5.655),
@@ -713,7 +713,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     assert!(html.contains("light-dark pairs of stripes"), "{html}");
     assert!(
         html.contains(
-            "<li>Stripe period: 10 pixels, 2.01 cycles per degree from the nearest viewing \
+            "<li>Stripe period: 10 pixels, 1.89 cycles per degree from the nearest viewing \
              distance, 5.66 from the farthest</li>"
         ),
         "{html}"
@@ -748,8 +748,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
         "{summary}"
     );
 
-    // A stated viewing condition has one distance: 3.2 picture heights here, the nearest
-    // default one.
+    // A stated viewing condition has one distance: 3.2 picture heights here.
     let stated = ["--screen", "480x270mm", "--distance", "864mm"];
     let (code, report, html, summary) = run(&directory, &video, &stated);
     assert_eq!(code, Some(1), "{summary}");
