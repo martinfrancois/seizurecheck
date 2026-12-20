@@ -160,7 +160,7 @@ pub fn available() -> Option<u64> {
 
 /// The bytes a process that holds `held` may hold in all when the system has `available` and its
 /// control groups leave `free_in_group`, if they set a limit. The estimate counts the whole
-/// process, which holds the opened file and its first frame when the comparison is made.
+/// process, including the memory it already holds before reading the input.
 fn may_hold(available: u64, free_in_group: Option<u64>, held: u64) -> u64 {
     free_in_group
         .map_or(available, |free| free.min(available))

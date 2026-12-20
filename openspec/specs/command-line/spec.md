@@ -1089,9 +1089,10 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 
 The memory an analysis may take SHALL be the megabytes of `--memory-mb` when the user gives the
 option, else what the system says the process can still get: the available memory, or less where
-a control group of the process limits it, plus what the process holds already. When the system
-says nothing, or 0, and the option is not
-given, the analysis SHALL start without the comparison.
+a control group of the process limits it, plus what the process holds already. Without the
+option, the command SHALL read that allowance once before hashing the input and use it for
+each attempt. When the system says nothing or reports zero, the analysis SHALL start without
+the comparison.
 
 #### Scenario: The memory allowed is stated
 
@@ -1103,6 +1104,12 @@ given, the analysis SHALL start without the comparison.
 - **WHEN** a user checks a file that needs more memory than the system has available, without
   `--memory-mb`
 - **THEN** standard error says how much memory is available
+
+#### Scenario: Reading the file fills the group's page cache
+
+- **GIVEN** the analysis fits within a Linux control group's remaining memory
+- **WHEN** hashing the video fills enough of the group's page cache to leave less than the estimate
+- **THEN** the analysis starts with the allowance from before the read
 
 ### Requirement: A memory allowance is a whole number of megabytes
 

@@ -97,12 +97,12 @@ fn decoder_options() -> Options {
     Options::default()
 }
 
-/// Cached available-memory probe result shared across fallback retries.
-#[derive(Clone, Copy, Default)]
-enum AvailableMemory {
-    #[default]
-    Unprobed,
-    Known(Option<u64>),
+fn system_allowance(check: &Check) -> Option<u64> {
+    if check.memory.is_some() {
+        None
+    } else {
+        memory::available()
+    }
 }
 
 /// Checks the file and gives exit code 0 or 1, or why there is no verdict.
@@ -115,6 +115,10 @@ fn check_with_progress(check: &Check, progress: &Progress) -> Result<u8, NoVerdi
     refuse_unwritable_report_paths(check)?;
     // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
     progress.step("opening input", 0);
+    // Linux charges cached input pages to the control group. Read the allowance
+    // before the hash fills that cache and reuse it on retries.
+    // docs/adr/0421-read-the-memory-allowance-before-hashing-the-video.md
+    let available = system_allowance(check);
     let input = input_file(&check.file)?;
     let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
@@ -122,14 +126,13 @@ fn check_with_progress(check: &Check, progress: &Progress) -> Result<u8, NoVerdi
         1
     };
     let mut warned_memory = false;
-    let mut available_memory = AvailableMemory::Unprobed;
     check_using(
         check,
         &input,
         true,
         decode_threads,
         &mut warned_memory,
-        &mut available_memory,
+        available,
         progress,
     )
 }
@@ -205,7 +208,7 @@ fn check_using(
     parallel: bool,
     decode_threads: usize,
     warned_memory: &mut bool,
-    available_memory: &mut AvailableMemory,
+    available: Option<u64>,
     progress: &Progress,
 ) -> Result<u8, NoVerdict> {
     let path = &check.file;
@@ -221,7 +224,7 @@ fn check_using(
                 parallel,
                 1,
                 warned_memory,
-                available_memory,
+                available,
                 progress,
             );
         }
@@ -238,18 +241,6 @@ fn check_using(
     if let Some(refusal) = decoder::turn_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
     }
-    let available = match *available_memory {
-        AvailableMemory::Known(val) => val,
-        AvailableMemory::Unprobed => {
-            let val = if check.memory.is_some() {
-                None
-            } else {
-                memory::available()
-            };
-            *available_memory = AvailableMemory::Known(val);
-            val
-        }
-    };
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
     let frames_fit = memory_fit_with(check, &info, 1, available);
@@ -275,7 +266,7 @@ fn check_using(
                 parallel,
                 1,
                 warned_memory,
-                available_memory,
+                available,
                 progress,
             );
         }
@@ -319,7 +310,7 @@ fn check_using(
                 parallel,
                 1,
                 warned_memory,
-                available_memory,
+                available,
                 progress,
             );
         }
@@ -335,7 +326,7 @@ fn check_using(
             false,
             decode_threads,
             warned_memory,
-            available_memory,
+            available,
             progress,
         );
     }
@@ -350,7 +341,7 @@ fn check_using(
                 parallel,
                 1,
                 warned_memory,
-                available_memory,
+                available,
                 progress,
             );
         }
@@ -635,7 +626,7 @@ fn check_using(
             false,
             decode_threads,
             warned_memory,
-            available_memory,
+            available,
             progress,
         );
     };
@@ -1081,11 +1072,7 @@ fn analyzer_for(
     info: &VideoInfo,
     parallel: bool,
 ) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
-    let available = if check.memory.is_some() {
-        None
-    } else {
-        memory::available()
-    };
+    let available = system_allowance(check);
     analyzer_for_with(check, format, info, parallel, available)
         .map(|(analyzer, pictures, _)| (analyzer, pictures))
 }
@@ -1263,11 +1250,7 @@ fn parallel_buffer_bytes(pixels: u64, rules: usize, threads: usize) -> u64 {
 
 #[cfg(test)]
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
-    let available = if check.memory.is_some() {
-        None
-    } else {
-        memory::available()
-    };
+    let available = system_allowance(check);
     memory_fit_with(check, info, rate_factor, available)
 }
 
