@@ -336,7 +336,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on an object that moves across the picture, and on interlaced files
   flashes between the two fields, as not checked, narrowed by ADR 0362 and ADR 0364
-- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368 and ADR 0425
+- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0425 and ADR 0426
+- [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
+  times give the fields of a program stream their times in display order
 - [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): an interlaced
   file the field model admits is measured as frames and as fields, a rule set fails when either
   fails, and each failure names the measurement that found it

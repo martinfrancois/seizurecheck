@@ -3017,6 +3017,196 @@ fn an_interlaced_mpeg2_b_pictures_ts_fails_a_flash_between_its_fields_without_an
 }
 
 #[test]
+fn mpeg_ps_b_pictures_share_a_packet_and_fail_a_flash_between_their_fields() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-b-pictures.mpg",
+        "mpeg2-sequence",
+    );
+}
+
+#[test]
+fn mpeg_ps_strobe_fails_a_luminance_flash_in_the_fields_and_a_pattern_in_the_frames() {
+    let output = seizurecheck([
+        fixture("mpeg2-strobe-576i25.mpg").as_os_str(),
+        "--standard".as_ref(),
+        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    let presentation = &report["presentation"];
+    assert_eq!(presentation["interval_origin"], "mpeg2-sequence");
+    assert_eq!(presentation["source_pictures"], 27);
+    assert_eq!(presentation["samples"], 54);
+    assert_eq!(presentation.get("stopped"), Some(&serde_json::Value::Null));
+    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+        let rule_set = support::rule_set(&report, standard);
+        assert_eq!(rule_set["verdict"], "fail", "{standard}");
+        let failures = rule_set["failures"].as_array().unwrap();
+        for (kind, source) in [
+            ("luminance_flash", "fields"),
+            ("stationary_pattern", "frames"),
+        ] {
+            assert!(
+                failures
+                    .iter()
+                    .any(|failure| failure["kind"] == kind && failure["found_in"] == source),
+                "{standard} {kind} in {source}"
+            );
+        }
+    }
+}
+
+fn mpeg_ps_damaged_picture(fixture_name: &str, offset: usize, old: u8, new: u8) -> PathBuf {
+    let mut bytes = std::fs::read(fixture(fixture_name)).unwrap();
+    assert_eq!(bytes[offset], old);
+    bytes[offset] = new;
+    let file = scratch(&format!("mpeg_ps_{offset}")).join(fixture_name);
+    std::fs::write(&file, bytes).unwrap();
+    file
+}
+
+#[test]
+fn mpeg_ps_keeps_the_flash_before_a_reference_with_the_wrong_time() {
+    // P6 arrives before P3 is displayed. Move P6 by one tick of the 90 kHz clock.
+    let file = mpeg_ps_damaged_picture("mpeg2-field-patch-timed-reference.mpg", 577, 0x71, 0x73);
+    for threads in ["1", "20"] {
+        let output = seizurecheck_as_given([
+            file.as_os_str(),
+            "--threads".as_ref(),
+            threads.as_ref(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = support::json(&output);
+        let rule = support::rule_set(&report, "wcag-2-3-1");
+        assert_eq!(rule["verdict"], "fail");
+        assert_eq!(rule["failures"][0]["found_in"], "fields");
+        assert_eq!(rule["failures"][0]["start"]["seconds"], 0.14);
+        assert_eq!(report["presentation"]["samples"], 12);
+        assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.24);
+        assert!(stdout(&output).contains("a PES time disagrees"));
+    }
+}
+
+#[test]
+fn mpeg_ps_keeps_the_flash_before_a_reference_out_of_display_order() {
+    // P6 claims temporal reference 3, the place of P3, which the decoder still holds and whose
+    // second field holds the flash at 0.14 s.
+    let mut bytes = std::fs::read(fixture("mpeg2-field-patch-timed-reference.mpg")).unwrap();
+    assert_eq!(bytes[599..605], [0, 0, 1, 0, 0x01, 0x97]);
+    bytes[603..605].copy_from_slice(&[0x00, 0xd7]);
+    let file = scratch("mpeg_ps_reference_order").join("mpeg2-field-patch-timed-reference.mpg");
+    std::fs::write(&file, bytes).unwrap();
+    let output = seizurecheck([
+        file.as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    let rule = support::rule_set(&report, "wcag-2-3-1");
+    assert_eq!(rule["failures"][0]["found_in"], "fields");
+    assert_eq!(rule["failures"][0]["start"]["seconds"], 0.14);
+    assert_eq!(report["presentation"]["samples"], 8);
+    assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.16);
+    assert!(stdout(&output).contains("a reference picture is out of display order"));
+}
+
+#[test]
+fn mpeg_ps_checks_the_marker_and_prefix_of_the_start_time() {
+    for (offset, old, new) in [(42, 0xb1, 0xb0), (38, 0x31, 0x11)] {
+        let file = mpeg_ps_damaged_picture("mpeg2-field-patch-four-packets.mpg", offset, old, new);
+        let output = seizurecheck([
+            file.as_os_str(),
+            "--standard".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        let report = support::json(&output);
+        assert!(report.get("presentation").is_none());
+        assert!(stdout(&output).contains("video PES header"));
+    }
+}
+
+#[test]
+fn mpeg_ps_a_shared_picture_with_the_wrong_chroma_names_the_header_problem() {
+    // P6 states a chroma layout the model does not read. B4 and B5 come after it in the file and
+    // are shown before it, so they keep their fields.
+    let file = mpeg_ps_damaged_picture("mpeg2-field-patch-four-packets.mpg", 610, 0x80, 0x81);
+    let output = seizurecheck([
+        file.as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    let report = support::json(&output);
+    assert_eq!(report["presentation"]["samples"], 12, "{}", stdout(&output));
+    assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.24);
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        report["presentation"]["stopped"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("chroma")
+    );
+}
+
+#[test]
+fn mpeg_ps_a_b_picture_cannot_claim_a_reference_pictures_time() {
+    let mut bytes = std::fs::read(fixture("mpeg2-field-patch-b-pictures.mpg")).unwrap();
+    // Swap the temporal references of P3 and B1. The set of times is unchanged.
+    assert_eq!((bytes[420], bytes[470]), (0xd7, 0x5f));
+    bytes[420] ^= 0x80;
+    bytes[470] ^= 0x80;
+    let file = scratch("mpeg_ps_swapped_references").join("swapped.mpg");
+    std::fs::write(&file, bytes).unwrap();
+    let output = seizurecheck([
+        file.as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
+    // Only I0 is shown before B1, which the decoder shows as soon as it has it.
+    assert_eq!(report["presentation"]["samples"], 2);
+    assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.04);
+    assert!(stdout(&output).contains("a B picture is out of display order"));
+}
+
+#[test]
+fn mpeg_ps_without_a_first_pes_time_reports_why_only_frames_were_measured() {
+    let output = seizurecheck([
+        fixture("mpeg2-field-patch-missing-first-pts.mpg").as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
+    assert!(report.get("presentation").is_none());
+    assert_eq!(
+        report["fields_not_measured"],
+        "the field model cannot prove the exact time of each picture (the first picture of the \
+         MPEG program stream has no PES time)"
+    );
+}
+
+#[test]
 fn an_interlaced_mpeg2_tff_mxf_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-tff.mxf",
@@ -3115,6 +3305,7 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
             "mpeg4-field-patch-tff.mov",
             "seizurecheck does not read the field timing of this file (it reads the field \
              timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport stream, \
+             of MPEG-2 video in an MPEG program stream, \
              and of MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files)",
         ),
         (

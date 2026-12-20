@@ -376,9 +376,56 @@ fn h264_transport_fields_refuse_pes_times_that_disagree_with_the_sequence() {
 }
 
 #[test]
-fn mpeg_ts_missing_pes_pts_keeps_raw_decoding_but_refuses_field_presentation() {
+fn mpeg_ps_fields_follow_the_sequence_clock_across_shared_packets_and_b_pictures() {
+    use super::fixture;
+    use seizurecheck_core::frame::TimeBase;
+    use seizurecheck_core::presentation::IntervalOrigin;
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    // The first PES states 48,600 ticks. At 25 Hz each field lasts 1,800 ticks.
+    // The strobe runs two pictures longer than the field patch.
+    let times = [
+        48_600, 50_400, 52_200, 54_000, 55_800, 57_600, 59_400, 61_200, 63_000, 64_800, 66_600,
+        68_400, 70_200, 72_000, 73_800, 75_600, 77_400, 79_200, 81_000, 82_800, 84_600, 86_400,
+        88_200, 90_000, 91_800, 93_600, 95_400, 97_200, 99_000, 100_800, 102_600, 104_400, 106_200,
+        108_000, 109_800, 111_600, 113_400, 115_200, 117_000, 118_800, 120_600, 122_400, 124_200,
+        126_000, 127_800, 129_600, 131_400, 133_200, 135_000, 136_800, 138_600, 140_400, 142_200,
+        144_000,
+    ];
+    for (name, pictures, samples, end) in [
+        ("mpeg2-strobe-576i25.mpg", 27, 54, 145_800),
+        ("mpeg2-field-patch-b-pictures.mpg", 25, 50, 138_600),
+        ("mpeg2-field-patch-four-packets.mpg", 25, 50, 138_600),
+    ] {
+        assert_eq!(
+            open(name, &once()).map(Result::unwrap).count(),
+            pictures,
+            "{name}"
+        );
+        let mut shown =
+            PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
+                .unwrap();
+        for (index, &pts) in times[..samples].iter().enumerate() {
+            let frame = shown.next().expect("each field has a sample").unwrap();
+            assert_eq!(frame.timestamp().pts, pts, "{name} sample {index}");
+            assert_eq!(
+                frame.timestamp().time_base,
+                TimeBase::new(1, 90_000).unwrap()
+            );
+            assert_eq!(frame.format().field_order, FieldOrder::Progressive);
+        }
+        assert!(shown.next().is_none(), "{name}");
+        let state = shown.state().unwrap();
+        assert_eq!(state.source_pictures, u64::try_from(pictures).unwrap());
+        assert_eq!(state.samples, u64::try_from(samples).unwrap());
+        assert_eq!(state.interval_origin, IntervalOrigin::Mpeg2Sequence);
+        assert_eq!(shown.end().unwrap().pts, end, "{name}");
+    }
+}
+
+fn assert_missing_pes_time_keeps_frames_and_refuses_fields(name: &str) {
     use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
-    let name = "mpeg2-field-patch-missing-pts.ts";
+
     assert_eq!(open(name, &once()).map(Result::unwrap).count(), 25);
     let mut shown = PresentedVideo::open_with(
         super::fixture(name),
@@ -391,6 +438,18 @@ fn mpeg_ts_missing_pes_pts_keeps_raw_decoding_but_refuses_field_presentation() {
     };
     assert_eq!(why.condition, FieldCondition::ExactTiming);
     assert!(shown.next().is_none());
+}
+
+#[test]
+fn mpeg_ps_without_a_first_pes_time_keeps_frames_and_refuses_fields() {
+    assert_missing_pes_time_keeps_frames_and_refuses_fields(
+        "mpeg2-field-patch-missing-first-pts.mpg",
+    );
+}
+
+#[test]
+fn mpeg_ts_missing_pes_pts_keeps_raw_decoding_but_refuses_field_presentation() {
+    assert_missing_pes_time_keeps_frames_and_refuses_fields("mpeg2-field-patch-missing-pts.ts");
 }
 
 #[test]

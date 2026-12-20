@@ -810,6 +810,26 @@ pub(crate) struct PacketFacts {
     pub(crate) forward_reference: ForwardReference,
 }
 
+impl PacketFacts {
+    /// Where the picture stands in display order.
+    pub(crate) fn order(&self) -> PictureOrder {
+        PictureOrder {
+            coding_type: self.coding_type,
+            reference: self.reference,
+            group: self.group,
+        }
+    }
+}
+
+/// What places a picture in display order. A picture has it even when its other headers fail
+/// the checks of a presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PictureOrder {
+    pub(crate) coding_type: CodingType,
+    pub(crate) reference: u16,
+    pub(crate) group: Option<GroupHeader>,
+}
+
 /// Where the forward reference of a picture comes from. The packets the decoder reads do not hold
 /// it for a B picture between the first two reference pictures among them, even where the file
 /// stores it before an edit list's start.
@@ -1111,7 +1131,13 @@ impl Block {
         self.extension.is_some()
     }
 
-    fn presentation(&self, coding: Coding) -> Option<MpegPresentation> {
+    fn presentation(
+        &self,
+        coding: Coding,
+        coding_type: CodingType,
+        reference: u16,
+        group: Option<GroupHeader>,
+    ) -> Option<MpegPresentation> {
         let raster = (self.width, self.height);
         if self
             .display
@@ -1123,6 +1149,9 @@ impl Block {
         }
         let rate = frame_rate(self.rate)?;
         Some(MpegPresentation {
+            coding_type,
+            reference,
+            group,
             raster,
             period: Rational {
                 numerator: rate.denominator,
@@ -1264,10 +1293,23 @@ impl FirstField {
 /// Presentation declarations belonging to one parsed MPEG-2 frame picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MpegPresentation {
+    pub(crate) coding_type: CodingType,
+    pub(crate) reference: u16,
+    pub(crate) group: Option<GroupHeader>,
     pub(crate) raster: (u32, u32),
     pub(crate) period: Rational,
     pub(crate) field_order: FieldOrder,
     pub(crate) chroma_field_layout: ChromaFieldLayout,
+}
+
+impl MpegPresentation {
+    pub(crate) fn order(&self) -> PictureOrder {
+        PictureOrder {
+            coding_type: self.coding_type,
+            reference: self.reference,
+            group: self.group,
+        }
+    }
 }
 
 /// The MPEG-1 or MPEG-2 video stream of a file, packet after packet.
@@ -1446,7 +1488,7 @@ impl Syntax {
                 presentation = self
                     .last
                     .as_ref()
-                    .and_then(|block| block.presentation(coding));
+                    .and_then(|block| block.presentation(coding, coding_type, reference, group));
             }
         } else {
             skip_user_data(&mut units, &mut after)?;
@@ -2880,6 +2922,9 @@ mod tests {
         assert_eq!(
             syntax.presentation(),
             Some(MpegPresentation {
+                coding_type: CodingType::Intra,
+                reference: 0,
+                group: None,
                 raster: (64, 32),
                 period: Rational {
                     numerator: 1,
