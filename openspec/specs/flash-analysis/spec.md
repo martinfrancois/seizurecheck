@@ -1775,7 +1775,7 @@ second after it SHALL be dropped. A failure for scene changes SHALL NOT drop one
 #### Scenario: Flashes that merge
 
 - **WHEN** a whole frame changes between black and white on every frame at 144 frames per second
-- **THEN** ISO 9241-391 passes and does not warn of a possible flash on a moving object
+- **THEN** ISO 9241-391 fails at the onset and does not warn of a possible flash on a moving object
 
 ### Requirement: The warning of a possible moving flash gives its time, area and place
 

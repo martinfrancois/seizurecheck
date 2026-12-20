@@ -32,6 +32,7 @@ pub use interpretation::{
 };
 pub(crate) use interpretation::{MOTION_COUNTS_AS_FLASHING, SYNCHRONIZED_RED_PACING};
 pub use iso_9241_391::ISO_9241_391;
+pub(crate) use iso_9241_391::ISO_UNCOUNTED_RUNS;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use nhk_jba::NHK_JBA_2020;
 pub use ofcom_annex_1::OFCOM_ANNEX_1;
@@ -821,7 +822,9 @@ pub struct FlashRule {
     /// More flashes than this within [`COUNTING_WINDOW`] break the rule.
     pub flash_limit: u32,
     /// Flashes whose same-direction transitions are this close or closer
-    /// merge into one flash. `None` when the text has no upper limit.
+    /// merge into one flash. `None` when the text has no upper limit. With
+    /// the 1/65 s of ISO 9241-391, seconds with fewer than 65 flashes are
+    /// also counted without merging.
     pub merge_interval: Option<Interval>,
     /// Which transitions reach the count.
     pub admission: Admission,

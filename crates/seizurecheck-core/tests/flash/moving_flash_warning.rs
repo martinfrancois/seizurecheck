@@ -565,20 +565,23 @@ fn stripe(column: u64, width: u64) -> u16 {
 }
 
 #[test]
-fn fast_flashes_that_stand_still_and_that_iso_merges_draw_none() {
-    // 72 flashes a second at 144 frames per second: ISO 9241-391 sees them as steady light. Every
-    // pixel changes often enough for the count of the verdict, so no movement hides them.
-    let changes: Vec<usize> = (1..216).collect();
-    let video = crate::support::Video::full_frame((144, 1), toggling(BLACK, WHITE, &changes, 216));
-    let analysis = crate::support::analyse(&video.definition(), &RULE_SETS);
-    assert_eq!(
-        analysis
+fn fast_flashes_that_stand_still_draw_none() {
+    // 72 flashes a second at 144 frames per second. ISO 9241-391 fails their onset and merges the
+    // rest. Every pixel changes often enough for the count of the verdict, so no movement hides
+    // them, however long they last.
+    for frames in [216, 720] {
+        let changes: Vec<usize> = (1..frames).collect();
+        let video =
+            crate::support::Video::full_frame((144, 1), toggling(BLACK, WHITE, &changes, frames));
+        let analysis = crate::support::analyse(&video.definition(), &RULE_SETS);
+        let iso = analysis
             .result(RuleSetId::Iso9241_391)
-            .expect("a selected rule set")
-            .verdict,
-        Pass
-    );
-    assert_eq!(warned(&analysis), []);
+            .expect("a selected rule set");
+        assert_eq!(iso.failures.len(), 1);
+        let failure = iso.failures[0];
+        assert_eq!((failure.start.frame, failure.end.frame), (7, 129));
+        assert_eq!(warned(&analysis), []);
+    }
 }
 
 #[test]

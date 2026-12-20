@@ -312,7 +312,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0045](adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md): flash area is the pixels that each exceed the limit, narrowed by ADR 0282
 - [ADR 0282](adr/0282-bound-wcag-area-for-sequential-bursts.md): bound WCAG flash area for successive bursts
 - [ADR 0046](adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): the synchrony gate of the Trace 2024 rule set
-- [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal
+- [ADR 0047](adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md): fast flashes merge under ISO and the Trace proposal, narrowed by ADR 0456
+- [ADR 0456](adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md): ISO counts short bursts and merges fast flashes
 - [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance, narrowed by ADR 0334
 - [ADR 0334](adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md):
   a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709

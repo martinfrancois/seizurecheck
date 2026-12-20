@@ -60,10 +60,11 @@ const CRITICAL_DIFFERENCE: CriticalDifference = CriticalDifference {
 const FLASH_LIMIT: u32 = 3;
 
 /// 5.2.1 c): and fewer than 65 flashes in that second.
-/// seizurecheck reads the upper limit as a merge: flashes this many per second or
-/// faster count as one flash, see
-/// `docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md`.
+/// ADR 0456 checks this count independently of the merge in ADR 0047.
 const FASTEST_COUNTED_FLASHES_PER_SECOND: u32 = 65;
+
+/// First transition count outside the ISO rule set's plain count in a rolling second.
+pub(crate) const ISO_UNCOUNTED_RUNS: u32 = 2 * FASTEST_COUNTED_FLASHES_PER_SECOND;
 
 /// 5.2.1 b): the flashes together cover more than one quarter of the screen.
 const AREA_LIMIT: AreaLimit = AreaLimit {
@@ -110,7 +111,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391:2016",
     short_name: "ISO 9241-391",
     edition: "first edition of 1 February 2016",
-    analysis_version: 5,
+    analysis_version: 6,
     // Annex F, informative, gives the relation between signal voltage and
     // screen luminance as the same 31-row table as Ofcom's voltage table.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
