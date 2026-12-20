@@ -1974,17 +1974,20 @@ fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
 
     let report = json(&output);
     let wcag = rule_set(&report, "wcag-2-3-1");
-    // 341 by 256 CSS pixels on a 1920 by 1080 display, scaled to a frame of 64 by 36 by 1/30
-    // and rounded down.
+    // 341 by 256 CSS pixels on a 1920 by 1080 display, scaled to a frame of 64 by 36 by 1/30:
+    // a field of 11.37 by 8.53 pixels, 96.996 in all, in a window of 12 by 9 that holds every
+    // pixel the field reaches into. The whole window flashes. The limit, more than a quarter of
+    // the field's 96 whole pixels, is 24 of the window's 108.
     assert_eq!(
         wcag["window"],
-        serde_json::json!({ "width": 11, "height": 8 })
+        serde_json::json!({ "width": 12, "height": 9, "field_pixels": 96 })
     );
     let area = &wcag["failures"][0]["area"];
     assert_eq!(area["region"]["type"], "window");
-    assert_eq!(area["region_pixels"], 88);
-    assert_eq!(area["pixels"], 88);
+    assert_eq!(area["region_pixels"], 108);
+    assert_eq!(area["pixels"], 108);
     assert_eq!(area["share"], 1);
+    assert_eq!(area["limit"], 24.0 / 108.0);
 }
 
 /// The Trace Center 2024 proposal tests the area of each transition before it counts it, so a
@@ -2012,7 +2015,7 @@ fn a_trace_failure_says_that_any_pixel_over_the_count_fails() {
 }
 
 #[test]
-fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
+fn a_window_larger_than_its_field_reads_the_limit_the_field_sets() {
     let video = flashing_video();
 
     let output = seizurecheck([
@@ -2025,7 +2028,7 @@ fn a_window_of_11_pixels_reads_an_11_x_8_pixel_window() {
     let summary = stdout(&output);
     let (_, words) = row_of(&summary, "WCAG 2.3.1", "luminance flashes");
     assert!(
-        words.ends_with(", 100% of an 11×8 px window (max 25%)"),
+        words.ends_with(", 100% of a 12×9 px window (max 22.222222%)"),
         "{summary}"
     );
 }
@@ -2175,25 +2178,25 @@ fn only_area(failures: &Value) -> (Value, Value) {
 }
 
 /// A window of `size` whose top left corner is at `y` on the left edge of the frame.
-fn window_at(y: u32, (width, height): (u32, u32)) -> Value {
+fn window_at(y: u32, (width, height, _): (u32, u32, u64)) -> Value {
     serde_json::json!({ "type": "window", "x": 0, "y": y, "width": width, "height": height })
 }
 
-/// A size as the report gives it.
-fn size((width, height): (u32, u32)) -> Value {
-    serde_json::json!({ "width": width, "height": height })
+/// A window and its field as the report gives them.
+fn size((width, height, field_pixels): (u32, u32, u64)) -> Value {
+    serde_json::json!({ "width": width, "height": height, "field_pixels": field_pixels })
 }
 
 /// The display of 96 pixels per inch that WCAG's CSS pixel stands for: 1920 by 1080 pixels on
 /// 508 by 286 mm, seen from 711 mm. Under WCAG technique G176 its 10 by 7.5 degree field is
-/// 0.1745 and 0.1309 times 711 mm, 468 by 351 pixels of the frame, and a quarter of it is 41,067
-/// pixels. A full-width band covers 468 pixels of each of its rows, so 87 rows pass and 88 fail.
-/// By default the window is 341 by 256 and a band over 64 rows fails. The band covers rows 500
-/// on, so the first window in row order that holds all its rows starts on row
-/// 500 + rows - height.
+/// 0.1745 and 0.1309 times 711 mm, 468.9 by 351.8 pixels of the frame, 164,948.9 in all, in a
+/// window of 469 by 352, and a quarter of it is 41,237.2 pixels. A full-width band covers 469
+/// pixels of each of its rows, so 87 rows pass and 88 fail. By default the window is 341 by 256
+/// and a band over 64 rows fails. The band covers rows 500 on, so the first window in row order
+/// that holds all its rows starts on row 500 + rows - height.
 const STATED_96_PPI: [&str; 4] = ["--screen", "508x286mm", "--distance", "711mm"];
-const STATED_RECTANGLE: (u32, u32) = (468, 351);
-const DEFAULT_BLOCK: (u32, u32) = (341, 256);
+const STATED_RECTANGLE: (u32, u32, u64) = (469, 352, 164_948);
+const DEFAULT_BLOCK: (u32, u32, u64) = (341, 256, 87_296);
 
 #[test]
 fn a_96_row_band_fails_wcag_on_a_stated_96_ppi_screen() {
@@ -2201,10 +2204,15 @@ fn a_96_row_band_fails_wcag_on_a_stated_96_ppi_screen() {
     assert_eq!((verdict, window), ("fail".into(), size(STATED_RECTANGLE)));
     assert_eq!(
         only_area(&failures),
-        (44_928.into(), window_at(245, STATED_RECTANGLE)),
+        (45_024.into(), window_at(244, STATED_RECTANGLE)),
         "{failures}"
     );
-    assert_eq!(failures[0]["area"]["region_pixels"], 164_268, "{failures}");
+    assert_eq!(failures[0]["area"]["region_pixels"], 165_088, "{failures}");
+    assert_eq!(
+        failures[0]["area"]["limit"],
+        164_948.0 / 4.0 / 165_088.0,
+        "{failures}"
+    );
 }
 
 #[test]

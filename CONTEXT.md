@@ -370,10 +370,18 @@ most pixels over the count limit at its first reported frame. It is a viewing ai
 measured region or the bounds of every failing pixel in the span.
 
 **Window**:
-A rectangle of the frame that stands for a 10 degree field of the viewer's vision under the
-viewing condition. A rule set that limits flashes to a share of that field measures the share at
-every position of the window.
+A rectangle of whole pixels of the frame that holds a 10 degree field: the field's width and
+height rounded up, so that it holds every pixel the field reaches into. A rule set that limits
+flashes to a share of that field tests the window at every position and compares its flashing
+pixels with the share of the field's own area.
 _Avoid_: Region of interest, tile, field
+
+**10 degree field**:
+The part of the viewer's vision that WCAG and the Trace proposal limit flashes in, as a rectangle
+on the frame of a size in pixels that need not be whole: a rule set's CSS-pixel rectangle scaled
+to the frame, or its field on a stated screen. A window holds it.
+_Avoid_: Window, for the field itself. Say "10 degree field" wherever "field" alone could mean
+one of the fields of an interlaced frame
 
 **Band of rows**:
 16 whole rows of a frame, the last band holding the rows left over, that one thread works on at a

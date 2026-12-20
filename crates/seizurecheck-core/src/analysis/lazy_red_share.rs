@@ -1081,7 +1081,7 @@ impl DeferredCohort {
     fn exceeds_count(&self, count: u64) -> bool {
         self.settings
             .limit
-            .is_exceeded(count, self.settings.window.pixels())
+            .is_exceeded(count, self.settings.window.field_pixels())
     }
 
     #[inline]
@@ -2184,8 +2184,8 @@ impl LazyRedShare {
                                     && r.kinds[1].kind == FlashKind::Red
                                     && r.rule_set.id != RuleSetId::Trace2024
                                     && r.kinds[1].cohorts.last() == Some(&c_idx)
-                                    && r.window.map_or(fpx, Window::pixels)
-                                        == settings.window.pixels()))
+                                    && r.window.map_or(fpx, Window::field_pixels)
+                                        == settings.window.field_pixels()))
                     })
             });
             if all_eligible {
@@ -2228,8 +2228,10 @@ impl LazyRedShare {
                 }
                 let is_windowed = cohort.settings.limit.region != Region::WholeFrame;
                 has_windowed_cohort |= is_windowed;
-                let max_ok =
-                    max_allowed_under_limit(cohort.settings.limit, cohort.settings.window.pixels());
+                let max_ok = max_allowed_under_limit(
+                    cohort.settings.limit,
+                    cohort.settings.window.field_pixels(),
+                );
                 let pigeonhole_bound = if is_windowed {
                     max_ok.map_or(0, |m| {
                         window_pigeonhole_bound(frame_size, cohort.settings.window, m)
@@ -2950,9 +2952,9 @@ impl LazyRedShare {
             } else {
                 tight_ub
             };
-            let cond_a = limit.is_exceeded(cohort_ub, window.pixels());
+            let cond_a = limit.is_exceeded(cohort_ub, window.field_pixels());
             let cond_b =
-                merge_possible && win_sum > 0 && limit.is_exceeded(cum_now, window.pixels());
+                merge_possible && win_sum > 0 && limit.is_exceeded(cum_now, window.field_pixels());
             if cond_a || cond_b {
                 is_candidate = true;
             }
@@ -5354,7 +5356,7 @@ impl LazyRedShare {
             if !any_count && !any_area {
                 continue;
             }
-            let region_pixels = self.cohorts[ar.deferred_slot].settings.window.pixels();
+            let field = Window::field_pixels(self.cohorts[ar.deferred_slot].settings.window);
             let rule = &mut rules[ar.rule_idx];
             let cap = rule.rule_set.luminance_flash.transition_limit() + 1;
 
@@ -5425,7 +5427,7 @@ impl LazyRedShare {
                         }
                         (p1_none_or_sampled, Some(rs_area)) => {
                             let simultaneous =
-                                found.failure(at, rs_area, region_pixels, None, lenient_sync);
+                                found.failure(at, rs_area, field, None, lenient_sync);
                             let sampled = p1_none_or_sampled.map(|(f, _)| f);
                             gate.pass(Some(simultaneous.with_synchronized_area(sampled)))
                         }
@@ -8561,7 +8563,7 @@ struct CertCohortSpec {
 impl CertCohortSpec {
     #[inline]
     fn exceeds_count(self, count: u64) -> bool {
-        self.limit.is_exceeded(count, self.window.pixels())
+        self.limit.is_exceeded(count, self.window.field_pixels())
     }
 }
 
@@ -16118,10 +16120,7 @@ mod tests {
                 denominator: 4,
                 comparison: Comparison::MoreThan,
             },
-            window: Window {
-                width: 341,
-                height: 256,
-            },
+            window: Window::whole(341, 256),
             admission: super::red_cohorts::CohortAdmission::EveryPixel,
             is_windowed: true,
             max_ok: Some(21_824),

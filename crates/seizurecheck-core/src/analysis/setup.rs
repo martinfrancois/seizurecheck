@@ -477,8 +477,8 @@ impl Analyzer {
                 self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
             PatternRuleState::new(pattern, detector, evaluated.clone())
         });
-        let window = window_of(rule.area.region, self.viewing_condition, &self.format);
-        let region = window.map_or(frame_pixels(self.frame), Window::pixels);
+        let window = window_of(&rule.area, self.viewing_condition, &self.format);
+        let region = window.map_or(frame_pixels(self.frame), Window::field_pixels);
         let judges_luminance = reading.red_test == RedTest::Own;
         self.rules.push(RuleState {
             rule_set: *rule_set,
@@ -704,11 +704,12 @@ impl Analyzer {
         admission: CohortAdmission,
         test: RedTest,
     ) -> Vec<usize> {
-        let region = rule_set.luminance_flash.area.region;
-        let window = window_of(region, self.viewing_condition, &self.format).unwrap_or(Window {
-            width: self.format.width,
-            height: self.format.height,
-        });
+        let window = window_of(
+            &rule_set.luminance_flash.area,
+            self.viewing_condition,
+            &self.format,
+        )
+        .unwrap_or_else(|| Window::whole(self.format.width, self.format.height));
         let red_rule = &rule_set.red_flash;
         // The order decides which reading's area a failure reports, see
         // docs/adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md.

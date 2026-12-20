@@ -38,8 +38,9 @@ use crate::support::{
 };
 
 /// The frame size: odd in both directions, so that the last column and row of 4:2:0 content
-/// have a chroma sample of their own. Under the default viewing condition the windows of WCAG
-/// and the Trace proposal scale to 85 by 64 and 104 by 104 pixels. The 271 rows are 16 bands
+/// have a chroma sample of their own. Under the default viewing condition the fields of WCAG
+/// and the Trace proposal scale to 85.8 by 64.4 and 104.7 by 104.7 pixels, in windows of 86 by
+/// 65 and 105 by 105. The 271 rows are 16 bands
 /// of 16 rows, where the work on a frame splits over threads, and a last band of 15.
 const WIDTH: u32 = 483;
 const HEIGHT: u32 = 271;
@@ -160,7 +161,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "20f95cdba8ee7bde2f481111602513ac7fda066b532bf84921824fac1c889532",
+        "2210eec8cf4680ecd0fd34a2071921078985ae42d476e5240c7f5940f9ee5cfb",
     ),
     (
         Case {
@@ -177,7 +178,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "e6422df009a1545080d7e277700ad86a2b2c43b1a1f333cf9c886be1715e9e0e",
+        "572d24fa8b51271dbc8b58221cdf38760809ecbf82be10247913dd220a2bf73b",
     ),
     (
         Case {
@@ -194,7 +195,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "14ec90036ee2f222fcd646d0fd257cfd8f86ffa7ad0a91038f29e2e7667fbfd4",
+        "4352778330c7933ec60e67613c59e4f2c0993d28b9182f8a3400bd3ee06ad205",
     ),
     (
         Case {
@@ -211,7 +212,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "d78e7bfe4857fb312a41afcaae0558f85fa3cbf63f713f508376220bf41d8f9e",
+        "a8a66b297b62a351100c17b0f29bca2aa0bf1abc8d608266fb3c11edbc23ff5b",
     ),
     (
         Case {
@@ -228,7 +229,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "c06efedc1099ed9b7e7971b89bd62f58fc68ca62d3a4954e6814766872d5bf9e",
+        "30f2f1a7c17d945a8ff97c341988d99bd6933d7ba6884e0a98079ea89a31ec07",
     ),
     (
         Case {
@@ -245,7 +246,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "4dbc934890d7265e05fb244aac650193d727031864dc81af0a41cd27acc87f77",
+        "c2d3574655cdfe5ba708d656b50ccf65eee5dfe3f002d9d2227e5fb85945a639",
     ),
     (
         Case {
@@ -262,20 +263,20 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "4cf705d6687ea94c96adc16fe1016a5544b61f29cd7c7ff962e501e3a12683cd",
+        "e75792bdba31f0b96381533a1e73bf14f33dbf28d1074889f16c5b949ca77e3c",
     ),
 ];
 
 /// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order.
 /// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
-    "fcb5912fb47a643241a74aec248097606ea582a3e27980fc92ecf5961947f8b5",
-    "cd49047166750931fa25181851e9689a4f482e392ba566f99654aa62cf6364d8",
-    "9957e4cabeca435006c4901c04fe97c1e3ef1e02193afad1758b315ae8968b34",
-    "241faa60098d2cc9c68811a2666c5ad58b66daf08f4f2b75a11953bd1e95bf64",
-    "f6a8209b1806be141addd21368e397d130143a63588d622c202ba9f0905c0a72",
-    "5cdadff322f5b5e344f9e31c4db10847049e1f827c97db4dd5684f4e6146aced",
-    "eb16e584d0377b1cd8ec391335b521bf861bd717e6b34debd067c5f344fbf892",
+    "df06998f13b938570496b3432249e31730e6d678c232b2425e9d794333c2241f",
+    "c3b90beb06d019b8b39e69d2fb30de9a1f28df8ec7497975889cc897ec6dc937",
+    "692f38bff1a657f124e81b9c8a2e2f0027917098db86d48fa3a86b5e8d55d18b",
+    "03586b1b5d08094358ec8fcbe80ec7b7873c47cffc508c21f601dc28abaf7773",
+    "71824aef4540e148db0152c2ec0fc115c7fcf584eb9ed318785ca268f6360325",
+    "6a6ab3a1a08cb88ec3c75c54f5c84c1aaa912d9b63fbeab3a9e04e5918a46a67",
+    "e526d32a4369d00beb727947f614bed31260f812e4298a4f8d43d95636e60ae6",
 ];
 
 /// The SHA3-256 digest of everything the results of an analysis hold, and of their flash

@@ -2870,14 +2870,14 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
     let failure = &report["rule_sets"][0]["failures"][0];
     assert_eq!(
         failure["focus"],
-        serde_json::json!({"x":111,"y":41,"width":41,"height":41})
+        serde_json::json!({"x":110,"y":40,"width":42,"height":42})
     );
     assert_eq!(failure["area"]["region"]["type"], "whole_frame");
     assert_eq!(failure["area"]["pixels"], 925);
     let html = std::fs::read_to_string(html).unwrap();
     assert!(
         html.contains(
-            "<rect class=\"outline-outer\" x=\"111\" y=\"41\" width=\"41\" height=\"41\""
+            "<rect class=\"outline-outer\" x=\"110\" y=\"40\" width=\"42\" height=\"42\""
         )
     );
     assert!(html.contains("display focus outlined"));

@@ -152,7 +152,7 @@ fn a_flashing_area_next_to_a_slower_one_counts_alone() {
     assert_eq!(broadcast_verdicts(&two_areas(16, fast, 40, slow)), ALL_PASS);
 }
 
-/// Two adjacent 12 by 12 patches in an 850-pixel WCAG field. A single patch
+/// Two adjacent 12 by 12 patches in a WCAG field of 872.96 pixels. A single patch
 /// is below a quarter, while both patches together cover 288 pixels.
 fn wcag_patch_bursts(
     first: &[usize],

@@ -12,6 +12,10 @@ Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture
 a size shown at takes the fine end of the pattern band from 3,240 CSS pixels, 3 heights of the
 1920 x 1080 display, not 3,456.
 
+Narrowed by [ADR 0444](0444-a-flash-window-holds-every-pixel-its-field-reaches-into.md): a window
+is the field rounded up, not down, so it holds the pixel the page's block reaches into, and the
+area limit is a share of the field's own area.
+
 ## Context and Problem Statement
 
 A web auditor checks content at the size a page shows it: a GIF in an `img` element at 300 by

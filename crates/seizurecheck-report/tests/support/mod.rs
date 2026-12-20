@@ -359,6 +359,7 @@ pub fn wcag() -> RuleSetResult {
         window: Some(WindowSize {
             width: NonZeroU32::new(341).expect("non-zero"),
             height: NonZeroU32::new(256).expect("non-zero"),
+            field_pixels: NonZeroU64::new(87_296).expect("non-zero"),
         }),
         also_measured_with: Vec::new(),
         photometric_model: PhotometricModel {

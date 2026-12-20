@@ -90,7 +90,7 @@
           "$ref": "#/$defs/Comparison"
         },
         "limit": {
-          "description": "The rule set's limit as a share of the region. A rule set that fails when any pixel\nexceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`.",
+          "description": "The rule set's limit as a share of the region. A rule set that fails when any pixel\nexceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`. In\na window it is the rule set's share of the field the window holds, given as a share of\nthe window's pixels, see `field_pixels` of the rule set's `window`.",
           "type": "number"
         },
         "pixels": {
@@ -2010,9 +2010,15 @@
       ]
     },
     "WindowSize": {
-      "description": "The size of a window in pixels of the frame. It can be larger than the frame.",
+      "description": "The size of a window in pixels of the frame. It can be larger than the frame.\n\nThe window holds the 10 degree field the area limit is measured in: the field's width and\nheight rounded up, so that it holds every pixel the field reaches into.",
       "type": "object",
       "properties": {
+        "field_pixels": {
+          "description": "The area of the field the window holds, which the rule set's area limit is a share of,\nin whole pixels. It is rounded so that a count of whole pixels breaks the limit exactly\nwhen it breaks the limit's share of the field's exact area. It can be fewer than the\nwindow's width times its height, and the limit of an area in the window is then a smaller\nshare of the window than the rule set's share of the field.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
         "height": {
           "description": "Height in pixels.",
           "type": "integer",
@@ -2028,7 +2034,8 @@
       },
       "required": [
         "width",
-        "height"
+        "height",
+        "field_pixels"
       ]
     }
   }

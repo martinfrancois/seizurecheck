@@ -673,7 +673,7 @@ pub(super) const TRANSITIONS_PASS_A_SYNCHRONY_GATE: Interpretation = Interpretat
 
 pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
     id: "window-scales-with-the-frame",
-    summary: "Without a stated viewing condition the video is taken to fill a display of 1920 by 1080 CSS pixels: the window of the area limit is scaled to the frame and rounded down, and every position of it is measured.",
+    summary: "Without a stated viewing condition the video is taken to fill a display of 1920 by 1080 CSS pixels: the 10 degree field of the area limit is scaled to the frame, its window is the field rounded up to whole pixels, and every position of the window is measured against the field's share.",
     applied_reading: "the window scaled to a display of 1920 by 1080 CSS pixels",
     record: "docs/adr/0049-flash-area-windows-scale-with-the-frame.md",
     relied_on: ReliedOn::DefaultViewingCondition,
@@ -683,7 +683,7 @@ pub(super) const WINDOW_SCALES_WITH_THE_FRAME: Interpretation = Interpretation {
 
 pub(super) const WINDOW_SCALES_WITH_THE_SIZE_SHOWN_AT: Interpretation = Interpretation {
     id: "window-scales-with-the-size-shown-at",
-    summary: "With a size shown at, the video is taken to fill that many CSS pixels on a page: the rule set's window in CSS pixels is scaled from that size to the frame and rounded down, and every position of it is measured.",
+    summary: "With a size shown at, the video is taken to fill that many CSS pixels on a page: the rule set's 10 degree field in CSS pixels is scaled from that size to the frame, its window is the field rounded up to whole pixels, and every position of the window is measured against the field's share.",
     applied_reading: "the window scaled to the size the page shows the video at",
     record: "docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md",
     relied_on: ReliedOn::ShownAt,

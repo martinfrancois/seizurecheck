@@ -1322,12 +1322,21 @@ pub enum CountScope {
 }
 
 /// The size of a window in pixels of the frame. It can be larger than the frame.
+///
+/// The window holds the 10 degree field the area limit is measured in: the field's width and
+/// height rounded up, so that it holds every pixel the field reaches into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct WindowSize {
     /// Width in pixels.
     pub width: NonZeroU32,
     /// Height in pixels.
     pub height: NonZeroU32,
+    /// The area of the field the window holds, which the rule set's area limit is a share of,
+    /// in whole pixels. It is rounded so that a count of whole pixels breaks the limit exactly
+    /// when it breaks the limit's share of the field's exact area. It can be fewer than the
+    /// window's width times its height, and the limit of an area in the window is then a smaller
+    /// share of the window than the rule set's share of the field.
+    pub field_pixels: NonZeroU64,
 }
 
 impl WindowSize {
@@ -1695,7 +1704,9 @@ pub struct Area {
     /// `pixels` divided by `region_pixels`.
     pub(crate) share: Number,
     /// The rule set's limit as a share of the region. A rule set that fails when any pixel
-    /// exceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`.
+    /// exceeds its count, such as the Trace 2024 proposal, has the limit 0 with `more_than`. In
+    /// a window it is the rule set's share of the field the window holds, given as a share of
+    /// the window's pixels, see `field_pixels` of the rule set's `window`.
     pub(crate) limit: Number,
     /// How the share breaks the limit.
     pub(crate) comparison: Comparison,

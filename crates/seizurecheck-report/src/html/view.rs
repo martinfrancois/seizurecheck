@@ -17,7 +17,7 @@ use crate::model::{
     Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
     StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
-    ViewingCondition, Warning, WarningKind,
+    ViewingCondition, Warning, WarningKind, WindowSize,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -902,16 +902,22 @@ fn rule_set_view(
                 id: note.id.clone(),
             })
             .collect(),
-        window: rule_set.window.map(|window| {
-            format!(
-                "Window of the area limit: {} x {} pixels of the frame.",
-                window.width, window.height
-            )
-        }),
+        window: rule_set.window.map(window_text),
         photometric_model: displays_in_words(rule_set),
         timeline: timeline(rule_set, drawn),
         chart: chart(rule_set, drawn),
     }
+}
+
+/// The window of a rule set's area limit and the field it holds.
+fn window_text(window: WindowSize) -> String {
+    format!(
+        "Window of the area limit: {} x {} pixels of the frame, holding a 10 degree field of {} \
+         pixels that the limit is a share of.",
+        window.width,
+        window.height,
+        format::grouped(window.field_pixels.get())
+    )
 }
 
 /// The shares of the frame an uncounted pattern was dropped for, each reason on its own.
