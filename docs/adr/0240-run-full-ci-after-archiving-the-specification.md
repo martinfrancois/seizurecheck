@@ -18,6 +18,10 @@ Narrowed by [ADR 0438](0438-the-hosted-checks-are-the-merge-gate-and-checks-run-
 pull request needs focused local tests. A pull request of a milestone needs the Linux check, and the
 milestone's integration needs all three and one complete local `ci/run`.
 
+Narrowed by [ADR 0510](0510-check-only-private-broadcasts-locally-for-a-release.md)
+on release pull requests: no complete local `ci/run` is needed, and
+[Cut a release](../releasing.md#cut-a-release) names the checks.
+
 ## Context and Problem Statement
 
 The workflow ran full CI, archived the OpenSpec change, and ran full CI again. Archiving merges
