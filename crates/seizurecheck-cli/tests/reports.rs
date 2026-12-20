@@ -3313,6 +3313,25 @@ fn the_test_inputs_decode_to_the_samples_they_were_written_with() {
 }
 
 #[test]
+fn the_reports_name_the_sequence_timing_of_h264_in_a_transport_stream() {
+    let html = scratch("h264-field-clock").join("fields.html");
+    let output = seizurecheck([
+        fixture("h264-field-patch-tff.ts").as_os_str(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--html".as_ref(),
+        html.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(report["presentation"]["interval_origin"], "h264-vui");
+    let html = fs::read_to_string(html).unwrap();
+    assert!(html.contains("Duration provenance: H.264 sequence timing"));
+}
+
+#[test]
 fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
     for (name, field, inside) in [
         ("ffv1-field-patch-tff.avi", "bottom", BLACK),

@@ -1029,6 +1029,11 @@
           "const": "mpeg2-sequence"
         },
         {
+          "description": "Two clock ticks from the active H.264 sequence's video usability information.",
+          "type": "string",
+          "const": "h264-vui"
+        },
+        {
           "description": "The edit rate of an MXF track, each picture one edit unit.",
           "type": "string",
           "const": "mxf-edit-rate"

@@ -19,6 +19,8 @@ pub enum IntervalOrigin {
     AviStreamHeader,
     /// The MPEG-2 sequence header and sequence extension.
     Mpeg2Sequence,
+    /// Two clock ticks from the active H.264 sequence's video usability information.
+    H264Vui,
     /// The edit rate of an MXF track, each picture one edit unit.
     MxfEditRate,
     /// The sample table of an MP4 or MOV track, which gives every sample the same duration.

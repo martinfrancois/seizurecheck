@@ -634,6 +634,7 @@ The model measures a file whose time for each picture and field order it can rea
 | MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
 | MPEG-2, H.264, ProRes or DNxHD in MOV or MP4 | The sample table of the track, every picture of one duration |
 | MPEG-2 frame pictures in an MPEG transport stream | A timestamp on every picture, matching the sequence's frame rate |
+| H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
 | FFV1 in an indexed AVI file | The stream header's rate, one picture per chunk |
 
 The fields are measured in the order the decoder flags on each picture. A MOV, MP4 or MXF track
@@ -644,8 +645,8 @@ then name flashes in that order under **Not checked**, for example "flashes when
 the bottom field first as the container states (the fields were measured top field first)".
 
 Any other interlaced file, such as a fragmented MP4 file, one whose pictures last for different
-times, an MPEG program stream, H.264 in a transport stream or MPEG-2 field pictures, is measured
-as frames only.
+times, an MPEG program stream or separately coded field pictures in a transport stream, is
+measured as frames only.
 The report names flashes between the two fields as not checked, and the summary, the JSON report
 (`fields_not_measured`) and the HTML report say which condition the file does not meet, for
 example "the field model cannot prove the exact time of each picture", and what in the file
@@ -661,8 +662,9 @@ The fields take a second pass over the file at twice the frame rate, so an inter
 model measures takes longer: a 4 s clip of standard definition took 16 s instead of 5 s. When the fields would not fit in memory, the frames keep their verdict and
 the summary says the fields were not measured.
 [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) has the decision,
-[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model and
-[ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) the files it reads.
+[ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model,
+[ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md) the H.264 transport clock and
+[ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) the clocks of MXF, MP4 and MOV files.
 
 ## Checking a time range
 
