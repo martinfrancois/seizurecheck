@@ -409,84 +409,100 @@ impl Default for Track {
     }
 }
 
-/// The additional shift the pulse track follows, in samples along the primary direction.
+/// The shift a pulse track can follow without checking neighbouring levels, in scan samples.
 const PULSE_SHIFT: i16 = 2;
 
 /// Least distance between stripe ends such that every candidate interval overlaps at the middle.
 const UNIQUE_SPAN: u32 = PULSE_SHIFT.unsigned_abs() as u32 * 2;
 
-/// The previous location of a pixel at the same place of its stripe after a two-sample shift.
-/// Matching both ends avoids borrowing a track from a stripe that changed width. The
-/// half-period guard and the unique match keep the track from jumping to a nearby stripe.
-/// See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
-#[inline]
-fn carried_from(
+/// Equal-width stripes that overlap by more than half share the middle sample. That
+/// gives one displacement to check even for a wide stripe. Searching all shifts at
+/// each pixel would make the work grow with the stripe width.
+fn larger_shift(
     before: &[MapPixel],
     map: MapPixel,
-    (column, row): (usize, usize),
-    (width, height): (usize, usize),
-) -> Option<usize> {
+    at: impl Fn(isize) -> Option<usize>,
+    period: u64,
+) -> Option<isize> {
+    let samples = steps(map.to_start) + steps(map.to_end) + 1;
+    let short = isize::from(PULSE_SHIFT);
+    if samples <= 2 * (short + 1) {
+        return None;
+    }
+    let middle = samples / 2;
+    let then = before[at(middle - steps(map.to_start))?];
+    if !comparable(then, map)
+        || then.light() != map.light()
+        || then.stripe_width() != map.stripe_width()
+    {
+        return None;
+    }
+    let shift = middle - steps(then.to_start);
+    let distance = u64::try_from(shift.unsigned_abs()).expect("a distance along a line");
+    (shift.abs() > short
+        && 2 * shift.abs() < samples
+        && 2 * distance * DIRECTIONS[map.primary()].step() < period)
+        .then_some(shift)
+}
+
+/// Carry a pulse two samples as in `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
+/// A larger shift needs agreement from the neighbouring stripes too. A pan can make one
+/// stripe appear to pulse when its neighbours stay at different levels.
+/// See `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`.
+#[inline]
+fn carried_from(planes: Planes<'_>, map: MapPixel, (column, row): (usize, usize)) -> Option<usize> {
+    let before = planes.before?;
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
     }
     let primary = map.primary();
-    if primary == 0 {
-        const MAX_SKIP_ORTHO: u32 = 2 * (PULSE_SHIFT.unsigned_abs() as u32) * CHAIN_PERIOD_UNITS;
-        if map.period() <= MAX_SKIP_ORTHO {
-            return None;
-        }
-        let shift = usize::from(PULSE_SHIFT.unsigned_abs());
-        let row_base = row * width;
-        let back = column.checked_sub(shift).and_then(|c| {
-            let source = row_base + c;
-            let then = before[source];
-            (then.to_start == map.to_start
-                && then.to_end == map.to_end
-                && then.light() == map.light()
-                && comparable(then, map))
-            .then_some(source)
-        });
-        let ahead = (column + shift < width)
-            .then_some(row_base + column + shift)
-            .and_then(|source| {
-                let then = before[source];
-                (then.to_start == map.to_start
-                    && then.to_end == map.to_end
-                    && then.light() == map.light()
-                    && comparable(then, map))
-                .then_some(source)
-            });
-        return match (back, ahead) {
-            (Some(source), None) | (None, Some(source)) => Some(source),
-            _ => None,
-        };
-    }
     let direction = DIRECTIONS[primary];
     let period = u64::from(map.period()) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
     if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step() {
         return None;
     }
-    let [back, ahead] = [-PULSE_SHIFT, PULSE_SHIFT].map(|shift| {
-        let (column, row) = step(
-            column,
-            row,
-            direction.along(),
-            isize::from(shift),
-            width,
-            height,
-        )?;
-        let source = row * width + column;
-        let then = before[source];
-        (then.to_start == map.to_start
-            && then.to_end == map.to_end
-            && then.light() == map.light()
-            && comparable(then, map))
-        .then_some(source)
-    });
-    match (back, ahead) {
-        (Some(source), None) | (None, Some(source)) => Some(source),
-        _ => None,
+    let width = planes.width;
+    let height = before.len() / width;
+    let at = |shift| {
+        if primary == super::scan::Direction::Rows.index() {
+            let x = column.checked_add_signed(shift).filter(|&x| x < width)?;
+            return Some(row * width + x);
+        }
+        let (x, y) = step(column, row, direction.along(), shift, width, height)?;
+        Some(y * width + x)
+    };
+    let same_place = |other: MapPixel| {
+        other.to_start == map.to_start
+            && other.to_end == map.to_end
+            && other.light() == map.light()
+            && comparable(other, map)
+    };
+    let matches = |shift| at(shift).filter(|&source| same_place(before[source]));
+    let short = isize::from(PULSE_SHIFT);
+    match (matches(-short), matches(short)) {
+        (Some(source), None) | (None, Some(source)) => return Some(source),
+        (Some(_), Some(_)) => return None,
+        (None, None) => {}
     }
+
+    let source = matches(larger_shift(before, map, at, period)?)?;
+    let start = steps(map.to_start);
+    let end = steps(map.to_end);
+    let samples = start + end + 1;
+
+    // Check this sample against both ends and the same place one pair either way.
+    let luminance = planes.luminance;
+    let here = luminance[row * width + column];
+    if luminance[at(-start)?] != here || luminance[at(end)?] != here {
+        return None;
+    }
+    for offset in [-2 * samples, 2 * samples] {
+        let other = at(offset)?;
+        if !same_place(planes.now[other]) || luminance[other] != here {
+            return None;
+        }
+    }
+    Some(source)
 }
 
 /// Follows the level of a pixel's stripe to `level` at frame `number`, whose window starts at
@@ -697,9 +713,6 @@ fn count_band(
                 .filter(|br| has_pushed && br.len() == tiles.count())
                 .map(|br| &br[row_tile..row_tile + tile_cols]);
             levels.begin_row(row);
-            let row_in_tile = row % tile_side;
-            let row_interior_for_carry = row_in_tile >= PULSE_SHIFT.unsigned_abs() as usize
-                && row_in_tile + (PULSE_SHIFT.unsigned_abs() as usize) < tile_side;
             for (tx, &role) in row_roles.iter().enumerate() {
                 let x0 = tx * tile_side;
                 let x1 = (x0 + tile_side).min(width);
@@ -727,7 +740,6 @@ fn count_band(
                 if before_dropped {
                     let mut local_returned = 0_u32;
                     let mut local_pulsed = 0_u32;
-                    let shift_u = PULSE_SHIFT.unsigned_abs() as usize;
                     for column in x0..x1 {
                         let pending = &mut pending_row[column];
                         let track = &mut tracks_row[column];
@@ -739,15 +751,7 @@ fn count_band(
                             levels.skip_in_row(column);
                             continue;
                         }
-                        let interior = row_interior_for_carry
-                            && column >= x0 + shift_u
-                            && column + shift_u < x1;
-                        let source = if interior {
-                            None
-                        } else {
-                            before
-                                .and_then(|b| carried_from(b, map, (column, row), (width, height)))
-                        };
+                        let source = carried_from(planes, map, (column, row));
                         if let Some(source) = source {
                             *track = carried[source];
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
@@ -819,8 +823,7 @@ fn count_band(
                         let source = if held {
                             Some(pixel)
                         } else {
-                            before
-                                .and_then(|b| carried_from(b, map, (column, row), (width, height)))
+                            carried_from(planes, map, (column, row))
                         };
                         let level = if let Some(source) = source {
                             *track = carried[source];
@@ -900,9 +903,7 @@ fn count_band(
                     let source = if held {
                         Some(pixel)
                     } else {
-                        before.and_then(|before| {
-                            carried_from(before, map, (column, row), (width, height))
-                        })
+                        carried_from(planes, map, (column, row))
                     };
                     let level = if let Some(source) = source {
                         *track = carried[source];
@@ -1046,7 +1047,7 @@ fn count_band(
             let source = if held {
                 Some(pixel)
             } else {
-                before.and_then(|before| carried_from(before, map, (column, row), (width, height)))
+                carried_from(planes, map, (column, row))
             };
             let level = if let Some(source) = source {
                 *track = carried[source];
@@ -2339,9 +2340,7 @@ impl MotionWindow {
                         let source = if held {
                             Some(pixel)
                         } else {
-                            planes
-                                .before
-                                .and_then(|b| carried_from(b, map, (column, row), (width, height)))
+                            carried_from(planes, map, (column, row))
                         };
                         let level = if let Some(source) = source {
                             *track = carried[source];
@@ -3307,6 +3306,56 @@ mod tests {
 
     /// The direction the stripes of the test frames are found along.
     const ROWS: usize = Direction::Rows.index();
+
+    #[test]
+    fn issue_299_a_larger_shift_must_leave_more_than_half_the_stripe() {
+        for samples in [6_u8, 7] {
+            let width = 8 * usize::from(samples);
+            let row = |shift: u8| {
+                (0..width)
+                    .map(|x| {
+                        let position = u8::try_from(x).expect("a short row") + shift;
+                        let offset = position % samples;
+                        MapPixel::on_stripe(
+                            (position / samples).is_multiple_of(2),
+                            offset,
+                            samples - offset - 1,
+                        )
+                        .with_period(2 * u32::from(samples) * 16)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let now = row(0);
+            let luminance = now
+                .iter()
+                .map(|map| u32::from(map.light()))
+                .collect::<Vec<_>>();
+            for (shift, distance) in [(3, 3_isize), (2 * samples - 3, -3)] {
+                let before = row(shift);
+                let planes = Planes {
+                    before: Some(&before),
+                    now: &now,
+                    last_and_gap: None,
+                    luminance: &luminance,
+                    width,
+                    critical: CRITICAL,
+                };
+                for (x, &map) in now
+                    .iter()
+                    .enumerate()
+                    .skip(width / 2)
+                    .take(usize::from(samples))
+                {
+                    let expected = if samples == 7 {
+                        x.checked_add_signed(-distance)
+                    } else {
+                        None
+                    };
+                    assert_eq!(super::carried_from(planes, map, (x, 0)), expected);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_stripe_steps_back_by_the_critical_difference_within_the_window() {
