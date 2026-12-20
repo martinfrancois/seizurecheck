@@ -324,12 +324,13 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   fails, and each failure names the measurement that found it
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
-  and a file it refuses names the condition it does not meet
+  and a file it refuses names the condition it does not meet, narrowed by ADR 0414
 - [ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md): H.264 frame pictures in a transport
   stream need a timestamp each and matching sequence timing
 - [ADR 0414](adr/0414-the-field-model-admits-mpeg-2-field-pictures.md): the field model admits
   MPEG-2 frames coded as pairs of field pictures in timed containers, taking the field order from
-  the parity of the first coded field picture and requiring both field pictures to be centered
+  the parity of the first coded field picture and checking both pictures for pan-scan offsets
+  and the 4:2:0 chroma layout
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
@@ -659,7 +660,7 @@ Platform, language and decoding:
 - [ADR 0307](adr/0307-a-frame-coded-as-two-field-pictures-is-read-when-one-packet-holds-both.md):
   an MPEG-2 frame coded as two field pictures is read when one packet holds both and the second
   is the other field of the same frame; the linked FFmpeg follows the macroblocks of each field
-  picture when it decodes strictly; narrowed by ADR 0414
+  picture when it decodes strictly, narrowed by ADR 0414
 - [ADR 0183](adr/0183-zero-stuffing-is-judged-by-the-order-the-pictures-are-shown-in.md):
   zero bytes after the last slice of an MPEG-1 or MPEG-2 picture stay in the packet and count as
   stuffing where the pictures shown around them are numbered without a gap, so video at a

@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The field model reads the clock of MXF, MP4 and MOV files
 
+Narrowed by [ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md), which admits
+MPEG-2 frames coded as two field pictures in one packet when both fields pass the header
+checks and the container gives the frame's time.
+
 ## Context and Problem Statement
 
 [ADR 0364](0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) measures an

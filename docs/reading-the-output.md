@@ -437,16 +437,21 @@ The model measures a file whose time for each picture and field order it can rea
 | --- | --- |
 | MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
 | MPEG-2, H.264, ProRes or DNxHD in MOV or MP4 | The sample table of the track, every picture of one duration |
-| MPEG-2 frame pictures in an MPEG transport stream | A timestamp on every picture, matching the sequence's frame rate |
+| MPEG-2 in an MPEG transport stream | A timestamp on every frame, matching the sequence's frame rate |
 | H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
 | MPEG-2 frame pictures in an MPEG program stream | The sequence rate and picture order, checked against the time of the first picture in each packet |
 | FFV1 in an indexed AVI file | The stream header's rate, one picture per chunk |
 
-The decoder's flag on each picture gives the field order. The container's field order is not
-used: FFmpeg's MOV writer can state the opposite order there. Any other interlaced file, such as
-a fragmented MP4 file, one whose pictures last for different times, a program stream without a
-starting time or
-separately coded field pictures in a transport or program stream, is measured as frames only.
+The decoder's flag on each picture gives the field order. FFmpeg's MOV writer can state the
+opposite order in the container, so seizurecheck ignores that entry. In a transport stream, MXF
+or MOV, seizurecheck also measures the fields when MPEG-2 codes a frame as two field pictures
+in one packet. The first coded field picture tells which field comes first.
+
+An elementary MPEG-2 stream (`.m2v`) has no container timing, so seizurecheck measures frames
+only. The same limit applies to a fragmented MP4 file, a file whose pictures last for different
+times and a program stream without a starting time. In an MPEG program stream the field
+model requires frame pictures. A pair of separately timed field pictures does not establish
+one time for the whole frame.
 The report names flashes between the two fields as not checked, and the summary, the JSON report
 (`fields_not_measured`) and the HTML report say which condition the file does not meet, for
 example "the field model cannot prove the exact time of each picture", and what in the file
@@ -463,8 +468,11 @@ model measures takes longer: a 4 s clip of standard definition took 16 s instead
 the summary says the fields were not measured.
 [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md) has the decision,
 [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) the model,
-[ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md) the H.264 transport clock and
-[ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) the clocks of MXF, MP4 and MOV files.
+[ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md) the H.264 transport clock,
+[ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md) the MPEG program clock,
+[ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) the container
+timing and [ADR 0414](adr/0414-the-field-model-admits-mpeg-2-field-pictures.md) the checks on
+MPEG-2 field pictures.
 
 ## Checking a time range
 
