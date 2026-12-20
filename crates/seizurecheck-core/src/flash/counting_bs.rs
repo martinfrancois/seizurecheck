@@ -6277,6 +6277,27 @@ impl BitSlicedBand {
             }
         }
     }
+
+    /// Whether the oldest required run at this pixel started after a pause.
+    /// A pixel below the limit has no such run.
+    pub(crate) fn tier_pixel(
+        &self,
+        pixel: usize,
+        runs: usize,
+        number: FrameNumber,
+        from: FrameNumber,
+    ) -> Option<bool> {
+        let block = pixel / 64;
+        let bit = 1_u64 << (pixel % 64);
+        let count = &self.core[block].cnt;
+        if cnt_ge_mask(count, runs) & bit == 0 {
+            return None;
+        }
+        Some(
+            cnt_eq_mask(count, runs) & bit != 0
+                && self.paused_in_win_mask(block, number, from) & bit != 0,
+        )
+    }
 }
 
 #[cfg(test)]

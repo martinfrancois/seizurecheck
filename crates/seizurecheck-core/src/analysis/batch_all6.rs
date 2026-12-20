@@ -199,6 +199,7 @@ use super::red_cohorts::SparseRedEvent;
 use super::rule_state::runs_over;
 use super::spans::OverTheLimit;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
+use super::tier::{RedBand, RedHistory, RedOverlap};
 use super::{Analyzer, FrameTime, MeasurementPass, frame_pixels};
 use crate::bands::BAND_ROWS;
 use crate::flash::admission::PackedBandBits;
@@ -385,6 +386,7 @@ struct All6BandFrameOut {
     /// (`ft_idx`), recorded only on frames `f > 0` when an earlier frame in the batch may fail.
     tier_undo: Vec<TierUndoLog>,
     red_detected: [red::Detected; 8],
+    red_overlap: [RedOverlap; 12],
     red_counts: [[usize; 2]; 8],
     sparse_red_cohorts: Vec<(u8, Vec<SparseRedEvent>)>,
     sparse_red_dirs: Vec<(u8, Vec<(usize, Direction)>)>,
@@ -505,6 +507,7 @@ struct All6BandJob<'a> {
     counts: Vec<BandRing<'a>>,
     twin_detached: [Option<&'a mut [u64]>; 12],
     tiers: Vec<All6TierBand<'a>>,
+    tier_red: &'a mut RedBand,
     packed_pool: &'a mut Vec<Vec<u64>>,
 }
 
@@ -572,6 +575,7 @@ struct PrecomputedAll6Count {
     near_area: Option<FlashArea>,
     over_snap: Option<BatchOverSnap>,
     balanced: Option<crate::flash::balance::BalancedTransitions>,
+    red_overlap: RedOverlap,
 }
 
 struct FusedSnapTask {
@@ -722,6 +726,8 @@ impl Analyzer {
         offered_end: Option<Timestamp>,
     ) -> Option<All6BatchPlan> {
         if batch.is_empty()
+            // Each batch job updates a single red history for its band.
+            || self.tier_red.len() > 1
             || self.limits.is_some()
             || self.before_sdr_numbers.is_some()
             || self.pass != MeasurementPass::FlashAndBounds
@@ -1437,6 +1443,7 @@ impl Analyzer {
             &mut self.photometries,
             &mut self.detections,
             &mut self.red_detections,
+            &mut self.tier_red,
             &mut p1_countings,
             &mut self.rules,
             &mut self.packed_u64_pool,
@@ -1498,6 +1505,7 @@ fn run_all6_p1_parts(
     photometries: &mut [super::stages::PhotometryStage],
     detections: &mut [super::stages::DetectionStage],
     red_detections: &mut [super::stages::RedDetectionStage],
+    tier_red: &mut [RedHistory],
     p1_countings: &mut [&mut super::counting::CountingStage],
     rules: &mut [super::rule_state::RuleState],
     packed_u64_pool: &mut Vec<Vec<Vec<u64>>>,
@@ -1709,6 +1717,13 @@ fn run_all6_p1_parts(
     ];
 
     // Red metadata & single-channel stand-in state.
+    let mut no_tier = RedHistory::default();
+    let history = tier_red.first_mut().unwrap_or(&mut no_tier);
+    let mut red_for_tier = vec![false; red_detections.len()];
+    for &index in &history.detections {
+        red_for_tier[index] = true;
+    }
+    let tier_red = &mut history.bands;
     let red_photos: Vec<usize> = red_detections.iter().map(|r| r.photometry).collect();
     let red_distances: Vec<_> = red_detections.iter().map(|r| r.distance).collect();
     let red_sc_stand_in: Vec<Option<usize>> = red_detections
@@ -1920,7 +1935,8 @@ fn run_all6_p1_parts(
     }
     let mut packed_pool_iter = packed_u64_pool.iter_mut();
     let mut jobs = Vec::with_capacity(num_bands);
-    for band in 0..num_bands {
+    tier_red.resize_with(num_bands, RedBand::default);
+    for (band, red_band) in tier_red.iter_mut().enumerate() {
         let first = band * band_pixels;
         let len = band_pixels.min(pixels - first);
         let mut lum_q_b: [[&mut [i16]; ALL6_MAX_BATCH_FRAMES]; 2] =
@@ -2014,6 +2030,7 @@ fn run_all6_p1_parts(
             counts,
             twin_detached,
             tiers,
+            tier_red: red_band,
             packed_pool: packed_pool_iter.next().expect("band packed pool"),
         });
     }
@@ -2118,6 +2135,7 @@ fn run_all6_p1_parts(
                                 packed_last_lum: Vec::new(),
                                 tier_undo: Vec::new(),
                                 red_detected: [red::Detected::default(); 8],
+                                red_overlap: [RedOverlap::None; 12],
                                 red_counts: [[0; 2]; 8],
                                 sparse_red_cohorts: Vec::new(),
                                 sparse_red_dirs: Vec::new(),
@@ -3687,6 +3705,7 @@ fn run_all6_p1_parts(
                                             fo.sparse_red_cohorts.push((ri_u8, Vec::new()));
                                             &mut fo.sparse_red_cohorts.last_mut().expect("pushed").1
                                         };
+                                        let first_event = events.len();
                                         let src_ri = if let Some(peer_ri) = red_sc_stand_in_ref[ri]
                                             && !sc_detached[ri]
                                         {
@@ -3755,6 +3774,20 @@ fn run_all6_p1_parts(
                                                 }
                                             }
                                             All6RedSlice::Sampled | All6RedSlice::Deferred => {}
+                                        }
+                                        if red_for_tier[ri] {
+                                            for event in &events[first_event..] {
+                                                job.tier_red.record(event.pixel - first, event.origin_frame, len);
+                                            }
+                                        }
+                                    } else if red_for_tier[ri] {
+                                        for (block, (&rise, &fall)) in rr_slice.iter().zip(rf_slice).enumerate() {
+                                            let mut changed = rise | fall;
+                                            while changed != 0 {
+                                                let pixel = t_px0 + block * 64 + changed.trailing_zeros() as usize;
+                                                changed &= changed - 1;
+                                                job.tier_red.record(pixel, number, len);
+                                            }
                                         }
                                     }
                                     if plan_ref.red_needs_sparse_dirs[ri] {
@@ -4668,6 +4701,24 @@ fn run_all6_p1_parts(
                             for (ft_idx, t_slots) in job.tiers.iter_mut().enumerate() {
                                 let tmeta = &tier_metas_ref[ft_idx];
                                 let bpos = tmeta.batch_count_pos;
+                                // Intersect while the tile still holds this frame's runs.
+                                // Keep only the answer for the later whole-frame area check.
+                                if fail_newest[bpos] >= fp.window_from
+                                    && fo.red_overlap[bpos] != RedOverlap::InBoth
+                                {
+                                    let overlap = job.tier_red.overlap(fp.window_from, t_px0..t_px1, |pixel| {
+                                        let block = t_blk0 + pixel / 64;
+                                        let source = match tmeta.twin_parent_pos {
+                                            Some(parent) if job.twin_detached[bpos]
+                                                .as_deref().expect("twin detached")[block / 64]
+                                                & (1_u64 << (block % 64)) == 0 => parent,
+                                            _ => bpos,
+                                        };
+                                        tile_counts[source].as_ref().expect("tile counter")
+                                            .tier_pixel(pixel, plan_ref.fail_place[bpos], number, fp.window_from)
+                                    });
+                                    fo.red_overlap[bpos] = fo.red_overlap[bpos].max(overlap);
+                                }
                                 let had_over = if ft_idx < tier_band_had_over.len() {
                                     tier_band_had_over[ft_idx]
                                 } else {
@@ -6623,6 +6674,7 @@ impl Analyzer {
                         }
                     }
                 }
+                let mut red_overlap = RedOverlap::None;
                 if let Some(ft_idx) = bpos_to_tier[bpos] {
                     let rule = &self.rules[tier_metas[ft_idx].rule_idx];
                     let fail_runs = rule.runs_over_the_flash_limit();
@@ -6631,7 +6683,9 @@ impl Analyzer {
                         .luminance_flash
                         .area
                         .is_exceeded(hist_totals[fail_runs - 1], frame_px);
-                    if !over_limit {
+                    if over_limit {
+                        red_overlap = reduced_frames[f].red_overlap[bpos];
+                    } else {
                         sim_tier_needs_since[ft_idx] = true;
                     }
                 }
@@ -6648,6 +6702,7 @@ impl Analyzer {
                     near_area,
                     over_snap,
                     balanced,
+                    red_overlap,
                 });
             }
 
@@ -6955,6 +7010,7 @@ impl Analyzer {
                 let photometries = &mut self.photometries;
                 let detections = &mut self.detections;
                 let red_detections = &mut self.red_detections;
+                let tier_red = &mut self.tier_red;
                 let rules = &mut self.rules;
                 let packed_u64_pool = &mut self.packed_u64_pool;
                 let patterns_mut = &mut self.patterns;
@@ -7006,6 +7062,7 @@ impl Analyzer {
                             photometries,
                             detections,
                             red_detections,
+                            tier_red,
                             &mut p1_countings,
                             rules,
                             packed_u64_pool,
@@ -11316,6 +11373,7 @@ impl Analyzer {
                         pre.near_area,
                         pre.over_snap.as_ref(),
                         pre.balanced,
+                        pre.red_overlap,
                         &self.red_cohorts,
                         Some(&self.clock),
                         self.gate,
@@ -11542,6 +11600,7 @@ struct ReducedBatchFrame {
     packed_last_lum_all: [Vec<Option<PackedBandBits>>; 7],
     red_band_any: Vec<BandFlags>,
     red_total_counts: Vec<[usize; 2]>,
+    red_overlap: [RedOverlap; 12],
     red_against_black: Vec<bool>,
     sparse_reds_dirs: Vec<Vec<(usize, Direction)>>,
     near_totals: Vec<FlashArea>,
@@ -11631,6 +11690,7 @@ fn reduce_single_frame_bands_ref(
         packed_last_lum_all: core::array::from_fn(|_| Vec::new()),
         red_band_any: (0..num_reds).map(|_| BandFlags::new(num_bands)).collect(),
         red_total_counts: vec![[0_usize; 2]; num_reds],
+        red_overlap: [RedOverlap::None; 12],
         red_against_black: vec![false; num_reds],
         sparse_reds_dirs: (0..num_reds).map(|_| Vec::new()).collect(),
         near_totals: vec![FlashArea::default(); num_batch_counts],
@@ -11734,6 +11794,9 @@ fn reduce_single_frame_bands_ref(
                 rf.near_totals[bpos] = rf.near_totals[bpos].join(area);
                 rf.near_present[bpos] = true;
             }
+        }
+        for (dst, overlap) in rf.red_overlap.iter_mut().zip(f_out.red_overlap) {
+            *dst = (*dst).max(overlap);
         }
         if !f_out.over_snaps.is_empty() {
             for (key, snap) in core::mem::take(&mut f_out.over_snaps) {
@@ -12283,6 +12346,143 @@ mod tests {
         (expected, actual)
     }
 
+    fn gentle_flashes_with_red(
+        format: FrameFormat,
+        time_base: TimeBase,
+        times: impl IntoIterator<Item = i64>,
+        first_change: usize,
+        red_frames: &[usize],
+        inside: bool,
+    ) -> Vec<Frame> {
+        let half = usize::try_from(format.width).expect("width") / 2;
+        times
+            .into_iter()
+            .enumerate()
+            .map(|(i, pts)| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let left = col < half;
+                    if red_frames.contains(&i) && row < 8 && col % half < 8 && left == inside {
+                        return (53, 108, 216);
+                    }
+                    let bright = left
+                        && i >= first_change
+                        && (i >= first_change + 12 || (i - first_change) % 4 < 2);
+                    (if bright { 146 } else { 110 }, 128, 130)
+                })
+            })
+            .collect()
+    }
+
+    fn red_denied_spans(analysis: &crate::analysis::Analysis) -> Vec<(u64, u64)> {
+        use crate::analysis::Limit;
+        use crate::rule_set::{FlashKind, RuleSetId};
+
+        analysis
+            .result(RuleSetId::NhkJba)
+            .expect("NHK/JBA")
+            .failures
+            .iter()
+            .filter(|failure| {
+                failure.kind == FlashKind::Luminance && failure.limit == Limit::Flashes
+            })
+            .map(|failure| (failure.start.frame, failure.end.frame))
+            .collect()
+    }
+
+    #[test]
+    fn a_red_transition_expires_inside_a_batch_of_gentle_flashes() {
+        let time_base = TimeBase::new(1, 20).expect("20 fps");
+        for (width, inside) in [(160, true), (160, false), (128, true), (128, false)] {
+            let format = test_format(width, 64);
+            // The seventh change at 24 brings the left half over the limit. The
+            // return from red at 6 expires at 26, exactly one second later.
+            // The second patch at 36 advances the same pixels' history in this batch.
+            let frames = gentle_flashes_with_red(format, time_base, 0..44, 12, &[5, 36], inside);
+            let mut direct =
+                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+            }
+            let expected = direct.finish().expect("direct finish");
+            let spans: &[(u64, u64)] = if inside { &[(24, 25)] } else { &[] };
+            assert_eq!(red_denied_spans(&expected), spans, "width = {width}");
+
+            let mut parallel = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel");
+            parallel.set_queue_capacity(64);
+            for range in [0..23, 23..43, 43..44] {
+                parallel.primary_mut().max_committed_all6_batch = 0;
+                parallel
+                    .feed(|offer| {
+                        for i in range.clone() {
+                            let next = frames.get(i + 1).map(Frame::timestamp);
+                            offer(frames[i].clone(), next).expect("frame accepted");
+                        }
+                    })
+                    .expect("feed");
+                if range.start == 23 {
+                    let primary = parallel.primary_mut();
+                    assert_eq!(primary.max_committed_all6_batch, 20);
+                    assert_eq!(
+                        primary
+                            .countings
+                            .iter()
+                            .any(|stage| stage.counter.is_bitsliced()),
+                        width == 128
+                    );
+                }
+            }
+            parallel.replay_recent(None, |_, _| {});
+            for (first, last) in parallel.replay_stretches(None) {
+                for pos in first..=last {
+                    parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
+                }
+            }
+            let actual = parallel.finish(None).expect("finish").expect("resolved");
+            assert_eq!(actual, expected, "width = {width}, inside = {inside}");
+        }
+    }
+
+    #[test]
+    fn red_overlap_expires_one_second_after_the_return_from_red() {
+        use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
+
+        // The return from red at 6 precedes the first gentle change at 16
+        // by more than 66 ms even at 120 fps. The seventh change is at 28.
+        let format = test_format(128, 64);
+        let check = |time_base, times: Vec<i64>, last| {
+            let frames = gentle_flashes_with_red(format, time_base, times, 16, &[5], true);
+            let (direct, parallel) = run_direct_and_parallel(format, &frames);
+            for analysis in [&direct, &parallel] {
+                assert_eq!(red_denied_spans(analysis), [(28, last)], "{time_base:?}");
+            }
+        };
+        for rate in FRAME_RATES {
+            let (numerator, denominator) = rate.pair();
+            let time_base = TimeBase::new(denominator, numerator).expect("frame duration");
+            let second = i64::try_from(rate.one_second).expect("frames in one second");
+            check(
+                time_base,
+                (0..second + 9).collect(),
+                u64::try_from(second + 5).expect("last frame"),
+            );
+        }
+        // Frame 6 is at 200 ms. Frame 36 at 1199 ms still counts it, and
+        // frame 37 at 1200 ms is the first to leave it out.
+        check(
+            TimeBase::new(1, 1000).expect("milliseconds"),
+            variable_frame_times(&[1199], 1300),
+            36,
+        );
+    }
+
     #[test]
     fn p5_sc_pairs_fires_after_black_frame1_and_matches_direct_bit_exact() {
         let width = 384_usize;
@@ -12571,6 +12771,7 @@ mod tests {
             &mut analyzer.photometries,
             &mut analyzer.detections,
             &mut analyzer.red_detections,
+            &mut analyzer.tier_red,
             &mut p1_countings,
             &mut analyzer.rules,
             &mut analyzer.packed_u64_pool,
@@ -12832,6 +13033,7 @@ mod tests {
                                 },
                                 tier_undo,
                                 red_detected,
+                                red_overlap: [RedOverlap::None; 12],
                                 red_counts,
                                 sparse_red_cohorts: if (b + f).is_multiple_of(3) {
                                     vec![(

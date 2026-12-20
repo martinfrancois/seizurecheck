@@ -184,13 +184,17 @@ fn a_failure_for_scene_changes_says_when_and_how_much_of_the_frame() {
 #[test]
 fn a_failure_for_red_flashes_names_the_rule_on_red() {
     // The red primary against black: a red transition and a luminance
-    // change of 42.52 cd/m2. Rule 1 (1) fails at frame 8, and so does the
-    // relaxed tier, for the strength.
+    // change of 42.52 cd/m2. Rule 1 (1) fails at frame 8, the relaxed tier
+    // fails for the strength, and vivid red inside the flash area also refuses
+    // the relaxed tier under rule 1 (3).
     let video = eight_of_thirty_pixels((BLACK, RED), &[2, 3, 4, 5, 6, 7, 8]);
     let result = result(&video.definition());
-    let [luminance, red] = result.failures[..] else {
-        panic!("two failures expected, found {:?}", result.failures);
+    let [denied, luminance, red] = result.failures[..] else {
+        panic!("three failures expected, found {:?}", result.failures);
     };
+    assert_eq!(denied.kind, FlashKind::Luminance);
+    assert_eq!(denied.clause, "rule 1 (3)");
+    assert_eq!(denied.limit, Limit::Flashes);
     assert_eq!(luminance.kind, FlashKind::Luminance);
     assert_eq!(luminance.limit, Limit::RelaxedStrength);
     assert_eq!(red.kind, FlashKind::Red);
@@ -200,6 +204,37 @@ fn a_failure_for_red_flashes_names_the_rule_on_red() {
     assert_eq!(red.end, frame_at(31));
     assert_eq!(red.transitions, 7);
     assert_eq!(red.area_pixels, 8);
+
+    let unevaluated = |failure: &Failure, id: &str| {
+        result
+            .not_evaluated_for_flash(failure)
+            .any(|reading| reading.id == id)
+    };
+    for id in [
+        "red-transitions-run-between-turning-points",
+        "red-on-linear-light-counted-apart",
+        "red-against-black-counts",
+    ] {
+        assert!(unevaluated(&denied, id), "{id}");
+        assert!(!unevaluated(&luminance, id), "{id}");
+    }
+    assert!(!unevaluated(&denied, "red-has-no-relaxed-tier"));
+}
+
+#[test]
+fn the_flash_limit_precedes_strength_without_joining_the_luminance_readings() {
+    let video = eight_of_thirty_pixels((BLACK, RED), &[2, 3, 4, 5, 6, 7, 8]);
+    let rule = crate::support::within_the_lookback_alone(NHK_JBA_2020);
+    let analysis = crate::support::analyse(&video.definition(), &[rule]);
+    let [denied, strength, red] = analysis.results[0].failures.as_slice() else {
+        panic!("three failures expected");
+    };
+    assert_eq!(
+        (denied.kind, denied.limit),
+        (FlashKind::Luminance, Limit::Flashes)
+    );
+    assert_eq!(strength.limit, Limit::RelaxedStrength);
+    assert_eq!(red.kind, FlashKind::Red);
 }
 
 #[test]

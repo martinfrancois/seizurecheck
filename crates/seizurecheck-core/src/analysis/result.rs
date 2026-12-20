@@ -8,7 +8,7 @@ use crate::pattern::PatternResult;
 use crate::photometry::PhotometricModel;
 use crate::rule_set::{
     Findings, FlashKind, Interpretation, Lenient, LenientReading, MOTION_COUNTS_AS_FLASHING,
-    Numbers, Readings, RuleSet, RuleSetId,
+    Numbers, Readings, RuleSet, RuleSetId, Stage,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
 use core::fmt;
@@ -464,17 +464,41 @@ impl RuleSetResult {
         })
     }
 
+    /// A single red transition in the flash area restores the ordinary luminance
+    /// limit (ADR 0407). How the rule detects red can decide that failure even
+    /// when the red count stays below its own limit.
+    fn flash_readings(
+        &self,
+        failure: &Failure,
+    ) -> impl Iterator<Item = (&Interpretation, Lenient)> {
+        let denied = self.rule_set.relaxed_tier.is_some()
+            && failure.kind == FlashKind::Luminance
+            && failure.limit == Limit::Flashes;
+        let kind = failure.findings();
+        self.interpretations.iter().filter_map(move |reading| {
+            let lenient = self.rule_set.lenient_of(reading);
+            let detects_red = reading.applies_to.contains(Findings::RED_FLASHES)
+                && matches!(
+                    lenient,
+                    Lenient::Evaluated(LenientReading::RedShareInOwnPrimariesAlone)
+                        | Lenient::NeedsASecondStage(Stage::TransitionDetection)
+                );
+            (reading.applies_to.contains(kind) || (denied && detects_red))
+                .then_some((reading, lenient))
+        })
+    }
+
     /// The readings evaluated on the evidence for this failure. Synchronized
     /// red has its own entry for the unevaluated leading-edge allowance.
     pub fn evaluated_for_flash(&self, failure: &Failure) -> impl Iterator<Item = &Interpretation> {
         let synchronized = failure.synchronized_red;
-        self.evaluated_for(failure.findings())
-            .filter(move |reading| {
-                !synchronized
-                    || !matches!(
-                        self.rule_set.lenient_of(reading),
-                        Lenient::Evaluated(LenientReading::LeadingEdgesFramesApart { .. })
-                    )
+        self.flash_readings(failure)
+            .filter_map(move |(reading, lenient)| {
+                let Lenient::Evaluated(choice) = lenient else {
+                    return None;
+                };
+                (!synchronized || !matches!(choice, LenientReading::LeadingEdgesFramesApart { .. }))
+                    .then_some(reading)
             })
     }
 
@@ -484,7 +508,10 @@ impl RuleSetResult {
         failure: &Failure,
     ) -> impl Iterator<Item = &Interpretation> {
         let synchronized = failure.synchronized_red;
-        self.not_evaluated_for(failure.findings())
+        self.flash_readings(failure)
+            .filter_map(|(reading, lenient)| {
+                matches!(lenient, Lenient::NeedsASecondStage(_)).then_some(reading)
+            })
             .filter(move |reading| {
                 if synchronized {
                     !reading.is_sampled_flash_area()

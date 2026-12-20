@@ -30,7 +30,9 @@ fails when more transitions count in the last second than the rule set allows: m
 is 3 flashes. A frame fails when the pixels over that count, the flash area, cover more than 25%
 of the frame under ITU-R BT.1702-3, Ofcom, ISO 9241-391 and NHK/JBA, more than 25% of WCAG's 341
 by 256 CSS-pixel window, or 25% or more of the Trace proposal's 416 by 416 window. NHK/JBA has a
-relaxed tier for 7 to 10 transitions, with limits of 40 cd/m2 per run and 2 s.
+relaxed tier for 7 to 10 transitions, with limits of 40 cd/m2 per run and 2 s. A single
+[red transition](#red-flashes) in that second on any pixel in the luminance flash area
+rules out the tier.
 
 **What to change.**
 
@@ -41,7 +43,8 @@ relaxed tier for 7 to 10 transitions, with limits of 40 cd/m2 per run and 2 s.
 - A smaller flashing area: shrink the part of the picture that changes, so the flash area covers
   no more than a quarter of the frame or of the window.
 - Under NHK/JBA, stay within its relaxed tier: no more than 5 flashes in a second, runs of 40
-  cd/m2 or less, and no more than 2 s of it.
+  cd/m2 or less, and no more than 2 s of it. Remove red transitions on the flashing pixels or
+  keep those pixels to 3 flashes per second.
 
 **What the numbers point to.** A failure with 7 transitions in one second, or "7+", needs one
 fewer in that second; one with 8 needs two fewer. A failure at 56.2% of the frame is more than
@@ -180,8 +183,8 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 **What the limit measures.** This is a warning under NHK/JBA, and it changes no verdict. The
 flashing in the warning's time span stays within the limits only under rule 1 (3): above 6
 transitions, at most 10, which is 5 flashes in a second, runs of no more than 40 cd/m2, or a
-quarter of the darker state for HDR content, and no more than 2 s. Other flashing can still fail
-the video.
+quarter of the darker state for HDR content, and no more than 2 s. No pixel in the luminance
+flash area has a red transition in the same second. Other flashing can still fail the video.
 
 **What to change.**
 
