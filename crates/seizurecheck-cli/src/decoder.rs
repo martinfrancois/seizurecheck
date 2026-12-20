@@ -494,7 +494,15 @@ mod tests {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
         let video = VideoFile::open(path).expect("the fixture opens");
-        interpretations(video.info(), notes, options, Clock { first: at(0) })
+        interpretations(
+            video.info(),
+            notes,
+            options,
+            Clock {
+                first: at(0),
+                grid: None,
+            },
+        )
     }
 
     /// The sentence about frames that got their decoding time.
@@ -642,7 +650,10 @@ mod tests {
                 &info,
                 &Notes::default(),
                 &Options::default(),
-                Clock { first: at(0) },
+                Clock {
+                    first: at(0),
+                    grid: None,
+                },
             )
             .into_iter()
             .find(|interpretation| interpretation.id == "animated-image-repeated-as-a-loop")

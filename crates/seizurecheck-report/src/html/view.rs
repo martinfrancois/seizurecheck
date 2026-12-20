@@ -931,8 +931,8 @@ fn percent_of_region(pixels: u32, area: &Area) -> String {
 }
 
 pub(crate) fn warning_text(warning: &Warning) -> String {
-    let start = format::time(warning.start);
-    let end = format::time(warning.end);
+    let start = format::moment(warning.start);
+    let end = format::moment(warning.end);
     let clause = &warning.clause;
     let label = match warning.kind {
         WarningKind::ExtendedFlashing => "Area near the limit",
@@ -1039,10 +1039,11 @@ fn failure_view(
         .collect();
     FailureView {
         heading: format!(
-            "{}, {} to {}",
+            "{}, {} to {}{}",
             kind_label(failure.kind),
-            format::time(failure.start),
-            format::time(failure.end)
+            format::moment(failure.start),
+            format::moment(failure.end),
+            spanned(failure.start, failure.end)
         ),
         fixing: failure_fixing(failure.kind),
         clause: format!("Clause: {}", failure.clause),
@@ -1258,10 +1259,10 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
     let mut caption = if outline.is_some() {
         format!(
             "Frame at {}, {outlined} outlined",
-            format::time(encoded.time)
+            format::moment(encoded.time)
         )
     } else {
-        format!("Frame at {}", format::time(encoded.time))
+        format!("Frame at {}", format::moment(encoded.time))
     };
     if let Some(source) = encoded.source {
         use std::fmt::Write as _;
@@ -1541,6 +1542,18 @@ fn highest(stretches: &[CountStretch]) -> String {
 
 /// The codec, container, stream, rate and scan of the video, for example "mpeg2video in mxf,
 /// video stream 0; 25 frames per second, top field first".
+/// How many frames a span from `start` to `end` holds, the last one included, as ", 50 frames",
+/// when the video has a frame rate.
+fn spanned(start: Time, end: Time) -> String {
+    match (start.frame(), end.frame()) {
+        (Some(first), Some(last)) => format!(
+            ", {}",
+            brief::frames(last.saturating_sub(first).saturating_add(1))
+        ),
+        _ => String::new(),
+    }
+}
+
 fn video_format(video: &Video) -> String {
     let rate = video.frame_rate.map_or_else(
         || "no constant frame rate".to_owned(),
@@ -1557,8 +1570,13 @@ fn video_format(video: &Video) -> String {
             }
         },
     );
+    let timecode = video
+        .timecode
+        .as_ref()
+        .map(|timecode| format!("; {}", brief::start_timecode(timecode)))
+        .unwrap_or_default();
     format!(
-        "{} in {}, video stream {}; {rate}, {}",
+        "{} in {}, video stream {}; {rate}, {}{timecode}",
         video.codec,
         video.container,
         video.stream,

@@ -204,6 +204,7 @@ mod tests {
                     container: "mxf",
                     index: 0,
                     frames: 3,
+                    start_timecode: None,
                 },
             )
             .expect_err("the field results are incomplete")

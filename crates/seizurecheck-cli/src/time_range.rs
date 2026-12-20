@@ -14,7 +14,11 @@ use seizurecheck_core::analysis::AnalysisError;
 use seizurecheck_core::analysis::ParallelAnalyzer;
 use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
+use seizurecheck_decode::{Notes, VideoInfo};
 use seizurecheck_report as report;
+
+use crate::mapping::Clock;
+use crate::timecode::{self, Counting, Label};
 
 /// The most digits a fraction of a second may have. Nanoseconds are finer than any frame
 /// interval, and 10^9 keeps every time of a few days within 64 bits.
@@ -23,14 +27,174 @@ const FRACTION_DIGITS: u32 = 9;
 /// Seconds in a minute, and minutes in an hour.
 const SIXTY: u64 = 60;
 
-/// A time from the first frame: seconds such as `90` or `90.5`, minutes and seconds such as
-/// `1:30.5`, or hours, minutes and seconds such as `1:01:30`. The value parser of `--from` and
-/// `--to`.
-pub fn time(text: &str) -> Result<Seconds, String> {
-    parse(text).ok_or_else(|| {
+/// A place in the file as `--from` and `--to` take it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    /// A time from the first frame.
+    Time(Seconds),
+    /// A timecode, read against the timecode the file states for its first frame.
+    Timecode(Label),
+    /// A frame, counted from 0 at the first frame.
+    Frame(u64),
+}
+
+/// A place in the file: a time from the first frame, as seconds such as `90` or `90.5`, minutes
+/// and seconds such as `1:30.5`, or hours, minutes and seconds such as `1:01:30`; a timecode such
+/// as `10:00:03:19`, or `00:01:00;02` in drop frame; or a frame number with `f` after it, such as
+/// `94f`. The value parser of `--from` and `--to`. Why timecodes and frames:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+pub fn position(text: &str) -> Result<Position, String> {
+    // A time comes before a timecode, so that `00:00:01.25` stays 1.25 s: drop frame takes `;`
+    // in a timecode given here.
+    let frame = text.strip_suffix('f').and_then(digits).map(Position::Frame);
+    frame
+        .or_else(|| parse(text).map(Position::Time))
+        .or_else(|| timecode::parse(text).map(Position::Timecode))
+        .ok_or_else(|| {
+            format!(
+                "{text} is not a time: give seconds, such as 90 or 90.5, minutes and seconds, \
+                 such as 1:30.5, hours, minutes and seconds, such as 1:01:30, a timecode, such \
+                 as 10:00:03:19, or a frame number, such as 94f"
+            )
+        })
+}
+
+/// The `--from` and `--to` of a range with a timecode or a frame number, which only the file can
+/// turn into times.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Positions {
+    from: Option<Position>,
+    to: Option<Position>,
+}
+
+impl Positions {
+    /// The range in time from the first frame of a file that `info` describes. A frame number or
+    /// a timecode names the times the report gives that frame number: from a quarter of a frame
+    /// duration before the frame's slot on the grid of the rate the file states, where a stored
+    /// time may be rounded down, to just before three quarters after it, which holds its second
+    /// field. A timecode is the frame that many frames after the timecode of the first frame.
+    ///
+    /// # Errors
+    ///
+    /// Why the positions name no time of the file: it states no frame rate, or no timecode for a
+    /// timecode, or one that does not count in its rate, or a timecode lies before the first
+    /// frame's, or `--to` before `--from`.
+    pub fn resolve(self, info: &VideoInfo) -> Result<TimeRange, String> {
+        let from = self
+            .from
+            .map(|position| Self::time(position, info, Edge::First))
+            .transpose()?;
+        let to = self
+            .to
+            .map(|position| Self::time(position, info, Edge::Last))
+            .transpose()?;
+        let range = TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
+            .map_err(|error| format!("--from and --to: {error}"))?;
+        // Three quarters after the slot of `--to` the times of the next frame begin.
+        Ok(if counts_frames(self.to) {
+            range.without_its_end()
+        } else {
+            range
+        })
+    }
+
+    /// Whether `--from` names a frame, by its number or its timecode, rather than a time.
+    pub fn starts_at_a_frame(self) -> bool {
+        counts_frames(self.from)
+    }
+
+    /// Why the run gives no verdict when the frames do not keep the rate `info` states, which
+    /// the positions were counted in, as `notes` found them.
+    pub fn rate_not_kept(info: &VideoInfo, notes: &Notes) -> Option<String> {
+        (notes.frame_rate_held != info.frame_rate).then(|| {
+            "--from and --to count frames at the frame rate the file states, but its frames do \
+             not keep that rate: give the range in seconds"
+                .to_owned()
+        })
+    }
+
+    fn time(position: Position, info: &VideoInfo, edge: Edge) -> Result<Seconds, String> {
+        let rate = info
+            .frame_rate
+            .ok_or("--from and --to count frames, but the file states no frame rate")?;
+        let (numerator, denominator) = (u64::from(rate.numerator), u64::from(rate.denominator));
+        let frame = match position {
+            Position::Time(seconds) => return Ok(seconds),
+            Position::Frame(frame) => frame,
+            Position::Timecode(label) => {
+                frames_after_the_start(label, info, numerator, denominator)?
+            }
+        };
+        edge_of(frame, numerator, denominator, edge)
+    }
+}
+
+/// The `edge` of the times the report gives frame `frame` of a grid of `numerator / denominator`
+/// frames a second. The frame has its slot `frame / rate` seconds after the first, and the
+/// report names it from a quarter of a frame before that to three quarters after.
+fn edge_of(frame: u64, numerator: u64, denominator: u64, edge: Edge) -> Result<Seconds, String> {
+    let quarters = match edge {
+        Edge::First => frame.checked_mul(4).map(|slot| slot.saturating_sub(1)),
+        Edge::Last => frame.checked_mul(4).and_then(|slot| slot.checked_add(3)),
+    };
+    Ok(Seconds::new(
+        quarters
+            .and_then(|quarters| quarters.checked_mul(denominator))
+            .ok_or("--from and --to: a frame number too large")?,
+        numerator
+            .checked_mul(4)
+            .and_then(NonZeroU64::new)
+            .ok_or("--from and --to: the file states no frame rate")?,
+    ))
+}
+
+fn counts_frames(position: Option<Position>) -> bool {
+    matches!(position, Some(Position::Frame(_) | Position::Timecode(_)))
+}
+
+/// Which end of the times of a frame a bound of the range takes.
+#[derive(Debug, Clone, Copy)]
+enum Edge {
+    /// The first time the report gives the frame's number, for `--from`.
+    First,
+    /// Where the times of the next frame begin, for `--to`.
+    Last,
+}
+
+/// The frames from the timecode the file of `info` states for its first frame to `label`.
+fn frames_after_the_start(
+    label: Label,
+    info: &VideoInfo,
+    numerator: u64,
+    denominator: u64,
+) -> Result<u64, String> {
+    let start = info.start_timecode.as_ref().ok_or(
+        "--from and --to: a timecode needs a file that states the timecode of its first frame, \
+         and this one states none",
+    )?;
+    let first = timecode::parse(&start.text).ok_or_else(|| {
         format!(
-            "{text} is not a time: give seconds, such as 90 or 90.5, minutes and seconds, such \
-             as 1:30.5, or hours, minutes and seconds, such as 1:01:30"
+            "--from and --to: the file's timecode {} can't be read",
+            start.text
+        )
+    })?;
+    let counting = Counting::of(numerator, denominator, first.drop_frame()).ok_or_else(|| {
+        format!(
+            "--from and --to: the file's timecode {} does not count at its frame rate of \
+             {numerator}/{denominator}",
+            start.text
+        )
+    })?;
+    let (Some(first), Some(wanted)) = (counting.count(first), counting.count(label)) else {
+        return Err(format!(
+            "--from and --to: the timecode is not one the file's timecode {} counts",
+            start.text
+        ));
+    };
+    wanted.checked_sub(first).ok_or_else(|| {
+        format!(
+            "--from and --to: the timecode lies before the timecode of the first frame, {}",
+            start.text
         )
     })
 }
@@ -76,15 +240,33 @@ fn digits(field: &str) -> Option<u64> {
     field.parse().ok()
 }
 
-/// The range `--from` and `--to` give, or `None` for the whole file. `--from` alone runs to the
-/// end of the file, `--to` alone from its first frame.
-pub fn range(from: Option<Seconds>, to: Option<Seconds>) -> Result<Option<TimeRange>, String> {
-    if from.is_none() && to.is_none() {
-        return Ok(None);
+/// What `--from` and `--to` ask for: a range in time, the positions of one that only the file can
+/// turn into times, or the whole file. `--from` alone runs to the end of the file, `--to` alone
+/// from its first frame.
+pub fn range(from: Option<Position>, to: Option<Position>) -> Result<Asked, String> {
+    let time = |position: Option<Position>| match position {
+        None => Some(None),
+        Some(Position::Time(seconds)) => Some(Some(seconds)),
+        Some(Position::Timecode(_) | Position::Frame(_)) => None,
+    };
+    match (time(from), time(to)) {
+        (Some(None), Some(None)) => Ok(Asked::WholeFile),
+        (Some(from), Some(to)) => TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
+            .map(Asked::Range)
+            .map_err(|error| format!("--from and --to: {error}")),
+        _ => Ok(Asked::Positions(Positions { from, to })),
     }
-    TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
-        .map(Some)
-        .map_err(|error| format!("--from and --to: {error}"))
+}
+
+/// What `--from` and `--to` ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// The whole file.
+    WholeFile,
+    /// A range in time from the first frame.
+    Range(TimeRange),
+    /// A range with a timecode or a frame number.
+    Positions(Positions),
 }
 
 /// Limits `analyzer` to `range`, with the margins `rule_sets` need, and gives the margins.
@@ -114,12 +296,15 @@ pub fn starts_after_the_file(range: TimeRange, end: Seconds) -> Option<String> {
 /// The range as the report states it. A range without `--to` ends where the file does, at
 /// `end`. The margin before is how long before `--from` the first frame read starts, at
 /// `read_from`: up to a frame longer than the margin the rule sets need, or shorter near the
-/// start of the file.
+/// start of the file. The start is at the frame `--from` names when `from_counts_frames`, else,
+/// as the end, at the frame shown at the time.
 pub fn stated(
     range: TimeRange,
     margins: Margins,
     read_from: Seconds,
     end: Option<Seconds>,
+    clock: Clock,
+    from_counts_frames: bool,
 ) -> report::TimeRange {
     let past_the_end = matches!((range.to(), end), (Some(to), Some(end)) if to > end);
     let to = match (range.to(), end) {
@@ -128,8 +313,12 @@ pub fn stated(
         (None, end) => end.unwrap_or(Seconds::ZERO),
     };
     report::TimeRange {
-        from: time_of(range.from()),
-        to: time_of(to),
+        from: if from_counts_frames {
+            clock.starting(range.from())
+        } else {
+            clock.at(range.from())
+        },
+        to: clock.at(to),
         margin_before: time_of(range.from().checked_sub(read_from).unwrap_or(Seconds::ZERO)),
         margin_after: time_of(margins.after),
         ends_at_the_file_end: past_the_end,
@@ -144,12 +333,110 @@ fn time_of(seconds: Seconds) -> report::Time {
 mod tests {
     use std::num::NonZeroU64;
 
-    use seizurecheck_core::time_range::{Margins, Seconds};
+    use seizurecheck_core::frame::{TimeBase, Timestamp};
+    use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 
-    use super::{range, starts_after_the_file, time, time_of};
+    use crate::mapping::Clock;
+    use crate::timecode;
+
+    use super::{Asked, Edge, Position, edge_of, position, starts_after_the_file, time_of};
+
+    /// The time `text` names, as `--from` and `--to` read it.
+    fn time(text: &str) -> Result<Seconds, String> {
+        match position(text)? {
+            Position::Time(seconds) => Ok(seconds),
+            other => Err(format!("{text} is {other:?}")),
+        }
+    }
+
+    /// The range of `--from` and `--to` in seconds, `None` for the whole file.
+    fn range(from: Option<Seconds>, to: Option<Seconds>) -> Result<Option<TimeRange>, String> {
+        match super::range(from.map(Position::Time), to.map(Position::Time))? {
+            Asked::WholeFile => Ok(None),
+            Asked::Range(range) => Ok(Some(range)),
+            Asked::Positions(positions) => Err(format!("{positions:?}")),
+        }
+    }
+
+    #[test]
+    fn reads_a_frame_number_and_a_timecode() {
+        assert_eq!(position("94f"), Ok(Position::Frame(94)));
+        assert_eq!(
+            position("10:00:03:19"),
+            Ok(Position::Timecode(
+                timecode::parse("10:00:03:19").expect("a label")
+            ))
+        );
+        // A clock time with a fraction stays a time, though a file may write a drop-frame
+        // timecode with `.` before the frames.
+        assert_eq!(
+            position("00:00:01.25"),
+            Ok(Position::Time(seconds(125, 100)))
+        );
+        assert!(matches!(position("00:01:00;02"), Ok(Position::Timecode(_))));
+        for text in ["f", "1.5f", "-1f", "94F", "10:00:03:1"] {
+            let refused = position(text).expect_err(text);
+            assert!(refused.contains("94f"), "{text}: {refused}");
+        }
+        // A frame or a timecode needs the file, so the range waits for it.
+        assert!(matches!(
+            super::range(Some(Position::Frame(94)), None),
+            Ok(Asked::Positions(_))
+        ));
+    }
 
     fn seconds(numerator: u64, denominator: u64) -> Seconds {
         Seconds::new(numerator, NonZeroU64::new(denominator).expect("not 0"))
+    }
+
+    #[test]
+    fn a_range_of_frames_holds_the_times_the_report_gives_them() {
+        // 30 frames a second stored in milliseconds: frame 1 at 33 ms, before its slot, and
+        // frame 2 at 67 ms, after it.
+        let range = |from, to| {
+            TimeRange::new(
+                edge_of(from, 30, 1, Edge::First).expect("a time"),
+                Some(edge_of(to, 30, 1, Edge::Last).expect("a time")),
+            )
+            .expect("a range")
+            .without_its_end()
+        };
+        let held = |range: TimeRange, milliseconds| range.holds(seconds(milliseconds, 1000));
+        let frames_1_to_2 = range(1, 2);
+        assert!(
+            held(frames_1_to_2, 33) && held(frames_1_to_2, 67) && held(frames_1_to_2, 83),
+            "frames 1 and 2 and the second field of 2"
+        );
+        assert!(
+            !held(frames_1_to_2, 17) && !held(frames_1_to_2, 100),
+            "the second field of frame 0 and frame 3"
+        );
+        assert_eq!(edge_of(0, 30, 1, Edge::First), Ok(Seconds::ZERO));
+        // 825 ms, a quarter of a frame before the slot of frame 25, is frame 25 in the report,
+        // so it starts the range from 25f and lies after the range to 24f.
+        assert!(held(range(24, 24), 824) && !held(range(24, 24), 825));
+        assert!(held(range(25, 25), 825));
+    }
+
+    #[test]
+    fn the_report_states_the_start_of_a_range_at_its_frame() {
+        let clock = crate::mapping::tests::thirty_frames_a_second();
+        let margins = Margins {
+            from_start: false,
+            before: Seconds::ZERO,
+            after: Seconds::ZERO,
+        };
+        let stated = |from, counts_frames| {
+            let range = TimeRange::new(from, Some(seconds(1, 1))).expect("a range");
+            super::stated(range, margins, Seconds::ZERO, None, clock, counts_frames)
+                .from
+                .frame()
+        };
+        // `--from 1f` starts at 25 ms, the first time the report gives frame 1.
+        let from_frame_1 = edge_of(1, 30, 1, Edge::First).expect("a time");
+        assert_eq!(stated(from_frame_1, true), Some(1));
+        // `--from 0.032` is a time frame 0 is shown at; frame 1 starts at 33.3 ms.
+        assert_eq!(stated(seconds(32, 1000), false), Some(0));
     }
 
     #[test]
@@ -256,16 +543,32 @@ mod tests {
         let late_end = range(Some(seconds(2, 1)), Some(seconds(1001, 100))).expect("a range");
         let within = range(Some(seconds(2, 1)), Some(seconds(5, 1))).expect("a range");
 
+        let clock = Clock {
+            first: Timestamp {
+                pts: 0,
+                time_base: TimeBase::new(1, 1000).expect("a time base"),
+            },
+            grid: None,
+        };
         let stated = super::stated(
             late_end.expect("a range"),
             margins,
             Seconds::ZERO,
             Some(end),
+            clock,
+            false,
         );
         assert_eq!(stated.to, time_of(end));
         assert!(stated.ends_at_the_file_end);
 
-        let stated = super::stated(within.expect("a range"), margins, Seconds::ZERO, None);
+        let stated = super::stated(
+            within.expect("a range"),
+            margins,
+            Seconds::ZERO,
+            None,
+            clock,
+            false,
+        );
         assert_eq!(stated.to, time_of(seconds(5, 1)));
         assert!(!stated.ends_at_the_file_end);
     }

@@ -128,7 +128,8 @@ fn check_with_progress(
     // docs/adr/0421-read-the-memory-allowance-before-hashing-the-video.md
     let available = system_allowance(check, probe);
     let input = input_file(&check.file)?;
-    let decode_threads = if check.time_range.is_none() && check.threads.get() >= 4 {
+    let whole_file = check.time_range.is_none() && check.positions.is_none();
+    let decode_threads = if whole_file && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
     } else {
         1
@@ -239,6 +240,23 @@ fn check_using(
         Err(error) => return Err(NoVerdict::file(path, error)),
     };
     let info = video.info().clone();
+    // A range given with a timecode or a frame number becomes a range in time once the file says
+    // its frame rate and timecode.
+    let resolved;
+    let check = match check.positions {
+        Some(positions) => {
+            resolved = Check {
+                time_range: Some(
+                    positions
+                        .resolve(&info)
+                        .map_err(|reason| NoVerdict::file(path, reason))?,
+                ),
+                ..check.clone()
+            };
+            &resolved
+        }
+        None => check,
+    };
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
         return Err(NoVerdict::file(path, refusal));
@@ -359,6 +377,12 @@ fn check_using(
         return Err(NoVerdict::still(path));
     }
     let (file_read, notes) = (read.decoded, read.notes);
+    if let Some(reason) = check
+        .positions
+        .and_then(|_| time_range::Positions::rate_not_kept(&info, &notes))
+    {
+        return Err(NoVerdict::file(path, reason));
+    }
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
         && let Some(reason) = time_range::starts_after_the_file(range, end)
@@ -754,12 +778,13 @@ fn check_using(
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
             .map_err(NoVerdict::run)?;
-    let duration = end.map(|end| report::Time::new(end.numerator(), end.denominator()));
+    let duration = end.map(|end| file_read.clock.at(end));
     let stream = mapping::Stream {
         codec: &info.codec,
         container: &info.container,
         index: info.stream,
         frames: analysis.frames,
+        start_timecode: info.start_timecode.as_ref(),
     };
     let video = mapping::video(&analysis.format, duration, &notes, file_read.clock, stream)
         .map_err(NoVerdict::run)?;
@@ -815,7 +840,11 @@ fn check_using(
             .with_fields_not_measured(reason.clone())
             .map_err(inconsistent)?;
     }
-    let stated = limited.map(|(range, margins)| file_read.stated(range, margins));
+    let from_counts_frames = check
+        .positions
+        .is_some_and(time_range::Positions::starts_at_a_frame);
+    let stated =
+        limited.map(|(range, margins)| file_read.stated(range, margins, from_counts_frames));
     if let Some(stated) = stated {
         report = report.of_time_range(stated).map_err(inconsistent)?;
     }
@@ -1555,7 +1584,11 @@ fn measure_fields(
     let stopped = match read.refused {
         None => None,
         Some(error) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
-        Some(error) => Some(field_stop(read.decoded.end, refusal_words(&error))?),
+        Some(error) => Some(field_stop(
+            read.decoded.clock,
+            read.decoded.end,
+            refusal_words(&error),
+        )?),
     };
     let finished = read.decoded.finish(analyzer).map(|analysis| {
         analysis.expect("an analysis of the fields measures patterns in full detail")
@@ -1588,10 +1621,14 @@ fn field_state(state: Option<PresentationState>) -> Result<PresentationState, No
     })
 }
 
-fn field_stop(end: Option<Seconds>, reason: String) -> Result<report::FieldsStopped, NoVerdict> {
+fn field_stop(
+    clock: Clock,
+    end: Option<Seconds>,
+    reason: String,
+) -> Result<report::FieldsStopped, NoVerdict> {
     let end = end.ok_or_else(|| NoVerdict::run("the field check has no recorded end time"))?;
     Ok(report::FieldsStopped {
-        at: report::Time::new(end.numerator(), end.denominator()),
+        at: clock.at(end),
         reason,
     })
 }
@@ -1793,8 +1830,20 @@ impl Decoded {
     /// The time range `range`, read with `margins`, as the report states it. Without --to the
     /// range runs to the end of the file, which decoding then reached, and a --to after that
     /// end is stated as the end.
-    fn stated(&self, range: TimeRange, margins: Margins) -> report::TimeRange {
-        time_range::stated(range, margins, self.read_from, self.end)
+    fn stated(
+        &self,
+        range: TimeRange,
+        margins: Margins,
+        from_counts_frames: bool,
+    ) -> report::TimeRange {
+        time_range::stated(
+            range,
+            margins,
+            self.read_from,
+            self.end,
+            self.clock,
+            from_counts_frames,
+        )
     }
 }
 
@@ -1862,7 +1911,10 @@ fn decode(
         };
     }
     Ok(Read {
-        decoded: offers.decoded(video.end())?,
+        decoded: offers.decoded(
+            video.end(),
+            mapping::Grid::of(&notes, video.info().start_timecode.as_ref()),
+        )?,
         notes,
         presentation,
         offers_one_frame: offers.frames_offered < 2 && !offers.stopped,
@@ -1896,9 +1948,17 @@ struct Offers {
 }
 
 impl Offers {
-    /// What decoding gave, for a file whose decoder says it ends at `stated_end`, if it says.
-    fn decoded(&self, stated_end: Option<Timestamp>) -> Result<Decoded, NoVerdict> {
-        let clock = Clock { first: self.first };
+    /// What decoding gave, for a file whose decoder says it ends at `stated_end`, if it says,
+    /// and whose frames hold the frame rate of `grid`, if they hold one.
+    fn decoded(
+        &self,
+        stated_end: Option<Timestamp>,
+        grid: Option<mapping::Grid>,
+    ) -> Result<Decoded, NoVerdict> {
+        let clock = Clock {
+            first: self.first,
+            grid,
+        };
         let read_from = clock
             .seconds(self.first_read.unwrap_or(self.first))
             .map_err(NoVerdict::run)?;
@@ -2788,8 +2848,12 @@ mod tests {
     #[test]
     fn a_field_measurement_needs_its_method_and_stopping_time() {
         let missing_state = super::field_state(None).expect_err("no field model");
-        let missing_time = super::field_stop(None, "the field order changed".to_owned())
-            .expect_err("no stopping time");
+        let missing_time = super::field_stop(
+            crate::mapping::tests::clock(),
+            None,
+            "the field order changed".to_owned(),
+        )
+        .expect_err("no stopping time");
         assert_eq!(
             missing_state.to_string(),
             "seizurecheck: the field check did not record how it reconstructed the pictures. There is no verdict, and no report was written."

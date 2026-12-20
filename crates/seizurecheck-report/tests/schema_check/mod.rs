@@ -81,7 +81,7 @@ fn check_keywords(
                     errors.push(format!("{path}: is below the minimum"));
                 }
             }
-            "pattern" => check_digest_pattern(argument, value, path, errors),
+            "pattern" => check_pattern(argument, value, path, errors),
             "required" => check_required(argument, value, path, errors),
             "properties" => check_properties(root, argument, value, path, errors),
             "items" => {
@@ -121,19 +121,37 @@ fn check_keywords(
     }
 }
 
-fn check_digest_pattern(argument: &Value, value: &Value, path: &str, errors: &mut Vec<String>) {
-    // The digest's is the only pattern in the schema. Another one must fail here until this
-    // check learns it.
-    assert_eq!(argument, "^[0-9a-f]{64}$", "unknown pattern");
-    let matches = value.as_str().is_some_and(|text| {
-        text.len() == 64
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    });
-    if !matches {
-        errors.push(format!("{path}: does not match the digest pattern"));
+fn check_pattern(argument: &Value, value: &Value, path: &str, errors: &mut Vec<String>) {
+    // The schema has two patterns, the digest's and the timecode's. Another one must fail here
+    // until this check learns it.
+    let (name, matches): (&str, fn(&[u8]) -> bool) = match argument.as_str() {
+        Some("^[0-9a-f]{64}$") => ("digest", |text| {
+            text.len() == 64
+                && text
+                    .iter()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
+        }),
+        Some("^[0-9]{2}:[0-9]{2}:[0-9]{2}[:;][0-9]{2,5}$") => ("timecode", is_timecode),
+        _ => panic!("unknown pattern {argument}"),
+    };
+    if !value.as_str().is_some_and(|text| matches(text.as_bytes())) {
+        errors.push(format!("{path}: does not match the {name} pattern"));
     }
+}
+
+/// Whether `text` is hours, minutes and seconds of two digits each, `:` or `;`, and two to five
+/// digits of frames.
+fn is_timecode(text: &[u8]) -> bool {
+    let digits = |part: &[u8]| part.iter().all(u8::is_ascii_digit);
+    text.len() >= 11
+        && text.len() <= 14
+        && digits(&text[0..2])
+        && text[2] == b':'
+        && digits(&text[3..5])
+        && text[5] == b':'
+        && digits(&text[6..8])
+        && matches!(text[8], b':' | b';')
+        && digits(&text[9..])
 }
 
 fn check_required(argument: &Value, value: &Value, path: &str, errors: &mut Vec<String>) {

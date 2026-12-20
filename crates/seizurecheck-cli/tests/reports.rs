@@ -383,7 +383,10 @@ fn the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf_file() {
     assert_eq!(source["scan"], "top_field_first");
     assert_eq!(
         labelled_values(&stdout(&output), "Video"),
-        ["25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video in mxf"]
+        [
+            "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video in mxf, \
+             timecode 00:00:00:00 in the container"
+        ]
     );
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
     assert!(
@@ -391,7 +394,10 @@ fn the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf_file() {
         "{html}"
     );
     assert!(
-        html.contains("mpeg2video in mxf, video stream 0; 25 frames per second, top field first"),
+        html.contains(
+            "mpeg2video in mxf, video stream 0; 25 frames per second, top field first; timecode \
+             00:00:00:00 in the container"
+        ),
         "{html}"
     );
 }
@@ -3323,7 +3329,10 @@ fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
         assert_eq!(failure["first"]["field"], field);
         assert_eq!(failure["first"]["time"]["numerator"], 7);
         assert_eq!(failure["first"]["time"]["denominator"], 50);
+        // A field names the frame it belongs to, the second field too.
+        assert_eq!(failure["first"]["time"]["frame"], 3);
         assert_eq!(failure["last"]["sample"], 49);
+        assert_eq!(failure["last"]["time"]["frame"], 24);
         assert_eq!(failure["still"], failure["first"]);
         assert_eq!(
             report["not_checked"],
@@ -4104,4 +4113,131 @@ fn a_report_under_a_regular_file_is_refused_before_the_file_is_read() {
             "kept\n"
         );
     }
+}
+
+/// The words of `summary`, each line's run of spaces and each wrap one space.
+fn words(summary: &str) -> String {
+    summary.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The JSON report, the summary and the HTML report of a check of the fixture `name` under
+/// ITU-R BT.1702-3, and the exit code.
+fn timecode_reports_of(name: &str) -> (Option<i32>, Value, String, String) {
+    let directory = scratch(&format!("reports_of_{}", name.replace(['.', '-'], "_")));
+    let json_path = directory.join("report.json");
+    let html_path = directory.join("report.html");
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        fixture(name).as_os_str(),
+    ]);
+    let report = json_file(&json_path);
+    assert_eq!(schema_errors(&report), Vec::<String>::new());
+    (
+        output.status.code(),
+        report,
+        stdout(&output),
+        fs::read_to_string(&html_path).expect("the HTML report exists"),
+    )
+}
+
+/// A failure in a file that states the timecode of its first frame gives the timecode and the
+/// frame of its first and last frames in all three reports. `ffprobe` 8.1.2 gives the MXF file
+/// the format tag `timecode=10:00:00:00`, the MOV file the same tag on its video stream and its
+/// `tmcd` track, both an `r_frame_rate` of 25/1 and a first frame at 0 s. The flash starts at
+/// 1 s, frame 25, and the limit breaks at frame 44, 1.76 s in: 10:00:01:19.
+#[test]
+fn a_failure_gives_the_timecode_and_frame_the_container_s_start_timecode_counts_to() {
+    for name in ["timecode-10h-flash.mxf", "timecode-10h-flash.mov"] {
+        let (code, report, summary, html) = timecode_reports_of(name);
+
+        assert_eq!(code, Some(1), "{name}");
+        assert_eq!(
+            report["video"]["timecode"],
+            serde_json::json!({
+                "start": "10:00:00:00",
+                "source": "container",
+                "frames_per_second": 25,
+                "drop_frame": false
+            }),
+            "{name}"
+        );
+        let failure = &report["rule_sets"][0]["failures"][0];
+        assert_eq!(failure["start"]["frame"], 44, "{name}");
+        assert_eq!(failure["start"]["timecode"], "10:00:01:19", "{name}");
+        let last = failure["end"]["frame"].as_u64().expect("a frame");
+        let end = format!("10:00:{:02}:{:02}", last / 25, last % 25);
+        assert_eq!(failure["end"]["timecode"], end.as_str(), "{name}");
+        let frames = format!(
+            "timecode 10:00:01:19–{end}, frames 44–{last} ({} frames)",
+            last - 43
+        );
+        assert!(words(&summary).contains(&frames), "{summary}");
+        assert!(
+            labelled_values(&summary, "Video")
+                .join(" ")
+                .ends_with(", timecode 10:00:00:00 in the container"),
+            "{summary}"
+        );
+        let heading = format!(
+            "10:00:01:19 (0:01.76, frame 44) to {end} (0:0{}.{:02}, frame {last}), {} frames",
+            last * 4 / 100,
+            last * 4 % 100,
+            last - 43
+        );
+        assert!(html.contains(&heading), "{heading}\n{html}");
+    }
+}
+
+/// At 29.97 frames a second in drop frame, the timecode leaves out the labels 00 and 01 at the
+/// start of each minute but every tenth. `ffprobe` 8.1.2 gives the MOV file the tag
+/// `timecode=00:00:59;00` and an `r_frame_rate` of 30000/1001. The limit breaks at frame 53,
+/// 1.768 s in, after the minute turns: 1770 + 53 frames from 00:00:00;00 is 00:01:00;25.
+#[test]
+fn a_drop_frame_timecode_leaves_out_the_labels_at_the_turn_of_the_minute() {
+    let (code, report, summary, html) = timecode_reports_of("timecode-drop-frame-flash.mov");
+
+    assert_eq!(code, Some(1));
+    assert_eq!(report["video"]["timecode"]["drop_frame"], true);
+    assert_eq!(report["video"]["timecode"]["frames_per_second"], 30);
+    let start = &report["rule_sets"][0]["failures"][0]["start"];
+    assert_eq!(start["frame"], 53);
+    assert_eq!(start["timecode"], "00:01:00;25");
+    assert!(
+        words(&summary).contains("timecode 00:01:00;25–"),
+        "{summary}"
+    );
+    assert!(html.contains("00:01:00;25 (0:01.76, frame 53)"), "{html}");
+}
+
+/// A transport stream states its timecode only in the group of pictures headers of its MPEG-2
+/// video. Its first frame is at 1.44 s of the stream's clock, which is time 0 of the report.
+#[test]
+fn a_timecode_the_stream_states_counts_from_the_first_frame() {
+    let (code, report, _, _) = timecode_reports_of("timecode-gop-flash.ts");
+
+    assert_eq!(code, Some(1));
+    assert_eq!(report["video"]["timecode"]["source"], "stream");
+    assert_eq!(report["video"]["timecode"]["start"], "10:00:00:00");
+    let start = &report["rule_sets"][0]["failures"][0]["start"];
+    assert_eq!(start["frame"], 44);
+    assert_eq!(start["timecode"], "10:00:01:19");
+}
+
+/// Every time of a video with a frame rate has a frame, and a file that states no timecode
+/// gives none.
+#[test]
+fn a_file_without_a_timecode_gives_frames_and_no_timecode() {
+    let (_, report, summary, html) = timecode_reports_of("h264-missing-frame.mkv");
+
+    assert_eq!(report["video"]["timecode"], Value::Null);
+    let first = &report["video"]["empty_frame_slots"]["first"];
+    assert_eq!(first["timecode"], Value::Null);
+    assert!(first["frame"].is_u64(), "{first}");
+    assert!(!summary.contains("timecode"), "{summary}");
+    assert!(!html.contains("timecode"), "{html}");
 }

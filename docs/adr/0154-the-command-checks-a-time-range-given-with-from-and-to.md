@@ -18,6 +18,10 @@ Narrowed by [ADR 0409](0409-a-range-that-ends-after-the-file-checks-to-the-end.m
 ends after the end of the file checks to the end instead of ending the run with code 2, and the
 report states the end of the file as the end of the range.
 
+Narrowed by [ADR 0437](0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md):
+`--from` and `--to` also take a timecode or a frame number, which only the file can turn into a
+time, and a position the file can't place gets no verdict.
+
 ## Context and Problem Statement
 
 [ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md) lets the core analyse

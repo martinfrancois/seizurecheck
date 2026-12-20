@@ -263,6 +263,27 @@ for container in mxf mov; do
     "$media/h264-strobe-1080i25.$container"
 done
 
+# A full-frame flash 4 times a second from 1 s to 3 s, in MPEG-2 with a start timecode, for the
+# timecodes of the reports: in MXF and in MOV at 25 frames a second from 10:00:00:00, in MOV at
+# 29.97 frames a second from 00:00:59;00 in drop frame, and in an MPEG transport stream, which
+# states its timecode only in the group of pictures headers. MPEG-2 keeps the bytes the same
+# across FFmpeg's patch releases.
+timecode_flash=(-an -threads 1 -map_metadata -1 -fflags +bitexact -flags:v +bitexact
+  -c:v mpeg2video -q:v 4)
+flash_from_1s="format=yuv420p,geq=lum='if(between(T\,1\,3)*lt(mod(T*4\,1)\,0.5)\,235\,16)':cb=128:cr=128"
+log timecode-10h-flash.mxf
+ff -f lavfi -i "color=s=64x36:r=25:d=4,$flash_from_1s" "${timecode_flash[@]}" \
+  -timecode 10:00:00:00 -f mxf "$media/timecode-10h-flash.mxf"
+log timecode-10h-flash.mov
+ff -f lavfi -i "color=s=64x36:r=25:d=4,$flash_from_1s" "${timecode_flash[@]}" \
+  -timecode 10:00:00:00 "$media/timecode-10h-flash.mov"
+log timecode-drop-frame-flash.mov
+ff -f lavfi -i "color=s=64x36:r=30000/1001:d=4,$flash_from_1s" "${timecode_flash[@]}" \
+  -timecode '00:00:59;00' "$media/timecode-drop-frame-flash.mov"
+log timecode-gop-flash.ts
+ff -f lavfi -i "color=s=64x36:r=25:d=4,$flash_from_1s" "${timecode_flash[@]}" \
+  -timecode 10:00:00:00 -f mpegts "$media/timecode-gop-flash.ts"
+
 # PES timestamps are optional on an individual picture. Copy $1 to $2 and leave its video PES
 # number $3 without PTS/DTS, using its existing optional-header space as stuffing. No picture
 # bytes move.

@@ -367,6 +367,8 @@ pub struct Video {
     /// The index of the analysed video stream among the file's streams, counted from 0 as FFmpeg
     /// counts them.
     pub stream: u64,
+    /// The timecode the file states for its first frame, or null when it states none.
+    pub timecode: Option<StartTimecode>,
     /// The colour description the analysis used.
     pub colour: ColourDescription,
     /// The slots of the grid of the video's frame rate that hold no frame, or null when the
@@ -375,6 +377,36 @@ pub struct Video {
     /// What the file shows about its end when the selected video stream has no verified total
     /// length or frame count. Null when the decoder gives no such note.
     pub unstated_length: Option<UnstatedLength>,
+}
+
+/// The timecode a file states for its first frame, and how the report counts on from it. Why:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct StartTimecode {
+    /// The timecode as the file states it, such as `10:00:00:00`, or `00:59:59;00` in drop
+    /// frame.
+    pub start: String,
+    /// Where the file states it.
+    pub source: TimecodeSource,
+    /// The frame labels in a second of the timecode: the frame rate, or the whole number above it
+    /// for 23.976, 29.97 or 59.94 frames a second. Null when the video has no frame rate, or one no
+    /// timecode counts in, or when the timecode cannot be read; the times of the report then have
+    /// no timecode.
+    pub frames_per_second: Option<u64>,
+    /// Whether the timecode leaves out frame labels to keep in step with the clock, as `;` before
+    /// the frames says.
+    pub drop_frame: bool,
+}
+
+/// Where a file states the timecode of its first frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TimecodeSource {
+    /// The container: a tag of the video stream or of the file, such as the timecode of an MXF
+    /// material package, or a timecode track, such as a MOV `tmcd` track.
+    Container,
+    /// The video stream: the first frame, such as the group of pictures header of MPEG-2 video.
+    Stream,
 }
 
 /// Whether the frames of a video are progressive or interlaced, as each decoded picture states it.
@@ -1857,7 +1889,9 @@ pub enum CountEffect {
     RelaxedTier,
 }
 
-/// A time from the start of the video, exact as a fraction of seconds and also in seconds.
+/// A time from the start of the video, exact as a fraction of seconds and also in seconds, with
+/// the frame shown at it and that frame's timecode. Why:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct Time {
     /// The time in seconds, `numerator / denominator`, for reading.
@@ -1866,18 +1900,52 @@ pub struct Time {
     numerator: u64,
     /// Denominator of the exact time in seconds.
     denominator: NonZeroU64,
+    /// The frame shown at this time, counted from 0 at the first frame in steps of
+    /// `video.frame_rate`; the time a field starts at names the frame of that field.
+    /// `video.duration` gives the frames that fit in it. Null when the video has no frame rate,
+    /// and for the margins of a time range.
+    frame: Option<u64>,
+    /// The timecode of that frame, counted on from the timecode the file states for its first
+    /// frame, as `video.timecode` gives it. Null when the file states none, or when the video has
+    /// no frame rate a timecode counts in.
+    timecode: Option<Timecode>,
 }
 
 impl Time {
     /// The time `numerator / denominator` seconds, for example a frame's presentation timestamp
-    /// times its stream's time base.
+    /// times its stream's time base, with no frame and no timecode.
     #[must_use]
     pub fn new(numerator: u64, denominator: NonZeroU64) -> Self {
         Self {
             seconds: Number::ratio(numerator, denominator.get()),
             numerator,
             denominator,
+            frame: None,
+            timecode: None,
         }
+    }
+
+    /// The same time at frame `frame`, whose timecode is `timecode`, if the file has one.
+    #[must_use]
+    pub const fn at_frame(self, frame: u64, timecode: Option<Timecode>) -> Self {
+        Self {
+            frame: Some(frame),
+            timecode,
+            ..self
+        }
+    }
+
+    /// The frame at this time, counted from 0 at the first frame, when the video has a frame
+    /// rate.
+    #[must_use]
+    pub const fn frame(self) -> Option<u64> {
+        self.frame
+    }
+
+    /// The timecode of the frame at this time, when the file states a start timecode.
+    #[must_use]
+    pub const fn timecode(self) -> Option<Timecode> {
+        self.timecode
     }
 
     /// The time in whole hundredths of a second, rounded down.
@@ -1987,6 +2055,63 @@ impl From<u32> for Number {
 
 /// Below this magnitude every whole `f64` converts to `i64` exactly.
 const LARGEST_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
+
+/// A SMPTE timecode: hours, minutes, seconds and frames, written as `10:00:03:19`, and with `;`
+/// before the frames in drop frame, as in `00:01:00;02`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Timecode {
+    hours: u8,
+    minutes: u8,
+    seconds: u8,
+    frames: u16,
+    drop_frame: bool,
+}
+
+impl Timecode {
+    /// The label `hours:minutes:seconds:frames`, or `;` before the frames for drop frame.
+    #[must_use]
+    pub const fn new(hours: u8, minutes: u8, seconds: u8, frames: u16, drop_frame: bool) -> Self {
+        Self {
+            hours,
+            minutes,
+            seconds,
+            frames,
+            drop_frame,
+        }
+    }
+}
+
+impl std::fmt::Display for Timecode {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let separator = if self.drop_frame { ';' } else { ':' };
+        write!(
+            formatter,
+            "{:02}:{:02}:{:02}{separator}{:02}",
+            self.hours, self.minutes, self.seconds, self.frames
+        )
+    }
+}
+
+impl Serialize for Timecode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl JsonSchema for Timecode {
+    fn schema_name() -> Cow<'static, str> {
+        "Timecode".into()
+    }
+
+    fn json_schema(_generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A SMPTE timecode, hours, minutes, seconds and frames, such as \
+                            10:00:03:19, with ; before the frames in drop frame.",
+            "type": "string",
+            "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}[:;][0-9]{2,5}$",
+        })
+    }
+}
 
 impl Serialize for Number {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

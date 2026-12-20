@@ -100,6 +100,31 @@ pub struct VideoInfo {
     /// plays, also when it holds a single frame. `None` for any other file, and for an APNG or
     /// WebP whose chunks state no count. The decoder loops every animated image all the same.
     pub play_count: Option<PlayCount>,
+    /// The timecode the file states for its first frame, and where it states it, when it
+    /// states one.
+    pub start_timecode: Option<StartTimecode>,
+}
+
+/// The timecode a file states for its first frame. Why seizurecheck reads it and from where:
+/// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartTimecode {
+    /// The timecode as FFmpeg writes it: hours, minutes, seconds and frames, such as
+    /// `10:00:00:00`, with `;` or `.` before the frames for drop frame, such as `00:59:59;28`.
+    pub text: String,
+    /// Where the file states it.
+    pub source: TimecodeSource,
+}
+
+/// Where a file states its start timecode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TimecodeSource {
+    /// The container: a tag of the video stream or of the file, such as the timecode of an MXF
+    /// material package, or a timecode track, such as a MOV `tmcd` track.
+    Container,
+    /// The video stream: the decoder read it from the first frame, such as from the group of
+    /// pictures header of MPEG-2 video.
+    Stream,
 }
 
 /// How often an animated image states that it plays, counted as a browser counts the plays of
