@@ -426,22 +426,36 @@ impl Found {
             mut seen,
             ..
         } = self;
-        let mut failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
         // A flash that stands still breaks its limit pixel by pixel too, and is reported once. One
         // that goes on when the pixels no longer see enough of it is reported to its end.
-        let counted_by_pixel: Vec<_> = failures
+        let counted_by_pixel: Vec<Failure> = failures
             .iter()
+            .map(|span| span.failure)
             .filter(|failure| {
                 failure.limit != Limit::MovingFlashes && flashes_of_the_failure(failure).is_some()
             })
-            .map(|failure| (failure.start.frame, failure.end.frame))
             .collect();
-        failures.retain(|failure| {
-            failure.limit != Limit::MovingFlashes
-                || !counted_by_pixel
-                    .iter()
-                    .any(|&(start, end)| start <= failure.start.frame && failure.end.frame <= end)
-        });
+        let mut moving_flashes_elsewhere = false;
+        let mut reported = Vec::with_capacity(failures.len());
+        for Span {
+            failure, moving, ..
+        } in failures
+        {
+            let mut during = counted_by_pixel
+                .iter()
+                .filter(|counted| {
+                    moving.is_some()
+                        && counted.start.frame <= failure.start.frame
+                        && failure.end.frame <= counted.end.frame
+                })
+                .peekable();
+            if during.peek().is_none() {
+                reported.push(failure);
+            } else if let Some(reach) = moving {
+                moving_flashes_elsewhere |= !during.any(|counted| reach.stays_in(counted.bounds));
+            }
+        }
+        let failures = reported;
         let judged: Vec<[Timestamp; 2]> = failures
             .iter()
             .filter_map(flashes_of_the_failure)
@@ -481,6 +495,7 @@ impl Found {
                 pattern.as_ref(),
             ),
             failures,
+            moving_flashes_elsewhere,
             transition_counts: self.transition_counts,
             warnings,
             pattern,

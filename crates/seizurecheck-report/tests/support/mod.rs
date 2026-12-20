@@ -178,6 +178,7 @@ fn interpretation(id: &str, title: &str, applied_reading: &str, record: &str) ->
         applied_reading: applied_reading.to_owned(),
         record: record.to_owned(),
         lenient_reading,
+        stricter_side: false,
     }
 }
 
@@ -298,6 +299,7 @@ pub fn itu() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        moving_flashes_elsewhere: false,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Bt1886,
@@ -369,6 +371,7 @@ pub fn wcag() -> RuleSetResult {
             field_pixels: NonZeroU64::new(87_296).expect("non-zero"),
         }),
         also_measured_with: Vec::new(),
+        moving_flashes_elsewhere: false,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Srgb,
@@ -414,6 +417,7 @@ pub fn nhk() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        moving_flashes_elsewhere: false,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Pq,
@@ -580,6 +584,7 @@ pub fn iso() -> RuleSetResult {
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
+        moving_flashes_elsewhere: false,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::OfcomTable,

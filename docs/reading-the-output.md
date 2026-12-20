@@ -151,9 +151,11 @@ a word, so nothing depends on the colour. The summary has no colour when standar
 terminal or the environment variable `NO_COLOR` is set and not empty. `--color always` and
 `--color never` decide it for any output.
 
-The summary gives what was measured against which limit. It names no interpretation: the
-choices seizurecheck made where a standard does not say how to measure, which the reports list
-under each rule set, as [What a verdict means](#what-a-verdict-means) says. The HTML and the
+The summary gives what was measured against which limit. It names no interpretation, except
+under a fail whose every failure rests on a stricter side, as
+[What a verdict means](#what-a-verdict-means) says. Interpretations are the
+choices seizurecheck made where a standard does not say how to measure, and the reports list them
+under each rule set. The HTML and the
 JSON report hold what the summary leaves out: the full name and edition of each rule set, its
 analysis version and the clause of each failure, each interpretation with its decision record and
 what its lenient reading does to each failure, the readings seizurecheck does not evaluate, the
@@ -507,6 +509,19 @@ seizurecheck evaluates", or would still fail. That covers the evaluated readings
 reading of the text. Each interpretation in the JSON report says in `lenient_reading` whether
 seizurecheck evaluates its lenient reading, whether the reading it applies is already the lenient one,
 whether it does not evaluate it, or whether there is no other reading to test.
+
+Some of these readings fill a point the text is silent on, and seizurecheck takes the stricter
+side, the reading under which more videos fail. `nine-frames-are-360-ms` is one. When every
+failure of a rule set rests on the same such reading, the summary and the HTML report name it next
+to the fail, for example "every failure rests on the stricter side seizurecheck takes where the
+text is silent: the 9 frames are 360 ms, 9 frames at 25 frames per second
+(nine-frames-are-360-ms)". The verdict stays a fail. A choice of how to measure, such
+as reading the red share in BT.709 primaries, and a reading whose lenient side leaves out a rule
+the text states, such as ITU-R's red flash rule, are never named there.
+Neither is one named when a flash that moves elsewhere in the picture broke the limit during a
+failure and is left out of the list, since it may not rest on that reading.
+[ADR 0453](adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md) lists the stricter
+sides.
 [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md) lists every
 interpretation with its lenient reading and its class.
 

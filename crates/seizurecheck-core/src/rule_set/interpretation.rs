@@ -227,6 +227,32 @@ pub enum LenientReading {
 }
 
 impl LenientReading {
+    /// Whether the applied reading, the one this lenient reading stands
+    /// against, is the stricter side of a point the standard's text is
+    /// silent on. The verdict line names such a reading when every failure
+    /// rests on it. The applied reading of a measurement choice, or of a rule
+    /// the text states and the lenient reading leaves out, is no such side.
+    /// Why: `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+    #[must_use]
+    pub const fn takes_the_stricter_side(self) -> bool {
+        match self {
+            Self::LeadingEdgesApart { .. }
+            | Self::LeadingEdgesFramesApart { .. }
+            | Self::DirectionNeverExpires
+            | Self::PatternOverMostOfTheFrame { .. }
+            | Self::PatternBreachIsAWarning
+            | Self::ChangingTilesApart
+            | Self::DurationFromTheOldestRun
+            | Self::EachPixelAlone => true,
+            Self::NoRedRule
+            | Self::PatternRuleLeftOut
+            | Self::TileMotionAlone
+            | Self::ScanChainsAlone
+            | Self::WholeFrameDotProjection
+            | Self::RedShareInOwnPrimariesAlone => false,
+        }
+    }
+
     /// Its place in a [`Readings`].
     const fn bit(self) -> u16 {
         1 << match self {
@@ -583,7 +609,10 @@ pub(super) const GUIDELINE_1_DECIDES_THE_BRIGHT_IMAGE_BOUNDARY: Interpretation =
     applies_to: Findings::LUMINANCE_FLASHES.union(Findings::PATTERNS),
 };
 
-pub(crate) const SYNCHRONIZED_RED_PACING: Interpretation = Interpretation {
+/// The reading the analysis adds to a synchronized red failure under a rule
+/// set whose leading-edge allowance has an evaluated lenient reading, see
+/// `docs/adr/0280-count-synchronized-single-channel-red-excursions.md`.
+pub const SYNCHRONIZED_RED_PACING: Interpretation = Interpretation {
     id: "leading-edge-spacing-on-synchronized-red",
     summary: "The configured leading-edge allowance is evaluated on sampled flashes. Applying it to the same pixels through a synchronized red sequence needs a separate count.",
     applied_reading: "the synchronized red sequence exceeds the transition limit in one second",

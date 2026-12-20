@@ -149,6 +149,7 @@ fn one_of_several_streams(info: &VideoInfo) -> Option<Interpretation> {
     (info.video_streams > 1).then(|| Interpretation {
         // Another stream is another video, not another reading of this one.
         lenient_reading: LenientReading::None,
+        stricter_side: false,
         ..interpretation(
             "one-of-several-video-streams",
             "the video stream that FFmpeg-based players show",
@@ -449,6 +450,7 @@ fn interpretation(id: &str, applied_reading: &str, title: String, record: &str) 
         applied_reading: applied_reading.to_owned(),
         record: record.to_owned(),
         lenient_reading: LenientReading::NotEvaluated,
+        stricter_side: false,
     }
 }
 

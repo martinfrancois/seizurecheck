@@ -10,10 +10,10 @@ use seizurecheck_core::photometry::{
 };
 use seizurecheck_core::rule_set::{
     Admission, AreaLimit, AreaTest, BalanceLimit, COUNTING_WINDOW, ChromaticityDistance,
-    Comparison, Findings, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interval, Lenient,
-    MichelsonContrast, NHK_JBA_2020, Numbers, OFCOM_ANNEX_1, RULE_SETS, Region, ReliedOn, RuleSet,
-    RuleSetId, ShareOfTheDarkerState, Stage, StrengthLimit, TRACE_2024, TRANSITION_LOOKBACK,
-    VisualAngle, WCAG_2_3_1,
+    Comparison, Findings, FinePatternTest, ISO_9241_391, ITU_R_BT1702_3, Interpretation, Interval,
+    Lenient, MichelsonContrast, NHK_JBA_2020, Numbers, OFCOM_ANNEX_1, RULE_SETS, Region, ReliedOn,
+    RuleSet, RuleSetId, SYNCHRONIZED_RED_PACING, ShareOfTheDarkerState, Stage, StrengthLimit,
+    TRACE_2024, TRANSITION_LOOKBACK, VisualAngle, WCAG_2_3_1,
 };
 use seizurecheck_core::viewing_condition::StatedField;
 
@@ -1016,11 +1016,62 @@ fn record_rows() -> Vec<RecordRow> {
 /// of its record, and the rule sets it has that class under.
 type ClassRow = (String, String, String, Vec<String>);
 
+/// Every interpretation a result of `rule_set` can list: those of the rule set and of its pattern
+/// rule, and the one the analysis adds to a synchronized red failure under a rule set whose
+/// leading-edge allowance has an evaluated lenient reading.
+fn every_listed_interpretation(rule_set: &RuleSet) -> Vec<&'static Interpretation> {
+    rule_set
+        .all_interpretations()
+        .chain(
+            rule_set
+                .leading_edges_apart()
+                .map(|_| &SYNCHRONIZED_RED_PACING),
+        )
+        .collect()
+}
+
+/// The interpretations whose applied reading takes the stricter side where the text is silent,
+/// which the summary and the HTML report name next to a fail when every failure rests on one.
+/// A choice of how to measure and a reading that leaves out a rule the text states are not among
+/// them, see `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+#[test]
+fn the_stricter_sides_are_the_readings_of_points_the_text_is_silent_on() {
+    let mut ids: Vec<&str> = RULE_SETS
+        .iter()
+        .flat_map(|rule_set| {
+            rule_set
+                .all_interpretations()
+                .filter(move |interpretation| rule_set.takes_the_stricter_side(interpretation))
+                .map(|interpretation| interpretation.id)
+        })
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(
+        ids,
+        [
+            "a-flash-that-moves-counts",
+            "changing-tiles-count-toward-the-stationary-limit",
+            "nhk-jba-pattern-numbers-from-itu-r",
+            "nine-frames-are-360-ms",
+            "ofcom-pacing-follows-from-the-count",
+            "pacing-follows-from-the-count",
+            "pattern-recommendation-is-a-failure",
+            "relaxed-duration-from-the-start-of-the-second",
+            "runs-in-a-half-open-second",
+        ]
+    );
+    // seizurecheck does not evaluate the allowance on synchronized red, so no failure rests on it.
+    for rule_set in RULE_SETS {
+        assert!(!rule_set.takes_the_stricter_side(&SYNCHRONIZED_RED_PACING));
+    }
+}
+
 #[test]
 fn the_record_gives_every_interpretation_the_class_the_code_gives_it() {
     let mut from_code: Vec<ClassRow> = Vec::new();
     for rule_set in RULE_SETS {
-        for interpretation in rule_set.all_interpretations() {
+        for interpretation in every_listed_interpretation(&rule_set) {
             let class = class_in_words(rule_set.lenient_of(interpretation));
             let record = interpretation
                 .record
@@ -1078,7 +1129,7 @@ fn the_record_gives_every_interpretation_the_applied_reading_the_code_gives_it()
     // is the one place they are written for a reader.
     let mut from_code: Vec<ReadingRow> = Vec::new();
     for rule_set in RULE_SETS {
-        for interpretation in rule_set.all_interpretations() {
+        for interpretation in every_listed_interpretation(&rule_set) {
             let applied = rule_set.applied_reading_of(interpretation).to_owned();
             let name = short_name(rule_set.id).to_owned();
             match from_code

@@ -631,6 +631,13 @@ pub struct RuleSetResult {
     pub verdict_under_lenient_readings: Verdict,
     /// Where and why the video broke the rule set's limits.
     pub failures: Vec<Failure>,
+    /// Whether flashes that move broke the limit during one of `failures`, reach outside its
+    /// area and are left out of `failures`. The verdict then names no stricter side, since they
+    /// may not rest on it. Kept out of the JSON report. Why:
+    /// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub moving_flashes_elsewhere: bool,
     /// Findings that don't change the verdict.
     pub warnings: Vec<Warning>,
     /// Every interpretation the verdict relied on.
@@ -735,6 +742,7 @@ impl RuleSetResult {
         combined.warnings = warnings.collect();
         for other in others {
             combined.verdict = either(combined.verdict, other.verdict);
+            combined.moving_flashes_elsewhere |= other.moving_flashes_elsewhere;
             combined.verdict_under_lenient_readings = either(
                 combined.verdict_under_lenient_readings,
                 other.verdict_under_lenient_readings,
@@ -905,6 +913,8 @@ impl RuleSetResult {
         }
         Ok(Self {
             verdict: either(frames.verdict, fields.verdict),
+            moving_flashes_elsewhere: frames.moving_flashes_elsewhere
+                || fields.moving_flashes_elsewhere,
             verdict_under_lenient_readings: either(
                 frames.verdict_under_lenient_readings,
                 fields.verdict_under_lenient_readings,
@@ -1952,6 +1962,14 @@ pub struct Interpretation {
     pub record: String,
     /// What seizurecheck does with the interpretation's lenient reading under this rule set.
     pub lenient_reading: LenientReading,
+    /// Whether the applied reading is the stricter side of a point the standard's text is silent
+    /// on. The summary and the HTML report name such a reading next to a fail when every failure
+    /// rests on it. Kept out of the JSON report, whose verdicts and lists already say what a
+    /// failure rests on. Why:
+    /// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub stricter_side: bool,
 }
 
 /// What seizurecheck does with the lenient reading of an interpretation: the reading of the text

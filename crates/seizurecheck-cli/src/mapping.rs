@@ -330,6 +330,7 @@ fn entry(
             applied_reading: rule_set.applied_reading_of(interpretation).to_owned(),
             record: interpretation.record.to_owned(),
             lenient_reading: lenient_reading(rule_set.lenient_of(interpretation)),
+            stricter_side: rule_set.takes_the_stricter_side(interpretation),
         })
         .chain(decoder.iter().cloned())
         .collect();
@@ -348,6 +349,7 @@ fn entry(
         verdict: verdict(result.verdict),
         verdict_under_lenient_readings: verdict(result.verdict_under_lenient_readings),
         failures,
+        moving_flashes_elsewhere: result.moving_flashes_elsewhere,
         warnings,
         interpretations,
         transition_counts,
@@ -1500,6 +1502,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "failures",
             "the failures and the count stretches",
+        ),
+        (
+            "RuleSetResult",
+            "moving_flashes_elsewhere",
+            "whether the verdict can name a stricter side",
         ),
         (
             "RuleSetResult",
