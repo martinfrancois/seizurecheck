@@ -25,7 +25,8 @@ use base64::Engine as _;
 use crate::ReportError;
 use crate::model::{
     Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
-    Report, RuleSetResult, Time, TimeRange, UnstatedLength, ViewingCondition, Warning, Window,
+    Report, RuleSetResult, Time, TimeRange, UnstatedLength, Video, ViewingCondition, Warning,
+    Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -566,6 +567,18 @@ pub fn verdict_counts_in_words<'a>(
     view::counts(rule_sets)
 }
 
+impl Video {
+    /// The video in the brief words of the terminal summary, for example "25 frames over
+    /// 0:01.00, 100×64, 25 fps, top field first, mpeg2video in mxf". The HTML report gives the
+    /// same facts in its "About this report" box. For a check of a time range, the frames are
+    /// the ones measured and the length is the file's, as in "75 frames measured, file 0:10.00
+    /// long".
+    #[must_use]
+    pub fn in_brief_words(&self, of_a_time_range: bool) -> String {
+        brief::video(self, of_a_time_range)
+    }
+}
+
 impl UnstatedLength {
     /// The note the HTML report gives when the selected video stream has no verified length.
     #[must_use]
@@ -885,9 +898,9 @@ mod tests {
 
     use crate::model::{
         Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch,
-        Curve, Failure, FailureKind, InputFile, Limit, Measurement, Number, PhotometricModel,
-        Quantity, Report, RuleSetKind, RuleSetResult, Sha3Digest, Time, Verdict, Video,
-        ViewingCondition, Window,
+        Curve, Failure, FailureKind, FrameRate, InputFile, Limit, Measurement, Number,
+        PhotometricModel, Quantity, Report, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Time,
+        Verdict, Video, ViewingCondition, Window,
     };
     use crate::{ReportError, Still, StillImage};
 
@@ -980,7 +993,13 @@ mod tests {
             Video {
                 width: 1920,
                 height: 1080,
+                frames: 120,
                 duration: Some(time(120, 24)),
+                frame_rate: Some(FrameRate::new(24, NonZeroU64::MIN)),
+                scan: Scan::Progressive,
+                codec: "h264".to_owned(),
+                container: "mov,mp4,m4a,3gp,3g2,mj2".to_owned(),
+                stream: 0,
                 colour: ColourDescription {
                     primaries: "bt709".to_owned(),
                     transfer: "bt709".to_owned(),

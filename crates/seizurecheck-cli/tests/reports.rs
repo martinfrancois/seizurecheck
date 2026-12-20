@@ -179,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "1.2");
+    assert_eq!(report["schema_version"], "1.1");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -343,6 +343,152 @@ fn the_reports_identify_the_file_by_name_size_and_sha3_256() {
             "range": "limited",
         })
     );
+}
+
+/// A broadcast delivery's QC record states the format and the frame count, so the reports give
+/// them for the file they checked: here 25 frames of MPEG-2 4:2:2 in MXF at 25 frames per
+/// second, top field first, as `generate.sh` writes `mpeg2-field-patch-tff.mxf`.
+#[test]
+fn the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf_file() {
+    let directory = scratch("the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf");
+    let json_path = directory.join("report.json");
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        fixture("mpeg2-field-patch-tff.mxf").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json_file(&json_path);
+    assert_eq!(schema_errors(&report), Vec::<String>::new());
+    let video = &report["video"];
+    assert_eq!(video["frames"], 25);
+    assert_eq!(
+        video["frame_rate"],
+        serde_json::json!({"frames_per_second": 25, "numerator": 25, "denominator": 1})
+    );
+    assert_eq!(video["scan"], "top_field_first");
+    assert_eq!(video["codec"], "mpeg2video");
+    assert_eq!(video["container"], "mxf");
+    assert_eq!(video["stream"], 0);
+    // The stored pictures the fields were measured from are the same 25 pictures.
+    let source = &report["presentation"]["source_video"];
+    assert_eq!(source["frames"], 25);
+    assert_eq!(source["scan"], "top_field_first");
+    assert_eq!(
+        labelled_values(&stdout(&output), "Video"),
+        ["25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video in mxf"]
+    );
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    assert!(
+        html.contains("100 x 64 pixels, 25 frames, 0:01.00 long"),
+        "{html}"
+    );
+    assert!(
+        html.contains("mpeg2video in mxf, video stream 0; 25 frames per second, top field first"),
+        "{html}"
+    );
+}
+
+/// A file whose frames leave the grid of every rate it states has no frame rate to give, and the
+/// reports say so rather than give the average FFmpeg states.
+#[test]
+fn the_reports_give_no_frame_rate_for_frames_off_the_grid_of_every_stated_rate() {
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-vfr.mkv").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let video = &json(&output)["video"];
+    assert_eq!(video["frames"], 5);
+    assert_eq!(video["frame_rate"], Value::Null);
+    assert_eq!(video["scan"], "progressive");
+    assert_eq!(video["codec"], "h264");
+    assert_eq!(video["container"], "matroska,webm");
+
+    let summary = stdout(&seizurecheck([
+        "--no-html".as_ref(),
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        fixture("h264-vfr.mkv").as_os_str(),
+    ]));
+    assert_eq!(
+        labelled_values(&summary, "Video"),
+        ["5 frames over 0:00.44, 16×8, no constant frame rate, progressive, h264 in matroska,webm"]
+    );
+}
+
+/// A rate that is not a whole number reads to two decimals in the summary and in full in the
+/// JSON report: 30,000/1,001 frames per second in MP4, whose time base holds it exactly.
+#[test]
+fn the_reports_give_a_fractional_frame_rate_exactly() {
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-ntsc.mp4").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let video = &json(&output)["video"];
+    assert_eq!(video["frames"], 9);
+    assert_eq!(video["frame_rate"]["numerator"], 30_000);
+    assert_eq!(video["frame_rate"]["denominator"], 1001);
+}
+
+/// FFmpeg gives an MPEG-1 elementary stream at 25 frames per second an `r_frame_rate` of 50, on
+/// whose grid every step spans two slots. The rate the file states, 25, is the one its frames
+/// follow.
+#[test]
+fn the_reports_give_the_stated_rate_where_frames_skip_every_other_slot_of_ffmpeg_s_rate() {
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("accepted-zeros-for-the-last-picture.m1v").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let video = &json(&output)["video"];
+    assert_eq!(
+        video["frame_rate"],
+        serde_json::json!({"frames_per_second": 25, "numerator": 25, "denominator": 1})
+    );
+    assert_eq!(video["codec"], "mpeg1video");
+}
+
+/// A frame lost from a constant rate leaves a slot of its grid empty, and the frames still sit
+/// on that grid, so the rate holds.
+#[test]
+fn a_frame_missing_from_a_constant_rate_keeps_the_frame_rate() {
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("h264-missing-frame.mkv").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let video = &json(&output)["video"];
+    assert_eq!(video["frames"], 8);
+    assert_eq!(
+        video["frame_rate"],
+        serde_json::json!({"frames_per_second": 25, "numerator": 25, "denominator": 1})
+    );
+    assert_eq!(video["empty_frame_slots"]["count"], 1);
 }
 
 fn assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours(file: &str, stated: bool) {
@@ -3398,7 +3544,7 @@ fn the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let summary = stdout(&output);
     assert_eq!(summary, PASS_SUMMARY);
-    assert_eq!(summary.lines().count(), 15);
+    assert_eq!(summary.lines().count(), 16);
     // Every line but a web address fits a terminal 100 columns wide.
     for line in summary.lines().filter(|line| !line.contains("https://")) {
         assert!(line.chars().count() <= 100, "{line}");
@@ -3416,6 +3562,7 @@ const PASS_SUMMARY: &str = concat!(
     "✔ Ofcom                pass\n",
     "✔ NHK/JBA              pass\n",
     "\n",
+    "Video        102 frames over 0:05.10, 64×36, no constant frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
@@ -3457,6 +3604,7 @@ const FAIL_SUMMARY: &str = concat!(
     "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
     "                                          100% of the frame (limit 25%); changes no verdict\n",
     "\n",
+    "Video        120 frames over 0:06.00, 64×36, no constant frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",

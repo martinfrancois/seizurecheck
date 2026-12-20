@@ -21,6 +21,10 @@ pub const ASSUMPTION: &str = "spatial-bob-repeat repeats rows from the same fiel
 /// rule set's failures found in the fields follow those of `frames`, its entries measured on the
 /// frames as decoded. The source picture is described with `stated`, the transfer function the
 /// file states, which the fields lose when they are measured on another display.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one part of the field measurement or of the stream it came from"
+)]
 pub fn report(
     state: PresentationState,
     stopped: Option<FieldsStopped>,
@@ -29,6 +33,7 @@ pub fn report(
     clock: Clock,
     notes: &Notes,
     stated: Transfer,
+    stream: mapping::Stream<'_>,
 ) -> Result<PresentationReport, String> {
     let locate = |frame: FrameTime| -> Result<SourceSample, String> {
         let origin = state.source_at(frame.frame).ok_or_else(|| {
@@ -98,6 +103,10 @@ pub fn report(
             None,
             notes,
             clock,
+            mapping::Stream {
+                frames: state.source_pictures,
+                ..stream
+            },
         )
         .map_err(|error| error.to_string())?,
         source_field_order: match state.field_order {
@@ -190,6 +199,12 @@ mod tests {
                 clock,
                 &Notes::default(),
                 format.colour.transfer,
+                crate::mapping::Stream {
+                    codec: "mpeg2video",
+                    container: "mxf",
+                    index: 0,
+                    frames: 3,
+                },
             )
             .expect_err("the field results are incomplete")
         };

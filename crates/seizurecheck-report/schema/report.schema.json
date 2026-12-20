@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.2"
+      "const": "1.1"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -1354,6 +1354,31 @@
         "pattern_rule"
       ]
     },
+    "Scan": {
+      "description": "Whether the frames of a video are progressive or interlaced, as each decoded picture states it.",
+      "oneOf": [
+        {
+          "description": "Every frame is progressive.",
+          "type": "string",
+          "const": "progressive"
+        },
+        {
+          "description": "Every frame is interlaced, its top field shown first.",
+          "type": "string",
+          "const": "top_field_first"
+        },
+        {
+          "description": "Every frame is interlaced, its bottom field shown first.",
+          "type": "string",
+          "const": "bottom_field_first"
+        },
+        {
+          "description": "The frames do not all state the same: progressive and interlaced material, or both\nfield orders, in one stream.",
+          "type": "string",
+          "const": "mixed"
+        }
+      ]
+    },
     "Sha3Digest": {
       "description": "A SHA3-256 digest as 64 lowercase hexadecimal digits.",
       "type": "string",
@@ -1524,12 +1549,20 @@
       ]
     },
     "Video": {
-      "description": "What was decoded from the file.",
+      "description": "What was decoded from the file: the size, the number of frames and the format of the video\nstream, so that a record of the check can be matched against what was delivered. Why:\n`docs/adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md`.",
       "type": "object",
       "properties": {
+        "codec": {
+          "description": "FFmpeg's name for the codec of the video stream, for example `h264` or `mpeg2video`.",
+          "type": "string"
+        },
         "colour": {
           "description": "The colour description the analysis used.",
           "$ref": "#/$defs/ColourDescription"
+        },
+        "container": {
+          "description": "FFmpeg's name for the container format, for example `mxf` or `mov,mp4,m4a,3gp,3g2,mj2`.",
+          "type": "string"
         },
         "duration": {
           "description": "From the start of the first frame to the end of the last, or null when decoding stopped\nafter a time range that ended before the file did.",
@@ -1553,10 +1586,37 @@
             }
           ]
         },
+        "frame_rate": {
+          "description": "The frame rate on whose grid every frame sits, as FFmpeg gives it for the stream or as\nthe file states it. A frame lost from the grid leaves a slot empty and keeps the rate, as\n`empty_frame_slots` says. Null for an animated image, whose frames last as long as each\nstates, and for frames that sit on no stated rate's grid, as in a recording with a\nvariable frame rate.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FrameRate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "frames": {
+          "description": "How many frames the analysis measured. For a check of the whole file that is every\nframe the file shows, and a file cut at a frame boundary has fewer than expected. For a\ntime range it is the frames from the start of the margin before to the end of the margin\nafter, and for a looping animated image every pass the analysis measured. Under\n`presentation`, the number of source pictures.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
         "height": {
           "description": "Frame height in pixels.",
           "type": "integer",
           "format": "uint32",
+          "minimum": 0
+        },
+        "scan": {
+          "description": "Whether the decoded frames are progressive or interlaced, and which field comes first,\nas each picture states it.",
+          "$ref": "#/$defs/Scan"
+        },
+        "stream": {
+          "description": "The index of the analysed video stream among the file's streams, counted from 0 as FFmpeg\ncounts them.",
+          "type": "integer",
+          "format": "uint64",
           "minimum": 0
         },
         "unstated_length": {
@@ -1580,6 +1640,11 @@
       "required": [
         "width",
         "height",
+        "frames",
+        "scan",
+        "codec",
+        "container",
+        "stream",
         "colour"
       ]
     },

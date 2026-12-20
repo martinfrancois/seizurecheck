@@ -2,13 +2,16 @@
 //! fails and how many rule sets it fails, and the exit code. Then one aligned block per rule set
 //! in the order of `RULE_SETS`, by its short name: its verdict, and for a fail the time span of
 //! its first failure, what failed with each measured value against its limit, and how many more
-//! failures the reports hold; under it each warning. Then a footer of labelled lines: what about
-//! the file the verdicts do not cover, the viewing condition, what seizurecheck does not check,
-//! where the full report is and where the output is explained. The editions, analysis versions,
-//! clauses, how transitions make flashes, the interpretations and their lenient readings, the
-//! evidence notes and the photometric model are in the HTML and JSON reports. Why:
+//! failures the reports hold; under it each warning. Then a footer of labelled lines: the frame
+//! count and format of the video, what about the file the verdicts do not cover, the viewing
+//! condition, what seizurecheck does not check, where the full report is and where the output
+//! is explained. The editions, analysis versions, clauses, how transitions make flashes, the
+//! interpretations and their lenient readings, the evidence notes and the photometric model are
+//! in the HTML and JSON reports. Why:
 //! `docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md`, which
-//! narrows `docs/adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md`.
+//! narrows `docs/adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md`,
+//! and, for the line of the video,
+//! `docs/adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md`.
 //!
 //! A verdict is a symbol and a word, ✘ fail or ✔ pass, so the summary reads the same without
 //! colour. The verdict line and the rule sets' names are bold, and a verdict's symbol is red or
@@ -82,6 +85,9 @@ impl FullReport {
 pub struct Context<'a> {
     /// The exit code of the run.
     pub exit_code: u8,
+    /// The frames measured and the format of the video, as
+    /// [`seizurecheck_report::Video::in_brief_words`] gives them.
+    pub video: &'a str,
     /// The viewing condition the verdicts assume.
     pub viewing_condition: &'a ViewingCondition,
     /// Things about the file a reader must know, such as other video streams.
@@ -108,6 +114,7 @@ pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
         let _ = writeln!(text, "{row}");
     }
     text.push('\n');
+    labelled(&mut text, "Video", context.video);
     for notice in &context.notices {
         labelled(&mut text, "Note", notice);
     }
