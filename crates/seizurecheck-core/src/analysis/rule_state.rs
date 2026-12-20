@@ -458,6 +458,7 @@ impl RuleState {
             counting_for[state.counting] == counting_idx
                 && (judges_luminance || state.kind != FlashKind::Luminance)
         };
+        let fail_runs = self.runs_over_the_flash_limit();
         for kind_index in 0..self.kinds.len() {
             if !reads(&self.kinds[kind_index]) {
                 continue;
@@ -465,10 +466,16 @@ impl RuleState {
             let flash = &self.rule_set.luminance_flash;
             let region_pixels = self.region_pixels(frame_pixels);
             if let Some(extended) = &mut self.extended[kind_index] {
-                let runs = runs_over(extended.near_limit());
-                let near = if flash.area.is_exceeded(hist_totals[runs - 1], region_pixels) {
+                let rule = extended.rule();
+                let runs = runs_over(rule.near_limit());
+                let near = if rule.is_near(
+                    &flash.area,
+                    hist_totals[runs - 1],
+                    hist_totals[fail_runs - 1],
+                    region_pixels,
+                ) {
                     let area =
-                        near_area.expect("batch precomputed near area when active exceeds limit");
+                        near_area.expect("batch precomputed near area when the frame may be near");
                     area.bounds.map(|bounds| Near {
                         area_pixels: area.pixels,
                         bounds,
@@ -481,7 +488,6 @@ impl RuleState {
         }
         let flash = &self.rule_set.luminance_flash;
         let region_pixels = self.region_pixels(frame_pixels);
-        let fail_runs = self.runs_over_the_flash_limit();
         for kind_index in 0..self.kinds.len() {
             if !reads(&self.kinds[kind_index]) {
                 continue;
@@ -1102,35 +1108,61 @@ impl RuleState {
     /// Takes `frame`, which the stage of the kind of flash at `kinds[kind_index]` counted, into
     /// that kind's warning for extended flashing.
     fn track_extended_flashing(&mut self, kind_index: usize, frame: &mut CountedFrame<'_>) {
-        // The same limits `luminance_limits_asked` and `red_limits_asked` give the counter, so
-        // the ring read is the one asked for.
-        let Some(runs) = self.extended[kind_index]
+        let Some(rule) = self.extended[kind_index]
             .as_ref()
-            .map(|extended| runs_over(extended.near_limit()))
+            .map(ExtendedFlashingState::rule)
         else {
             return;
         };
-        let flash = &self.rule_set.luminance_flash;
-        let near = if let Some(pixels) = frame.active_pixels(runs)
-            && (pixels == 0
-                || (flash.area_test() == AreaTest::FlashArea
-                    && !flash
-                        .area
-                        .is_exceeded(pixels, self.region_pixels(frame.pixels()))))
-        {
-            None
-        } else {
-            // A warning rests on no lenient reading.
-            let area = frame.area_with(runs);
-            self.measure(self.kinds[kind_index].kind, area, runs, frame)
-                .map(|over| Near {
-                    area_pixels: over.area_pixels,
-                    bounds: over.bounds,
-                })
-        };
+        let near = self.near_the_limit(self.kinds[kind_index].kind, rule, frame);
         if let Some(extended) = &mut self.extended[kind_index] {
             extended.track(frame.counted.arrival.at, near, frame.is_reported());
         }
+    }
+
+    /// The flash area of `frame` when it is near the limit of `rule` for flashes of `kind`: the
+    /// pixels with the rule's runs, when they are over the area limit or the pixels over the
+    /// count limit are over the rule's share of the region. A warning rests on no lenient
+    /// reading.
+    fn near_the_limit(
+        &self,
+        kind: FlashKind,
+        rule: ExtendedFlashing,
+        frame: &mut CountedFrame<'_>,
+    ) -> Option<Near> {
+        // The same limits `luminance_limits_asked` and `red_limits_asked` give the counter, so
+        // the ring read is the one asked for.
+        let runs = runs_over(rule.near_limit());
+        let flash = &self.rule_set.luminance_flash;
+        let region_pixels = self.region_pixels(frame.pixels());
+        if let Some(pixels) = frame.active_pixels(runs)
+            && (pixels == 0
+                || (flash.area_test() == AreaTest::FlashArea
+                    && !rule.may_be_near(&flash.area, pixels, region_pixels)))
+        {
+            return None;
+        }
+        let area = frame.area_with(runs);
+        if let Some(over) = self.measure(kind, area, runs, frame) {
+            return Some(Near {
+                area_pixels: over.area_pixels,
+                bounds: over.bounds,
+            });
+        }
+        let fail_runs = self.runs_over_the_flash_limit();
+        let over_pixels = frame
+            .active_pixels(fail_runs)
+            .unwrap_or_else(|| frame.area_with(fail_runs).pixels);
+        if !rule
+            .over_the_count_limit
+            .is_exceeded(over_pixels, region_pixels)
+        {
+            return None;
+        }
+        area.bounds.map(|bounds| Near {
+            area_pixels: area.pixels,
+            bounds,
+        })
     }
 }
 

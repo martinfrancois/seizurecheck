@@ -1302,15 +1302,12 @@ impl Analyzer {
                 let stage = &self.countings[ci];
                 // Only compute `near_area` in Phase 1 on intermediate frames `0..k_safe - 1`;
                 // frame `k_safe - 1` computes `near_area` lazily in Phase 2 ONLY when `hist_total_at(np)`
-                // actually exceeds `area_checks`!
+                // actually passes `near_area_may_matter`!
                 for (f, need) in need_near_area[bpos].iter_mut().enumerate().take(k_safe - 1) {
                     let step = f + 1;
                     *need = if step <= np {
                         let active = stage.counter.hist_total_at(np - step).unwrap_or(u64::MAX);
-                        stage
-                            .area_checks
-                            .iter()
-                            .any(|&(limit, region)| limit.is_exceeded(active, region))
+                        self.near_area_may_matter(ci, active)
                     } else {
                         true
                     };
@@ -6444,10 +6441,7 @@ impl Analyzer {
                 if let Some(np) = plan.near_place[bpos]
                     && (is_last_f || plan.spill_ok)
                 {
-                    let near_exceeds = self.countings[ci]
-                        .area_checks
-                        .iter()
-                        .any(|&(limit, region)| limit.is_exceeded(active_near, region));
+                    let near_exceeds = self.near_area_may_matter(ci, active_near);
                     if near_exceeds {
                         if plan.spill_ok {
                             if let Some(rel_idx) =
