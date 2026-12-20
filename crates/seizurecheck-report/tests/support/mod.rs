@@ -56,6 +56,7 @@ pub fn video() -> Video {
         },
         empty_frame_slots: None,
         unstated_length: None,
+        start_left_out: None,
     }
 }
 

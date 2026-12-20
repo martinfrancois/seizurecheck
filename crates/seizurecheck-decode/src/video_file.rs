@@ -231,6 +231,26 @@ fn stated_by_the_image(
     })
 }
 
+/// Notes what the source left out of the start of its stream. An MPEG stream is read in one
+/// pass, so its source holds the whole count, and the counts never go down on a later pass.
+fn note_left_out(notes: &mut Notes, source: &Source) {
+    notes.zero_stuffing = source.zero_stuffing().or(notes.zero_stuffing);
+    let left_out = source.left_out();
+    notes.packets_before_the_first_sequence_header = left_out
+        .packets_before_the_first_sequence_header
+        .max(notes.packets_before_the_first_sequence_header);
+    notes.b_pictures_without_a_forward_reference = left_out
+        .b_pictures_without_a_forward_reference
+        .max(notes.b_pictures_without_a_forward_reference);
+    notes.last_picture_cut_short |= left_out.last_picture_cut_short;
+    notes.packets_before_the_first_random_access_picture = source
+        .left_out_before_the_first_random_access_picture()
+        .max(notes.packets_before_the_first_random_access_picture);
+    notes.leading_pictures_left_out = source
+        .leading_pictures_left_out()
+        .or(notes.leading_pictures_left_out);
+}
+
 /// What the decoder notes before the first frame: the packets without data it passed over to
 /// reach it, the delays it rounds, the delays of 0 that FFmpeg lengthens, and whether the format
 /// states the length.
@@ -429,6 +449,16 @@ impl VideoFile {
         };
         let packets_without_data = source.packets_without_data();
         let length_unstated = facts.length_unstated;
+        let mut notes = opening_notes(packets_without_data, &timing, zero_delays, length_unstated);
+        note_left_out(&mut notes, &source);
+        notes.start_left_out_length = (notes.start_left_out() || notes.start_possibly_left_out())
+            .then(|| source.time_before(first.pts))
+            .flatten()
+            .and_then(|ticks| ticks.checked_mul(clock.stored_tick()))
+            .map(|pts| Timestamp {
+                pts,
+                time_base: clock.time_base(),
+            });
         let mut file = Self {
             exact_source_timestamps,
             path,
@@ -451,7 +481,7 @@ impl VideoFile {
             decoded_pictures: 0,
             pass_frames: 0,
             looping: None,
-            notes: opening_notes(packets_without_data, &timing, zero_delays, length_unstated),
+            notes,
             delays: timing.exact(),
             shown,
             slots: None,
@@ -775,16 +805,7 @@ impl VideoFile {
             let without_data = source.packets_without_data();
             let picture = source.next_picture();
             self.notes.packets_without_data += source.packets_without_data() - without_data;
-            // An MPEG stream is read in one pass, so its source holds the whole count.
-            self.notes.zero_stuffing = source.zero_stuffing().or(self.notes.zero_stuffing);
-            let left_out = source.left_out();
-            self.notes.packets_before_the_first_sequence_header = left_out
-                .packets_before_the_first_sequence_header
-                .max(self.notes.packets_before_the_first_sequence_header);
-            self.notes.b_pictures_without_a_forward_reference = left_out
-                .b_pictures_without_a_forward_reference
-                .max(self.notes.b_pictures_without_a_forward_reference);
-            self.notes.last_picture_cut_short |= left_out.last_picture_cut_short;
+            note_left_out(&mut self.notes, source);
             match picture.map_err(|fault| stopped(frames, fault))? {
                 Some(picture) => return self.frame(&picture, discard),
                 None if self.repeat()? => {}

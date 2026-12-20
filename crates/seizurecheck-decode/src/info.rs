@@ -233,6 +233,17 @@ pub struct UnstatedLength {
     pub missing_at_the_end: Option<u64>,
 }
 
+/// How many pictures after the first random access picture of an H.264 or HEVC video FFmpeg left
+/// out because they are shown before it and may depend on pictures before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadingPictures {
+    /// This many, from where each picture is shown.
+    Counted(u64),
+    /// Possibly some, of a number seizurecheck cannot count, because it does not read where one of
+    /// the pictures is shown, or because one comes after a picture shown later.
+    Uncounted,
+}
+
 /// What the decoder had to decide while it read the frames. A report lists each count above
 /// zero, because each stands for a reading the file did not spell out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,6 +289,19 @@ pub struct Notes {
     /// Whether the last picture of an MPEG-2 video stops before its last macroblock row, as in
     /// a recording that stops inside a picture, and was left out.
     pub last_picture_cut_short: bool,
+    /// Packets at the start of an H.264 or HEVC video that were left out because the stream
+    /// starts inside a longer stream, as a recording cut out of a broadcast does: every packet
+    /// from the first picture up to the first random access picture. Why:
+    /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
+    pub packets_before_the_first_random_access_picture: u64,
+    /// The pictures after the first random access picture of an H.264 or HEVC video that are
+    /// shown before it and that FFmpeg left out, `None` when there were none.
+    pub leading_pictures_left_out: Option<LeadingPictures>,
+    /// How long the start of the video that was left out lasts: from the earliest time a packet
+    /// up to the first frame states to the first frame. `None` when nothing was left out there,
+    /// and when the file does not say, as a stream without times and a track with an edit list
+    /// do not.
+    pub start_left_out_length: Option<Timestamp>,
     /// The slots of the frame rate that hold no frame, when the frames of a video file sit on
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
@@ -292,4 +316,28 @@ pub struct Notes {
     /// What the end of a file shows when the selected video stream has no verified length.
     /// See [`UnstatedLength`] for the formats that get the note.
     pub unstated_length: Option<UnstatedLength>,
+}
+
+impl Notes {
+    /// Whether packets or pictures at the start of the video were left out for certain, because they
+    /// predict from pictures the file does not hold.
+    #[must_use]
+    pub fn start_left_out(&self) -> bool {
+        let leading = match self.leading_pictures_left_out {
+            Some(LeadingPictures::Counted(pictures)) => pictures > 0,
+            // The packets state a time before that of the first frame.
+            Some(LeadingPictures::Uncounted) => self.start_left_out_length.is_some(),
+            None => false,
+        };
+        self.packets_before_the_first_sequence_header > 0
+            || self.b_pictures_without_a_forward_reference > 0
+            || self.packets_before_the_first_random_access_picture > 0
+            || leading
+    }
+
+    /// Whether pictures at the start may have been left out, which seizurecheck cannot tell.
+    #[must_use]
+    pub fn start_possibly_left_out(&self) -> bool {
+        self.leading_pictures_left_out == Some(LeadingPictures::Uncounted) && !self.start_left_out()
+    }
 }

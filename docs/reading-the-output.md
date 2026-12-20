@@ -132,7 +132,9 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 [one more sentence](#when-a-failure-may-come-from-motion).
 
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
-answer, when you check a [time range](#checking-a-time-range). "Video" gives how many frames
+answer, when you check a [time range](#checking-a-time-range). "Left out" is there when
+seizurecheck could not analyse the [start of a recording](#a-recording-that-starts-inside-a-stream).
+"Video" gives how many frames
 seizurecheck measured and how long they last, the frame size, the frame rate, whether the frames
 are progressive or interlaced and which field comes first, and the codec and the container by
 FFmpeg's names. The frame rate is "no constant frame rate" when the frames do not sit on the grid
@@ -882,6 +884,25 @@ whose metadata has no end. To check such a file, write it again with the index, 
 flag. An FLV file of GStreamer's `flvmux` pads its metadata with a string longer than FFmpeg's
 reader takes; seizurecheck reads such a file where its metadata states the size the file has. Why:
 [ADR 0234](adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md).
+
+### A recording that starts inside a stream
+
+A capture of a broadcast starts where the recorder did, and its first pictures predict from
+pictures the file does not hold. In H.264, HEVC, MPEG-1 and MPEG-2 video seizurecheck leaves those
+out and analyses the frames from the first one it can decode whole. The summary then says under its
+first line, next to "Left out", how long the part left out is, and the HTML report says it under
+the counts. The JSON report has it in `video.start_left_out`, whose `length` is null where the
+file does not say how long the part is. Where seizurecheck cannot tell whether pictures were left
+out, the line says that possibly some were, and `certain` is false. Each verdict lists what was left
+out as an interpretation.
+
+A pass says nothing about that part, and a player may show pictures from it. Its flashes count
+nowhere, not even with those of the frames right after it. The times of the report count from the
+first frame analysed. To cover the start of the programme, check a recording that begins earlier.
+Why:
+[ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md)
+and
+[ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md).
 
 ### A recording that stops inside a packet
 

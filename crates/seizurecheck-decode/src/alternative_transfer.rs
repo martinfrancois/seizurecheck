@@ -193,31 +193,30 @@ impl Transfers {
 /// the set states none, wherever a set comes into use, as at the first picture
 /// (`hevc_frame_start` in `libavcodec/hevc/hevcdec.c`), and the one before elsewhere.
 fn values(payload: &[u8]) -> Vec<u8> {
+    messages(payload)
+        .filter(|&(kind, _)| kind == ALTERNATIVE_TRANSFER_CHARACTERISTICS)
+        .filter_map(|(_, message)| message.first().copied())
+        .collect()
+}
+
+/// The messages of an SEI unit's payload, without the bytes that keep start codes out: each
+/// with its type and its bytes, up to the stop bit or the first message that does not fit.
+pub(crate) fn messages(payload: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
     /// The last byte of a unit: its stop bit.
     const STOP: u8 = 0x80;
-    let mut found = Vec::new();
     let mut rest = payload;
-    while rest.len() > 1 || rest.first().is_some_and(|&byte| byte != STOP) {
-        let Some((kind, after)) = number(rest) else {
-            break;
-        };
-        let Some((size, after)) = number(after) else {
-            break;
-        };
-        let Some((message, after)) = usize::try_from(size)
-            .ok()
-            .and_then(|size| after.split_at_checked(size))
-        else {
-            break;
-        };
-        if kind == ALTERNATIVE_TRANSFER_CHARACTERISTICS
-            && let Some(&value) = message.first()
-        {
-            found.push(value);
+    std::iter::from_fn(move || {
+        if rest.len() <= 1 && rest.first().is_none_or(|&byte| byte == STOP) {
+            return None;
         }
+        let (kind, after) = number(rest)?;
+        let (size, after) = number(after)?;
+        let (message, after) = usize::try_from(size)
+            .ok()
+            .and_then(|size| after.split_at_checked(size))?;
         rest = after;
-    }
-    found
+        Some((kind, message))
+    })
 }
 
 /// A payload type or size: bytes of 255 that add up, then the last byte.

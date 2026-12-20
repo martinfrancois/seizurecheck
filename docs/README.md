@@ -662,13 +662,13 @@ Platform, language and decoding:
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a
-  file; narrowed by ADR 0191, ADR 0198 and ADR 0202
+  file; narrowed by ADR 0191, ADR 0198, ADR 0202 and ADR 0443
 - [ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md):
   seizurecheck analyses files as real tools write them; a file players would refuse or play with
   problems, and structure no tool writes where a simple check finds it, is refused with its
   reason and where in the file it is; no new reading gives a verdict on what is left of a
   damaged file, the existing ones stay, and crafting that only a large effort could detect is a
-  documented limit
+  documented limit; narrowed by ADR 0443
 - [ADR 0081](adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md): rotation,
   pixel shape and container cropping are not applied; narrowed by ADR 0204, ADR 0212, ADR 0365
   and ADR 0436
@@ -757,6 +757,9 @@ Platform, language and decoding:
 - [ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
   an MPEG-1 or MPEG-2 recording cut out of a longer stream is analysed from its first sequence
   header to its last whole picture, and the report names the packets and pictures left out
+- [ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md):
+  an H.264 or HEVC recording that starts inside a longer stream is analysed from its first random
+  access picture, and the report names the packets and leading pictures left out
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors, narrowed by ADR 0395
 - [ADR 0395](adr/0395-frame-threaded-decoding-with-single-thread-fallback.md): opt-in frame threads

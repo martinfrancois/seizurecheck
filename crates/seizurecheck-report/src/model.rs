@@ -377,6 +377,11 @@ pub struct Video {
     /// What the file shows about its end when the selected video stream has no verified total
     /// length or frame count. Null when the decoder gives no such note.
     pub unstated_length: Option<UnstatedLength>,
+    /// The start of the video that was not analysed, because it predicts from pictures the file
+    /// does not hold, as in a recording cut out of a longer stream. The verdicts say nothing
+    /// about it, and every time of the report counts from the first frame after it. Null when
+    /// the analysis is known to start at the start of the video.
+    pub start_left_out: Option<StartLeftOut>,
 }
 
 /// The timecode a file states for its first frame, and how the report counts on from it. Why:
@@ -438,6 +443,19 @@ pub struct UnstatedLength {
     /// end of the file: the stream was cut after a frame coded ahead of frames shown before it.
     /// Null when the order shows no such hole or cannot tell.
     pub missing_at_the_end: Option<u64>,
+}
+
+/// The start of a video that was left out of the analysis. Why:
+/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`
+/// and `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct StartLeftOut {
+    /// Whether pictures were left out for certain. False when FFmpeg may have left some out and
+    /// seizurecheck cannot tell, as it does not read where each picture is shown.
+    pub certain: bool,
+    /// How long it lasts: from the earliest time the file states for a picture before the first
+    /// frame analysed to that frame. Null when the file states no such time.
+    pub length: Option<Time>,
 }
 
 /// The slots of the grid of a video's frame rate that hold no frame, while the frames around

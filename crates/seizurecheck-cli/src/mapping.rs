@@ -1266,7 +1266,28 @@ pub fn video(
             .map(|unstated| report::UnstatedLength {
                 missing_at_the_end: unstated.missing_at_the_end,
             }),
+        start_left_out: (notes.start_left_out() || notes.start_possibly_left_out())
+            .then(|| {
+                notes
+                    .start_left_out_length
+                    .map(length)
+                    .transpose()
+                    .map(|length| report::StartLeftOut {
+                        certain: notes.start_left_out(),
+                        length,
+                    })
+            })
+            .transpose()?,
     })
+}
+
+/// A length of time that is no time of the report, which would count from the first frame.
+fn length(ticks: Timestamp) -> Result<report::Time, MappingError> {
+    let numerator = u64::try_from(ticks.pts)
+        .ok()
+        .and_then(|pts| pts.checked_mul(u64::from(ticks.time_base.numerator())))
+        .ok_or_else(|| error("a length is negative or too long to write exactly"))?;
+    Ok(report::Time::new(numerator, denominator(ticks.time_base)))
 }
 
 /// The timecode `start` of the first frame, and how the clock counts on from it.

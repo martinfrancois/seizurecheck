@@ -16,7 +16,7 @@ use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
     Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
     PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
-    StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
+    StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
     ViewingCondition, Warning, WarningKind, WindowSize,
 };
 
@@ -70,6 +70,7 @@ pub(crate) struct Page {
     flashes: &'static str,
     interpretations: String,
     time_range: Option<String>,
+    start_left_out: Option<String>,
     empty_frame_slots: Option<String>,
     unstated_length: Option<String>,
     not_covered: NotCovered,
@@ -281,6 +282,11 @@ impl Page {
             flashes: TRANSITIONS_MAKE_FLASHES,
             interpretations: interpretation_count(&report.rule_sets),
             time_range: report.time_range.map(time_range_note),
+            start_left_out: report
+                .video
+                .start_left_out
+                .as_ref()
+                .map(|start| format!("Left out: {}", start_left_out_note(start))),
             empty_frame_slots: report
                 .video
                 .empty_frame_slots
@@ -384,6 +390,25 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
          slot lost its frame, or shows the frame before it for longer. A file can lose a frame \
          and still decode without an error, and a lost frame can be one that flashes, so a pass \
          says nothing about these slots."
+    )
+}
+
+/// The note on the start of a video that was left out of the analysis, to follow "Left out".
+pub(crate) fn start_left_out_note(start: &StartLeftOut) -> String {
+    if !start.certain {
+        return "possibly pictures at the start of the video. seizurecheck cannot tell whether some \
+                predict from pictures the file does not hold, as in a recording cut out of a longer \
+                stream, which FFmpeg leaves out. The verdicts say nothing about such pictures."
+            .to_owned();
+    }
+    let what = start.length.map_or_else(
+        || "the start of the video".to_owned(),
+        |length| format!("the first {} of the video", format::time(length)),
+    );
+    format!(
+        "{what}, which predicts from pictures the file does not hold, as in a recording cut out \
+         of a longer stream. The verdicts say nothing about it. They cover the frames after it, \
+         and the times count from the first of those."
     )
 }
 

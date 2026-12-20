@@ -1441,6 +1441,30 @@
         "time"
       ]
     },
+    "StartLeftOut": {
+      "description": "The start of a video that was left out of the analysis. Why:\n`docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`\nand `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.",
+      "type": "object",
+      "properties": {
+        "certain": {
+          "description": "Whether pictures were left out for certain. False when FFmpeg may have left some out and\nseizurecheck cannot tell, as it does not read where each picture is shown.",
+          "type": "boolean"
+        },
+        "length": {
+          "description": "How long it lasts: from the earliest time the file states for a picture before the first\nframe analysed to that frame. Null when the file states no such time.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "certain"
+      ]
+    },
     "StartTimecode": {
       "description": "The timecode a file states for its first frame, and how the report counts on from it. Why:\n`docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.",
       "type": "object",
@@ -1709,6 +1733,17 @@
         "scan": {
           "description": "Whether the decoded frames are progressive or interlaced, and which field comes first,\nas each picture states it.",
           "$ref": "#/$defs/Scan"
+        },
+        "start_left_out": {
+          "description": "The start of the video that was not analysed, because it predicts from pictures the file\ndoes not hold, as in a recording cut out of a longer stream. The verdicts say nothing\nabout it, and every time of the report counts from the first frame after it. Null when\nthe analysis is known to start at the start of the video.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartLeftOut"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "stream": {
           "description": "The index of the analysed video stream among the file's streams, counted from 0 as FFmpeg\ncounts them.",

@@ -368,11 +368,19 @@ seizurecheck refuses a file that falls short of it as damaged.
 _Avoid_: Declared length, expected duration
 
 **Cut recording**:
-An MPEG-1 or MPEG-2 video that was cut out of a longer stream, as a capture of a broadcast is:
-it starts inside a sequence, before its first sequence header, or stops inside its last
-picture. Where seizurecheck can tell the cut from damage, it analyses the whole pictures between
-the cuts, and a verdict lists what was left out at each end as an interpretation.
+A video that was cut out of a longer stream, as a capture of a broadcast is. An MPEG-1 or MPEG-2
+video starts inside a sequence, before its first sequence header, or stops inside its last
+picture. An H.264 or HEVC video starts before its first random access picture. Where
+seizurecheck can tell the cut from damage, it analyses the whole pictures between the cuts, and a
+verdict lists what was left out at each end as an interpretation.
 _Avoid_: Damaged file, truncated file, partial file
+
+**Random access picture**:
+A picture of an H.264 or HEVC stream that decoding can start at, with every picture after it in
+output order shown whole: an IDR picture, an H.264 picture of I slices alone after a recovery
+point message with a recovery frame count of 0 and the exact match flag, or an HEVC broken link
+access or clean random access picture. A cut recording is analysed from its first one.
+_Avoid_: I-frame, sync point
 
 **Evidence note**:
 A statement that a limit's number has little published evidence behind it, kept with the limit so
