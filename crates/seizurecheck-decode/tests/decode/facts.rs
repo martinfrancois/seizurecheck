@@ -76,6 +76,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             frame_count: Some(9),
             stated_field_order: Some(FieldOrder::Progressive),
             sample_aspect_ratio: None,
+            pixel_shape_in_a_picture_header: false,
             display_matrix: None,
             container_crop: None,
             animated_image: false,

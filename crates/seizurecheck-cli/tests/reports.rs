@@ -2387,7 +2387,10 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
             "h264-rotated-90-sar-4-3.mp4",
             "picture-turned-as-the-file-asks",
         ),
-        ("h264-rotated-90-sar-4-3.mp4", "pixel-shape-not-applied"),
+        (
+            "h264-rotated-90-sar-4-3.mp4",
+            "picture-stretched-to-square-pixels",
+        ),
     ] {
         let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
 
@@ -2757,7 +2760,8 @@ fn the_interpretation_of_a_turned_file_says_how_the_picture_is_turned() {
                 turned[0]["title"]
             );
             assert!(
-                !interpretation_ids(entry).contains(&"pixel-shape-not-applied".to_owned()),
+                !interpretation_ids(entry)
+                    .contains(&"picture-stretched-to-square-pixels".to_owned()),
                 "{file}"
             );
         }

@@ -2144,7 +2144,7 @@ pub struct PresentationReport {
     pub model: PresentationModel,
     /// What the reconstruction assumes about presentation, without identifying a player.
     pub assumption: String,
-    /// Stored-picture format before reconstruction.
+    /// Stored-picture format before reconstruction, at the size a player shows the pictures.
     pub source_video: Video,
     /// Source field order used by this fixed-order model.
     pub source_field_order: PresentationOrder,

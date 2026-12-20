@@ -5,6 +5,8 @@
 
 use seizurecheck_core::frame::{ChromaSubsampling, Frame, FrameFormat, Pixels};
 
+use crate::pixel_shape::stored_at;
+
 /// How a player turns or mirrors the stored picture before it shows it, by multiples of 90
 /// degrees, which moves pixels without changing them.
 ///
@@ -212,29 +214,46 @@ impl Orientation {
     /// the subsampling. The field order stays the stored frame's, as FFmpeg's `transpose`,
     /// `hflip` and `vflip` filters keep it: the field presentation reads it before the turn, on
     /// the stored rows, and nothing reads it after.
+    #[cfg(test)]
     pub(crate) fn show(self, frame: &Frame) -> Frame {
+        let format = frame.format();
+        self.show_square(frame, (format.width, format.height))
+    }
+
+    /// `frame` as a player shows it once its pixels are square, a picture of `square` = (width,
+    /// height) before the turn: each pixel of that picture is the stored pixel under its centre,
+    /// so whole columns or rows are repeated
+    /// (`docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`),
+    /// and the turn and mirror then move those pixels without changing them.
+    pub(crate) fn show_square(self, frame: &Frame, square: (u32, u32)) -> Frame {
         let format = *frame.format();
         let width = usize::try_from(format.width).expect("a frame's width fits in usize");
         let height = usize::try_from(format.height).expect("a frame's height fits in usize");
-        let shown_format = self.shown_format(format);
+        let shown_format = self.shown_format(format, square);
         let shown = (
-            usize::try_from(shown_format.width).expect("the stored height fits in usize"),
-            usize::try_from(shown_format.height).expect("the stored width fits in usize"),
+            usize::try_from(shown_format.width).expect("a shown width fits in usize"),
+            usize::try_from(shown_format.height).expect("a shown height fits in usize"),
+        );
+        let square = (
+            usize::try_from(square.0).expect("a square width fits in usize"),
+            usize::try_from(square.1).expect("a square height fits in usize"),
         );
         // The column and row of the stored pixel shown at `x` and `y`.
         let stored = |x: usize, y: usize| {
             let (column, row) = if self.transposed { (y, x) } else { (x, y) };
+            let column = if self.columns_reversed {
+                square.0 - 1 - column
+            } else {
+                column
+            };
+            let row = if self.rows_reversed {
+                square.1 - 1 - row
+            } else {
+                row
+            };
             (
-                if self.columns_reversed {
-                    width - 1 - column
-                } else {
-                    column
-                },
-                if self.rows_reversed {
-                    height - 1 - row
-                } else {
-                    row
-                },
+                stored_at(column, square.0, width),
+                stored_at(row, square.1, height),
             )
         };
         let pixels = match frame.pixels() {
@@ -301,16 +320,25 @@ impl Orientation {
             .expect("the samples of a valid frame, moved, make a valid frame")
     }
 
-    /// The format of a frame of `format` as a player shows it.
-    pub(crate) fn shown_format(self, format: FrameFormat) -> FrameFormat {
+    /// The format of a frame of `format` as a player shows it, whose pixels made square give a
+    /// picture of `square` = (width, height) before the turn.
+    pub(crate) fn shown_format(
+        self,
+        format: FrameFormat,
+        (width, height): (u32, u32),
+    ) -> FrameFormat {
         if self.transposed {
             FrameFormat {
-                width: format.height,
-                height: format.width,
+                width: height,
+                height: width,
                 ..format
             }
         } else {
-            format
+            FrameFormat {
+                width,
+                height,
+                ..format
+            }
         }
     }
 }

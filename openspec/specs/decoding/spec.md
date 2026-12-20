@@ -32,9 +32,9 @@ timestamps, and whether the file is an animated image.
 
 The decoder SHALL report the frame rate, the duration, the number of frames, the field order, the
 shape of a pixel and the turn and mirror of the display matrix where the file states them, and
-SHALL report each as absent where it does not. The display matrix SHALL be the container's, or
-else the one FFmpeg gives the first decoded picture, such as the turn of a display orientation
-message of an H.264 or HEVC stream. This is an interpretation, recorded in ADR 0432.
+SHALL report each as absent where it does not. The display matrix and the shape of a pixel SHALL
+each be the container's, or else the one FFmpeg gives the first decoded picture. This is an
+interpretation, recorded in ADR 0432 and ADR 0436.
 
 #### Scenario: A file that states rate, duration and frame count
 
@@ -831,13 +831,13 @@ decoded as video: when the library prefers one, the first video stream of the fi
 - **WHEN** the library's pick is an attached picture and streams 0 and 2 are video streams
 - **THEN** stream 0 is decoded
 
-### Requirement: The picture is turned and mirrored as the file asks, not stretched or de-interlaced
+### Requirement: The picture is stretched to square pixels and turned as the file asks, not resampled or de-interlaced
 
-`VideoFile` SHALL yield the frames as stored. `PresentedVideo` SHALL yield every frame turned and
-mirrored as the display matrix asks, whether the container states it or the decoded pictures
-carry it, and neither SHALL resample a frame or apply the pixel shape. `VideoFile` SHALL yield
-interlaced frames as stored, with the field order of the first frame in the frame format, and
-SHALL count later frames whose field order differs.
+`VideoFile` SHALL yield the frames as stored. `PresentedVideo` SHALL make each frame's pixels
+square by repeating whole stored columns or rows, then turn and mirror it as the display matrix
+asks, from the container or the pictures. Neither SHALL resample a frame. `VideoFile` SHALL
+yield interlaced frames as stored, with the field order of the first frame in the frame format,
+and SHALL count later frames whose field order differs. This is an interpretation, recorded in ADR 0365 and ADR 0436.
 
 #### Scenario: A rotated file with non-square pixels
 
@@ -846,6 +846,8 @@ SHALL count later frames whose field order differs.
 - **THEN** the display matrix is reported as a transpose with the columns reversed, and the pixel
   shape as 4:3
 - **AND** the stored frames are 16 by 8 pixels
+- **AND** `PresentedVideo` yields frames of 8 by 21 pixels, in which the stored columns 1, 4, 8,
+  11 and 14 are shown twice and every sample is a stored one
 
 #### Scenario: Each turn and mirror stated in the pictures
 
@@ -855,6 +857,19 @@ SHALL count later frames whose field order differs.
 - **THEN** each frame `PresentedVideo` yields has the format and the samples of the frame the
   `ffmpeg` program 9.0.2 shows for the container's display matrix that turns and mirrors the same
   way
+
+#### Scenario: A pixel shape that only a PNG header states
+
+- **WHEN** an APNG file of 16 by 16 pixels whose pHYs chunk states pixels that are not square is
+  opened
+- **THEN** the pixel shape is reported as absent and as stated only in a picture header
+- **AND** `PresentedVideo` yields frames of 16 by 16 pixels
+
+#### Scenario: A pixel shape that stretches the picture more than 4 times
+
+- **WHEN** a file of 16 by 16 pixels of 5:1 is opened
+- **THEN** the pixel shape is reported as 5:1
+- **AND** `PresentedVideo` yields frames of 16 by 16 pixels
 
 #### Scenario: Interlaced video
 

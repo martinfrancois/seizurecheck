@@ -1123,7 +1123,7 @@
           "minimum": 0
         },
         "source_video": {
-          "description": "Stored-picture format before reconstruction.",
+          "description": "Stored-picture format before reconstruction, at the size a player shows the pictures.",
           "$ref": "#/$defs/Video"
         },
         "stopped": {

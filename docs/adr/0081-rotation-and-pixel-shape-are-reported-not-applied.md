@@ -18,6 +18,10 @@ Narrowed by [ADR 0365](0365-the-picture-is-turned-and-mirrored-as-the-file-asks.
 and mirror a container's display matrix asks for are applied, and a matrix that asks for more
 gets no verdict, while the pixel shape stays reported and not applied.
 
+Narrowed by [ADR 0436](0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md):
+the pixel shape is applied by repeating whole stored columns or rows, and a shape that stretches
+the picture more than 4 times gets no verdict.
+
 ## Context and Problem Statement
 
 A file can ask a player to change the stored picture before showing it: turn it by a multiple of

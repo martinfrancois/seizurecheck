@@ -3,7 +3,7 @@
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{DisplayMatrix, Notes, Options, PlayCount, VideoInfo};
+use seizurecheck_decode::{DisplayMatrix, Notes, Options, PlayCount, VideoInfo, pixel_shape};
 use seizurecheck_report::{Interpretation, LenientReading, Time};
 
 use crate::mapping::Clock;
@@ -101,7 +101,7 @@ pub fn interpretations(
     }
     found.extend(one_of_several_streams(info));
     found.extend(picture_turned(info));
-    found.extend(pixels_as_stored(info));
+    found.extend(pixels_made_square(info));
     found
 }
 
@@ -230,21 +230,59 @@ fn picture_turned(info: &VideoInfo) -> Option<Interpretation> {
     ))
 }
 
-/// A pixel shape the file states, which the analysis did not apply.
-fn pixels_as_stored(info: &VideoInfo) -> Option<Interpretation> {
-    info.sample_aspect_ratio
-        .is_some_and(|ratio| ratio.numerator != ratio.denominator)
-        .then(|| {
-            interpretation(
-                "pixel-shape-not-applied",
-                "the stored pixels, not stretched to the shape the file states",
-                "The file states pixels that are not square, and the analysis measured the \
-                 stored pixels as square ones. A stretch changes no share of the frame and no \
-                 luminance, but stripes can measure finer or coarser than they are shown."
-                    .to_owned(),
-                "docs/adr/0081-rotation-and-pixel-shape-are-reported-not-applied.md",
-            )
-        })
+/// A pixel shape the file states that is not square, which the analysis applied by repeating
+/// whole columns or rows. A shape so near square that the stretched size rounds to the stored one
+/// repeats none and gets no interpretation.
+fn pixels_made_square(info: &VideoInfo) -> Option<Interpretation> {
+    let stored = (info.format.width, info.format.height);
+    let shape = info
+        .sample_aspect_ratio
+        .filter(|&shape| pixel_shape::square_size(Some(shape), stored.0, stored.1) != stored)?;
+    let repeated = if shape.numerator > shape.denominator {
+        "columns"
+    } else {
+        "rows"
+    };
+    Some(interpretation(
+        "picture-stretched-to-square-pixels",
+        "the picture stretched to square pixels as the file asks",
+        format!(
+            "The file states a pixel shape of {}:{}, width to height, and the analysis repeated \
+             whole {repeated} to make the pixels square, as a player stretches the picture, so \
+             the windows, the stripes and the places in this report are those of the picture as \
+             shown.",
+            shape.numerator, shape.denominator
+        ),
+        "docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md",
+    ))
+}
+
+/// Why a file gets no verdict for the shape of its pixels, or `None` for a file whose pixels
+/// seizurecheck makes square or that are square: a shape that only the header of a picture
+/// format states, which players disagree on, or one that stretches the picture more than
+/// [`pixel_shape::MOST_STRETCH`] times. Why:
+/// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
+pub fn pixel_shape_refusal(info: &VideoInfo) -> Option<String> {
+    if info.pixel_shape_in_a_picture_header {
+        return Some(
+            "the picture's header states that its pixels are not square. Web browsers ignore \
+             this and show square pixels, while the ffmpeg program stretches the picture, so \
+             seizurecheck cannot tell how it is shown"
+                .to_owned(),
+        );
+    }
+    let shape = info
+        .sample_aspect_ratio
+        .filter(|&shape| !pixel_shape::within_reach(shape))?;
+    Some(format!(
+        "the file states a pixel shape of {}:{}, width to height, which stretches the picture \
+         more than {most} times. seizurecheck makes pixels square by repeating whole columns or \
+         rows only for a shape that stretches the picture at most {most} times, so it cannot \
+         analyse the picture as shown",
+        shape.numerator,
+        shape.denominator,
+        most = pixel_shape::MOST_STRETCH
+    ))
 }
 
 /// Whether the file may hold two interlaced fields in a frame: the first frame, which every frame
@@ -455,7 +493,7 @@ mod tests {
 
     use seizurecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
     use seizurecheck_decode::{
-        Notes, Options, PlacedFrames, PlayCount, VideoFile, VideoInfo, ZeroStuffing,
+        Notes, Options, PlacedFrames, PlayCount, Rational, VideoFile, VideoInfo, ZeroStuffing,
     };
     use seizurecheck_report::Interpretation;
 
@@ -584,6 +622,33 @@ mod tests {
             .expect("the fixture opens")
             .info()
             .clone()
+    }
+
+    #[test]
+    fn a_pixel_shape_is_named_only_when_whole_columns_or_rows_were_repeated() {
+        // The fixture is 16 by 8 pixels. 34:33 stretches it to 16.48 pixels wide and 33:34 to
+        // 8.24 pixels high, both of which round to the stored size, so no column or row repeats.
+        let stretched = |numerator, denominator| {
+            let info = VideoInfo {
+                sample_aspect_ratio: Some(Rational {
+                    numerator,
+                    denominator,
+                }),
+                ..info_of("apng-rgb-8.apng")
+            };
+            interpretations(
+                &info,
+                &Notes::default(),
+                &Options::default(),
+                Clock { first: at(0) },
+            )
+            .iter()
+            .any(|interpretation| interpretation.id == "picture-stretched-to-square-pixels")
+        };
+        assert!(stretched(4, 3));
+        assert!(stretched(3, 4));
+        assert!(!stretched(34, 33));
+        assert!(!stretched(33, 34));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 use support::{
-    Apng, BLACK, Picture, WHITE, row_of, rule_set, scratch, seizurecheck, stderr, stdout,
+    Apng, BLACK, Picture, WHITE, fixture, row_of, rule_set, scratch, seizurecheck, stderr, stdout,
     summary_verdicts, write_apng,
 };
 
@@ -1182,4 +1182,117 @@ fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
     for text in [&html, &summary] {
         assert!(!text.contains("are balanced"), "{text}");
     }
+}
+
+/// The verdict of ITU-R BT.1702-3 on `video` under `options`, its stationary pattern, if any,
+/// and whether the verdict names the picture as stretched to square pixels.
+fn itu_pattern(directory: &Path, video: &Path, options: &[&str]) -> (String, Option<Value>, bool) {
+    let (_, report, _, _) = run(directory, video, options);
+    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let pattern = failures(entry, "pattern_area")
+        .into_iter()
+        .find(|failure| failure["kind"] == "stationary_pattern")
+        .cloned();
+    let stretched = entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .any(|interpretation| interpretation["id"] == "picture-stretched-to-square-pixels");
+    (
+        entry["verdict"].as_str().expect("a verdict").to_owned(),
+        pattern,
+        stretched,
+    )
+}
+
+/// Fine vertical stripes of HDV, 1440 x 1080 pixels of 4:3 shown as 1920 x 1080: two columns
+/// light and one dark. As stored, a period of 3 pixels is 20.1 cycles per degree from 3.2
+/// picture heights, finer than the band. A player shows each period 4 pixels wide, 15.08 cycles
+/// per degree, inside it. Why the picture is stretched:
+/// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
+#[test]
+fn fine_stripes_of_pixels_wider_than_square_are_measured_as_shown() {
+    let directory = scratch("fine_stripes_of_pixels_wider_than_square_are_measured_as_shown");
+    let wide = fixture("fine-stripes-of-pixels-4-3.nut");
+    let square = fixture("fine-stripes-of-pixels-1-1.nut");
+
+    let (verdict, pattern, stretched) = itu_pattern(&directory, &wide, &[]);
+    assert_eq!((verdict.as_str(), stretched), ("fail", true));
+    let period = &pattern.expect("a stationary pattern")["pattern"]["shortest_period"];
+    assert_eq!(period["pixels"].as_f64(), Some(4.0), "{period}");
+    assert_eq!(
+        period["cycles_per_degree"].as_f64(),
+        Some(15.08),
+        "{period}"
+    );
+
+    assert_eq!(
+        itu_pattern(&directory, &square, &[]),
+        ("pass".to_owned(), None, false)
+    );
+}
+
+/// Coarse vertical stripes of 720 x 480 pixels of 10:11, shown as 720 x 528, 88 pixels a pair,
+/// on a picture 480 by 270 mm seen from 1 m. The picture as shown is taller, so each pixel is
+/// smaller on the screen: along a scan line the coarse end of the band lies at 90.08 pixels a
+/// pair as shown and at 81.89 as stored, and the stripes count only as shown.
+#[test]
+fn coarse_stripes_of_pixels_narrower_than_square_are_measured_as_shown() {
+    let directory = scratch("coarse_stripes_of_pixels_narrower_than_square_are_measured_as_shown");
+    let narrow = fixture("coarse-stripes-of-pixels-10-11.nut");
+    let square = fixture("coarse-stripes-of-pixels-1-1.nut");
+    let far = ["--screen", "480x270mm", "--distance", "1000mm"];
+
+    let (verdict, pattern, stretched) = itu_pattern(&directory, &narrow, &far);
+    assert_eq!((verdict.as_str(), stretched), ("fail", true));
+    let period = &pattern.expect("a stationary pattern")["pattern"]["shortest_period"];
+    let pixels = period["pixels"].as_f64().expect("a period in pixels");
+    assert!((81.89..90.08).contains(&pixels), "{period}");
+
+    assert_eq!(
+        itu_pattern(&directory, &square, &far),
+        ("pass".to_owned(), None, false)
+    );
+}
+
+#[test]
+fn a_pixel_shape_that_stretches_the_picture_more_than_four_times_gets_no_verdict() {
+    let video = fixture("grey-pixels-5-1.nut");
+
+    let output = seizurecheck([video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the file states a pixel shape of 5:1, width to height, which \
+             stretches the picture more than 4 times. seizurecheck makes pixels square by \
+             repeating whole columns or rows only for a shape that stretches the picture at \
+             most 4 times, so it cannot analyse the picture as shown. There is no verdict.\n",
+            video.display()
+        )
+    );
+}
+
+/// A PNG states the size of its pixels in its pHYs chunk. Web browsers show the picture with
+/// square pixels whatever it states, and FFmpeg reads the chunk the other way round from the PNG
+/// specification, so the ffmpeg program stretches the picture the wrong way. A pixel shape that
+/// only the header of a picture format states gets no verdict. Why:
+/// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
+#[test]
+fn pixels_that_only_a_picture_header_states_as_not_square_get_no_verdict() {
+    let video = fixture("apng-pixels-not-square.apng");
+
+    let output = seizurecheck([video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the picture's header states that its pixels are not square. Web \
+             browsers ignore this and show square pixels, while the ffmpeg program stretches \
+             the picture, so seizurecheck cannot tell how it is shown. There is no verdict.\n",
+            video.display()
+        )
+    );
 }

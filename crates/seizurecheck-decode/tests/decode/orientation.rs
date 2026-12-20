@@ -264,3 +264,87 @@ fn pictures_that_ask_for_two_turns_are_not_read() {
         assert_eq!(actual, reason, "{name}");
     }
 }
+
+/// The luma of a frame of 8-bit samples.
+fn luma(frame: &Frame) -> &[u8] {
+    match frame.pixels() {
+        Pixels::PlanarYCbCr8 { y, .. } => y,
+        _ => panic!("a frame of 8-bit samples"),
+    }
+}
+
+/// A file of 16 by 8 pixels of 4:3 that asks for a turn by 90 degrees counter-clockwise. Its
+/// pixels made square give a picture of 21 by 8, which the turn shows as 8 by 21. Each pixel of
+/// that picture is the stored pixel under its centre, so the stored columns 1, 4, 8, 11 and 14
+/// are shown twice and no sample changes. Why:
+/// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
+#[test]
+fn pixels_wider_than_square_are_shown_square_by_repeating_whole_columns() {
+    let name = "h264-rotated-90-sar-4-3.mp4";
+    let video = PresentedVideo::open_with(fixture(name), &once(), Presentation::StoredPictures)
+        .expect("the fixture opens");
+    assert_eq!(video.info().shown_size(), (8, 21));
+    let shown: Vec<_> = video.map(|frame| frame.expect("a frame")).collect();
+    let stored = stored_frames(name);
+
+    assert_eq!(shown.len(), stored.len());
+    assert_ne!(shown.len(), 0);
+    let columns: Vec<usize> = (0..21).map(|column| (2 * column + 1) * 16 / 42).collect();
+    assert_eq!(
+        columns,
+        [
+            0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 14, 14, 15
+        ]
+    );
+    for (shown, stored) in shown.iter().zip(&stored) {
+        assert_eq!((shown.format().width, shown.format().height), (8, 21));
+        let shown = &planes(shown)[0];
+        let stored = luma(stored);
+        for y in 0..21 {
+            for x in 0..8 {
+                // Turned counter-clockwise: the last column of the square picture is the top row.
+                let column = columns[20 - y];
+                assert_eq!(
+                    shown[y * 8 + x],
+                    u16::from(stored[x * 16 + column]),
+                    "{x}, {y}"
+                );
+            }
+        }
+    }
+}
+
+/// An MXF file states the shape of the picture it shows, 16:9 here, and FFmpeg works out the
+/// shape of its pixels from the height the decoder gives. H.264 of 1080 lines is stored in 1088
+/// and cropped to 1080, so the pixels are square, not 136:135 as the 1088 stored lines would
+/// make them, and the picture is shown at the size it is stored.
+#[test]
+fn a_1080_line_picture_in_mxf_stated_as_16_by_9_has_square_pixels() {
+    let video = PresentedVideo::open_with(
+        fixture("h264-strobe-1080i25.mxf"),
+        &once(),
+        Presentation::StoredPictures,
+    )
+    .expect("the fixture opens");
+    assert_eq!(video.info().shown_size(), (1920, 1080));
+    let first = video.take(1).next().expect("a frame").expect("decodes");
+    assert_eq!((first.format().width, first.format().height), (1920, 1080));
+}
+
+/// FFmpeg reads a PNG's pHYs chunk the other way round from the PNG specification, and web
+/// browsers ignore it, so a shape that only the header of a picture states is not applied and is
+/// reported apart, for the command to refuse.
+#[test]
+fn a_pixel_shape_that_only_a_png_header_states_is_not_applied() {
+    let video = PresentedVideo::open_with(
+        fixture("apng-pixels-not-square.apng"),
+        &once(),
+        Presentation::StoredPictures,
+    )
+    .expect("the fixture opens");
+    assert_eq!(video.info().sample_aspect_ratio, None);
+    assert!(video.info().pixel_shape_in_a_picture_header);
+    assert_eq!(video.info().shown_size(), (16, 16));
+    let first = video.take(1).next().expect("a frame").expect("decodes");
+    assert_eq!((first.format().width, first.format().height), (16, 16));
+}
