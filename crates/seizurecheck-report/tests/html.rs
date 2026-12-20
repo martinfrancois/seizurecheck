@@ -687,7 +687,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 1.1"));
+    assert!(html.contains("JSON schema version 1.2"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -1370,5 +1370,12 @@ fn a_summary_can_list_the_failures_of_a_rule_set_from_the_earliest_start() {
             (FailureKind::RedFlash, "0:05.00".to_owned()),
             (FailureKind::LuminanceFlash, "0:05.00".to_owned()),
         ]
+    );
+}
+
+#[test]
+fn red_transition_luminances_remain_distinct_from_black() {
+    assert!(
+        html().contains("0.000549 cd/m² at saturated red and 0.000015 cd/m² at the other colour")
     );
 }

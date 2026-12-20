@@ -948,6 +948,8 @@ mod tests {
             ),
             focus: None,
             pattern: None,
+            red_transition: (kind == FailureKind::RedFlash)
+                .then_some(crate::RedTransition::NoCommonPair),
             balanced_transitions: None,
             interpretations: Vec::new(),
             rests_on_interpretation: false,

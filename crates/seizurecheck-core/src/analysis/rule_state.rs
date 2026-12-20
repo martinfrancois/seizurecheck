@@ -682,7 +682,8 @@ impl RuleState {
                 }
                 None => fail,
             };
-            let gated = gate.pass(combined);
+            let mut gated = gate.pass(combined);
+            self.check_red_onset(&mut gated);
             if is_red {
                 self.kinds[kind_index].last_red_failure =
                     gated.map(|f| (f, synchronized.is_some()));
@@ -910,6 +911,21 @@ impl RuleState {
         );
     }
 
+    /// When two small bursts cease to cover the changes, a count from
+    /// earlier frames can fail without any new transition in the flash area.
+    fn check_red_onset(&self, failure: &mut Option<Failure>) {
+        if let Some(failure) = failure
+            && failure.kind == FlashKind::Red
+            && failure.red_transition.is_none()
+            && self
+                .small_bursts
+                .as_ref()
+                .is_some_and(|[_, red]| red.previously_within_limit)
+        {
+            failure.red_transition = Some(super::RedTransition::NoCommonPair);
+        }
+    }
+
     /// Takes `frame` into the failures of the flash limit for the kind of
     /// flash at `kinds[kind_index]`. A failure at the frame opens or extends
     /// a span when the result reports the frame, and no failure closes the
@@ -923,6 +939,7 @@ impl RuleState {
     ) {
         let (raw_failure, had_sync) = self.flash_failure_with_sync(kind_index, over, frame);
         let mut failure = frame.gate.pass(raw_failure);
+        self.check_red_onset(&mut failure);
         let mut focus_pixels = None;
         // Focus belongs to the first reported frame, which the still shows.
         // Why: docs/adr/0253-trace-focus-shows-the-first-reported-failing-frame.md.

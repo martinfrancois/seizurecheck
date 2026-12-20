@@ -348,6 +348,7 @@ mod tests {
         };
         Failure {
             synchronized_red: false,
+            red_transition: None,
             kind: FlashKind::Luminance,
             clause: "2.1",
             limit: Limit::Flashes,
@@ -382,6 +383,32 @@ mod tests {
             .into_iter()
             .map(|span| span.failure)
             .collect()
+    }
+
+    #[test]
+    fn a_sampled_failure_in_either_red_test_rules_out_gradual_only_at_the_start() {
+        use crate::analysis::RedTransition::{GradualOnly, Measured, NoCommonPair};
+
+        let red = |start, evidence| Failure {
+            kind: FlashKind::Red,
+            red_transition: Some(evidence),
+            balanced_transitions: None,
+            ..flashes(start, 5, 0, 0)
+        };
+        let measured = Measured { red: 36, other: 1 };
+        for (first, second, expected) in [
+            (GradualOnly, NoCommonPair, NoCommonPair),
+            (NoCommonPair, GradualOnly, NoCommonPair),
+            (NoCommonPair, measured, measured),
+            (measured, NoCommonPair, measured),
+        ] {
+            let mut joined = red(1, first);
+            joined.join(red(1, second));
+            assert_eq!(joined.red_transition, Some(expected));
+        }
+        let mut joined = red(1, GradualOnly);
+        joined.join(red(2, measured));
+        assert_eq!(joined.red_transition, Some(GradualOnly));
     }
 
     #[test]

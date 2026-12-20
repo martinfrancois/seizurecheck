@@ -663,6 +663,11 @@ fn wcag_counts_a_slow_single_channel_red_oscillation() {
         .collect();
     let video = Video::full_frame((120, 1), repeated(&cycle, 8));
     assert_only_red(&video);
+    let analysis = analyse(&video.definition(), &[WCAG_2_3_1]);
+    assert_eq!(
+        analysis.results[0].failures[0].red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::GradualOnly)
+    );
 }
 
 #[test]
@@ -1131,4 +1136,37 @@ fn a_gradual_red_flash_counts_after_a_red_of_higher_share() {
     };
     assert_eq!(gradual_kinds((120, 1), flash(8)), [Red]);
     assert_eq!(gradual_kinds((120, 1), flash(7)), []);
+}
+
+#[test]
+fn the_qualifying_red_pair_can_reach_past_the_preceding_frame() {
+    // Nearly red is too close to the red primary to qualify. A sample of
+    // adjacent frames would give the wrong endpoint on every change.
+    let video = red_over_nearly_red_to_cyan(THIRTY, 1);
+    let direct = Video::full_frame(THIRTY, repeated(&[RED, CYAN], 15));
+    let first_pair = |video: &Video| {
+        analyse(&video.definition(), &[TRACE_2024]).results[0].failures[0].red_transition
+    };
+    assert!(matches!(
+        first_pair(&direct),
+        Some(seizurecheck_core::analysis::RedTransition::Measured { .. })
+    ));
+    assert_eq!(first_pair(&video), first_pair(&direct));
+}
+
+#[test]
+fn a_red_failure_with_two_different_pairs_does_not_pick_one() {
+    use crate::support::{layered, mask};
+    let video = layered(
+        THIRTY,
+        vec![
+            (mask(64, 36, |_, y| y < 18), repeated(&[RED, GREY], 15)),
+            (mask(64, 36, |_, y| y >= 18), repeated(&[RED, CYAN], 15)),
+        ],
+    );
+    let analysis = analyse(&video, &[ITU_R_BT1702_3]);
+    assert_eq!(
+        analysis.results[0].failures[0].red_transition,
+        Some(seizurecheck_core::analysis::RedTransition::NoCommonPair)
+    );
 }

@@ -1021,6 +1021,19 @@ pub(crate) fn found_in(measurement: FoundIn) -> &'static str {
     }
 }
 
+fn red_transition(transition: crate::RedTransition) -> String {
+    use crate::RedTransition;
+    match transition {
+        RedTransition::Measured { red_cd_m2, other_cd_m2 } => format!(
+            "At the first failing frame the sampled change measured {} cd/m² at saturated red and {} cd/m² at the other colour.",
+            format::decimal(red_cd_m2.value(), 6), format::decimal(other_cd_m2.value(), 6)
+        ),
+        RedTransition::NoCommonPair => "The sampled changes at the first failing frame give no single pair of colours to measure.".to_owned(),
+        RedTransition::GradualOnly => "Only gradual red changes failed at the first frame of this span. The analysis keeps no endpoint luminances for those changes.".to_owned(),
+        RedTransition::RangeStart => "This failure starts at the edge of the requested range. Its first transition may be outside the range, so no endpoint luminances are given.".to_owned(),
+    }
+}
+
 fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
@@ -1058,7 +1071,11 @@ fn failure_view(
             .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
             .collect(),
         area: labelled_area(failure),
-        found: failure.pattern_found_in_words(),
+        found: failure
+            .pattern_found_in_words()
+            .into_iter()
+            .chain(failure.red_transition.map(red_transition))
+            .collect(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills: stills_by_failure

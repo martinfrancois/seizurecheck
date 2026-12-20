@@ -3182,11 +3182,11 @@ fn run_all6_p1_parts(
                                     );
                                     red_detected[lo] = red::Detected {
                                         any: any_lo,
-                                        against_black: false,
+                                        ..red::Detected::default()
                                     };
                                     red_detected[hi] = red::Detected {
                                         any: any_hi,
-                                        against_black: false,
+                                        ..red::Detected::default()
                                     };
                                     scratch.red_dirty[lo] |= any_lo;
                                     scratch.red_dirty[hi] |= any_hi;
@@ -3396,11 +3396,11 @@ fn run_all6_p1_parts(
                                                     );
                                                 red_detected[ri_a] = red::Detected {
                                                     any: any_a,
-                                                    against_black: false,
+                                                    ..red::Detected::default()
                                                 };
                                                 red_detected[ri_b] = red::Detected {
                                                     any: any_b,
-                                                    against_black: false,
+                                                    ..red::Detected::default()
                                                 };
                                                 scratch.red_dirty[ri_a] |= any_a;
                                                 scratch.red_dirty[ri_b] |= any_b;
@@ -3606,7 +3606,7 @@ fn run_all6_p1_parts(
                                         };
                                         red::Detected {
                                             any,
-                                            against_black: false,
+                                            ..red::Detected::default()
                                         }
                                     }
                                     All6RedSlice::RedShare8 {
@@ -3668,7 +3668,7 @@ fn run_all6_p1_parts(
                                         );
                                         red::Detected {
                                             any,
-                                            against_black: false,
+                                            ..red::Detected::default()
                                         }
                                     }
                                 };
@@ -3678,8 +3678,7 @@ fn run_all6_p1_parts(
 
                             for ri in 0..num_reds {
                                 let found = red_detected[ri];
-                                fo.red_detected[ri].any |= found.any;
-                                fo.red_detected[ri].against_black |= found.against_black;
+                                fo.red_detected[ri].include(found);
                                 if found.any {
                                     let rr_slice = &scratch.red_rise[ri][..t_blocks];
                                     let rf_slice = &scratch.red_fall[ri][..t_blocks];
@@ -11078,7 +11077,7 @@ impl Analyzer {
                 det_total_counts,
                 red_band_any,
                 red_total_counts,
-                red_against_black,
+                red_summary,
                 sparse_reds_dirs,
                 scene_totals,
                 packed_last_lum_all,
@@ -11143,7 +11142,7 @@ impl Analyzer {
                 red_band_any[ri].write_into(&mut stage.band_any);
                 stage.transition_count = red_total_counts[ri][0] + red_total_counts[ri][1];
                 stage.dir_counts = plan.red_needs_count[ri].then_some(red_total_counts[ri]);
-                stage.against_black |= red_against_black[ri];
+                stage.record_summary(number, red_summary[ri]);
             }
 
             // Update tier strength frame markers and scene change counts (`batch_counts` records
@@ -11598,7 +11597,7 @@ struct ReducedBatchFrame {
     red_band_any: Vec<BandFlags>,
     red_total_counts: Vec<[usize; 2]>,
     red_overlap: [RedOverlap; 12],
-    red_against_black: Vec<bool>,
+    red_summary: Vec<red::Detected>,
     sparse_reds_dirs: Vec<Vec<(usize, Direction)>>,
     near_totals: Vec<FlashArea>,
     near_present: Vec<bool>,
@@ -11688,7 +11687,7 @@ fn reduce_single_frame_bands_ref(
         red_band_any: (0..num_reds).map(|_| BandFlags::new(num_bands)).collect(),
         red_total_counts: vec![[0_usize; 2]; num_reds],
         red_overlap: [RedOverlap::None; 12],
-        red_against_black: vec![false; num_reds],
+        red_summary: vec![red::Detected::default(); num_reds],
         sparse_reds_dirs: (0..num_reds).map(|_| Vec::new()).collect(),
         near_totals: vec![FlashArea::default(); num_batch_counts],
         near_present: vec![false; num_batch_counts],
@@ -11755,7 +11754,7 @@ fn reduce_single_frame_bands_ref(
         }
         for ri in 0..num_reds {
             rf.red_band_any[ri].set(band_idx, f_out.red_detected[ri].any);
-            rf.red_against_black[ri] |= f_out.red_detected[ri].against_black;
+            rf.red_summary[ri].include(f_out.red_detected[ri]);
             rf.red_total_counts[ri][0] += f_out.red_counts[ri][0];
             rf.red_total_counts[ri][1] += f_out.red_counts[ri][1];
         }
@@ -12939,6 +12938,7 @@ mod tests {
                                 red_detected[ri] = red::Detected {
                                     any: (seed + ri_u32).is_multiple_of(2),
                                     against_black: (seed + ri_u32).is_multiple_of(7),
+                                    pair: None,
                                 };
                                 red_counts[ri] = [(seed as usize + ri) % 5, (seed as usize) % 4];
                             }
@@ -13162,10 +13162,7 @@ mod tests {
                 pr.red_total_counts, sr.red_total_counts,
                 "f={f} red_total_counts"
             );
-            assert_eq!(
-                pr.red_against_black, sr.red_against_black,
-                "f={f} red_against_black"
-            );
+            assert_eq!(pr.red_summary, sr.red_summary, "f={f} red_summary");
             assert_eq!(
                 pr.sparse_reds_dirs, sr.sparse_reds_dirs,
                 "f={f} sparse_reds_dirs"

@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.1"
+      "const": "1.2"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -520,6 +520,17 @@
         "recommendation": {
           "description": "True when the clause is a recommendation, as ISO 9241-391:2016 5.3 is: the text says the\ncontent should stay within it, and seizurecheck reports a breach as a failure.",
           "type": "boolean"
+        },
+        "red_transition": {
+          "description": "The luminances at the start of a red flash failure, or why they are unavailable.\nAbsent for other kinds of failure.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RedTransition"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "removed_under_lenient_readings": {
           "description": "True when seizurecheck would not report this failure with every interpretation of\n`lenient_readings_evaluated` read leniently together.",
@@ -1178,6 +1189,73 @@
           "description": "Light-dark pairs of stripes in a pattern.",
           "type": "string",
           "const": "stripe_pairs"
+        }
+      ]
+    },
+    "RedTransition": {
+      "description": "The two colours at the start of a red flash failure, or why the analysis\ncould not identify a single pair.",
+      "oneOf": [
+        {
+          "description": "Every sampled red transition at this frame has these endpoints.",
+          "type": "object",
+          "properties": {
+            "other_cd_m2": {
+              "description": "Luminance of the other colour on that display, in cd/m².",
+              "type": "number"
+            },
+            "red_cd_m2": {
+              "description": "Luminance of the saturated red on the assumed display, in cd/m².",
+              "type": "number"
+            },
+            "status": {
+              "type": "string",
+              "const": "measured"
+            }
+          },
+          "required": [
+            "status",
+            "red_cd_m2",
+            "other_cd_m2"
+          ]
+        },
+        {
+          "description": "The sampled changes do not identify one common pair of colours.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "no_common_pair"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "Only the count of gradual changes fails at the start.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "gradual_only"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "description": "A requested time range may have cut off the start of the failure.",
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "range_start"
+            }
+          },
+          "required": [
+            "status"
+          ]
         }
       ]
     },

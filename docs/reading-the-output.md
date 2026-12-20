@@ -315,6 +315,26 @@ starts at the range's first frame, and so does the time a duration failure gives
 [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md) says why a
 failure starts where the limit breaks and not at the oldest transition it counts.
 
+For red flashes, the reports give the luminance at both ends of the sampled change on
+the first failing frame. Both figures are in cd/m² on the display model the rule set uses.
+The saturated red can be the dimmer colour. For example, the same dark red can alternate
+with black or with white. The red test has no minimum luminance.
+
+In JSON, `red_transition.status` is `measured` when `red_cd_m2` and `other_cd_m2` give the
+two values. HTML rounds them to six decimal places. They describe the change at the start.
+Brighter and dimmer colours can occur later in the span. The other statuses explain why
+the reports give no numbers.
+
+- `no_common_pair` means the sampled changes disagree or the analysis cannot tell which
+  pair counts. For example, under WCAG a change elsewhere in the picture can end the
+  exemption for two small bursts.
+- `gradual_only` means only the count of gradual changes fails at the start. The analysis
+  keeps no endpoint pair for these changes.
+- `range_start` means the failure reaches the first frame of the requested time range.
+  Its onset may fall before that frame.
+
+[ADR 0457](adr/0457-report-red-transition-luminances.md) explains the evidence for this choice.
+
 What to change in the video so a failure or warning goes away is on
 [Fixing a failure](fixing-a-failure.md), with one section per kind.
 

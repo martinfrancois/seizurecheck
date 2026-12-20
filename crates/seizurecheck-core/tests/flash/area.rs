@@ -493,3 +493,31 @@ fn changes_below_video_black_do_not_join_separate_patch_bursts() {
         assert_eq!(analysis.results[0].failures.is_empty(), green == 9);
     }
 }
+
+#[test]
+fn wcag_does_not_assign_an_unrelated_red_change_to_an_earlier_count() {
+    use crate::support::{analyse, mask};
+    use seizurecheck_core::analysis::RedTransition;
+    use seizurecheck_core::rule_set::WCAG_2_3_1;
+
+    // The two patches take turns and stay within the concurrent area limit.
+    // A third, distant pixel changes once and removes that exemption at frame
+    // 15. Its colours have no part in the seven changes of either patch.
+    let mut video = wcag_patch_bursts(
+        &[1, 2, 3, 4, 5, 6, 7],
+        &[8, 9, 10, 11, 12, 13, 14],
+        false,
+        [255, 0, 0],
+        [255, 0, 220],
+    );
+    let mut colours = vec![Some([255, 0, 0]); video.layers[0].colours.len()];
+    colours[15..].fill(Some([0, 0, 0]));
+    video.layers.push(Layer {
+        mask: mask(192, 108, |x, y| x == 0 && y == 0),
+        colours,
+    });
+    let analysis = analyse(&video, &[WCAG_2_3_1]);
+    let failure = &analysis.results[0].failures[0];
+    assert_eq!(failure.start.frame, 15);
+    assert_eq!(failure.red_transition, Some(RedTransition::NoCommonPair));
+}
