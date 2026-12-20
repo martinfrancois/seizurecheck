@@ -35,7 +35,7 @@ pub enum Request {
 }
 
 /// A check of one file.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Check {
     /// The file to check, as given.
     pub file: PathBuf,

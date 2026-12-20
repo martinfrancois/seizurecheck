@@ -553,3 +553,97 @@ pub fn interpretation_ids(rule_set: &Value) -> Vec<String> {
         .map(|interpretation| interpretation["id"].as_str().expect("an id").to_owned())
         .collect()
 }
+
+/// Writes a Matroska file of uncompressed full-range Y'CbCr 4:2:0 pictures, BT.709 primaries and
+/// matrix, whose colour element states the ITU-T H.273 transfer code `transfer`. Each picture is
+/// one grey: the luma of `lumas` and neutral chroma. It shows each for
+/// `1 / frames_per_second` seconds. The samples are stored as they are, so the decoder gives back
+/// exactly these values.
+pub fn write_ycbcr_greys(
+    path: &Path,
+    (width, height): (u32, u32),
+    frames_per_second: u16,
+    lumas: &[u8],
+    transfer: u8,
+) {
+    assert!(width % 2 == 0 && height % 2 == 0, "4:2:0 needs even sides");
+    let colour = [
+        ebml(&[0x55, 0xB1], &[1]),        // MatrixCoefficients: BT.709
+        ebml(&[0x55, 0xB9], &[2]),        // Range: full
+        ebml(&[0x55, 0xBA], &[transfer]), // TransferCharacteristics
+        ebml(&[0x55, 0xBB], &[1]),        // Primaries: BT.709
+    ]
+    .concat();
+    let video = [
+        ebml(&[0xB0], &width.to_be_bytes()),  // PixelWidth
+        ebml(&[0xBA], &height.to_be_bytes()), // PixelHeight
+        ebml(&[0x2E, 0xB5, 0x24], b"I420"),   // ColourSpace
+        ebml(&[0x55, 0xB0], &colour),         // Colour
+    ]
+    .concat();
+    let frame_nanoseconds = 1_000_000_000 / u64::from(frames_per_second);
+    let track = [
+        ebml(&[0xD7], &[1]),                                         // TrackNumber
+        ebml(&[0x73, 0xC5], &[1]),                                   // TrackUID
+        ebml(&[0x83], &[1]),                                         // TrackType: video
+        ebml(&[0x86], b"V_UNCOMPRESSED"),                            // CodecID
+        ebml(&[0x23, 0xE3, 0x83], &frame_nanoseconds.to_be_bytes()), // DefaultDuration
+        ebml(&[0xE0], &video),                                       // Video
+    ]
+    .concat();
+    let luma_samples = usize::try_from(width * height).expect("a small picture");
+    let mut cluster = ebml(&[0xE7], &[0]); // Timestamp
+    for (index, &luma) in lumas.iter().enumerate() {
+        let milliseconds =
+            u64::try_from(index).expect("a countable frame") * 1000 / u64::from(frames_per_second);
+        let mut block = vec![0x81]; // track 1
+        block.extend_from_slice(
+            &i16::try_from(milliseconds)
+                .expect("a time a cluster holds")
+                .to_be_bytes(),
+        );
+        block.push(0x80); // a key frame
+        block.extend(std::iter::repeat_n(luma, luma_samples));
+        block.extend(std::iter::repeat_n(128, luma_samples / 2));
+        cluster.extend(ebml(&[0xA3], &block)); // SimpleBlock
+    }
+    let info = [
+        ebml(&[0x2A, 0xD7, 0xB1], &1_000_000_u32.to_be_bytes()), // TimestampScale: 1 ms
+        ebml(&[0x4D, 0x80], b"seizurecheck tests"),              // MuxingApp
+        ebml(&[0x57, 0x41], b"seizurecheck tests"),              // WritingApp
+    ]
+    .concat();
+    let segment = [
+        ebml(&[0x15, 0x49, 0xA9, 0x66], &info), // Info
+        ebml(&[0x16, 0x54, 0xAE, 0x6B], &ebml(&[0xAE], &track)), // Tracks, TrackEntry
+        ebml(&[0x1F, 0x43, 0xB6, 0x75], &cluster), // Cluster
+    ]
+    .concat();
+    let header = [
+        ebml(&[0x42, 0x86], &[1]),        // EBMLVersion
+        ebml(&[0x42, 0xF7], &[1]),        // EBMLReadVersion
+        ebml(&[0x42, 0xF2], &[4]),        // EBMLMaxIDLength
+        ebml(&[0x42, 0xF3], &[8]),        // EBMLMaxSizeLength
+        ebml(&[0x42, 0x82], b"matroska"), // DocType
+        ebml(&[0x42, 0x87], &[4]),        // DocTypeVersion
+        ebml(&[0x42, 0x85], &[2]),        // DocTypeReadVersion
+    ]
+    .concat();
+    let file = [
+        ebml(&[0x1A, 0x45, 0xDF, 0xA3], &header),
+        ebml(&[0x18, 0x53, 0x80, 0x67], &segment),
+    ]
+    .concat();
+    fs::write(path, file).expect("the Matroska file is written");
+}
+
+/// One EBML element: its ID, its size in eight bytes and its data.
+fn ebml(id: &[u8], data: &[u8]) -> Vec<u8> {
+    let size = u64::try_from(data.len()).expect("a small element");
+    assert!(size < 1 << 56, "the size fits seven bytes");
+    let mut element = id.to_vec();
+    element.push(0x01);
+    element.extend_from_slice(&size.to_be_bytes()[1..]);
+    element.extend_from_slice(data);
+    element
+}

@@ -4852,6 +4852,7 @@ mod tests {
                 PhotometricModel::Bt1886,
                 PhotometricModel::OfcomTable,
                 PhotometricModel::Gamma22,
+                PhotometricModel::Gamma28,
                 PhotometricModel::Pq,
             ] {
                 for range in [Range::Narrow, Range::Full] {

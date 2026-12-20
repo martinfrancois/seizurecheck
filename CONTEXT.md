@@ -392,8 +392,16 @@ _Avoid_: HDR video when a file's brightness is meant, wide colour gamut
 Content whose colour description has transfer code 4 of ITU-T H.273, which FFmpeg also gives a PNG
 whose `gAMA` chunk states 1 / 2.2. It is SDR content and not SDR video. Its photometric model is a
 2.2 power where a rule set measures SDR video on the BT.1886 display, and the Ofcom table model
-under Ofcom and ISO.
+under Ofcom and ISO. Content that states a display gamma of 2.8, transfer code 5, is the same with
+a 2.8 power. Both are measured on a television as well.
 _Avoid_: Gamma 2.2 video, BT.470 System M content
+
+**Stated display and television**:
+The two displays content that states a display gamma is measured on, under the rule sets whose
+photometric model differs between them. The stated display is the power the transfer code names;
+the television is the BT.1886 display, which shows every SDR signal whatever its tag says. A rule
+set fails when either fails, and each failure names the display it was measured on.
+_Avoid_: Second photometry, alternative display, reading, for the measurement on the television
 
 **Code value**:
 The whole number a file stores for one component of one pixel, from 0 to the highest value of its

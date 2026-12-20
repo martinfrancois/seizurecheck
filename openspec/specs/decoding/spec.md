@@ -200,10 +200,10 @@ that names the property and the value.
 ### Requirement: A stated display gamma of 2.2 is a transfer function of its own
 
 The decoder SHALL take transfer code 4 of ITU-T H.273 V4 (07/2024), 8.2, Table 3, an assumed
-display gamma of 2.2, as content that states a display gamma of 2.2, and mark the transfer
-function as stated. FFmpeg gives the same code to a PNG whose `gAMA` chunk states 1 / 2.2 and
-that has no `cICP`, `iCCP` or `sRGB` chunk. The decoder SHALL take code 5, an assumed display
-gamma of 2.8, as SDR video. Both are interpretations, recorded in ADR 0332.
+display gamma of 2.2, as content that states a display gamma of 2.2, and code 5, an assumed
+display gamma of 2.8, as content that states a display gamma of 2.8, and mark the transfer
+function as stated. FFmpeg gives code 4 to a PNG whose `gAMA` chunk states 1 / 2.2 and that has
+no `cICP`, `iCCP` or `sRGB` chunk. Both are interpretations, recorded in ADR 0332 and ADR 0433.
 
 #### Scenario: A file with transfer code 4
 
@@ -219,7 +219,8 @@ gamma of 2.8, as SDR video. Both are interpretations, recorded in ADR 0332.
 #### Scenario: A file with transfer code 5
 
 - **WHEN** a frame states transfer code 5
-- **THEN** the colour description holds SDR video
+- **THEN** the colour description holds a stated display gamma of 2.8
+- **AND** the report names the transfer function `bt470bg`
 
 ### Requirement: A PNG that states a gamma FFmpeg names no transfer function for
 
@@ -320,7 +321,7 @@ function name. Other nonzero values get no verdict.
 #### Scenario: The ends of the other three ranges
 
 - **WHEN** the value is 35,615 or 35,813
-- **THEN** the report names the transfer function `bt709`
+- **THEN** the report names the transfer function `bt470bg`
 - **WHEN** the value is 38,363 or 38,561
 - **THEN** there is no verdict, and the reason includes "unsupported transfer function smpte428"
 - **WHEN** the value is 99,901 or 100,099
@@ -3780,3 +3781,17 @@ on a supported alternative.
 
 - **WHEN** a video states the linear transfer function
 - **THEN** the error names the transfer function and explains how to supply a supported one
+
+### Requirement: The frames can be given another transfer function
+
+The decoder SHALL give every frame the transfer function a caller names in its options in place
+of the one the file states or the default, and SHALL keep the stated transfer function in what it
+reports of the file. The command uses it to measure the same pictures on another display. This is
+recorded in ADR 0433.
+
+#### Scenario: A PNG that states a gamma of 2.2 read as SDR video
+
+- **WHEN** an animated PNG with a `gAMA` chunk of 45,455 is opened with the transfer function of
+  SDR video named in the options
+- **THEN** every frame holds SDR video
+- **AND** the stated transfer function is still a display gamma of 2.2

@@ -256,6 +256,7 @@ fn entry(
         count_limits: count_limits(rule_set),
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
+        also_measured_with: Vec::new(),
         photometric_model: photometric_model(result.photometric_model),
         evidence_notes: vec![report::EvidenceNote {
             id: evidence.id.to_owned(),
@@ -539,6 +540,7 @@ impl Mapping<'_> {
                 .map(|balanced| self.balanced_transitions(balanced))
                 .transpose()?,
             found_in: None,
+            measured_with: None,
         })
     }
 
@@ -755,6 +757,7 @@ impl Mapping<'_> {
             interpretations: Vec::new(),
             uncounted: None,
             found_in: None,
+            measured_with: None,
         })
     }
 
@@ -859,6 +862,7 @@ impl Mapping<'_> {
             }),
             balanced_transitions: None,
             found_in: None,
+            measured_with: None,
         })
     }
 
@@ -905,6 +909,7 @@ impl Mapping<'_> {
             interpretations: Vec::new(),
             uncounted,
             found_in: None,
+            measured_with: None,
         })
     }
 }
@@ -961,6 +966,7 @@ fn photometric_model(model: PhotometricModel) -> report::PhotometricModel {
         PhotometricModel::Bt1886 => (report::Curve::Bt1886, SDR_WHITE_CD_M2),
         PhotometricModel::OfcomTable => (report::Curve::OfcomTable, SDR_WHITE_CD_M2),
         PhotometricModel::Gamma22 => (report::Curve::Gamma22, SDR_WHITE_CD_M2),
+        PhotometricModel::Gamma28 => (report::Curve::Gamma28, SDR_WHITE_CD_M2),
         PhotometricModel::Pq => (report::Curve::Pq, PQ_PEAK_CD_M2),
         PhotometricModel::Hlg => (report::Curve::Hlg, HLG_PEAK_CD_M2),
     };
@@ -1083,6 +1089,7 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
             Transfer::Srgb => "iec61966-2-1",
             Transfer::SdrVideo => "bt709",
             Transfer::Gamma22 => "bt470m",
+            Transfer::Gamma28 => "bt470bg",
             Transfer::Pq => "smpte2084",
             Transfer::Hlg => "arib-std-b67",
         }
@@ -2344,7 +2351,15 @@ pub(crate) mod tests {
         ("Screen", &["Diagonal", "Picture"]),
         (
             "PhotometricModel",
-            &["Srgb", "Bt1886", "OfcomTable", "Gamma22", "Pq", "Hlg"],
+            &[
+                "Srgb",
+                "Bt1886",
+                "OfcomTable",
+                "Gamma22",
+                "Gamma28",
+                "Pq",
+                "Hlg",
+            ],
         ),
     ];
 
@@ -2376,6 +2391,10 @@ pub(crate) mod tests {
         assert_eq!(
             mapped(PhotometricModel::Gamma22),
             model(Curve::Gamma22, 200)
+        );
+        assert_eq!(
+            mapped(PhotometricModel::Gamma28),
+            model(Curve::Gamma28, 200)
         );
         assert_eq!(mapped(PhotometricModel::Pq), model(Curve::Pq, 10_000));
         assert_eq!(mapped(PhotometricModel::Hlg), model(Curve::Hlg, 1_000));

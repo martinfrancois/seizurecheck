@@ -55,6 +55,11 @@ pub enum Transfer {
     /// not part of [`Transfer::SdrVideo`]:
     /// `docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md`.
     Gamma22,
+    /// A display with a gamma of 2.8, ITU-T H.273 transfer code 5. A television shows it
+    /// through the BT.1886 display like [`Transfer::SdrVideo`], and a player that follows the
+    /// tag through a 2.8 power. Why it has a variant of its own:
+    /// `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
+    Gamma28,
     /// SMPTE ST 2084 perceptual quantizer, as ITU-R BT.2100 defines it: HDR
     /// content coded in absolute luminance up to 10,000 cd/m2.
     Pq,
@@ -69,6 +74,7 @@ impl fmt::Display for Transfer {
             Self::Srgb => "sRGB",
             Self::SdrVideo => "SDR video",
             Self::Gamma22 => "gamma 2.2",
+            Self::Gamma28 => "gamma 2.8",
             Self::Pq => "PQ",
             Self::Hlg => "HLG",
         })

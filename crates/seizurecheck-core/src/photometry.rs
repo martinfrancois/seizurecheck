@@ -120,6 +120,10 @@ pub enum PhotometricModel {
     /// display that ITU-T H.273 transfer code 4 states. See
     /// `docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md`.
     Gamma22,
+    /// A power of 2.8 with black at 0, white at [`SDR_WHITE_CD_M2`]: the
+    /// display that ITU-T H.273 transfer code 5 states. See
+    /// `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
+    Gamma28,
     /// The PQ curve of ITU-R BT.2100 at the absolute luminance it codes, up to
     /// [`PQ_PEAK_CD_M2`].
     Pq,
@@ -138,13 +142,18 @@ impl PhotometricModel {
         match (transfer, display) {
             (Transfer::Srgb, _) => Self::Srgb,
             (Transfer::SdrVideo, SdrVideoDisplay::Bt1886) => Self::Bt1886,
-            (Transfer::SdrVideo | Transfer::Gamma22, SdrVideoDisplay::OfcomTable) => {
-                Self::OfcomTable
-            }
+            (
+                Transfer::SdrVideo | Transfer::Gamma22 | Transfer::Gamma28,
+                SdrVideoDisplay::OfcomTable,
+            ) => Self::OfcomTable,
             // A 2.4 power would read the middle greys darker than the display the content
             // states, and pass flashes that display shows. See
             // docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md
             (Transfer::Gamma22, SdrVideoDisplay::Bt1886) => Self::Gamma22,
+            // The same for a 2.8 power, which reads the light greys darker than the BT.1886
+            // display. The television is measured as well, see
+            // docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md
+            (Transfer::Gamma28, SdrVideoDisplay::Bt1886) => Self::Gamma28,
             (Transfer::Pq, _) => Self::Pq,
             (Transfer::Hlg, _) => Self::Hlg,
         }
@@ -155,8 +164,12 @@ impl PhotometricModel {
         match self {
             Self::Srgb => matches!(transfer, Transfer::Srgb),
             Self::Bt1886 => matches!(transfer, Transfer::SdrVideo),
-            Self::OfcomTable => matches!(transfer, Transfer::SdrVideo | Transfer::Gamma22),
+            Self::OfcomTable => matches!(
+                transfer,
+                Transfer::SdrVideo | Transfer::Gamma22 | Transfer::Gamma28
+            ),
             Self::Gamma22 => matches!(transfer, Transfer::Gamma22),
+            Self::Gamma28 => matches!(transfer, Transfer::Gamma28),
             Self::Pq => matches!(transfer, Transfer::Pq),
             Self::Hlg => matches!(transfer, Transfer::Hlg),
         }
@@ -2639,6 +2652,7 @@ mod tests {
             PhotometricModel::Bt1886,
             PhotometricModel::OfcomTable,
             PhotometricModel::Gamma22,
+            PhotometricModel::Gamma28,
             PhotometricModel::Pq,
         ] {
             for range in [Range::Narrow, Range::Full] {

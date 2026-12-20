@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "1.0"
+      "const": "1.1"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -307,6 +307,11 @@
           "const": "gamma22"
         },
         {
+          "description": "A display with a gamma of 2.8 and black at 0, for content that states that display.",
+          "type": "string",
+          "const": "gamma28"
+        },
+        {
           "description": "The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.",
           "type": "string",
           "const": "pq"
@@ -477,6 +482,17 @@
         "limit": {
           "description": "The limit of the clause that the video broke.",
           "$ref": "#/$defs/Limit"
+        },
+        "measured_with": {
+          "description": "The display the failure was measured on, in a result whose `also_measured_with` lists\nanother display than `photometric_model`. Left out when the rule set measured the file on\none display.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhotometricModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "measurements": {
           "description": "Every measured value next to its limit.",
@@ -1197,6 +1213,13 @@
       "description": "The result of one rule set.",
       "type": "object",
       "properties": {
+        "also_measured_with": {
+          "description": "The displays the file was measured on besides `photometric_model`. A file that states a\ndisplay gamma of 2.2 or 2.8 reaches viewers on that display and on a television, so it is\nmeasured on both, and the rule set fails when either fails; each failure and warning then\nnames its display in `measured_with`. Left out when the file was measured on one display.\nWhy: `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PhotometricModel"
+          }
+        },
         "analysis_version": {
           "description": "The rule set's analysis version: it goes up whenever a change could alter any verdict\nagainst it.",
           "type": "integer",
@@ -1252,7 +1275,7 @@
           "type": "boolean"
         },
         "photometric_model": {
-          "description": "How the analysis turned the stored colour values into light for this verdict.",
+          "description": "How the analysis turned the stored colour values into light for this verdict: the\ndisplay the file states, or the one seizurecheck assumes for it.",
           "$ref": "#/$defs/PhotometricModel"
         },
         "short_name": {
@@ -1711,6 +1734,17 @@
         "kind": {
           "description": "What the warning is about.",
           "$ref": "#/$defs/WarningKind"
+        },
+        "measured_with": {
+          "description": "The display the warning was measured on, as `measured_with` of a failure says.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PhotometricModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "start": {
           "description": "When it starts.",

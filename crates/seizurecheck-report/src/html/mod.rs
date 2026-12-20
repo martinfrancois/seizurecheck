@@ -900,6 +900,7 @@ mod tests {
         Failure {
             kind,
             found_in: None,
+            measured_with: None,
             start: time(start_num, 24),
             end: time(end_num, 24),
             clause: "Test clause <1 & 2>".to_owned(),
@@ -942,6 +943,7 @@ mod tests {
             verdict: Verdict::Fail,
             verdict_under_lenient_readings: Verdict::Fail,
             window: None,
+            also_measured_with: Vec::new(),
             photometric_model: PhotometricModel {
                 curve: Curve::Bt1886,
                 peak_cd_m2: 200,

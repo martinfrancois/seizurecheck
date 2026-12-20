@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
@@ -58,6 +59,11 @@ pub struct Options {
     /// reporting; callers that retry with `1` on any error may pass a larger count for faster
     /// decoding of undamaged H.264, HEVC, VP9 and AV1 files.
     pub decode_threads: usize,
+    /// The transfer function the frames are given in place of the one the file states, or
+    /// `None` for the stated one. It measures the same pictures on another display, such as a
+    /// television for a file that states a display gamma of 2.2. [`VideoInfo::tagged`] keeps
+    /// what the file states.
+    pub transfer: Option<Transfer>,
 }
 
 impl Default for Options {
@@ -67,6 +73,7 @@ impl Default for Options {
             backdrop: Backdrop::default(),
             loop_tail: DEFAULT_LOOP_TAIL,
             decode_threads: 1,
+            transfer: None,
         }
     }
 }
@@ -337,7 +344,10 @@ impl VideoFile {
             usize::try_from(first.width).map_err(too_large)?,
             usize::try_from(first.height).map_err(too_large)?,
         );
-        let (colour, tagged) = colour::describe(plan.components(), first.tags, first.height)?;
+        let (mut colour, tagged) = colour::describe(plan.components(), first.tags, first.height)?;
+        if let Some(transfer) = options.transfer {
+            colour.transfer = transfer;
+        }
         let format = FrameFormat {
             width: first.width,
             height: first.height,

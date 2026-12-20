@@ -34,8 +34,10 @@ pub enum ReliedOn {
     SdrVideoContent,
     /// When the content states a display gamma of 2.2.
     Gamma22Content,
+    /// When the content states a display gamma of 2.8.
+    Gamma28Content,
     /// When the content is SDR: sRGB, SDR video, or content that states a
-    /// display gamma of 2.2.
+    /// display gamma of 2.2 or 2.8.
     SdrContent,
     /// When the content has the PQ transfer function.
     PqContent,
@@ -349,6 +351,26 @@ pub(super) const GAMMA_2_2_CONTENT_ON_THE_OFCOM_TABLE: Interpretation = Interpre
     applied_reading: "curve fitted to the voltage table of the Ofcom Guidance Notes",
     record: "docs/adr/0332-content-that-states-a-display-gamma-of-2-2-is-measured-with-that-power.md",
     relied_on: ReliedOn::Gamma22Content,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
+};
+
+pub(super) const GAMMA_2_8_CONTENT_ON_A_GAMMA_2_8_DISPLAY: Interpretation = Interpretation {
+    id: "gamma-2-8-content-on-a-gamma-2-8-display",
+    summary: "Content that states a display gamma of 2.8 is measured with a power of 2.8, with white at 200 cd/m2 and black at 0.",
+    applied_reading: "2.8 power, white at 200 cd/m2, black at 0",
+    record: "docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md",
+    relied_on: ReliedOn::Gamma28Content,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
+};
+
+pub(super) const GAMMA_2_8_CONTENT_ON_THE_OFCOM_TABLE: Interpretation = Interpretation {
+    id: "gamma-2-8-content-on-the-ofcom-table",
+    summary: "Content that states a display gamma of 2.8 is measured with a curve fitted to the voltage table of the Ofcom Guidance Notes, Section 2, Annex 1, as SDR video is.",
+    applied_reading: "curve fitted to the voltage table of the Ofcom Guidance Notes",
+    record: "docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md",
+    relied_on: ReliedOn::Gamma28Content,
     lenient: Lenient::NeedsASecondStage(Stage::Photometry),
     applies_to: Findings::EVERY_FAILURE,
 };

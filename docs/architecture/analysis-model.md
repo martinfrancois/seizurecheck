@@ -124,9 +124,9 @@ Primaries do not imply 48 cd/m2, gamma 2.6, XYZ storage or full range.
 
 sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1), or RGB without
 a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, with
-SMPTE 240M or with the gamma 2.8 of BT.470 System B, G, or Y'CbCr without a tag. Content that
-states a display gamma of 2.2 is a file with transfer code 4 of ITU-T H.273, which FFmpeg also
-gives a PNG whose `gAMA` chunk states 1 / 2.2 and that has no `cICP`, `iCCP` or `sRGB` chunk. A
+SMPTE 240M, or Y'CbCr without a tag. Content that states a display gamma of 2.2 or 2.8 is a file
+with transfer code 4 or 5 of ITU-T H.273, which FFmpeg also gives a PNG whose `gAMA` chunk states
+about 1 / 2.2 or 1 / 2.8 and that has no `cICP`, `iCCP` or `sRGB` chunk. A
 PNG whose frames FFmpeg gives no transfer tag although its `gAMA` chunk states a gamma, such as
 1 / 1.8, and that has no `iCCP` chunk before its picture data is none of these and gets no
 verdict
@@ -156,8 +156,10 @@ Where the numbers come from:
   of BT.1886 in ITU-R's table. The 8-bit full-range grey 89 is 19.74 cd/m2 and 90 is 20.23. A 2.4
   power would read the middle greys darker than that display shows them and pass flashes it
   shows. Under Ofcom and ISO such content keeps the Ofcom table model, which rests on a gamma of
-  2.2. A stated gamma of 2.8 stays SDR video, because the 2.4 power counts more transitions than
-  a 2.8 power. ADR 0332 has the counts.
+  2.2. Content that states a display gamma of 2.8 is measured with `L = 200 * V ^ 2.8` under the
+  same four rule sets and with the Ofcom table model under Ofcom and ISO. Both are measured again
+  on the BT.1886 display of a television, and a rule set fails when either measurement fails
+  ([ADR 0433](../adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md)).
 - ISO 9241-391 uses the Ofcom table model for SDR video. Its informative Annex F gives the
   typical relation of luminance against signal voltage as the same 31-row table as Ofcom's, and
   says it can be used. The flash limits and the 200 cd/m2 screen are the same as Ofcom's.

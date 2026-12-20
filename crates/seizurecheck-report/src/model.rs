@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.0";
+pub const SCHEMA_VERSION: &str = "1.1";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -533,8 +533,16 @@ pub struct RuleSetResult {
     /// The window the area limit was measured in, in pixels of the frame, or null for a rule set
     /// that measures the whole frame. It depends on the viewing condition.
     pub window: Option<WindowSize>,
-    /// How the analysis turned the stored colour values into light for this verdict.
+    /// How the analysis turned the stored colour values into light for this verdict: the
+    /// display the file states, or the one seizurecheck assumes for it.
     pub photometric_model: PhotometricModel,
+    /// The displays the file was measured on besides `photometric_model`. A file that states a
+    /// display gamma of 2.2 or 2.8 reaches viewers on that display and on a television, so it is
+    /// measured on both, and the rule set fails when either fails; each failure and warning then
+    /// names its display in `measured_with`. Left out when the file was measured on one display.
+    /// Why: `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_measured_with: Vec<PhotometricModel>,
     /// Statements that a limit of this rule set has little published evidence behind it.
     pub evidence_notes: Vec<EvidenceNote>,
     /// Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG
@@ -543,6 +551,164 @@ pub struct RuleSetResult {
 }
 
 impl RuleSetResult {
+    /// The result of one rule set for a file measured on several displays: `stated` on the
+    /// display the file states, each of `others` on another one. The rule set fails when any
+    /// fails. The failures and warnings of `stated` come first, then those of each of `others` in
+    /// their order, each naming the display it was measured on. The transition count is the
+    /// highest at each time. Without `others`, `stated` stays a result of one display and names
+    /// none. Why:
+    /// `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportError::Displays`] when the results are not of one rule set with the same limits
+    /// and window, when two were measured on the same display, or when one already names its
+    /// display or its measurement.
+    pub fn measured_on_displays(stated: Self, others: Vec<Self>) -> Result<Self, ReportError> {
+        let refused = |reason| ReportError::Displays {
+            rule_set: stated.id.clone(),
+            reason,
+        };
+        let mut displays = vec![stated.photometric_model];
+        for other in &others {
+            if !stated.same_rule_set(other) {
+                return Err(refused("the results must be measured against one rule set"));
+            }
+            if displays.contains(&other.photometric_model) {
+                return Err(refused(
+                    "each result must be measured on a display of its own",
+                ));
+            }
+            displays.push(other.photometric_model);
+        }
+        if std::iter::once(&stated).chain(&others).any(|result| {
+            !result.also_measured_with.is_empty()
+                || result.measurements_named().any(|named| named)
+                || result.displays_named().any(|named| named)
+        }) {
+            return Err(refused(
+                "a result to combine must not name its display or its measurement yet",
+            ));
+        }
+        if others.is_empty() {
+            return Ok(stated);
+        }
+        let with_display = |result: Self| {
+            let model = Some(result.photometric_model);
+            let failures = result.failures.into_iter().map(move |failure| Failure {
+                measured_with: model,
+                ..failure
+            });
+            let warnings = result.warnings.into_iter().map(move |warning| Warning {
+                measured_with: model,
+                ..warning
+            });
+            (failures, warnings)
+        };
+        let mut combined = Self {
+            also_measured_with: displays[1..].to_vec(),
+            ..stated.clone()
+        };
+        let (failures, warnings) = with_display(stated);
+        combined.failures = failures.collect();
+        combined.warnings = warnings.collect();
+        for other in others {
+            combined.verdict = either(combined.verdict, other.verdict);
+            combined.verdict_under_lenient_readings = either(
+                combined.verdict_under_lenient_readings,
+                other.verdict_under_lenient_readings,
+            );
+            combined.transition_counts =
+                higher_counts(&combined.transition_counts, &other.transition_counts)?;
+            for interpretation in &other.interpretations {
+                if !combined
+                    .interpretations
+                    .iter()
+                    .any(|listed| listed.id == interpretation.id)
+                {
+                    combined.interpretations.push(interpretation.clone());
+                }
+            }
+            for note in &other.evidence_notes {
+                if !combined
+                    .evidence_notes
+                    .iter()
+                    .any(|listed| listed.id == note.id)
+                {
+                    combined.evidence_notes.push(note.clone());
+                }
+            }
+            let (failures, warnings) = with_display(other);
+            combined.failures.extend(failures);
+            combined.warnings.extend(warnings);
+        }
+        Ok(combined)
+    }
+
+    /// Whether `other` is a result of the same rule set with the same limits and window.
+    fn same_rule_set(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.name == other.name
+            && self.short_name == other.short_name
+            && self.edition == other.edition
+            && self.kind == other.kind
+            && self.analysis_version == other.analysis_version
+            && self.count_limits == other.count_limits
+            && self.transition_counts_scope == other.transition_counts_scope
+            && self.window == other.window
+            && self.pattern_rule == other.pattern_rule
+    }
+
+    /// For each failure and warning, whether it names the display it was measured on.
+    fn displays_named(&self) -> impl Iterator<Item = bool> + '_ {
+        self.failures
+            .iter()
+            .map(|failure| failure.measured_with.is_some())
+            .chain(
+                self.warnings
+                    .iter()
+                    .map(|warning| warning.measured_with.is_some()),
+            )
+    }
+
+    /// Checks that each failure and warning names a display the result lists when the file was
+    /// measured on several, and none when it was measured on one.
+    fn check_displays(&self) -> Result<(), ReportError> {
+        let refused = |reason| ReportError::Displays {
+            rule_set: self.id.clone(),
+            reason,
+        };
+        if self.also_measured_with.contains(&self.photometric_model)
+            || self
+                .also_measured_with
+                .iter()
+                .enumerate()
+                .any(|(at, model)| self.also_measured_with[..at].contains(model))
+        {
+            return Err(refused("each display is listed once"));
+        }
+        let listed = |model: Option<PhotometricModel>| match model {
+            None => self.also_measured_with.is_empty(),
+            Some(model) => {
+                !self.also_measured_with.is_empty()
+                    && (model == self.photometric_model || self.also_measured_with.contains(&model))
+            }
+        };
+        if !self
+            .failures
+            .iter()
+            .map(|failure| failure.measured_with)
+            .chain(self.warnings.iter().map(|warning| warning.measured_with))
+            .all(listed)
+        {
+            return Err(refused(
+                "a failure or warning names its display exactly when the file was measured on \
+                 several, and only a display the result lists",
+            ));
+        }
+        Ok(())
+    }
+
     /// The result of one rule set for an interlaced file measured twice: `frames` measured the
     /// frames as decoded, `fields` each field on its own. The rule set fails when either fails.
     /// The failures and warnings of `frames` come first, then those of `fields`, each naming the
@@ -552,19 +718,15 @@ impl RuleSetResult {
     /// # Errors
     ///
     /// [`ReportError::Presentation`] when the two results are not of one rule set with the same
-    /// limits, window and photometric model, or when one already names its measurements.
+    /// limits and window, when the fields were measured on a display the frames were not, or
+    /// when one already names its measurements.
     pub fn measured_both_ways(frames: Self, fields: Self) -> Result<Self, ReportError> {
-        let same_rule_set = frames.id == fields.id
-            && frames.name == fields.name
-            && frames.short_name == fields.short_name
-            && frames.edition == fields.edition
-            && frames.kind == fields.kind
-            && frames.analysis_version == fields.analysis_version
-            && frames.count_limits == fields.count_limits
-            && frames.transition_counts_scope == fields.transition_counts_scope
-            && frames.window == fields.window
-            && frames.photometric_model == fields.photometric_model
-            && frames.pattern_rule == fields.pattern_rule;
+        let same_rule_set = frames.same_rule_set(&fields)
+            && (frames.photometric_model == fields.photometric_model
+                || frames
+                    .also_measured_with
+                    .contains(&fields.photometric_model))
+            && fields.also_measured_with.is_empty();
         if !same_rule_set {
             return Err(ReportError::Presentation {
                 reason: "the frames and the fields must be measured against one rule set",
@@ -573,31 +735,32 @@ impl RuleSetResult {
         if frames
             .measurements_named()
             .chain(fields.measurements_named())
+            .chain(fields.displays_named())
             .any(|named| named)
         {
             return Err(ReportError::Presentation {
                 reason: "a result to combine must not name its measurement yet",
             });
         }
-        let either = |one: Verdict, other: Verdict| {
-            if one == Verdict::Fail || other == Verdict::Fail {
-                Verdict::Fail
-            } else {
-                Verdict::Pass
-            }
-        };
-        let tagged = |failures: Vec<Failure>, found_in| {
+        // The fields are measured on one display. Where the frames were measured on several, each
+        // failure of the fields names that display too.
+        let field_display =
+            (!frames.also_measured_with.is_empty()).then_some(fields.photometric_model);
+        let tagged = |failures: Vec<Failure>, found_in, display: Option<PhotometricModel>| {
             failures.into_iter().map(move |failure| Failure {
                 found_in: Some(found_in),
+                measured_with: failure.measured_with.or(display),
                 ..failure
             })
         };
-        let tagged_warnings = |warnings: Vec<Warning>, found_in| {
-            warnings.into_iter().map(move |warning| Warning {
-                found_in: Some(found_in),
-                ..warning
-            })
-        };
+        let tagged_warnings =
+            |warnings: Vec<Warning>, found_in, display: Option<PhotometricModel>| {
+                warnings.into_iter().map(move |warning| Warning {
+                    found_in: Some(found_in),
+                    measured_with: warning.measured_with.or(display),
+                    ..warning
+                })
+            };
         let transition_counts =
             higher_counts(&frames.transition_counts, &fields.transition_counts)?;
         let mut interpretations = frames.interpretations;
@@ -621,11 +784,15 @@ impl RuleSetResult {
                 frames.verdict_under_lenient_readings,
                 fields.verdict_under_lenient_readings,
             ),
-            failures: tagged(frames.failures, FoundIn::Frames)
-                .chain(tagged(fields.failures, FoundIn::Fields))
+            failures: tagged(frames.failures, FoundIn::Frames, None)
+                .chain(tagged(fields.failures, FoundIn::Fields, field_display))
                 .collect(),
-            warnings: tagged_warnings(frames.warnings, FoundIn::Frames)
-                .chain(tagged_warnings(fields.warnings, FoundIn::Fields))
+            warnings: tagged_warnings(frames.warnings, FoundIn::Frames, None)
+                .chain(tagged_warnings(
+                    fields.warnings,
+                    FoundIn::Fields,
+                    field_display,
+                ))
                 .collect(),
             interpretations,
             transition_counts,
@@ -726,6 +893,7 @@ impl RuleSetResult {
                 rule_set: self.id.clone(),
             });
         }
+        self.check_displays()?;
         if self
             .failures
             .iter()
@@ -848,6 +1016,15 @@ impl RuleSetResult {
 /// Where the counts are equal, the stretch is a lower bound when either is. Each measurement's
 /// stretches of one kind do not overlap, so one pass over the times where a stretch starts or
 /// ends finds the stretch of each measurement that holds each piece.
+/// A fail when either verdict is a fail.
+fn either(one: Verdict, other: Verdict) -> Verdict {
+    if one == Verdict::Fail || other == Verdict::Fail {
+        Verdict::Fail
+    } else {
+        Verdict::Pass
+    }
+}
+
 fn higher_counts(
     one: &[CountStretch],
     other: &[CountStretch],
@@ -1002,6 +1179,8 @@ pub enum Curve {
     OfcomTable,
     /// A display with a gamma of 2.2 and black at 0, for content that states that display.
     Gamma22,
+    /// A display with a gamma of 2.8 and black at 0, for content that states that display.
+    Gamma28,
     /// The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.
     Pq,
     /// HLG on the reference display of ITU-R BT.2100.
@@ -1122,6 +1301,11 @@ pub struct Failure {
     /// as decoded were the only measurement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found_in: Option<FoundIn>,
+    /// The display the failure was measured on, in a result whose `also_measured_with` lists
+    /// another display than `photometric_model`. Left out when the rule set measured the file on
+    /// one display.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_with: Option<PhotometricModel>,
 }
 
 /// The measurement of an interlaced file that found a failure or a warning.
@@ -1499,6 +1683,9 @@ pub struct Warning {
     /// Which measurement raised the warning, as `found_in` of a failure says.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub found_in: Option<FoundIn>,
+    /// The display the warning was measured on, as `measured_with` of a failure says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub measured_with: Option<PhotometricModel>,
 }
 
 /// Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can

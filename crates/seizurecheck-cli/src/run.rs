@@ -14,6 +14,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, AnalysisError, Offered, not_checked};
+use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{
@@ -26,6 +27,7 @@ use tempfile::NamedTempFile;
 
 use crate::arguments::{self, Check, Destination, Html, Request};
 use crate::decoder;
+use crate::displays;
 use crate::mapping::{self, Clock, Entry};
 use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
@@ -636,8 +638,20 @@ fn check_using(
     };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
-    let frame_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
+    let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
         .map_err(NoVerdict::run)?;
+    // Why a file that states a display gamma is measured on a television too:
+    // docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md.
+    let stated_transfer = analysis.format.colour.transfer;
+    let frame_entries = match displays::television_for(stated_transfer) {
+        Some(television) => {
+            let on_television = measure_on_another_display(
+                check, path, &options, &info, progress, available, television,
+            )?;
+            displays::combined(&stated_entries, &on_television).map_err(NoVerdict::run)?
+        }
+        None => stated_entries,
+    };
     // The automatic report comes with the summary, whose last line says where it is. A run whose
     // standard output is the JSON report writes no file it was not asked for.
     let automatic_enabled =
@@ -654,7 +668,10 @@ fn check_using(
         measure_fields(
             check,
             path,
-            &options,
+            &Options {
+                transfer: displays::for_the_fields(stated_transfer),
+                ..options.clone()
+            },
             &info,
             progress,
             &frames_fit,
@@ -714,10 +731,10 @@ fn check_using(
         ),
         FieldMeasurement::NotInterlaced | FieldMeasurement::NotMeasured(_) => None,
     };
-    let entries = match &field_entries {
+    let entries = displays::with_the_lenient_reading(match &field_entries {
         Some(field_entries) => both_ways(&frame_entries, field_entries)?,
         None => frame_entries.clone(),
-    };
+    });
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
             .map_err(NoVerdict::run)?;
@@ -750,6 +767,7 @@ fn check_using(
                 &frame_entries,
                 fields.decoded.clock,
                 &fields.notes,
+                stated_transfer,
             )
             .map_err(NoVerdict::run)?,
         ),
@@ -995,6 +1013,7 @@ fn check_using(
                         viewing_condition: &viewing_condition,
                         notices: notices(&info, empty_frame_slots, unstated_length)
                             .into_iter()
+                            .chain(displays::notice(stated_transfer, &check.rule_sets))
                             .chain(fields.notices())
                             .collect(),
                         not_checked: &unchecked,
@@ -1344,6 +1363,82 @@ impl FieldMeasurement {
             .collect(),
         }
     }
+}
+
+/// Measures the frames of `path` again on the display of content with the transfer function
+/// `display`, under the rule sets of `check` whose model of that display differs from their
+/// model of the one the file states, over the time range of `check`. The entries hold those rule
+/// sets alone.
+fn measure_on_another_display(
+    check: &Check,
+    path: &Path,
+    options: &Options,
+    info: &VideoInfo,
+    progress: &Progress,
+    available_memory: Option<u64>,
+    display: Transfer,
+) -> Result<Vec<Entry>, NoVerdict> {
+    let rule_sets =
+        displays::measured_again(&check.rule_sets, info.format.colour.transfer, display);
+    if rule_sets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let again = Check {
+        rule_sets,
+        ..check.clone()
+    };
+    let options = Options {
+        transfer: Some(display),
+        ..options.clone()
+    };
+    let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
+        .map_err(|error| NoVerdict::file(path, error))?;
+    let first = match video.next() {
+        Some(Ok(frame)) => frame,
+        Some(Err(error)) => return Err(NoVerdict::file(path, error)),
+        None => return Err(NoVerdict::file(path, "the file has no frames")),
+    };
+    let (mut analyzer, mut pictures, frames_ahead) =
+        analyzer_for_with(&again, *first.format(), info, false, available_memory)
+            .map_err(|error| NoVerdict::file(path, error))?;
+    let limited = again
+        .time_range
+        .map(|range| {
+            time_range::limit(&mut analyzer, range, &again.rule_sets)
+                .map(|margins| (range, margins))
+        })
+        .transpose()
+        .map_err(NoVerdict::run)?;
+    progress.pass(
+        "analysing on a television",
+        expected_frames(info, limited),
+        90,
+    );
+    let read = decode(
+        video,
+        first,
+        &mut analyzer,
+        progress,
+        path,
+        &mut pictures,
+        frames_ahead,
+    )?;
+    if let Some(error) = read.refused {
+        return Err(NoVerdict::file(path, error));
+    }
+    let analysis = read
+        .decoded
+        .finish(analyzer)
+        .map_err(|error| NoVerdict::file(path, error))?
+        .expect("an analysis on one thread measures patterns in full detail");
+    let decided = decoder::interpretations(info, &read.notes, &options, read.decoded.clock);
+    mapping::entries(
+        &analysis,
+        read.decoded.clock,
+        &decided,
+        again.time_range.and_then(TimeRange::to),
+    )
+    .map_err(NoVerdict::run)
 }
 
 /// Measures the fields of the interlaced file `path`, each shown on its own as the

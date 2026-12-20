@@ -100,7 +100,7 @@ fn stated_colour_tags_are_taken_as_stated() {
             "ffv1-420-8-bt601-625.mkv",
             colour(
                 Primaries::Bt601Line625,
-                Transfer::SdrVideo,
+                Transfer::Gamma28,
                 Matrix::Bt601,
                 Range::Narrow,
             ),
@@ -206,6 +206,27 @@ fn a_gama_chunk_of_1_over_2_2_alone_states_a_display_gamma_of_2_2() {
     assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
     assert_eq!(info.tagged.primaries, None);
     assert_eq!(frames("apng-gama-of-1-over-2.2.apng", &once()).len(), 3);
+}
+
+/// The command measures a file that states a display gamma on a television as well, by giving
+/// its frames the transfer function of SDR video. What the file states stays as it is.
+#[test]
+fn the_options_give_the_frames_another_transfer_function_and_keep_the_stated_one() {
+    let options = Options {
+        transfer: Some(Transfer::SdrVideo),
+        ..once()
+    };
+    let video = open("apng-gama-of-1-over-2.2.apng", &options);
+
+    assert_eq!(video.info().format.colour.transfer, Transfer::SdrVideo);
+    assert_eq!(video.info().tagged.transfer, Some(Transfer::Gamma22));
+    let frames = frames("apng-gama-of-1-over-2.2.apng", &options);
+    assert_eq!(frames.len(), 3);
+    assert!(
+        frames
+            .iter()
+            .all(|frame| frame.format().colour.transfer == Transfer::SdrVideo)
+    );
 }
 
 /// Both headers state the sRGB curve before a gamma of 2.2. FFmpeg keeps the gamma
@@ -767,11 +788,11 @@ fn fcc_keeps_its_stated_colour_and_photometry() {
         (
             "ffv1-fcc-narrow.mkv",
             Primaries::Bt601Line625,
-            Transfer::SdrVideo,
+            Transfer::Gamma28,
             Range::Narrow,
-            PhotometricModel::Bt1886,
+            PhotometricModel::Gamma28,
             [[148, 249, 82], [111, 10, 9]],
-            [11_663_495, 392_043],
+            [11_754_928, 280_702],
         ),
         (
             "ffv1-fcc-full.mkv",
