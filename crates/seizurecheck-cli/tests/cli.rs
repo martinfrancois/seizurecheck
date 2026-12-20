@@ -222,6 +222,19 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
 }
 
 #[test]
+fn help_links_the_guide_to_recording_what_a_web_page_draws() {
+    let output = seizurecheck_as_given(["--help"]);
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let help = stdout(&output);
+    let lines: Vec<&str> = help.lines().collect();
+    let link = lines
+        .iter()
+        .position(|line| *line == RECORDING_WEB_CONTENT)
+        .unwrap_or_else(|| panic!("no line {RECORDING_WEB_CONTENT} in:\n{help}"));
+    assert_eq!(lines[link - 1], "Recording what a web page draws", "{help}");
+}
+
+#[test]
 fn short_help_and_version_match_the_long_forms_and_refuse_a_file() {
     for (short, long) in [("-h", "--help"), ("-V", "--version")] {
         let alone = seizurecheck_as_given([short]);
@@ -550,6 +563,9 @@ const WHAT_A_PASS_DOES_NOT_COVER: &str =
 /// Where the summary and help of a test build point for how to read the output.
 const READING_THE_OUTPUT: &str =
     "https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md";
+/// Where the help of a test build points for how to record what a web page draws.
+const RECORDING_WEB_CONTENT: &str =
+    "https://github.com/martinfrancois/seizurecheck/blob/main/docs/recording-web-content.md";
 
 /// The summary is coloured with `--color always`, also with `NO_COLOR` set, and not on a pipe,
 /// with `NO_COLOR` set or with `--color never`. A verdict is a symbol and a word either way, and

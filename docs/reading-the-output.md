@@ -529,6 +529,11 @@ screen in millimetres seen from a distance, and WCAG then measures another field
 line labelled "Screen" reads "shown at 300×200 CSS pixels, as you stated", and the JSON report's
 `viewing_condition` has `source` `shown_at` with the size.
 
+Check the file the page loads where there is one. For content the page draws itself, such as CSS
+animation, a canvas or a script, record the screen.
+[Recording what a web page draws](recording-web-content.md) says how to record without losing a
+flash and how to keep the sRGB light model of a web page.
+
 ## Interlaced video
 
 An interlaced frame holds two fields, taken one after the other: at 1080i25, 50 fields a second.

@@ -198,9 +198,12 @@ fn check_guide_links(program: &Path) -> Result<(), String> {
             return Err(format!("{} lacks {url}", path.display()));
         }
     }
+    let recording = format!("{docs}/recording-web-content.md");
     let help = command_output(program, "--help")?;
-    if !help.lines().any(|line| line == guide) {
-        return Err(format!("{} --help lacks {guide}", program.display()));
+    for url in [guide.as_str(), recording.as_str()] {
+        if !help.lines().any(|line| line == url) {
+            return Err(format!("{} --help lacks {url}", program.display()));
+        }
     }
     Ok(())
 }

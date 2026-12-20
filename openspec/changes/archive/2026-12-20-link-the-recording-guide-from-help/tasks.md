@@ -1,0 +1,4 @@
+- [x] Write a help test that fails without the link to the recording guide.
+- [x] Print the guide's URL in `--help` with the Git reference of the other guide links.
+- [x] Write the guide, test its commands on generated files and record the results.
+- [x] Link the guide from the README, the docs index and the web section of reading the output.
