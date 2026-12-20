@@ -4,13 +4,13 @@
 # ones.
 [tools]
 # OpenSpec is a Node program.
-node = "24.24.0"
-"npm:@fission-ai/openspec" = "2.3.0"
-"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
+node = "26.15.0"
+"npm:@fission-ai/openspec" = "2.4.1"
+"aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 # Writes release/THIRD-PARTY.txt, the licences of every crate the program contains.
 "github:EmbarkStudios/cargo-about" = "0.9.3"
 "aqua:rhysd/actionlint" = "1.7.12"
-"aqua:koalaman/shellcheck" = "0.11.0"
+"aqua:koalaman/shellcheck" = "0.12.0"
 # Run the tests of ci/issue.sh, ci/tests/issue.bats. jq applies the script's jq programs there,
 # which the real gh applies with gojq, the jq implementation built into it.
 "aqua:bats-core/bats-core" = "1.14.0"

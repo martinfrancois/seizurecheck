@@ -2,7 +2,7 @@
 # machine and in the Linux job of .github/workflows/ci.yml alike. Why local CI
 # runs in a container: docs/adr/0003-run-ci-checks-in-a-pinned-container-image.md
 
-FROM docker.io/library/debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS rust-toolchain
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS rust-toolchain
 
 # clang is the C compiler and the linker driver rustc calls. curl and ca-certificates download
 # rustup and crates. The core-only CI parts stop after the pinned Rust toolchain below; the full
@@ -88,7 +88,7 @@ RUN cd /opt/seizurecheck && rustup target add "$(uname -m)-unknown-linux-musl"
 # minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:
 # without it docker build warns that a secret is passed as a build argument.
 # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-ARG MISE_VERSION=2026.11.3
+ARG MISE_VERSION=2026.12.7
 ARG MISE_MINISIGN_PUBLIC_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \

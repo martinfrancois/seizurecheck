@@ -29,7 +29,7 @@ jobs:
     # public releases (docs/adr/0019-go-public-bar.md) and every hosted minute counts, so pushes
     # would start nothing there. A manual run works at any time.
     if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       # Pushes the release branch and creates the draft release and its tag.

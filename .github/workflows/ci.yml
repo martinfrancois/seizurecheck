@@ -43,7 +43,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.find.outputs.run }}
@@ -95,7 +95,9 @@ jobs:
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         # On a push to public main the native macOS matrix below starts after these jobs.
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event_name == 'push' && '[{"os":"macos-15"}]' || '[]') }}
-    runs-on: ${{ matrix.os }}
+    # The ruleset names checks by their original platform keys. Select the
+    # current runner for each key without changing those required job names.
+    runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-26.04' || matrix.os == 'macos-15' && 'macos-26' || matrix.os }}
     # A part takes under an hour, so a stuck one stops after 90 minutes instead of holding a
     # runner, of which macOS has five, for three hours. The footage adds its time to part 0.
     timeout-minutes: ${{ matrix.part == 0 && inputs.footage == 'all' && 480 || matrix.part == 0 && inputs.footage == 'harmless' && 240 || 90 }}
@@ -192,7 +194,7 @@ jobs:
       matrix:
         os: [macos-15]
         part: *parts
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-26
     timeout-minutes: 90
     steps: *part-steps
 
@@ -216,7 +218,7 @@ jobs:
           - macos-15
           - windows-2025
         exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || '[]') }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Check out the repository

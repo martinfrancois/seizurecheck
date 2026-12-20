@@ -126,6 +126,9 @@ entry point calls the same memory estimator as `cargo xtask test-memory`.
 
 ## Without a container
 
+On an Intel Mac, use `ci/run`. [cargo-deny 0.22.3](https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3)
+has no prebuilt binary for that host.
+
 rustup installs the Rust version from `rust-toolchain.toml`; make it the default with
 `rustup default`. Then `mise trust && mise install` in the repository root installs the tools
 from `mise.toml`, and builds cargo-fuzz with that Rust. Then `ci/check.sh` runs the same checks
@@ -135,8 +138,9 @@ the image has and some machines lack, and `curl` and `tar` with xz support for
 The container run is the reference: a pass without it does not replace `ci/run` before a pull
 request.
 
-mise asks for `mise trust` once per checkout, and again in every new Git worktree, before it reads
-`mise.toml`.
+Review `mise.toml` in each new checkout or worktree before running mise. An interactive
+command can record trust automatically. Shims and noninteractive runs still need a trusted
+checkout.
 
 ## What changes the image
 
@@ -148,8 +152,9 @@ set.
 ## Hosted CI and the three platforms
 
 seizurecheck must give identical verdicts on Linux, macOS and Windows, on x86-64 and ARM64. The
-workflow has a job for each platform from the first day. `ubuntu-24.04` and `windows-2025` are
-x86-64, and `macos-15` is ARM64.
+workflow runs on `ubuntu-26.04` and `windows-2025` for x86-64 and `macos-26` for ARM64.
+The Linux and macOS jobs keep the keys `ubuntu-24.04` and `macos-15` in the matrix,
+artifacts and check scripts because the merge ruleset requires those names.
 
 The repository is public, so GitHub runs these jobs at no cost:
 
@@ -258,7 +263,7 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
-On `macos-15`, `ci/macos-footage.sh` adds `--memory-mb 9000` for
+On `macos-26`, `ci/macos-footage.sh` adds `--memory-mb 9000` for
 `big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
 the program's default memory check. The footage task still runs each 4K clip alone and compares
 the results against the same Linux pins.

@@ -11,7 +11,7 @@ jobs:
   # docs/adr/0390-give-contributors-guidance-when-they-can-act-on-it.md
   guidance:
     if: github.event.pull_request.user.login != github.repository_owner && github.event.pull_request.user.type != 'Bot'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 1
     env:
       REQUIRED_HEADINGS: |
