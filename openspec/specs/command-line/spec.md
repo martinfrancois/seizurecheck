@@ -437,7 +437,7 @@ both options. Refer to ADRs 0021, 0070, 0339 and 0369.
 
 - **WHEN** a user checks a video under ITU-R BT.1702-3 alone without stating a screen or a size
   shown at
-- **THEN** the value labelled "Screen" says "patterns seen from 3.2–9 screen heights away"
+- **THEN** the value labelled "Screen" says "patterns seen from 3–9 screen heights away"
 
 #### Scenario: A screen without a distance
 
@@ -1455,7 +1455,7 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 
 - **WHEN** a user runs `seizurecheck --standard itu-r-bt1702-3 --shown-at 300x200px video.mp4`
 - **THEN** the value labelled "Screen" is "shown at 300×200 CSS pixels, as you stated, patterns
-  seen from 3,456–9,720 CSS pixels away" and no line suggests stating a screen
+  seen from 3,240–9,720 CSS pixels away" and no line suggests stating a screen
 
 #### Scenario: A fraction of a CSS pixel
 

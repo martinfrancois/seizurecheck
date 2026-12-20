@@ -265,7 +265,7 @@ SHALL stay a share of the whole window when it is larger than the frame. This is
 
 ### Requirement: A size shown at keeps the default pattern distances
 
-Under a size shown at, the pattern band SHALL take its fine end from 3,456 CSS pixels at the
+Under a size shown at, the pattern band SHALL take its fine end from 3,240 CSS pixels at the
 smaller of the two scales and its coarse end from 9,720 CSS pixels at the larger. An angle for
 fine patterns SHALL take the smaller scale. This is an interpretation, recorded in ADR 0370.
 

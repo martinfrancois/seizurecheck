@@ -338,10 +338,10 @@ alone mean all four rule sets.
 | `dark-159.82` | greys 231 and 255: darker stripe 159.82 cd/m2 | fail | 100.00% | 0.00% |  |
 | `dark-161.39` | greys 232 and 255: darker stripe 161.39 cd/m2, no limit on the darker stripe under NHK/JBA for SDR | ITU-R pass, Ofcom pass, ISO pass, NHK/JBA fail | 0.00% | 0.00% |  |
 | `sine-full` | sine profile, period 20 | fail | 100.00% | 0.00% |  |
-| `band-period-3` | period 3 px = 20.1 cycles per degree at the default | pass | 0.00% | 0.00% |  |
-| `band-period-4` | period 4 px = 15.1 cycles per degree | fail | 100.00% | 0.00% |  |
-| `band-period-23-over-7` | runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 18.4 cycles per degree | fail | 100.00% | 0.00% | a mean period between two sixteenths of a pixel counts when its upper end is inside the band |
-| `band-period-147` | period 147 px = 0.410 cycles per degree from 3.2 picture heights, the nearest default distance | fail | 99.53% | 0.00% |  |
+| `band-period-3` | period 3 px = 18.8 cycles per degree from 3 picture heights, the nearest default distance | fail | 0.00% | 0.00% | by default the fine limit is taken from 3 picture heights and widened for the rounding of the period; the prototype took it from 3.2, where the period is 20.1 cycles per degree |
+| `band-period-4` | period 4 px = 14.1 cycles per degree | fail | 100.00% | 0.00% |  |
+| `band-period-23-over-7` | runs of 2 and 1 px five times, then 2 and 2 px twice: mean period 23/7 px = 17.2 cycles per degree | fail | 100.00% | 0.00% | a mean period between two sixteenths of a pixel counts when its upper end is inside the band |
+| `band-period-147` | period 147 px = 0.385 cycles per degree from 3 picture heights, the nearest default distance | fail | 99.53% | 0.00% |  |
 | `band-period-159` | period 159 px = 0.379 cycles per degree from 3.2 picture heights and 1.07 from 9, the farthest default distance | fail | 99.38% | 0.00% | by default the coarse limit is taken from 9 picture heights; the prototype took it from 3.2 and widened it by 277/256 to 159.2 px |
 | `band-period-160` | period 160 px = 0.377 cycles per degree from 3.2 picture heights and 1.06 from 9: past the coarse limit of 3.2 picture heights, inside the default's | fail | 0.00% | 0.00% | by default the coarse limit is taken from 9 picture heights ([ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md)); the prototype took it from 3.2, measured no pattern and expected a pass |
 | `viewing-6.4h-period-6` | period 6 px seen from 6.4 picture heights = 20.1 cycles per degree | pass | 0.00% | 0.00% | stated viewing condition |
@@ -349,10 +349,10 @@ alone mean all four rule sets.
 | `viewing-1.6h-period-2` | period 2 px seen from 1.6 picture heights = 15.1 cycles per degree | fail | 100.00% | 0.00% | stated viewing condition |
 | `viewing-1.6h-period-79` | period 79 px from 1.6 picture heights = 0.382 cycles per degree: inside the widened coarse limit | fail | 100.00% | 0.00% | stated viewing condition; the coarse limit is widened by 277/256 |
 | `viewing-1.6h-period-80` | period 80 px from 1.6 picture heights = 0.377 cycles per degree | pass | 0.00% | 0.00% | stated viewing condition |
-| `uhd-period-6` | 3840 x 2160, period 6 px = 20.1 cycles per degree | pass | 0.00% | 0.00% | 3840 x 2160 |
+| `uhd-period-6` | 3840 x 2160, period 6 px = 18.8 cycles per degree | pass | 0.00% | 0.00% | 3840 x 2160 |
 | `uhd-period-8` | 3840 x 2160, period 8 px | fail | 100.00% | 0.00% | 3840 x 2160 |
-| `hd720-period-2` | 1280 x 720, period 2 px = 20.1 cycles per degree | pass | 0.00% | 0.00% | 1280 x 720 |
-| `hd720-period-3` | 1280 x 720, period 3 px = 13.4 cycles per degree | fail | 100.00% | 0.00% | 1280 x 720 |
+| `hd720-period-2` | 1280 x 720, period 2 px = 18.8 cycles per degree | fail | 0.00% | 0.00% | 1280 x 720; by default the fine limit is taken from 3 picture heights and widened for the rounding of the period; the prototype took it from 3.2, where the period is 20.1 cycles per degree |
+| `hd720-period-3` | 1280 x 720, period 3 px = 12.6 cycles per degree | fail | 100.00% | 0.00% | 1280 x 720 |
 | `angle-15` | stripes turned by 15 degrees, period 20 px | fail | 100.00% | 0.00% |  |
 | `angle-22.5` | stripes turned by 22.5 degrees, period 20 px | fail | 100.00% | 0.00% |  |
 | `angle-30` | stripes turned by 30 degrees, period 20 px | fail | 100.00% | 0.00% |  |

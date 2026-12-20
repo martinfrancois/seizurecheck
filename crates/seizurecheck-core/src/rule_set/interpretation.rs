@@ -885,9 +885,9 @@ pub(super) const PATTERN_BAND_0_41_TO_18_5_CYCLES_PER_DEGREE: Interpretation = I
 
 pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretation {
     id: "pattern-default-viewing-distance",
-    summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3.2 to 9 picture heights. The fine end of the pattern band is taken from 3.2 picture heights and the coarse end from 9, so a stripe pair counts when it lies in the band from any distance between the two.",
-    applied_reading: "3.2 to 9 picture heights",
-    record: "docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md",
+    summary: "Without a stated viewing condition the video fills a 1920 x 1080 display seen from 3 to 9 picture heights. The fine end of the pattern band is taken from 3 picture heights and the coarse end from 9, so a stripe pair counts when it lies in the band from any distance between the two.",
+    applied_reading: "3 to 9 picture heights",
+    record: "docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md",
     relied_on: ReliedOn::DefaultViewingCondition,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
     applies_to: Findings::PATTERNS,
@@ -895,8 +895,8 @@ pub(super) const PATTERN_DEFAULT_VIEWING_DISTANCE: Interpretation = Interpretati
 
 pub(super) const PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT: Interpretation = Interpretation {
     id: "pattern-distance-at-a-size-shown-at",
-    summary: "With a size shown at, the page is taken to be on a 1920 x 1080 display seen from 3.2 to 9 of its heights, 3,456 to 9,720 CSS pixels, and the video fills the size shown at. The fine end of the pattern band is taken from the nearest distance and the coarse end from the farthest.",
-    applied_reading: "3,456 to 9,720 CSS pixels",
+    summary: "With a size shown at, the page is taken to be on a 1920 x 1080 display seen from 3 to 9 of its heights, 3,240 to 9,720 CSS pixels, and the video fills the size shown at. The fine end of the pattern band is taken from the nearest distance and the coarse end from the farthest.",
+    applied_reading: "3,240 to 9,720 CSS pixels",
     record: "docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md",
     relied_on: ReliedOn::ShownAt,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
@@ -905,8 +905,8 @@ pub(super) const PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT: Interpretation = Interpret
 
 pub(super) const PATTERN_BAND_ENDS_WIDENED: Interpretation = Interpretation {
     id: "pattern-band-ends-widened",
-    summary: "The ends of the band are widened by up to 8.6% for stripes at an angle to the scan lines and for the rounding of the period, so no stripe inside the band is missed.",
-    applied_reading: "band ends widened by up to 8.6%",
+    summary: "The ends of the band are widened for stripes at an angle to the scan lines and for the rounding of the period, so no stripe inside the band is missed.",
+    applied_reading: "band ends widened for the scan angle and the rounding",
     record: ADR_0095,
     relied_on: ReliedOn::Always,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),

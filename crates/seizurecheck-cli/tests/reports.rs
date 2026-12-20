@@ -2121,7 +2121,7 @@ fn a_stated_viewing_condition_is_recorded() {
             "source": "default",
             "display_width_css_px": 1920,
             "display_height_css_px": 1080,
-            "pattern_nearest_viewing_distance_picture_heights": 3.2,
+            "pattern_nearest_viewing_distance_picture_heights": 3,
             "pattern_farthest_viewing_distance_picture_heights": 9,
         })
     );
@@ -3581,7 +3581,7 @@ const PASS_SUMMARY: &str = concat!(
     "✔ NHK/JBA              pass\n",
     "\n",
     "Video        102 frames over 0:05.10, 64×36, no constant frame rate, progressive, apng in apng\n",
-    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
@@ -3623,7 +3623,7 @@ const FAIL_SUMMARY: &str = concat!(
     "                                          100% of the frame (limit 25%); changes no verdict\n",
     "\n",
     "Video        120 frames over 0:06.00, 64×36, no constant frame rate, progressive, apng in apng\n",
-    "Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away\n",
+    "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",

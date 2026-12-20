@@ -35,16 +35,17 @@ pub const DEFAULT_DISPLAY_WIDTH: u32 = 1920;
 pub const DEFAULT_DISPLAY_HEIGHT: u32 = 1080;
 
 /// The nearest viewing distance in tenths of the picture height that the
-/// default viewing condition assumes for regular patterns: 3.2 picture
-/// heights, the design viewing distance of ITU-R BT.500-15 (05/2023), Table
-/// 1-1, for a 1920 by 1080 picture. The fine end of the pattern band is taken
-/// from here, see
-/// `docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md`.
+/// default viewing condition assumes for regular patterns: 3 picture heights,
+/// the shortest preferred viewing distance of ITU-R BT.500-13 (01/2012),
+/// section 2.1.2.1, given there for screens 1.53 m high and more. Stripes
+/// look wider from closer, so the fine end of the pattern band is taken from
+/// here, see
+/// `docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md`.
 /// Reports print it with the default viewing condition.
-pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 32;
+pub const DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS: u32 = 30;
 
 /// The nearest viewing distance for regular patterns in CSS pixels of the
-/// default display: 3.2 times its height, 3,456. A size shown at keeps it, see
+/// default display: 3 times its height, 3,240. A size shown at keeps it, see
 /// `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
 pub const DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS: u32 =
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS * DEFAULT_DISPLAY_HEIGHT / 10;
