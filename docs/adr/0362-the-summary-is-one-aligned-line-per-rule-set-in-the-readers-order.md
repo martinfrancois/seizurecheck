@@ -16,6 +16,10 @@ Narrowed by [ADR 0430](0430-the-report-states-the-frame-count-frame-rate-scan-co
 the footer starts with a line labelled "Video" that gives the frame count and the format, and a
 pass takes 16 lines.
 
+Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md): a
+fail whose every failure rests on the stricter side of a point the text is silent on names that
+reading on the rule set's first row, before its failures.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)

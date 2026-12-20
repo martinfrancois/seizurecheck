@@ -102,6 +102,8 @@ struct SummaryRow {
     anchor: String,
     name: String,
     verdict: VerdictView,
+    /// The stricter sides every failure rests on, as [`stricter_sides`] says, as a sentence.
+    stricter_side: Option<String>,
     notes: Vec<&'static str>,
     reason: String,
 }
@@ -121,6 +123,8 @@ struct RuleSetView {
     name: String,
     edition: String,
     verdict: VerdictView,
+    /// The stricter sides every failure rests on, as [`stricter_sides`] says, as a sentence.
+    stricter_side: Option<String>,
     notes: Vec<&'static str>,
     analysis_version: u32,
     failures: Vec<FailureView>,
@@ -612,6 +616,7 @@ fn summary_row(rule_set: &RuleSetResult) -> SummaryRow {
         // full name.
         name: rule_set.short_name.clone(),
         verdict: verdict(rule_set.verdict),
+        stricter_side: stricter_sides_sentence(rule_set),
         notes: notes(rule_set),
         reason,
     }
@@ -984,6 +989,7 @@ fn rule_set_view(
         name: rule_set.name.clone(),
         edition: rule_set.edition.clone(),
         verdict: verdict(rule_set.verdict),
+        stricter_side: stricter_sides_sentence(rule_set),
         notes: notes(rule_set),
         analysis_version: rule_set.analysis_version,
         failures: rule_set
@@ -1304,6 +1310,54 @@ pub(crate) fn verdict_under_lenient_readings(rule_set: &RuleSetResult) -> Option
             "The video would still fail under the lenient readings seizurecheck evaluates for this \
              rule set."
         }
+    })
+}
+
+/// What the verdict line says of a fail whose every failure rests on an interpretation whose
+/// applied reading is the stricter side of a point the text is silent on: those interpretations,
+/// each by its applied reading and its identifier. `None` for a pass, when some failure rests
+/// on none of them, and when flashes that move elsewhere are left out of the failures. Why:
+/// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+pub(crate) fn stricter_sides(rule_set: &RuleSetResult) -> Option<String> {
+    if rule_set.verdict != Verdict::Fail
+        || rule_set.failures.is_empty()
+        || rule_set.moving_flashes_elsewhere
+    {
+        return None;
+    }
+    let ids: Vec<String> = rule_set
+        .interpretations
+        .iter()
+        .filter(|interpretation| interpretation.stricter_side)
+        .filter(|interpretation| {
+            rule_set
+                .failures
+                .iter()
+                .all(|failure| failure.rests_on.contains(&interpretation.id))
+        })
+        .map(|interpretation| interpretation.id.clone())
+        .collect();
+    let sides = named(&ids, &rule_set.interpretations);
+    match ids.len() {
+        0 => None,
+        1 => Some(format!(
+            "every failure rests on the stricter side seizurecheck takes where the text is \
+             silent: {sides}"
+        )),
+        _ => Some(format!(
+            "every failure rests on each of these stricter sides seizurecheck takes where the \
+             text is silent: {sides}"
+        )),
+    }
+}
+
+/// [`stricter_sides`] as a sentence of its own, for the HTML report.
+fn stricter_sides_sentence(rule_set: &RuleSetResult) -> Option<String> {
+    stricter_sides(rule_set).map(|words| {
+        let mut letters = words.chars();
+        letters.next().map_or_else(String::new, |first| {
+            format!("{}{}.", first.to_uppercase(), letters.as_str())
+        })
     })
 }
 

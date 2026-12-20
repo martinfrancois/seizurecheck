@@ -1015,6 +1015,95 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     // The summary leaves the lenient readings to the reports.
     assert!(!summary.contains(rests_on), "{summary}");
     assert!(!summary.contains(would_pass), "{summary}");
+    // Every failure rests on a reading where the text is silent and seizurecheck takes the
+    // stricter side, so the summary's row and the HTML verdict name it.
+    let side = "the stricter side seizurecheck takes where the text is silent: the 9 frames \
+                are 360 ms, 9 frames at 25 frames per second (nine-frames-are-360-ms)";
+    let row = summary
+        .lines()
+        .skip_while(|line| !line.contains("Ofcom"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let row = row.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        row.starts_with(&format!("✘ Ofcom fail every failure rests on {side}")),
+        "{summary}"
+    );
+    assert!(
+        html.contains(&format!(
+            "<p class=\"stricter-side\">Every failure rests on {side}.</p>"
+        )),
+        "{html}"
+    );
+}
+
+/// A part of a frame: its left and top edge, its width and its height.
+type Rectangle = (u32, u32, u32, u32);
+
+#[test]
+fn a_flash_that_moves_beside_the_failure_leaves_the_verdict_without_a_stricter_side() {
+    let directory = scratch("a_flash_that_moves_beside_the_failure");
+    // At 50 frames per second a part of the frame flashes 9 frames apart, which fails only where
+    // Ofcom's 9 frames are 360 ms. From frame 60 on, a smaller patch changes at every fourth frame
+    // while it moves, so it breaks the limit too, but not counted pixel by pixel.
+    let video = |name: &str, still: &[Rectangle], patch: fn(u32) -> Option<Rectangle>| {
+        let pictures: Vec<Picture> = (0..230_u32)
+            .map(|frame| {
+                let mut picture = Picture::filled(400, 200, BLACK);
+                if frame < 170 && frame % 9 < 2 {
+                    for &part in still {
+                        picture = picture.with_rectangle(part, WHITE);
+                    }
+                }
+                let patch = frame
+                    .checked_sub(60)
+                    .filter(|at| *at < 28 && at / 4 % 2 == 0)
+                    .and_then(patch);
+                match patch {
+                    Some(patch) => picture.with_rectangle(patch, WHITE),
+                    None => picture,
+                }
+            })
+            .collect();
+        let path = directory.join(name);
+        write_apng(&path, 50, pictures.iter());
+        path
+    };
+    let named = "every failure rests on the stricter side";
+    let left: &[Rectangle] = &[(0, 0, 115, 200)];
+    let sides: &[Rectangle] = &[(0, 0, 90, 120), (310, 0, 90, 120)];
+    let clips = [
+        (video("left.apng", left, |_| None), true),
+        // The patch moves down on the right.
+        (
+            video("beside.apng", left, |at| Some((128, 4 * at, 272, 77))),
+            false,
+        ),
+        (video("sides.apng", sides, |_| None), true),
+        // The patch starts between the sides, and grows as it moves out below them.
+        (
+            video("out.apng", sides, |at| Some((96, 2 * at, 208, at + 104))),
+            false,
+        ),
+    ];
+    for (path, names) in clips {
+        let (code, report, html, summary) =
+            run(&directory, &path, &["--standard", "ofcom-annex-1"]);
+
+        // The patch moves during a failure of the part, so no failure is listed for it.
+        assert_eq!(code, Some(1), "{summary}");
+        let entry = rule_set(&report, "ofcom-annex-1");
+        for failure in entry["failures"].as_array().expect("a list") {
+            assert_eq!(failure["limit"]["type"], "flash_limit", "{failure}");
+            assert_eq!(
+                failure["rests_on"],
+                serde_json::json!(["nine-frames-are-360-ms"])
+            );
+        }
+        let words = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+        assert_eq!(words.contains(named), names, "{summary}");
+        assert_eq!(html.contains("class=\"stricter-side\""), names, "{html}");
+    }
 }
 
 #[test]
@@ -1064,6 +1153,14 @@ fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
         words.starts_with("luminance flashes (moving): 7+ transitions a second"),
         "{summary}"
     );
+    // The text does not say whether each change must be in the same place, so the verdict names
+    // the stricter side.
+    let side = "very failure rests on the stricter side seizurecheck takes where the text is \
+                silent: a flash that moves across the picture counts as one flash \
+                (a-flash-that-moves-counts)";
+    let words = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(words.contains(side), "{summary}");
+    assert!(html.contains(side), "{html}");
 
     // The rule sets that measure a window report the whole window, not the cells it was read on.
     let windowed = ["--standard", "wcag-2-3-1", "--standard", "trace-2024"];
@@ -1111,6 +1208,9 @@ fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_o
     assert!(html.contains(not_evaluated), "{html}");
     assert!(html.contains(named), "{html}");
     assert!(!summary.contains(not_evaluated), "{summary}");
+    // The failure rests on no reading alone, so the verdict names none.
+    assert!(!summary.contains("every failure rests on"), "{summary}");
+    assert!(!html.contains("stricter-side"), "{html}");
 }
 
 #[test]

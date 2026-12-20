@@ -503,6 +503,12 @@ pub struct RuleSetResult {
     /// comes first, then the limits of a relaxed tier in the order flashes,
     /// strength, duration, then red flashes, then scene changes.
     pub failures: Vec<Failure>,
+    /// Whether flashes that move ([`Limit::MovingFlashes`]) broke the limit during a failure of
+    /// `failures` and reach outside its bounds, so that they can be other flashes. `failures`
+    /// leaves them out. They rest on none of the readings such a failure can rest on but the one
+    /// for flashes that move, see
+    /// `docs/adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md`.
+    pub moving_flashes_elsewhere: bool,
     /// Nonzero, area-qualified transition and scene-change counts throughout
     /// the reported frames, including passing frames.
     pub transition_counts: Vec<CountStretch>,
