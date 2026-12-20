@@ -440,9 +440,9 @@ Per ADR 0292 a stationary tile whose edges are shown in place reads no turn.
 #### Scenario: Lines that go a pixel opposite ways
 
 - **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
-  frames, and every 15 frames the stripes of every other band of 8 rows go a pixel one way and
-  those of the bands between them a pixel the other way, in one frame or in four, or those of
-  every other row do so in one frame
+  frames, and the stripes of every other band of 8 rows, or of every other single row, go a
+  pixel one way and those of the bands or rows between them a pixel the other way, every 15
+  frames in one frame or in four, or once at frame 30
 - **THEN** the video fails under the four rule sets: the sums of a tile cancel, and the window
   of each edge shows how far it went
 
@@ -996,3 +996,27 @@ carry them from the stated distance alone.
 - **THEN** its period is 1.885 cycles per degree from the nearest distance and 5.655 from the
   farthest
 - **AND** with a screen of 480 by 270 mm stated at 864 mm it has the 2.011 alone
+
+### Requirement: A row or column chain finer than the band yields to the chain at right angles
+
+The analysis core SHALL give a pixel whose chains along rows and along columns are both strong,
+one with a period inside the band and the other with a period finer than it, the primary
+direction of the one inside the band, and a chain along a diagonal SHALL then take the primary
+place only with a period finer than the band. Everywhere else the shortest strong period SHALL
+give the primary direction, as the pattern model's Frame map section specifies. ADR 0451 records
+this.
+
+#### Scenario: Single rows that go a pixel opposite ways
+
+- **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
+  frames, and every other row goes a pixel one way and the rows between them a pixel the other
+  way, over four frames every 15 frames, or once at frame 30
+- **THEN** the video fails under the four rule sets, as bands of 8 rows do
+
+#### Scenario: Single rows half a period apart that go a pixel together
+
+- **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
+  frames, every other row lies 10 pixels further along, and all rows go a pixel the same way
+  and back every 15 frames, in one frame or in four, or once at frame 30
+- **THEN** the video passes under the four rule sets: down each column light and dark alternate
+  every row, finer than the band, and no row continues into the next

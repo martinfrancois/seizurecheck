@@ -382,7 +382,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190 and ADR 0305
 - [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323, ADR 0325 and ADR 0326
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower, narrowed by ADR 0359
-- [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time
+- [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time, narrowed by ADR 0451
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
@@ -417,7 +417,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference, narrowed by ADR 0333
-- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree, narrowed by ADR 0339
+- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree, narrowed by ADR 0339 and ADR 0451
 - [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245, ADR 0247 and ADR 0283
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen, narrowed by ADR 0292
@@ -483,6 +483,10 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0272](adr/0272-rotate-stripe-level-rows-before-reading.md): rotate stripe-level rows before reading the predecessor
 - [ADR 0245](adr/0245-follow-the-verified-dot-row-for-coherence.md): use the verified dot-row pitch for coherence
 - [ADR 0247](adr/0247-check-coherence-on-adjacent-diagonal-lines.md): check coherence on adjacent diagonal scan lines
+- [ADR 0451](adr/0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md):
+  where the chain along rows or the one along columns is finer than the band and the other lies
+  in it, the one in the band gives a pixel its primary direction, so single rows that go a pixel
+  opposite ways fail as bands of 8 rows do
 
 The program:
 

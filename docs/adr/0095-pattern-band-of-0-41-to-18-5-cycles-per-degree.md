@@ -12,6 +12,10 @@ Narrowed by [ADR 0339](0339-the-default-pattern-band-reaches-from-3-2-to-9-pictu
 a stated viewing condition the coarse end of the band is taken from 9 picture heights, so the
 default periods in pixels below no longer hold at that end.
 
+Narrowed by [ADR 0451](0451-a-row-or-column-chain-finer-than-the-band-yields-to-the-chain-at-right-angles.md):
+where the chain along rows or the one along columns is finer than the band and the other lies in
+it, the fine limit is tested on the one in the band, not on the shortest period.
+
 ## Context and Problem Statement
 
 No pattern rule says how wide a stripe may be. A single dark-to-light edge across the frame is
