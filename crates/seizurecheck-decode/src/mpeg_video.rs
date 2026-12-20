@@ -1148,6 +1148,20 @@ impl Block {
             return None;
         }
         let rate = frame_rate(self.rate)?;
+        // The order of a frame coded as two field pictures is the order of the first of
+        // its field pictures: the parity of that first field picture, M2 6.1.1.4.1.
+        let field_order = match coding.field {
+            Some(Parity::Top) => FieldOrder::TopFieldFirst,
+            Some(Parity::Bottom) => FieldOrder::BottomFieldFirst,
+            None if coding.progressive_frame => FieldOrder::Progressive,
+            None => {
+                if coding.top_field_first {
+                    FieldOrder::TopFieldFirst
+                } else {
+                    FieldOrder::BottomFieldFirst
+                }
+            }
+        };
         Some(MpegPresentation {
             coding_type,
             reference,
@@ -1157,18 +1171,13 @@ impl Block {
                 numerator: rate.denominator,
                 denominator: rate.numerator,
             },
-            field_order: if coding.progressive_frame {
-                FieldOrder::Progressive
-            } else if coding.top_field_first {
-                FieldOrder::TopFieldFirst
-            } else {
-                FieldOrder::BottomFieldFirst
-            },
+            field_order,
             chroma_field_layout: if self.chroma_420 && !coding.progressive_frame {
                 ChromaFieldLayout::AlternateFieldRows420
             } else {
                 ChromaFieldLayout::Unknown
             },
+            field_pictures: coding.field.is_some(),
         })
     }
 
@@ -1300,6 +1309,8 @@ pub(crate) struct MpegPresentation {
     pub(crate) period: Rational,
     pub(crate) field_order: FieldOrder,
     pub(crate) chroma_field_layout: ChromaFieldLayout,
+    /// Whether the frame is coded as two field pictures.
+    pub(crate) field_pictures: bool,
 }
 
 impl MpegPresentation {
@@ -1479,12 +1490,9 @@ impl Syntax {
             let (coding, centered) = picture_coding(&mut units, &mut after, coding_type, shape)?;
             repeats = coding.repeat_first_field;
             first_field = FirstField::of(coding.field, reference, coding_type, forward_reference);
-            // The proof of presentation is for frame pictures: ADR 0264.
-            if centered
-                && !repeats
-                && first_field.is_none()
-                && forward_reference == ForwardReference::InTheStream
-            {
+            // The proof of presentation is for frame pictures, and for the first field
+            // picture of a frame coded as two field pictures.
+            if centered && !repeats && forward_reference == ForwardReference::InTheStream {
                 presentation = self
                     .last
                     .as_ref()
@@ -1505,14 +1513,20 @@ impl Syntax {
             forward_reference,
         };
         let frame = match first_field {
-            None => slices(&mut units, after, shape, Follows::TheEnd),
+            None => slices(&mut units, after, shape, Follows::TheEnd).map(|()| true),
             Some(first) => self.field_pictures(&mut units, after, shape, first),
         };
-        if let Err(outside) = frame {
-            if outside.ends_inside_a_frame() {
-                self.ended_inside_its_frame = Some(headers);
+        let second_admitted = match frame {
+            Ok(admitted) => admitted,
+            Err(outside) => {
+                if outside.ends_inside_a_frame() {
+                    self.ended_inside_its_frame = Some(headers);
+                }
+                return Err(outside);
             }
-            return Err(outside);
+        };
+        if !second_admitted {
+            presentation = None;
         }
         let end_code = self.take_end_code(&mut units)?;
         let picture_end = data.len() - if end_code { SEQUENCE_END_CODE.len() } else { 0 };
@@ -1550,7 +1564,7 @@ impl Syntax {
         after: Element,
         shape: Shape,
         first: FirstField,
-    ) -> Result<(), Outside> {
+    ) -> Result<bool, Outside> {
         let field = shape.of_a_field();
         slices(units, after, field, Follows::TheSecondField)?;
         let unit = units.take()?.ok_or(Outside::OneFieldOfAFrame)?;
@@ -1568,7 +1582,7 @@ impl Syntax {
             return Err(Outside::Fields(FieldMismatch::CodingTypes));
         }
         let mut after = Element::PictureHeader;
-        let (coding, _) = picture_coding(units, &mut after, coding_type, shape)?;
+        let (coding, centered) = picture_coding(units, &mut after, coding_type, shape)?;
         match coding.field {
             None => return Err(Outside::Fields(FieldMismatch::FramePicture)),
             Some(parity) if parity == first.parity => {
@@ -1594,7 +1608,8 @@ impl Syntax {
         {
             return Err(Outside::PFieldAfterANewSequence);
         }
-        Ok(())
+        // Both fields need the chroma layout checked by Block::presentation.
+        Ok(centered && (!shape.chroma_420 || coding.chroma_420_type == coding.progressive_frame))
     }
 
     /// What the packet read last holds before its slices, when it was refused because it ends
@@ -2932,6 +2947,7 @@ mod tests {
                 },
                 field_order: FieldOrder::TopFieldFirst,
                 chroma_field_layout: ChromaFieldLayout::AlternateFieldRows420,
+                field_pictures: false,
             })
         );
         let other_display = Writer::after(code::EXTENSION)
@@ -4737,14 +4753,77 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_of_two_field_pictures_has_no_proof_of_its_presentation() {
-        // The field presentation of ADR 0264 has its proof for frame pictures only.
+    fn a_frame_of_two_field_pictures_has_a_proof_of_its_presentation() {
+        // The order of a frame coded as two field pictures is the order of the first of
+        // its field pictures, the parity of that first field picture.
         let mut syntax = Syntax::default();
         syntax
             .packet(&first_of_fields(&interlaced_frame(0, I)))
             .unwrap();
         assert!(syntax.presentation().is_some());
         syntax.packet(&fields(1, P, P)).unwrap();
+        let presentation = syntax
+            .presentation()
+            .expect("a frame of two field pictures");
+        assert_eq!(presentation.field_order, FieldOrder::TopFieldFirst);
+    }
+
+    #[test]
+    fn only_the_second_field_disagrees_with_the_chroma_layout() {
+        let mut syntax = Syntax::default();
+        syntax.packet(&first_of_fields(&fields(0, I, I))).unwrap();
+        assert!(syntax.presentation().is_some());
+
+        let mut wrong = field_coding(P, BOTTOM);
+        wrong.chroma_420_type = true;
+        syntax
+            .packet(&[field(1, P, TOP), field_coded(1, P, wrong)].concat())
+            .unwrap();
+        assert_eq!(syntax.presentation(), None);
+    }
+
+    #[test]
+    fn a_pan_scan_offset_on_the_second_field_clears_the_presentation() {
+        let mut syntax = Syntax::default();
+        syntax
+            .packet(&first_of_fields(&interlaced_frame(0, I)))
+            .unwrap();
+        assert!(syntax.presentation().is_some());
+
+        let zero_display_extension = Writer::after(code::EXTENSION)
+            .put(7, 4)
+            .put(0, 16)
+            .flag(true)
+            .put(0, 16)
+            .flag(true)
+            .bytes();
+        let second_centered = [
+            picture_header(1, P, 7),
+            field_coding(P, BOTTOM).bytes(),
+            zero_display_extension,
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat();
+        syntax
+            .packet(&[field(1, P, TOP), second_centered].concat())
+            .unwrap();
+        assert_eq!(
+            syntax.presentation().map(|proof| proof.field_order),
+            Some(FieldOrder::TopFieldFirst)
+        );
+
+        let second_with_offset = [
+            picture_header(2, P, 7),
+            field_coding(P, BOTTOM).bytes(),
+            picture_display_extension(1),
+            slice(1, 0),
+            slice(2, 0),
+        ]
+        .concat();
+        syntax
+            .packet(&[field(2, P, TOP), second_with_offset].concat())
+            .unwrap();
         assert_eq!(syntax.presentation(), None);
     }
 
