@@ -9,10 +9,8 @@
 # GStreamer for a file of its ASF writer. Step 3 damages copies of some fixtures for the tests of
 # unreadable files.
 #
-# The committed files came from exactly this script. Another FFmpeg or GStreamer version gives
-# other bytes, so the image and the package versions below are fixed on purpose and no update
-# tool tracks them. After a regeneration, follow README.md in this directory: the pinned digests
-# change.
+# A change of encoder can change the file bytes even when the decoded frames stay the same.
+# See docs/adr/0420-regenerate-the-decoder-fixtures-every-week.md and the README beside this script.
 set -euo pipefail
 
 fixtures="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -20,9 +18,12 @@ repo_root="$(cd "$fixtures/../../../.." && pwd -P)"
 media="$fixtures/media"
 
 alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
-alpine_ffmpeg_version=8.1.3
-alpine_gstreamer_version=1.28.3
-alpine_libfaketime_version=0.9.14
+gstreamer=1.28.3-r0
+packages=(
+  bash=5.3.9-r1 ffmpeg=8.1.4-r0 libfaketime=0.9.14-r0
+  "gstreamer=$gstreamer" "gstreamer-tools=$gstreamer" "gst-libav=$gstreamer"
+  "gst-plugins-base=$gstreamer" "gst-plugins-good=$gstreamer" "gst-plugins-bad=$gstreamer"
+)
 
 if [ "${1:-}" != "--inside" ]; then
   engine="${SEIZURECHECK_CONTAINER_ENGINE:-}"
@@ -38,18 +39,18 @@ if [ "${1:-}" != "--inside" ]; then
   fi
   sources="$repo_root/target/fixture-sources"
   mkdir -p "$sources" "$media"
-  SEIZURECHECK_CONTAINER_ENGINE="$engine" "$repo_root/ci/run" \
+  SEIZURECHECK_CONTAINER_ENGINE="$engine" "$repo_root/ci/run" bash -euc '
+    cargo xtask fetch-ffmpeg
     cargo run --locked --package seizurecheck-decode --example fixture_sources -- /work/target/fixture-sources
-  # shellcheck disable=SC2016 # $1 and $2 are for the shell inside the container
+  '
+  # shellcheck disable=SC2016 # The container shell receives the package pins as arguments.
   exec "$engine" run --rm \
     --volume "$fixtures:/fixtures:z" \
     --volume "$sources:/sources:ro,z" \
     "$alpine_image" \
-    sh -euc 'apk add --quiet --no-cache bash "ffmpeg~$1" "gstreamer~$2" "gstreamer-tools~$2" \
-      "gst-plugins-base~$2" "gst-plugins-good~$2" "gst-plugins-bad~$2" "gst-libav~$2" \
-      "libfaketime~$3" >&2
+    sh -euc 'apk add --quiet --no-cache "$@" >&2
       exec bash /fixtures/generate.sh --inside' \
-    sh "$alpine_ffmpeg_version" "$alpine_gstreamer_version" "$alpine_libfaketime_version"
+    sh "${packages[@]}"
 fi
 
 # From here on the script runs inside the Alpine container.

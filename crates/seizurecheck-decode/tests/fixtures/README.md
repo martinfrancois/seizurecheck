@@ -90,9 +90,12 @@ The script is the record of how each file was made: it holds every FFmpeg comman
 fixed FFmpeg in a container, because the FFmpeg that seizurecheck links has no encoder, and a fixed
 GStreamer for `asfmux-packet-length-without-its-padding.asf` and
 `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv`, files of its ASF and FLV writers.
-The script names the image by its digest and the versions of the FFmpeg, GStreamer and libfaketime
-packages.
-It works in three steps:
+The script pins the Alpine Linux image by digest and installs exact revisions of Bash, FFmpeg,
+GStreamer and libfaketime from Alpine's `main` and `community` repositories. Alpine supplies their
+dependencies. The decoder example also needs seizurecheck's own FFmpeg libraries, which
+`cargo xtask fetch-ffmpeg` downloads and verifies before the example builds.
+
+The script works in three steps.
 
 1. `examples/fixture_sources.rs` renders the picture sequence to raw files, one per pixel format
    of the table in `tests/support/rawformat.rs`.
@@ -499,7 +502,7 @@ reconstructs to [65, 941, 65], so clipping intermediate values to nominal white
 changes the expected result. The RGB literals also distinguish CL from NCL.
 
 The generation block only tags and losslessly encodes these planes with the pinned
-Alpine 3.24.4 FFmpeg 8.1.3. FFprobe checks the stored metadata, and FFmpeg raw decoding
+FFmpeg. FFprobe checks the stored metadata, and FFmpeg raw decoding
 reproduces every independent source byte. New digest rows independently serialize
 the expected frame description, timestamps 0, 40 and 80, time base 1/1000, and planar little-endian
 u16 samples. The serialization first reproduces the existing narrow/full FCC digests.
@@ -573,9 +576,13 @@ inventory of other unchecked macroblock values.
 
 ## Regenerating
 
-Regenerate only to add a fixture or to change one. Another FFmpeg or GStreamer version gives other
-bytes for most files, so the image and the package versions in the script are fixed and no update
-tool tracks them.
+The [Decoder fixtures workflow](../../../../.github/workflows/decoder-fixtures.yml) runs on a
+fresh Linux runner every Tuesday and on manual dispatch. It fails if a package disappears or
+regeneration adds, removes or changes a file in `media/`. Alpine replaces package revisions,
+so check the file changes and decoded digests before updating a pin
+([ADR 0420](../../../../docs/adr/0420-regenerate-the-decoder-fixtures-every-week.md)).
+
+To add or change a fixture, run the following commands.
 
 ```sh
 crates/seizurecheck-decode/tests/fixtures/generate.sh
@@ -593,17 +600,14 @@ own explanation in the pull request.
 The seven `dv*` files hold one frame each of the test picture, scaled up to the sizes DV allows:
 DV25 PAL at 720 by 576 in 4:2:0 as raw DV and in MOV and AVI, DVCPRO50 at the same size in 4:2:2,
 and DVCPRO HD at 1280 by 1080 in 4:2:2, each in MOV and AVI. A DV frame has a fixed size for its
-format, so they are 144 to 486 kB. FFmpeg 8.1.4 encoded them, because the Alpine repository no longer offers the
-8.1.3 that `generate.sh` pins. Run with 8.1.4, the script writes every other committed file byte
-for byte except the four MP4 files named under "Interlaced files measured as frames and as fields".
+format, so they are 144 to 486 kB.
 
 ## DNxHD, DNxHR, 3GP and M2TS
 
 `dnxhd-720.mov` holds one DNxHD frame at 1280 by 720, and `dnxhr-lb.mov` three DNxHR LB frames
 at 256 by 120, the smallest size DNxHR takes. `mpeg4.3gp`
 holds MPEG-4 Part 2 in a 3GP file, and `h264.m2ts` H.264 in a transport stream of 192-byte
-packets, as Blu-ray and AVCHD write. FFmpeg 8.1.4 encoded the four, for the reason given under
-"DV, DVCPRO50 and DVCPRO HD". `every_format_and_codec_under_what_it_reads_is_read` decodes them
+packets, as Blu-ray and AVCHD write. `every_format_and_codec_under_what_it_reads_is_read` decodes them
 with one fixture for each format and codec the README names.
 
 ## Same-length FLV damage
@@ -639,11 +643,7 @@ to synthesize the missing time. The interval of the picture before the untimed o
 missing time, so the model measures no field of the first copy and the 36 fields of pictures
 0 to 17 of the second, after the field flash has started. `mpeg2-field-patch-at-50-frames.ts`
 holds the same 25 pictures at 50 frames a second, so its fields come 100 times a second and
-their analysis needs more memory than that of the frames. FFmpeg 8.1.4 encoded it, because the
-Alpine repository no longer offers the 8.1.3 that `generate.sh` pins. Run with 8.1.4, the script
-writes every other committed file byte for byte except four MP4 files:
-`container-crop-around-a-flash.mp4` and the three with an edit list that hides B pictures or
-starts at a B picture.
+their analysis needs more memory than that of the frames.
 
 These MPEG-2 fixtures have neutral chroma. They establish packet association, timing and the
 field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma
@@ -663,8 +663,7 @@ without loss, red in the top field and blue in the bottom one, so the chroma row
 4:2:0 H.264 show which field they belong to. `h264-strobe-1080i25.mxf` and
 `h264-strobe-1080i25.mov` hold a strobe of 24 flashes a second sampled as a 1080i25 camera takes
 its fields, 50 times a second: most frames weave a lit field with a dark one, so the woven frames
-pass and the fields fail. These ten files come out byte for byte the same from FFmpeg 8.1.3 and from the
-8.1.4 that Alpine 3.24.4 offers now. `mpeg2-field-patch-edit-rate-30.mxf` holds the packets of
+pass and the fields fail. `mpeg2-field-patch-edit-rate-30.mxf` holds the packets of
 `mpeg2-field-patch-tff.mxf` in edit units of 1/30 s, while their sequence header states 25
 frames a second, so the field model refuses it. `damaged-sample-table-timing-24-of-25-pictures.mov` is
 `prores-field-patch-tff.mov` with the time-to-sample box timing 24 pictures where the sample
@@ -901,7 +900,7 @@ decode, and the packet of the fourth frame, at byte 848, is refused.
 
 `display-rotation-90.mp4`, `-180`, `-270`, `-90-hflip`, `-180-hflip`, `-270-hflip` and
 `display-rotation-0-hflip.mp4` hold the same 16-by-8 yuv444p picture, coded losslessly, under a
-display matrix that the `ffmpeg` program 8.1.3 wrote with `-display_rotation` and `-display_hflip`.
+display matrix that the `ffmpeg` program wrote with `-display_rotation` and `-display_hflip`.
 Each `-autorotated.mkv` beside it is the FFV1 picture that program shows for it, and the tests
 compare every sample with it. `display-rotation-45.mp4` asks for a turn by 45 degrees, which only
 a resampling shows, and `display-rotation-89.6.mp4` for one by 89.6 degrees, which the `ffmpeg`

@@ -826,6 +826,8 @@ Evidence and publication:
   report, and one short range keeps a run of its own
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
+- [ADR 0420](adr/0420-regenerate-the-decoder-fixtures-every-week.md) checks that a fresh runner
+  can still regenerate the decoder fixtures every week.
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test
   definitions are vendored
 - [ADR 0041](adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md):
