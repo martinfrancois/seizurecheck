@@ -5808,10 +5808,7 @@ impl Analyzer {
                 let super::counting::AdmissionRule::FinePattern(filter) = st.admission else {
                     return None;
                 };
-                if filter.balance_box == 0
-                    || filter.balance_box > 32
-                    || !(2..=8).contains(&filter.block)
-                {
+                if !filter.supports_word_filter() {
                     return None;
                 }
                 let mut win_area: Option<(Window, AreaLimit)> = None;
@@ -5898,10 +5895,7 @@ impl Analyzer {
                 let super::counting::AdmissionRule::FinePattern(filter) = st.admission else {
                     return None;
                 };
-                if filter.balance_box == 0
-                    || filter.balance_box > 32
-                    || !(2..=8).contains(&filter.block)
-                {
+                if !filter.supports_word_filter() {
                     return None;
                 }
                 let mut win_area: Option<(Window, AreaLimit)> = None;
@@ -13271,6 +13265,70 @@ mod tests {
                 pool_len, 0,
                 "drain_p1b_integral_pool must empty P1B_INTEGRAL_POOL"
             );
+        }
+    }
+
+    #[test]
+    fn all6_wcag_counts_three_pixel_stripes_at_the_size_shown() {
+        use crate::analysis::Verdict;
+        use crate::rule_set::RuleSetId;
+
+        // The same scale as 1280 by 720 on the default display gives a three-pixel
+        // block and a four-pixel balance box. Every stripe contains a full block.
+        let format = test_format(256, 176);
+        let viewing = ViewingCondition::shown_at(384, 264).expect("size shown");
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        // The first clip fails for luminance alone. In the second the dark
+        // stripes are saturated red, so both kinds of flash fail.
+        for (low, high, cb, cr, failures) in [(45, 225, 126, 130, 1), (16, 235, 118, 152, 2)] {
+            let frames: Vec<_> = (0..16)
+                .map(|pts| {
+                    make_ycbcr_frame(format, pts, time_base, |_, col| {
+                        let swap = pts >= 3 && pts % 2 == 1;
+                        let bright = col < 252 && (col % 6 < 3) != swap;
+                        (if bright { high } else { low }, cb, cr)
+                    })
+                })
+                .collect();
+            let analyse = |threads| {
+                let mut analyzer = ParallelAnalyzer::new(
+                    &RULE_SETS,
+                    viewing,
+                    format,
+                    NonZeroUsize::new(threads).expect("thread count"),
+                    true,
+                    1 << 22,
+                )
+                .expect("analyzer");
+                analyzer.keep_recent(1 << 24);
+                analyzer
+                    .feed(|offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            offer(frame.clone(), next).expect("frame accepted");
+                        }
+                    })
+                    .expect("feed");
+                if threads == 4 {
+                    assert!(analyzer.primary_mut().max_committed_all6_batch > 1);
+                }
+                analyzer.replay_recent(None, |_, _| {});
+                for (first, last) in analyzer.replay_stretches(None) {
+                    for pos in first..=last {
+                        analyzer.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
+                    }
+                }
+                analyzer.finish(None).expect("finish").expect("resolved")
+            };
+            let serial = analyse(1);
+            let parallel = analyse(4);
+            let expected = serial.result(RuleSetId::Wcag2_3_1).expect("WCAG");
+            let actual = parallel.result(RuleSetId::Wcag2_3_1).expect("WCAG");
+            assert_eq!(expected.verdict, Verdict::Fail);
+            assert_eq!(expected.failures.len(), failures);
+            assert_eq!(expected.transition_counts[0].start.pts, 3);
+            assert_eq!(actual.verdict, expected.verdict);
+            assert_eq!(actual, expected);
         }
     }
 
