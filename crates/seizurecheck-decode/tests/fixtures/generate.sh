@@ -562,6 +562,59 @@ RATE=30 encode av1-at-30.obu yuv420p 64x32 3 "${av1[@]}" "${av1_at_30[@]}" -f ob
 encode av1-without-a-frame-rate.obu yuv420p 64x32 3 "${av1[@]}" -f obu
 # Xvid writes a fixed rate into the video object layer, FFmpeg's encoder a time resolution only.
 RATE=30000/1001 encode mpeg4-at-30000-over-1001.m4v yuv420p 64x32 3 -c:v libxvid -f m4v
+# Rates above 60 frames a second, from the file to the verdict. The whole picture turns black or
+# white at two bursts of seven transitions. In the first, the seventh comes as many frames after
+# the first as span one second at that rate, so the burst passes; in the second it comes one
+# frame earlier, so it fails. At 100 frames a second the first six transitions are 16 frames
+# apart and the seventh 100 frames after the first; at 120,000/1,001 and 120 they are 20 frames
+# apart and the seventh 120 frames after the first. More than a second of still picture lies
+# between the bursts. A frame time rounded to the millisecond of Matroska moves a transition, and
+# with it the verdict or the times of the finding. The arguments are the rate, the rate as the
+# file names give it, the frames between the first six transitions, the frames that span one
+# second, and the files to write.
+high_rate() {
+  local rate=$1 name=$2 apart=$3 second=$4
+  shift 4
+  local first=10 changes=() burst start step
+  for burst in 0 1; do
+    start=$((first + burst * (2 * second + 10)))
+    for step in 0 1 2 3 4 5; do
+      changes+=("$((start + step * apart))")
+    done
+    changes+=("$((start + second - burst))")
+  done
+  local frames=$((changes[13] + 30)) state="" change file encoder
+  for change in "${changes[@]}"; do
+    state+="${state:++}gte(N\\,$change)"
+  done
+  for file in "$@"; do
+    case "$file" in
+      # FFmpeg's MXF writer indexes a picture by its distance to the key frame before it, and
+      # refuses one more than 128 frames away, which x264's groups of 250 pictures come to.
+      *.mxf) encoder=("${x264[@]}" -g 120) ;;
+      h264-*) encoder=("${x264[@]}") ;;
+      hevc-*) encoder=(-c:v libx265 -preset medium -x265-params lossless=1:log-level=error:info=0) ;;
+      prores-*) encoder=(-c:v prores_ks -profile:v proxy -pix_fmt yuv422p10le) ;;
+    esac
+    log "$file"
+    ff -f lavfi -i "color=s=64x36:r=$rate" -frames:v "$frames" -an -threads 1 \
+      -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+      -vf "format=yuv420p,geq=lum='if(mod($state\\,2)\\,235\\,16)':cb=128:cr=128,$bt709" \
+      "${encoder[@]}" "$media/$file"
+  done
+}
+high_rate_files() {
+  printf '%s\n' "h264-bursts-at-$1.mp4" "h264-bursts-at-$1.mkv" "hevc-bursts-at-$1.mp4" \
+    "hevc-bursts-at-$1.mkv" "prores-bursts-at-$1.mov"
+}
+mapfile -t files < <(high_rate_files 100)
+high_rate 100 100 16 100 "${files[@]}"
+mapfile -t files < <(high_rate_files 120000-over-1001)
+high_rate 120000/1001 120000-over-1001 20 120 "${files[@]}"
+mapfile -t files < <(high_rate_files 120)
+high_rate 120 120 20 120 "${files[@]}"
+# One in MXF, whose edit rate states the rate exactly. Each frame takes about 1 KB there.
+high_rate 120000/1001 120000-over-1001 20 120 h264-bursts-at-120000-over-1001.mxf
 
 
 # --- Animated images --------------------------------------------------------------------------
