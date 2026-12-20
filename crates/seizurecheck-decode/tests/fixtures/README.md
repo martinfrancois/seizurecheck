@@ -677,6 +677,23 @@ missing time, so the model measures no field of the first copy and the 36 fields
 holds the same 25 pictures at 50 frames a second, so its fields come 100 times a second and
 their analysis needs more memory than that of the frames.
 
+Four MPEG-2 program streams use a 90 kHz clock. Their sequence headers state 25 frames a
+second, or 1,800 ticks per field. Each video PES packet gives a time to the first picture
+that starts in it, except where the test removes that time.
+
+- `mpeg2-strobe-576i25.mpg` weaves a 24 Hz strobe into 27 top-field-first frames. Eleven
+  pictures have a PES time. ITU-R and Ofcom find patterns in the frames and a luminance flash
+  in the 54 fields.
+- `mpeg2-field-patch-b-pictures.mpg` holds the 25 pictures of the transport stream of the
+  same name in one PES packet. Only the first picture has a time, 48,600 ticks.
+- `mpeg2-field-patch-four-packets.mpg` holds the same pictures in four 512-byte packs.
+  Pictures 0, 2, 15 and 22 in display order have times of 48,600, 55,800, 102,600 and
+  127,800 ticks. The second and fourth times belong to B pictures.
+- `mpeg2-field-patch-timed-reference.mpg` puts the P6 timestamp in the second 550-byte pack.
+  Changing that time by one tick leaves the flash at 0.14 seconds before P6.
+- `mpeg2-field-patch-missing-first-pts.mpg` replaces the first packet's PTS and DTS with
+  stuffing. The frames still decode, but the field model lacks the first picture's time.
+
 These MPEG-2 fixtures have neutral chroma. They establish packet association, timing and the
 field-flash discriminator; the core's literal non-neutral chroma test checks same-field chroma
 row selection independently.
