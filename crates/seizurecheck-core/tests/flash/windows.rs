@@ -1,23 +1,25 @@
 //! The area limits of WCAG 2.3.1 and of the Trace Center 2024 proposal under
-//! the default viewing condition: a share of a window that stands for a 10
-//! degree field of view and scales with the frame.
+//! the default viewing condition and on a phone. Each measures a share of a 10
+//! degree field of view that scales with the frame.
 //!
-//! WCAG fails a flash area of more than 25% of any window of 341 by 256 CSS
+//! By default WCAG fails a flash area of more than 25% of any window of 341 by 256 CSS
 //! pixels. The proposal counts transitions on 25% or more of any window of
 //! 416 by 416 CSS pixels. A frame is taken to fill a display of 1920 by 1080
 //! CSS pixels as far as its shape allows, so a window measures the listed
 //! size times the larger of width / 1920 and height / 1080, rounded down.
-//! Every expected window size and pixel count here was worked out by hand.
+//! The expected sizes and counts come from these ratios and, for the phone,
+//! the stated fields of ADR 0367, worked out independently of the analysis.
 
 use seizurecheck_core::analysis::{Bounds, Failure, FrameTime, Window};
 use seizurecheck_core::frame::{TimeBase, Timestamp};
 use seizurecheck_core::rule_set::{FlashKind, RuleSetId, TRACE_2024, WCAG_2_3_1};
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::{PAL, VideoDefinition};
 
 use crate::support::{
     BLACK, BOTH_FAIL, BOTH_PASS, CONTENTS, Fail, ONLY_WCAG_FAILS, Pass, WHITE, WINDOWED,
-    WindowedVerdicts, analyse, block_showing, flashing_block, in_block, in_content, layered, mask,
-    seven_transitions, toggling, verdicts, windowed_verdicts,
+    WindowedVerdicts, analyse, analyse_under, block_showing, flashing_block, in_block, in_content,
+    layered, mask, seven_transitions, toggling, verdicts, windowed_verdicts,
 };
 
 const ONLY_TRACE_FAILS: WindowedVerdicts = [Pass, Fail];
@@ -286,6 +288,101 @@ fn at_1080_by_1920_trace_fails_from_136531_pixels() {
         windowed_verdicts(&flashing_block(PORTRAIT, (300, 900), 739, 136_531)),
         BOTH_FAIL
     );
+}
+
+/// Each block fits inside one window. Check the window, the last passing
+/// area and the first failing area for WCAG and then for Trace.
+fn check_limits(size: (u32, u32), viewing: ViewingCondition, limits: [(Window, u32, u32); 2]) {
+    for (rule, (field, passes, fails)) in WINDOWED.into_iter().zip(limits) {
+        for (pixels, expected) in [(passes, Pass), (fails, Fail)] {
+            let block = flashing_block(size, (0, 0), field.width, pixels);
+            let analysis = analyse_under(viewing, &block, &[rule]);
+            let result = &analysis.results[0];
+            assert_eq!(
+                (result.window, result.verdict),
+                (Some(field), expected),
+                "{size:?}, {}, {pixels} flashing pixels",
+                rule.standard
+            );
+        }
+    }
+}
+
+#[test]
+fn square_and_scope_keep_the_default_window_sizes() {
+    // The square fills the height and the scope picture fills the width.
+    // Both keep the windows of a 1920 by 1080 picture.
+    for size in [(1080, 1080), (1920, 804)] {
+        check_limits(
+            size,
+            ViewingCondition::Default,
+            [
+                (window(341, 256), 21_824, 21_825),
+                (window(416, 416), 43_263, 43_264),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_four_by_five_frame_scales_the_windows_by_five_fourths() {
+    // 1350 rows fill the height. WCAG's 426.25 columns round down to 426.
+    check_limits(
+        (1080, 1350),
+        ViewingCondition::Default,
+        [
+            (window(426, 320), 34_080, 34_081),
+            (window(520, 520), 67_599, 67_600),
+        ],
+    );
+}
+
+#[test]
+fn a_portrait_phone_fits_the_portrait_picture_to_its_width() {
+    // At 1080 pixels per 70 mm, WCAG's G176 rectangle measures 52.35 by
+    // 39.27 mm. The square of the Trace proposal has a side of 46.52 mm.
+    let phone = ViewingCondition::stated(Screen::millimetres(70, 150), Length::millimetres(300))
+        .expect("a phone held upright");
+    check_limits(
+        PORTRAIT,
+        phone,
+        [
+            (window(807, 605), 122_058, 122_059),
+            (window(717, 717), 128_522, 128_523),
+        ],
+    );
+}
+
+#[test]
+fn odd_frame_sizes_round_each_side_down_to_at_least_one_pixel() {
+    check_limits(
+        (15, 7),
+        ViewingCondition::Default,
+        [(window(2, 2), 1, 2), (window(3, 3), 2, 3)],
+    );
+    check_limits(
+        (5, 5),
+        ViewingCondition::Default,
+        [(window(1, 1), 0, 1), (window(1, 1), 0, 1)],
+    );
+}
+
+#[test]
+fn a_single_row_and_a_narrow_strip_fill_less_than_a_quarter_of_either_window() {
+    // At most 341 and 416 pixels of the row fit in a window. On the strip
+    // the windows hold at most 16 by 136 and 16 by 222 flashing pixels.
+    for (size, fields) in [
+        ((1920, 1), [window(341, 256), window(416, 416)]),
+        ((16, 577), [window(182, 136), window(222, 222)]),
+    ] {
+        let whole = flashing_block(size, (0, 0), size.0, size.0 * size.1);
+        assert_eq!(windows(&whole), fields, "{size:?}");
+        assert_eq!(verdicts(&whole), [Fail, Fail, Pass, Fail, Pass], "{size:?}");
+    }
+    // ITU-R, Ofcom and ISO measure the frame itself, even for a single row.
+    let row = |pixels| flashing_block((1920, 1), (0, 0), 1920, pixels);
+    assert_eq!(verdicts(&row(480)), [Pass; 5]);
+    assert_eq!(verdicts(&row(481)), [Fail, Fail, Pass, Fail, Pass]);
 }
 
 // 100 by 1080, a strip as high as the display: the scale is 1, and both

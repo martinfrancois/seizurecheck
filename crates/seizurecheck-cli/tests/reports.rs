@@ -1892,6 +1892,98 @@ const EVERY_RULE_SET: [&str; 6] = [
     "nhk-jba-2020",
 ];
 
+/// Check one second of the animation. Each file stores the picture upright.
+fn assert_shape_verdicts(path: &Path, screen: &[&str], expected: [&str; 6]) {
+    let arguments = ["--no-html", "--json", "-", "--to", "1"]
+        .into_iter()
+        .chain(screen.iter().copied())
+        .map(std::ffi::OsStr::new)
+        .chain([path.as_os_str()]);
+    let output = seizurecheck(arguments);
+    let code = i32::from(expected.contains(&"fail"));
+    assert_eq!(output.status.code(), Some(code), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(
+        verdicts(&report, &EVERY_RULE_SET),
+        expected,
+        "{} {screen:?}",
+        path.display()
+    );
+}
+
+fn flashing_rows(path: &Path, width: u32, height: u32, rows: u32) {
+    let black = Picture::filled(width, height, BLACK);
+    let lit = black.clone().with_rectangle((0, 0, width, rows), WHITE);
+    let mut video = Apng::create(path, width, height, 10, 10);
+    for _ in 0..5 {
+        video.push(&black);
+        video.push(&lit);
+    }
+    video.finish();
+}
+
+#[test]
+fn a_whole_frame_flash_counts_in_the_part_of_the_window_the_picture_fills() {
+    let directory = scratch("whole_frame_flashes_by_shape");
+    for (width, height) in [
+        (64, 36),
+        (640, 480),
+        (1080, 1920),
+        (1080, 1080),
+        (1080, 1350),
+        (1920, 804),
+        (4, 4),
+        (15, 7),
+        (5, 5),
+        (100, 1080),
+        (16, 577),
+        (1920, 1),
+    ] {
+        let path = directory.join(format!("{width}x{height}.apng"));
+        flashing_rows(&path, width, height, height);
+        let expected = match (width, height) {
+            // The strip covers 25,600 pixels of a WCAG window and 41,600 of a Trace window.
+            (100, 1080) => ["fail", "pass", "fail", "fail", "fail", "fail"],
+            // Neither narrow picture fills a quarter of either window. The whole frame flashes.
+            (16, 577) | (1920, 1) => ["pass", "pass", "fail", "fail", "fail", "fail"],
+            _ => ["fail"; 6],
+        };
+        assert_shape_verdicts(&path, &[], expected);
+    }
+}
+
+/// An upright phone with the viewer 30 cm away.
+const PHONE: [&str; 4] = ["--screen", "70x150mm", "--distance", "300mm"];
+
+#[test]
+fn a_portrait_flash_fills_a_quarter_of_the_default_wcag_window_but_less_on_the_phone() {
+    let path = scratch("phone_flash").join("band.apng");
+    flashing_rows(&path, 1080, 1920, 114);
+    // The WCAG window is 455 rows high by default and 605 on the phone.
+    assert_shape_verdicts(&path, &[], ["fail", "pass", "pass", "pass", "pass", "pass"]);
+    assert_shape_verdicts(&path, &PHONE, ["pass"; 6]);
+}
+
+#[test]
+fn fine_portrait_stripes_enter_the_pattern_band_on_the_phone() {
+    let path = scratch("phone_pattern").join("stripes.apng");
+    let mut stripes = Picture::filled(1080, 1920, BLACK);
+    // Each pair is two white columns and three black. Each row holds 216 pairs.
+    for pair in stripes.rgb.as_chunks_mut::<15>().0 {
+        pair[..2 * 3].fill(255);
+    }
+    let mut video = Apng::create(&path, 1080, 1920, 2, 2);
+    video.push(&stripes);
+    video.push(&stripes);
+    video.finish();
+    assert_shape_verdicts(&path, &[], ["pass"; 6]);
+    assert_shape_verdicts(
+        &path,
+        &PHONE,
+        ["pass", "pass", "fail", "fail", "fail", "fail"],
+    );
+}
+
 /// The interpretation a report of a file that asks for a turn names, and only such a report.
 const TURNED: &str = "picture-turned-as-the-file-asks";
 

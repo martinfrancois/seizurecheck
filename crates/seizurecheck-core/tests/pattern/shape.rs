@@ -4,6 +4,8 @@
 //! seen at 1920/1080 times as many pixels per degree, 107.2 from 3.2 heights. Its tiles are 28
 //! pixels, 16 scaled with the frame. The area limits are shares of the video's own frame.
 
+use seizurecheck_core::analysis::Verdict::{Fail, Pass};
+use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::pattern::{Pattern, Shape};
 
 use crate::support::{ALL_FAIL, ALL_PASS, Layered, Verdicts, layer, rect, upright_stripes};
@@ -31,6 +33,82 @@ fn level_stripes() -> Pattern {
         dark: 0,
         wave: None,
     }
+}
+
+/// Three identical frames at 4 Hz keep the stripes on screen for at least
+/// half a second. The frame rate does not move the band of stripe periods.
+fn still(width: u32, height: u32, pattern: Pattern) -> Layered {
+    Layered {
+        width,
+        height,
+        fps: [4, 1],
+        ..Layered::hd(3, vec![layer(pattern, Shape::Full, None)])
+    }
+}
+
+#[test]
+fn square_scope_and_four_by_five_frames_use_the_side_that_fills_the_display() {
+    // At the nearest default distance the square and scope pictures have
+    // 60.3 pixels per degree. The 4:5 picture has 75.4. The fine end of
+    // the band at 18.5 cycles per degree falls at 3.26 and 4.08 pixels.
+    for (width, height, too_fine, in_band) in
+        [(1080, 1080, 3, 4), (1920, 804, 3, 4), (1080, 1350, 4, 5)]
+    {
+        let stripes = |period| {
+            still(width, height, upright_stripes(period, 255, 0))
+                .found()
+                .verdicts
+        };
+        assert_eq!(stripes(too_fine), ALL_PASS, "{width} by {height}");
+        assert_eq!(stripes(in_band), ALL_FAIL, "{width} by {height}");
+    }
+}
+
+#[test]
+fn a_portrait_phone_brings_five_pixel_pairs_into_the_band() {
+    // The width fills 70 mm. From 300 mm away, 80.8 pixels span one degree.
+    // Pairs of 4 and 5 pixels give 20.2 and 16.2 cycles per degree. The
+    // same 5 pixels give 21.4 on the default display and pass there.
+    let phone = ViewingCondition::stated(Screen::millimetres(70, 150), Length::millimetres(300))
+        .expect("a phone held upright");
+    let stripes = |period| {
+        still(1080, 1920, upright_stripes(period, 255, 0))
+            .found_under(phone)
+            .verdicts
+    };
+    assert_eq!(stripes(4), ALL_PASS);
+    assert_eq!(stripes(5), ALL_FAIL);
+}
+
+#[test]
+fn level_stripes_fill_a_narrow_strip_but_one_row_has_no_neighbour() {
+    for (width, height) in [(100, 1080), (16, 577)] {
+        assert_eq!(
+            still(width, height, level_stripes()).found().verdicts,
+            ALL_FAIL,
+            "{width} by {height}"
+        );
+    }
+    // A single row has no second line to confirm its stripes (ADR 0096).
+    assert_eq!(
+        still(1920, 1, upright_stripes(20, 255, 0)).found().verdicts,
+        ALL_PASS
+    );
+}
+
+#[test]
+fn tiny_frames_count_only_the_pairs_they_hold() {
+    let stripes = |width, height, period| {
+        still(width, height, upright_stripes(period, 255, 0))
+            .found()
+            .verdicts
+    };
+    assert_eq!(stripes(4, 4, 2), ALL_PASS);
+    assert_eq!(stripes(5, 5, 2), ALL_PASS);
+    // At 15 by 7 both periods are in the band. Five pairs pass. Seven
+    // complete pairs exceed the stationary limit of five but not ISO's eight.
+    assert_eq!(stripes(15, 7, 3), ALL_PASS);
+    assert_eq!(stripes(15, 7, 2), [Fail, Fail, Pass, Fail]);
 }
 
 #[test]
