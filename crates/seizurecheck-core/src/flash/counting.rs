@@ -12,6 +12,8 @@
 //! and
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
+mod iso;
+
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::{Direction, transitions_mask};
 use crate::bands::Bands;
@@ -188,7 +190,7 @@ impl FlashArea {
     }
 
     /// Adds the qualifying pixels in part of one row, given their bounds and count.
-    fn include_row(&mut self, row: usize, left: usize, right: usize, count: usize) {
+    pub(crate) fn include_row(&mut self, row: usize, left: usize, right: usize, count: usize) {
         let top = u32::try_from(row).expect("a row fits");
         let bounds = Bounds {
             top,
@@ -281,6 +283,7 @@ pub(crate) enum WindowBandCheck {
     reason = "independent runtime capability, validity, and mode flags on Counter"
 )]
 pub(crate) struct Counter {
+    iso: Option<Box<iso::Plain>>,
     width: u32,
     /// The pixels of a frame.
     pixels: usize,
@@ -1277,6 +1280,7 @@ impl Counter {
             width,
             pixels,
             ring: highest + 1,
+            iso: None,
             heads: Vec::new(),
             spill: Vec::new(),
             spill_active: Vec::new(),
@@ -1583,6 +1587,7 @@ impl Counter {
             self.bs_mode = false;
             return;
         }
+        self.save_bit_sliced_starts();
         let num_bands = self.bs.len();
         let width = usize::try_from(self.width).expect("width fits usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
@@ -1788,6 +1793,7 @@ impl Counter {
         if (1..=26).contains(&span) && keep == from && !merging {
             return;
         }
+        self.save_packed_starts(from);
         // Rebuild older places and close leading-edge pairs once when variable timestamps
         // exceed the bit window, or a merge or edge rule needs a wider history.
         for place in (1..self.ring).rev() {
@@ -1828,6 +1834,7 @@ impl Counter {
     /// Releases heavy per-pixel run-ring storage once no more frames will be counted on this
     /// stage, while preserving `self.merged` for [`Self::has_merged`].
     pub(crate) fn release_pass1_buffers(&mut self) {
+        self.iso = None;
         self.heads = Vec::new();
         self.spill = Vec::new();
         self.spill_active = Vec::new();
@@ -3682,10 +3689,17 @@ impl Counter {
     /// # Panics
     ///
     /// When `runs` is zero or exceeds the retained ring capacity.
-    pub(crate) fn with_runs(&self, runs: usize, window_from: FrameNumber) -> Option<WithRuns<'_>> {
+    pub(crate) fn with_runs(
+        &self,
+        runs: usize,
+        window_from: FrameNumber,
+        merged_pixels: u64,
+    ) -> Option<WithRuns<'_>> {
         let asked = self.asked_place(runs);
         let width = usize::try_from(self.width).expect("a width fits in usize");
-        (asked.newest >= window_from).then(|| WithRuns {
+        let plain = self.winning_plain_counts(runs, merged_pixels);
+        (plain.is_some() || asked.newest >= window_from).then(|| WithRuns {
+            plain,
             band_runs: self.run_source(asked.place),
             offset: 0,
             len: self.pixels,
@@ -4354,6 +4368,8 @@ fn kept_under(
 /// pixel, and the oldest frame of the window.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WithRuns<'a> {
+    /// Counts in the plain ISO window when it supplied the reported area.
+    plain: Option<&'a [u32]>,
     band_runs: RunSource<'a>,
     offset: usize,
     len: usize,
@@ -4397,6 +4413,7 @@ impl WithRuns<'_> {
                         .and_then(|v| v.get(place * n..(place + 1) * n))
                 });
                 Self {
+                    plain: self.plain.map(|counts| &counts[start..start + len]),
                     band_runs: band_runs.band_at(start, len),
                     offset: 0,
                     len,
@@ -4416,12 +4433,18 @@ impl WithRuns<'_> {
     /// Whether no pixel in this band has enough runs inside the counting window.
     #[inline]
     pub(crate) fn band_inactive(self) -> bool {
-        self.band_newest < self.window_from
+        self.plain.is_none() && self.band_newest < self.window_from
     }
 
     /// Returns the 64-bit active mask for 64-pixel aligned block `block` within this band.
     #[inline]
     pub(crate) fn block_active_mask_64(self, block: usize) -> u64 {
+        if self.plain.is_some() {
+            let base = block * RING_BLOCK;
+            return (0..RING_BLOCK.min(self.len - base)).fold(0, |mask, bit| {
+                mask | (u64::from(self.has(base + bit)) << bit)
+            });
+        }
         if let Some(newest) = self.place_newest_band
             && newest[block] < self.window_from
         {
@@ -4453,6 +4476,10 @@ impl WithRuns<'_> {
     /// Whether the pixel at `index`, counted in row order, has the runs.
     pub(crate) fn has(self, index: usize) -> bool {
         let in_band = self.offset + index;
+        if let Some(counts) = self.plain {
+            let count = counts[in_band];
+            return count as usize > self.place && count < crate::rule_set::ISO_UNCOUNTED_RUNS;
+        }
         let run = if let Some(uniform) = self.uniform_band {
             let block = in_band / RING_BLOCK;
             if uniform[block] {

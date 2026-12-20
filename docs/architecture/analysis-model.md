@@ -482,13 +482,18 @@ limit. A run that starts within the interval after the previous run of the same 
 add a run. It refreshes the earlier one, so a burst of fast flashes counts as two transitions for
 as long as it lasts and for one second after.
 
-This only matters above 130 frames per second. One bright and one dark frame alternating at 120
-frames per second puts same-direction transitions 16.7 ms apart, which is not fast under either
-rule set. At 144 frames per second they are 13.9 ms apart and merge: 1.5 s of such flashing counts
-2 under ISO and the Trace proposal. Under the other rule sets every one of its 144 transitions a
-second is a run, and the count exceeds the limit. Three slow flashes followed
-by a fast burst count 8 under ISO, a fail, where a literal count of flashes per second would exceed
-65 and pass.
+ISO also checks a plain count for luminance and red flashes
+([ADR 0456](../adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md)). Count pixels with seven through 129 runs in
+the rolling second. Compare their area and the area after merging separately with the
+quarter-frame limit. Either can fail on its own. Never add the areas.
+
+At 120 frames per second, frames in the same direction are at least 16.7 ms apart and
+neither rule set merges. At 130 frames per second, alternating frames merge under ISO.
+At 144 they merge under both rule sets. ISO still fails at the onset of full-frame
+alternation, from the seventh change through the 129th. Two bursts of five flashes at
+72 Hz also fail the plain count. The merge still matters when three slower flashes
+precede a burst of 140 changes in one second. It counts eight runs where the plain
+count exceeds the upper bound.
 
 ## Flash area
 
@@ -810,7 +815,7 @@ it to HDR programmes only. So SDR content has no transition between two images t
 | Critical difference | 20 cd/m2 or more, darker state below 160 cd/m2 | 5.2.1 a) |
 | Critical difference, darker state 160 cd/m2 or above, PQ and HLG content | Michelson contrast above 1/17, the limit of ITU-R BT.1702-3 | none in the text; [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
 | Area | more than one quarter of the frame | 5.2.1 b) |
-| Count | more than 6 transitions within any one second; flashes at 65 per second or faster merge | 5.2.1 c) |
+| Count | 7 to 129 runs in one second, or at least 7 after merging | 5.2.1 c) |
 | Red | saturated red (share at least 0.8) against a colour more than 0.2 away | 5.2.3, Annex E |
 | Longer than five seconds | warning only | 5.2.4 |
 
@@ -1384,7 +1389,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
 | A flash that moves is counted over the whole frame, by changes that overlap by more than half | step 1 for the limits and for areas lit in turn; stricter reading | [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md) |
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
-| ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
+| ISO counts runs both before and after merging fast flashes | the plain count catches bursts and the merge catches mixed rates | [ADR 0456](../adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |
 | Red: a share of 0.8 or more in the content's own primaries or in BT.709 primaries, the rule read under each test apart | the texts of WCAG and ISO Annex E; stricter reading | [ADR 0334](../adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md) |
 | Windows scale with the frame; a stated viewing condition gives Trace an equal-area square | martinfrancois's decision on the viewing condition; stricter reading; step 1a | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md) |
