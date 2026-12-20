@@ -14,7 +14,8 @@ pictures, and `--presentation` is gone. Narrowed by
 [ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the model also
 admits MXF, MP4 and MOV files, and takes the field order there from the decoder's flag on each
 picture. Narrowed by [ADR 0425](0425-h264-transport-streams-need-a-time-for-each-frame.md) for H.264 frame pictures
-in a transport stream.
+in a transport stream. Narrowed by [ADR 0426](0426-mpeg-program-streams-time-pictures-in-display-order.md) to read the field clock
+of a program stream when its sequence and packet times agree.
 
 ## Context and Problem Statement
 
