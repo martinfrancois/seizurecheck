@@ -3,7 +3,7 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use seizurecheck_core::colour::{ColourDescription, Matrix, PngGamma, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{BitDepth, FieldOrder, FrameFormat, Pixels, TimeBase};
 use seizurecheck_decode::{
     ColourTags, Crop, DecodeError, DisplayMatrix, Options, Orientation, PlayCount, Rational,
@@ -65,6 +65,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
                 field_order: FieldOrder::Progressive,
             },
             tagged: all_stated(BT709_VIDEO),
+            png_gamma_tag: None,
             // 25 frames per second in the 12,800 ticks per second the encoder chose.
             time_base: TimeBase::new(1, 12_800).unwrap(),
             frame_rate: Some(Rational {
@@ -189,23 +190,56 @@ fn a_stated_display_gamma_of_2_2_is_taken_as_stated() {
     assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
 }
 
-/// FFmpeg's decoder gives the same code to a `gAMA` chunk of 45,455 that stands alone, and no
-/// primaries.
+/// The transfer function of a PNG that states the gamma `scaled`.
+fn png_gamma(scaled: u32) -> Transfer {
+    Transfer::PngGamma(PngGamma::new(scaled).expect("a gamma"))
+}
+
+/// A `gAMA` chunk of 45,455 that stands alone states that gamma, and no primaries. FFmpeg's
+/// decoder gives it transfer code 4, which the decoder reports beside it. Why:
+/// docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
 #[test]
-fn a_gama_chunk_of_1_over_2_2_alone_states_a_display_gamma_of_2_2() {
+fn a_gama_chunk_of_1_over_2_2_alone_states_that_gamma_and_ffmpeg_tags_a_display_gamma_of_2_2() {
     let info = info("apng-gama-of-1-over-2.2.apng");
     assert_eq!(
         info.format.colour,
         colour(
             Primaries::Bt709,
-            Transfer::Gamma22,
+            png_gamma(45_455),
             Matrix::Identity,
             Range::Full
         )
     );
-    assert_eq!(info.tagged.transfer, Some(Transfer::Gamma22));
+    assert_eq!(info.tagged.transfer, Some(png_gamma(45_455)));
+    assert_eq!(info.png_gamma_tag, Some(Transfer::Gamma22));
     assert_eq!(info.tagged.primaries, None);
     assert_eq!(frames("apng-gama-of-1-over-2.2.apng", &once()).len(), 3);
+}
+
+/// FFmpeg names no transfer function for a `gAMA` chunk of 55,556, which is 1 / 1.8, and hands
+/// on the frames as if the file stated none. The frames carry the stated gamma: in an animated
+/// PNG with the chunk before its first `fcTL` chunk, in one with the chunk after it, and in a
+/// still picture.
+#[test]
+fn a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_is_read_with_it() {
+    for (name, count) in [
+        ("apng-gama-of-1-over-1.8.apng", 3),
+        ("apng-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng", 3),
+        ("png-gama-of-1-over-1.8.png", 1),
+    ] {
+        let info = info(name);
+        assert_eq!(info.format.colour.transfer, png_gamma(55_556), "{name}");
+        assert_eq!(info.tagged.transfer, Some(png_gamma(55_556)), "{name}");
+        assert_eq!(info.png_gamma_tag, None, "{name}");
+        let frames = frames(name, &once());
+        assert_eq!(frames.len(), count, "{name}");
+        assert!(
+            frames
+                .iter()
+                .all(|frame| frame.format().colour.transfer == png_gamma(55_556)),
+            "{name}"
+        );
+    }
 }
 
 /// The command measures a file that states a display gamma on a television as well, by giving
@@ -219,7 +253,8 @@ fn the_options_give_the_frames_another_transfer_function_and_keep_the_stated_one
     let video = open("apng-gama-of-1-over-2.2.apng", &options);
 
     assert_eq!(video.info().format.colour.transfer, Transfer::SdrVideo);
-    assert_eq!(video.info().tagged.transfer, Some(Transfer::Gamma22));
+    assert_eq!(video.info().tagged.transfer, Some(png_gamma(45_455)));
+    assert_eq!(video.info().png_gamma_tag, Some(Transfer::Gamma22));
     let frames = frames("apng-gama-of-1-over-2.2.apng", &options);
     assert_eq!(frames.len(), 3);
     assert!(

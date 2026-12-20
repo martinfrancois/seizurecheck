@@ -47,6 +47,12 @@ fn on_display(model: PhotometricModel) -> String {
         Curve::OfcomTable => "Ofcom's voltage table",
         Curve::Gamma22 => "a display with a gamma of 2.2",
         Curve::Gamma28 => "a display with a gamma of 2.8",
+        Curve::PngGamma => {
+            return format!(
+                " on a display with {}",
+                format::png_power(model.stated_gamma)
+            );
+        }
         Curve::Pq => "the PQ curve",
         Curve::Hlg => "an HLG display",
     };

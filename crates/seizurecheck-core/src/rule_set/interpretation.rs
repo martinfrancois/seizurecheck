@@ -36,8 +36,10 @@ pub enum ReliedOn {
     Gamma22Content,
     /// When the content states a display gamma of 2.8.
     Gamma28Content,
-    /// When the content is SDR: sRGB, SDR video, or content that states a
-    /// display gamma of 2.2 or 2.8.
+    /// When the content is a PNG that states a gamma in its `gAMA` chunk.
+    PngGammaContent,
+    /// When the content is SDR: sRGB, SDR video, content that states a
+    /// display gamma of 2.2 or 2.8, or a PNG that states a gamma.
     SdrContent,
     /// When the content has the PQ transfer function.
     PqContent,
@@ -371,6 +373,16 @@ pub(super) const GAMMA_2_8_CONTENT_ON_THE_OFCOM_TABLE: Interpretation = Interpre
     applied_reading: "curve fitted to the voltage table of the Ofcom Guidance Notes",
     record: "docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md",
     relied_on: ReliedOn::Gamma28Content,
+    lenient: Lenient::NeedsASecondStage(Stage::Photometry),
+    applies_to: Findings::EVERY_FAILURE,
+};
+
+pub(super) const PNG_GAMMA_CONTENT_ON_A_POWER_OF_ITS_GAMMA: Interpretation = Interpretation {
+    id: "png-gamma-content-on-a-power-of-its-gamma",
+    summary: "A PNG that states a gamma in its gAMA chunk is measured with a power of 1 / gamma, with white at 200 cd/m2 and black at 0.",
+    applied_reading: "power of 1 / gamma, white at 200 cd/m2, black at 0",
+    record: "docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md",
+    relied_on: ReliedOn::PngGammaContent,
     lenient: Lenient::NeedsASecondStage(Stage::Photometry),
     applies_to: Findings::EVERY_FAILURE,
 };

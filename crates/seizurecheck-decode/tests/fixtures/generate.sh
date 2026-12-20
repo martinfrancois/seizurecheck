@@ -2616,11 +2616,13 @@ with_gama_chunks_at() {
 # look as if it stated no transfer function. The chunk goes after `IHDR`, which ends at byte 33,
 # and in one file after the `fcTL` chunk of the first frame, which ends at byte 112 of
 # `apng-rgb-8.apng`: FFmpeg's reader hands on the chunks from there with the first packet. Why
-# the files that state 1 / 1.8, and the one with two chunks, get no verdict:
+# the files that state a gamma are measured with its power:
+# docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
+# Why the one with two chunks gets no verdict:
 # docs/adr/0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md.
-with_gama_chunks_at apng-rgb-8.apng 33 unproven-gama-of-1-over-1.8.apng 55556
-with_gama_chunks_at apng-rgb-8.apng 112 unproven-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng 55556
-with_gama_chunks_at still.png 33 unproven-gama-of-1-over-1.8.png 55556
+with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-1-over-1.8.apng 55556
+with_gama_chunks_at apng-rgb-8.apng 112 apng-gama-of-1-over-1.8-after-the-first-fctl-chunk.apng 55556
+with_gama_chunks_at still.png 33 png-gama-of-1-over-1.8.png 55556
 with_gama_chunks_at apng-rgb-8.apng 33 unproven-two-gama-chunks.apng 55556 45455
 with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-1-over-2.2.apng 45455
 with_gama_chunks_at apng-rgb-8.apng 33 apng-gama-of-zero.apng 0
@@ -2660,7 +2662,7 @@ log damaged-profile-that-is-no-zlib-stream.apng
   png_chunk gAMA "$(bytes_of_number 55556)"
 } | with_chunks_at apng-rgb-8.apng 33 "$scratch/profile-and-gama.apng"
 flipped "$scratch/profile-and-gama.apng" 56 damaged-check-value-of-a-profile.apng
-flipped "$media/unproven-gama-of-1-over-1.8.apng" 48 damaged-check-value-of-a-gama-chunk.apng
+flipped "$media/apng-gama-of-1-over-1.8.apng" 48 damaged-check-value-of-a-gama-chunk.apng
 # Motion JPEG: FFmpeg's encoder writes the comment CS=ITU601 in each narrow-range picture, and
 # its decoder keeps the narrow range for every picture after one with the comment.
 encode "$scratch/narrow.avi" yuv420p 64x32 3 -vf setparams=range=tv -color_range tv -c:v mjpeg \

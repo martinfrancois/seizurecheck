@@ -11,6 +11,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0424](0424-png-icc-profiles-are-recognised-by-their-contents.md)
 for PNG files whose embedded ICC profile determines the colours.
 
+Narrowed by [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md):
+a PNG whose `gAMA` value FFmpeg names no transfer function for is measured with the power it
+states and on the sRGB curve. Codes 17 and 8, two `gAMA` chunks, a chunk of the wrong length
+and a chunk after the image data still get no verdict.
+
 ## Context and Problem Statement
 
 A `gAMA` chunk holds a gamma times 100,000. FFmpeg 9.0.3 names a transfer function for four

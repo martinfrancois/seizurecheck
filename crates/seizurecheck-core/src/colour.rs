@@ -6,6 +6,7 @@
 //! luminance weights and the chromaticity.
 
 use core::fmt;
+use core::num::NonZeroU32;
 
 use crate::frame::BitDepth;
 
@@ -60,6 +61,13 @@ pub enum Transfer {
     /// tag through a 2.8 power. Why it has a variant of its own:
     /// `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
     Gamma28,
+    /// The gamma a PNG states in its `gAMA` chunk: a display that raises each sample to the
+    /// power 1 / gamma. A PNG states it with such a chunk and no profile, `sRGB` chunk or `cICP`
+    /// chunk with a transfer function before its picture data, also where FFmpeg gives the
+    /// frames transfer code 4 or 5 for the value. Viewers that pass over the chunk show the
+    /// samples on the sRGB curve. Why it has a variant of its own:
+    /// `docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md`.
+    PngGamma(PngGamma),
     /// SMPTE ST 2084 perceptual quantizer, as ITU-R BT.2100 defines it: HDR
     /// content coded in absolute luminance up to 10,000 cd/m2.
     Pq,
@@ -75,9 +83,49 @@ impl fmt::Display for Transfer {
             Self::SdrVideo => "SDR video",
             Self::Gamma22 => "gamma 2.2",
             Self::Gamma28 => "gamma 2.8",
+            Self::PngGamma(gamma) => return write!(formatter, "PNG gamma {gamma}"),
             Self::Pq => "PQ",
             Self::Hlg => "HLG",
         })
+    }
+}
+
+/// A gamma as the `gAMA` chunk of a PNG stores it: the gamma times 100,000, never 0. 45,455
+/// stands for 1 / 2.2 and 55,556 for 1 / 1.8. The display raises each sample to the power
+/// 100,000 over this value (PNG specification, Third Edition, 11.3.2.2 and 13.13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PngGamma(NonZeroU32);
+
+impl PngGamma {
+    /// What a `gAMA` chunk multiplies the gamma by.
+    pub const SCALE: u32 = 100_000;
+
+    /// The gamma a chunk with the value `scaled` states, or `None` for 0, which states nothing.
+    #[must_use]
+    pub const fn new(scaled: u32) -> Option<Self> {
+        match NonZeroU32::new(scaled) {
+            Some(scaled) => Some(Self(scaled)),
+            None => None,
+        }
+    }
+
+    /// The value of the chunk: the gamma times [`PngGamma::SCALE`].
+    #[must_use]
+    pub const fn scaled(self) -> u32 {
+        self.0.get()
+    }
+}
+
+/// The gamma with its five decimal places, such as `0.55556`.
+impl fmt::Display for PngGamma {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scaled = self.scaled();
+        write!(
+            formatter,
+            "{}.{:05}",
+            scaled / Self::SCALE,
+            scaled % Self::SCALE
+        )
     }
 }
 
@@ -212,6 +260,17 @@ fn narrow_range(eight_bit: u32, bit_depth: BitDepth) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_png_gamma_is_written_with_five_decimal_places() {
+        let written = |scaled| PngGamma::new(scaled).map(|gamma| gamma.to_string());
+        assert_eq!(written(55_556).as_deref(), Some("0.55556"));
+        assert_eq!(written(45_455).as_deref(), Some("0.45455"));
+        assert_eq!(written(1).as_deref(), Some("0.00001"));
+        assert_eq!(written(100_100).as_deref(), Some("1.00100"));
+        assert_eq!(written(u32::MAX).as_deref(), Some("42949.67295"));
+        assert_eq!(written(0), None);
+    }
 
     fn depth(bits: u8) -> BitDepth {
         BitDepth::new(bits).expect("a depth from 8 to 16 bits")

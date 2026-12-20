@@ -4853,6 +4853,7 @@ mod tests {
                 PhotometricModel::OfcomTable,
                 PhotometricModel::Gamma22,
                 PhotometricModel::Gamma28,
+                PhotometricModel::PngGamma(crate::colour::PngGamma::new(55_556).expect("a gamma")),
                 PhotometricModel::Pq,
             ] {
                 for range in [Range::Narrow, Range::Full] {

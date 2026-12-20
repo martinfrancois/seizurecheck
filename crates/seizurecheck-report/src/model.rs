@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "1.1";
+pub const SCHEMA_VERSION: &str = "1.2";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -1165,6 +1165,11 @@ pub struct PhotometricModel {
     pub curve: Curve,
     /// The white of an SDR curve, or the peak of an HDR one, in cd/m2.
     pub peak_cd_m2: u32,
+    /// For the curve `png_gamma`: the value of the PNG's `gAMA` chunk, the gamma times 100,000.
+    /// The curve raises each sample to the power 100,000 over it. Left out for every other
+    /// curve.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stated_gamma: Option<u32>,
 }
 
 /// A curve from code values to the light of a screen.
@@ -1181,6 +1186,9 @@ pub enum Curve {
     Gamma22,
     /// A display with a gamma of 2.8 and black at 0, for content that states that display.
     Gamma28,
+    /// A power of 1 / gamma with black at 0, for a PNG that states the gamma in its `gAMA`
+    /// chunk, which `stated_gamma` holds.
+    PngGamma,
     /// The PQ curve of ITU-R BT.2100, at the absolute luminance it codes.
     Pq,
     /// HLG on the reference display of ITU-R BT.2100.

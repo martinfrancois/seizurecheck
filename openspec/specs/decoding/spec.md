@@ -203,130 +203,27 @@ no counterpart for, with an error that names the property and the value.
 The decoder SHALL take transfer code 4 of ITU-T H.273 V4 (07/2024), 8.2, Table 3, an assumed
 display gamma of 2.2, as content that states a display gamma of 2.2, and code 5, an assumed
 display gamma of 2.8, as content that states a display gamma of 2.8, and mark the transfer
-function as stated. FFmpeg gives code 4 to a PNG whose `gAMA` chunk states 1 / 2.2 and that has
-no `cICP`, `iCCP` or `sRGB` chunk. Both are interpretations, recorded in ADR 0332 and ADR 0433.
+function as stated. A PNG whose `gAMA` chunk FFmpeg turns into code 4 or 5 states its gamma
+instead. Both are interpretations, recorded in ADR 0332, ADR 0433 and ADR 0441.
 
 #### Scenario: A file with transfer code 4
 
-- **WHEN** a PNG stream whose pictures state transfer code 4 is opened
+- **WHEN** a PNG stream whose pictures state transfer code 4 in a `cICP` chunk is opened
 - **THEN** the colour description holds a stated display gamma of 2.2, R'G'B' and full range
 - **AND** the transfer function is marked as stated
 
 #### Scenario: A PNG with a `gAMA` chunk of 1 / 2.2 alone
 
-- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 45,455 is analysed
-- **THEN** the report names the transfer function `bt470m`
+- **WHEN** an animated PNG whose only colour chunk is a `gAMA` chunk of 45,455 is opened
+- **THEN** the colour description holds a PNG that states a gamma of 0.45455, not a stated
+  display gamma of 2.2
+- **AND** the transfer function is marked as stated
 
 #### Scenario: A file with transfer code 5
 
 - **WHEN** a frame states transfer code 5
 - **THEN** the colour description holds a stated display gamma of 2.8
 - **AND** the report names the transfer function `bt470bg`
-
-### Requirement: A PNG that states a gamma FFmpeg names no transfer function for
-
-The decoder SHALL read the `gAMA` chunks before the picture data of a PNG picture, and of the
-first frame of an animated PNG on both sides of its first `fcTL` chunk. When one such chunk has
-a value other than 0, no `iCCP` chunk stands there, and a frame carries no transfer tag, the
-decoder MUST end with an error that it does not read the file, with the gamma to five decimal
-places in the reason. ADR 0346 records this interpretation.
-
-#### Scenario: A `gAMA` chunk of 1 / 1.8
-
-- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 55,556 is decoded
-- **THEN** decoding ends at the first frame with the reason "the gAMA chunk of the PNG states a
-  gamma of 0.55556, and FFmpeg gives the frames no transfer function to measure it with"
-- **AND** no frame is yielded
-
-#### Scenario: The chunk after the first `fcTL` chunk
-
-- **WHEN** an animated PNG has that chunk between its first `fcTL` chunk and its picture data
-- **THEN** decoding ends at the first frame with the same reason
-
-#### Scenario: A still picture
-
-- **WHEN** a PNG file with one picture has that chunk before its picture data
-- **THEN** decoding ends at the first frame with the same reason
-
-#### Scenario: The chunk after a `PLTE` chunk
-
-- **WHEN** an animated PNG has that chunk after a `PLTE` chunk and before its picture data
-- **THEN** there is no verdict, and the reason names the gamma 0.55556
-
-#### Scenario: A `gAMA` chunk of 0
-
-- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 0 is opened
-- **THEN** the colour description is sRGB primaries and transfer in full range, and the transfer
-  function is not marked as stated
-
-#### Scenario: An `sRGB` chunk beside the `gAMA` chunk
-
-- **WHEN** an animated PNG has an `sRGB` chunk and a `gAMA` chunk with the value 55,556
-- **THEN** the report names the transfer function `iec61966-2-1`
-
-#### Scenario: An `iCCP` chunk beside the `gAMA` chunk
-
-- **WHEN** an animated PNG has the Compact sRGB v4 profile and a `gAMA` chunk of 55,556
-- **THEN** the command reports the stated sRGB transfer function and BT.709 primaries
-
-#### Scenario: A `cICP` chunk that names no transfer function
-
-- **WHEN** an animated PNG has a `cICP` chunk with transfer code 2, or with the code 200 that
-  FFmpeg does not know, and a `gAMA` chunk with the value 55,556
-- **THEN** there is no verdict, and the reason names the gamma 0.55556
-
-#### Scenario: Such a `cICP` chunk beside a value FFmpeg has a tag for
-
-- **WHEN** an animated PNG has a `cICP` chunk with transfer code 2 and a `gAMA` chunk with the
-  value 45,455
-- **THEN** there is no verdict, and the reason names the gamma 0.45455
-
-#### Scenario: A `gAMA` chunk after the picture data
-
-- **WHEN** a PNG picture has its only `gAMA` chunk after its first `IDAT` chunk
-- **THEN** the picture states no gamma
-
-### Requirement: The transfer tag of a PNG frame decides which `gAMA` values are measured
-
-For a PNG whose only colour chunk is `gAMA` before the picture data, the decoder SHALL
-use the first frame's transfer tag without copying FFmpeg's ranges. FFmpeg 9.0.3 gives a
-tag for 45,356 to 45,554, 35,615 to 35,813, 38,363 to 38,561 and 99,901 to 100,099.
-The decoder SHALL measure the first two ranges and refuse the last two by transfer
-function name. Other nonzero values get no verdict.
-
-#### Scenario: The last value below the range of transfer code 4
-
-- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 45,355 is analysed
-- **THEN** there is no verdict, and the reason names the gamma 0.45355
-
-#### Scenario: The first value of the range of transfer code 4
-
-- **WHEN** the value is 45,356
-- **THEN** the report names the transfer function `bt470m`
-
-#### Scenario: The last value of the range of transfer code 4
-
-- **WHEN** the value is 45,554
-- **THEN** the report names the transfer function `bt470m`
-
-#### Scenario: The first value above the range of transfer code 4
-
-- **WHEN** the value is 45,555
-- **THEN** there is no verdict, and the reason names the gamma 0.45555
-
-#### Scenario: The values beside the other three ranges
-
-- **WHEN** the value is 35,614, 35,814, 38,362, 38,562, 99,900 or 100,100
-- **THEN** there is no verdict, and the reason names that gamma
-
-#### Scenario: The ends of the other three ranges
-
-- **WHEN** the value is 35,615 or 35,813
-- **THEN** the report names the transfer function `bt470bg`
-- **WHEN** the value is 38,363 or 38,561
-- **THEN** there is no verdict, and the reason includes "unsupported transfer function smpte428"
-- **WHEN** the value is 99,901 or 100,099
-- **THEN** there is no verdict, and the reason includes "unsupported transfer function linear"
 
 ### Requirement: A PNG with more than one `gAMA` chunk
 
@@ -3894,4 +3791,89 @@ recorded in ADR 0433.
 - **WHEN** an animated PNG with a `gAMA` chunk of 45,455 is opened with the transfer function of
   SDR video named in the options
 - **THEN** every frame holds SDR video
-- **AND** the stated transfer function is still a display gamma of 2.2
+- **AND** the stated transfer function is still the PNG gamma 0.45455, beside FFmpeg's tag for a
+  display gamma of 2.2
+
+### Requirement: A PNG that states a gamma carries it
+
+The decoder SHALL give the frames of a PNG the transfer function of its gamma when a `gAMA` chunk
+before the picture data has a value other than 0, no `iCCP` chunk stands there, and a frame
+carries no transfer tag, or code 4 or 5 without a `cICP` chunk. It SHALL report the transfer
+function FFmpeg's tag names beside it. ADR 0441 records this interpretation.
+
+#### Scenario: A `gAMA` chunk of 1 / 1.8
+
+- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 55,556 is decoded
+- **THEN** its frames carry the PNG gamma 0.55556, marked as stated
+- **AND** the decoder reports no transfer function of FFmpeg's tag
+
+#### Scenario: The chunk after the first `fcTL` chunk, or in a still picture
+
+- **WHEN** an animated PNG has that chunk between its first `fcTL` chunk and its picture data, or
+  a PNG file with one picture has it before its picture data
+- **THEN** its frames carry the PNG gamma 0.55556
+
+#### Scenario: The chunk after a `PLTE` chunk
+
+- **WHEN** an animated PNG has that chunk after a `PLTE` chunk and before its picture data
+- **THEN** the report names the transfer function `png-gamma-0.55556`
+
+#### Scenario: A `gAMA` chunk of 1 / 2.2 alone
+
+- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 45,455 is analysed
+- **THEN** the report names the transfer function `png-gamma-0.45455`
+- **AND** the decoder reports a display gamma of 2.2 for FFmpeg's tag
+
+#### Scenario: A `gAMA` chunk of 0
+
+- **WHEN** an animated PNG whose only colour chunk is `gAMA` with the value 0 is opened
+- **THEN** the colour description is sRGB primaries and transfer in full range, and the transfer
+  function is not marked as stated
+
+#### Scenario: An `sRGB` or `iCCP` chunk beside the `gAMA` chunk
+
+- **WHEN** an animated PNG has an `sRGB` chunk, or the Compact sRGB v4 profile, and a `gAMA`
+  chunk with the value 55,556
+- **THEN** the report names the transfer function `iec61966-2-1`
+
+#### Scenario: A `cICP` chunk that names no transfer function
+
+- **WHEN** an animated PNG has a `cICP` chunk with transfer code 2, or with the code 200 that
+  FFmpeg does not know, and a `gAMA` chunk with the value 55,556 or 45,455
+- **THEN** the report names the transfer function `png-gamma-0.55556` or `png-gamma-0.45455`
+
+#### Scenario: A `cICP` chunk that names a display gamma
+
+- **WHEN** an animated PNG has a `cICP` chunk with transfer code 4 and a `gAMA` chunk with the
+  value 55,556
+- **THEN** the report names the transfer function `bt470m`
+
+#### Scenario: A `gAMA` chunk after the picture data
+
+- **WHEN** a PNG picture has its only `gAMA` chunk after its first `IDAT` chunk
+- **THEN** the picture states no gamma
+
+### Requirement: The transfer tag of a PNG frame decides which `gAMA` values are refused
+
+For a PNG whose only colour chunk is `gAMA` before the picture data, the decoder SHALL use the
+first frame's transfer tag without copying FFmpeg's ranges. FFmpeg 9.0.3 gives a tag for 45,356
+to 45,554, 35,615 to 35,813, 38,363 to 38,561 and 99,901 to 100,099. The decoder SHALL refuse
+the last two by transfer function name and give every other value other than 0 its gamma.
+
+#### Scenario: The values inside and beside the ranges of codes 4 and 5
+
+- **WHEN** the value is 45,355, 45,356, 45,554, 45,555, 35,614, 35,615, 35,813 or 35,814
+- **THEN** the report names the transfer function `png-gamma-` and the gamma, such as
+  `png-gamma-0.45356`
+
+#### Scenario: The values beside the other two ranges
+
+- **WHEN** the value is 38,362, 38,562, 99,900 or 100,100
+- **THEN** the report names the transfer function `png-gamma-` and the gamma
+
+#### Scenario: The ends of the other two ranges
+
+- **WHEN** the value is 38,363 or 38,561
+- **THEN** there is no verdict, and the reason includes "unsupported transfer function smpte428"
+- **WHEN** the value is 99,901 or 100,099
+- **THEN** there is no verdict, and the reason includes "unsupported transfer function linear"

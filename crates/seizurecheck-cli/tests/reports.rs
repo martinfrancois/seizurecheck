@@ -179,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "1.1");
+    assert_eq!(report["schema_version"], "1.2");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -547,7 +547,7 @@ fn colour_chunks(path: &Path) -> (Vec<String>, Option<u32>) {
 }
 
 /// Every interpretation that names the display one kind of content is measured on.
-const DISPLAY_INTERPRETATIONS: [&str; 9] = [
+const DISPLAY_INTERPRETATIONS: [&str; 10] = [
     "srgb-content-on-a-200-cd-m2-screen",
     "sdr-video-on-a-bt1886-display",
     "sdr-video-on-the-ofcom-table",
@@ -555,6 +555,7 @@ const DISPLAY_INTERPRETATIONS: [&str; 9] = [
     "gamma-2-2-content-on-the-ofcom-table",
     "gamma-2-8-content-on-a-gamma-2-8-display",
     "gamma-2-8-content-on-the-ofcom-table",
+    "png-gamma-content-on-a-power-of-its-gamma",
     "pq-at-its-absolute-luminance",
     "hlg-on-a-1000-cd-m2-display",
 ];
@@ -575,10 +576,11 @@ fn verdicts<'a>(report: &'a Value, ids: &[&str]) -> Vec<&'a str> {
 }
 
 /// The grey 94 is 22.4 cd/m2 on the sRGB curve, 22.3 cd/m2 on a display with a gamma of 2.2
-/// and 18.2 cd/m2 on the BT.1886 display. A PNG whose `gAMA` chunk states 1 / 2.2 states the
-/// second, so its flash from black fails wherever the same pixels fail without a colour chunk
-/// or with an `sRGB` chunk. FFmpeg tags such a PNG with transfer code 4, with or without a
-/// `cHRM` chunk.
+/// and 18.2 cd/m2 on the BT.1886 display. A PNG whose `gAMA` chunk states 1 / 2.2 is measured
+/// with the power it states, and FFmpeg tags it with transfer code 4, with or without a `cHRM`
+/// chunk, so it is measured with a gamma of 2.2, on a television and on the sRGB curve too. Its
+/// flash from black fails wherever the same pixels fail without a colour chunk or with an
+/// `sRGB` chunk.
 #[test]
 fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
     let test = "a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail";
@@ -599,7 +601,7 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
             },
             &["gAMA"][..],
             Some(45_455),
-            "bt470m",
+            "png-gamma-0.45455",
             "bt709",
         ),
         (
@@ -609,7 +611,7 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
             },
             &["cHRM", "gAMA"][..],
             Some(45_455),
-            "bt470m",
+            "png-gamma-0.45455",
             "bt709",
         ),
     ] {
@@ -638,28 +640,43 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
             "{colour:?}"
         );
         // A verdict lists the display of its own kind of content and of no other. WCAG and
-        // the Trace proposal name the sRGB curve themselves, so they list none for it.
-        // A file that states a gamma of 2.2 is measured on a television too, so the rule sets that
-        // name no display of their own for SDR video list the BT.1886 display after it.
+        // the Trace proposal name the sRGB curve themselves, so they list none for it, and the
+        // Trace proposal names the BT.1886 display itself. A PNG that states a gamma lists the
+        // power it states, then each display it was measured on again.
         let srgb_screen: &[&str] = &["srgb-content-on-a-200-cd-m2-screen"];
-        let gamma_display: &[&str] = &["gamma-2-2-content-on-a-gamma-2-2-display"];
-        let and_television: &[&str] = &[
-            "gamma-2-2-content-on-a-gamma-2-2-display",
-            "sdr-video-on-a-bt1886-display",
-        ];
-        let ofcom_table: &[&str] = &["gamma-2-2-content-on-the-ofcom-table"];
-        for (id, srgb, gamma_2_2) in [
-            ("itu-r-bt1702-3", srgb_screen, and_television),
-            ("ofcom-annex-1", srgb_screen, ofcom_table),
-            ("wcag-2-3-1", no_chunks, and_television),
-            ("iso-9241-391", srgb_screen, ofcom_table),
-            ("trace-2024", no_chunks, gamma_display),
-            ("nhk-jba-2020", srgb_screen, and_television),
+        let png_power = "png-gamma-content-on-a-power-of-its-gamma";
+        let gamma_display = "gamma-2-2-content-on-a-gamma-2-2-display";
+        let television = "sdr-video-on-a-bt1886-display";
+        let ofcom_table = "gamma-2-2-content-on-the-ofcom-table";
+        let srgb = "srgb-content-on-a-200-cd-m2-screen";
+        for (id, untagged, stated_gamma) in [
+            (
+                "itu-r-bt1702-3",
+                srgb_screen,
+                &[png_power, gamma_display, television, srgb][..],
+            ),
+            (
+                "ofcom-annex-1",
+                srgb_screen,
+                &[png_power, ofcom_table, srgb],
+            ),
+            (
+                "wcag-2-3-1",
+                no_chunks,
+                &[png_power, gamma_display, television],
+            ),
+            ("iso-9241-391", srgb_screen, &[png_power, ofcom_table, srgb]),
+            ("trace-2024", no_chunks, &[png_power, gamma_display]),
+            (
+                "nhk-jba-2020",
+                srgb_screen,
+                &[png_power, gamma_display, television, srgb],
+            ),
         ] {
-            let expected = if transfer == "bt470m" {
-                gamma_2_2
+            let expected = if gamma.is_some() {
+                stated_gamma
             } else {
-                srgb
+                untagged
             };
             assert_eq!(
                 display_interpretations(rule_set(&report, id)),
@@ -670,16 +687,20 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
     }
 }
 
-/// A known limit: FFmpeg gives transfer code 4 to every `gAMA` value from 45,356 to 45,554,
-/// and seizurecheck measures all of them with a power of exactly 2.2, and on a television. With
-/// the value 45,554 the file states an exponent of 2.1952, where the greys 12 and 90 are 20.09
-/// cd/m2 apart. At 2.2 they are 19.99 cd/m2 apart and on the television 16.29, so neither
-/// display counts the flash. See <https://github.com/martinfrancois/seizurecheck/issues/505>,
-/// whose fix changes this test.
+/// The photometric model of a PNG that states the gamma `scaled`, as the JSON report writes it.
+fn png_model(scaled: u32) -> Value {
+    serde_json::json!({ "curve": "png_gamma", "peak_cd_m2": 200, "stated_gamma": scaled })
+}
+
+/// FFmpeg gives transfer code 4 to every `gAMA` value from 45,356 to 45,554. With 45,554 the
+/// file states an exponent of 2.1952, where the greys 12 and 90 are 20.09 cd/m2 apart: a
+/// transition. At 2.2 they are 19.99 cd/m2 apart, on the television 16.29 and on the sRGB curve
+/// 19.75, so only the power the file states counts the flash, and it fails there. See
+/// <https://github.com/martinfrancois/seizurecheck/issues/505>.
 #[test]
-fn a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2() {
+fn a_gama_value_beside_1_over_2_2_is_measured_with_the_exponent_it_states() {
     let (video, report) = flash_between_greys(
-        "a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2",
+        "a_gama_value_beside_1_over_2_2_is_measured_with_the_exponent_it_states",
         [12, 90],
         ColourChunks::Gamma {
             scaled: 45_554,
@@ -691,17 +712,26 @@ fn a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2() {
         colour_chunks(&video),
         (vec!["gAMA".to_owned()], Some(45_554))
     );
-    assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
-    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
-}
-
-/// Why a PNG that states the gamma `gamma`, and whose frames FFmpeg gives no transfer tag, gets
-/// no verdict.
-fn gamma_without_a_transfer_tag(gamma: &str) -> String {
-    format!(
-        "the gAMA chunk of the PNG states a gamma of {gamma}, and FFmpeg gives the frames no \
-         transfer function to measure it with"
-    )
+    assert_eq!(report["video"]["colour"]["transfer"], "png-gamma-0.45554");
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
+    for id in BT1886_RULE_SETS {
+        let entry = rule_set(&report, id);
+        assert_eq!(entry["photometric_model"], png_model(45_554), "{id}");
+        assert_eq!(
+            entry["also_measured_with"],
+            serde_json::json!([sdr_model("gamma22"), sdr_model("bt1886"), sdr_model("srgb")]),
+            "{id}"
+        );
+        assert_eq!(entry["verdict_under_lenient_readings"], "fail", "{id}");
+        let measured_with = failures_measured_with(&report, id);
+        assert!(!measured_with.is_empty(), "{id}");
+        assert!(
+            measured_with
+                .iter()
+                .all(|model| *model == png_model(45_554)),
+            "{id}: {measured_with:?}"
+        );
+    }
 }
 
 /// Runs the command on `video` and asserts that it gives no verdict for the reason `reason`.
@@ -718,40 +748,74 @@ fn assert_no_verdict_because(video: &Path, reason: &str, case: &str) {
 /// FFmpeg has no transfer tag for a `gAMA` chunk of 55,556, the 1 / 1.8 that older Macintosh
 /// software wrote, and hands the frames on as if the file stated no transfer function. Read as
 /// sRGB, the grey 80 is 16.04 cd/m2, and a flash between it and black passes every rule set. A
-/// viewer that follows the chunk shows the grey at 24.82 cd/m2. So the file gets no verdict,
-/// with or without a `cHRM` chunk, and with the chunk after a `PLTE` chunk. So does a file with
-/// the 50,994 and the `cHRM` chunk that FFmpeg 4 and 5 wrote. The same pictures without the
-/// chunk, and with the 45,455 that FFmpeg has a tag for, keep their verdicts.
+/// viewer that follows the chunk shows the grey at 24.82 cd/m2, so the file fails, with or
+/// without a `cHRM` chunk, and with the chunk after a `PLTE` chunk. So does a file with the
+/// 50,994 and the `cHRM` chunk that FFmpeg 4 and 5 wrote, where the grey is 20.6 cd/m2. Each is
+/// measured on the sRGB curve as well. The same pictures without the chunk, and with the 45,455
+/// that FFmpeg has a tag for, pass. See <https://github.com/martinfrancois/seizurecheck/issues/521>.
 #[test]
-fn a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict() {
-    let test = "a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict";
+fn a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_fails_at_that_exponent() {
+    let test =
+        "a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_fails_at_that_exponent";
     let gamma = |scaled, bt709| ColourChunks::Gamma { scaled, bt709 };
     let after_a_palette = ColourChunks::Chunks(&[(b"PLTE", &[0; 3]), (b"gAMA", GAMMA_OF_1_8)]);
-    for (colour, written, scaled, reason) in [
-        (gamma(55_556, false), &["gAMA"][..], 55_556, "0.55556"),
-        (
-            gamma(55_556, true),
-            &["cHRM", "gAMA"][..],
-            55_556,
-            "0.55556",
-        ),
-        (
-            gamma(50_994, true),
-            &["cHRM", "gAMA"][..],
-            50_994,
-            "0.50994",
-        ),
-        (after_a_palette, &["gAMA"][..], 55_556, "0.55556"),
+    for (colour, written, scaled) in [
+        (gamma(55_556, false), &["gAMA"][..], 55_556),
+        (gamma(55_556, true), &["cHRM", "gAMA"][..], 55_556),
+        (gamma(50_994, true), &["cHRM", "gAMA"][..], 50_994),
+        (after_a_palette, &["gAMA"][..], 55_556),
     ] {
-        let video = video_between_greys(test, [0, 80], colour);
+        let (video, report) = flash_between_greys(test, [0, 80], colour);
         let (chunks, gamma) = colour_chunks(&video);
         assert_eq!(chunks, written);
         assert_eq!(gamma, Some(scaled));
-        assert_no_verdict_because(
-            &video,
-            &gamma_without_a_transfer_tag(reason),
-            &format!("{colour:?}"),
+        assert_eq!(
+            report["video"]["colour"]["transfer"],
+            format!("png-gamma-0.{scaled}"),
+            "{colour:?}"
         );
+        assert_eq!(
+            verdicts(&report, &BT1886_RULE_SETS),
+            ["fail"; 4],
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &OFCOM_TABLE_RULE_SETS),
+            ["fail"; 2],
+            "{colour:?}"
+        );
+        for id in BT1886_RULE_SETS.iter().chain(&OFCOM_TABLE_RULE_SETS) {
+            let entry = rule_set(&report, id);
+            assert_eq!(
+                entry["photometric_model"],
+                png_model(scaled),
+                "{colour:?} {id}"
+            );
+            assert_eq!(
+                entry["also_measured_with"],
+                serde_json::json!([sdr_model("srgb")]),
+                "{colour:?} {id}"
+            );
+            assert!(
+                interpretation_ids(entry)
+                    .contains(&"stated-png-gamma-also-as-other-viewers-show-it".to_owned()),
+                "{colour:?} {id}"
+            );
+        }
+        for id in BT1886_RULE_SETS.iter().chain(&OFCOM_TABLE_RULE_SETS) {
+            assert_eq!(
+                rule_set(&report, id)["verdict_under_lenient_readings"],
+                "fail",
+                "{colour:?} {id}"
+            );
+            let measured_with = failures_measured_with(&report, id);
+            assert!(
+                measured_with
+                    .iter()
+                    .all(|model| *model == png_model(scaled)),
+                "{colour:?} {id}: {measured_with:?}"
+            );
+        }
     }
 
     for (colour, transfer) in [
@@ -761,7 +825,7 @@ fn a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict() {
                 scaled: GAMMA_OF_2_2,
                 bt709: false,
             },
-            "bt470m",
+            "png-gamma-0.45455",
         ),
     ] {
         let (_, report) = flash_between_greys(test, [0, 80], colour);
@@ -782,12 +846,55 @@ fn a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict() {
     }
 }
 
-/// The message names the gamma and the first frame of the animated PNG, whose packet starts
-/// at byte 69, after the signature and the `IHDR`, `acTL` and `gAMA` chunks.
+/// Viewers that pass over the `gAMA` chunk show the sRGB curve, where the grey 90 is 20.4
+/// cd/m2 and a flash from black counts. A PNG that states 33,333, a power of 3.0, shows the grey
+/// at 8.8 cd/m2. So the file fails on the sRGB curve alone, and under the lenient reading, the
+/// power the file states alone, it passes.
 #[test]
-fn the_refusal_of_a_stated_gamma_names_the_value_and_the_place() {
+fn a_png_that_states_a_gamma_fails_where_viewers_that_pass_over_it_see_a_flash() {
+    let (_, report) = flash_between_greys(
+        "a_png_that_states_a_gamma_fails_where_viewers_that_pass_over_it_see_a_flash",
+        [0, 90],
+        ColourChunks::Gamma {
+            scaled: 33_333,
+            bt709: false,
+        },
+    );
+
+    assert_eq!(report["video"]["colour"]["transfer"], "png-gamma-0.33333");
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
+    assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
+    for id in BT1886_RULE_SETS.iter().chain(&OFCOM_TABLE_RULE_SETS) {
+        let entry = rule_set(&report, id);
+        assert_eq!(entry["verdict_under_lenient_readings"], "pass", "{id}");
+        let measured_with = failures_measured_with(&report, id);
+        assert!(!measured_with.is_empty(), "{id}");
+        assert!(
+            measured_with
+                .iter()
+                .all(|model| *model == sdr_model("srgb")),
+            "{id}: {measured_with:?}"
+        );
+        for failure in entry["failures"].as_array().expect("a list of failures") {
+            assert!(
+                failure["rests_on"]
+                    .as_array()
+                    .expect("a list")
+                    .contains(&Value::from(
+                        "stated-png-gamma-also-as-other-viewers-show-it"
+                    )),
+                "{id}: {failure}"
+            );
+        }
+    }
+}
+
+/// The summary says how the file was measured, and each failure names the power the PNG states,
+/// with its exponent.
+#[test]
+fn the_summary_names_the_power_a_png_states_and_its_other_displays() {
     let video = video_between_greys(
-        "the_refusal_of_a_stated_gamma_names_the_value_and_the_place",
+        "the_summary_names_the_power_a_png_states_and_its_other_displays",
         [0, 80],
         ColourChunks::Gamma {
             scaled: 55_556,
@@ -795,18 +902,25 @@ fn the_refusal_of_a_stated_gamma_names_the_value_and_the_place() {
         },
     );
 
-    let output = seizurecheck([video.as_os_str()]);
+    let output = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
 
-    assert_no_verdict(&output);
-    assert_eq!(
-        stderr(&output),
-        format!(
-            "seizurecheck: {}: seizurecheck does not read the layout of the video at frame 1, at \
-             or shortly before the packet at byte 69: the gAMA chunk of the PNG states a gamma of \
-             0.55556, and FFmpeg gives the frames no transfer function to measure it with. There \
-             is no verdict.\n",
-            video.display()
-        )
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = stdout(&output);
+    assert!(
+        labelled_values(&summary, "Note").contains(
+            &"Measured with the power the PNG states, a gamma of 0.55556, and on the sRGB curve \
+              of viewers that pass over its gAMA chunk; a rule set fails when either fails."
+                .to_owned()
+        ),
+        "{summary}"
+    );
+    let (_, words) = row_of(&summary, "WCAG 2.3.1", "luminance flashes");
+    assert!(
+        words.starts_with(
+            "luminance flashes on a display with a power of 1.8, for the gamma 0.55556 the PNG \
+             states:"
+        ),
+        "{summary}"
     );
 }
 
@@ -817,37 +931,37 @@ enum Read {
     As(&'static str),
     /// No verdict, for this reason.
     Not(&'static str),
-    /// No verdict, because the frames carry no transfer tag for the gamma, written like this.
-    NoTag(&'static str),
 }
 
 /// `populate_avctx_color_fields` in FFmpeg's `libavcodec/pngdec.c` gives a transfer code to a
 /// `gAMA` value above 45,355 and below 45,555 (code 4), above 35,614 and below 35,814 (code
 /// 5), above 38,362 and below 38,562 (code 17) and above 99,900 and below 100,100 (code 8).
-/// seizurecheck measures the first two and refuses the other two by name. The values just
-/// outside each range get no verdict either, because FFmpeg hands them on without a tag.
+/// seizurecheck refuses the last two by name. Every other value, inside the first two ranges and
+/// just outside each of the four, is measured with the power it states.
 #[test]
-fn a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict() {
-    let directory = scratch("a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict");
+fn a_gama_value_is_measured_unless_ffmpeg_names_an_unsupported_transfer_function_for_it() {
+    let directory = scratch(
+        "a_gama_value_is_measured_unless_ffmpeg_names_an_unsupported_transfer_function_for_it",
+    );
     let smpte428 = "unsupported transfer function smpte428";
     let linear = "unsupported transfer function linear";
     for (scaled, read) in [
-        (45_355, Read::NoTag("0.45355")),
-        (45_356, Read::As("bt470m")),
-        (45_554, Read::As("bt470m")),
-        (45_555, Read::NoTag("0.45555")),
-        (35_614, Read::NoTag("0.35614")),
-        (35_615, Read::As("bt470bg")),
-        (35_813, Read::As("bt470bg")),
-        (35_814, Read::NoTag("0.35814")),
-        (38_362, Read::NoTag("0.38362")),
+        (45_355, Read::As("png-gamma-0.45355")),
+        (45_356, Read::As("png-gamma-0.45356")),
+        (45_554, Read::As("png-gamma-0.45554")),
+        (45_555, Read::As("png-gamma-0.45555")),
+        (35_614, Read::As("png-gamma-0.35614")),
+        (35_615, Read::As("png-gamma-0.35615")),
+        (35_813, Read::As("png-gamma-0.35813")),
+        (35_814, Read::As("png-gamma-0.35814")),
+        (38_362, Read::As("png-gamma-0.38362")),
         (38_363, Read::Not(smpte428)),
         (38_561, Read::Not(smpte428)),
-        (38_562, Read::NoTag("0.38562")),
-        (99_900, Read::NoTag("0.99900")),
+        (38_562, Read::As("png-gamma-0.38562")),
+        (99_900, Read::As("png-gamma-0.99900")),
         (99_901, Read::Not(linear)),
         (100_099, Read::Not(linear)),
-        (100_100, Read::NoTag("1.00100")),
+        (100_100, Read::As("png-gamma-1.00100")),
     ] {
         let video = directory.join(format!("{scaled}.png"));
         let colour = ColourChunks::Gamma {
@@ -874,11 +988,6 @@ fn a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict() {
                 );
             }
             Read::Not(reason) => assert_no_verdict_because(&video, reason, &scaled.to_string()),
-            Read::NoTag(gamma) => assert_no_verdict_because(
-                &video,
-                &gamma_without_a_transfer_tag(gamma),
-                &scaled.to_string(),
-            ),
         }
     }
 }
@@ -1203,33 +1312,65 @@ fn the_refusal_explains_why_the_png_icc_profile_cannot_be_used() {
 
 /// A `cICP` chunk comes before a `gAMA` chunk, also where it states no transfer function (code
 /// 2) or one FFmpeg does not know (code 200). FFmpeg then gives the frames no transfer tag, and
-/// Chromium goes on to the `gAMA` chunk when it cannot use the `cICP` chunk. So the gamma stands
-/// and the file gets no verdict, with 55,556 and with the 45,455 that FFmpeg has a tag for when
-/// the chunk stands alone.
+/// Chromium goes on to the `gAMA` chunk when it cannot use the `cICP` chunk. So the gamma stands,
+/// also the 45,455 that FFmpeg has a tag for when the chunk stands alone, and the file is
+/// measured with its power and on the sRGB curve. The grey 80 counts against black at 1 / 1.8
+/// and on no display of 45,455.
 #[test]
 fn a_cicp_chunk_without_a_transfer_function_leaves_the_stated_gamma_in_place() {
     let test = "a_cicp_chunk_without_a_transfer_function_leaves_the_stated_gamma_in_place";
-    for (colour, gamma) in [
+    for (colour, transfer, verdict) in [
         (
             ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"gAMA", GAMMA_OF_1_8)]),
-            "0.55556",
+            "png-gamma-0.55556",
+            "fail",
         ),
         (
             ColourChunks::Chunks(&[(b"cICP", &[1, 200, 0, 1]), (b"gAMA", GAMMA_OF_1_8)]),
-            "0.55556",
+            "png-gamma-0.55556",
+            "fail",
         ),
         (
             ColourChunks::Chunks(&[(b"cICP", &[1, 2, 0, 1]), (b"gAMA", GAMMA_OF_2_2_DATA)]),
-            "0.45455",
+            "png-gamma-0.45455",
+            "pass",
         ),
     ] {
-        let video = video_between_greys(test, [0, 80], colour);
-        assert_no_verdict_because(
-            &video,
-            &gamma_without_a_transfer_tag(gamma),
-            &format!("{colour:?}"),
+        let (_, report) = flash_between_greys(test, [0, 80], colour);
+        assert_eq!(
+            report["video"]["colour"]["transfer"], transfer,
+            "{colour:?}"
+        );
+        assert_eq!(
+            verdicts(&report, &BT1886_RULE_SETS),
+            [verdict; 4],
+            "{colour:?}"
+        );
+        assert_eq!(
+            rule_set(&report, "itu-r-bt1702-3")["also_measured_with"],
+            serde_json::json!([sdr_model("srgb")]),
+            "{colour:?}"
         );
     }
+}
+
+/// A `cICP` chunk that names a display gamma of 2.2 comes before a `gAMA` chunk of 1 / 1.8, so
+/// the file states the display gamma, as FFmpeg's tag says, and is measured on that display and
+/// on a television. The grey 80 counts on neither.
+#[test]
+fn a_cicp_chunk_that_names_a_display_gamma_takes_the_place_of_the_gamma() {
+    let (_, report) = flash_between_greys(
+        "a_cicp_chunk_that_names_a_display_gamma_takes_the_place_of_the_gamma",
+        [0, 80],
+        ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_2), (b"gAMA", GAMMA_OF_1_8)]),
+    );
+
+    assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
+    assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
+    assert_eq!(
+        rule_set(&report, "itu-r-bt1702-3")["also_measured_with"],
+        serde_json::json!([sdr_model("bt1886")])
+    );
 }
 
 /// A gamma takes four bytes. FFmpeg reads the first four bytes of a longer `gAMA` chunk, here
@@ -1297,10 +1438,7 @@ fn a_stated_gamma_of_2_2_counts_a_flash_from_black_at_the_grey_90_and_ofcom_s_cu
         report_of_black_against_grey(
             test,
             level,
-            ColourChunks::Gamma {
-                scaled: GAMMA_OF_2_2,
-                bt709: false,
-            },
+            ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_2)]),
         )
     };
 
@@ -1319,10 +1457,7 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
     let report = report_of_black_against_grey(
         "a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set",
         94,
-        ColourChunks::Gamma {
-            scaled: GAMMA_OF_2_2,
-            bt709: false,
-        },
+        ColourChunks::Chunks(&[(b"cICP", CICP_GAMMA_2_2)]),
     );
 
     assert_eq!(report["video"]["colour"]["transfer"], "bt470m");

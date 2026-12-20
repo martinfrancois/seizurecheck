@@ -147,6 +147,11 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
         crate::colour::Transfer::Pq => 4,
         crate::colour::Transfer::Hlg => 5,
         crate::colour::Transfer::Gamma28 => 6,
+        crate::colour::Transfer::PngGamma(_) => 7,
+    };
+    let gamma_bits = match transfer {
+        crate::colour::Transfer::PngGamma(gamma) => u64::from(gamma.scaled()),
+        _ => 0,
     };
     let matrix_tag = match matrix {
         crate::colour::Matrix::Identity => 1_u64,
@@ -174,6 +179,9 @@ fn fingerprint_frame(key: [u64; 2], frame: &Frame) -> u64 {
         | (field_tag << 40);
     s0 = wymix(s0 ^ dims, FP_P1);
     s1 = wymix(s1 ^ fmt_bits, FP_P2);
+    if gamma_bits != 0 {
+        s0 = wymix(s0 ^ gamma_bits, FP_P2);
+    }
 
     match frame.pixels() {
         Pixels::PackedRgb(rgb) => {

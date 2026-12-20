@@ -345,7 +345,8 @@ impl VideoFile {
             usize::try_from(first.width).map_err(too_large)?,
             usize::try_from(first.height).map_err(too_large)?,
         );
-        let (mut colour, tagged) = colour::describe(plan.components(), first.tags, first.height)?;
+        let (mut colour, mut tagged) =
+            colour::describe(plan.components(), first.tags, first.height)?;
         // A player that follows the container shows other light levels than one that follows
         // the stream. Why:
         // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
@@ -365,6 +366,9 @@ impl VideoFile {
                 reason,
             });
         }
+        let png_gamma_tag = first
+            .png_gamma
+            .and_then(|gamma| colour::with_png_gamma(gamma, &mut colour, &mut tagged));
         if let Some(transfer) = options.transfer {
             colour.transfer = transfer;
         }
@@ -384,6 +388,7 @@ impl VideoFile {
             video_streams: facts.video_streams,
             format,
             tagged,
+            png_gamma_tag,
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts
