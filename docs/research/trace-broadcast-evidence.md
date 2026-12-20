@@ -203,6 +203,15 @@ files by the Trace generator, under the three rule sets. All 24 results fail. Pe
 | Luminance flashes of the two `fl` videos | As listed, and under Ofcom they rest on `nine-frames-are-360-ms` alone too |
 | Red flashes under ISO, luminance flashes under ITU-R and ISO | The failure remains under every lenient reading seizurecheck evaluates |
 
+Since [ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)
+the 9 frames of the video accept a pixel only when its rises and its falls are both 9 frames apart.
+In `f006l034` and the `y038` video the falls at frames 34 and 42 are 8 frames apart, and only the
+rises are 9 or more. The failure of `f006l034`, frames 41 and 42, and the second one of the `y038`
+video, frame 42, then rest on no reading of Ofcom alone. The 9 frames and the allowance in either
+direction (`ofcom-pacing-follows-from-the-count`) remove them together, so both videos would still
+pass Ofcom under the lenient readings. The first failure of the `y038` video, frame 40, still rests
+on the 9 frames alone.
+
 The report names the reading and does not claim that the failure would go without it, because
 seizurecheck does not run the reading of neighbouring frames.
 [Issue 94](https://github.com/martinfrancois/seizurecheck/issues/94) holds that second run. Under

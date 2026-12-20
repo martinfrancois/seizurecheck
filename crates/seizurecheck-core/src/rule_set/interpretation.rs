@@ -4,11 +4,23 @@
 //! without saying how to measure it. Each one here names the decision record
 //! that settles it. A verdict lists the ones it relied on.
 
-use super::{AreaLimit, Comparison, Region};
+use super::{AreaLimit, Comparison, Interval, Region};
 
-/// The fewest frames between successive leading edges that Ofcom's Guidance
-/// Notes, Section 2, Annex 1 (issue of 18 July 2017), paragraph 3.1.1,
-/// accept, taken as frames of the video in the lenient reading of
+/// The time between successive leading edges that ITU-R BT.1702-3 (11/2023),
+/// Annex 1, Guideline 1, accepts in a 60 Hz environment, 334 ms. Its 360 ms
+/// for a 50 Hz environment is longer, so 334 ms is the most lenient reading
+/// of the allowance at any frame rate, see
+/// `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
+const ITU_R_LEADING_EDGES_APART: Interval = Interval::milliseconds(334);
+
+/// The time between successive leading edges that Ofcom's Guidance Notes,
+/// Section 2, Annex 1 (issue of 18 July 2017), paragraph 3.1.1, accepts: its
+/// 9 frames at the 25 frames per second of the United Kingdom, 360 ms, as
+/// `nine-frames-are-360-ms` reads them.
+const OFCOM_LEADING_EDGES_APART: Interval = Interval::milliseconds(360);
+
+/// The fewest frames between successive leading edges that the same
+/// paragraph accepts, taken as frames of the video in the lenient reading of
 /// `nine-frames-are-360-ms`.
 const OFCOM_LEADING_EDGES_FRAMES_APART: u32 = 9;
 
@@ -161,9 +173,17 @@ pub enum Stage {
 /// A lenient reading seizurecheck evaluates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LenientReading {
-    /// Successive runs of a pixel in one direction, its leading edges, that
-    /// are each at least `frames` frames of the video apart within the
-    /// counting window are acceptable, however many there are.
+    /// A pixel whose successive runs in one direction, its leading edges,
+    /// are each at least `apart` apart within the counting window is
+    /// acceptable, however many runs it has. Either direction can lead.
+    LeadingEdgesApart {
+        /// The shortest time between two leading edges.
+        apart: Interval,
+    },
+    /// The same allowance weighed in frames of the video: a pixel whose
+    /// successive runs in both directions are each at least `frames` frames
+    /// apart within the counting window is acceptable, however many runs it
+    /// has.
     LeadingEdgesFramesApart {
         /// The fewest frames between two leading edges.
         frames: u32,
@@ -210,7 +230,7 @@ impl LenientReading {
     /// Its place in a [`Readings`].
     const fn bit(self) -> u16 {
         1 << match self {
-            Self::LeadingEdgesFramesApart { .. } => 0,
+            Self::LeadingEdgesApart { .. } => 0,
             Self::DirectionNeverExpires => 1,
             Self::NoRedRule => 2,
             Self::PatternRuleLeftOut => 3,
@@ -223,6 +243,7 @@ impl LenientReading {
             Self::WholeFrameDotProjection => 10,
             Self::RedShareInOwnPrimariesAlone => 11,
             Self::EachPixelAlone => 12,
+            Self::LeadingEdgesFramesApart { .. } => 13,
         }
     }
 }
@@ -527,19 +548,37 @@ pub(super) const RUNS_IN_A_HALF_OPEN_SECOND: Interpretation = Interpretation {
     applies_to: Findings::FLASHES.union(Findings::SCENE_CHANGES),
 };
 
+/// ITU-R's allowance for flashes whose leading edges are far enough apart,
+/// see `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
 pub(super) const PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation {
     id: "pacing-follows-from-the-count",
-    summary: "The allowance for flashes whose leading edges are far enough apart has no test of its own, because such flashes never exceed the count on exact frame times.",
-    applied_reading: "the allowance for flashes far enough apart has no test of its own",
-    record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
+    summary: "The allowance for flashes whose leading edges are 360 ms apart at 50 Hz or 334 ms apart at 60 Hz has no test of its own, so a pixel fails on its count alone. That follows from the count when the rises and the falls are both that far apart. When only one direction is, seven transitions can fall within one second. Read leniently, a pixel whose runs in either direction are each at least 334 ms apart within the counting window is acceptable.",
+    applied_reading: "the allowance applies only when the rises and the falls are both far enough apart",
+    record: "docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md",
     relied_on: ReliedOn::Always,
-    lenient: Lenient::AppliedIsLenient,
+    lenient: Lenient::Evaluated(LenientReading::LeadingEdgesApart {
+        apart: ITU_R_LEADING_EDGES_APART,
+    }),
+    applies_to: Findings::FLASHES,
+};
+
+/// Ofcom's allowance for flashes whose leading edges are 9 frames apart,
+/// see `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
+pub(super) const OFCOM_PACING_FOLLOWS_FROM_THE_COUNT: Interpretation = Interpretation {
+    id: "ofcom-pacing-follows-from-the-count",
+    summary: "The allowance for flashes whose leading edges are 9 frames apart has no test of its own, so a pixel fails on its count alone. That follows from the count when the rises and the falls are both 360 ms or more apart. When only one direction is, seven transitions can fall within one second. Read leniently, a pixel whose runs in either direction are each at least 360 ms apart within the counting window is acceptable.",
+    applied_reading: "the allowance applies only when the rises and the falls are both far enough apart",
+    record: "docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::LeadingEdgesApart {
+        apart: OFCOM_LEADING_EDGES_APART,
+    }),
     applies_to: Findings::FLASHES,
 };
 
 pub(super) const NINE_FRAMES_ARE_360_MS: Interpretation = Interpretation {
     id: "nine-frames-are-360-ms",
-    summary: "Ofcom's allowance for flashes whose leading edges are 9 frames apart is read as the 360 ms of ITU-R, 9 frames at 25 frames per second, and the runs are counted on timestamps, so at 30 frames per second flashes 9 frames (300 ms) apart fail once seven runs fall within one second.",
+    summary: "Ofcom's allowance for flashes whose leading edges are 9 frames apart is read as 360 ms, 9 frames at 25 frames per second. At 30 frames per second, flashes whose rises and falls are both 9 frames (300 ms) apart fail once seven runs fall within one second. Read leniently, as 9 frames of the video, the allowance accepts them.",
     applied_reading: "the 9 frames are 360 ms, 9 frames at 25 frames per second",
     record: "docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md",
     relied_on: ReliedOn::Always,

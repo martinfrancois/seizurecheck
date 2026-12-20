@@ -11,7 +11,8 @@ use crate::flash::admission::{
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::counting::{
-    Bounds, Counter, FlashArea, RunReadings, WindowBandCheck, WithRuns,
+    Bounds, Counter, EdgeAllowance, FlashArea, PACING_FRAMES, RunReadings, WindowBandCheck,
+    WithRuns,
 };
 use crate::flash::detection::Direction;
 use crate::flash::window::CoarseTiles;
@@ -205,9 +206,9 @@ pub(super) struct CountingStage {
     /// the transition limit itself, and the one of a relaxed tier. Sorted,
     /// each once.
     limits: Vec<u32>,
-    /// The fewest frames between leading edges that a rule set counting
-    /// here reads leniently, when one does.
-    leading_edges: Option<u32>,
+    /// The allowances for leading edges far enough apart that a rule set
+    /// counting here reads leniently, when one does.
+    leading_edges: Option<EdgeAllowance>,
     pub(super) merge_interval: Option<Interval>,
     pub(super) admission: AdmissionRule,
     admitter: Admitter,
@@ -490,6 +491,7 @@ impl CountingStage {
             self.measurements.window_from = Some(arrival.window_from);
             self.measurements.areas.clear();
             self.measurements.areas_under.clear();
+            self.measurements.areas_paced.clear();
             self.measurements.windows.clear();
             self.measurements.coarse.clear();
             let over_limit = if let Some(pixels) = self
@@ -676,6 +678,30 @@ pub(super) struct CountedFrame<'a> {
     measurements: Measurements,
 }
 
+/// The flash area of a frame under the lenient readings of its pixels' runs.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct AreaUnderReadings {
+    area: FlashArea,
+    /// The counts under each combination of [`RunReadings`] when the
+    /// allowance for leading edges is weighed in frames of the video too, or
+    /// none where that changes no count.
+    in_frames: Option<[u64; RunReadings::COUNT]>,
+}
+
+impl AreaUnderReadings {
+    /// The area with the counts under each combination of [`RunReadings`],
+    /// and with the leading edges weighed in frames too when `in_frames`.
+    pub(super) fn counted(self, in_frames: bool) -> FlashArea {
+        FlashArea {
+            under: self
+                .in_frames
+                .filter(|_| in_frames)
+                .unwrap_or(self.area.under),
+            ..self.area
+        }
+    }
+}
+
 /// Measurements share the counting stage's rings and the start of its counting window.
 #[derive(Debug, Default)]
 struct Measurements {
@@ -684,6 +710,8 @@ struct Measurements {
     areas: Vec<(usize, FlashArea)>,
     /// Lazily populated lenient-readings flash areas, computed only on failing frames.
     areas_under: Vec<(usize, FlashArea)>,
+    /// The same with the leading edges a time apart, per time.
+    areas_paced: Vec<(Interval, AreaUnderReadings)>,
     /// Cached densest-window measurements for this counted frame.
     windows: Vec<(usize, RunReadings, Window, (u32, Bounds))>,
     /// Cached coarse tile counts of the pixels with a number of runs under
@@ -849,6 +877,53 @@ impl CountedFrame<'_> {
                 .flash_area(runs, self.counted.arrival.window_from, self.bands);
         let area = self.stage.counter.with_iso_area(runs, area);
         self.measurements.areas_under.push((runs, area));
+        area
+    }
+
+    /// The pixels over the limit under every combination of lenient readings,
+    /// for a rule that accepts leading edges `apart` apart. Computed lazily
+    /// on failing frames.
+    pub(super) fn area_with_edges_apart(&mut self, apart: Interval) -> AreaUnderReadings {
+        if let Some(&(_, area)) = self
+            .measurements
+            .areas_paced
+            .iter()
+            .find(|&&(measured, _)| measured == apart)
+        {
+            return area;
+        }
+        debug_assert_eq!(
+            self.stage.transition_limit, 6,
+            "the leading edges are weighed among 7 runs"
+        );
+        let runs = runs_over(self.stage.transition_limit);
+        let window_from = self.counted.arrival.window_from;
+        // Where 9 frames last as long as the time between leading edges, a
+        // counting window of at most 26 frames holds no 4 runs of a direction
+        // that far apart, so weighing them in frames changes no count.
+        let area = if self.stage.counter.is_packed()
+            && self.clock.frames_last(window_from, PACING_FRAMES, apart)
+        {
+            AreaUnderReadings {
+                area: self.area_under_readings(runs),
+                in_frames: None,
+            }
+        } else {
+            let applied = self.area_with(runs);
+            let closest = self.clock.closest_before_each(window_from, apart);
+            let kept = self
+                .stage
+                .counter
+                .paced_pixels(window_from, &closest, self.bands);
+            AreaUnderReadings {
+                area: FlashArea {
+                    under: kept.by_time,
+                    ..applied
+                },
+                in_frames: Some(kept.by_frames),
+            }
+        };
+        self.measurements.areas_paced.push((apart, area));
         area
     }
 
@@ -1086,13 +1161,54 @@ impl CountedFrame<'_> {
 }
 
 impl Analyzer {
+    /// Whether 9 frames last as long as the time between leading edges of
+    /// each rule set that reads one, among the frames of `clock` from
+    /// `window_from` on. Then a batch, whose stages count close leading edges
+    /// in frames, answers for that time.
+    pub(super) fn nine_frames_pace(&self, clock: &Clock, window_from: FrameNumber) -> bool {
+        self.rules
+            .iter()
+            .filter_map(|rule| rule.rule_set.leading_edges_apart())
+            .all(|apart| clock.frames_last(window_from, PACING_FRAMES, apart))
+    }
+
+    /// How many of the next `most` frames can be counted before a stage read
+    /// for its leading edges can go over an area limit: a pixel starts at
+    /// most one run in a frame. `None` when a stage no longer knows its
+    /// counts.
+    pub(super) fn frames_before_a_paced_failure(&self, most: usize) -> Option<usize> {
+        let mut frames = most;
+        for stage in &self.countings {
+            if stage.leading_edges.is_none() || stage.stand_in.is_some() {
+                continue;
+            }
+            let limit = usize::try_from(stage.transition_limit).ok()?;
+            for step in 1..=frames {
+                let may_fail = match limit.checked_sub(step) {
+                    None => true,
+                    Some(place) => {
+                        let active = stage.counter.hist_total_at(place)?;
+                        stage
+                            .area_checks
+                            .iter()
+                            .any(|&(limit, region)| limit.is_exceeded(active, region))
+                    }
+                };
+                if may_fail {
+                    frames = step - 1;
+                    break;
+                }
+            }
+        }
+        Some(frames)
+    }
+
     /// The index of the counting stage that counts the transitions of
     /// `detection` within the limits of `rule` and under `admission`, in
     /// rings that can also tell when a pixel has more runs than each limit
     /// of `asked` above 0, added when no rule set before asked for it. With
-    /// `leading_edges`, the rings also keep the close leading edges of that
-    /// many frames. `window` is the window the rule measures in, or none for
-    /// the whole frame.
+    /// `leading_edges`, the rings also answer for those allowances. `window`
+    /// is the window the rule measures in, or none for the whole frame.
     #[expect(
         clippy::too_many_arguments,
         reason = "one caller, and each argument is a part of the stage it finds or adds"
@@ -1104,7 +1220,7 @@ impl Analyzer {
         asked: [u32; 2],
         admission: AdmissionRule,
         window: Option<Window>,
-        leading_edges: Option<u32>,
+        leading_edges: Option<EdgeAllowance>,
         pixels: usize,
     ) -> usize {
         let transition_limit = rule.transition_limit();
@@ -1140,13 +1256,9 @@ impl Analyzer {
             }
             // The close leading edges change no count, so the rule sets
             // that read them share the stage with those that do not.
-            if let Some(frames) = leading_edges {
-                assert!(
-                    stage.leading_edges.is_none_or(|stage| stage == frames),
-                    "one number of frames between leading edges per stage"
-                );
-                changed |= stage.leading_edges.replace(frames).is_none();
-            }
+            let widest = stage.leading_edges.max(leading_edges);
+            changed |= widest != stage.leading_edges;
+            stage.leading_edges = widest;
             if changed {
                 let mut counter = Counter::new(
                     self.format.width,

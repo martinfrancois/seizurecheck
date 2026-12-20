@@ -10,6 +10,7 @@ use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
+use crate::flash::counting::EdgeAllowance;
 use crate::flash::extended::ExtendedFlashingState;
 use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
 use crate::flash::moving_count::{MovingFlashes, MovingRule};
@@ -610,6 +611,13 @@ impl Analyzer {
         pixels: usize,
     ) -> [KindState; 2] {
         let rule = &rule_set.luminance_flash;
+        let leading_edges = rule_set.leading_edges_apart().map(|_| {
+            if rule_set.leading_edges_frames_apart() {
+                EdgeAllowance::TimeAndFrames
+            } else {
+                EdgeAllowance::Time
+            }
+        });
         // Red flashes have no tier.
         [
             (
@@ -632,7 +640,7 @@ impl Analyzer {
                 asked,
                 admission,
                 window,
-                rule_set.leading_edges_frames_apart(),
+                leading_edges,
                 pixels,
             );
             KindState::new(kind, clause, counting)

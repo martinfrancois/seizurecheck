@@ -132,6 +132,81 @@ impl Clock {
         self.recent[first].0
     }
 
+    /// For each frame from `first` to the newest one, the oldest frame from
+    /// `first` on that is less than `span` before it, or that reaches the
+    /// span only because the timestamps are rounded, see
+    /// [`Self::reaches_by_rounding`].
+    ///
+    /// # Panics
+    ///
+    /// When the clock no longer keeps frame `first`.
+    pub(crate) fn closest_before_each(
+        &self,
+        first: FrameNumber,
+        span: Interval,
+    ) -> Vec<FrameNumber> {
+        let start = self
+            .recent
+            .iter()
+            .position(|&(number, _)| number == first)
+            .expect("the clock keeps the frames of a counting window");
+        let times: Vec<i64> = self.recent.range(start..).map(|&(_, pts)| pts).collect();
+        let mut oldest = 0;
+        (0..times.len())
+            .map(|newer| {
+                while !self.is_within(times[oldest], times[newer], span, Edge::Outside) {
+                    oldest += 1;
+                }
+                let rounded =
+                    oldest > 0 && self.reaches_by_rounding(&times, oldest - 1, newer, span);
+                self.recent[start + oldest - usize::from(rounded)].0
+            })
+            .collect()
+    }
+
+    /// Whether frame `older` of the frames at `times` is at least `span`
+    /// before frame `newer` by the rounding of the timestamps alone. In whole
+    /// milliseconds, 8 frames at 24 frames per second last 333 or 334 ms,
+    /// though all last 333.33 ms. So a pair does not reach the span when it
+    /// does so by less than a tick, some other pair as many frames apart
+    /// lasts one tick less, and every other one lasts as long or one tick
+    /// less. Where they differ by more, the frame times vary and are taken as
+    /// they are. Not asked in a time base coarser than a millisecond, where a
+    /// tick can be a whole frame.
+    fn reaches_by_rounding(
+        &self,
+        times: &[i64],
+        older: usize,
+        newer: usize,
+        span: Interval,
+    ) -> bool {
+        let time_base = self.time_base.expect("set by the first frame");
+        let ticks = times[newer] - times[older];
+        let as_many_apart = || {
+            times
+                .iter()
+                .zip(&times[newer - older..])
+                .map(|(earlier, later)| ticks - (later - earlier))
+        };
+        u64::from(time_base.numerator()) * 1_000 <= u64::from(time_base.denominator())
+            && self.is_within(times[older] + 1, times[newer], span, Edge::Outside)
+            && as_many_apart().all(|less| less == 0 || less == 1)
+            && as_many_apart().any(|less| less == 1)
+    }
+
+    /// Whether [`Self::closest_before_each`] finds two frames from `first` on
+    /// close exactly when they are fewer than `frames` frames apart.
+    ///
+    /// # Panics
+    ///
+    /// When the clock no longer keeps frame `first`.
+    pub(crate) fn frames_last(&self, first: FrameNumber, frames: u32, span: Interval) -> bool {
+        self.closest_before_each(first, span)
+            .into_iter()
+            .zip(first..)
+            .all(|(closest, frame)| closest == first.max((frame + 1).saturating_sub(frames)))
+    }
+
     /// The timestamp of frame `number`, which must be the newest frame, the
     /// frame before it, or a frame within the retention of the newest one.
     ///
@@ -194,6 +269,85 @@ mod tests {
             pts,
             time_base: TimeBase::new(1, 30).expect("a time base"),
         }
+    }
+
+    /// A clock that took one frame at each of `pts`, milliseconds.
+    fn clock_of(pts: &[i64]) -> Clock {
+        let mut clock = Clock::new(Interval::fraction(1, 1));
+        for &pts in pts {
+            clock
+                .advance(Timestamp {
+                    pts,
+                    time_base: TimeBase::new(1, 1_000).expect("a time base"),
+                })
+                .expect("the timestamps rise");
+        }
+        clock
+    }
+
+    #[test]
+    fn a_frame_exactly_the_span_before_another_is_not_close_to_it() {
+        let clock = clock_of(&[0, 100, 433, 434, 440]);
+        let closest = |span| clock.closest_before_each(1, Interval::milliseconds(span));
+
+        assert_eq!(closest(334), [1, 1, 2, 3, 3]);
+        assert_eq!(closest(335), [1, 1, 2, 2, 3]);
+        assert_eq!(
+            clock.closest_before_each(3, Interval::milliseconds(334)),
+            [3, 3, 3]
+        );
+    }
+
+    #[test]
+    fn nine_frames_last_334_and_360_ms_at_25_frames_per_second_and_not_at_20() {
+        let at_25: Vec<i64> = (0..25).map(|frame| frame * 40).collect();
+        let at_20: Vec<i64> = (0..20).map(|frame| frame * 50).collect();
+        for span in [334, 360].map(Interval::milliseconds) {
+            assert!(clock_of(&at_25).frames_last(1, 9, span));
+            assert!(clock_of(&at_25).frames_last(4, 9, span));
+            assert!(!clock_of(&at_25).frames_last(1, 8, span));
+            assert!(!clock_of(&at_20).frames_last(1, 9, span));
+        }
+    }
+
+    #[test]
+    fn eight_frames_at_24_frames_per_second_do_not_reach_334_ms_in_whole_milliseconds() {
+        for (numerator, denominator) in [(24, 1), (24_000, 1_001)] {
+            let times: Vec<i64> = (0..24)
+                .map(|frame| (frame * 1_000 * denominator + numerator / 2) / numerator)
+                .collect();
+            // Some 8 frames last 334 ms and others 333 ms.
+            let clock = clock_of(&times);
+            for span in [334, 360].map(Interval::milliseconds) {
+                assert!(clock.frames_last(1, 9, span), "{numerator}/{denominator}");
+            }
+        }
+        // No other pair of as many frames lasts 333 ms.
+        let clock = clock_of(&[0, 100, 434, 500]);
+        let closest = clock.closest_before_each(1, Interval::milliseconds(334));
+        assert_eq!(closest, [1, 1, 3, 3]);
+        // One frame lasts 334 ms, another 333 ms and another 40 ms, so the times vary.
+        let clock = clock_of(&[0, 333, 373, 707]);
+        let closest = clock.closest_before_each(1, Interval::milliseconds(334));
+        assert_eq!(closest, [1, 1, 2, 4]);
+    }
+
+    #[test]
+    fn a_coarse_time_base_is_not_rounded() {
+        // 25 frames per second with the frame at 240 ms left out: 8 frames
+        // last 360 ms across the gap and 320 ms elsewhere.
+        let mut clock = Clock::new(Interval::fraction(1, 1));
+        for pts in (0..20).filter(|&pts| pts != 6) {
+            clock
+                .advance(Timestamp {
+                    pts,
+                    time_base: TimeBase::new(1, 25).expect("a time base"),
+                })
+                .expect("the timestamps rise");
+        }
+        let closest = clock.closest_before_each(1, Interval::milliseconds(360));
+        // The frame at 9 ticks is the ninth, and the first is 9 ticks before it.
+        assert_eq!(closest[8], 2);
     }
 
     #[test]

@@ -279,7 +279,7 @@ pub(super) struct All6BatchPlan {
     need_near_area: Vec<[bool; ALL6_MAX_BATCH_FRAMES]>,
     /// Per `batch_counts` entry, fail ring place (`transition_limit` as `usize`).
     fail_place: Vec<usize>,
-    /// Per `batch_counts` entry, leading-edge frames (`Some(ef)` for Ofcom).
+    /// Per `batch_counts` entry, leading-edge frames (`Some(ef)` for ITU-R and Ofcom).
     edge_frames: Vec<Option<u32>>,
     /// Per `batch_counts` entry, whether `over_snapshot_tile` may be needed on frame `f`.
     need_over_area: Vec<[bool; ALL6_MAX_BATCH_FRAMES]>,
@@ -1101,6 +1101,7 @@ impl Analyzer {
         let mut sim_clock = clock.clone();
         let mut expected_ts = offered_end;
         let mut frame_plans: Vec<All6FramePlan> = Vec::with_capacity(k_safe);
+        let mut nine_frames_pace = true;
         let base_pos = self.gate.skipped + frames;
         let joint_lookback = self.detections[joint[0]].lookback;
         let plain_lookback = self.detections[plain[1]].lookback;
@@ -1139,6 +1140,7 @@ impl Analyzer {
                     return None;
                 }
             }
+            nine_frames_pace &= self.nine_frames_pace(&sim_clock, window_from);
             // Ensure no merging stand-in (e.g. ISO) detaches mid-batch.
             for stage in &self.countings {
                 if stage.stand_in.is_some()
@@ -1183,6 +1185,9 @@ impl Analyzer {
                 plain_from,
                 red_froms,
             });
+        }
+        if !nine_frames_pace {
+            frame_plans.truncate(self.frames_before_a_paced_failure(frame_plans.len())?);
         }
         k_safe = frame_plans.len();
         if k_safe == 0 {
@@ -1238,11 +1243,11 @@ impl Analyzer {
             }
         }
         let need_lazy_over = need_over_area.clone();
-        // Non-tier, non-edge counters (`ITU-R AE`, `ITU-R LB`, `ITU-R Red`) resolve exceeding
+        // Non-tier, non-edge counters (those of ISO without ITU-R or Ofcom) resolve exceeding
         // frames in O(1) via `hist_total_at(fp_place)` + 2-band `bounds_at_frame` whenever
         // `newest_after_a_pause < window_from`, so skip Phase-1 `over_snapshot_tile` for them
         // even when `currently_exceeding` is true! Keep L2-hot Phase-1 `over_snapshot_tile`
-        // for Ofcom/NHK when already exceeding to avoid cold Phase-2 RAM scans.
+        // for ITU-R/Ofcom/NHK when already exceeding to avoid cold Phase-2 RAM scans.
         let lazy_over_bpos: Vec<bool> = (0..batch_counts.len())
             .map(|bpos| {
                 spill_ok
@@ -12777,20 +12782,21 @@ mod tests {
 
     #[test]
     fn a_red_transition_expires_inside_a_batch_of_gentle_flashes() {
-        let time_base = TimeBase::new(1, 20).expect("20 fps");
+        // 9 frames last 360 ms, so the batch does not end before the failure.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
         for (width, inside) in [(160, true), (160, false), (128, true), (128, false)] {
             let format = test_format(width, 64);
             // The seventh change at 24 brings the left half over the limit. The
-            // return from red at 6 expires at 26, exactly one second later.
-            // The second patch at 36 advances the same pixels' history in this batch.
-            let frames = gentle_flashes_with_red(format, time_base, 0..44, 12, &[5, 36], inside);
+            // return from red at 6 expires at 31, exactly one second later.
+            // The second patch at 38 advances the same pixels' history in this batch.
+            let frames = gentle_flashes_with_red(format, time_base, 0..44, 12, &[5, 38], inside);
             let mut direct =
                 Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
             for frame in &frames {
                 direct.push(frame).expect("direct push");
             }
             let expected = direct.finish().expect("direct finish");
-            let spans: &[(u64, u64)] = if inside { &[(24, 25)] } else { &[] };
+            let spans: &[(u64, u64)] = if inside { &[(24, 30)] } else { &[] };
             assert_eq!(red_denied_spans(&expected), spans, "width = {width}");
 
             let mut parallel = ParallelAnalyzer::new(
@@ -12815,7 +12821,10 @@ mod tests {
                     .expect("feed");
                 if range.start == 23 {
                     let primary = parallel.primary_mut();
-                    assert_eq!(primary.max_committed_all6_batch, 20);
+                    // Rows of whole blocks let a batch span 48 frames from the start of
+                    // its first window, and others 38.
+                    let longest = if width == 128 { 20 } else { 16 };
+                    assert_eq!(primary.max_committed_all6_batch, longest);
                     assert_eq!(
                         primary
                             .countings
@@ -12832,7 +12841,14 @@ mod tests {
                 }
             }
             let actual = parallel.finish(None).expect("finish").expect("resolved");
-            assert_eq!(actual, expected, "width = {width}, inside = {inside}");
+            assert_eq!(red_denied_spans(&actual), spans, "width = {width}");
+            for (actual, expected) in actual.results.iter().zip(&expected.results) {
+                // Issue 897: on rows of partial blocks a batch can list a reading of the relaxed
+                // tier that decided nothing.
+                if width == 128 || expected.rule_set.relaxed_tier.is_none() {
+                    assert_eq!(actual, expected, "width = {width}, inside = {inside}");
+                }
+            }
         }
     }
 

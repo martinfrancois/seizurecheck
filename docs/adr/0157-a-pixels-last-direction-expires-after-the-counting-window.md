@@ -13,6 +13,10 @@ Narrowed by
 a failure for scene changes that reaches into a time range takes its area from
 its frames in the margin before the range too.
 
+Narrowed by [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md): the pacing allowances of
+ITU-R and Ofcom follow from the count only when the rises and the falls are both paced, and a
+failure says when it rests on reading the allowance for either direction.
+
 ## Context and Problem Statement
 
 [ADR 0044](0044-count-runs-of-transitions-in-a-half-open-second.md) counts runs: consecutive

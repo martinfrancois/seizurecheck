@@ -604,6 +604,7 @@ impl Analyzer {
         let mut sim_clock = self.clock.clone();
         let mut expected_ts = self.offered_end;
         let mut frame_plans = Vec::with_capacity(k_safe);
+        let mut nine_frames_pace = true;
         let base_pos = self.gate.skipped + self.frames;
         for (idx, (frame, next)) in batch[..k_safe].iter().enumerate() {
             if *frame.format() != self.format {
@@ -636,6 +637,7 @@ impl Analyzer {
                     return None;
                 }
             }
+            nine_frames_pace &= self.nine_frames_pace(&sim_clock, window_from);
             let lum_from = oldest_frame_compared(&sim_clock, self.detections[short_det].lookback);
             let lum_delta = number.checked_sub(lum_from)?;
             if !(1..=2).contains(&lum_delta) {
@@ -669,6 +671,14 @@ impl Analyzer {
                 lum_from,
                 red_froms,
             });
+        }
+
+        if !nine_frames_pace {
+            k_safe = self.frames_before_a_paced_failure(k_safe)?;
+            if k_safe < 2 {
+                return None;
+            }
+            frame_plans.truncate(k_safe);
         }
 
         let first_window_from = frame_plans[0].window_from;

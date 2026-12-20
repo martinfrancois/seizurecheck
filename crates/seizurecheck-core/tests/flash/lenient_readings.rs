@@ -6,10 +6,18 @@
 //! the one of the readings seizurecheck applies, see
 //! `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
 
-use seizurecheck_core::analysis::{Limit, RuleSetResult, Verdict};
-use seizurecheck_core::rule_set::{
-    FlashKind, ISO_9241_391, ITU_R_BT1702_3, Interpretation, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet,
+use std::num::NonZeroUsize;
+
+use seizurecheck_core::analysis::{Analyzer, Limit, ParallelAnalyzer, RuleSetResult, Verdict};
+use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+use seizurecheck_core::frame::{
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
+use seizurecheck_core::rule_set::{
+    FlashKind, ISO_9241_391, ITU_R_BT1702_3, Interpretation, NHK_JBA_2020, OFCOM_ANNEX_1,
+    RULE_SETS, RuleSet,
+};
+use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{FRAME_RATES, VideoDefinition, variable_frame_times};
 
 use crate::nhk_jba::{EIGHT_BY_EIGHT, GENTLE_BRIGHT, GENTLE_DARK, THIRTY, areas_at, video};
@@ -80,69 +88,25 @@ fn levels(frames: usize, levels: &[(usize, u16)]) -> VideoDefinition {
     Video::full_frame((30, 1), colours).definition()
 }
 
-// Ofcom's nine frames: a pixel with more transitions than the limit passes
-// when each two of its leading edges in the same direction are at least
-// nine frames apart. seizurecheck reads them as 360 ms, nine frames at 25 frames
-// per second; the lenient reading is nine frames of the video.
+// The allowance of ITU-R and Ofcom for flashes whose leading edges are far
+// enough apart: 334 ms at 60 Hz and 360 ms at 50 Hz under ITU-R, 9 frames
+// under Ofcom. seizurecheck gives it no test of its own, so a pixel fails on its
+// count. When the rises and the falls are both that far apart, seven
+// transitions never fit within one second. When only one direction is, they
+// can. Read leniently, a pixel whose runs in either direction are each far
+// enough apart passes: at 334 ms under ITU-R, the smaller of its two
+// numbers, and at 360 ms under Ofcom, its 9 frames at 25 frames per second.
 
-#[test]
-fn ofcoms_nine_frames_at_30_frames_per_second_fail_on_the_360_ms_reading_alone() {
-    // 9 frames are 300 ms at 30 frames per second, so seven transitions
-    // fall within one second at times. Read as 9 frames of the video, the
-    // allowance accepts them.
-    let result = result_of(&flashes((30, 1), 9), &OFCOM_ANNEX_1);
-    assert_eq!(
-        outcomes(&result),
-        (
-            vec![(FlashKind::Luminance, vec!["nine-frames-are-360-ms"], true)],
-            Pass
-        )
-    );
-}
+/// The interpretation of ITU-R BT.1702-3 for the allowance.
+const ITU_R_PACING: &str = "pacing-follows-from-the-count";
 
-#[test]
-fn eight_frames_at_30_frames_per_second_fail_under_both_readings() {
-    // 8 frames are fewer than 9 under either reading.
-    let result = result_of(&flashes((30, 1), 8), &OFCOM_ANNEX_1);
-    assert_eq!(
-        outcomes(&result),
-        (vec![(FlashKind::Luminance, vec![], false)], Fail)
-    );
-}
+/// The interpretation of Ofcom for the allowance.
+const OFCOM_PACING: &str = "ofcom-pacing-follows-from-the-count";
 
-#[test]
-fn leading_edges_9_frames_apart_in_one_direction_rest_on_the_360_ms_reading_alone() {
-    // Seven runs within 27 frames at 30 frames per second. A flash's leading
-    // edge can be its rise or its fall, so the pixel passes the lenient
-    // reading when either is 9 frames apart each time. Here the rises at
-    // frames 2, 11, 20 and 29 are, and the falls at 4, 12 and 22 are not.
-    let rises_apart = Video::full_frame(
-        (30, 1),
-        toggling(BLACK, WHITE, &[2, 4, 11, 12, 20, 22, 29], 70),
-    )
-    .definition();
-    // The falls at frames 4, 13 and 22 are, and the rises at 2, 6, 15 and 24
-    // are not.
-    let falls_apart = Video::full_frame(
-        (30, 1),
-        toggling(BLACK, WHITE, &[2, 4, 6, 13, 15, 22, 24], 70),
-    )
-    .definition();
-    for definition in [rises_apart, falls_apart] {
-        assert_eq!(
-            outcomes(&result_of(&definition, &OFCOM_ANNEX_1)),
-            (
-                vec![(FlashKind::Luminance, vec!["nine-frames-are-360-ms"], true)],
-                Pass
-            )
-        );
-    }
-}
-
-/// What `result` says of Ofcom's nine frames: its verdict, the ids each
-/// failure rests on, each different list once, and the verdict under the
-/// lenient readings.
-fn ofcom_readings(result: &RuleSetResult) -> (Verdict, Vec<Vec<&'static str>>, Verdict) {
+/// What `result` says of the allowance: its verdict, the ids each failure
+/// rests on, each different list once, and the verdict under the lenient
+/// readings.
+fn pacing_readings(result: &RuleSetResult) -> (Verdict, Vec<Vec<&'static str>>, Verdict) {
     let mut rests_on: Vec<Vec<&'static str>> = Vec::new();
     for failure in &result.failures {
         let ids = ids(result.rests_on(failure.lenient));
@@ -157,6 +121,492 @@ fn ofcom_readings(result: &RuleSetResult) -> (Verdict, Vec<Vec<&'static str>>, V
     )
 }
 
+/// A whole frame that turns white and black at the frames of `changes`, at
+/// `frame_rate`, with ten frames after the last change.
+fn changes_at(frame_rate: (u32, u32), changes: &[usize]) -> VideoDefinition {
+    let frames = changes.last().expect("a change") + 10;
+    Video::full_frame(frame_rate, toggling(BLACK, WHITE, changes, frames)).definition()
+}
+
+/// Four rises `apart` frames apart, each fall but the last one frame before
+/// the next rise, and the last fall two frames after the last rise: seven
+/// changes within `2 * apart + 3` frames, with the rises paced and the falls
+/// not. With `dark` the frame starts white, so the falls are paced instead.
+fn one_direction_apart(frame_rate: (u32, u32), apart: usize, dark: bool) -> VideoDefinition {
+    let changes = [
+        2,
+        1 + apart,
+        2 + apart,
+        1 + 2 * apart,
+        2 + 2 * apart,
+        1 + 3 * apart,
+        2 + 3 * apart,
+        4 + 3 * apart,
+    ];
+    let (first, other) = if dark { (WHITE, BLACK) } else { (BLACK, WHITE) };
+    let frames = 4 + 3 * apart + 10;
+    Video::full_frame(frame_rate, toggling(first, other, &changes, frames)).definition()
+}
+
+#[test]
+fn itu_r_fails_rises_360_ms_apart_with_close_falls_resting_on_the_pacing_reading() {
+    // The clips of issue 418. At 25 frames per second the rises at frames 2,
+    // 11, 20 and 29 are 360 ms apart, and the changes from the fall at frame
+    // 10 to the fall at frame 34 are seven within 960 ms. At 30 frames per
+    // second the rises are 11 frames, 366.7 ms, apart, and at 50 frames per
+    // second 18 frames, 360 ms.
+    let clips = [
+        ((25, 1), [2, 10, 11, 19, 20, 28, 29, 34]),
+        ((30, 1), [2, 12, 13, 23, 24, 34, 35, 40]),
+        ((50, 1), [2, 19, 20, 37, 38, 55, 56, 62]),
+    ];
+    for (frame_rate, changes) in clips {
+        assert_eq!(
+            pacing_readings(&result_of(
+                &changes_at(frame_rate, &changes),
+                &ITU_R_BT1702_3
+            )),
+            (Fail, vec![vec![ITU_R_PACING]], Pass),
+            "{frame_rate:?}"
+        );
+    }
+}
+
+#[test]
+fn ofcom_fails_rises_360_ms_apart_with_close_falls_resting_on_its_pacing_reading() {
+    // The clip of the comment of 2026-12-03 on issue 418, at 25 frames per
+    // second: the rises at frames 2, 11, 20 and 29 are 9 frames, 360 ms,
+    // apart, and the falls at frames 10 and 12 only 80 ms. At 25 frames per
+    // second 9 frames are 360 ms, so the failure does not rest on reading
+    // the 9 frames as 360 ms.
+    let clip = changes_at((25, 1), &[2, 10, 11, 12, 20, 21, 29, 30]);
+    assert_eq!(
+        pacing_readings(&result_of(&clip, &OFCOM_ANNEX_1)),
+        (Fail, vec![vec![OFCOM_PACING]], Pass)
+    );
+    assert_eq!(
+        pacing_readings(&result_of(&clip, &ITU_R_BT1702_3)),
+        (Fail, vec![vec![ITU_R_PACING]], Pass)
+    );
+}
+
+#[test]
+fn flashes_with_both_edges_9_frames_apart_pass_at_25_frames_per_second() {
+    // The control of issue 418: 8 frames on and 1 off, and the control of
+    // its comment of 2026-12-03: 2 frames on and 7 off. Both rises and falls
+    // are 9 frames apart, so seven changes span more than one second.
+    for changes in [
+        [2, 10, 11, 19, 20, 28, 29, 37],
+        [2, 4, 11, 13, 20, 22, 29, 31],
+    ] {
+        let clip = changes_at((25, 1), &changes);
+        for rule_set in [ITU_R_BT1702_3, OFCOM_ANNEX_1] {
+            assert_eq!(
+                pacing_readings(&result_of(&clip, &rule_set)),
+                (Pass, vec![], Pass),
+                "{changes:?} {}",
+                rule_set.id.as_str()
+            );
+        }
+    }
+}
+
+#[test]
+fn leading_edges_in_one_direction_334_ms_apart_pass_the_lenient_reading_of_itu_r() {
+    // The fewest whole frames that last 334 ms or more, and one frame less,
+    // in the order of `FRAME_RATES`: 24, 24,000/1,001, 25, 30,000/1,001, 30,
+    // 50, 60,000/1,001, 60 and 120 frames per second. 8 frames at
+    // 24,000/1,001, 10 frames at 30,000/1,001 and 20 frames at 60,000/1,001
+    // frames per second are 333.67 ms. The content can't change which
+    // leading edges are far enough apart, so one kind of content is enough.
+    let apart: [usize; FRAME_RATES.len()] = [9, 9, 9, 11, 11, 17, 21, 21, 41];
+    for (frame_rate, apart) in FRAME_RATES.into_iter().zip(apart) {
+        for dark in [false, true] {
+            let readings = |apart| {
+                pacing_readings(&result_of(
+                    &one_direction_apart(frame_rate.pair(), apart, dark),
+                    &ITU_R_BT1702_3,
+                ))
+            };
+            assert_eq!(
+                readings(apart),
+                (Fail, vec![vec![ITU_R_PACING]], Pass),
+                "{apart} frames at {frame_rate:?}, dark {dark}"
+            );
+            assert_eq!(
+                readings(apart - 1),
+                (Fail, vec![vec![]], Fail),
+                "{} frames at {frame_rate:?}, dark {dark}",
+                apart - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn leading_edges_in_one_direction_360_ms_apart_pass_the_lenient_reading_of_ofcom() {
+    // The fewest whole frames that last 360 ms or more, and one frame less,
+    // in the order of `FRAME_RATES`. 9 frames at 25 and 18 at 50 frames per
+    // second are exactly 360 ms. One frame less passes only where it is still
+    // 9 frames of the video, under both lenient readings together.
+    let apart: [usize; FRAME_RATES.len()] = [9, 9, 9, 11, 11, 18, 22, 22, 44];
+    for (frame_rate, apart) in FRAME_RATES.into_iter().zip(apart) {
+        for dark in [false, true] {
+            let readings = |apart| {
+                pacing_readings(&result_of(
+                    &one_direction_apart(frame_rate.pair(), apart, dark),
+                    &OFCOM_ANNEX_1,
+                ))
+            };
+            assert_eq!(
+                readings(apart),
+                (Fail, vec![vec![OFCOM_PACING]], Pass),
+                "{apart} frames at {frame_rate:?}, dark {dark}"
+            );
+            assert_eq!(
+                readings(apart - 1),
+                (Fail, vec![vec![]], if apart > 9 { Pass } else { Fail }),
+                "{} frames at {frame_rate:?}, dark {dark}",
+                apart - 1
+            );
+        }
+    }
+}
+
+#[test]
+fn leading_edges_exactly_334_ms_and_360_ms_apart_are_far_enough() {
+    // At 1,000 frames per second a frame is 1 ms.
+    let readings = |apart, rule_set: &RuleSet| {
+        pacing_readings(&result_of(
+            &one_direction_apart((1_000, 1), apart, false),
+            rule_set,
+        ))
+    };
+    assert_eq!(
+        readings(334, &ITU_R_BT1702_3),
+        (Fail, vec![vec![ITU_R_PACING]], Pass)
+    );
+    assert_eq!(readings(333, &ITU_R_BT1702_3), (Fail, vec![vec![]], Fail));
+    assert_eq!(
+        readings(360, &OFCOM_ANNEX_1),
+        (Fail, vec![vec![OFCOM_PACING]], Pass)
+    );
+    // 359 ms are more than 9 frames of this video, so the two lenient readings
+    // of Ofcom accept them together.
+    assert_eq!(readings(359, &OFCOM_ANNEX_1), (Fail, vec![vec![]], Pass));
+}
+
+#[test]
+fn at_variable_frame_times_the_leading_edges_are_measured_on_their_times() {
+    // Frames come 17, 33 and 50 ms apart in turn, with a frame at each
+    // change. The rises are `apart` ms apart, each fall but the last comes
+    // 4 ms before the next rise, and the last fall 40 ms after the last rise.
+    let readings = |apart: i64, rule_set: &RuleSet| {
+        let rises = [100, 100 + apart, 100 + 2 * apart, 100 + 3 * apart];
+        let changes = [
+            rises[0],
+            rises[1] - 4,
+            rises[1],
+            rises[2] - 4,
+            rises[2],
+            rises[3] - 4,
+            rises[3],
+            rises[3] + 40,
+        ];
+        let (colours, times) = changing_at_milliseconds((BLACK, WHITE), &changes, &[], 3_000);
+        let definition = Video::full_frame(AT_MILLISECONDS, colours).definition();
+        pacing_readings(
+            &analyse_at_milliseconds(&definition, &times, &[*rule_set])
+                .results
+                .remove(0),
+        )
+    };
+    assert_eq!(
+        readings(334, &ITU_R_BT1702_3),
+        (Fail, vec![vec![ITU_R_PACING]], Pass)
+    );
+    assert_eq!(readings(333, &ITU_R_BT1702_3), (Fail, vec![vec![]], Fail));
+    assert_eq!(
+        readings(360, &OFCOM_ANNEX_1),
+        (Fail, vec![vec![OFCOM_PACING]], Pass)
+    );
+    // 359 ms are more than 9 frames of this video, so the two lenient readings
+    // of Ofcom accept them together.
+    assert_eq!(readings(359, &OFCOM_ANNEX_1), (Fail, vec![vec![]], Pass));
+}
+
+#[test]
+fn eight_frames_at_24_frames_per_second_miss_334_ms_in_whole_milliseconds() {
+    // 8 frames last 333.33 ms, or 333.67 ms at 24,000/1,001 frames per second.
+    // Rounded to milliseconds, some last 334 ms.
+    for frame_rate in [(24, 1), (24_000, 1_001)] {
+        for (apart, expected) in [
+            (8, (Fail, vec![vec![]], Fail)),
+            (9, (Fail, vec![vec![ITU_R_PACING]], Pass)),
+        ] {
+            let definition = one_direction_apart(frame_rate, apart, false);
+            let times: Vec<i64> = (0..4 + 3 * apart + 10)
+                .map(|frame| at_a_millisecond(frame_rate, frame))
+                .collect();
+            let result = analyse_at_milliseconds(&definition, &times, &[ITU_R_BT1702_3])
+                .results
+                .remove(0);
+            assert_eq!(
+                pacing_readings(&result),
+                expected,
+                "{apart} at {frame_rate:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn two_pairs_that_reach_the_time_by_rounding_are_close() {
+    // 8 frames last 333.67 ms at 24,000/1,001 frames per second, and 18 frames last
+    // 359.64 ms at 50.05. In these times both pairs of rises reach the time.
+    for (frame_rate, apart, start, milliseconds, rule_set, expected) in [
+        (
+            (24_000, 1_001),
+            8,
+            3,
+            334,
+            ITU_R_BT1702_3,
+            (Fail, vec![vec![]], Fail),
+        ),
+        // More than 9 frames, so the two lenient readings of Ofcom accept them together.
+        (
+            (1_001, 20),
+            18,
+            6,
+            360,
+            OFCOM_ANNEX_1,
+            (Fail, vec![vec![]], Pass),
+        ),
+    ] {
+        let times: Vec<i64> = (0..4 + 3 * apart + 10)
+            .map(|frame| at_a_millisecond(frame_rate, frame + start))
+            .collect();
+        assert_eq!(later_rises_apart(&times, apart), [milliseconds; 2]);
+        let definition = one_direction_apart(frame_rate, apart, false);
+        let result = analyse_at_milliseconds(&definition, &times, &[rule_set])
+            .results
+            .remove(0);
+        assert_eq!(
+            pacing_readings(&result),
+            expected,
+            "{apart} at {frame_rate:?}"
+        );
+    }
+}
+
+#[test]
+fn rounded_times_are_taken_as_they_are_where_a_frame_is_missing() {
+    // The times at 24,000/1,001 frames per second of the test above, with a frame
+    // missing after the rises. Across it 8 frames last 375 ms, so the times vary.
+    let frame_rate = (24_000, 1_001);
+    let definition = one_direction_apart(frame_rate, 8, false);
+    let times: Vec<i64> = (0..4 + 3 * 8 + 10)
+        .map(|frame| at_a_millisecond(frame_rate, frame + 3 + usize::from(frame >= 27)))
+        .collect();
+    assert_eq!(later_rises_apart(&times, 8), [334, 334]);
+    let result = analyse_at_milliseconds(&definition, &times, &[ITU_R_BT1702_3])
+        .results
+        .remove(0);
+    assert_eq!(
+        pacing_readings(&result),
+        (Fail, vec![vec![ITU_R_PACING]], Pass)
+    );
+}
+
+/// The times between the last three rises of [`one_direction_apart`], in the
+/// unit of `times`.
+fn later_rises_apart(times: &[i64], apart: usize) -> [i64; 2] {
+    let rises = [1, 2, 3].map(|place| times[2 + place * apart]);
+    [rises[1] - rises[0], rises[2] - rises[1]]
+}
+
+/// The time of frame `frame` at `frame_rate`, rounded to a millisecond.
+fn at_a_millisecond((numerator, denominator): (u32, u32), frame: usize) -> i64 {
+    let (numerator, denominator) = (i64::from(numerator), i64::from(denominator));
+    let frame = i64::try_from(frame).expect("a few frames");
+    (frame * 1_000 * denominator + numerator / 2) / numerator
+}
+
+/// Whole frames of `width` by 64 pixels as a decoder gives them, black for
+/// two seconds, then white and black in turn at the changes of
+/// [`one_direction_apart`], then black for a second, at times in whole
+/// milliseconds.
+fn decoded_one_direction_apart(frame_rate: (u32, u32), apart: usize, width: usize) -> Vec<Frame> {
+    let format = FrameFormat {
+        width: u32::try_from(width).expect("a width"),
+        height: 64,
+        bit_depth: BitDepth::new(8).expect("8 bits"),
+        colour: ColourDescription {
+            primaries: Primaries::Bt709,
+            transfer: Transfer::SdrVideo,
+            matrix: Matrix::Bt709,
+            range: Range::Narrow,
+        },
+        field_order: FieldOrder::Progressive,
+    };
+    let lead_in = 50;
+    let [mut from, mut to] = [lead_in + 2, lead_in + 1 + apart];
+    let mut white = Vec::new();
+    for _ in 0..3 {
+        white.push(from..to);
+        from = to + 1;
+        to += apart;
+    }
+    white.push(from..from + 2);
+    (0..from + 30)
+        .map(|frame| {
+            let luma = if white.iter().any(|lit| lit.contains(&frame)) {
+                235
+            } else {
+                16
+            };
+            Frame::new(
+                format,
+                Timestamp {
+                    pts: at_a_millisecond(frame_rate, frame),
+                    time_base: TimeBase::new(1, 1_000).expect("a time base"),
+                },
+                Pixels::PlanarYCbCr8 {
+                    subsampling: ChromaSubsampling::Cs420,
+                    y: vec![luma; width * 64],
+                    // Frames are analysed in batches only once one was not grey. Blue makes no
+                    // red flash.
+                    cb: vec![136; width / 2 * 32],
+                    cr: vec![120; width / 2 * 32],
+                },
+            )
+            .expect("a frame")
+        })
+        .collect()
+}
+
+#[test]
+fn batches_name_the_readings_a_failure_rests_on_as_single_frames_do() {
+    // At 20 frames per second 7 frames last 350 ms and 8 frames 400 ms. Both
+    // are fewer than the 9 frames batches weigh.
+    let cases = [
+        ((20, 1), 7, vec![ITU_R_PACING], vec![]),
+        ((20, 1), 8, vec![ITU_R_PACING], vec![OFCOM_PACING]),
+        ((24, 1), 8, vec![], vec![]),
+        ((24_000, 1_001), 8, vec![], vec![]),
+        ((24_000, 1_001), 9, vec![ITU_R_PACING], vec![OFCOM_PACING]),
+        ((25, 1), 9, vec![ITU_R_PACING], vec![OFCOM_PACING]),
+    ];
+    for (frame_rate, apart, itu_r, ofcom) in cases {
+        for width in [128, 160] {
+            let frames = decoded_one_direction_apart(frame_rate, apart, width);
+            for rule_sets in [&RULE_SETS[..], &[OFCOM_ANNEX_1], &[ITU_R_BT1702_3]] {
+                let single = one_frame_at_a_time(rule_sets, &frames);
+                let batches = in_batches(rule_sets, &frames);
+                for (single, batches) in single.iter().zip(&batches) {
+                    let ids = match single.rule_set.id {
+                        id if id == ITU_R_BT1702_3.id => &itu_r,
+                        id if id == OFCOM_ANNEX_1.id => &ofcom,
+                        _ => continue,
+                    };
+                    let case = format!("{} at {frame_rate:?}, {width}", single.rule_set.short_name);
+                    assert_eq!(
+                        pacing_readings(single).1,
+                        std::slice::from_ref(ids),
+                        "{case}"
+                    );
+                    assert_eq!(batches.failures, single.failures, "{case}");
+                    assert_eq!(pacing_readings(batches), pacing_readings(single), "{case}");
+                }
+            }
+        }
+    }
+}
+
+fn one_frame_at_a_time(rule_sets: &[RuleSet], frames: &[Frame]) -> Vec<RuleSetResult> {
+    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, *frames[0].format())
+        .expect("content the rule sets measure");
+    for frame in frames {
+        analyzer.push(frame).expect("frames in order");
+    }
+    analyzer.finish().expect("frames").results
+}
+
+fn in_batches(rule_sets: &[RuleSet], frames: &[Frame]) -> Vec<RuleSetResult> {
+    let mut analyzer = ParallelAnalyzer::new(
+        rule_sets,
+        ViewingCondition::Default,
+        *frames[0].format(),
+        NonZeroUsize::new(4).expect("threads"),
+        true,
+        1 << 22,
+    )
+    .expect("content the rule sets measure");
+    analyzer
+        .feed(|offer| {
+            for (index, frame) in frames.iter().enumerate() {
+                let next = frames.get(index + 1).map(Frame::timestamp);
+                offer(frame.clone(), next).expect("frames in order");
+            }
+        })
+        .expect("a feed");
+    for (first, last) in analyzer.replay_stretches(None) {
+        for position in first..=last {
+            analyzer.replay(
+                position,
+                &frames[usize::try_from(position).expect("a frame")],
+            );
+        }
+    }
+    analyzer
+        .finish(None)
+        .expect("frames")
+        .expect("every pattern settled")
+        .results
+}
+
+// Ofcom's 9 frames against 360 ms, a choice of its own. Read as 9 frames of the
+// video, the allowance accepts a pixel whose rises and falls are both 9 frames
+// apart, at any rate. When only one direction is, the pixel passes only with the
+// allowance read in either direction too.
+
+/// The interpretation of Ofcom for the measure of its 9 frames.
+const NINE_FRAMES: &str = "nine-frames-are-360-ms";
+
+#[test]
+fn both_edges_9_frames_apart_at_30_frames_per_second_rest_on_the_360_ms_alone() {
+    // 9 frames are 300 ms at 30 frames per second, so seven transitions fall
+    // within one second.
+    let result = result_of(&flashes((30, 1), 9), &OFCOM_ANNEX_1);
+    assert_eq!(
+        outcomes(&result),
+        (vec![(FlashKind::Luminance, vec![NINE_FRAMES], true)], Pass)
+    );
+    // 8 frames are fewer than 9 and less than 360 ms.
+    let result = result_of(&flashes((30, 1), 8), &OFCOM_ANNEX_1);
+    assert_eq!(
+        outcomes(&result),
+        (vec![(FlashKind::Luminance, vec![], false)], Fail)
+    );
+}
+
+#[test]
+fn one_edge_9_frames_apart_at_30_frames_per_second_rests_on_two_readings_together() {
+    // The rises at frames 2, 11, 20 and 29 are 9 frames, 300 ms, apart, and
+    // the falls at 4, 12 and 22 are not. The falls at frames 4, 13 and 22
+    // are, and the rises at 2, 6, 15 and 24 are not. Accepting either takes
+    // both the 9 frames of the video and the reading in either direction.
+    for changes in [[2, 4, 11, 12, 20, 22, 29], [2, 4, 6, 13, 15, 22, 24]] {
+        let definition =
+            Video::full_frame((30, 1), toggling(BLACK, WHITE, &changes, 70)).definition();
+        assert_eq!(
+            outcomes(&result_of(&definition, &OFCOM_ANNEX_1)),
+            (vec![(FlashKind::Luminance, vec![], true)], Pass),
+            "{changes:?}"
+        );
+    }
+}
+
 #[test]
 fn leading_edges_9_frames_apart_pass_the_lenient_reading_at_every_rate_and_8_do_not() {
     // The reading applied counts the runs on their times, the lenient one
@@ -167,7 +617,7 @@ fn leading_edges_9_frames_apart_pass_the_lenient_reading_at_every_rate_and_8_do_
     // both are less than 360 ms. The content can't change which leading
     // edges are 9 frames apart, so one kind of content is enough.
     let passes = (Pass, vec![], Pass);
-    let rests_on_nine = (Fail, vec![vec!["nine-frames-are-360-ms"]], Pass);
+    let rests_on_nine = (Fail, vec![vec![NINE_FRAMES]], Pass);
     let remains = (Fail, vec![vec![]], Fail);
     // 9 frames apart and 8 frames apart, in the order of `FRAME_RATES`: 24,
     // 24,000/1,001, 25, 30,000/1,001, 30, 50, 60,000/1,001, 60 and 120
@@ -185,7 +635,7 @@ fn leading_edges_9_frames_apart_pass_the_lenient_reading_at_every_rate_and_8_do_
     ];
     for (frame_rate, (nine_apart, eight_apart)) in FRAME_RATES.into_iter().zip(expected) {
         let readings = |apart| {
-            ofcom_readings(&result_of(
+            pacing_readings(&result_of(
                 &flashes(frame_rate.pair(), apart),
                 &OFCOM_ANNEX_1,
             ))
@@ -206,16 +656,13 @@ fn at_variable_frame_times_leading_edges_9_frames_apart_pass_the_lenient_reading
             .collect();
         let (colours, times) = changing_at_milliseconds((BLACK, WHITE), &changes, &[], 3_000);
         let definition = Video::full_frame(AT_MILLISECONDS, colours).definition();
-        ofcom_readings(
+        pacing_readings(
             &analyse_at_milliseconds(&definition, &times, &[OFCOM_ANNEX_1])
                 .results
                 .remove(0),
         )
     };
-    assert_eq!(
-        flashes_apart(9),
-        (Fail, vec![vec!["nine-frames-are-360-ms"]], Pass)
-    );
+    assert_eq!(flashes_apart(9), (Fail, vec![vec![NINE_FRAMES]], Pass));
     assert_eq!(flashes_apart(8), (Fail, vec![vec![]], Fail));
 }
 
@@ -224,12 +671,13 @@ fn a_failure_that_both_readings_of_ofcom_remove_together_rests_on_neither_alone(
     // Greys 64, 109 and 139 are 10.25, 30.59 and 51.64 cd/m2. The rise at
     // frame 32 comes one second after the rise at frame 2, so it starts a
     // run, and the rise at frame 36 is 4 frames after it. The fall at frame
-    // 42 is 8 frames after the fall at frame 34, and the other leading edges
-    // are 9 frames apart.
+    // 42 is 8 frames after the fall at frame 34, and the rises at frames 36,
+    // 47 and 58 are 11 frames, 366.7 ms, apart.
     //
-    // At frame 61, eight runs fall within one second. Without the run at
+    // At frame 60, eight runs fall within one second. Without the run at
     // frame 32, seven remain. Their falls are still close, and their rises
-    // are 9 frames apart: only both lenient readings together accept them.
+    // are 360 ms or more apart: only both lenient readings together accept
+    // them.
     let definition = levels(
         100,
         &[
@@ -239,10 +687,10 @@ fn a_failure_that_both_readings_of_ofcom_remove_together_rests_on_neither_alone(
             (34, 64),
             (36, 139),
             (42, 64),
-            (45, 139),
-            (52, 64),
-            (54, 139),
-            (61, 64),
+            (47, 139),
+            (53, 64),
+            (58, 139),
+            (60, 64),
         ],
     );
     let result = result_of(&definition, &OFCOM_ANNEX_1);
@@ -559,7 +1007,7 @@ fn a_failure_under_both_readings_lists_the_readings_not_evaluated() {
     let kind = failure.findings();
     assert_eq!(
         ids(result.evaluated_for(kind)),
-        ["runs-in-a-half-open-second", "nine-frames-are-360-ms"]
+        ["runs-in-a-half-open-second", OFCOM_PACING, NINE_FRAMES]
     );
     assert_eq!(
         ids(result.not_evaluated_for(kind)),
@@ -575,13 +1023,10 @@ fn a_failure_under_both_readings_lists_the_readings_not_evaluated() {
 fn adding_synchronized_red_keeps_ofcom_pacing_on_luminance_flashes() {
     let mut rule = seizurecheck_core::rule_set::WCAG_2_3_1;
     rule.interpretations = OFCOM_ANNEX_1.interpretations;
-    let result = result_of(&flashes((30, 1), 9), &rule);
+    let result = result_of(&one_direction_apart((30, 1), 11, false), &rule);
     assert_eq!(
         outcomes(&result),
-        (
-            vec![(FlashKind::Luminance, vec!["nine-frames-are-360-ms"], true)],
-            Pass
-        )
+        (vec![(FlashKind::Luminance, vec![OFCOM_PACING], true)], Pass)
     );
 }
 
