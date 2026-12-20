@@ -593,9 +593,11 @@ scaled to the file's pixels in each direction. Which size to state:
   the page does. When the page letterboxes the picture in its element (`object-fit: contain`) or
   crops it (`cover`), state the picture's own drawn size, not the element's: the element's size
   gives a window of another shape than the page's, which can pass a hazard as well as fail one.
-  For a pattern on a stretched picture, the cycles per degree a failure gives are bounds, from
-  the direction that holds fewer pixels and the one that holds more, not the figure of the
-  stripes' own direction.
+  For a pattern on a stretched picture, the cycles per degree a failure gives are bounds, not
+  the figure of the stripes' own direction, and the HTML report says so. The figure from the
+  nearest distance is taken along the direction in which the page draws a pixel larger, so the
+  stripes have at least that many; the one from the farthest along the direction in which it
+  draws a pixel smaller, so they have at most that many.
 
 The patterns are seen from the default's distances, 3,240 to 9,720 CSS pixels, 3 to 9 heights
 of a 1080-pixel-high display. `--shown-at` takes no `--screen` or `--distance`: those describe a

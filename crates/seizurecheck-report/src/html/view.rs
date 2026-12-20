@@ -300,7 +300,7 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, &stills_by_failure))
+                .map(|rule_set| rule_set_view(rule_set, drawn, report, &stills_by_failure))
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -858,6 +858,7 @@ fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
 fn rule_set_view(
     rule_set: &RuleSetResult,
     drawn: Drawn,
+    report: &Report,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> RuleSetView {
     RuleSetView {
@@ -871,7 +872,9 @@ fn rule_set_view(
             .failures
             .iter()
             .enumerate()
-            .map(|(index, failure)| failure_view(rule_set, index, failure, stills_by_failure))
+            .map(|(index, failure)| {
+                failure_view(rule_set, index, failure, report, stills_by_failure)
+            })
             .collect(),
         warnings: rule_set
             .warnings
@@ -1018,6 +1021,7 @@ fn failure_view(
     rule_set: &RuleSetResult,
     index: usize,
     failure: &Failure,
+    report: &Report,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
 ) -> FailureView {
     let titles: Vec<String> = failure
@@ -1051,7 +1055,7 @@ fn failure_view(
             .map(|measurement| measurement_against(measurement, Some(&failure.limit)))
             .collect(),
         area: labelled_area(failure),
-        found: failure.pattern_found_in_words(),
+        found: failure.pattern_found_in_words(&report.viewing_condition, &report.video),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
         stills: stills_by_failure
@@ -1185,8 +1189,15 @@ pub(crate) fn labelled_area(failure: &Failure) -> String {
     format!("{}: {}", area_label(&failure.limit), failure_area(failure))
 }
 
-/// The period, the even stripes and the onset of a failing pattern.
-pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<String> {
+/// The period, the even stripes and the onset of a failing pattern. On a picture the page
+/// stretches, `stretched`, the cycles per degree from the nearest distance come from the
+/// direction that holds fewer pixels per CSS pixel and those from the farthest from the one that
+/// holds more, so they bound the figures of the stripes' own direction from below and above.
+pub(crate) fn pattern_found(
+    found: &PatternFound,
+    pattern_area: &Area,
+    stretched: bool,
+) -> Vec<String> {
     let pixels = |period: StripePeriod| format::decimal(period.pixels.value(), PERIOD_PLACES);
     let (shortest, longest) = (found.shortest_period, found.longest_period);
     let range = |from: String, to: String| {
@@ -1212,8 +1223,14 @@ pub(crate) fn pattern_found(found: &PatternFound, pattern_area: &Area) -> Vec<St
         ),
         None => format!("{nearest} cycles per degree"),
     };
+    let bounds = if stretched {
+        ". The page stretches the picture, so these figures are bounds: the stripes have at least \
+         the first ones and at most the second, whatever their direction"
+    } else {
+        ""
+    };
     let periods = format!(
-        "Stripe period: {} pixels, {frequency}",
+        "Stripe period: {} pixels, {frequency}{bounds}",
         range(pixels(shortest), pixels(longest))
     );
     let even = Number::ratio(

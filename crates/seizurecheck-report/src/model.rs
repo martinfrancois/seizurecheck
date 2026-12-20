@@ -569,6 +569,26 @@ pub enum ViewingCondition {
     },
 }
 
+impl ViewingCondition {
+    /// Whether the page draws `video`'s picture stretched: a size shown at of another shape than
+    /// the frame. The pattern band then takes its two ends from two scales, and the cycles per
+    /// degree of a stripe period are bounds, see
+    /// `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
+    pub(crate) fn stretches(&self, video: &Video) -> bool {
+        match self {
+            Self::ShownAt {
+                shown_width_css_px,
+                shown_height_css_px,
+                ..
+            } => {
+                u64::from(shown_width_css_px.get()) * u64::from(video.height)
+                    != u64::from(shown_height_css_px.get()) * u64::from(video.width)
+            }
+            Self::Default { .. } | Self::Stated { .. } => false,
+        }
+    }
+}
+
 /// The result of one rule set.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct RuleSetResult {
@@ -1463,10 +1483,14 @@ pub struct StripePeriod {
     /// steps of 1/16 pixel, rounded down.
     pub pixels: Number,
     /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000, from
-    /// the stated viewing distance or from the nearest default one.
+    /// the stated viewing distance or from the nearest default one. Under a size shown at of
+    /// another shape than the frame, which the page stretches, it is a lower bound: it is taken
+    /// along the direction in which the page draws a pixel larger, not along the stripes.
     pub cycles_per_degree: Number,
     /// The same from the farthest default viewing distance. Null under a stated viewing
-    /// condition, which has one distance.
+    /// condition, which has one distance. Under a size shown at of another shape than the frame
+    /// it is an upper bound: it is taken along the direction in which the page draws a pixel
+    /// smaller.
     pub cycles_per_degree_from_farthest: Option<Number>,
 }
 
