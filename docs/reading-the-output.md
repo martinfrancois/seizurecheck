@@ -82,11 +82,15 @@ one row, in this order: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.
 both.
 
 A rule set that fails shows its first failure in time on its row: the time span, what failed,
-and each measured value with its limit in parentheses. For example, for the demo's `teaser.mp4`:
+and each measured value with its limit in parentheses. A line under it gives the frames it
+spans, after their timecodes when the file states a timecode for its first frame (see
+[Timecodes and frame numbers](#timecodes-and-frame-numbers)). For example, for the demo's
+`teaser.mp4`:
 
 ```text
 ✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (max 25%)
+                                              frames 36–88 (53 frames)
 ```
 
 The words of such a row mean this, and the glossary in [CONTEXT.md](../CONTEXT.md) has each in
@@ -242,6 +246,9 @@ bytes, never by its folder. They also give the video's format, as a delivery QC 
 the frame count, the frame rate, the scan, and the codec and the container by FFmpeg's names. In
 the JSON report these are `video.frames`, `video.frame_rate`, `video.scan`, `video.codec`,
 `video.container` and `video.stream`, the index of the analysed stream in the file.
+Each time in the JSON report also has `frame` and `timecode`, as
+[Timecodes and frame numbers](#timecodes-and-frame-numbers) describes, null where the video has no
+constant frame rate or the file states no timecode. The length of a margin has neither.
 
 ### The transition-count chart
 
@@ -319,6 +326,38 @@ are each within the limit but together over it, stripes seizurecheck did not cou
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
 its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
 time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
+
+## Timecodes and frame numbers
+
+A time in the reports is counted from the first frame of the video, such as `0:03.76`. Next to
+it the reports give the frame number and, when the file states one, the timecode, such as
+`10:00:03:19 (0:03.76, frame 94)`. The HTML report writes each failure, warning and still frame
+that way and gives in a failure's heading how many frames it spans. The summary adds a line under
+each failure and warning, such as `timecode 10:00:01:19–10:00:02:24, frames 44–74 (31 frames)`,
+and its "Video" line ends with the timecode of the first frame and where the file states it.
+
+The frame number counts the slots of the frame rate on the "Video" line from 0 at the first
+frame. A frame missing from the file keeps its number unused, so the numbers after it still match
+the clock and the timecode, also in a check of a time range. A video without a constant frame
+rate, such as a variable-rate phone recording or an animated image, has no frame numbers and no
+timecodes. A failure or a warning ends at its last frame, so `frames 44–74` counts both ends,
+31 frames.
+
+The timecode of the first frame comes from the container where it states one: the timecode of an
+MXF file's material package, a timecode track of a MOV file, or a timecode tag. Otherwise it comes
+from the video stream, such as the group of pictures header of MPEG-2 video in a transport
+stream. A file that states it in neither, such as most MP4 files from a phone or H.264 in a
+transport stream, gets frame numbers and no timecode. seizurecheck does not read timecode in the
+picture, such as VITC. The JSON report gives the timecode in `video.timecode` with `source`,
+`container` or `stream`.
+
+A timecode counts frames at the frame rate when that is a whole number, and at 24, 30 or 60 for
+23.976, 29.97 and 59.94 frames a second. A `;` before the frames, as in `00:01:00;02`, marks drop
+frame at 29.97 and 59.94: the labels of the first two frames of each minute, four at 59.94, are
+left out, except in every tenth minute, so the timecode keeps up with the clock. A timecode the
+frame rate can't count in, such as drop frame at 25 frames a second, is given in the report with
+`frames_per_second` null, and no time gets a timecode. Why:
+[ADR 0437](adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md).
 
 ## When a failure may come from motion
 
@@ -628,10 +667,17 @@ the summary says the fields were not measured.
 
 `--from TIME` and `--to TIME` check only the part of the file between the two times, counted
 from its first frame and both included. A time is seconds, such as `90` or `90.5`, minutes and
-seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. Either option can be
+seconds, such as `1:30.5`, or hours, minutes and seconds, such as `1:01:30`. It can also be a
+timecode, such as `10:00:03:19`, or `00:01:00;02` in drop frame, counted from the
+[timecode of the first frame](#timecodes-and-frame-numbers), or a frame number with `f` after it,
+such as `94f`, so you can check the frames a failure list gives. Either option can be
 left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
 after the end of the file checks to the end, and the summary says where the file ends. A frame
-counts as inside the range by the time it starts, the time the reports give it.
+counts as inside the range by the time it starts, the time the reports give it. A timecode or a
+frame number takes in its frame even when the file rounds the frame's time: the range runs from a
+quarter of a frame before the frame of `--from` to just before three quarters of a frame after
+the frame of `--to`, where the next frame's times begin, and the summary states it at those
+times.
 
 ```sh
 seizurecheck --from 5:00 --to 5:20 film.mov
@@ -690,6 +736,11 @@ Whatever the rule sets, decoding stops after the range, any margin after it and 
 decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
 gives no duration for the file. A range that ends where it starts or before, or that starts at or
 after the end of the file, gets no verdict and exit code 2.
+
+A timecode or a frame number is counted at the frame rate the file states, before seizurecheck
+reads the frames. A file that states no frame rate, a timecode in a file that states none, or a
+timecode before the first frame's gets no verdict and exit code 2. So does a check whose frames
+then turn out not to keep the rate the file states: give that range in seconds.
 
 ## How many threads the analysis takes
 

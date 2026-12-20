@@ -52,22 +52,27 @@ Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/readi
 
 ```text
 $ seizurecheck teaser.mp4
-✘ Fails 6 of 6 rule sets                                                               exit code 1
+✘ Fails 6 of 6 rule sets                                                              exit code 1
 
 ✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
-                                              100% of a 22×17 px window (max 25%)  +1 more failure
+                                              100% of a 22×17 px window (max 25%)
+                                              frames 36–124 (89 frames)  +1 more failure
 ✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (any pixel over the count fails)
-                                              +1 more failure
+                                              frames 36–124 (89 frames)  +1 more failure
 ✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (max 25%)
+                                              frames 36–88 (53 frames)
 ✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (max 25%)
+                                              frames 36–88 (53 frames)
 ✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
                                               56.2% of the frame (max 25%)
+                                              frames 36–88 (53 frames)
 ✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 7+ transitions a
                                               second (more than 6), runs of more than 40 cd/m2 on
-                                              55.4% of the frame (max 25%)  +3 more failures
+                                              55.4% of the frame (max 25%)
+                                              frames 36–88 (53 frames)  +3 more failures
 
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
@@ -274,7 +279,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | `--html <PATH>` | Write the HTML report to PATH instead of the default name. |
 | `--no-html` | Write no HTML report. Can't be given with `--html`. |
 | `--json <PATH>` | Write the JSON report to PATH; `-` prints it in place of the summary. |
-| `--from <TIME>` | Check from TIME on, written as `90.5`, `1:30.5` or `1:01:30`. |
+| `--from <TIME>` | Check from TIME on, written as `90.5`, `1:30.5` or `1:01:30`, as a timecode such as `10:00:03:19`, or as a frame number such as `94f`. |
 | `--to <TIME>` | Check up to TIME, written as for `--from`. |
 | `--threads <N>` | Analyse on N threads; one per processor by default ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). Same verdicts for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. By default, what the system has available. |

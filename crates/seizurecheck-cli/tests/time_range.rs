@@ -429,6 +429,70 @@ fn an_empty_reversed_or_unreadable_time_range_is_refused() {
     assert_refused(&directory, &video, &["--to=-1"], "is not a time");
 }
 
+/// The failures of every rule set, without the times that tell where the reading began.
+fn failures_of(report: &Value) -> Vec<Value> {
+    report["rule_sets"]
+        .as_array()
+        .expect("a list of rule sets")
+        .iter()
+        .map(|entry| entry["failures"].clone())
+        .collect()
+}
+
+#[test]
+fn a_range_given_by_timecode_or_frame_checks_the_same_frames() {
+    // 25 frames a second from 10:00:00:00: 10:00:01:19 is frame 44, at 1.76 s, and
+    // 10:00:02:24 is frame 74, at 2.96 s.
+    let video = fixture("timecode-10h-flash.mxf");
+    let standard = ["--standard", "itu-r-bt1702-3"];
+    let (code, seconds) = json_of(
+        &video,
+        &[&standard[..], &["--from", "1.76", "--to", "2.96"]].concat(),
+    );
+    assert_eq!(code, Some(1));
+    assert_eq!(seconds["time_range"]["from"]["frame"], 44);
+    assert_eq!(seconds["time_range"]["from"]["timecode"], "10:00:01:19");
+    for range in [
+        ["--from", "10:00:01:19", "--to", "10:00:02:24"],
+        ["--from", "44f", "--to", "74f"],
+    ] {
+        let (code, report) = json_of(&video, &[&standard[..], &range[..]].concat());
+        assert_eq!(code, Some(1), "{range:?}");
+        for (bound, frame, timecode) in [("from", 44, "10:00:01:19"), ("to", 74, "10:00:02:24")] {
+            assert_eq!(report["time_range"][bound]["frame"], frame, "{range:?}");
+            assert_eq!(
+                report["time_range"][bound]["timecode"], timecode,
+                "{range:?}"
+            );
+        }
+        assert_eq!(failures_of(&report), failures_of(&seconds), "{range:?}");
+    }
+}
+
+#[test]
+fn a_timecode_or_frame_the_file_cannot_place_gets_no_verdict() {
+    let directory = scratch("a_timecode_or_frame_the_file_cannot_place_gets_no_verdict");
+    assert_refused(
+        &directory,
+        &fixture("timecode-10h-flash.mxf"),
+        &["--from", "09:59:59:00"],
+        "the timecode lies before the timecode of the first frame, 10:00:00:00",
+    );
+    assert_refused(
+        &directory,
+        &fixture("h264-missing-frame.mkv"),
+        &["--from", "00:00:01:00"],
+        "a timecode needs a file that states the timecode of its first frame",
+    );
+    // Its frames sit on the grid of no rate, so a frame number names no time of it.
+    assert_refused(
+        &directory,
+        &fixture("h264-vfr.mkv"),
+        &["--from", "1f"],
+        "frame rate",
+    );
+}
+
 #[test]
 fn damage_after_the_time_range_does_not_take_the_verdict_away() {
     let directory = scratch("damage_after_the_time_range_does_not_take_the_verdict_away");

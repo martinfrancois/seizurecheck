@@ -20,6 +20,18 @@ pub(crate) fn time(time: Time) -> String {
     }
 }
 
+/// A time a frame is shown at, as the reports name it: the frame's timecode where the file states
+/// one, then the time and the frame, such as `10:00:03:19 (0:03.76, frame 94)`, or
+/// `0:03.76 (frame 94)` without a timecode. A video without a frame rate gives the time alone.
+pub(crate) fn moment(at: Time) -> String {
+    let clock = time(at);
+    match (at.timecode(), at.frame()) {
+        (Some(timecode), Some(frame)) => format!("{timecode} ({clock}, frame {frame})"),
+        (None, Some(frame)) => format!("{clock} (frame {frame})"),
+        _ => clock,
+    }
+}
+
 /// A span of time in seconds with up to three decimals, rounded up so that it never reads
 /// shorter than it is, such as `4.066 s` or `0 s`.
 pub(crate) fn duration(time: Time) -> String {

@@ -60,8 +60,8 @@ mod video_file;
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, UnstatedLength, VideoInfo,
-    ZeroStuffing,
+    Crop, EmptyFrameSlots, Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource,
+    UnstatedLength, VideoInfo, ZeroStuffing,
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;

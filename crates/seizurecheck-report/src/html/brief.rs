@@ -8,7 +8,8 @@ use super::format;
 use super::view::kind_label;
 use crate::model::{
     Area, Comparison, Curve, Failure, FoundIn, Limit, Measurement, Number, PhotometricModel,
-    Quantity, Region, Scan, TimeRange, Video, ViewingCondition, Warning, WarningKind,
+    Quantity, Region, Scan, StartTimecode, Time, TimeRange, TimecodeSource, Video, ViewingCondition,
+    Warning, WarningKind,
 };
 
 /// The video, for example "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video
@@ -31,14 +32,49 @@ pub(crate) fn video(video: &Video, of_a_time_range: bool) -> String {
             )
         },
     );
+    let timecode = video
+        .timecode
+        .as_ref()
+        .map(|timecode| format!(", {}", start_timecode(timecode)))
+        .unwrap_or_default();
     format!(
-        "{measured}, {}×{}, {rate}, {}, {} in {}",
+        "{measured}, {}×{}, {rate}, {}, {} in {}{timecode}",
         video.width,
         video.height,
         scan(video.scan),
         video.codec,
         video.container
     )
+}
+
+/// The timecode of the first frame and where the file states it, such as "timecode 10:00:00:00
+/// in the container", and that the report counts no timecode from it when it can't.
+pub(crate) fn start_timecode(timecode: &StartTimecode) -> String {
+    let source = match timecode.source {
+        TimecodeSource::Container => "the container",
+        TimecodeSource::Stream => "the stream",
+    };
+    let counted = if timecode.frames_per_second.is_some() {
+        ""
+    } else {
+        ", not counted: the frames keep no rate a timecode counts in"
+    };
+    format!("timecode {} in {source}{counted}", timecode.start)
+}
+
+/// The frames from `start` to `end`, the last one included, and their timecodes where the file
+/// states a timecode, such as "timecode 10:00:01:00–10:00:02:24, frames 25–74 (50 frames)".
+/// `None` when the video has no frame rate.
+pub(crate) fn frames_of(start: Time, end: Time) -> Option<String> {
+    let (first, last) = (start.frame()?, end.frame()?);
+    let frames = format!(
+        "frames {first}–{last} ({})",
+        self::frames(last.saturating_sub(first).saturating_add(1))
+    );
+    Some(match (start.timecode(), end.timecode()) {
+        (Some(from), Some(to)) => format!("timecode {from}–{to}, {frames}"),
+        _ => frames,
+    })
 }
 
 /// A count of frames, for example "1 frame" or "1,250 frames".

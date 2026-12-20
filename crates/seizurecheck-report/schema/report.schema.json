@@ -1416,6 +1416,38 @@
         "time"
       ]
     },
+    "StartTimecode": {
+      "description": "The timecode a file states for its first frame, and how the report counts on from it. Why:\n`docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.",
+      "type": "object",
+      "properties": {
+        "drop_frame": {
+          "description": "Whether the timecode leaves out frame labels to keep in step with the clock, as `;` before\nthe frames says.",
+          "type": "boolean"
+        },
+        "frames_per_second": {
+          "description": "The frame labels in a second of the timecode: the frame rate, or the whole number above it\nfor 23.976, 29.97 or 59.94 frames a second. Null when the video has no frame rate, or one no\ntimecode counts in, or when the timecode cannot be read; the times of the report then have\nno timecode.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "source": {
+          "description": "Where the file states it.",
+          "$ref": "#/$defs/TimecodeSource"
+        },
+        "start": {
+          "description": "The timecode as the file states it, such as `10:00:00:00`, or `00:59:59;00` in drop\nframe.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "start",
+        "source",
+        "drop_frame"
+      ]
+    },
     "StripePeriod": {
       "description": "The period of a light and a dark stripe.",
       "type": "object",
@@ -1442,7 +1474,7 @@
       ]
     },
     "Time": {
-      "description": "A time from the start of the video, exact as a fraction of seconds and also in seconds.",
+      "description": "A time from the start of the video, exact as a fraction of seconds and also in seconds, with\nthe frame shown at it and that frame's timecode. Why:\n`docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.",
       "type": "object",
       "properties": {
         "denominator": {
@@ -1450,6 +1482,15 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 1
+        },
+        "frame": {
+          "description": "The frame shown at this time, counted from 0 at the first frame in steps of\n`video.frame_rate`; the time a field starts at names the frame of that field.\n`video.duration` gives the frames that fit in it. Null when the video has no frame rate,\nand for the margins of a time range.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
         },
         "numerator": {
           "description": "Numerator of the exact time in seconds.",
@@ -1460,6 +1501,17 @@
         "seconds": {
           "description": "The time in seconds, `numerator / denominator`, for reading.",
           "type": "number"
+        },
+        "timecode": {
+          "description": "The timecode of that frame, counted on from the timecode the file states for its first\nframe, as `video.timecode` gives it. Null when the file states none, or when the video has\nno frame rate a timecode counts in.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Timecode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -1494,6 +1546,26 @@
         "to",
         "margin_before",
         "margin_after"
+      ]
+    },
+    "Timecode": {
+      "description": "A SMPTE timecode, hours, minutes, seconds and frames, such as 10:00:03:19, with ; before the frames in drop frame.",
+      "type": "string",
+      "pattern": "^[0-9]{2}:[0-9]{2}:[0-9]{2}[:;][0-9]{2,5}$"
+    },
+    "TimecodeSource": {
+      "description": "Where a file states the timecode of its first frame.",
+      "oneOf": [
+        {
+          "description": "The container: a tag of the video stream or of the file, such as the timecode of an MXF\nmaterial package, or a timecode track, such as a MOV `tmcd` track.",
+          "type": "string",
+          "const": "container"
+        },
+        {
+          "description": "The video stream: the first frame, such as the group of pictures header of MPEG-2 video.",
+          "type": "string",
+          "const": "stream"
+        }
       ]
     },
     "UncountedPixels": {
@@ -1618,6 +1690,17 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "timecode": {
+          "description": "The timecode the file states for its first frame, or null when it states none.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StartTimecode"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "unstated_length": {
           "description": "What the file shows about its end when the selected video stream has no verified total\nlength or frame count. Null when the decoder gives no such note.",
