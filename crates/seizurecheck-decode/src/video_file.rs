@@ -109,6 +109,7 @@ pub struct VideoFile {
     path: PathBuf,
     options: Options,
     info: VideoInfo,
+    pub(crate) container_field_order: Option<FieldOrder>,
     fixed: Fixed,
     clock: Clock,
     /// `None` after the last frame or an error.
@@ -375,6 +376,7 @@ impl VideoFile {
             exact_source_timestamps,
             path,
             options: options.clone(),
+            container_field_order: facts.container_field_order,
             fixed: Fixed {
                 reading: Reading {
                     size,

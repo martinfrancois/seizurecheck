@@ -329,7 +329,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   fails, and each failure names the measurement that found it
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
-  and a file it refuses names the condition it does not meet
+  and a file it refuses names the condition it does not meet, narrowed by ADR 0428
+- [ADR 0428](adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): when a MOV, MP4 or MXF
+  track states the other field order than the one measured, the report names flashes shown in
+  that order as not checked
 - [ADR 0193](adr/0193-a-pass-names-its-limits-on-one-page-that-a-test-ties-to-the-code.md): every
   report links one page of what a pass does not cover, and a test ties the page to the code
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210

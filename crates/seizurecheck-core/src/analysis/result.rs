@@ -3,7 +3,7 @@
 
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::counting::Bounds;
-use crate::frame::{FrameError, FrameFormat, Timestamp};
+use crate::frame::{FieldOrder, FrameError, FrameFormat, Timestamp};
 use crate::pattern::PatternResult;
 use crate::photometry::PhotometricModel;
 use crate::rule_set::{
@@ -42,6 +42,29 @@ pub fn not_checked(interlaced: bool) -> Vec<&'static str> {
         items.push(FLASHES_BETWEEN_FIELDS);
     }
     items
+}
+
+/// The item of `not_checked` for a track whose container states the other field order than the
+/// one the fields were measured in. A container that states no order, a progressive one or the
+/// measured one gives none. Why:
+/// `docs/adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md`.
+#[must_use]
+pub fn unchecked_field_order(
+    container: Option<FieldOrder>,
+    measured: FieldOrder,
+) -> Option<&'static str> {
+    use FieldOrder::{BottomFieldFirst, TopFieldFirst};
+    match (container?, measured) {
+        (BottomFieldFirst, TopFieldFirst) => Some(
+            "flashes when a player shows the bottom field first as the container \
+             states (the fields were measured top field first)",
+        ),
+        (TopFieldFirst, BottomFieldFirst) => Some(
+            "flashes when a player shows the top field first as the container \
+             states (the fields were measured bottom field first)",
+        ),
+        _ => None,
+    }
 }
 
 /// A pass or a fail of one video against one rule set.
