@@ -15,7 +15,8 @@ use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames_ending,
+    ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames,
+    analyse_frames_ending,
     drawn_by_key, drawn_by_key_analysis, drawn_by_key_frames, drawn_columns,
     drawn_columns_analysis, fill_row_from, found, from_3_2_picture_heights, largest, layer,
     on_four_threads, rect, repeat_first_row, warning_kinds,
@@ -581,6 +582,36 @@ fn single_rows_half_a_period_apart_that_go_a_pixel_together_are_not_seen() {
     for (case, found) in cases.into_iter().zip(results) {
         assert_eq!(found, ALL_PASS, "{case:?}");
     }
+}
+
+#[test]
+fn a_slanted_grating_finer_than_the_band_that_jumps_is_not_seen() {
+    // Stripes 40 pixels apart along the rows, each row 5 pixels further along than the one
+    // above, on the left third of a 960 x 540 video shown at 320 x 180 CSS pixels. Across the
+    // stripes they lie about 7.8 pixels apart, finer than the band, which starts at 9.2. Down
+    // the columns they lie 8 pixels apart, finer than the band too, and that chain keeps the
+    // primary place: only a chain under 3 pixels yields to the one along the rows. The stripes
+    // jump a pixel and back every 15 frames (issue 312).
+    let times: Vec<i64> = (0..60).collect();
+    let frames = drawn_by_key_frames(
+        960,
+        540,
+        [1, 30],
+        &times,
+        |frame| frame / 15 % 2,
+        |&jumped, samples| {
+            for (y, row) in (0_u32..).zip(samples.chunks_exact_mut(960 * 3)) {
+                fill_row_from(row, |x| match x {
+                    320.. => 128,
+                    _ if (x + 5 * y + jumped) % 40 < 20 => 255,
+                    _ => 0,
+                });
+            }
+        },
+    );
+    let shown_at = ViewingCondition::shown_at(320, 180).expect("a size above 0");
+    let analysis = analyse_frames(shown_at, frames, &WITH_A_PATTERN_RULE);
+    assert_eq!(found(&analysis).verdicts, ALL_PASS);
 }
 
 #[test]
