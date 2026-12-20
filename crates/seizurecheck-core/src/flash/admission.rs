@@ -954,6 +954,12 @@ fn sum6_bitsliced(r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64) -> (u64,
 }
 
 impl FinePatternFilter {
+    /// The word filters open four-pixel squares and count a six-pixel
+    /// balance box. Other viewing conditions need the general filter.
+    pub(crate) const fn supports_word_filter(self) -> bool {
+        self.block == 4 && self.balance_box == 6
+    }
+
     /// Filters one 16-row band of compact 2-bit transition bitsets into a reusable caller-owned
     /// `scratch` buffer (zero heap allocation unless caller chooses to keep it), returning
     /// `(dropped, admitted_any, admitted_gradual)`. When `dropped == true`, `scratch` holds the
@@ -973,6 +979,7 @@ impl FinePatternFilter {
     ) -> (bool, bool, bool) {
         const BLOCK: usize = 4;
         const SIDE: usize = 6;
+        debug_assert!(self.supports_word_filter());
         let Some((rise_band, fall_band)) = packed[band].as_ref() else {
             return (false, false, false);
         };
@@ -1272,6 +1279,7 @@ impl FinePatternFilter {
     ) -> PackedFilterOut {
         const BLOCK: usize = 4;
         const SIDE: usize = 6;
+        debug_assert!(self.supports_word_filter());
         let width = frame.width;
         let height = frame.height;
         let words_per_row = width.div_ceil(64);
@@ -1537,6 +1545,7 @@ impl FinePatternFilter {
     ) -> (bool, Vec<(usize, super::counting::Recorded)>) {
         const BLOCK: usize = 4;
         const SIDE: usize = 6;
+        debug_assert!(self.supports_word_filter());
         let width = frame.width;
         let height = frame.height;
         let pad = (BLOCK - 1).max(SIDE / 2);
