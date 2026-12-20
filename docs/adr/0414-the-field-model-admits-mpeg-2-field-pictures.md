@@ -41,7 +41,12 @@ picture", because the syntax of the first field picture states its parity, and t
 pictures of a frame are required to have opposite parity, so the first one fixes the order.
 
 The sequence header gives the raster and frame rate. In a transport stream, the parity of the
-first field picture must agree with the decoder's field order for that frame. In MXF and MOV
+first field picture must agree with the decoder's field order for that frame. FFmpeg's parser
+joins the two field pictures into one frame with the time of the first. When the second field
+picture starts a PES packet with a time of its own, the model does not see that time: it shows
+the second field one field period after the first, as the sequence rate requires. A second time
+that disagrees comes only from damage, and checking it would need a reader that follows the
+transport packets of each frame. In MXF and MOV
 the model uses the order the decoder reads from each frame, as in
 [ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md).
 
@@ -54,8 +59,7 @@ An MPEG program stream of field pictures stays measured as frames only. Its cloc
 display order and checks a PES time at the first picture of each packet. Each field picture can
 start a packet with a time of its own, and that clock has no rule for checking the second
 field's time against the frame. The field pass stops at the first such frame in display order
-and names the condition. Issue 357 asks for transport streams, where each frame's PES time is
-checked as a whole, and the fixtures show those.
+and names the condition. Issue 357 asks for transport streams, and the fixtures show those.
 
 ### Consequences
 
@@ -64,6 +68,8 @@ checked as a whole, and the fixtures show those.
 * Bad, because an elementary `.m2v` stream has no container timing, so the model cannot measure
   its fields even when the stream states their order.
 * Bad, because a program stream (`.mpg`, `.vob`) of field pictures is measured as frames only.
+* Bad, because a transport stream that gives the second field picture a damaged PES time of
+  its own is measured as if the time were right.
 * Neutral, because the stored-picture measurement is unchanged.
 
 ### Confirmation
