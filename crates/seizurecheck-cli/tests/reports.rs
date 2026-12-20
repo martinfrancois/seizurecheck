@@ -2600,7 +2600,9 @@ fn as_upright(mut report: Value, file: &str) -> Value {
 }
 
 /// A phone video stored on its side gets the verdicts, findings, windows, positions and still
-/// frames of the same pictures stored upright, in MP4 and in MOV. The pictures are 540 by 960 as
+/// frames of the same pictures stored upright, in MP4 and in MOV, and when the turn is stated in
+/// a display orientation message of the H.264 stream's first picture instead of the container's
+/// display matrix. The pictures are 540 by 960 as
 /// shown and 960 by 540 as stored on their side, which the default display shows at 8/9 and at
 /// 1/2 of their pixels. Under the default viewing condition the flashing block of 14,400 pixels
 /// is under a quarter of the WCAG window of the picture as shown, 303 by 227, and over a quarter
@@ -2647,8 +2649,11 @@ fn assert_picture_stored_on_its_side_matches_upright(
     }
     let mut upright = upright;
     upright["input"] = Value::Null;
-    for container in ["mp4", "mov"] {
-        let file = format!("portrait-{picture}-stored-on-its-side.{container}");
+    for file in [
+        format!("portrait-{picture}-stored-on-its-side.mp4"),
+        format!("portrait-{picture}-stored-on-its-side.mov"),
+        format!("portrait-{picture}-stored-on-its-side-with-a-display-orientation.mp4"),
+    ] {
         let (turned, code, stills) = reports_of(&directory, &file, options);
         assert_eq!(code, exit_code, "{file}");
         assert_eq!(as_upright(turned, &file), upright, "{file} {options:?}");

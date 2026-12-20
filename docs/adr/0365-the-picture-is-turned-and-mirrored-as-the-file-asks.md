@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The picture is turned and mirrored as the file asks
 
+Narrowed by [ADR 0432](0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md): the turn
+that FFmpeg gives each decoded picture is applied as well, such as one an H.264 or HEVC stream
+states in a display orientation message, and a video whose pictures ask for two turns gets no
+verdict.
+
 ## Context and Problem Statement
 
 A phone held upright often stores its video as a landscape picture, 1920 by 1080, and asks the
