@@ -318,15 +318,19 @@ failure starts where the limit breaks and not at the oldest transition it counts
 What to change in the video so a failure or warning goes away is on
 [Fixing a failure](fixing-a-failure.md), with one section per kind.
 
-A warning never changes a verdict. It marks something a reader should look at: extended flashing
-under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
-five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
-its relaxed tier, a [possible flash on a moving object](#a-possible-flash-on-a-moving-object),
-patterns that
-are each within the limit but together over it, stripes seizurecheck did not count, a flowing pattern
-the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
-its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
-time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
+A warning never changes a verdict. Each warning gives its time span, its clause and the area it
+concerns.
+
+Under ITU-R BT.1702-3, Ofcom and ISO 9241-391, seizurecheck warns of extended flashing when
+frames near the limit fill at least 80% of a five-second span. It times luminance flashes and
+red flashes separately. For either kind a frame counts when pixels with four or more runs in the
+last second cover more than a quarter of the frame.
+
+Other warnings cover flashing within NHK/JBA's limits only under its relaxed tier, a
+[possible flash on a moving object](#a-possible-flash-on-a-moving-object), patterns that together
+exceed the limit, stripes seizurecheck did not count, a flowing pattern the text exempts, or a
+pattern that left before it had been on screen for 0.5 s. The relaxed-tier warning covers its own
+time span only. Flashing elsewhere in the video can still make the verdict a fail.
 
 ### A possible flash on a moving object
 

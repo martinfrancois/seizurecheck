@@ -1276,8 +1276,11 @@ impl Analyzer {
         // Compute `near_place` and `need_near_area` for each Phase-1 `AdmitAll` counter.
         let mut near_place: Vec<Option<usize>> = vec![None; batch_counts.len()];
         for rule in &self.rules {
-            if let Some(ext) = &rule.extended {
-                let ci = counting_for[rule.kinds[0].counting];
+            for (state, ext) in rule.kinds.iter().zip(&rule.extended) {
+                let Some(ext) = ext else {
+                    continue;
+                };
+                let ci = counting_for[state.counting];
                 let Some(bpos) = ci_to_batch[ci] else {
                     continue;
                 };
@@ -5913,7 +5916,7 @@ impl Analyzer {
                         if ks.kind != crate::rule_set::FlashKind::Luminance
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::FlashArea
                             || rule.rule_set.luminance_flash.transition_limit() != 6
                         {
@@ -5999,7 +6002,7 @@ impl Analyzer {
                         }
                         if ks.kind != crate::rule_set::FlashKind::Red
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::FlashArea
                             || rule.rule_set.luminance_flash.transition_limit() != 6
                         {
@@ -6078,7 +6081,7 @@ impl Analyzer {
                             if ks.kind != crate::rule_set::FlashKind::Luminance
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.small_bursts.is_some()
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::EachTransition
                             || rule.rule_set.luminance_flash.transition_limit() != 6
@@ -6141,7 +6144,7 @@ impl Analyzer {
                         if ks.kind != crate::rule_set::FlashKind::Red
                             || !ks.cohorts.is_empty()
                             || rule.tier.is_some()
-                            || rule.extended.is_some()
+                            || rule.extended.iter().any(Option::is_some)
                             || rule.small_bursts.is_some()
                             || rule.rule_set.luminance_flash.area_test() != AreaTest::EachTransition
                             || rule.rule_set.luminance_flash.transition_limit() != 6

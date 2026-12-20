@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The extended-flashing warning needs four runs a second for 80% of five seconds
 
+Narrowed by [ADR 0448](0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md):
+red flashes count toward the warning too, timed apart from luminance flashes.
+
 ## Context and Problem Statement
 
 [ADR 0035](0035-extended-flashing-is-a-warning.md) made flashing that lasts more than five seconds

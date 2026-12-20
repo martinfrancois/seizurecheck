@@ -70,8 +70,8 @@ so a new rate or kind of content is added in one place.
 | NHK/JBA: a run's strength and a scene change over the most frames a change can take and over one more | every rate | yes | sRGB: a time |
 | NHK/JBA: 40 cd/m2 of the relaxed tier and of a scene change | 30 and 25 | not timed | sRGB |
 | NHK/JBA: the relaxed tier's quarter of the frame, a scene change's 80% | 30 and 25 | not timed | every kind at 25 |
-| Extended flashing: 4 s near the limit, a video of 5 s, four runs a second | every rate | yes | every kind |
-| Extended flashing: the area | 30 and 25 | not timed | every kind at 25 |
+| Extended flashing: 4 s near the limit, a video of 5 s, four runs a second | every rate | yes | every kind, luminance and red |
+| Extended flashing: the area | 30 and 25 | not timed | every kind at 25, luminance and red |
 | Pattern time on screen of 0.5 s | every rate | yes | sRGB: a time |
 | Changing pattern: a quarter of the frame, more than 5 pairs | every rate | yes | sRGB |
 | NHK/JBA rule 3 read leniently as more than half of the frame: exactly half and 9 pixels more | 30 and 25: one frame's pixels | not timed | sRGB |

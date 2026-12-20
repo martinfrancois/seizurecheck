@@ -1040,10 +1040,7 @@ and ADR 0125.
 
 Under ITU-R BT.1702-3 (Annex 1, Guideline 1), Ofcom (issue of 18 July 2017, Annex 1, paragraph 2)
 and ISO 9241-391:2016 (5.2.4) the analysis SHALL warn of extended flashing when the frames
-near the limit last at least 4 s of a five-second span. A frame is near the limit when its pixels
-with four or more runs in the last second exceed the rule set's area limit. The texts give no
-number, so this measure is an interpretation, see ADR 0051. The warning SHALL NOT change the
-verdict.
+near the limit last at least 4 s of a five-second span. The warning SHALL NOT change the verdict.
 
 #### Scenario: Six seconds near the limit
 
@@ -1102,7 +1099,8 @@ seconds SHALL draw no warning of extended flashing. See ADRs 0149 and 0214.
 
 The warning SHALL run from the first frame near the limit of the first span that warns to the
 last frame near the limit of the last one, spans whose frames near the limit overlap or touch
-SHALL make one warning, and its area SHALL be the largest flash area of those frames.
+SHALL make one warning, and its area SHALL be the largest flash area of those frames. The
+warnings of luminance and of red flashes whose frames overlap or touch SHALL be one warning.
 
 #### Scenario: One warning for one stretch of flashing
 
@@ -1115,6 +1113,14 @@ SHALL make one warning, and its area SHALL be the largest flash area of those fr
 
 - **WHEN** 3 more pixels change with those 17 from frame 70 to frame 140
 - **THEN** the one warning runs from frame 28 to frame 183 with 20 of 64 pixels
+
+#### Scenario: Luminance and red flashing at once
+
+- **WHEN** 17 of 64 pixels change between black and white and 17 others between grey 127 and the
+  red primary, both every 7 frames at 30 frames per second from frame 7 to frame 175 of an 8 s
+  video
+- **THEN** ITU-R BT.1702-3 has one warning of extended flashing from frame 28 to frame 183 with 17
+  of 64 pixels
 
 #### Scenario: Two stretches more than five seconds apart
 
@@ -1611,6 +1617,19 @@ interpretations holds it for every content. This is recorded in ADR 0334.
 
 - **WHEN** 10-bit PQ content in BT.2020 primaries is analysed under any rule set
 - **THEN** the result lists both
+
+### Requirement: A frame is near the limit for each kind of flash on its own
+
+A frame SHALL be near the limit for luminance flashes, and apart from them for red flashes, when
+its pixels with four or more runs of that kind in the last second exceed the rule set's area
+limit. The texts give no number, so this measure is an interpretation, see ADRs 0051 and 0448.
+
+#### Scenario: Red flashing near the limit
+
+- **WHEN** 17 of 64 pixels of 8-bit sRGB change between grey 127 and the red primary, which are
+  as bright as each other, at the times of the scenarios of the time near the limit
+- **THEN** ITU-R BT.1702-3, Ofcom and ISO 9241-391 warn of extended flashing where the same
+  changes between black and white draw the warning, and nowhere else
 
 ### Requirement: A possible flash on a moving object draws a warning
 

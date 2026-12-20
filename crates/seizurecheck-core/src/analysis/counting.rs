@@ -1423,15 +1423,19 @@ impl Analyzer {
                 sync_from_place = Some(over_runs - 1);
             }
             for rule in &self.rules {
-                if self.counting_for(rule.kinds[0].counting) != ci {
-                    continue;
-                }
-                if let Some(tier) = rule.tier.as_ref()
+                if self.counting_for(rule.kinds[0].counting) == ci
+                    && let Some(tier) = rule.tier.as_ref()
                     && tier.fused_strength_frame != Some(number)
                 {
                     sync_all_bands = true;
                 }
-                if let Some(ext) = rule.extended.as_ref() {
+                for (state, ext) in rule.kinds.iter().zip(&rule.extended) {
+                    let Some(ext) = ext.as_ref() else {
+                        continue;
+                    };
+                    if self.counting_for(state.counting) != ci {
+                        continue;
+                    }
                     let near_runs = runs_over(ext.near_limit());
                     let near_active = self.countings[ci]
                         .counter
@@ -1482,6 +1486,17 @@ impl Analyzer {
     /// `index`: the stand-in while it has one, else the stage itself.
     fn counting_for(&self, index: usize) -> usize {
         self.countings[index].stand_in.unwrap_or(index)
+    }
+
+    /// Whether a warning for extended flashing reads the rings of the counting stage at
+    /// `index`.
+    pub(super) fn extended_reads(&self, index: usize) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.kinds
+                .iter()
+                .zip(&rule.extended)
+                .any(|(state, ext)| ext.is_some() && self.counting_for(state.counting) == index)
+        })
     }
 
     /// Rebuilds the cached `countings_for` mapping whenever `countings` changes length or

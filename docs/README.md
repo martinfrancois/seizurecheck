@@ -315,7 +315,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709
   primaries, and the red rule is read under each of the two tests apart, so that a red that
   counts in a BT.709 file counts as the same light in a wide-gamut one, apart from rounding at
-  the limits, and no file that failed before passes, narrowed by ADR 0407
+  the limits, and no file that failed before passes, narrowed by ADR 0407 and ADR 0448
 - [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
   red detection keeps code values and measures chromaticity only where it needs it, narrowed by
   ADR 0323
@@ -337,7 +337,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   so an inversion with parts in both directions always counts
 - [ADR 0211](adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md): NHK/JBA
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
-- [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
+- [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning, narrowed by ADR 0448
+- [ADR 0448](adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md):
+  red flashes count toward the extended-flashing warning, timed apart from luminance flashes
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
