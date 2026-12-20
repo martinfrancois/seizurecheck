@@ -12,7 +12,7 @@ use core::ops::Range;
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::scan::{
     BoundLines, Chain, ChainLimits, ChainSample, Chains, DIRECTIONS, Direction, Edge, LEAST_PAIRS,
-    OUT_OF_REACH,
+    OUT_OF_REACH, PERIOD_HIGH_BITS, joined_period, split_period,
 };
 use super::scan_fast::{self, FastEdge};
 use super::scan_q::{self, EdgeQ, PlaneView, RecordedStrongRun};
@@ -46,15 +46,15 @@ pub(crate) struct MapPixel {
     /// else 0.
     pub(crate) pairs: u8,
     /// Bits 0 and 1: the primary direction. Bit 2: the pixel's stripe is light in it. Bit 3:
-    /// its chain is even.
+    /// its chain is even. Bits 4 to 7: bits 16 to 19 of the period.
     flags: u8,
     /// The distance to the first sample of the pixel's stripe in the primary direction,
     /// [`OUT_OF_REACH`](super::scan::OUT_OF_REACH) when it is that far or farther.
-    pub(crate) to_start: u8,
+    pub(crate) to_start: u16,
     /// The distance to the last sample of that stripe, the same way.
-    pub(crate) to_end: u8,
-    /// The primary direction's mean period in 1/16 pixel.
-    pub(crate) period: u16,
+    pub(crate) to_end: u16,
+    /// The low 16 bits of the period, see [`Self::period`].
+    period_low: u16,
 }
 
 const DIRECTION_BITS: u8 = 0b11;
@@ -62,6 +62,40 @@ const LIGHT: u8 = 0b100;
 const EVEN: u8 = 0b1000;
 
 impl MapPixel {
+    /// A pattern pixel of `pairs` pairs, with the direction, light and even bits of `flags`,
+    /// `to_start` and `to_end` from the ends of its stripe and a mean period of `period`.
+    pub(crate) fn new(pairs: u8, flags: u8, to_start: u16, to_end: u16, period: u32) -> Self {
+        let mut pixel = Self {
+            pairs,
+            ..Self::default()
+        };
+        pixel.set_stripe(flags, to_start, to_end, period);
+        pixel
+    }
+
+    /// Sets everything but the pairs, as [`Self::new`] does.
+    pub(crate) fn set_stripe(&mut self, flags: u8, to_start: u16, to_end: u16, period: u32) {
+        let (period_low, high) = split_period(period);
+        self.flags = (flags & !PERIOD_HIGH_BITS) | high;
+        self.to_start = to_start;
+        self.to_end = to_end;
+        self.period_low = period_low;
+    }
+
+    /// The primary direction's mean period in 1/16 pixel, rounded down, at most
+    /// [`LONGEST_CHAIN_PERIOD`](super::scan::LONGEST_CHAIN_PERIOD).
+    pub(crate) fn period(self) -> u32 {
+        joined_period(self.period_low, self.flags)
+    }
+
+    /// The same pixel with a mean period of `period`.
+    #[cfg(test)]
+    pub(crate) fn with_period(self, period: u32) -> Self {
+        let mut pixel = self;
+        pixel.set_stripe(self.flags, self.to_start, self.to_end, period);
+        pixel
+    }
+
     /// The direction with the shortest period among those with a strong chain.
     pub(crate) fn primary(self) -> usize {
         usize::from(self.flags & DIRECTION_BITS)
@@ -93,9 +127,19 @@ impl MapPixel {
         Self {
             pairs: 6,
             flags: if light { LIGHT } else { 0 },
+            to_start: u16::from(to_start),
+            to_end: u16::from(to_end),
+            ..Self::default()
+        }
+    }
+
+    /// The same pixel `to_start` and `to_end` from the ends of its stripe.
+    #[cfg(test)]
+    pub(crate) fn reaching(self, to_start: u16, to_end: u16) -> Self {
+        Self {
             to_start,
             to_end,
-            ..Self::default()
+            ..self
         }
     }
 
@@ -271,8 +315,7 @@ pub(crate) struct MapRule {
 }
 
 /// Whether two periods of crossing directions are close.
-fn close(a: u16, b: u16) -> bool {
-    let (a, b) = (u32::from(a), u32::from(b));
+fn close(a: u32, b: u32) -> bool {
     let difference = a.abs_diff(b);
     let (numerator, denominator) = CHECKERBOARD_PERIOD_TOLERANCE;
     difference <= CHAIN_PERIOD_UNITS.max(numerator * a.max(b) / denominator)
@@ -297,13 +340,14 @@ pub(crate) struct Partial {
     /// [`STRONG`], the three agreements of [`TileTests::agreeing`] for the primary direction so
     /// far, which period [`Self::held`] holds, and the two results of the checkerboard test.
     bits: u8,
-    /// The entry of [`NEIGHBOURS`] that the pixel's neighbour before it across the stripe lies
-    /// in, in the primary direction so far, plus one; 0 when there is none or it lies in the
-    /// pixel's own tile.
+    /// In its low four bits, the entry of [`NEIGHBOURS`] that the pixel's neighbour before it
+    /// across the stripe lies in, in the primary direction so far, plus one; 0 when there is none
+    /// or it lies in the pixel's own tile. In its high four bits, the top four of the 20 bits of
+    /// [`Self::held`]'s period.
     continued_from: u8,
-    /// The period of the pixel's own chain along rows until the columns come, with
-    /// [`HELD_ROWS`], then that of its own chain down and to the right until the other diagonal
-    /// comes, with [`HELD_DOWN_RIGHT`].
+    /// The low 16 bits of the period of the pixel's own chain along rows until the columns come,
+    /// with [`HELD_ROWS`], then that of its own chain down and to the right until the other
+    /// diagonal comes, with [`HELD_DOWN_RIGHT`].
     held: u16,
 }
 
@@ -588,8 +632,8 @@ fn read_all(
                 let mut winner = 0;
                 let mut best = u32::MAX;
                 for (i, &s) in [s0, s1, s2, s3].iter().enumerate() {
-                    if s.pairs >= rule.strong_pairs && u32::from(s.period) < best {
-                        best = u32::from(s.period);
+                    if s.pairs >= rule.strong_pairs && s.period() < best {
+                        best = s.period();
                         winner = i;
                     }
                 }
@@ -686,7 +730,7 @@ fn interior_row(
             reason = "evaluate all sixteen lanes without a branch on each period"
         )]
         {
-            (v != 0) & (w != 0) & close(a, b)
+            (v != 0) & (w != 0) & close(u32::from(a), u32::from(b))
         }
     };
     let mut best = [0u16; 16];
@@ -789,7 +833,9 @@ fn count_compact_pixel(
         test.agreeing[2] += u64::from(ordinary);
     }
     if rule.checkerboards_exempt {
-        let cross = |one: u16, two: u16| one != 0 && two != 0 && close(one & 0x3fff, two & 0x3fff);
+        let cross = |one: u16, two: u16| {
+            one != 0 && two != 0 && close(u32::from(one & 0x3fff), u32::from(two & 0x3fff))
+        };
         test.rows_and_columns += u64::from(cross(horizontal, vertical));
         let near = |sample: u16, plane: &[u16]| {
             if sample != 0 {
@@ -866,7 +912,7 @@ fn interior_tile_16x16(
     fn cross_u8(v: u16, w: u16) -> u8 {
         let a = v & 0x3fff;
         let b = w & 0x3fff;
-        u8::from((v != 0) & (w != 0) & close(a, b))
+        u8::from((v != 0) & (w != 0) & close(u32::from(a), u32::from(b)))
     }
 
     let [rows, cols, right, left] = planes;
@@ -1379,7 +1425,7 @@ struct StrongRun {
     start: usize,
     end: usize,
     pairs: u8,
-    period: u16,
+    period: u32,
     even: bool,
 }
 
@@ -2087,25 +2133,17 @@ fn write_map_pixel(
     cur: &mut MapPixel,
     pairs: u8,
     flags: u8,
-    to_start: u8,
-    to_end: u8,
-    period: u16,
+    to_start: u16,
+    to_end: u16,
+    period: impl Into<u32>,
 ) {
+    let period = period.into();
     if cur.pairs == 0 {
-        *cur = MapPixel {
-            pairs,
-            flags,
-            to_start,
-            to_end,
-            period,
-        };
+        *cur = MapPixel::new(pairs, flags, to_start, to_end, period);
     } else {
         cur.pairs = cur.pairs.max(pairs);
-        if period < cur.period {
-            cur.flags = flags;
-            cur.to_start = to_start;
-            cur.to_end = to_end;
-            cur.period = period;
+        if period < cur.period() {
+            cur.set_stripe(flags, to_start, to_end, period);
         }
     }
 }
@@ -2168,9 +2206,9 @@ fn emit_line_runs_clipped(
                             let slice = out.row_range_mut(line.row, pos, chunk_end, width);
                             for (k, cur) in slice.iter_mut().enumerate() {
                                 let offset = base_off + k;
-                                let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
                                 let to_end =
-                                    u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                                 write_map_pixel(
                                     cur, run.pairs, flags, to_start, to_end, run.period,
                                 );
@@ -2211,9 +2249,9 @@ fn emit_line_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(pos, line.column, width);
                                 for row in pos..chunk_end {
                                     let offset = row - from;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2227,9 +2265,9 @@ fn emit_line_runs_clipped(
                             } else {
                                 for row in pos..chunk_end {
                                     let offset = row - from;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row, line.column, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -2280,9 +2318,9 @@ fn emit_line_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(row, col, width);
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2296,9 +2334,9 @@ fn emit_line_runs_clipped(
                             } else {
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col + k, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -2347,9 +2385,9 @@ fn emit_line_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(row, col, width);
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2363,9 +2401,9 @@ fn emit_line_runs_clipped(
                             } else {
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col - k, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -2486,9 +2524,9 @@ fn emit_line_recorded_runs_clipped(
                             let slice = out.row_range_mut(line.row, pos, chunk_end, width);
                             for (k, cur) in slice.iter_mut().enumerate() {
                                 let offset = base_off + k;
-                                let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
                                 let to_end =
-                                    u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                                 write_map_pixel(
                                     cur, run.pairs, flags, to_start, to_end, run.period,
                                 );
@@ -2558,9 +2596,9 @@ fn emit_line_recorded_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(pos, line.column, width);
                                 for row in pos..chunk_end {
                                     let offset = row - from;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2574,9 +2612,9 @@ fn emit_line_recorded_runs_clipped(
                             } else {
                                 for row in pos..chunk_end {
                                     let offset = row - from;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row, line.column, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -2632,9 +2670,9 @@ fn emit_line_recorded_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(row, col, width);
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2648,9 +2686,9 @@ fn emit_line_recorded_runs_clipped(
                             } else {
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col + k, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -2704,9 +2742,9 @@ fn emit_line_recorded_runs_clipped(
                                 let (buf, mut idx) = out.slice_and_start(row, col, width);
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     write_map_pixel(
                                         &mut buf[idx],
                                         run.pairs,
@@ -2720,9 +2758,9 @@ fn emit_line_recorded_runs_clipped(
                             } else {
                                 for k in 0..step {
                                     let offset = base_off + k;
-                                    let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
-                                    let to_end =
-                                        u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                    let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
+                                    let to_end = u16::try_from(span_len - 1 - offset)
+                                        .unwrap_or(OUT_OF_REACH);
                                     let cur = out.pixel_mut(row + k, col - k, width);
                                     write_map_pixel(
                                         cur, run.pairs, flags, to_start, to_end, run.period,
@@ -3177,7 +3215,8 @@ fn emit_surviving_map_from_recorded_runs(
                 for row in r0..r1 {
                     let row_slice = out.row_range_mut(row, c0, c1, width);
                     for px in row_slice {
-                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= rule.finest {
+                        if px.pairs != 0 && (u64::from(px.period()) + 1) * fine_unit <= rule.finest
+                        {
                             px.pairs = 0;
                         }
                     }
@@ -3479,7 +3518,8 @@ fn emit_surviving_map_legacy_into(
                 for row in r0..r1 {
                     let row_slice = out.row_range_mut(row, c0, c1, width);
                     for px in row_slice {
-                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= rule.finest {
+                        if px.pairs != 0 && (u64::from(px.period()) + 1) * fine_unit <= rule.finest
+                        {
                             px.pairs = 0;
                         }
                     }
@@ -3817,7 +3857,7 @@ fn read_pixel(
         Direction::DownLeft => {}
     }
     let first_strong = partial.bits & STRONG == 0;
-    if chain.pairs < rule.strong_pairs || !(first_strong || chain.period < map.period) {
+    if chain.pairs < rule.strong_pairs || !(first_strong || chain.period() < map.period()) {
         return;
     }
     let mut flags = u8::try_from(direction.index()).expect("four directions");
@@ -3827,10 +3867,7 @@ fn read_pixel(
     if chain.even() {
         flags |= EVEN;
     }
-    map.flags = flags;
-    map.to_start = chain.to_start;
-    map.to_end = chain.to_end;
-    map.period = chain.period;
+    map.set_stripe(flags, chain.to_start, chain.to_end, chain.period());
     // The pixel `(dx, dy)` away when it is in the frame and its chain agrees with this one.
     let agreeing = |(dx, dy): (isize, isize)| {
         column
@@ -3850,12 +3887,11 @@ fn read_pixel(
     // A diagonal's perpendicular step skips a line. Count each one-line choice
     // separately so that a tile must agree on one choice throughout.
     // See docs/adr/0247-check-coherence-on-adjacent-diagonal-lines.md.
-    let [horizontal, vertical] =
-        if dx != 0 && dy != 0 && u32::from(chain.period) < FINE_DIAGONAL_PERIOD {
-            [agreeing((dx, 0)).is_some(), agreeing((0, dy)).is_some()]
-        } else {
-            [ordinary; 2]
-        };
+    let [horizontal, vertical] = if dx != 0 && dy != 0 && chain.period() < FINE_DIAGONAL_PERIOD {
+        [agreeing((dx, 0)).is_some(), agreeing((0, dy)).is_some()]
+    } else {
+        [ordinary; 2]
+    };
     let agreements = [ordinary, horizontal, vertical]
         .into_iter()
         .enumerate()
@@ -3863,40 +3899,48 @@ fn read_pixel(
             bits | (u8::from(agrees) * (AGREEING << index))
         });
     partial.bits = (partial.bits & !(0b111 * AGREEING)) | STRONG | agreements;
-    partial.continued_from = at_tile_edge
+    let entry = at_tile_edge
         .then(|| agreeing((-dx, -dy)))
         .flatten()
         .and_then(|before| tiles.entry((column, row + start), (before.0, before.1 + start)))
         .map_or(0, |entry| {
             u8::try_from(entry + 1).expect("eight neighbours")
         });
+    partial.continued_from = (partial.continued_from & HELD_HIGH_BITS) | entry;
 }
 
 /// Whether both periods exist and are close.
-fn crossing(one: Option<u16>, other: Option<u16>) -> bool {
+fn crossing(one: Option<u32>, other: Option<u32>) -> bool {
     one.zip(other).is_some_and(|(one, other)| close(one, other))
 }
 
 /// Keeps `period` in `partial` with the bit `which` until the direction that crosses its own
 /// comes.
-fn hold(partial: &mut Partial, which: u8, period: Option<u16>) {
+fn hold(partial: &mut Partial, which: u8, period: Option<u32>) {
     if let Some(period) = period {
+        let [low, high, top, _] = period.to_le_bytes();
+        debug_assert!(top <= 0x0f, "a period of 20 bits");
         partial.bits |= which;
-        partial.held = period;
+        partial.held = u16::from_le_bytes([low, high]);
+        partial.continued_from = (partial.continued_from & !HELD_HIGH_BITS) | (top << 4);
     }
 }
 
 /// The period that `partial` keeps with the bit `which`, if any.
-fn held(partial: Partial, which: u8) -> Option<u16> {
-    (partial.bits & which != 0).then_some(partial.held)
+fn held(partial: Partial, which: u8) -> Option<u32> {
+    (partial.bits & which != 0)
+        .then(|| (u32::from(partial.continued_from >> 4) << 16) | u32::from(partial.held))
 }
+
+/// The bits of [`Partial::continued_from`] that hold the top of [`Partial::held`]'s period.
+const HELD_HIGH_BITS: u8 = 0xf0;
 
 /// Finishes the map pixel `map` from what its pixel kept of the four directions, `partial`, and
 /// adds its share of the tile tests to `tile`.
 #[inline]
 fn count_pixel(map: &mut MapPixel, partial: Partial, tile: &mut TileTests, rule: MapRule) {
-    let fine =
-        (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(map.period) + 1) > rule.finest;
+    let fine = (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(map.period()) + 1)
+        > rule.finest;
     if !fine {
         map.pairs = 0;
     }
@@ -3905,16 +3949,17 @@ fn count_pixel(map: &mut MapPixel, partial: Partial, tile: &mut TileTests, rule:
     for (index, count) in tile.agreeing.iter_mut().enumerate() {
         *count += u64::from(partial.bits & (AGREEING << index) != 0);
     }
-    if let Some(entry) = usize::from(partial.continued_from).checked_sub(1) {
+    if let Some(entry) = usize::from(partial.continued_from & !HELD_HIGH_BITS).checked_sub(1) {
         tile.continued_from[entry] += 1;
     }
     tile.rows_and_columns += u64::from(partial.bits & ROWS_AND_COLUMNS != 0);
     tile.diagonals += u64::from(partial.bits & DIAGONALS != 0);
 }
 
-/// The period of `sample`'s chain when it has [`LEAST_PAIRS`] or more.
-fn weak_period(sample: ChainSample) -> Option<u16> {
-    (usize::from(sample.pairs) >= LEAST_PAIRS).then_some(sample.period)
+/// The period of `sample`'s chain when it has [`LEAST_PAIRS`] or more, for the checkerboard
+/// test.
+fn weak_period(sample: ChainSample) -> Option<u32> {
+    (usize::from(sample.pairs) >= LEAST_PAIRS).then(|| sample.period())
 }
 
 /// The period of a chain along the diagonal that `chains` holds, through the pixel at
@@ -3927,7 +3972,7 @@ fn weak_period(sample: ChainSample) -> Option<u16> {
 /// pixel along the other, so each pixel has a chain along one diagonal of its own and along the
 /// other through the pixel beside it, see
 /// `docs/adr/0209-a-pixel-takes-the-diagonal-chain-of-the-pixel-beside-it-in-the-checkerboard-test.md`.
-fn diagonal_period(chains: &Chains, width: usize, (column, row): (usize, usize)) -> Option<u16> {
+fn diagonal_period(chains: &Chains, width: usize, (column, row): (usize, usize)) -> Option<u32> {
     own_then_beside(column, width).find_map(|column| weak_period(chains.at(column, row)))
 }
 
@@ -4036,8 +4081,8 @@ pub(super) fn keeps_middle_tile(
 #[cfg(test)]
 mod tests {
     use super::{
-        Dropped, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, SIDES, TileRole, Tiles, close,
-        diagonal_period,
+        Dropped, HELD_HIGH_BITS, HELD_ROWS, MapPixel, MapRule, NEIGHBOURS, OPPOSITE, Partial,
+        SIDES, TileRole, Tiles, close, crossing, diagonal_period, held, hold,
     };
     use crate::bands::Bands;
     use crate::pattern::scan::Direction;
@@ -4071,6 +4116,26 @@ mod tests {
         // 426 - 320 = 106, and 4 x 106 = 424 is not above 426; 4 x 107 = 428 is above 427.
         assert!(close(320, 426), "a quarter of the longer apart");
         assert!(!close(320, 427));
+    }
+
+    #[test]
+    fn a_held_period_past_4096_pixels_keeps_all_its_bits() {
+        // Rectangles of 2,500 x 1,600 pixels: periods of 5,000 and 3,200 pixels are not close,
+        // though 4,095.9375 pixels, the longest 16 bits hold, and 3,200 would be.
+        assert!(!close(80_000, 51_200));
+        assert!(close(65_535, 51_200));
+        let mut partial = Partial {
+            continued_from: 3,
+            ..Partial::default()
+        };
+        hold(&mut partial, HELD_ROWS, Some(80_000));
+        assert_eq!(held(partial, HELD_ROWS), Some(80_000));
+        assert_eq!(
+            partial.continued_from & !HELD_HIGH_BITS,
+            3,
+            "the neighbour's entry stays"
+        );
+        assert!(!crossing(held(partial, HELD_ROWS), Some(51_200)));
     }
 
     #[test]
@@ -4561,7 +4626,7 @@ mod tests {
                         start: 0,
                         end: n_stripes,
                         pairs,
-                        period,
+                        period: u32::from(period),
                         even,
                     }];
                     // Add an overlapping second run in reverse fine/coarse order on every 5th line.
@@ -4575,7 +4640,7 @@ mod tests {
                             start: 0,
                             end: n_stripes / 2,
                             pairs: pairs + 1,
-                            period: alt_period,
+                            period: u32::from(alt_period),
                             even: !even,
                         });
                     }
@@ -4606,9 +4671,9 @@ mod tests {
                             if ((surviving[t >> 6] >> (t & 63)) & 1) == 0 {
                                 continue;
                             }
-                            let to_start = u8::try_from(offset).unwrap_or(OUT_OF_REACH);
+                            let to_start = u16::try_from(offset).unwrap_or(OUT_OF_REACH);
                             let to_end =
-                                u8::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
+                                u16::try_from(span_len - 1 - offset).unwrap_or(OUT_OF_REACH);
                             let cur = &mut ref_full[row * width + col];
                             write_map_pixel(cur, run.pairs, flags, to_start, to_end, run.period);
                         }
@@ -4625,7 +4690,7 @@ mod tests {
                 let c1 = width.min(c0 + side);
                 for row in r0..r1 {
                     for px in &mut ref_full[row * width + c0..row * width + c1] {
-                        if px.pairs != 0 && (u64::from(px.period) + 1) * fine_unit <= finest {
+                        if px.pairs != 0 && (u64::from(px.period()) + 1) * fine_unit <= finest {
                             px.pairs = 0;
                         }
                     }
@@ -4672,7 +4737,7 @@ mod tests {
                             for row in r0..r1 {
                                 for px in out.row_range_mut(row, c0, c1, width) {
                                     if px.pairs != 0
-                                        && (u64::from(px.period) + 1) * fine_unit <= finest
+                                        && (u64::from(px.period()) + 1) * fine_unit <= finest
                                     {
                                         px.pairs = 0;
                                     }
@@ -4731,7 +4796,7 @@ mod tests {
                             for row in r0..r1 {
                                 for px in out.row_range_mut(row, c0, c1, width) {
                                     if px.pairs != 0
-                                        && (u64::from(px.period) + 1) * fine_unit <= finest
+                                        && (u64::from(px.period()) + 1) * fine_unit <= finest
                                     {
                                         px.pairs = 0;
                                     }

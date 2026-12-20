@@ -1099,7 +1099,7 @@ pub(super) const A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING: Interpretatio
 pub(super) const A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN: Interpretation =
     Interpretation {
         id: "a-tile-is-changing-when-the-edges-of-its-neighbourhood-turn",
-        summary: "A tile is changing when the edges of its stripes moved one way and later the other, each time together with the edges around them, when its stripes have no end nearer than 255 samples, or when its flips have a side and no edges moved with them. A turn does not count where the sums of grey code values around the edges show the stripes in place.",
+        summary: "A tile is changing when the edges of its stripes moved one way and later the other, each time together with the edges around them, when its stripes have no end nearer than 65,535 samples, or when its flips have a side and no edges moved with them. A turn does not count where the sums of grey code values around the edges show the stripes in place.",
         applied_reading: "a tile is changing when the edges of its neighbourhood turn, when its stripes have no end in reach, or when its flips have a side and no edges moved with them",
         record: ADR_0167,
         relied_on: ReliedOn::Always,

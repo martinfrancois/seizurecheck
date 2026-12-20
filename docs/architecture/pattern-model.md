@@ -382,15 +382,16 @@ when it has at least 2 stripe pairs and its mean period is not above the coarse 
 pairs = len div 2                                # at least 2
 span  = e[t - b] - e[s + a]
 2 * span * step <= pmaxw256 * (len - 1)
-per16 = (2 * span * step) div (16 * (len - 1))   # mean period in 1/16 pixel, at most 65,535
+per16 = (2 * span * step) div (16 * (len - 1))   # mean period in 1/16 pixel, at most 1,048,575
 even  = every pair of neighbouring periods of the chain is similar with 1/8 in place of 3/8
 ```
 
 A kept chain writes to the samples from `e[s]` up to and not including `e[t]`, in the maps of
 its direction: `pairs` (at most 255), `per16`, `even`, the polarity of the sample's stripe
 (light after a rising edge), and the sample's distances `dl` and `dr` to the first and the last
-sample of its stripe (at most 255 each). Where two chains of one line overlap, the sample keeps
-the chain with more pairs, and on a tie the one that started first.
+sample of its stripe (at most 65,534 each, and 65,535 for an end out of reach). Where two chains
+of one line overlap, the sample keeps the chain with more pairs, and on a tie the one that
+started first.
 
 - `k` light stripes on a dark surround give `2 k` edges and so `k` pairs. The surround after
   the last stripe is its dark partner. Six light stripes are more than five pairs and fail.
@@ -653,7 +654,7 @@ left behind  = L is a pattern pixel in both frames, with this pixel's primary di
                across rows, the one diagonal across the other
 rising       = the edge leads from a dark to a light stripe along the line: the edge before a
                light stripe, the edge after a dark one
-endless      = pattern pixel with neither dl nor dr in reach      # both more than 254 samples
+endless      = pattern pixel with neither dl nor dr in reach      # both 65,535 samples or more
 ```
 
 The pixel an edge left is the last of the stripe that grew, and it stays in that stripe. Where
@@ -841,7 +842,7 @@ nothing.
   the tile alone are tested.
 - A pixel reads the tiles that hold the ends of its stripe, so a tile in the middle of a wide
   stripe turns with the edges of that stripe. A pixel that the frame map gives no end, more
-  than 254 samples from both, is changing, because nothing can show it still.
+  65,535 samples or more from both, is changing, because nothing can show it still.
 - A tile flows only when its pixels read edges that went one way. The flips that noise causes at
   soft edges can all have one side, and no edge moves with them. The flips are counted over the
   window, so the edges are too: a slow pan across slanted stripes moves the edge on a few scan
@@ -1215,19 +1216,20 @@ frame map, time on screen, motion and area, as the median of 5 frames.
   ([ADR 0315](../adr/0315-the-reading-of-bounded-flat-stripes-runs-on-the-bands.md)). The sums over the window,
   the sign tests and the class of each tile, joining tiles into patterns and measuring each
   pattern run on the analysis thread alone.
-- Memory per detector, from the types of its fields: 6 bytes per pixel for the frame map and 6
+- Memory per detector, from the types of its fields: 8 bytes per pixel for the frame map and 8
   for the map of the frame before; 8 for `first` and `last`; 2 for the moves of its stripe's
   ends; and 8 for its track, the level it follows and the frame of its last step, with that
-  step's way in the frame's top bit. That is 30 bytes per pixel. Per tile and frame of the window
+  step's way in the frame's top bit. That is 34 bytes per pixel. Per tile and frame of the window
   it keeps 22 counters and 16 edge moves of 4 bytes each, 152 bytes. The readings, ways and marks
   per tile are kept for the newest frame only. At 1920 x 1080 and 30 frames per second, with
-  8,160 tiles and 15 frames in the window, that is 62 MB for the pixels and 19 MB for the tiles.
-  The detectors share the chains of one direction, 6 bytes per pixel, what each pixel keeps of
-  the directions before, 4, the staging plane, 6, whether each pixel returned to the pattern, 1,
-  and the plane the motion window writes its new tracks into, 8: 25 bytes per pixel, 52 MB at
-  that size, and 4 more for joined dot rows where a lattice matches
+  8,160 tiles and 15 frames in the window, that is 71 MB for the pixels and 19 MB for the tiles.
+  The detectors share the chains of one direction, 8 bytes per pixel, what each pixel keeps of
+  the directions before, 4, the staging plane, 8, the two planes a detailed scan stages the
+  diagonals in, 16, whether each pixel returned to the pattern, 1, and the plane the motion
+  window writes its new tracks into, 8: 45 bytes per pixel, 93 MB at that size, and 4 more for joined dot rows where a lattice matches
   ([ADR 0302](../adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md),
-  [ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md)). These figures come
+  [ADR 0326](../adr/0326-the-frame-map-is-built-one-direction-at-a-time.md),
+  [ADR 0434](../adr/0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md)). These figures come
   from the types. Only the track was measured, when it took 12 bytes: 24 MiB more at that size
   ([ADR 0226](../adr/0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md)).
 - The stage for stripes that the grey code values show unchanged keeps 7 more bytes per pixel,

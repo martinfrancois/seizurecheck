@@ -44,8 +44,8 @@ impl PixelStats {
     fn add_pixel(&mut self, pixel: MapPixel, first: u32) {
         self.pixels += 1;
         self.pairs = self.pairs.max(u32::from(pixel.pairs));
-        self.shortest = self.shortest.min(u32::from(pixel.period));
-        self.longest = self.longest.max(u32::from(pixel.period));
+        self.shortest = self.shortest.min(pixel.period());
+        self.longest = self.longest.max(pixel.period());
         self.even += u64::from(pixel.even());
         self.onset = self.onset.min(first);
     }
