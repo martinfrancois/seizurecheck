@@ -601,9 +601,9 @@ pub(super) const THE_WHOLE_FRAME_IS_ANALYSED: Interpretation = Interpretation {
 
 pub(super) const FAST_FLASHES_MERGE: Interpretation = Interpretation {
     id: "fast-flashes-merge",
-    summary: "Flashes at 65 per second or faster merge into two transitions and count together with slower flashes around them.",
-    applied_reading: "flashes at 65 per second or faster merge into two transitions",
-    record: "docs/adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md",
+    summary: "A second can fail with 7 to 129 runs per pixel or with at least 7 after merging nearby runs in the same direction. Each count must exceed the area limit on its own.",
+    applied_reading: "either the plain count or the count after merging fast flashes can fail",
+    record: "docs/adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md",
     relied_on: ReliedOn::FastFlashesMerged,
     lenient: Lenient::NeedsASecondStage(Stage::Counting),
     applies_to: Findings::FLASHES,

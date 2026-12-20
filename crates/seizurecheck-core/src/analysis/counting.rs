@@ -450,6 +450,8 @@ impl CountingStage {
                 bands,
             );
         }
+        self.counter
+            .count_iso_starts(number, arrival.window_from, has_transitions);
         let over_the_limit = runs_over(self.transition_limit);
         // Only a new run or a different window can change the pixels counted.
         if has_transitions || self.measurements.window_from != Some(arrival.window_from) {
@@ -488,7 +490,9 @@ impl CountingStage {
             number,
             arrival,
             has_transitions,
-            area: self.measurements.over_limit,
+            area: self
+                .counter
+                .with_iso_area(over_the_limit, self.measurements.over_limit),
         }
     }
 
@@ -676,9 +680,11 @@ impl CountedFrame<'_> {
         let computed = (self.counted.has_transitions
             && matches!(self.stage.detection, Detection::Luminance(_)))
         .then(|| {
-            self.stage
-                .counter
-                .with_runs(over_the_limit, self.counted.arrival.window_from)
+            self.stage.counter.with_runs(
+                over_the_limit,
+                self.counted.arrival.window_from,
+                self.measurements.over_limit.pixels,
+            )
         })
         .flatten()
         .and_then(|over| {
@@ -702,6 +708,18 @@ impl CountedFrame<'_> {
         self.stage
             .counter
             .active_pixels(runs, self.counted.arrival.window_from)
+            .map(|pixels| {
+                self.stage
+                    .counter
+                    .with_iso_area(
+                        runs,
+                        FlashArea {
+                            pixels,
+                            ..FlashArea::default()
+                        },
+                    )
+                    .pixels
+            })
     }
 
     /// The pixels with at least `runs` runs within the counting window that
@@ -727,6 +745,7 @@ impl CountedFrame<'_> {
             self.counted.arrival.window_from,
             self.bands,
         );
+        let area = self.stage.counter.with_iso_area(runs, area);
         self.measurements.areas.push((runs, area));
         area
     }
@@ -785,6 +804,7 @@ impl CountedFrame<'_> {
             self.stage
                 .counter
                 .flash_area(runs, self.counted.arrival.window_from, self.bands);
+        let area = self.stage.counter.with_iso_area(runs, area);
         self.measurements.areas_under.push((runs, area));
         area
     }
@@ -1185,6 +1205,13 @@ impl Analyzer {
                         target.area_checks.push(check);
                     }
                 }
+            }
+            if self.countings[index].merge_interval
+                == crate::rule_set::ISO_9241_391.luminance_flash.merge_interval
+            {
+                self.countings[stand_in.unwrap_or(index)]
+                    .counter
+                    .retain_iso_starts();
             }
             self.countings[index].stand_in = stand_in;
         }
@@ -1923,9 +1950,12 @@ impl Analyzer {
                     );
                 }
             }
-            let stand_in = &self.countings[stand_in];
+            let stand_in = &mut self.countings[stand_in];
             // A stage that merges fast flashes keeps no close leading edges.
-            let counter = stand_in.counter.clone().without_leading_edges();
+            let counter = stand_in.counter.separate_for_merging(
+                Some(merge_interval)
+                    == crate::rule_set::ISO_9241_391.luminance_flash.merge_interval,
+            );
             let admitter = stand_in.admitter.clone();
             let stage = &mut self.countings[index];
             stage.counter = counter;

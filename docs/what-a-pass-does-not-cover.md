@@ -48,7 +48,8 @@ other sequences of the same game or program.
 
 The texts themselves let through some video that studies found provocative for a few patients:
 steady flashing three times a second or less, flashes a little under the critical difference on a
-dark screen, flashing at 65 a second or faster under ISO and at about 67 or faster under Trace,
+dark screen, steady intervals at 65 flashes a second or faster under ISO (their onset can still fail)
+and at about 67 or faster under Trace,
 colour changes without a saturated red, a flash under the area limit on a large or close screen
 ([issue 555](https://github.com/martinfrancois/seizurecheck/issues/555)), and SDR content on
 screens brighter than the 200 cd/m2 the measurement assumes. These are not stricter readings of a

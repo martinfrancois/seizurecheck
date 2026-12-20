@@ -4,7 +4,7 @@ use core::num::NonZeroU64;
 
 use seizurecheck_core::analysis::{Analysis, Analyzer, Failure, Verdict};
 use seizurecheck_core::frame::Frame;
-use seizurecheck_core::rule_set::{FlashKind::Red, RuleSet, WCAG_2_3_1};
+use seizurecheck_core::rule_set::{FlashKind::Red, ISO_9241_391, RuleSet, WCAG_2_3_1};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{ColourEncoding, Mask, VideoDefinition};
@@ -364,6 +364,34 @@ fn slow_red_uses_the_configured_whole_frame_area() {
     assert!(!ids.contains(&"wcag-concurrent-flash-area"));
     assert_eq!(failure.window, None);
     assert_eq!(failure.area_pixels, failure.region_pixels);
+}
+
+#[test]
+fn iso_counts_two_quick_returns_after_five_slow_red_legs() {
+    // Each nine-step leg takes 153 ms. Only the last two changes fit the sampled
+    // comparison and the return is within 1/65 s of the fifth slow crossing.
+    let colours = (0..=45).map(slow).chain([RED, slow(9)]).collect();
+    let video = Video::full_frame(RATE, colours).definition();
+    let times: Vec<_> = (0..=45).map(|i| i * 17).chain([769, 773]).collect();
+    let analysis = analyse_at_milliseconds(&video, &times, &[ISO_9241_391]);
+    let failure = one_red(&analysis);
+    assert_eq!((failure.start.frame, failure.end.frame), (47, 47));
+}
+
+#[test]
+fn iso_excludes_the_130th_red_crossing_until_the_first_leaves_the_second() {
+    // Frame 130 completes 130 changes. No more arrive. At frame 145 the first
+    // crossing is a second old and the remaining 129 count again.
+    let changes: Vec<_> = (1..=130).collect();
+    let colours = toggling(RED, [255, 0, 220], &changes, 146);
+    let video = Video::full_frame((144, 1), colours).definition();
+    let analysis = analyse(&video, &[ISO_9241_391]);
+    let spans: Vec<_> = analysis.results[0]
+        .failures
+        .iter()
+        .map(|f| (f.kind, f.start.frame, f.end.frame))
+        .collect();
+    assert_eq!(spans, [(Red, 7, 129), (Red, 145, 145)]);
 }
 
 #[test]

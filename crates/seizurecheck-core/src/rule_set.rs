@@ -32,6 +32,7 @@ pub use interpretation::{
 };
 pub(crate) use interpretation::{MOTION_COUNTS_AS_FLASHING, SYNCHRONIZED_RED_PACING};
 pub use iso_9241_391::ISO_9241_391;
+pub(crate) use iso_9241_391::ISO_UNCOUNTED_RUNS;
 pub use itu_r_bt1702::ITU_R_BT1702_3;
 pub use nhk_jba::NHK_JBA_2020;
 pub use ofcom_annex_1::OFCOM_ANNEX_1;

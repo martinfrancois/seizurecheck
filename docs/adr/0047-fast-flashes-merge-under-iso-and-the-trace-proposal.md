@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Fast flashes merge under ISO 9241-391 and the Trace proposal only
 
+Narrowed by [ADR 0456](0456-iso-counts-short-bursts-and-merges-fast-flashes.md), which also counts each run in short bursts under ISO.
+
 ## Context and Problem Statement
 
 ISO 9241-391 5.2.1 limits flashes to more than 3 and fewer than 65 in any second. The Trace 2024
