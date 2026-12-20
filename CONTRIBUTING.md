@@ -115,6 +115,8 @@ CI runs the same checks on Linux, and builds and tests on macOS and Windows as w
 Markdown files changed.
 [Local CI and platforms](docs/agents/local-ci.md) has the details, including how to run one
 command and how to work without a container.
+[Reusing a Rust build](docs/agents/local-ci.md#reusing-a-rust-build) explains when to keep
+one checkout and how to share a compiler cache across trusted checkouts.
 
 ## Where things are
 
