@@ -2179,7 +2179,9 @@ impl LazyRedShare {
                         let uses_red = r.kinds[1].cohorts.contains(&c_idx);
                         !uses_lum
                             && (!uses_red
-                                || (r.kinds[1].kind == FlashKind::Red
+                                // A tier decides on this frame, before red replay.
+                                || (r.rule_set.relaxed_tier.is_none()
+                                    && r.kinds[1].kind == FlashKind::Red
                                     && r.rule_set.id != RuleSetId::Trace2024
                                     && r.kinds[1].cohorts.last() == Some(&c_idx)
                                     && r.window.map_or(fpx, Window::pixels)
@@ -12916,6 +12918,45 @@ mod tests {
             }
         }
         parallel.finish(None).expect("finish").expect("resolved")
+    }
+
+    #[test]
+    fn a_tier_needs_the_gradual_red_transition_before_replay() {
+        use crate::analysis::Limit;
+        use crate::photometry::SdrVideoDisplay;
+        use crate::rule_set::NHK_JBA_2020;
+
+        let mut rule = NHK_JBA_2020;
+        rule.sdr_video_display = SdrVideoDisplay::OfcomTable;
+        rule.red_flash.single_channel_extrema = false;
+        // One pixel changes gradually from red to magenta, then joins
+        // the gentle luminance flashes. Only the red-share test sees it.
+        let frames: Vec<_> = (0..60)
+            .map(|i| {
+                make_rgb_frame(64, 32, i, 30, |row, col| {
+                    let dark = i >= 15 && ((i - 15) / 2).min(6) % 2 == 0;
+                    if row == 0 && col == 0 {
+                        if dark {
+                            [185, 0, 180]
+                        } else {
+                            [255, 0, u8::try_from(i.min(10) * 255 / 10).expect("blue")]
+                        }
+                    } else if dark {
+                        [108; 3]
+                    } else {
+                        [142; 3]
+                    }
+                })
+            })
+            .collect();
+        let mut sampled = rule;
+        sampled.red_flash.red_share_extrema = false;
+        assert_eq!(run_eager(&[sampled], &frames).results[0].failures, []);
+        let expected = run_eager(&[rule], &frames);
+        assert_eq!(expected.results[0].failures[0].limit, Limit::Flashes);
+        let (parallel, _, _) = run_parallel_seq_retry(&[rule], &frames, 4);
+        assert_eq!(parallel.results[0].failures, expected.results[0].failures);
+        assert_eq!(parallel, expected);
     }
 
     #[test]

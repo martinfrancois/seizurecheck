@@ -160,7 +160,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "a079d183e6e61dac829a97c09fbda53619b3e3a410fb13725de2935fa2aa273e",
+        "20f95cdba8ee7bde2f481111602513ac7fda066b532bf84921824fac1c889532",
     ),
     (
         Case {
@@ -177,7 +177,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "73b490dbadad1705c631726f8f529ac61f63dd5863522883069e6e701401bda7",
+        "e6422df009a1545080d7e277700ad86a2b2c43b1a1f333cf9c886be1715e9e0e",
     ),
     (
         Case {
@@ -194,7 +194,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "80d73ac510cd643532729907005419cc01399fd1aef3a25c98abc8dd5ac14aae",
+        "14ec90036ee2f222fcd646d0fd257cfd8f86ffa7ad0a91038f29e2e7667fbfd4",
     ),
     (
         Case {
@@ -211,7 +211,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "31f9821f7284ac0dc6a6d48ddd59fcc45333ef072c1d82ed25f3430d2e505122",
+        "d78e7bfe4857fb312a41afcaae0558f85fa3cbf63f713f508376220bf41d8f9e",
     ),
     (
         Case {
@@ -228,7 +228,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "b14673b3b4e52f0c30dbf1e6a52e09a18c39c3e43197b03e5703a406e1af036e",
+        "c06efedc1099ed9b7e7971b89bd62f58fc68ca62d3a4954e6814766872d5bf9e",
     ),
     (
         Case {
@@ -245,7 +245,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 80,
             fast_flashes_merge: false,
         },
-        "8ad3800d09ca60bf2a54f8e7eb3d600a6628ca534ee0e293b22534d86f6247dc",
+        "4dbc934890d7265e05fb244aac650193d727031864dc81af0a41cd27acc87f77",
     ),
     (
         Case {
@@ -262,20 +262,20 @@ const PINNED: [(Case, &str); 7] = [
             frames: 70,
             fast_flashes_merge: false,
         },
-        "96926aa2d73a82ca8776382d56ca8299cc605c4e443e2df67b885bb24cfffef5",
+        "4cf705d6687ea94c96adc16fe1016a5544b61f29cd7c7ff962e501e3a12683cd",
     ),
 ];
 
 /// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order.
 /// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
-    "debece9764b5ece7ed3c64aa12430bac8197cb2a9b76fe444c0f4c77c164b04b",
-    "0dcd24dbd6affc263ddedffd102e41f399b17b60771e488f5e74a5ad63fcff5f",
-    "e79dd18e3ef984d62d985dec7706d70f3effabc0e9470ccd33a90a715e57884f",
-    "2f24110c0648958cc4e854d4105f0731133e49bf0035bef81b0c8d235b7a4e3f",
-    "c9b039423fbca8168ea00b29a9099490ef8a751f1787258779b526329c76a530",
-    "f75ef8c105ff6055aa7a43d1a4bd316f56daccd5f932e5026b3033ae3cd4b3c4",
-    "22010c5333a739bcf496a1b2139dc01b912752d10d87cd41bece17e99189c9d9",
+    "fcb5912fb47a643241a74aec248097606ea582a3e27980fc92ecf5961947f8b5",
+    "cd49047166750931fa25181851e9689a4f482e392ba566f99654aa62cf6364d8",
+    "9957e4cabeca435006c4901c04fe97c1e3ef1e02193afad1758b315ae8968b34",
+    "241faa60098d2cc9c68811a2666c5ad58b66daf08f4f2b75a11953bd1e95bf64",
+    "f6a8209b1806be141addd21368e397d130143a63588d622c202ba9f0905c0a72",
+    "5cdadff322f5b5e344f9e31c4db10847049e1f827c97db4dd5684f4e6146aced",
+    "eb16e584d0377b1cd8ec391335b521bf861bd717e6b34debd067c5f344fbf892",
 ];
 
 /// The SHA3-256 digest of everything the results of an analysis hold, and of their flash

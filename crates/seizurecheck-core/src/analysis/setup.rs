@@ -33,7 +33,7 @@ use super::rule_state::{
 };
 use super::spans::{Counts, Gate, Spans};
 use super::stages::{CriticalStandIn, Detection, GradualRed};
-use super::tier::TierState;
+use super::tier::{RedHistory, TierState};
 use super::{Analyzer, PatternStage};
 
 /// The reading of luminance transitions one state of a rule set counts, the
@@ -53,6 +53,7 @@ pub(super) struct Lengths {
     pub(super) detections: usize,
     pub(super) red_detections: usize,
     pub(super) red_cohorts: usize,
+    pub(super) tier_red: usize,
     pub(super) countings: usize,
     pub(super) patterns: usize,
 }
@@ -116,6 +117,7 @@ impl Analyzer {
             detections: Vec::new(),
             red_detections: Vec::new(),
             red_cohorts: Vec::new(),
+            tier_red: Vec::new(),
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
@@ -220,6 +222,7 @@ impl Analyzer {
             detections: Vec::new(),
             red_detections: Vec::new(),
             red_cohorts: Vec::new(),
+            tier_red: Vec::new(),
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
@@ -344,9 +347,51 @@ impl Analyzer {
                 ..readings[0]
             });
         }
+        let first = self.rules.len();
         for reading in readings {
             self.add_rule_state(rule_set, reading, selection, numbers, level, band, pixels);
         }
+        if let Some(tier) = rule_set.relaxed_tier {
+            let red_history = self.tier_red_history(first);
+            for state in &mut self.rules[first..] {
+                if state.red_test == RedTest::Own {
+                    state.tier = Some(TierState::new(
+                        tier,
+                        tier.strength_for(numbers),
+                        pixels,
+                        state.evaluated.clone(),
+                        red_history,
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Both luminance readings use all the rule's red tests, including the
+    /// second test in BT.709 primaries when the content calls for it.
+    fn tier_red_history(&mut self, first: usize) -> usize {
+        let mut detections = Vec::new();
+        for state in &self.rules[first..] {
+            detections.push(state.red_detection);
+            for &index in &state.kinds[1].cohorts {
+                detections.push(self.red_cohorts[index].settings.detection);
+            }
+        }
+        detections.sort_unstable();
+        detections.dedup();
+        if let Some(index) = self
+            .tier_red
+            .iter()
+            .position(|history| history.detections == detections)
+        {
+            return index;
+        }
+        let index = self.tier_red.len();
+        self.tier_red.push(RedHistory {
+            detections,
+            ..RedHistory::default()
+        });
+        index
     }
 
     /// Adds the state of `rule_set` that counts luminance transitions under
@@ -448,13 +493,7 @@ impl Analyzer {
             red_detection,
             window,
             kinds,
-            tier: rule_set
-                .relaxed_tier
-                .filter(|_| judges_luminance)
-                .map(|tier| {
-                    let strength = tier.strength_for(numbers);
-                    TierState::new(tier, strength, pixels, evaluated.clone())
-                }),
+            tier: None,
             scene,
             pattern,
             extended: rule_set
@@ -533,6 +572,7 @@ impl Analyzer {
             detections: self.detections.len(),
             red_detections: self.red_detections.len(),
             red_cohorts: self.red_cohorts.len(),
+            tier_red: self.tier_red.len(),
             countings: self.countings.len(),
             patterns: self.patterns.len(),
         }

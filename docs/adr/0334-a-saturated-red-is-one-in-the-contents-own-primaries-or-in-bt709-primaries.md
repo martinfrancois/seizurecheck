@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A saturated red is one in the content's own primaries or in BT.709 primaries
 
+Narrowed by [ADR 0407](0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md):
+a red transition under the BT.709 test alone can rule out the NHK/JBA relaxed tier and
+suppress the warning for that use.
+
 ## Context and Problem Statement
 
 [ADR 0048](0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) takes the red

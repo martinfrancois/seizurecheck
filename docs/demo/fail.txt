@@ -14,7 +14,7 @@ $ seizurecheck teaser.mp4
                                               56.2% of the frame (max 25%)
 ✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 7+ transitions a
                                               second (more than 6), runs of more than 40 cd/m2 on
-                                              55.4% of the frame (max 25%)  +2 more failures
+                                              55.4% of the frame (max 25%)  +3 more failures
 
 Screen       assumed 1920×1080 full screen, patterns seen from 3.2–9 screen heights away
              set yours (example): --screen 23in --distance 71cm

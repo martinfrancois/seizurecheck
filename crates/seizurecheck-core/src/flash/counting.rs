@@ -9108,6 +9108,29 @@ impl BandRing<'_> {
             .unwrap_or(0)
     }
 
+    /// Read the current tile while the runs still describe this frame. Later
+    /// changes in the same batch can displace runs in the packed history.
+    pub(crate) fn tier_pixel(
+        &self,
+        pixel: usize,
+        place: usize,
+        number: FrameNumber,
+        from: FrameNumber,
+    ) -> Option<bool> {
+        if let Some(bs) = self.bs.as_deref() {
+            return bs.tier_pixel(self.bs_blk0 * RING_BLOCK + pixel, place + 1, number, from);
+        }
+        let block = pixel / RING_BLOCK;
+        let index = if self.uniform[block] {
+            block * RING_BLOCK
+        } else {
+            pixel
+        };
+        let slot = self.heads[index];
+        let run = unpack_run(slot.head, slot.last, place);
+        (run.frame() >= from).then(|| run.started_after_a_pause())
+    }
+
     /// Captures the exact tile-local failure snapshot (`area` with all four `under`
     /// lenient counts, optional `Boxes` transition counts, and optional NHK relaxed-tier
     /// fast area, strengths, run-start flags, and all four `flashing_since` dates) while
@@ -15925,6 +15948,22 @@ mod tests {
 }
 
 impl Counter {
+    /// Like the tile query, with the full counter available after a streaming frame.
+    pub(crate) fn tier_pixel(
+        &self,
+        pixel: usize,
+        place: usize,
+        number: FrameNumber,
+        from: FrameNumber,
+    ) -> Option<bool> {
+        if !self.bs.is_empty() {
+            let len = self.width as usize * crate::bands::BAND_ROWS;
+            return self.bs[pixel / len].tier_pixel(pixel % len, place + 1, number, from);
+        }
+        let run = self.run_at(self.representative(pixel), place);
+        (run.frame() >= from).then(|| run.started_after_a_pause())
+    }
+
     #[expect(
         clippy::too_many_lines,
         clippy::needless_bitwise_bool,

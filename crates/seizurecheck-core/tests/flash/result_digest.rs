@@ -60,8 +60,8 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        1,
-        "9b6c70a249f1f667537718fb2dde3c7b6e21be23f7fe38e6a41b4300456d980d",
+        2,
+        "261a519a8b4fabe1405979b1337270bd497ec4bff59cb9b8f3b25e02e4f2208a",
     ),
 ];
 
@@ -107,7 +107,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        "21d63876ad04a42d75af6e5af5dc1c0450619841a75e2eff845f7293cabeb003",
+        "194f0fd68130f6266a34d3841bd44cb64ff1726146754b32a874f456a93cca32",
     ),
 ];
 

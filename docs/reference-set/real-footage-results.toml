@@ -5,7 +5,7 @@
 [clips."Arm-Stroboscope_RaumZeitPiraten.mp4"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -13,7 +13,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."DOD_100849516-720x406-800k.mp4"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -21,7 +21,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."DOD_100849516-720x406-800k.mp4 from 1:00 to 1:10"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -29,7 +29,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."DOD_100849516-720x406-800k.mp4 from 2:21 to 2:36"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -37,7 +37,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."DOD_100849516-720x406-800k.mp4 from 3:04 to 3:11"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -45,7 +45,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."DOD_100849516-720x406-800k.mp4 from 3:29 to 3:36"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -53,7 +53,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."Lightningblackout1.webm"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -61,7 +61,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."Lightningstorm01.webm"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -69,7 +69,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."Lightningstorm01.webm from 0:59 to 1:13"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -77,7 +77,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."Lightningstorm01.webm from 2:00 to 2:10"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -85,7 +85,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."Lightningstorm01.webm from 3:11 to 3:18"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -93,7 +93,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."arctic-ice-graphics-50fps.webm"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -101,7 +101,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."big-buck-bunny-fade-to-black-1080p30.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -109,7 +109,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."big-buck-bunny-fast-cuts-1080p30.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -117,7 +117,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."big-buck-bunny-forest-2160p60.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -125,7 +125,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."big-buck-bunny-meadow-1080p60.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -133,7 +133,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."bird-720p.webm"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -141,7 +141,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."bouncing-beach-ball.png"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -149,7 +149,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."car-park-portrait-25fps.mpg"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -157,7 +157,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."cosmos-laundromat-4k-10bit.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -165,7 +165,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."dog-cart-1947-4x3.mpg"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -173,7 +173,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."fence-line-prairie.webm"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -181,7 +181,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."iss-lab-interlaced-sd.mpg"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -189,7 +189,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."jwst-structure.gif"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -197,7 +197,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."lucy-dinkinesh-approach-10fps.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -205,7 +205,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."lucy-dinkinesh-approach.avif"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -213,7 +213,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."lucy-spacecraft-portrait.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -221,7 +221,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."sea-waves-pier.webm"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -229,7 +229,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."simple-animated-clock.webp"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -237,7 +237,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."sintel-cave-dark.mkv"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -245,7 +245,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."sintel-credits-slow-fade.mkv"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -253,7 +253,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."tears-of-steel-bridge-daylight.mov"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
@@ -261,7 +261,7 @@ wcag-2-3-1 = { verdict = "pass", analysis_version = 2 }
 [clips."tears-of-steel-credits-crawl.mov"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -269,7 +269,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears-of-steel-dark-interior.mov"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -277,7 +277,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears-of-steel-street-pan.mov"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -285,7 +285,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -293,7 +293,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 0:08 to 0:17"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -301,7 +301,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 0:44 to 0:58"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -309,7 +309,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 10:39 to 11:41"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -317,7 +317,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 11:49 to 12:01"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -325,7 +325,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 1:23 to 1:33"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -333,7 +333,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 2:37 to 2:47"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -341,7 +341,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 2:51 to 3:01"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -349,7 +349,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 3:25 to 3:35"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -357,7 +357,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 3:43 to 4:07"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "pass", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -365,7 +365,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 4:18 to 5:00"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -373,7 +373,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 5:05 to 5:13"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -381,7 +381,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 5:28 to 5:40"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -389,7 +389,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 6:24 to 6:41"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -397,7 +397,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 6:53 to 7:03"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -405,7 +405,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 7:11 to 8:28"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -413,7 +413,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 8:38 to 8:51"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "fail", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "fail", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "fail", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -421,7 +421,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 8:58 to 9:07"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -429,7 +429,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 9:27 to 9:37"]
 iso-9241-391 = { verdict = "pass", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "pass", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
@@ -437,38 +437,38 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 [clips."tears_of_steel_720p.mov from 9:51 to 10:24"]
 iso-9241-391 = { verdict = "fail", analysis_version = 1 }
 itu-r-bt1702-3 = { verdict = "pass", analysis_version = 1 }
-nhk-jba-2020 = { verdict = "pass", analysis_version = 1 }
+nhk-jba-2020 = { verdict = "pass", analysis_version = 2 }
 ofcom-annex-1 = { verdict = "fail", analysis_version = 1 }
 trace-2024 = { verdict = "fail", analysis_version = 1 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 2 }
 
 [report_digests]
-"Arm-Stroboscope_RaumZeitPiraten.mp4" = "a1b39beab195456a01528bf87abe7c47b824bd53bef3d48b54bb75b17b608614"
-"DOD_100849516-720x406-800k.mp4" = "5247f3784b894e0ff1847bb3327552fe92a31bb1f7097bc92667ad2eb46cd3cc"
-"Lightningblackout1.webm" = "7a42b6d902c51a7044d398a4d9b9396e42d5877a72aae597a8ab07e7c7d96ec5"
-"Lightningstorm01.webm" = "496dc0144290407c01d7f2b92b28db150d8b38969fde81b58cd9f7721eaa4d50"
-"arctic-ice-graphics-50fps.webm" = "a368aef09639be093c4a595cb34ad2dd85dfe6f920299f6ebaa19938df138334"
-"big-buck-bunny-fade-to-black-1080p30.mp4" = "c5d8680f6a7327d7a89aa170a1bd41a6e828c5d5461dc947f9752855fa568653"
-"big-buck-bunny-fast-cuts-1080p30.mp4" = "a8b8a72f1294d4678fdf5778e3d736f8d546e07d94539e0accd0bbcd56c6b748"
-"big-buck-bunny-forest-2160p60.mp4" = "b4bff61d35a52710b8103da06c2c9004129860a5594b42c973e79537f62ad785"
-"big-buck-bunny-meadow-1080p60.mp4" = "622bf1fc7060b40a8ceb43778a47157c4c1d359cd1d89b1378675d3e0a427ef6"
-"bird-720p.webm" = "29fc19dda83904cdb7a85da71b42cfb90a7269ce43205f0c1d8190ae660b254b"
-"bouncing-beach-ball.png" = "70075951c69f8b22918b17b22fb96c578b021af5596381f9ab667cacf913b75d"
-"car-park-portrait-25fps.mpg" = "e97120a59512b3771edbd242344564e564fa71a574e23da838f2119d381bd84a"
-"cosmos-laundromat-4k-10bit.mp4" = "57501f5b77b79fdb86a9ebc61972b14f0976cb7864c1530179e99d82fa357cfc"
-"dog-cart-1947-4x3.mpg" = "389e8a799d431bc4c4866f7bb0d90c9b22f51acc55ea95bef12bc07773ad0988"
-"fence-line-prairie.webm" = "f618213b30c2560788c4c234802faaed5da7e43a899cb15bdc82b1c01e59d357"
-"iss-lab-interlaced-sd.mpg" = "0d8a7edce8c9a87e03abbcb7981467f6ae7bdb2bb50691297fb85ef257b675bb"
-"jwst-structure.gif" = "c8170b3be45a2c8e945a67d7b9b885b10a8a41adaf9b3056f2d9e52c94d3dfd6"
-"lucy-dinkinesh-approach-10fps.mp4" = "5c695a17edebc60b71fe8f0f966cffa555935d7965188d54d304872a0ab1efb6"
-"lucy-dinkinesh-approach.avif" = "7442af3db506bf907bcb127d0042f3ac17b96b04f696ced5f042a50aa5adaa41"
-"lucy-spacecraft-portrait.mp4" = "fa141da6857ebe5dbada09f24b68eefd5c354203e8813315a64b61b48c321ac4"
-"sea-waves-pier.webm" = "99d6ef546822138c690d970d2a3e4964f7dc9571681b6a7bd8feaa89e455d0af"
-"simple-animated-clock.webp" = "54e70c40333fd31cf15ce9957e55001b632f174c0167f379f15c17d5195ac205"
-"sintel-cave-dark.mkv" = "ae11cca910830d94bff5dc378a503f8f2fab9f0f5a86856dd397144ec79b7bab"
-"sintel-credits-slow-fade.mkv" = "eaafa1f4882993fb9c6d6050cdd46ab0e4129a8be3532fbcddc947ff06433f92"
-"tears-of-steel-bridge-daylight.mov" = "e1b1f73e205a00ec610230480527636d2e815a239747506d743e369be0300cf2"
-"tears-of-steel-credits-crawl.mov" = "2d534ffe643b47ab99ad599bcd10b04de5ca2efeff7bb09308e33dfe1f49ae6b"
-"tears-of-steel-dark-interior.mov" = "10709b32f5da145e76f2e13113e221e8e0c8e3787cf3d0cd8d5be1e243818127"
-"tears-of-steel-street-pan.mov" = "0da82dac4e33e2a7abb232c198d4edaa26a733772473523c8e31b529867109ed"
-"tears_of_steel_720p.mov" = "a5e5fc461d03d96bf10a265504a996eb149a2b15f06c97e263ab85bea123411f"
+"Arm-Stroboscope_RaumZeitPiraten.mp4" = "c40c1f0ed0c02257b6da6d0cd75a17aee11a5dead21b405d0496eaf9bf39cf91"
+"DOD_100849516-720x406-800k.mp4" = "e8a7be333c7b6b33a324ad71d553ac0ff920d6c56fcce9b26ebc35462dd72673"
+"Lightningblackout1.webm" = "cec9e12cfda61fcff1abda1317f610e774d96f75e5da11a7c504ceb4d22cf9bd"
+"Lightningstorm01.webm" = "01aea4b96016edf124e2fff154c8209c4b4e7079624f48dc3c9add8d2674c44d"
+"arctic-ice-graphics-50fps.webm" = "0f541e0ea4d1c231e29869d9f685411ec12bf37afbe3a54b07fc38e7e2f7c735"
+"big-buck-bunny-fade-to-black-1080p30.mp4" = "baf1a823892500c71447696ee550ea0a1627a18c788c3e99fb1bff235e3df541"
+"big-buck-bunny-fast-cuts-1080p30.mp4" = "41fef0ed7e4a7214c64cc163c6f9c9a0e6c497d3f99d09efd68a0da254f67d8f"
+"big-buck-bunny-forest-2160p60.mp4" = "3f112cba5969d30abde020613b0a44350438fc6b3394f385768f1b67397704c4"
+"big-buck-bunny-meadow-1080p60.mp4" = "21be68d772e9b35aa772039a41671a036f41357cc1b9ed54f37ef1c8e8b8c05b"
+"bird-720p.webm" = "8702cdc59c51167b3641c4eea4970a6caa49866b16424123b951e29ba267a435"
+"bouncing-beach-ball.png" = "87eb71a4fa8ab3db546cdeb94bb72db4d550edd4b40cfebdaeeae08e4c205bd2"
+"car-park-portrait-25fps.mpg" = "ec2d1086d7a781de11068891c6fa4772a5d67a54b1d89dfc73bfa2d64a887ba8"
+"cosmos-laundromat-4k-10bit.mp4" = "54b1af5b42824bd04e4021f18814eeda61b62924ecf04075e46617371bf422bb"
+"dog-cart-1947-4x3.mpg" = "dd2b2eec3e89dc834b8cc4ac2405d79ee43a58dac9cbb7242f96d14562a11943"
+"fence-line-prairie.webm" = "e178054233787e75f1f066aa8e9647dfb984ba2c8de9717b28a9ce2c75c64d0b"
+"iss-lab-interlaced-sd.mpg" = "74831791b5ed1a2b703036e9f10111be6f87b8c03cf4f003fb924d0f704bd436"
+"jwst-structure.gif" = "196676e13cd9ef4433e15b7ad7e3cf62fc3e9679131404ac869f1ed1e5af7bb1"
+"lucy-dinkinesh-approach-10fps.mp4" = "96e34ee6b042969cb6c07334952fcf28c32d4e6502abbe7de5f372ee97367022"
+"lucy-dinkinesh-approach.avif" = "f0d774f7588b3aa1310f02112c1668566ca4f04987219e0e26dac9668accc006"
+"lucy-spacecraft-portrait.mp4" = "5d936e6771dac3c34dc8a3926bb0101246c6cf7630e2ff2862c5957442bd9b9e"
+"sea-waves-pier.webm" = "7115044c7f036377158da60e63ccfb22fd3ca7710f5a3c25acef5606289abed4"
+"simple-animated-clock.webp" = "86ec0d17ed923f865d278e43d21de20dde79cabd72427d18dd1fce29df75ab1a"
+"sintel-cave-dark.mkv" = "82fa8e6999213d927b069a22db656e7360091ac8c3ffaa1050f15ea929f0e072"
+"sintel-credits-slow-fade.mkv" = "bc27e476ffa91c3c2132ef69d78d2c4e7b80358b24e72a276e82e66fb08a630b"
+"tears-of-steel-bridge-daylight.mov" = "9a2ffb61d195bb11b6ee8c721151b640fc5b9dafbcf22176f60a27828702a869"
+"tears-of-steel-credits-crawl.mov" = "7de1ee826fb9794415feb88a4683954057b128de921a86e5f3b17d96a30e3cc3"
+"tears-of-steel-dark-interior.mov" = "446dedd21c1045a17925cc54d4ce7214e8b02a07ec1bcf03ff85c85544c80206"
+"tears-of-steel-street-pan.mov" = "73f283164a273309077d7a79dd8d1c93dd876e4d2a5772034d87dba6968ea3fa"
+"tears_of_steel_720p.mov" = "87b55bcbe6e611ec8b6b17a5b79b2aa473be4d017131bf96a571969227d396ab"

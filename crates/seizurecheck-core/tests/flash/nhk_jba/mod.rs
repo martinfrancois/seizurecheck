@@ -6,6 +6,7 @@ mod critical_difference;
 mod frame_rates;
 mod hdr;
 mod red;
+mod red_in_relaxed_tier;
 mod relaxed_tier;
 mod results;
 mod scene_changes;
@@ -23,6 +24,9 @@ use crate::support::{Video, analyse, analyse_at_milliseconds};
 pub enum Broken {
     /// Rule 1 (1): more than 3 red flashes within one second.
     RedFlashes,
+    /// Rule 1 (3): more than 3 luminance flashes within one second where vivid
+    /// red is present in the flash area and denies the relaxed tier.
+    LuminanceFlashes,
     /// Rule 1 (3): more than 5 flashes within one second.
     RelaxedFlashes,
     /// Rule 1 (3): a luminance change above 40 cd/m2.
@@ -82,6 +86,7 @@ fn result_with(analyse: impl Fn(&[RuleSet]) -> Analysis) -> RuleSetResult {
 pub fn broken(failure: &Failure) -> Broken {
     match (failure.kind, failure.limit) {
         (FlashKind::Red, Limit::Flashes) => Broken::RedFlashes,
+        (FlashKind::Luminance, Limit::Flashes) => Broken::LuminanceFlashes,
         (FlashKind::Luminance, Limit::RelaxedFlashes) => Broken::RelaxedFlashes,
         (FlashKind::Luminance, Limit::RelaxedStrength) => Broken::RelaxedStrength,
         (FlashKind::Luminance, Limit::RelaxedDuration { .. }) => Broken::RelaxedDuration,

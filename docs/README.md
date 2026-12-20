@@ -274,7 +274,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709
   primaries, and the red rule is read under each of the two tests apart, so that a red that
   counts in a BT.709 file counts as the same light in a wide-gamut one, apart from rounding at
-  the limits, and no file that failed before passes
+  the limits, and no file that failed before passes, narrowed by ADR 0407
 - [ADR 0067](adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md):
   red detection keeps code values and measures chromaticity only where it needs it, narrowed by
   ADR 0323
@@ -285,7 +285,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0210](adr/0210-red-distances-are-compared-on-the-exact-fractions.md): a red distance is
   compared on the exact fractions u' and v' are, not on their rounding
 - [ADR 0049](adr/0049-flash-area-windows-scale-with-the-frame.md): flash area windows scale with the frame, narrowed by ADR 0367
-- [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211 and ADR 0338
+- [ADR 0050](adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md): the NHK/JBA limits in cd/m2, the relaxed tier and scene changes, narrowed by ADR 0211, ADR 0338 and ADR 0407
+- [ADR 0407](adr/0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md): vivid red inside the luminance flash area refuses the NHK/JBA relaxed tier and fails rule 1 (3) at the three-flash limit
 - [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene
   change continues the one before only when at least 80% of the frame goes the same way in both,
   so an inversion with parts in both directions always counts
@@ -336,7 +337,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
   by ADR 0165
-- [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning
+- [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
 - [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118

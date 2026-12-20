@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A failure names the limit it breaks, and a pass through a relaxed tier is a warning
 
+Narrowed by [ADR 0407](0407-vivid-red-inside-the-flash-area-refuses-the-nhk-jba-relaxed-tier.md):
+a use of the NHK/JBA relaxed tier draws no warning if a red transition rules out the tier
+on any frame of that use.
+
 ## Context and Problem Statement
 
 A failure is one unbroken span of frames with the kind of flash and the clause it breaks
