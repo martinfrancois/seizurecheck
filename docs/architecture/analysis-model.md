@@ -453,14 +453,24 @@ range, and the intervals the first transitions looked back over, and then report
 failures the whole video has on the range's frames
 ([ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)).
 
-### Pacing allowances are consequences
+<a id="pacing-allowances-are-consequences"></a>
+
+### Pacing allowances
 
 ITU-R Guideline 1 accepts flashes whose leading edges are 360 ms or more apart at 50 Hz, or 334 ms
-or more at 60 Hz. Ofcom paragraph 3.1.1 accepts leading edges 9 frames or more apart. seizurecheck has no
-separate test for these. Any seven consecutive transitions hold two edges of the same kind three
-flashes apart. With leading edges at least 334 ms apart those two are at least 1.002 s apart, so
-such a sequence never has seven runs within one second. Ofcom's 9 frames are read as 9 frames of
-the United Kingdom's 25 per second, which is ITU-R's 360 ms (step 1a).
+or more at 60 Hz. Ofcom paragraph 3.1.1 accepts leading edges 9 frames or more apart, read as 9
+frames of the United Kingdom's 25 per second, which is ITU-R's 360 ms (step 1a). seizurecheck has
+no separate test for these, so a pixel fails on its count alone. When the rises and the falls are
+both far enough apart, that follows from the count: any seven consecutive transitions hold two
+edges of the same kind three flashes apart, and with leading edges at least 334 ms apart those
+two are at least 1.002 s apart, so such a sequence never has seven runs within one second. When
+only one direction is far enough apart, seven runs can fall within one second and the pixel
+fails. A leading edge can be a rise or a fall, so the lenient reading accepts a pixel whose runs
+in either direction are each far enough apart. The analysis evaluates it at 334 ms for ITU-R and
+360 ms for Ofcom, measured on the frames' times
+([ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)).
+
+With the rises and the falls both this far apart:
 
 | Frame rate | Leading edges this far apart fail | One frame more passes |
 | --- | --- | --- |
@@ -1224,8 +1234,10 @@ What the code has of this today, and where it differs:
   `verdict_under_lenient_readings`. The variants of `LenientReading` cover the flash and pattern readings that the analysis evaluates.
   Every other interpretation is classed as having no lenient reading to test, as needing a stage of
   the analysis run a second time, or as already applying the more lenient reading. To evaluate them,
-  a run carries a bit for whether it started after a pause, a counting stage of Ofcom keeps the
-  newest close pair of leading edges per direction, and the relaxed tier keeps whether its newest
+  a run carries a bit for whether it started after a pause, a counting stage of ITU-R or Ofcom
+  notes the runs that pixels over the limit drop from their rings
+  ([ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)), one
+  of Ofcom keeps the newest two runs of each direction less than 9 frames apart, and the relaxed tier keeps whether its newest
   strong run started after a pause
   ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
 
@@ -1243,7 +1255,9 @@ What the code has of this today, and where it differs:
   ([ADR 0065](../adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md),
   [ADR 0067](../adr/0067-red-detection-keeps-code-values-and-measures-chromaticity-on-demand.md)).
   A counting stage that Ofcom's rule set uses keeps 8 bytes per pixel more for its close pairs
-  of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)).
+  of leading edges ([ADR 0165](../adr/0165-a-failure-says-which-interpretations-it-rests-on.md)),
+  and one of ITU-R or Ofcom 4 bytes per pixel once a pixel goes over the limit
+  ([ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md)).
   The totals and the measured figures below come from builds before that change and before
   [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md),
   which keeps one frame more: 6 bytes per pixel for the code values and 5 per photometric model.
@@ -1385,7 +1399,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | A transition is dated at the frames in which the pixel changes | step 1b (Trace's synchrony set), kept at every frame rate | [ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md) |
 | Runs count once, dated by their first member, in a half-open second | step 1b | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | A run ends when the pixel's last transition has left the counting window | step 2 | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
-| Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
+| Pacing allowances have no test of their own, so they apply only when the rises and the falls are both far enough apart; Ofcom's 9 frames are 360 ms | stricter reading, its lenient reading evaluated; step 1a | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md), [ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) |
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
 | A flash that moves is counted over the whole frame, by changes that overlap by more than half | step 1 for the limits and for areas lit in turn; stricter reading | [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md) |
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |

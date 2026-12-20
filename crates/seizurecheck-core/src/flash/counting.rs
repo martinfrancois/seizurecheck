@@ -379,22 +379,120 @@ pub(crate) struct Counter {
     last_recorded_frame: FrameNumber,
 }
 
-/// The newest two successive runs of a pixel in each direction that are
-/// closer than a number of frames, for the lenient reading of
-/// `nine-frames-are-360-ms`, see
-/// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`. A
-/// flash's leading edge can be its rise or its fall, so the lenient reading
-/// accepts a pixel whose runs in either direction are far enough apart.
+/// The frames between leading edges that `nine-frames-are-360-ms` weighs
+/// against 360 ms. At 24 and 25 frames per second two runs fewer frames
+/// apart than this are also the ones less than 334 ms or 360 ms apart, see
+/// [`Clock::frames_last`](super::clock::Clock::frames_last).
+pub(crate) const PACING_FRAMES: u32 = 9;
+
+/// The runs a pixel over a limit of 6 transitions needs for its verdict
+/// under the time between leading edges. With 8 runs in a counting window,
+/// each direction has 4 within less than a second, so two of them are less
+/// than a third of a second apart. With 7, only the direction of the second
+/// newest run is open, whose 3 runs the rings hold.
+const PACED_RUNS: usize = 8;
+
+/// The allowances for leading edges far enough apart that a rule set reads
+/// leniently, see
+/// `docs/adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum EdgeAllowance {
+    /// Leading edges a time apart.
+    Time,
+    /// Leading edges a time apart, and a number of frames apart.
+    TimeAndFrames,
+}
+
+/// How many pixels over the limit stay over it under the lenient readings of
+/// the time and of the frames between leading edges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PacedPixels {
+    /// Under each combination of [`RunReadings`], in its order, with
+    /// `leading_edges_apart` read as a time.
+    pub(crate) by_time: [u64; RunReadings::COUNT],
+    /// The same with the allowance weighed in frames of the video too: alone,
+    /// a pixel leaves the flash area when its runs in both directions are
+    /// [`PACING_FRAMES`] apart, and together with the time when those of
+    /// either direction are apart by the time or by the frames.
+    pub(crate) by_frames: [u64; RunReadings::COUNT],
+}
+
+impl PacedPixels {
+    fn join(mut self, other: Self) -> Self {
+        for (kept, other) in self
+            .by_time
+            .iter_mut()
+            .chain(&mut self.by_frames)
+            .zip(other.by_time.iter().chain(&other.by_frames))
+        {
+            *kept += other;
+        }
+        self
+    }
+}
+
+/// The runs at the last ring place of one block of pixels before a frame was
+/// recorded. A pixel that starts a run in the frame drops the one here.
+#[derive(Clone, Debug)]
+struct LeavingRuns {
+    block: usize,
+    runs: [Run; RING_BLOCK],
+}
+
+/// What the rings keep about the leading edges of each pixel for the lenient
+/// readings of [`EdgeAllowance`]. A flash's leading edge can be its rise or
+/// its fall, so those readings accept a pixel whose runs in either direction
+/// are far enough apart.
 #[derive(Clone, Debug)]
 struct LeadingEdges {
+    allowance: EdgeAllowance,
     /// Two runs fewer frames apart than this are close.
     frames: u32,
+    /// The run each pixel dropped last from the last of its 7 places, written
+    /// only while the pixel's block has a pixel over the limit. Any run a
+    /// block dropped otherwise was outside the counting window. Empty until
+    /// the first such block, and with more than 7 places.
+    dropped: Vec<Run>,
+    /// Per band, the blocks that had a pixel over the limit before frame
+    /// `leaving_at`, whose dropped runs are not in `dropped` yet.
+    leaving: Vec<(usize, Vec<LeavingRuns>)>,
+    leaving_at: FrameNumber,
     /// Per pixel and direction, in the order of [`Direction::index`], the
     /// older run of the newest close pair, or [`Run::NONE`]. Runs alternate
     /// within a counting window, so a pair found later has the newer older
     /// run: when this run is older than the window, no close pair in its
-    /// direction lies within it. Empty with `places`.
+    /// direction lies within it. Empty with `places`, and without
+    /// [`EdgeAllowance::TimeAndFrames`].
     close: Vec<[Run; 2]>,
+}
+
+impl LeadingEdges {
+    /// Sets up planes of no runs for `pixels`, the one of the dropped runs
+    /// only when `keep_dropped`.
+    fn empty_planes(&mut self, pixels: usize, keep_dropped: bool) {
+        if self.pair_frames().is_some() {
+            self.close = vec![[Run::NONE; 2]; pixels];
+        }
+        self.leaving.clear();
+        self.dropped = vec![Run::NONE; if keep_dropped { pixels } else { 0 }];
+    }
+
+    fn new(allowance: EdgeAllowance, frames: u32) -> Self {
+        Self {
+            allowance,
+            frames,
+            dropped: Vec::new(),
+            leaving: Vec::new(),
+            leaving_at: 0,
+            close: Vec::new(),
+        }
+    }
+
+    /// The frames below which two runs are close, when unpacked rings keep
+    /// the close pairs.
+    fn pair_frames(&self) -> Option<u32> {
+        (self.allowance == EdgeAllowance::TimeAndFrames).then_some(self.frames)
+    }
 }
 
 /// Cached per-band as-applied flash area for one ring place.
@@ -1265,7 +1363,7 @@ impl Counter {
         width: u32,
         pixels: usize,
         limits: &[u32],
-        leading_edges: Option<u32>,
+        leading_edges: Option<EdgeAllowance>,
     ) -> Self {
         // A pixel has more runs than a limit when the place that many runs
         // back holds one, so a limit is also the index of its place.
@@ -1316,10 +1414,7 @@ impl Counter {
                 .map(|place| AskedPlace { place, newest: 0 })
                 .collect(),
             newest_after_a_pause: 0,
-            edges: leading_edges.map(|frames| LeadingEdges {
-                frames,
-                close: Vec::new(),
-            }),
+            edges: leading_edges.map(|allowance| LeadingEdges::new(allowance, PACING_FRAMES)),
             bs_mode: false,
             bs_track_tile_hist: false,
             bs: Vec::new(),
@@ -1591,8 +1686,10 @@ impl Counter {
         let num_bands = self.bs.len();
         let width = usize::try_from(self.width).expect("width fits usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
-        let edge_frames = self.edges.as_ref().map(|e| e.frames);
+        let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
         let ring = self.ring;
+        let from = self.bs[0].cur_wf;
+        let keep_dropped = self.has_over_limit_to_drop(from);
         self.heads = vec![HeadSlot::NONE; self.pixels];
         self.places = (0..ring)
             .map(|place| {
@@ -1604,11 +1701,10 @@ impl Counter {
             })
             .collect();
         if let Some(edges) = &mut self.edges {
-            edges.close = vec![[Run::NONE; 2]; self.pixels];
+            edges.empty_planes(self.pixels, keep_dropped);
         }
-        self.uniform = (0..num_bands)
-            .map(|b| vec![false; self.bs[b].num_blocks])
-            .collect();
+        let blocks = self.bs.iter().map(|band| band.num_blocks);
+        self.uniform = blocks.map(|blocks| vec![false; blocks]).collect();
         self.block_newest = (0..num_bands)
             .map(|b| {
                 let n = self.bs[b].num_blocks;
@@ -1620,12 +1716,11 @@ impl Counter {
                 bn
             })
             .collect();
-        let mut head_chunks: Vec<&mut [HeadSlot]> = self.heads.chunks_mut(band_pixels).collect();
-        let mut close_chunks: Vec<Option<&mut [[Run; 2]]>> = if let Some(edges) = &mut self.edges {
-            edges.close.chunks_mut(band_pixels).map(Some).collect()
-        } else {
-            (0..num_bands).map(|_| None).collect()
+        let (close, dropped): (&mut [[Run; 2]], &mut [Run]) = match &mut self.edges {
+            Some(edges) => (&mut edges.close, &mut edges.dropped),
+            None => (&mut [], &mut []),
         };
+        let close_chunks = close.chunks_mut(band_pixels).map(Some);
         let mut place_iters: Vec<Vec<&mut [Run]>> = self
             .places
             .iter_mut()
@@ -1650,21 +1745,26 @@ impl Counter {
                 }
             }
         }
+        // The run after the last place, which no ring of 7 places keeps.
+        for (places, dropped) in band_places.iter_mut().zip(dropped.chunks_mut(band_pixels)) {
+            places.push(dropped);
+        }
+        let unpacked = ring + usize::from(keep_dropped);
         let jobs: Vec<_> = self
             .bs
             .iter()
-            .zip(head_chunks.drain(..))
+            .zip(self.heads.chunks_mut(band_pixels))
             .zip(band_places)
-            .zip(close_chunks.drain(..))
+            .zip(close_chunks.chain(core::iter::repeat_with(|| None)))
             .map(|(((bs_band, h), pl), cl)| (bs_band, h, pl, cl))
             .collect();
         if let Some(bands) = bands {
             bands.run(jobs, |(bs_band, h, mut pl, cl)| {
-                bs_band.unpack_to_dense(ring, edge_frames, h, &mut pl, cl);
+                bs_band.unpack_to_dense(unpacked, edge_frames, h, &mut pl, cl);
             });
         } else {
             for (bs_band, h, mut pl, cl) in jobs {
-                bs_band.unpack_to_dense(ring, edge_frames, h, &mut pl, cl);
+                bs_band.unpack_to_dense(unpacked, edge_frames, h, &mut pl, cl);
             }
         }
         for cache in &mut self.decoded {
@@ -1711,7 +1811,11 @@ impl Counter {
             return CloseSource::None;
         };
         if self.direct == 0 {
-            CloseSource::Plane(&edges.close)
+            if edges.pair_frames().is_some() {
+                CloseSource::Plane(&edges.close)
+            } else {
+                CloseSource::None
+            }
         } else {
             CloseSource::Packed {
                 slots: &self.heads,
@@ -1804,11 +1908,33 @@ impl Counter {
                 }
             }
         }
+        let keep_dropped = self.has_over_limit_to_drop(from);
+        let last_place = self.ring - 1;
         if let Some(edges) = &mut self.edges {
-            let frames = edges.frames;
-            edges.close.resize(self.pixels, [Run::NONE; 2]);
-            for (dst, slot) in edges.close.iter_mut().zip(&self.heads) {
-                *dst = unpack_close(slot.head, slot.last, frames);
+            if let Some(frames) = edges.pair_frames() {
+                edges.close.resize(self.pixels, [Run::NONE; 2]);
+                for (dst, slot) in edges.close.iter_mut().zip(&self.heads) {
+                    *dst = unpack_close(slot.head, slot.last, frames);
+                }
+            }
+            if keep_dropped {
+                edges.dropped = self
+                    .heads
+                    .iter()
+                    .map(|slot| unpack_run(slot.head, slot.last, last_place + 1))
+                    .collect();
+                let band_pixels =
+                    usize::try_from(self.width).expect("a width fits") * crate::bands::BAND_ROWS;
+                for (dropped, uniform) in edges.dropped.chunks_mut(band_pixels).zip(&self.uniform) {
+                    for (block, _) in dropped
+                        .chunks_mut(RING_BLOCK)
+                        .zip(uniform)
+                        .filter(|&(_, &uniform)| uniform)
+                    {
+                        let run = block[0];
+                        block.fill(run);
+                    }
+                }
             }
         }
         for slot in &mut self.heads {
@@ -1818,6 +1944,234 @@ impl Counter {
         self.spill_active.clear();
         self.spill_valid = false;
         self.direct = 0;
+    }
+
+    /// Whether some pixel may be over the limit in the counting window from
+    /// `window_from` on while the rings have no place for its eighth run.
+    fn has_over_limit_to_drop(&self, window_from: FrameNumber) -> bool {
+        self.edges.is_some()
+            && self.ring < PACED_RUNS
+            && self.asked[self.ring - 1].newest >= window_from
+    }
+
+    /// Looks at the last place of every block with a pixel over the limit
+    /// before frame `now` is recorded, because a run that starts there drops
+    /// the run at that place. Does nothing while no pixel is over the limit.
+    fn watch_the_last_place(&mut self, now: FrameNumber, window_from: FrameNumber, bands: &Bands) {
+        if self.direct != 0 || self.edges.is_none() {
+            return;
+        }
+        self.settle_dropped_runs(bands);
+        if !self.has_over_limit_to_drop(window_from) {
+            return;
+        }
+        let last = self.ring - 1;
+        let jobs: Vec<_> = bands
+            .of(&self.places[last])
+            .zip(&self.uniform)
+            .zip(&self.block_newest)
+            .enumerate()
+            .filter(|&(band, _)| self.band_newest[band][last] >= window_from)
+            .collect();
+        let leaving = bands.run(jobs, |(band, ((runs, uniform), newest))| {
+            let newest = &newest[last * uniform.len()..][..uniform.len()];
+            let blocks = runs
+                .chunks(RING_BLOCK)
+                .zip(uniform)
+                .zip(newest)
+                .enumerate()
+                .filter(|&(_, (_, &newest))| newest >= window_from)
+                .map(|(block, ((runs, &uniform), _))| {
+                    let mut kept = [runs[0]; RING_BLOCK];
+                    if !uniform {
+                        kept[..runs.len()].copy_from_slice(runs);
+                    }
+                    LeavingRuns { block, runs: kept }
+                })
+                .collect();
+            (band, blocks)
+        });
+        let edges = self.edges.as_mut().expect("checked above");
+        edges.leaving = leaving;
+        edges.leaving_at = now;
+    }
+
+    /// Writes down the runs that pixels dropped in the frame
+    /// [`Self::watch_the_last_place`] looked at: those of the pixels whose
+    /// newest run started in it.
+    fn settle_dropped_runs(&mut self, bands: &Bands) {
+        let Some(edges) = &mut self.edges else {
+            return;
+        };
+        if edges.leaving.is_empty() {
+            return;
+        }
+        let now = edges.leaving_at;
+        edges.dropped.resize(self.pixels, Run::NONE);
+        let mut leaving = core::mem::take(&mut edges.leaving).into_iter().peekable();
+        let jobs: Vec<_> = bands
+            .of_mut(&mut edges.dropped)
+            .zip(bands.of(&self.heads))
+            .zip(&self.uniform)
+            .enumerate()
+            .filter_map(|(band, rest)| {
+                leaving
+                    .next_if(|&(of, _)| of == band)
+                    .map(|(_, blocks)| (blocks, rest))
+            })
+            .collect();
+        bands.run(jobs, |(blocks, ((dropped, heads), uniform))| {
+            for LeavingRuns { block, runs } in blocks {
+                let first = block * RING_BLOCK;
+                let end = (first + RING_BLOCK).min(heads.len());
+                let (dropped, heads) = (&mut dropped[first..end], &heads[first..end]);
+                if uniform[block] {
+                    if heads[0].head.frame() == now {
+                        dropped.fill(runs[0]);
+                    }
+                    continue;
+                }
+                for ((dropped, slot), run) in dropped.iter_mut().zip(heads).zip(runs) {
+                    if slot.head.frame() == now {
+                        *dropped = run;
+                    }
+                }
+            }
+        });
+    }
+
+    /// The eighth newest run of `pixel`, or an older one or none when it is
+    /// outside the counting window.
+    fn eighth_run(&self, pixel: usize) -> Run {
+        let place = PACED_RUNS - 1;
+        if self.direct != 0 || self.ring > place {
+            return self.run_at(pixel, place);
+        }
+        self.edges
+            .as_ref()
+            .and_then(|edges| edges.dropped.get(pixel))
+            .copied()
+            .unwrap_or(Run::NONE)
+    }
+
+    /// Whether the rings hold the runs of a counting window as bits, so that
+    /// [`Self::flash_area`] answers for leading edges less than
+    /// [`PACING_FRAMES`] apart.
+    pub(crate) fn is_packed(&self) -> bool {
+        self.direct != 0
+    }
+
+    /// How many of the pixels with 7 runs or more from `window_from` on stay
+    /// over the limit under the lenient readings of [`EdgeAllowance`].
+    /// `closest` holds, for each frame from `window_from` on, the oldest
+    /// frame less than the time between leading edges before it.
+    pub(crate) fn paced_pixels(
+        &mut self,
+        window_from: FrameNumber,
+        closest: &[FrameNumber],
+        bands: &Bands,
+    ) -> PacedPixels {
+        self.materialize_from_bs_in(Some(bands));
+        self.settle_dropped_runs(bands);
+        let last = PACED_RUNS - 2;
+        if self.heads.is_empty() || self.asked[last].newest < window_from {
+            return PacedPixels::default();
+        }
+        let this = &*self;
+        let band_pixels =
+            usize::try_from(self.width).expect("a width fits") * crate::bands::BAND_ROWS;
+        let jobs: Vec<_> = bands
+            .of(&self.heads)
+            .enumerate()
+            .filter(|&(band, _)| self.band_newest[band][last] >= window_from)
+            .map(|(band, heads)| (band, heads.len()))
+            .collect();
+        bands
+            .run(jobs, |(band, len)| {
+                let uniform = &this.uniform[band];
+                let newest = &this.block_newest[band][last * uniform.len()..][..uniform.len()];
+                let mut kept = PacedPixels::default();
+                for (block, &uniform) in uniform.iter().enumerate() {
+                    if newest[block] < window_from {
+                        continue;
+                    }
+                    let first = band * band_pixels + block * RING_BLOCK;
+                    let pixels = RING_BLOCK.min(len - block * RING_BLOCK);
+                    // The pixels of a uniform block share the runs of its first.
+                    let (looked_at, weight) = if uniform { (1, pixels) } else { (pixels, 1) };
+                    for pixel in first..first + looked_at {
+                        this.count_paced(pixel, weight as u64, window_from, closest, &mut kept);
+                    }
+                }
+                kept
+            })
+            .into_iter()
+            .fold(PacedPixels::default(), PacedPixels::join)
+    }
+
+    /// Adds `weight` pixels with the runs of `pixel` to each count of `kept`
+    /// under whose readings they are over the limit.
+    fn count_paced(
+        &self,
+        pixel: usize,
+        weight: u64,
+        window_from: FrameNumber,
+        closest: &[FrameNumber],
+        kept: &mut PacedPixels,
+    ) {
+        let seventh = self.run_at(pixel, PACED_RUNS - 2);
+        if seventh.frame() < window_from {
+            return;
+        }
+        // A run that started after a pause is the oldest of its counting
+        // window, and under the lenient reading of the direction it is none.
+        let without_pause = !seventh.started_after_a_pause();
+        let close = |older: Run, newer: Run| {
+            older.frame() >= closest[(newer.frame() - window_from) as usize]
+        };
+        let [second, fourth, sixth] = [1, 3, 5].map(|place| self.run_at(pixel, place));
+        let eighth = self.eighth_run(pixel);
+        let has_eighth = eighth.frame() >= window_from;
+        // The 4 runs in the direction of the newest one always hold a close
+        // pair, and so do the 4 in the other direction with an eighth run.
+        let newer_close = close(fourth, second) || close(sixth, fourth);
+        let time = newer_close || has_eighth;
+        let time_without_pause =
+            without_pause && (newer_close || (has_eighth && !eighth.started_after_a_pause()));
+        let add = |under: &mut [u64; RunReadings::COUNT], over: [bool; RunReadings::COUNT]| {
+            for (under, over) in under.iter_mut().zip(over) {
+                *under += if over { weight } else { 0 };
+            }
+        };
+        add(
+            &mut kept.by_time,
+            [true, without_pause, time, time_without_pause],
+        );
+        let Some(pairs) = self.close_source().get(pixel) else {
+            return;
+        };
+        let [rising, falling] = pairs.map(|older| older.frame() >= window_from);
+        let [rising_counts, falling_counts] = [
+            rising && !pairs[0].started_after_a_pause(),
+            falling && !pairs[1].started_after_a_pause(),
+        ];
+        add(
+            &mut kept.by_frames,
+            [
+                rising || falling,
+                without_pause && (rising_counts || falling_counts),
+                time && rising && falling,
+                time_without_pause && rising_counts && falling_counts,
+            ],
+        );
+    }
+
+    /// The same rings, which keep the pairs of runs of one direction less
+    /// than `frames` frames apart, when given.
+    #[cfg(test)]
+    pub(crate) fn with_pair_frames(mut self, frames: Option<u32>) -> Self {
+        self.edges = frames.map(|frames| LeadingEdges::new(EdgeAllowance::TimeAndFrames, frames));
+        self
     }
 
     /// The same rings, without the leading edges.
@@ -2121,7 +2475,7 @@ impl Counter {
             self.edges.is_none() || merge_from.is_none(),
             "leading edges are kept only where no run merges"
         );
-        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
+        let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
         let keep_floor = match edge_frames {
             Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
             None => window_from,
@@ -2148,6 +2502,7 @@ impl Counter {
         };
         let merge_from = merge_from.filter(|&start| self.direct == 0 || start < now);
         self.prepare_history(hist_span, keep_floor, window_from, merge_from.is_some());
+        self.watch_the_last_place(now, window_from, bands);
         let direct = self.direct;
         let record_edge_frames = if direct != 0 { None } else { edge_frames };
         let mut plane_bands: Vec<_> = self
@@ -2160,6 +2515,7 @@ impl Counter {
         } else {
             self.edges
                 .as_mut()
+                .filter(|edges| edges.pair_frames().is_some())
                 .map(|edges| bands.of_mut(&mut edges.close))
         };
         let mut spill_bands = if direct == 1 && !self.spill.is_empty() {
@@ -2960,12 +3316,13 @@ impl Counter {
                 .collect();
             self.band_newest = vec![vec![0; self.ring]; self.uniform.len()];
             if let Some(edges) = &mut self.edges
+                && edges.pair_frames().is_some()
                 && self.direct == 0
             {
                 edges.close = vec![[Run::NONE; 2]; self.pixels];
             }
         }
-        let edge_frames = self.edges.as_ref().map(|edges| edges.frames);
+        let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
         let keep_floor = match edge_frames {
             Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
             None => window_from,
@@ -2992,6 +3349,7 @@ impl Counter {
         };
         let merge_from = merge_from.filter(|&start| self.direct == 0 || start < now);
         self.prepare_history(hist_span, keep_floor, window_from, merge_from.is_some());
+        self.watch_the_last_place(now, window_from, bands);
         let direct = self.direct;
         let record_edge_frames = if direct != 0 { None } else { edge_frames };
         let mut plane_bands: Vec<_> = self
@@ -3004,6 +3362,7 @@ impl Counter {
         } else {
             self.edges
                 .as_mut()
+                .filter(|edges| edges.pair_frames().is_some())
                 .map(|edges| bands.of_mut(&mut edges.close))
         };
         let mut spill_bands = if direct == 1 && !self.spill.is_empty() {
@@ -15836,6 +16195,146 @@ impl RingBand<'_, '_> {
 mod tests {
     use super::*;
 
+    /// The pixels kept under the lenient readings of the leading edges, from
+    /// every run of every pixel since the first frame, oldest first.
+    fn paced_by_hand(
+        history: &[Vec<Run>],
+        from: FrameNumber,
+        closest: &[FrameNumber],
+    ) -> PacedPixels {
+        let mut kept = PacedPixels::default();
+        for runs in history {
+            for without_pauses in [false, true] {
+                let counted: Vec<FrameNumber> = runs
+                    .iter()
+                    .filter(|run| run.frame() >= from)
+                    .filter(|run| !(without_pauses && run.started_after_a_pause()))
+                    .map(|run| run.frame())
+                    .collect();
+                if counted.len() < 7 {
+                    continue;
+                }
+                // Runs of one direction are every second run.
+                let has_close = |direction: usize, close: &dyn Fn(u32, u32) -> bool| {
+                    let runs: Vec<_> = counted.iter().skip(direction).step_by(2).collect();
+                    runs.windows(2).any(|pair| close(*pair[0], *pair[1]))
+                };
+                let by_time = |older: u32, newer: u32| older >= closest[(newer - from) as usize];
+                let by_frames = |older: u32, newer: u32| newer - older < PACING_FRAMES;
+                let time = [0, 1].map(|direction| has_close(direction, &by_time));
+                let frames = [0, 1].map(|direction| has_close(direction, &by_frames));
+                let at = usize::from(without_pauses);
+                kept.by_time[at] += 1;
+                kept.by_time[at + 2] += u64::from(time[0] && time[1]);
+                kept.by_frames[at] += u64::from(frames[0] || frames[1]);
+                kept.by_frames[at + 2] += u64::from(time[0] && time[1] && frames[0] && frames[1]);
+            }
+        }
+        kept
+    }
+
+    #[test]
+    fn leading_edges_are_judged_the_same_in_every_layout_as_from_all_the_runs() {
+        let mut seed = 77_130_419_u32;
+        let mut random = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 16
+        };
+        let mut paced = [0_u32; 3];
+        let mut bit_sliced_rings = 0_u32;
+        for width in [64_usize, 67] {
+            let pixels = width * 17;
+            let bands = Bands::new(width);
+            let narrow = u32::try_from(width).expect("width");
+            // The window grows past 26 frames, so the packed rings unpack.
+            for (first_span, span, apart) in [(30_u32, 30_u32, 11_u32), (24, 30, 10), (20, 20, 7)] {
+                let both = Some(EdgeAllowance::TimeAndFrames);
+                let mut rings = [
+                    Counter::new(narrow, pixels, &[6], both),
+                    Counter::new(narrow, pixels, &[6], Some(EdgeAllowance::Time)),
+                    Counter::new(narrow, pixels, &[6], both).compact(&[6], false),
+                    Counter::new(narrow, pixels, &[6, 10], both),
+                ];
+                let mut history = vec![Vec::<Run>::new(); pixels];
+                let mut last = vec![(0_u32, Direction::Falling); pixels];
+                let mut from = 1;
+                for now in 1_u32..=150 {
+                    let span = if now < 60 { first_span } else { span };
+                    // A frame that has left the window stays out of it.
+                    from = (now + 1).saturating_sub(span).max(from);
+                    let mut transitions = vec![None; pixels];
+                    for (pixel, transition) in transitions.iter_mut().enumerate() {
+                        // Whole blocks change together until frame 90.
+                        let block = pixel / RING_BLOCK;
+                        let together = now < 90 && block.is_multiple_of(3);
+                        let beat = if together {
+                            u32::try_from(block).expect("a block")
+                        } else {
+                            random()
+                        };
+                        let since = now - last[pixel].0.min(now);
+                        let due = match pixel % 3 {
+                            _ if together => (now + beat).is_multiple_of(4),
+                            0 => beat.is_multiple_of(3),
+                            // One long time and one short one.
+                            _ if last[pixel].1 == Direction::Rising => since >= apart - 1,
+                            _ => since > beat % 2,
+                        };
+                        // Some pixels pause for more than a window and then
+                        // change in the direction they changed in last.
+                        let rests = now % 70 > 34 && pixel % 7 == 0;
+                        let paused = last[pixel].0 != 0 && last[pixel].0 < from;
+                        if due && !rests {
+                            *transition = Some(if paused {
+                                last[pixel].1
+                            } else {
+                                last[pixel].1.opposite()
+                            });
+                        }
+                    }
+                    for (pixel, transition) in transitions.iter().enumerate() {
+                        let Some(direction) = *transition else {
+                            continue;
+                        };
+                        let after_a_pause = last[pixel].0 != 0 && direction == last[pixel].1;
+                        history[pixel].push(Run::packed(now, direction, after_a_pause));
+                        last[pixel] = (now, direction);
+                    }
+                    let closest: Vec<_> = (from..=now)
+                        .map(|frame| from.max((frame + 1).saturating_sub(apart)))
+                        .collect();
+                    let expected = paced_by_hand(&history, from, &closest);
+                    paced[0] += u32::from(expected.by_time[2] < expected.by_time[0]);
+                    paced[1] += u32::from(expected.by_frames[0] < expected.by_time[0]);
+                    paced[2] += u32::from(expected.by_frames[2] < expected.by_time[2]);
+                    for (index, ring) in rings.iter_mut().enumerate() {
+                        ring.record(&transitions, None, now, from, None, &bands);
+                        // Asking only now and then leaves dropped runs to the
+                        // next frame.
+                        if now % 5 < 3 {
+                            let got = ring.paced_pixels(from, &closest, &bands);
+                            assert_eq!(got.by_time, expected.by_time, "{index} at {now}");
+                            if index != 1 {
+                                assert_eq!(got.by_frames, expected.by_frames, "{index} at {now}");
+                            }
+                        }
+                        let mut slices = ring.clone();
+                        if index == 2 && now % 9 == 0 {
+                            slices.enable_or_convert_bitsliced(&bands);
+                        }
+                        if slices.is_bitsliced() {
+                            bit_sliced_rings += 1;
+                            let got = slices.paced_pixels(from, &closest, &bands);
+                            assert_eq!(got, expected, "bit slices at {now}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(paced.iter().all(|&frames| frames > 0), "{paced:?}");
+        assert!(bit_sliced_rings > 0);
+    }
+
     #[test]
     fn identical_rings_split_when_one_pixel_changes_direction() {
         for width in [128_usize, 131] {
@@ -15843,7 +16342,8 @@ mod tests {
             let bands = Bands::new(width);
             for edges in [None, Some(5)] {
                 let mut grouped =
-                    Counter::new(u32::try_from(width).expect("width"), pixels, &[1, 3], edges);
+                    Counter::new(u32::try_from(width).expect("width"), pixels, &[1, 3], None)
+                        .with_pair_frames(edges);
                 let mut separate = grouped.clone();
                 // Pre-initialize `separate` with uniform tracking disabled so it always
                 // updates every pixel independently as the reference oracle.
@@ -16186,7 +16686,8 @@ fn packed_histogram_and_coarse_counts_match_ordered_planes() {
             let bands = Bands::new(width);
             let pixels = width * 17;
             for limits in [&[6][..], &[3, 6], &[5, 6], &[6, 10], &[4, 6, 10], &[4]] {
-                let mut old = Counter::new(u32::try_from(width).unwrap(), pixels, limits, edge);
+                let mut old = Counter::new(u32::try_from(width).unwrap(), pixels, limits, None)
+                    .with_pair_frames(edge);
                 let mut packed = old.clone().compact(limits, local);
                 let mut transitions = vec![Some(Direction::Rising); pixels];
                 for now in 1_u32..=121 {
