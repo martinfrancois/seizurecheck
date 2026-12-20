@@ -714,10 +714,7 @@ fn check_using(
         measure_fields(
             check,
             path,
-            &Options {
-                transfer: displays::for_the_fields(stated_transfer),
-                ..options.clone()
-            },
+            &options,
             &info,
             progress,
             &frames_fit,
@@ -765,21 +762,9 @@ fn check_using(
         }
     }
     progress.step("building report", 93);
-    let field_entries = match &fields {
-        FieldMeasurement::Measured(fields) => Some(
-            mapping::entries(
-                &fields.analysis,
-                fields.decoded.clock,
-                &decoder::interpretations(&info, &fields.notes, &options, fields.decoded.clock),
-                range_end,
-            )
-            .map_err(NoVerdict::run)?,
-        ),
-        FieldMeasurement::NotInterlaced | FieldMeasurement::NotMeasured(_) => None,
-    };
-    let entries = displays::with_the_lenient_reading(match &field_entries {
-        Some(field_entries) => both_ways(&frame_entries, field_entries)?,
-        None => frame_entries.clone(),
+    let entries = displays::with_the_lenient_reading(match &fields {
+        FieldMeasurement::Measured(fields) => both_ways(&frame_entries, &fields.entries)?,
+        _ => frame_entries.clone(),
     });
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
@@ -811,8 +796,8 @@ fn check_using(
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let results = entries.iter().map(|entry| entry.result.clone()).collect();
     let tool_version = env!("CARGO_PKG_VERSION");
-    let mut report = match (&fields, &field_entries) {
-        (FieldMeasurement::Measured(fields), Some(field_entries)) => Report::measured_both_ways(
+    let mut report = match &fields {
+        FieldMeasurement::Measured(fields) => Report::measured_both_ways(
             tool_version,
             input.clone(),
             video,
@@ -822,7 +807,7 @@ fn check_using(
             crate::presentation::report(
                 fields.state,
                 fields.stopped.clone(),
-                field_entries,
+                &fields.entries,
                 &frame_entries,
                 fields.decoded.clock,
                 &fields.notes,
@@ -876,9 +861,8 @@ fn check_using(
                 check.threads,
             )?
         };
-        if let (FieldMeasurement::Measured(fields), Some(field_entries)) = (&fields, &field_entries)
-        {
-            let wanted = wanted_stills(field_entries, Some(&frame_entries), fields.decoded.clock)
+        if let FieldMeasurement::Measured(fields) = &fields {
+            let wanted = wanted_stills(&fields.entries, Some(&frame_entries), fields.decoded.clock)
                 .map_err(NoVerdict::run)?;
             progress.step("reading field stills", 94);
             stills.extend(stills::read_encoded(
@@ -1406,7 +1390,7 @@ enum FieldMeasurement {
 /// The measurement of the fields of an interlaced file.
 struct Fields {
     container_order: Option<FieldOrder>,
-    analysis: Analysis,
+    entries: Vec<Entry>,
     decoded: Decoded,
     notes: Notes,
     state: PresentationState,
@@ -1529,6 +1513,77 @@ fn measure_fields(
     frames_fit: &memory::Fit,
     available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
+    let mut measurement = measure_fields_on_display(
+        check,
+        path,
+        options,
+        info,
+        progress,
+        Some(frames_fit),
+        available_memory,
+    )?;
+    let FieldMeasurement::Measured(fields) = &mut measurement else {
+        return Ok(measurement);
+    };
+    let stated = info.format.colour.transfer;
+    let displays = displays::other_displays(stated, info.png_gamma_tag);
+    let mut others = Vec::new();
+    for (at, &display) in displays.iter().enumerate() {
+        let rule_sets =
+            displays::measured_again(&check.rule_sets, stated, &displays[..at], display);
+        if rule_sets.is_empty() {
+            continue;
+        }
+        let again = Check {
+            rule_sets,
+            ..check.clone()
+        };
+        let override_display = Options {
+            transfer: Some(display),
+            ..options.clone()
+        };
+        let second = measure_fields_on_display(
+            &again,
+            path,
+            &override_display,
+            info,
+            progress,
+            None,
+            available_memory,
+        )?;
+        // One presentation record maps every display's failures back to source fields.
+        let FieldMeasurement::Measured(other) = second else {
+            return Err(NoVerdict::run(
+                "the second display could not measure the same fields",
+            ));
+        };
+        if fields.state.samples != other.state.samples
+            || fields.state.source_pictures != other.state.source_pictures
+            || fields.state.field_order != other.state.field_order
+            || fields.state.interval_origin != other.state.interval_origin
+            || fields.stopped != other.stopped
+        {
+            return Err(NoVerdict::run("the displays measured different fields"));
+        }
+        others.push(other.entries);
+    }
+    if !others.is_empty() {
+        fields.entries = displays::combined(&fields.entries, &others).map_err(NoVerdict::run)?;
+    }
+    Ok(measurement)
+}
+
+/// The first display checks the full set of rules and reports any extra memory the fields need.
+/// Each later display runs separately with only the rules whose photometric model changes.
+fn measure_fields_on_display(
+    check: &Check,
+    path: &Path,
+    options: &Options,
+    info: &VideoInfo,
+    progress: &Progress,
+    frames_fit: Option<&memory::Fit>,
+    available_memory: Option<u64>,
+) -> Result<FieldMeasurement, NoVerdict> {
     let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
         .map_err(|error| NoVerdict::file(path, error))?;
     let first = match video.next() {
@@ -1556,7 +1611,7 @@ fn measure_fields(
     if let memory::Fit::Short(short) = fields_fit {
         return Ok(FieldMeasurement::NotMeasured(short));
     }
-    if let Some(warning) = field_memory_warning(frames_fit, &fields_fit) {
+    if let Some(warning) = frames_fit.and_then(|fit| field_memory_warning(fit, &fields_fit)) {
         progress.clear();
         warn_of_memory(path, warning);
     }
@@ -1613,9 +1668,17 @@ fn measure_fields(
         }
         (Err(error), _) => return Err(NoVerdict::file(path, error)),
     };
+    let clock = read.decoded.clock;
+    let entries = mapping::entries(
+        &analysis,
+        clock,
+        &decoder::interpretations(info, &read.notes, options, clock),
+        check.time_range.and_then(TimeRange::to),
+    )
+    .map_err(NoVerdict::run)?;
     Ok(FieldMeasurement::Measured(Box::new(Fields {
         container_order,
-        analysis,
+        entries,
         decoded: read.decoded,
         notes: read.notes,
         state,

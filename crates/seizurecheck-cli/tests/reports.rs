@@ -1859,6 +1859,50 @@ fn a_ycbcr_file_that_states_a_display_gamma_fails_on_the_display_that_counts_its
     }
 }
 
+/// All fifteen woven frames are identical. The two fields of each give five flashes a second.
+#[test]
+fn interlaced_gamma_counts_the_flash_on_the_display_that_sees_it() {
+    for (transfer, counted_on) in [(4, "bt1886"), (5, "gamma28")] {
+        let video = fixture(&format!("h264-field-gamma-{transfer}.mp4"));
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+        let report = json(&output);
+        assert_eq!(
+            report["presentation"]["samples"],
+            30,
+            "code {transfer}: {} {}",
+            report["fields_not_measured"],
+            stderr(&output)
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "code {transfer}: {}",
+            stderr(&output)
+        );
+        for id in BELOW_160_RULE_SETS {
+            let result = rule_set(&report, id);
+            assert_eq!(result["verdict"], "fail", "code {transfer} {id}");
+            assert_eq!(
+                result["verdict_under_lenient_readings"],
+                if transfer == 4 { "pass" } else { "fail" }
+            );
+            let locations = report["presentation"]["failures"].as_array().unwrap();
+            let location = locations.iter().find(|f| f["rule_set"] == id).unwrap();
+            assert_eq!(location["first"]["sample"], 7);
+            assert_eq!(location["first"]["picture"], 3);
+            assert_eq!(location["last"]["sample"], 29);
+            assert_eq!(location["last"]["picture"], 14);
+            let failures = result["failures"].as_array().unwrap();
+            assert_eq!(failures.len(), 1);
+            for failure in failures {
+                assert_eq!(failure["kind"], "luminance_flash");
+                assert_eq!(failure["found_in"], "fields");
+                assert_eq!(failure["measured_with"], sdr_model(counted_on));
+            }
+        }
+    }
+}
+
 #[test]
 fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
     let video = flashing_video();

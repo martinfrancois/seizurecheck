@@ -728,6 +728,12 @@ in which two labels are left out. `timecode-gop-flash.ts` states 10:00:00:00 onl
 pictures headers of its MPEG-2 video, which the decoder hands out as a tag of the first frame.
 The H.264 transport streams keep the pictures of two of those files.
 `h264-strobe-1080i25.ts` copies the 27 pictures of the MOV strobe.
+`h264-field-gamma-4.mp4` and `h264-field-gamma-5.mp4` each store fifteen identical
+32 by 8 pictures at five frames per second. The generator writes alternating full-range
+grey rows with neutral chroma and encodes them without loss. Transfer code 4 uses 232
+and 255, code 5 uses 235 and 255. Each frame has only four stripe pairs. The tests can
+therefore distinguish a flash between fields from a stationary pattern in the frame.
+
 `h264-field-patch-tff.ts` copies the 25 pictures of the MP4 patch, with B pictures
 that put the PES times out of display order. In display order the times step by
 3600 ticks of the 90 kHz clock, in agreement with the 25 frames a second in the

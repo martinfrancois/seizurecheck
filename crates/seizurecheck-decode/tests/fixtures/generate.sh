@@ -258,6 +258,18 @@ for order in tff bff; do
 done
 field_patch h264-field-patch-tff.mp4 yuv420p tff -c:v libx264 -preset medium -qp 10 \
   -flags:v +ilme+ildct+bitexact -x264-params tff=1
+# Each woven frame is identical. The two fields alternate between the two greys at 5 Hz.
+for code in 4 5; do
+  dark=232
+  if [ "$code" = 5 ]; then dark=235; fi
+  log "h264-field-gamma-$code.mp4"
+  greys="geq=lum='if(mod(Y,2),255,$dark)':cb=128:cr=128:i=nearest"
+  tags="setparams=range=full:color_primaries=bt709:colorspace=bt709:color_trc=$code"
+  ff -f lavfi -i "nullsrc=s=32x8:r=5:d=3,$greys,$tags" \
+    -c:v libx264 -threads 1 -preset medium -qp 0 -flags:v +ilme+ildct+bitexact -x264-params tff=1 \
+    -color_range pc -color_primaries bt709 -colorspace bt709 -color_trc "$code" \
+    -map_metadata -1 -fflags +bitexact "$media/h264-field-gamma-$code.mp4"
+done
 # The same stream with a turn by 90 degrees in a display orientation message, which moves row 0,
 # so the field model does not read it (ADR 0432).
 log h264-field-patch-tff-with-a-display-orientation.mp4
