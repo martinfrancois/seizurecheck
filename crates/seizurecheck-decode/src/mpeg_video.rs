@@ -1513,8 +1513,8 @@ impl Syntax {
             None => slices(&mut units, after, shape, Follows::TheEnd).map(|()| true),
             Some(first) => self.field_pictures(&mut units, after, shape, first),
         };
-        let second_centered = match frame {
-            Ok(centered) => centered,
+        let second_admitted = match frame {
+            Ok(admitted) => admitted,
             Err(outside) => {
                 if outside.ends_inside_a_frame() {
                     self.ended_inside_its_frame = Some(headers);
@@ -1522,7 +1522,7 @@ impl Syntax {
                 return Err(outside);
             }
         };
-        if !second_centered {
+        if !second_admitted {
             presentation = None;
         }
         let end_code = self.take_end_code(&mut units)?;
@@ -1605,7 +1605,8 @@ impl Syntax {
         {
             return Err(Outside::PFieldAfterANewSequence);
         }
-        Ok(centered)
+        // Both fields need the chroma layout checked by Block::presentation.
+        Ok(centered && (!shape.chroma_420 || coding.chroma_420_type == coding.progressive_frame))
     }
 
     /// What the packet read last holds before its slices, when it was refused because it ends
