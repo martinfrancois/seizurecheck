@@ -31,7 +31,7 @@ tempfile = { version = "=3.27.0", default-features = false }
 # Converts the commit time to the UTC calendar fields of ZIP headers.
 time = { version = "=0.3.55", default-features = false }
 toml = { version = "=1.2.3", default-features = false, features = ["display", "parse", "serde", "std"] }
-yaml-rust2 = { version = "=0.13.0", default-features = false }
+yaml-rust2 = { version = "=0.13.2", default-features = false }
 # Windows release archives use DEFLATE with the flate2 backend already used for tar.gz.
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2", "time"] }
 
