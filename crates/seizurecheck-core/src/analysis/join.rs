@@ -10,7 +10,7 @@ use crate::flash::counting::Bounds;
 use crate::rule_set::FlashKind;
 
 use super::result::{CountKind, CountStretch, Failure, Limit, Warning, WarningKind};
-use super::spans::Span;
+use super::spans::{Span, union};
 
 /// What the two states differ in whose findings become one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,7 @@ impl Span {
                 || (other.focus_pixels == self.focus_pixels
                     && position(second.focus) < position(first.focus)));
         self.failure.join(other.failure);
+        self.moving = union(self.moving, other.moving);
         if takes_window {
             self.failure.window = other.failure.window;
         }
@@ -331,6 +332,7 @@ mod tests {
     };
     use crate::flash::balance::BalancedTransitions;
     use crate::flash::counting::Bounds;
+    use crate::flash::moving_count::Reach;
     use crate::frame::{TimeBase, Timestamp};
     use crate::rule_set::FlashKind;
 
@@ -393,6 +395,7 @@ mod tests {
                 .map(|failure| Span {
                     failure,
                     focus_pixels: 0,
+                    moving: None,
                 })
                 .collect()
         };
@@ -429,6 +432,39 @@ mod tests {
     }
 
     #[test]
+    fn a_joined_failure_keeps_the_reach_of_the_moving_flashes_of_both() {
+        let reach = |left, right| Reach {
+            around: Bounds {
+                left,
+                top: 0,
+                right,
+                bottom: 8,
+            },
+            side: 8,
+        };
+        let span = |moving| Span {
+            failure: flashes(5, 9, 0, 0),
+            focus_pixels: 0,
+            moving,
+        };
+        let one = Some(reach(0, 8));
+        let other = Some(reach(16, 24));
+        for (first, second, expected) in [
+            (one, other, Some(reach(0, 24))),
+            (one, None, one),
+            (None, other, other),
+        ] {
+            let joined = super::failures(
+                vec![span(first)],
+                vec![span(second)],
+                Joining::LuminanceReadings,
+            );
+            assert_eq!(joined.len(), 1);
+            assert_eq!(joined[0].moving, expected);
+        }
+    }
+
+    #[test]
     fn only_the_two_red_tests_choose_the_window_and_the_focus_by_what_they_hold() {
         // Two failures of the same frames and the same area, the first at
         // column 6 and the second at column 0, which comes first in row
@@ -450,6 +486,7 @@ mod tests {
                     ..flashes(5, 9, 0, 0)
                 },
                 focus_pixels,
+                moving: None,
             };
             let joined = super::failures(
                 vec![span(square(6), focus_pixels[0])],
@@ -503,6 +540,7 @@ mod tests {
                     ..flashes(5, 9, 0, 0)
                 },
                 focus_pixels,
+                moving: None,
             };
             let joined = super::failures(
                 vec![span(6, areas[0], regions[0], focus_pixels[0])],

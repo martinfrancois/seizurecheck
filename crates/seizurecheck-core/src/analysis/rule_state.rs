@@ -22,7 +22,7 @@ use super::Analyzer;
 use super::counting::{Counted, CountedFrame};
 use super::marking::Marking;
 use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
-use super::spans::{Counts, Found, Judged, OverTheLimit, Spans};
+use super::spans::{Counts, Found, Judged, OverTheLimit, Spans, union};
 use super::stages::{PhotometryStage, detection_for};
 use super::tier::{RedOverlap, TierState};
 
@@ -1322,6 +1322,9 @@ impl Analyzer {
                 )
             });
             moving.spans.track(self.gate.pass(failure));
+            if let Some(open) = &mut moving.spans.open {
+                open.moving = union(open.moving, moving.flashes.reach());
+            }
         }
     }
 

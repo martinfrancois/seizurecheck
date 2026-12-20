@@ -4,6 +4,7 @@
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::FrameNumber;
 use crate::flash::counting::{Bounds, FlashArea};
+use crate::flash::moving_count::Reach;
 use crate::frame::Timestamp;
 use crate::pattern::PatternResult;
 use crate::rule_set::{AreaLimit, FlashKind};
@@ -182,6 +183,18 @@ pub(super) struct Span {
     /// The pixels over the transition-count limit that the failure's focus
     /// holds, 0 without a focus.
     pub(super) focus_pixels: u32,
+    /// Where every flash that moves and broke the limit in the span was, while
+    /// the failure's bounds hold the largest of each frame. `None` for the
+    /// other limits.
+    pub(super) moving: Option<Reach>,
+}
+
+/// The reach of both, where there is one.
+pub(super) fn union(one: Option<Reach>, other: Option<Reach>) -> Option<Reach> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.union(other)),
+        (one, other) => one.or(other),
+    }
 }
 
 /// The failures of one limit: the unbroken spans of frames in which it is
@@ -224,6 +237,7 @@ impl Spans {
                 *open = newest.map(|failure| Span {
                     failure,
                     focus_pixels: 0,
+                    moving: None,
                 });
             }
         }

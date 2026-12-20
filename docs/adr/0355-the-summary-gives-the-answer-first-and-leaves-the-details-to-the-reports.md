@@ -13,6 +13,10 @@ order, with the values of a failure on its row and a footer of labelled values; 
 analysis versions, clauses, the flash definition and the count of interpretations move to the
 reports.
 
+Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md): a
+fail whose every failure rests on the stricter side of a point the text is silent on names that
+reading on its row, the one finding of the lenient readings the summary gives.
+
 ## Context and Problem Statement
 
 The summary on standard output had grown with each record that added a sentence to it. On the

@@ -370,8 +370,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict; superseded by ADR 0465
 - [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
-- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166, ADR 0355 and ADR 0449
+- [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166, ADR 0355, ADR 0449 and ADR 0453
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
+- [ADR 0453](adr/0453-the-verdict-names-the-stricter-side-every-failure-rests-on.md): a fail whose every failure rests on the stricter side seizurecheck takes where the text is silent names that reading next to the verdict, in the summary and the HTML report; a choice of how to measure, or a reading that leaves out a rule the text states, is no stricter side
 - [ADR 0289](adr/0289-the-motion-note-says-that-a-failure-from-motion-alone-may-be-a-false-alarm.md): the motion note says that a failure from motion alone may be a false alarm and that the flashing is real where an area lights up and goes dark in place, and the summary's line names both outcomes in one clause, narrowed by ADR 0355 and ADR 0362
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
@@ -599,11 +600,11 @@ The program:
 - [ADR 0355](adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
   the summary gives the answer first, the first failure of each rule set with one value per line,
   and leaves the interpretations, the lenient readings, the evidence notes and the light model to
-  the reports, narrowed by ADR 0362
+  the reports, narrowed by ADR 0362 and ADR 0453
 - [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the
   summary is one aligned row per rule set by short name, in the reader's order that every output
   takes, with a bold answer, coloured symbols and a footer of labelled values, narrowed by
-  ADR 0369 and ADR 0430
+  ADR 0369, ADR 0430 and ADR 0453
 - [ADR 0430](adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md):
   the reports and the summary state the frame count, the frame rate on whose grid every frame
   sits, the scan, the codec and the container
