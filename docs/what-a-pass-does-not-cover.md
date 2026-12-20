@@ -3,6 +3,9 @@
 A pass from seizurecheck is a verdict under the readings listed with it, on the pictures FFmpeg decodes
 from the file, and nothing more.
 
+A pass says nothing about subliminal images. None of the six rule sets checks whether a brief
+insert goes unnoticed. A single inserted picture can still contribute to a flash or a scene change.
+
 For editors, in short: a pass can miss the cases in this list. Each item links to its detailed row or
 rows further down. The [glossary](../CONTEXT.md) defines verdict, rule set, transition, red flash,
 regular pattern and not checked.
