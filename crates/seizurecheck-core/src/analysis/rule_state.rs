@@ -5,7 +5,7 @@ use crate::flash::admission::FrameSize;
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::SmallBursts;
-use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, RunReadings};
+use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, PACING_FRAMES, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::moving::MovingFlashState;
 use crate::flash::moving_count::{Moment, MovingFlashes, Part};
@@ -246,16 +246,22 @@ impl RuleState {
         runs: usize,
         frame: &mut CountedFrame<'_>,
     ) -> LenientOutcome {
-        let mut area_under = None;
+        let apart = self.rule_set.leading_edges_apart();
         LenientOutcome::of_frame(&self.evaluated, |readings| {
             if kind == FlashKind::Red && !self.reads_red_under(readings) {
                 return false;
             }
             let pixels = run_readings(readings);
-            if pixels == RunReadings::default() {
+            let in_frames = readings.contains(LenientReading::LeadingEdgesFramesApart {
+                frames: PACING_FRAMES,
+            });
+            if pixels == RunReadings::default() && !in_frames {
                 return true;
             }
-            let detailed = *area_under.get_or_insert_with(|| frame.area_under_readings(runs));
+            let detailed = match apart {
+                Some(apart) => frame.area_with_edges_apart(apart).counted(in_frames),
+                None => frame.area_under_readings(runs),
+            };
             // The same pixels break the limit as under the reading applied.
             if detailed.pixels_under(pixels) == area.pixels {
                 return true;
@@ -290,6 +296,12 @@ impl RuleState {
             (AreaTest::FlashArea, Some(window)) => {
                 if !flash.area.is_exceeded(kept, window.field_pixels()) {
                     return false;
+                }
+                // No published rule set measures its area limit in a window
+                // and reads leading edges leniently. The window search knows
+                // no such reading, so the failure is said to stay.
+                if pixels.leading_edges_apart {
+                    return true;
                 }
                 frame.any_window_exceeds(
                     runs,
@@ -1214,12 +1226,13 @@ pub(super) fn red_limits_asked(rule_set: &RuleSet) -> [u32; 2] {
 }
 
 /// The lenient readings of `readings` that change which pixels are over a
-/// limit.
+/// limit, apart from the allowance for leading edges in frames of the video.
 fn run_readings(readings: Readings) -> RunReadings {
     RunReadings {
         direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
-        leading_edges_apart: readings
-            .contains(LenientReading::LeadingEdgesFramesApart { frames: 0 }),
+        leading_edges_apart: readings.contains(LenientReading::LeadingEdgesApart {
+            apart: Interval::milliseconds(0),
+        }),
     }
 }
 

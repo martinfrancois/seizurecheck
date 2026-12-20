@@ -15,6 +15,10 @@ with its identifier in parentheses, and the JSON report gives that reading.
 Narrowed by [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md): the summary no longer says what the lenient readings do to a
 failure or a rule set. The HTML and JSON reports still do.
 
+Narrowed by [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md): ITU-R
+and Ofcom evaluate their leading-edge allowance for either direction, and Ofcom's 9 frames read as
+frames of the video ask for both directions.
+
 ## Context and Problem Statement
 
 Step 4 of the [four-step procedure](0015-four-step-procedure-for-interpretations.md) asks that a
@@ -77,18 +81,21 @@ whether the evaluated readings of the interpretations the verdict relied on remo
 The rule set says whether every failure is gone under them together: the verdict under the
 lenient readings.
 
-The eight evaluated readings and how the stages tell them apart:
+The ten evaluated readings and how the stages tell them apart:
 
 * `runs-in-a-half-open-second`: a run that a transition started only because the pixel's last
   direction had expired carries a mark in its ring place. Such a run is always the oldest of any
   counting window that holds it, so the lenient count is the count without it. The mark takes one
   bit of the frame number, so the highest frame number is 2^30 - 1, more than 99 days at 120 frames
   per second. A later frame ends the analysis with no verdict and exit code 2.
+* `pacing-follows-from-the-count` and `ofcom-pacing-follows-from-the-count`: a pixel over the count
+  passes when the runs of one of its directions are each 334 ms or 360 ms apart inside the counting
+  window. The seven runs of its ring answer that on a failing frame, as
+  [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) says.
 * `nine-frames-are-360-ms`: each counting stage Ofcom reads, one for luminance and one for red
   flashes, keeps per pixel and direction the older run of the newest pair of runs in that
   direction less than 9 frames apart, 8 bytes per pixel from the first transition the stage sees.
-  A flash's leading edge can be its rise or its fall, so a pixel over the count passes when one of
-  its directions has no such pair inside the counting window.
+  A pixel over the count passes when neither direction has such a pair inside the counting window.
 * `red-flash-by-the-iso-definition`: a red flash failure goes, under ITU-R, Ofcom and NHK/JBA.
 * `relaxed-duration-from-the-start-of-the-second`: the relaxed tier keeps a second use of the tier
   per combination with the direction reading, dated from the oldest run of a full ring. When no
@@ -231,8 +238,9 @@ class, the record that decided it and the rule sets it has that class under.
 | `red-transition-within-66-ms` | independent counts from sampled colour changes, synchronized single-channel excursions and synchronized excursions between turning points of the red share | a shorter time for a sampled colour change to reach the critical difference | not evaluated: needs a second transition detection | [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md) | WCAG |
 | `luminance-extrema-ignore-subcritical-reversals` | turning points are separated by the critical difference, without a duration cutoff | every local reversal starts a new change | not evaluated: needs a second transition detection | [ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md) | WCAG |
 | `runs-in-a-half-open-second` | a transition in the direction of the last one, a second or more later, starts a run | the last direction never expires: that transition continues the run before | evaluated exactly | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | ITU-R, Ofcom, WCAG, ISO, Trace, NHK/JBA |
-| `pacing-follows-from-the-count` | the allowance for flashes far enough apart has no test of its own | the same: such flashes never exceed the count | applied reading is the lenient one | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | ITU-R, Ofcom |
-| `nine-frames-are-360-ms` | the 9 frames are 360 ms, 9 frames at 25 frames per second | 9 frames of the video: a pixel whose leading edges in one direction are each 9 frames apart passes at any frame rate | evaluated exactly | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | Ofcom |
+| `pacing-follows-from-the-count` | the allowance applies only when the rises and the falls are both far enough apart | either direction: a pixel whose runs in one direction are each at least 334 ms apart within the counting window passes | evaluated exactly | [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) | ITU-R |
+| `ofcom-pacing-follows-from-the-count` | the allowance applies only when the rises and the falls are both far enough apart | either direction: a pixel whose runs in one direction are each at least 360 ms apart within the counting window passes | evaluated exactly | [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) | Ofcom |
+| `nine-frames-are-360-ms` | the 9 frames are 360 ms, 9 frames at 25 frames per second | 9 frames of the video: a pixel whose rises and falls are each 9 frames apart passes at any frame rate | evaluated exactly | [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) | Ofcom |
 | `guideline-1-decides-the-bright-image-boundary` | from 160 cd/m2 on, a Michelson contrast of more than 1/17 | the same: the 1/17 or more of the note under Figure 3 finds more | applied reading is the lenient one | [ADR 0052](0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) | ITU-R |
 | `flash-area-is-counted-per-pixel` | the pixels that each saw too many transitions within one second, at any time in it | only pixels that changed at the same time, which needs another count | not evaluated: needs a second count | [ADR 0045](0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) | ITU-R, Ofcom, ISO, NHK/JBA |
 | `wcag-concurrent-flash-area` | per-pixel counts with a bound on the area of successive bursts | only the area flashing concurrently, including bursts the rectangle bound does not distinguish | not evaluated: needs a second count | [ADR 0282](0282-bound-wcag-area-for-sequential-bursts.md) | WCAG |

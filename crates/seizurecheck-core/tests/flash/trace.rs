@@ -380,7 +380,7 @@ struct BroadcastDisposition {
     first_frame: u64,
     /// The interpretations each failure of that kind rests on under ITU-R BT.1702-3, Ofcom and
     /// ISO 9241-391, in that order. A listed luminance flash failure beside it rests on
-    /// `LUMINANCE_RESTS_ON`.
+    /// `LUMINANCE_RESTS_ON`, and `FALLS_8_FRAMES_APART` names the exceptions.
     rests_on: [&'static [&'static str]; 3],
     /// The layer the control changes, counted from 0.
     layer: usize,
@@ -407,6 +407,10 @@ const SATURATED_REDS: [[u16; 3]; 3] = [[158, 5, 81], [149, 34, 68], [139, 50, 50
 const NINE_FRAMES: &str = "nine-frames-are-360-ms";
 const ISO_RED: &str = "red-flash-by-the-iso-definition";
 const LUMINANCE_RESTS_ON: [&[&str]; 3] = [&[], &[NINE_FRAMES], &[]];
+/// The videos whose falls at frames 34 and 42 are 8 frames apart. The rises are 9 or more apart,
+/// so a failure at frame 42 goes only under both readings of Ofcom together and rests on neither
+/// alone.
+const FALLS_8_FRAMES_APART: [&str; 2] = ["f006l034", "f003y038_f005cs035"];
 const RED_RESTS_ON: [&[&str]; 3] = [&[ISO_RED], &[ISO_RED], &[]];
 
 /// A luminance control changes one row, an end of a single change that takes two frames: it
@@ -514,7 +518,10 @@ fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_mea
                 );
             }
             for failure in &measured.failures {
-                let expected = if failure.kind == case.kind {
+                let close_falls = FALLS_8_FRAMES_APART.contains(&name) && failure.end.frame == 42;
+                let expected: &[&str] = if close_falls {
+                    &[]
+                } else if failure.kind == case.kind {
                     rests_on
                 } else {
                     listed_rests_on

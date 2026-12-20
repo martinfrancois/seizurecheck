@@ -6304,7 +6304,7 @@ impl BitSlicedBand {
 mod tests {
     use super::*;
     use crate::bands::Bands;
-    use crate::flash::counting::Counter;
+    use crate::flash::counting::{Counter, EdgeAllowance};
 
     /// Differential fuzz test: verifies `BitSlicedBand` against reference `Counter::new`
     /// (`direct == 0`) across 150 frames of random transitions, pauses, Ofcom `ef = 9`,
@@ -6325,7 +6325,7 @@ mod tests {
             u32::try_from(width).expect("width fits u32"),
             pixels,
             &[6, 10],
-            Some(ef),
+            Some(EdgeAllowance::TimeAndFrames),
         );
         let mut bs = BitSlicedBand::new(pixels);
         let mut hist_total = [0_i64; 11];
@@ -6423,13 +6423,13 @@ mod tests {
                 u32::try_from(width).expect("width fits u32"),
                 pixels,
                 &[6],
-                Some(ef),
+                Some(EdgeAllowance::TimeAndFrames),
             );
             let mut bs_ofcom = Counter::new(
                 u32::try_from(width).expect("width fits u32"),
                 pixels,
                 &[6],
-                Some(ef),
+                Some(EdgeAllowance::TimeAndFrames),
             )
             .compact(&[6], false);
             bs_ofcom.enable_or_convert_bitsliced(&bands);

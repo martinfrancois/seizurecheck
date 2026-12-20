@@ -323,7 +323,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "transitions-within-66-ms-or-between-turning-points",
             "red-transitions-run-between-turning-points",
             "runs-in-a-half-open-second",
-            "pacing-follows-from-the-count",
+            "ofcom-pacing-follows-from-the-count",
             "nine-frames-are-360-ms",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",

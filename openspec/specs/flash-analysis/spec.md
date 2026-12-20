@@ -1318,8 +1318,8 @@ failures SHALL be those of the readings seizurecheck applies (ADR 0165).
 
 #### Scenario: A failure two readings remove only together
 
-- **WHEN** an Ofcom failure needs both a run started by an expired direction and leading edges
-  less than 9 frames of the video apart
+- **WHEN** an Ofcom failure needs both a run started by an expired direction and rises 360 ms or
+  more apart whose falls are close
 - **THEN** it rests on neither alone and is removed under the lenient readings together
 
 #### Scenario: A red flash where the text has no red rule

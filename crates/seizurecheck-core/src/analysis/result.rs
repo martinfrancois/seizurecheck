@@ -592,7 +592,8 @@ impl RuleSetResult {
                 };
                 let evaluated = match choice {
                     LenientReading::EachPixelAlone => true,
-                    LenientReading::LeadingEdgesFramesApart { .. } => !synchronized && !moving,
+                    LenientReading::LeadingEdgesApart { .. }
+                    | LenientReading::LeadingEdgesFramesApart { .. } => !synchronized && !moving,
                     _ => !moving,
                 };
                 evaluated.then_some(reading)
