@@ -3,7 +3,7 @@
 //! The program stream reader gives a time even when a marker bit is missing.
 
 use std::fs::File;
-use std::io::{Read as _, Seek as _, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::{format, sys};
@@ -74,13 +74,69 @@ impl ProgramHeaders {
         })
     }
 
-    pub(super) fn time(&mut self, position: isize) -> Option<Time> {
-        // Six bytes through the packet length, three through the optional
-        // header length, then at most 255 bytes of optional header.
-        let start = u64::try_from(position).ok()?;
-        let packet = crate::file_bytes::bytes_at(&mut self.file, start, 6 + 3 + 255).ok()?;
-        program_time(&packet, self.stream_id)
+    /// The time of the PES packet at `position` for the picture with temporal reference
+    /// `reference`. A PES time belongs to the first picture that starts in the packet's payload
+    /// (H.222.0 2.4.3.7). FFmpeg gives it to the first frame that starts there, which is
+    /// another picture when the payload starts with the second field picture of a frame.
+    #[cfg(test)]
+    pub(super) fn of_file(file: File, stream_id: i32) -> Self {
+        Self { file, stream_id }
     }
+
+    pub(super) fn time(&mut self, position: isize, reference: u16) -> Option<Time> {
+        let start = u64::try_from(position).ok()?;
+        owned_time(&mut self.file, start, self.stream_id, reference)
+    }
+}
+
+fn owned_time<R: Read + Seek>(
+    file: &mut R,
+    start: u64,
+    stream_id: i32,
+    reference: u16,
+) -> Option<Time> {
+    // Six bytes through the packet length, three through the optional
+    // header length, then at most 255 bytes of optional header.
+    let head = crate::file_bytes::bytes_at(file, start, 6 + 3 + 255).ok()?;
+    let time = program_time(&head, stream_id)?;
+    // A packet's time, stated or missing, concerns only the first picture that starts in its
+    // payload. A later picture takes its time from the clock.
+    let length = 6 + usize::from(u16::from_be_bytes([*head.get(4)?, *head.get(5)?]));
+    let packet = crate::file_bytes::bytes_at(file, start, length).ok()?;
+    let first = payload(&packet).and_then(first_picture);
+    Some(if first.is_some_and(|first| first != reference) {
+        Time::OfAnotherPicture
+    } else {
+        time
+    })
+}
+
+/// The bytes after the header of a program stream's PES packet.
+fn payload(packet: &[u8]) -> Option<&[u8]> {
+    let body = packet.get(6..)?;
+    let start = if body.first()? & 0xc0 == 0x80 {
+        3 + usize::from(*body.get(2)?)
+    } else {
+        let stuffing = body.iter().position(|&byte| byte != 0xff)?;
+        let buffer = if body[stuffing] & 0xc0 == 0x40 { 2 } else { 0 };
+        let times = match body.get(stuffing + buffer)? >> 4 {
+            0 => 1,
+            2 => 5,
+            3 => 10,
+            _ => return None,
+        };
+        stuffing + buffer + times
+    };
+    body.get(start..)
+}
+
+/// The `temporal_reference` of the first picture that starts in a PES payload, M2 6.2.3.
+fn first_picture(payload: &[u8]) -> Option<u16> {
+    let at = payload.windows(4).position(|code| code == [0, 0, 1, 0])?;
+    let &[high, low, ..] = payload.get(at + 4..)? else {
+        return None;
+    };
+    Some((u16::from(high) << 2) | u16::from(low >> 6))
 }
 
 fn program_time(packet: &[u8], stream_id: i32) -> Option<Time> {
@@ -118,6 +174,8 @@ fn program_time(packet: &[u8], stream_id: i32) -> Option<Time> {
 pub(super) enum Time {
     Missing,
     Stated(i64),
+    /// The packet's time belongs to a picture that starts in it before this one.
+    OfAnotherPicture,
 }
 
 fn time(packet: &[u8; 188], pid: u16) -> Option<Time> {
@@ -174,7 +232,7 @@ fn timestamp(data: &[u8], prefix: u8) -> Option<i64> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Time, program_time, time};
+    use super::{Time, first_picture, owned_time, payload, program_time, time};
 
     #[test]
     fn mpeg_ps_checks_the_selected_pes_and_all_three_pts_markers() {
@@ -202,6 +260,42 @@ mod tests {
         assert_eq!(program_time(&packet, 0x1e0), Some(Time::Stated(48_600)));
         packet[7] = 0;
         assert_eq!(program_time(&packet, 0x1e0), Some(Time::Missing));
+    }
+
+    #[test]
+    fn a_pes_time_belongs_to_the_first_picture_that_starts_in_the_payload() {
+        // A second field picture with temporal reference 4, then the picture header of B3.
+        let mut packet = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0x80, 5, 0x21, 0, 1, 0, 1];
+        packet.extend([0xaa, 0, 0, 1, 0, 0x01, 0x0f, 0xff, 0, 0, 1, 0, 0x00, 0xdf]);
+        let length = u16::try_from(packet.len() - 6).unwrap().to_be_bytes();
+        packet[4..6].copy_from_slice(&length);
+        let mut file = std::io::Cursor::new(packet.clone());
+        assert_eq!(
+            owned_time(&mut file, 0, 0x1e0, 3),
+            Some(Time::OfAnotherPicture)
+        );
+        assert_eq!(owned_time(&mut file, 0, 0x1e0, 4), Some(Time::Stated(0)));
+        // Without a time, B3 still takes its time from the clock and not from the packet.
+        let mut untimed = vec![0, 0, 1, 0xe0, 0, 0, 0x80, 0, 0];
+        untimed.extend(&packet[14..]);
+        let length = u16::try_from(untimed.len() - 6).unwrap().to_be_bytes();
+        untimed[4..6].copy_from_slice(&length);
+        let mut file = std::io::Cursor::new(untimed);
+        assert_eq!(
+            owned_time(&mut file, 0, 0x1e0, 3),
+            Some(Time::OfAnotherPicture)
+        );
+        assert_eq!(owned_time(&mut file, 0, 0x1e0, 4), Some(Time::Missing));
+        let rest = payload(&packet).unwrap();
+        assert_eq!(rest[0], 0xaa);
+        assert_eq!(first_picture(rest), Some(4));
+        assert_eq!(first_picture(&rest[2..]), Some(3));
+        assert_eq!(first_picture(&rest[..6]), None);
+        // MPEG-1: stuffing, the buffer size, then a PTS.
+        let mpeg1 = [
+            0, 0, 1, 0xe0, 0, 12, 0xff, 0x40, 1, 0x21, 0, 1, 0, 1, 0, 0, 1, 0,
+        ];
+        assert_eq!(payload(&mpeg1), Some(&[0, 0, 1, 0][..]));
     }
 
     #[test]

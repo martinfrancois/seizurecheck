@@ -70,7 +70,10 @@ and names the condition. Issue 357 asks for transport streams, and the fixtures 
 * Bad, because a program stream (`.mpg`, `.vob`) of field pictures is measured as frames only.
 * Bad, because a transport stream that gives the second field picture a damaged PES time of
   its own is measured as if the time were right.
-* Neutral, because the stored-picture measurement is unchanged.
+* Bad, because when the second field picture of a frame starts a PES packet with a time of its
+  own, FFmpeg gives that time to the next frame, and the stored-frame measurement can refuse
+  the file for times out of order. This change leaves that path as it was.
+* Neutral, because the stored-picture measurement is otherwise unchanged.
 
 ### Confirmation
 
@@ -101,8 +104,10 @@ and names the condition. Issue 357 asks for transport streams, and the fixtures 
   a program stream of field pictures keeps the verdicts of its elementary stream, measures no
   fields and names the reason.
 - `crates/seizurecheck-decode/src/ffi/program.rs`:
-  `a_frame_coded_as_two_field_pictures_stops_the_clock_at_its_place` checks that the program
-  clock stops at such a frame in display order and not before it.
+  `a_b_picture_after_a_frame_of_field_pictures_keeps_its_fields` checks that the program clock
+  stops at such a frame in display order and not before it, and that a B picture starting in
+  the packet of the frame's second field keeps its fields, whether that packet states a time or
+  not.
 
 ## Pros and Cons of the Options
 

@@ -810,7 +810,8 @@ impl MpegTimestamps {
                 packet.set_dts(None);
                 false
             }
-            None => false,
+            // Only the program stream reader gives a time to another picture.
+            Some(pes::Time::OfAnotherPicture) | None => false,
         }
     }
 
@@ -2088,7 +2089,7 @@ impl Source {
                     if let Some(clock) = &mut timestamps.program {
                         pts = match declaration {
                             Ok(TransportPicture::Mpeg2(header)) => {
-                                clock.packet(header, &held.packet, self.facts.time_base)
+                                clock.packet(header, &mut held.packet, self.facts.time_base)
                             }
                             Ok(TransportPicture::H264 { .. }) => None,
                             Err(reason) => {

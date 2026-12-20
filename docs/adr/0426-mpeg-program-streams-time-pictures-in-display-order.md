@@ -40,16 +40,23 @@ the preceding reference picture. Each B picture must take the next place in
 display order before the waiting reference picture. The decoder releases the
 last reference picture when the stream ends.
 
-FFmpeg reports a file position on the first parsed picture of a new packet.
-That picture needs a timestamp. The model reads that timestamp again from the
+FFmpeg reports a file position on the first parsed picture of a new packet. That
+picture needs a timestamp. The model reads that timestamp again from the
 packet's own PES header and uses it only when the prefix and all three marker
 bits are right and the value equals FFmpeg's: FFmpeg's program stream reader
-returns a time even when a marker bit is cleared. Every recorded presentation
-time must agree with the display position and period. The model refuses broken
-links, a change of rate, and a picture displaced by 16 or more places. The
-existing checks for frame pictures, row order, chroma layout and repeated fields
-still apply, and a picture that shares a packet is checked against them before
-its time, so a refusal names the header that failed.
+returns a time even when a marker bit is cleared. A PES time belongs to the
+first picture that starts in the packet's payload (H.222.0 2.4.3.7), but FFmpeg
+gives it to the first frame that starts there. When the payload starts with the
+second field picture of a frame FFmpeg read before, the next frame gets that
+field's time, or no time when the packet states none. The model reads the
+temporal reference of the first picture in the payload and treats a frame with
+another temporal reference as sharing the packet, without a time of its own.
+Every recorded presentation time must agree with the display position and
+period. The model refuses broken links, a change of rate, and a picture
+displaced by 16 or more places. The existing checks for frame pictures, row
+order, chroma layout and repeated fields still apply, and a picture that shares
+a packet is checked against them before its time, so a refusal names the header
+that failed.
 
 Only the field pass uses this clock. A disagreement stops it and leaves the
 frame pass and the fields already measured available. A reference picture

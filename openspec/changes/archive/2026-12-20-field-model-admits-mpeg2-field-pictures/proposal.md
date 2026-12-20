@@ -17,6 +17,9 @@ pictures. A flash confined to one field of a field-picture stream therefore went
   with `fields_not_measured`.
 - Keep MPEG program streams of field pictures on stored frames too. The program clock counts
   frames, and each field picture can start a timed packet of its own.
+- Give a program stream's PES time only to the picture that starts first in the packet's
+  payload. FFmpeg gives the time of a packet that starts with a second field picture to the
+  next frame, which would stop the field pass before the frames shown ahead of the field pair.
 - Raise all six analysis versions, since a field-picture stream can now fail on a flash in its
   fields.
 

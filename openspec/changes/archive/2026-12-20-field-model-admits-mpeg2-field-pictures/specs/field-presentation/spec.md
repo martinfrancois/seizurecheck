@@ -103,3 +103,26 @@ the fields shown before it.
 - **WHEN** the command checks it
 - **THEN** the frames get their verdict, the fields are not measured and the summary names
   field pictures in a program stream as the reason (ADR 0414)
+
+### Requirement: A program stream time counts only when its PES header is well formed
+
+The field model SHALL use a PES presentation time of an MPEG program stream only when the
+PES header states it with the prefix its flags require and with every marker bit set.
+Otherwise it SHALL treat the time as unverified and stop the field pass as for a missing
+or conflicting time. It SHALL give the time only to a picture with the temporal reference
+of the first picture that starts in the packet's payload.
+
+#### Scenario: A PES timestamp has a broken marker bit or prefix
+
+- **WHEN** the first picture's PES time has a cleared marker bit or the prefix of a DTS
+- **THEN** the fields are not measured, the frames get their verdict and the summary names
+  the video PES header
+
+#### Scenario: A PES packet starts with the second field of an earlier frame
+
+- **GIVEN** a PES packet that starts with the second field picture of I4, with or without a
+  time, and in which B3 starts after that field
+- **WHEN** the field model reads the time FFmpeg gives B3
+- **THEN** it takes B3's time from the clock and removes the time from the packet before
+  decoding, because the first picture in the packet's payload has another temporal reference
+- **AND** B3 keeps its fields and the field pass stops at I4

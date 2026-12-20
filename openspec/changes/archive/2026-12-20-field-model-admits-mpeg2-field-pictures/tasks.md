@@ -7,3 +7,4 @@
 - [x] 1.5 Update `docs/README.md`, `openspec/specs/command-line/spec.md` and `openspec/specs/field-presentation/spec.md`.
 - [x] 1.6 Stop the program clock at a frame coded as two field pictures, test it in `ffi/program.rs` and the CLI, and record the limit in ADR 0414.
 - [x] 1.7 Raise all six analysis versions, update the pinned results and re-record the real-footage results.
+- [x] 1.8 Give a program stream's PES time only to the first picture in its payload, clear it from a frame that does not own it, and test the payload reader in `ffi/pes.rs`.
