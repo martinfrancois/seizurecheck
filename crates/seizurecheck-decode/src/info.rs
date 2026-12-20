@@ -46,8 +46,9 @@ impl Rational {
 
 /// What the container, the video stream and the first decoded frame say about a video.
 ///
-/// Only [`Self::format`] and [`Self::time_base`] describe the frames the analysis gets. The rest
-/// is for the report.
+/// Only [`Self::format`], [`Self::time_base`] and [`Self::shown_size`] describe the frames: the
+/// format those [`VideoFile`](crate::VideoFile) yields as stored, the time base their timestamps,
+/// and the shown size the frames the analysis gets. The rest is for the report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VideoInfo {
     /// FFmpeg's name for the container format, for example `matroska,webm`.
@@ -61,7 +62,7 @@ pub struct VideoInfo {
     /// How many video streams the file has. Pictures attached to the file, such as cover art,
     /// do not count.
     pub video_streams: usize,
-    /// The size, bit depth, colour description and field order every yielded frame has.
+    /// The size, bit depth, colour description and field order every stored frame has.
     pub format: FrameFormat,
     /// Which parts of the colour description the file states. The others were filled in by the
     /// rule for files without colour tags, which a report lists as an interpretation.
@@ -84,9 +85,20 @@ pub struct VideoInfo {
     /// Whether the stream's parameters say its frames are interlaced, when they say anything.
     /// The field order of [`Self::format`] is the one of the first decoded frame.
     pub stated_field_order: Option<FieldOrder>,
-    /// The width of a pixel over its height, when the file states a shape. The frames are not
-    /// resampled to square pixels.
+    /// The width of a pixel over its height, when the file states a shape, as FFmpeg's player
+    /// reads it: the shape the container states, or else the one of the first decoded frame.
+    /// [`VideoFile`](crate::VideoFile) hands out the stored pixels, and
+    /// [`PresentedVideo`](crate::PresentedVideo) repeats whole columns or rows to make them
+    /// square. `None` where only the header of a picture format states the shape, see
+    /// [`Self::pixel_shape_in_a_picture_header`].
     pub sample_aspect_ratio: Option<Rational>,
+    /// Whether the first picture's header states pixels that are not square, and the container
+    /// states no shape, in a picture format whose stated shape web browsers ignore: the pHYs
+    /// chunk of a PNG or an APNG, the density of a JPEG or the aspect byte of a GIF. The ffmpeg
+    /// program stretches such a picture, and reads a PNG's or a JPEG's shape the other way round
+    /// from its specification, so the picture as shown is unclear, and its pixels are left
+    /// square.
+    pub pixel_shape_in_a_picture_header: bool,
     /// How the file asks a player to turn or mirror the picture, when it asks for more than
     /// showing it as stored: the container's display matrix, or else the turn FFmpeg gives the
     /// first picture, such as one an H.264 or HEVC stream states in a display orientation
@@ -127,6 +139,26 @@ pub enum TimecodeSource {
     /// The video stream: the decoder read it from the first frame, such as from the group of
     /// pictures header of MPEG-2 video.
     Stream,
+}
+
+impl VideoInfo {
+    /// The width and the height of the frames [`PresentedVideo`](crate::PresentedVideo) yields
+    /// in the stored-picture presentation: [`Self::format`] with its pixels made square and then
+    /// turned as the display matrix asks.
+    #[must_use]
+    pub fn shown_size(&self) -> (u32, u32) {
+        let (width, height) = crate::pixel_shape::square_size(
+            self.sample_aspect_ratio,
+            self.format.width,
+            self.format.height,
+        );
+        match self.display_matrix {
+            Some(DisplayMatrix::Orientation(orientation)) if orientation.transposed => {
+                (height, width)
+            }
+            Some(_) | None => (width, height),
+        }
+    }
 }
 
 /// How often an animated image states that it plays, counted as a browser counts the plays of

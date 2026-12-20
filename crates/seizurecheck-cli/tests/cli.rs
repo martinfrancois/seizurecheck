@@ -2781,7 +2781,12 @@ fn fcc_without_primaries_gets_no_verdict() {
     assert!(stderr(&output).contains("the FCC matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
-fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &str) {
+/// Checks `name` against WCAG 2.3.1 and asserts the flash between its fields, returning the
+/// report.
+fn assert_interlaced_file_fails_a_flash_between_its_fields(
+    name: &str,
+    origin: &str,
+) -> serde_json::Value {
     let output = seizurecheck([
         fixture(name).as_os_str(),
         "--standard".as_ref(),
@@ -2823,6 +2828,7 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(name: &str, origin: &
         serde_json::json!(unchecked),
         "{name}"
     );
+    report
 }
 
 const BOTTOM_FIRST: &str = "flashes when a player shows the bottom field first as the container \
@@ -2975,6 +2981,23 @@ fn an_interlaced_mpeg2_tff_ts_fails_a_flash_between_its_fields_without_an_option
         "mpeg2-field-patch-tff.ts",
         "mpeg2-sequence",
     );
+}
+
+/// The field model splits the stored rows into fields, and each field is then stretched to
+/// square pixels like any picture, so the source pictures and the fields have the size a player
+/// shows: 100 columns of pixels 256:225 wide become 114.
+#[test]
+fn an_interlaced_file_of_pixels_wider_than_square_fails_a_flash_between_its_fields_as_shown() {
+    let report = assert_interlaced_file_fails_a_flash_between_its_fields(
+        "mpeg2-field-patch-tff-with-wide-pixels.ts",
+        "mpeg2-sequence",
+    );
+    for video in [&report["video"], &report["presentation"]["source_video"]] {
+        assert_eq!(
+            (&video["width"], &video["height"]),
+            (&114.into(), &64.into())
+        );
+    }
 }
 
 #[test]

@@ -47,6 +47,7 @@ mod mxf;
 mod orientation;
 mod picture;
 mod picture_metadata;
+pub mod pixel_shape;
 mod plays;
 mod png;
 mod presentation;

@@ -10,7 +10,7 @@ use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Plane
 use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
 use crate::error::{DecodeError, Position, TimestampProblem};
-use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, Source, StreamFacts};
+use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
 use crate::info::{
     Notes, PlacedFrames, PlayCount, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,
@@ -417,7 +417,11 @@ impl VideoFile {
                 .ok()
                 .filter(|&frames| frames > 0),
             stated_field_order: facts.field_order,
-            sample_aspect_ratio: first.sample_aspect_ratio,
+            sample_aspect_ratio: match first.pixel_shape {
+                PixelShape::Stated(shape) => shape,
+                PixelShape::InAPictureHeader => None,
+            },
+            pixel_shape_in_a_picture_header: first.pixel_shape == PixelShape::InAPictureHeader,
             display_matrix: source.display_matrix(),
             container_crop: facts.container_crop,
             play_count: plays,
