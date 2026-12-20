@@ -32,8 +32,10 @@ What it found (18:40:39 UTC):
   licenses the Harding engine, defines a saturated red as red exceeding 80% of the total colour
   content, and gives no colour-difference threshold
   ([Cerify user manual 7.7, page 110](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)).
-- No open-source tool implements the ISO rule. PEAT, IRIS and two smaller tools use the WCAG 2.0
-  formula; FFmpeg's filter and Apple's flash reduction have no red rule.
+- No open-source tool implements the ISO rule. IRIS and two smaller tools use the WCAG 2.0
+  formula; FFmpeg's filter and Apple's flash reduction have no red rule. PEAT 1.6 publishes no red
+  rule and does not count every red flash the WCAG 2.0 formula counts ([martinfrancois's runs of
+  2026-12-06](https://github.com/martinfrancois/seizurecheck/issues/432#issuecomment-7484167779)).
 - TV Tokyo published an in-house definition in 2014: hue between 106° and 90° on an NTSC
   vectorscope, saturation 50% or more.
 - Trace's 48 broadcast red test videos apply the ISO definition to ITU-R and Ofcom. Trace has no red
@@ -129,7 +131,7 @@ Trace's reading: NHK/JBA has no red test.
 
 A red flash is a change of more than 20 in (R − G − B) × 320, counted when positive.
 
-* Good, because PEAT and IRIS use it.
+* Good, because IRIS uses it.
 * Bad, because it counts two shades of saturated red, such as #FF0000 and #FF3636, as a red flash;
   WCAG dropped it in 2.2.
 * Bad, because it would fail Trace's red videos, which are built around the 0.2 colour threshold.
