@@ -3,7 +3,7 @@ status: accepted
 date: 2026-12-20
 decision-makers: [martinfrancois, implementing coding agent]
 consulted: []
-informed: []
+informed: [Maintainers of the JSON and HTML reports]
 ---
 
 # Report the luminance at each end of a red transition
