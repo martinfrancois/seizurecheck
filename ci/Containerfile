@@ -88,7 +88,7 @@ RUN cd /opt/seizurecheck && rustup target add "$(uname -m)-unknown-linux-musl"
 # minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:
 # without it docker build warns that a secret is passed as a build argument.
 # renovate: datasource=github-releases depName=jdx/mise extractVersion=^v(?<version>.+)$
-ARG MISE_VERSION=2026.12.7
+ARG MISE_VERSION=2026.12.8
 ARG MISE_MINISIGN_PUBLIC_KEY=RWTC3g8W3z4RZK3V3qv7fa1QY4JEWyBtqIHW+85QlJpZc5yG+uNYNBSZ
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
