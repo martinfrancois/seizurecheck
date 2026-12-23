@@ -217,10 +217,10 @@ Replace `video.mp4` with your video's path. To enter it, type `seizurecheck` and
   ([frame rates](docs/what-it-reads.md#frame-rates)).
 
 The video inside can be H.264, AVC-Intra included, HEVC, AV1, VP8, VP9, ProRes, DNxHD, DNxHR,
-MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theora, WMV2 or
-uncompressed. seizurecheck goes by what a file holds, not by its name. It refuses RealMedia, GXF
-and AV1 in its Annex B form, and files that name other files to read, such as playlists and image
-sequences ([ADR 0079](docs/adr/0079-only-listed-containers-are-opened.md)).
+MPEG-1, MPEG-2, MPEG-4 Part 2, DV, DVCPRO50, DVCPRO HD, Motion JPEG, FFV1, Theora, WMV2,
+JPEG 2000 in MXF or uncompressed. seizurecheck goes by what a file holds, not by its name. It
+refuses RealMedia, GXF and AV1 in its Annex B form, and files that name other files to read, such as
+playlists and image sequences ([ADR 0079](docs/adr/0079-only-listed-containers-are-opened.md)).
 [What it reads](docs/what-it-reads.md) lists each container, the codecs the tests cover and each
 refusal with its way round.
 

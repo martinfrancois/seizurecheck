@@ -35,7 +35,7 @@ use ffmpeg_sys_next as sys;
 use ffmpeg::packet::{Mut as _, Ref as _};
 use ffmpeg::util::frame::video::Video;
 use ffmpeg::{Dictionary, Packet, codec, color, decoder, format, frame, media, picture};
-use seizurecheck_core::colour::PngGamma;
+use seizurecheck_core::colour::{PngGamma, Range};
 use seizurecheck_core::frame::FieldOrder;
 use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
@@ -49,6 +49,7 @@ use crate::info::{Crop, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
+use crate::mxf::picture_descriptor::{self, Described, Samples};
 use crate::orientation::{DisplayMatrix, Turns};
 use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
@@ -56,7 +57,7 @@ use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::video_file::AVIF_SEQUENCE_BRAND;
-use crate::{av1, avi_indexes, hevc, mp4, mpeg4, mxf};
+use crate::{av1, avi_indexes, hevc, jpeg2000, mp4, mpeg4, mxf};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -316,6 +317,8 @@ pub(crate) struct StreamFacts {
     /// The start timecode the container states for the stream, as FFmpeg's readers write it,
     /// such as `10:00:00:00`.
     pub(crate) timecode: Option<String>,
+    /// What the descriptors of an MXF file say about its pictures.
+    pub(crate) described: Option<Described>,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -480,6 +483,21 @@ fn carries_a_coded_alpha_picture(codec: codec::Id, packet: &Packet) -> bool {
                 && side.data().starts_with(&CODEC_BLOCK_ADDITION.to_be_bytes())
         })
 }
+
+/// What to do with JPEG 2000 video whose samples seizurecheck cannot tell.
+const ANOTHER_FORMAT: &str = "Export the video in another format, such as ProRes in MOV";
+
+/// What JPEG 2000 video with two code streams in a packet has.
+const TWO_JPEG_2000_PICTURES: &str = "JPEG 2000 video with two pictures in one packet, as an \
+     interlaced MXF or MOV file can hold the two fields of a frame. FFmpeg decodes the first alone, \
+     so a verdict would leave the other out. Export the video as a progressive file, or as \
+     interlaced video in another codec, such as ProRes";
+
+/// What JPEG 2000 video in MXF has that holds each field as a picture of its own.
+const JPEG_2000_FIELDS: &str = "JPEG 2000 video in an MXF file that holds each field as a picture \
+     of its own. FFmpeg takes each for a frame and can show them at half their rate, so a verdict \
+     could be about slower flashes. Export the video as a progressive file, or as interlaced video \
+     in another codec, such as ProRes";
 
 /// Why a PNG whose `gAMA` chunks before its picture data are not read gets no frames.
 fn one_gamma(stated: StatedGamma) -> Result<(), String> {
@@ -1181,10 +1199,10 @@ impl Tail {
 }
 
 /// What `read` finds in the MXF file at `path`, given the file and its length.
-fn with_mxf(
+fn with_mxf<T>(
     path: &Path,
-    read: impl FnOnce(&mut BufReader<File>, u64) -> io::Result<Option<String>>,
-) -> io::Result<Option<String>> {
+    read: impl FnOnce(&mut BufReader<File>, u64) -> io::Result<Option<T>>,
+) -> io::Result<Option<T>> {
     let mut file = BufReader::new(File::open(path)?);
     let length = file.seek(SeekFrom::End(0))?;
     read(&mut file, length)
@@ -1233,6 +1251,8 @@ enum PacketRule {
     Mjpeg(RangeComments),
     /// No rule of its own.
     Plain,
+    /// A JPEG 2000 packet with two code streams has a picture FFmpeg leaves out.
+    Jpeg2000,
 }
 
 enum PacketFault {
@@ -1310,6 +1330,12 @@ impl Source {
             let dolby_vision = check_dolby_vision(&input, &stream)?;
             let mut facts = stream_facts(&input, &stream, &header);
             facts.container_colours = header.colours.get(stream.index()).copied();
+            if facts.container == MXF && opens_again {
+                let matrix = facts.container_colours.map(|colours| colours.space);
+                facts.described = with_mxf(path, picture_descriptor::described)
+                    .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                    .map(|described| with_matrix(described, matrix));
+            }
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
                     message: format!(
@@ -1341,7 +1367,7 @@ impl Source {
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let (decoder, multi_threaded) =
-                unsafe { open_decoder(&stream, &sink, decode_threads) }?;
+                unsafe { open_decoder(&stream, &sink, decode_threads, facts.described) }?;
             let configured = header.configured.contains(&stream.index());
             Ok((
                 input,
@@ -1380,6 +1406,7 @@ impl Source {
                 header_tags: None,
             },
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
+            codec::Id::JPEG2000 => PacketRule::Jpeg2000,
             _ => PacketRule::Plain,
         };
         let avi_presentation = (facts.container == AVI && codec == codec::Id::FFV1)
@@ -1463,6 +1490,16 @@ impl Source {
         };
         if mpeg_video && let Some(outside) = tag_decoded_another_way(tag) {
             return Err(OpenFault::Stopped(source.outside(outside)));
+        }
+        if codec == codec::Id::JPEG2000
+            && source
+                .facts
+                .described
+                .is_some_and(|described| described.fields_apart)
+        {
+            return Err(OpenFault::Stopped(
+                source.not_read(JPEG_2000_FIELDS.to_owned()),
+            ));
         }
         source.check_avi_index(path, indexed, opens_again)?;
         // FFmpeg's reader of elementary streams states 25 frames per second for every stream
@@ -2320,7 +2357,10 @@ impl Source {
             PacketRule::Apng { header, .. } => one_gamma(header.packet(data)),
             PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
             PacketRule::Theora => theora_frame_packet(data),
-            PacketRule::Plain => Ok(()),
+            PacketRule::Jpeg2000 if jpeg2000::holds_two_pictures(data) => {
+                Err(TWO_JPEG_2000_PICTURES.to_owned())
+            }
+            PacketRule::Jpeg2000 | PacketRule::Plain => Ok(()),
         };
         colours.map_err(PacketFault::NotRead)
     }
@@ -2509,6 +2549,70 @@ impl Source {
         }
     }
 
+    /// The colour tags of a frame with the range that the descriptor of an MXF file gives R'G'B',
+    /// which FFmpeg does not read. A JPEG 2000 frame is refused where the file does not say that it
+    /// is the R'G'B' FFmpeg took it for, where it has a component beside its colours, and where its
+    /// samples are not at the scale of its format.
+    /// Why: `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md`.
+    fn described_tags(
+        &self,
+        format: format::Pixel,
+        layout: &Layout,
+        tags: Tags,
+    ) -> Result<Tags, Fault> {
+        let mxf = self.facts.container == MXF;
+        let jpeg2000 = self.decoder.id() == codec::Id::JPEG2000;
+        // SAFETY: the context is valid and open, and the field is a plain integer.
+        let coded = unsafe { (*self.decoder.as_ptr()).bits_per_raw_sample };
+        if jpeg2000 && !scaled_to(format, layout, u32::try_from(coded).unwrap_or(0)) {
+            return Err(self.not_read(format!(
+                "JPEG 2000 video of {coded} bits a sample, which FFmpeg puts into the format {} \
+                 without scaling them, so a verdict would be about darker pictures. {ANOTHER_FORMAT}",
+                layout.name
+            )));
+        }
+        if jpeg2000 && mxf && layout.flags & flag::ALPHA != 0 {
+            return Err(self.not_read(format!(
+                "JPEG 2000 video in an MXF file with one more component than its colours. FFmpeg takes \
+                 it for transparency, and seizurecheck does not read whether the file says so. \
+                 {ANOTHER_FORMAT}"
+            )));
+        }
+        if !is_rgb(layout) {
+            return Ok(tags);
+        }
+        let samples = self.facts.described.and_then(|described| described.samples);
+        // Outside MXF the samples are what FFmpeg guesses, unless the file states a matrix that
+        // only Y'CbCr has.
+        let contradicted = if mxf {
+            !matches!(samples, Some(Samples::Rgb { in_order: true, .. }))
+        } else {
+            tags.space != Tag::Named(color::Space::RGB)
+                && tags.space != Tag::Named(color::Space::Unspecified)
+        };
+        if jpeg2000 && contradicted {
+            return Err(self.not_read(format!(
+                "JPEG 2000 video whose file does not describe the pictures as FFmpeg decodes them, \
+                 as R'G'B', so seizurecheck cannot tell their colours. {ANOTHER_FORMAT}"
+            )));
+        }
+        match samples {
+            Some(Samples::Rgb { range, .. })
+                if tags.range == Tag::Named(color::Range::Unspecified) =>
+            {
+                Ok(Tags {
+                    range: Tag::Named(match range {
+                        Some(Range::Full) => color::Range::JPEG,
+                        Some(Range::Narrow) => color::Range::MPEG,
+                        None => color::Range::Unspecified,
+                    }),
+                    ..tags
+                })
+            }
+            _ => Ok(tags),
+        }
+    }
+
     /// Checks a decoded frame and wraps it for reading.
     fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
         // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
@@ -2572,6 +2676,7 @@ impl Source {
                 layout
             }
         };
+        let tags = self.described_tags(pixel_format, &layout, tags)?;
         let pixel_shape = self.pixel_shape(&frame);
         let facts = FrameFacts {
             width: frame.width(),
@@ -2966,6 +3071,7 @@ fn stream_facts(
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
         container_colours: None,
         timecode: stated_timecode(input, stream),
+        described: None,
     }
 }
 
@@ -3215,6 +3321,7 @@ unsafe fn open_decoder(
     stream: &format::stream::Stream,
     sink: &Sink,
     decode_threads: usize,
+    described: Option<Described>,
 ) -> Result<(decoder::Video, bool), OpenFault> {
     let parameters = stream.parameters();
     let codec_id = parameters.id();
@@ -3224,6 +3331,14 @@ unsafe fn open_decoder(
         .map_err(|error| Opening::Settings(codec_id).failed(&what_failed(sink, error)))?
         .decoder();
     context.set_packet_time_base(stream.time_base());
+    if codec_id == codec::Id::JPEG2000
+        && let Some(format) = described.and_then(|described| ycbcr_of(&context, described))
+    {
+        // SAFETY: the context is valid and not open yet, and `pix_fmt` is the caller's field.
+        // FFmpeg's decoder keeps a format that has the components of the picture, and otherwise
+        // looks for one itself (`get_siz` in `libavcodec/jpeg2000dec.c`).
+        unsafe { (*context.as_mut_ptr()).pix_fmt = format.into() };
+    }
     let multi_threaded = decode_threads > 1
         && matches!(
             codec_id,
@@ -3283,6 +3398,79 @@ unsafe fn open_decoder(
         .and_then(decoder::Opened::video)
         .map(|opened| (opened, multi_threaded))
         .map_err(|error| Opening::Decoder(codec_id).failed(&what_failed(sink, error)))
+}
+
+/// The format of JPEG 2000 pictures that the file describes as Y'CbCr and FFmpeg, which looked at the
+/// first one while it opened the file, took for R'G'B'. `None` where FFmpeg took them for something
+/// else, such as the X'Y'Z' of a digital cinema package, or no format has their depth: FFmpeg writes
+/// the samples of a deeper one without scaling them.
+fn ycbcr_of(context: &decoder::Decoder, described: Described) -> Option<format::Pixel> {
+    // SAFETY: the context is valid. `pix_fmt` holds a format FFmpeg chose, and
+    // `bits_per_raw_sample` is a plain integer.
+    let (format, bits) = unsafe {
+        let raw = context.as_ptr();
+        (
+            format::Pixel::from((*raw).pix_fmt),
+            (*raw).bits_per_raw_sample,
+        )
+    };
+    if described.samples != Some(Samples::YCbCr) || !is_rgb(&layout_of(format)?) {
+        return None;
+    }
+    match bits {
+        8 => Some(format::Pixel::YUV444P),
+        9 => Some(format::Pixel::YUV444P9),
+        10 => Some(format::Pixel::YUV444P10),
+        12 => Some(format::Pixel::YUV444P12),
+        14 => Some(format::Pixel::YUV444P14),
+        16 => Some(format::Pixel::YUV444P16),
+        _ => None,
+    }
+}
+
+/// Whether FFmpeg's JPEG 2000 decoder leaves samples of this many bits at the scale of a format. It
+/// scales up to 8 bits, and to the 16 bits of four formats (`jpeg2000_decode_tile` in
+/// `libavcodec/jpeg2000dec.c`).
+fn scaled_to(format: format::Pixel, layout: &Layout, bits: u32) -> bool {
+    matches!(
+        format,
+        format::Pixel::XYZ12LE
+            | format::Pixel::XYZ12BE
+            | format::Pixel::RGB48LE
+            | format::Pixel::RGB48BE
+            | format::Pixel::RGBA64LE
+            | format::Pixel::RGBA64BE
+            | format::Pixel::GRAY16LE
+            | format::Pixel::GRAY16BE
+    ) || layout
+        .components
+        .iter()
+        .all(|component| component.depth == bits.max(8))
+}
+
+fn is_rgb(layout: &Layout) -> bool {
+    layout.flags & flag::RGB != 0
+}
+
+/// What the descriptor of an MXF file says with the matrix it states, which FFmpeg reads. FFmpeg
+/// writes the descriptor of Y'CbCr for every video, so it stands for Y'CbCr only beside a matrix that
+/// Y'CbCr has.
+fn with_matrix(described: Described, matrix: Option<Tag<color::Space>>) -> Described {
+    let samples = match (described.samples, matrix) {
+        (Some(Samples::YCbCr), Some(Tag::Named(color::Space::RGB))) => Some(Samples::Rgb {
+            range: None,
+            in_order: true,
+        }),
+        (
+            Some(Samples::YCbCr),
+            None | Some(Tag::Number(_) | Tag::Named(color::Space::Unspecified)),
+        ) => None,
+        (samples, _) => samples,
+    };
+    Described {
+        samples,
+        ..described
+    }
 }
 
 /// A B picture sent to FFmpeg that it decodes with a grey frame in place of the picture before

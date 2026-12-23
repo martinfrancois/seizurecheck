@@ -93,6 +93,12 @@ encode() {
     -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" "$output"
 }
 
+# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
+# for printf's %b.
+written_over() {
+  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+
 # Colour tags are set on the frames with the setparams filter, which the ffmpeg program reads
 # them from. It changes no sample.
 tags() {
@@ -441,6 +447,139 @@ encode dnxhd-720.mov yuv420p 64x32 1 -vf scale=1280:720:flags=bitexact -pix_fmt 
   -c:v dnxhd -b:v 60M
 encode dnxhr-lb.mov yuv420p 64x32 3 -vf scale=256:120:flags=bitexact -pix_fmt yuv422p \
   -c:v dnxhd -profile:v dnxhr_lb
+
+# --- JPEG 2000 in MXF, as an IMF package holds its video ------------------------------------------
+# An IMF track file is an MXF file with JPEG 2000 code streams, so `-format j2k` leaves out the
+# header of a JP2 file, and `-pred 1` codes without loss.
+jpeg2000=(-c:v jpeg2000 -format j2k -pred 1)
+encode jpeg2000-422-10.mxf yuv422p10le 16x8 3 -vf "$bt709" "${jpeg2000[@]}"
+encode jpeg2000-444-12.mxf yuv444p12le 16x8 3 -vf "$(tags tv bt2020 smpte2084 bt2020nc)" \
+  "${jpeg2000[@]}"
+# The whole picture changes between two levels in each of 8 frames at 24 frames a second, seven
+# times within 0.3 s. The levels of the PQ file are 1656 and 2008 of 12 bits, 32 and 92 cd/m2. Read
+# with the curve of BT.709 they would lie too close together to count as a flash. Arguments: the
+# file, its pixel format, size, level of neutral chroma, the two levels of luma, and the tags.
+jpeg2000_flash() {
+  log "$1"
+  ff -f lavfi -i color=s=16x8:r=24 -frames:v 8 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact \
+    -vf "format=$2,geq=lum='if(mod(N\\,2)\\,$6\\,$5)':cb=$4:cr=$4,scale=$3:flags=neighbor+bitexact,$7" \
+    "${jpeg2000[@]}" "$media/$1"
+}
+jpeg2000_flash jpeg2000-1080-422-10-flash.mxf yuv422p10le 1920x1080 512 64 940 "$bt709"
+jpeg2000_flash jpeg2000-2160-444-12-flash-bt2020-pq.mxf yuv444p12le 3840x2160 2048 1656 2008 \
+  "$(tags tv bt2020 smpte2084 bt2020nc)"
+# Most IMF packages of films hold R'G'B', and the MXF track describes it by an RGBA picture
+# essence descriptor, which states black and white as two reference levels. FFmpeg's writer has
+# only the CDCI descriptor of Y'CbCr, so these bytes turn one into the other: byte 14 of the key
+# from 0x28 to 0x29, and the 35 bytes from the component depth to the padding bits, which only
+# Y'CbCr has, into items of the same length together: the pixel layout of 12 bits a component, then
+# the scanning direction, the transparency and the signal standard, each with its value 0. The black
+# and white levels after them become the lowest and highest reference level. Arguments: the file,
+# those two levels and the three component names, as escapes for printf.
+rgba_descriptor() {
+  local file=$1 low=$2 high=$3 names=$4 key depth
+  key=$(offset_of "$media/$file" '060e2b34025301010d01010101012800')
+  depth=$(offset_of "$media/$file" '330100040000000c')
+  written_over "$file" "$((key + 14))" '\x29'
+  # shellcheck disable=SC2086 # The names are three words.
+  written_over "$file" "$depth" "$(printf '\\x34\\x01\\x00\\x10%s\\x0c%s\\x0c%s\\x0c' $names
+    printf '\\0%.0s' 1 2 3 4 5 6 7 8 9 10)"
+  written_over "$file" "$((depth + 20))" \
+    '\x34\x05\x00\x01\0\x32\x0f\x00\x01\0\x32\x15\x00\x01\0'
+  written_over "$file" "$((depth + 35))" "\\x34\\x07\\x00\\x04$low\\x34\\x06\\x00\\x04$high"
+}
+# Where the bytes given in hexadecimal first stand in a file.
+offset_of() {
+  local before
+  before=$(od -An -v -tx1 "$1" | tr -d ' \n')
+  before=${before%%"$2"*}
+  printf '%s\n' "$((${#before} / 2))"
+}
+for range in full narrow; do
+  encode "jpeg2000-rgb-12-$range.mxf" gbrp12le 16x8 3 \
+    -vf "$(tags pc bt2020 smpte2084 gbr)" "${jpeg2000[@]}"
+done
+log jpeg2000-xyz-12.mxf
+cp "$media/jpeg2000-rgb-12-full.mxf" "$media/jpeg2000-xyz-12.mxf"
+log jpeg2000-bgr-12.mxf
+cp "$media/jpeg2000-rgb-12-full.mxf" "$media/jpeg2000-bgr-12.mxf"
+rgba_descriptor jpeg2000-rgb-12-full.mxf '\x00\x00\x00\x00' '\x00\x00\x0f\xff' 'R G B'
+rgba_descriptor jpeg2000-rgb-12-narrow.mxf '\x00\x00\x01\x00' '\x00\x00\x0e\xb0' 'R G B'
+# The same track with the names of X', Y' and Z', as a digital cinema package has them, but without
+# the mark of such a package in the code stream, so FFmpeg decodes it as R'G'B'.
+rgba_descriptor jpeg2000-xyz-12.mxf '\x00\x00\x00\x00' '\x00\x00\x0f\xff' '\xd8 \xd9 \xda'
+# The same with blue as the first component. FFmpeg takes the first one for red.
+rgba_descriptor jpeg2000-bgr-12.mxf '\x00\x00\x00\x00' '\x00\x00\x0f\xff' 'B G R'
+# The narrow file with 4 bits of filler after the components, as bmx pads a pixel to whole bytes, and
+# with an empty layout, as asdcplib wrote it up to version 2.13.0.
+layout=$(offset_of "$media/jpeg2000-rgb-12-narrow.mxf" '34010010520c470c420c')
+for change in 'filler 10 F\x04' 'unnamed 4 \0\0\0\0\0\0'; do
+  read -r name at bytes <<<"$change"
+  log "jpeg2000-rgb-12-$name.mxf"
+  cp "$media/jpeg2000-rgb-12-narrow.mxf" "$media/jpeg2000-rgb-12-$name.mxf"
+  written_over "jpeg2000-rgb-12-$name.mxf" "$((layout + at))" "$bytes"
+done
+# A fourth component, which FFmpeg takes for transparency.
+encode jpeg2000-rgba-8.mxf rgba 16x8 3 -vf "$(tags pc bt709 bt709 gbr)" "${jpeg2000[@]}"
+# FFmpeg's writer gives the descriptor of Y'CbCr to R'G'B' too, and states the matrix only where the
+# frames have one. A copy of code streams states none.
+encode jpeg2000-rgb-8-tagged.mxf gbrp 16x8 3 -vf "$(tags pc bt709 bt709 gbr)" \
+  "${jpeg2000[@]}"
+log jpeg2000-rgb-8-copied.mxf
+ff -i "$media/jpeg2000-rgb-8-tagged.mxf" -c copy "$scratch/rgb-%d.j2k"
+ff -framerate 25 -f image2 -c:v jpeg2000 -i "$scratch/rgb-%d.j2k" -c copy -map_metadata -1 \
+  -fflags +bitexact "$media/jpeg2000-rgb-8-copied.mxf"
+# A copy to MXF states 16 bits, and one to MOV the matrix alone.
+for container in mxf mov; do
+  log "jpeg2000-444-12-copied.$container"
+  ff -i "$media/jpeg2000-444-12.mxf" -c copy -map_metadata -1 -fflags +bitexact \
+    "$media/jpeg2000-444-12-copied.$container"
+done
+# Bytes 6 and 7 of a code stream are its profile, and 3 is that of a digital cinema package of 2K.
+# FFmpeg then decodes X'Y'Z'. Bytes 42, 45 and 48 are the bits of the three components, less one.
+encode jpeg2000-cinema-12.mxf yuv444p12le 16x8 1 \
+  -vf "$(tags tv bt2020 smpte2084 bt2020nc)" "${jpeg2000[@]}"
+written_over jpeg2000-cinema-12.mxf \
+  "$(($(offset_of "$media/jpeg2000-cinema-12.mxf" ff4fff51) + 6))" '\0\x03'
+encode jpeg2000-422-11.mxf yuv422p12le 16x8 1 -vf "$bt709" "${jpeg2000[@]}"
+for byte in 42 45 48; do
+  written_over jpeg2000-422-11.mxf \
+    "$(($(offset_of "$media/jpeg2000-422-11.mxf" ff4fff51) + byte))" '\x0a'
+done
+# Byte 14 of the label of the wrapping, in item 0x3004 of the descriptor, is 1 for a frame in each
+# packet and 3 for a field.
+log jpeg2000-one-field-in-a-packet.mxf
+cp "$media/jpeg2000-422-10.mxf" "$media/jpeg2000-one-field-in-a-packet.mxf"
+written_over jpeg2000-one-field-in-a-packet.mxf \
+  "$(($(offset_of "$media/jpeg2000-422-10.mxf" 30040010060e2b34040101070d010301020c01) + 18))" '\x03'
+# An interlaced track can hold the two fields of a frame as two code streams in one packet. The first
+# field of each of the 8 frames is grey, and the second is black and white in turn.
+log jpeg2000-two-fields-in-a-packet.mxf
+for field in grey strobe; do
+  level=512
+  if [ "$field" = strobe ]; then level='if(mod(N\,2)\,940\,64)'; fi
+  ff -f lavfi -i color=s=64x16:r=25 -frames:v 8 -an -threads 1 -flags:v +bitexact \
+    -vf "format=yuv422p10le,geq=lum='$level':cb=512:cr=512" "${jpeg2000[@]}" "$scratch/$field-%d.j2k"
+done
+for frame in 1 2 3 4 5 6 7 8; do
+  cat "$scratch/grey-$frame.j2k" "$scratch/strobe-$frame.j2k" >"$scratch/fields-$frame.j2k"
+done
+ff -framerate 25 -f image2 -c:v jpeg2000 -i "$scratch/fields-%d.j2k" -c copy -map_metadata -1 \
+  -fflags +bitexact "$media/jpeg2000-two-fields-in-a-packet.mxf"
+# The composition playlist of an IMF package and of a digital cinema package, which name their
+# track files and hold no video.
+composition_playlist() {
+  log "$1"
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!-- Written by generate.sh -->' \
+    "<CompositionPlaylist xmlns=\"$2\">" \
+    '  <Id>urn:uuid:00000000-0000-4000-8000-000000000001</Id>' '</CompositionPlaylist>' \
+    >"$media/$1"
+}
+composition_playlist composition-playlist-of-an-imf-package.xml \
+  http://www.smpte-ra.org/schemas/2067-3/2016
+composition_playlist composition-playlist-of-a-cinema-package.xml \
+  http://www.smpte-ra.org/schemas/429-7/2006/CPL
 
 # --- Transparency as a second coded picture -----------------------------------------------------
 # libvpx codes the opacity of a yuva420p frame as a second picture. The Matroska writer puts it
@@ -905,12 +1044,6 @@ bytes_of() {
 truncated() {
   log "$3"
   head -c "$2" "$1" >"$media/$3"
-}
-
-# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
-# for printf's %b.
-written_over() {
-  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
 }
 
 # The last marker bit of the 21st PTS is the only set bit of byte 7672.

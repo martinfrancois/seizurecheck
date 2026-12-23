@@ -9,6 +9,7 @@ use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, Plane
 
 use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
+use crate::composition_playlist::package_of;
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
@@ -196,9 +197,12 @@ fn open_source(
 
 pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
     match fault {
-        OpenFault::Unreadable(message) => DecodeError::Open {
-            path: path.to_path_buf(),
-            message,
+        OpenFault::Unreadable(message) => match package_of(path) {
+            Some(package) => DecodeError::CompositionPlaylist { package },
+            None => DecodeError::Open {
+                path: path.to_path_buf(),
+                message,
+            },
         },
         OpenFault::Step { operation, message } => DecodeError::OpenStep {
             path: path.to_path_buf(),
