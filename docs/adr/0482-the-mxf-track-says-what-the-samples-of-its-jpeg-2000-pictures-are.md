@@ -81,10 +81,8 @@ says it, for Y'CbCr and R'G'B' alike.
   the chroma is not subsampled. A file whose descriptor is only in its footer is such a file, and so is
   a copy of code streams to MXF by FFmpeg.
 * Bad, because seizurecheck reads a part of the MXF header itself, beside FFmpeg.
-* Bad, because pictures with whole chroma in another container are still read as R'G'B', FFmpeg's guess,
-  where the container states no matrix. Where it states one that only Y'CbCr has, they are refused.
-  MP4 and MOV can say it in a box of the JP2 format, which FFmpeg does not read
-  ([issue 898](https://github.com/martinfrancois/seizurecheck/issues/898)).
+* Neutral, because it settles nothing for pictures with whole chroma in another container.
+  [ADR 0561](0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md) says what they need.
 
 * Bad, because X'Y'Z' would be read as R'G'B' where the descriptor names no component and neither the
   code stream nor the colour tags say digital cinema. `as-02-wrap` of asdcplib up to version 2.13.0

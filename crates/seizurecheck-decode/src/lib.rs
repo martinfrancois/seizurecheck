@@ -54,6 +54,7 @@ mod frame_slots;
 mod h264;
 mod hevc;
 mod info;
+mod jp2_header;
 mod jpeg2000;
 mod mjpeg;
 mod mp4;

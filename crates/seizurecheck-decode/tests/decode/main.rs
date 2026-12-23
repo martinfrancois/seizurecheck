@@ -31,6 +31,7 @@ mod frame_slots;
 mod h264_field_pictures;
 mod images;
 mod imf;
+mod jpeg2000_whole_chroma;
 mod lossless;
 mod macroblock_syntax;
 mod made_up_sets;
