@@ -215,7 +215,9 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   always within 22.5 degrees of the stripe's normal, and along it the period measures at most
   `1 / cos(22.5 degrees)` = 1.082 times its true length. `277 / 256` is that factor.
   `pmaxw256` widens the coarse limit by it, so that no stripe inside the band is missed. The
-  fine limit is tested on the shortest period that any direction measures at the pixel. That
+  fine limit is tested on the shortest period that any direction measures at the pixel, except
+  for the masked pixels of the section "Frame map"
+  ([ADR 0451](../adr/0451-pixels-between-shifted-rows-stay-in-their-stripes.md)). That
   period is a mean over a chain, rounded down to 1/16 pixel, so the test adds the 1/16 back:
   a period counts when `16 * (per16 + 1) > pmin256`. At 1920 x 1080 that is every chain with a
   mean period of 3 pixels or more, against a band end of 3.06.
@@ -479,13 +481,32 @@ edge
                 polarity and lies in n; on a tie the first of left, right, above, below, then
                 the four corners
 
-pattern pixel = fine and in a kept tile or an edge tile
+masked pixel
+    inband(d)  = 16 * (per16[d] + 1) > pmin256
+    masked(d)  = strong in H and in V, inband(d), and not inband(the other of H and V)
+    alone(d)   = fine and primary = d
+    shown(d)   = in the tile and the tile on each side of it along d, for the pixels with light
+                 polarity in d and for those with dark polarity in d apart:
+                 4 * (alone(d) pixels) >= alone(d) + masked(d) pixels
+    returning  = masked(d) in a tile with a fine pixel where shown(d)
+
+pattern pixel = fine or returning, and in a kept tile or an edge tile
 ```
 
 A pattern pixel carries `pairs`, `primary`, `polarity`, `dl`, `dr` and `even`. Everything after
 this section works on pattern pixels with 6 or more pairs, and for ISO's stationary limit on
-those with 9 or more.
+those with 9 or more. A returning pixel carries the values of its direction `d` alone, `pairs`
+included.
 
+- Masked pixels ([ADR 0451](../adr/0451-pixels-between-shifted-rows-stay-in-their-stripes.md)).
+  Where single rows of upright stripes lie a pixel or two apart, the pixels between the two
+  places of an edge alternate light and dark down the column. That chain is finer than the band
+  and shorter than the one along the row, so those pixels are not `fine`, and the stripes lost
+  them. They return where the tile and the two beside it show the light and the dark stripes
+  without them. A tile that lies inside one stripe shows the other kind only beside it. A tile whose
+  strong pixels are all finer than the band is no pattern, and none return in it. In rows of
+  dots half a pitch apart every pixel of a dot is masked, so none returns. The coherence and
+  checkerboard counts take no notice of them.
 - Coherence. Stripes continue on the neighbouring parallel line, and noise does not. For a
   diagonal direction the perpendicular neighbour is two lines over. At mean periods below
   four pixels, two extra counts use the horizontal and vertical steps to an adjacent line.
@@ -1318,8 +1339,8 @@ Analysis         failures of kind stationary pattern and changing pattern, and t
 | Single-sample pulses with asymmetric neighbours | A single-sample stripe has no level when its adjacent scan samples differ by the critical difference. The hard one-pixel lines at spacings 4 to 20 and the symmetric softened reproduction are covered; arbitrary asymmetric waveforms are not established by those controls. [ADR 0244](../adr/0244-count-single-sample-pulses.md) | The `issue_241_` pulse tests |
 | Pulsing stripes with little overlap or dissimilar neighbours | A shift of more than two samples can break the pulse track when half the stripe or less overlaps or the samples one pair away differ. [ADR 0455](../adr/0455-count-a-displayed-pulse-during-a-pan.md) | The `issue_299_` tests cover both sides of the overlap limit and a three-pixel shift with matching neighbours |
 | Stationary patterns in compressed video | The scan puts the end of a stripe at the first sample past the middle between its two stripes. Where a sample of the edge lies close to that middle, compression that steps the samples at each I-frame moves it across, on many lines at once, and the tile reads a turn. Such a turn does not count where the sums of grey code values show the edges in place ([ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), [stripes that the grey code values show unchanged](#stripes-that-the-grey-code-values-show-unchanged)), and the four MPEG-2 encodes of [issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) that failed by it pass. That measurement needs fine stripes over at least 8 by 8 tiles. By the geometry of its windows, upright stripes with a period of about 48 pixels or more at 1920 x 1080 leave too many tiles without an edge of one kind, and the 3 tiles along the border of a pattern have too few tiles around them: 600 to 660 border tiles of those encodes stay changing. A frame at which the surroundings give no place shows nothing while it is in the turn memory, so the first second of a pattern can keep the old reading: under NHK/JBA the encode with noise 4 keeps 2,010 changing tiles in its first second against the 2,025 of the limit. There the reading of [ADR 0207](../adr/0207-an-edge-lies-at-the-middle-between-its-two-stripes.md) stands, and a compressed stationary pattern can fail as a changing one. The margin is thin: the four encodes reach 57/1,024 of a sample against the floor of 64, so a harder encode can fail too | `still_stripes_whose_edge_samples_cross_the_middle_stay_stationary` and `still_stripes_that_ripple_for_a_frame_stay_stationary` draw the two mechanisms; the encodes are made outside the repository |
-| Movements that the grey code values do not show | A turn counts in a tile of fine stripes only when the sums of grey code values show that its stripes moved. Stripes that move to and fro by less than 1/16 of a sample, stripes whose two edges move opposite ways by less than half a sample, and bands narrower than 9 tiles that move by less than half a sample opposite ways, or beside bands that stay, are in place by that measurement. So are lines and bands thinner than a tile that move opposite ways and stay within half a sample of where they lay at the reference frame. Where the edge reading saw a turn in them before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), it no longer counts. Measured: stripes with a period of 20 pixels in bands of 64 rows that move an eighth of a pixel opposite ways, with edge samples that cross the middle every 15 frames, failed with 604,992 changing pixels and now pass. Without the crossing edge samples the same bands passed before too, and so did stripes that grow a quarter of a pixel wider at each edge and back | `stripes_that_move_an_eighth_of_a_pixel_while_their_edge_samples_cross_the_middle_are_changing` pins an eighth of a pixel over the whole pattern; `bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen` pins the bands; `lines_that_go_a_pixel_opposite_ways_are_changing` pins the four cases in which single lines and bands of 8 rows that go a whole pixel fail |
-| Single rows that go a pixel opposite ways | Upright stripes with a period of 20 pixels over 28.1% of the frame, whose rows go a pixel opposite ways, fail as changing patterns in bands of 8 rows when they jump every 15 frames, take four frames for the pixel, or jump once at frame 30. Single rows fail only when they jump every 15 frames, and pass at the two other timings, as they did before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md). Which verdict is right is open ([issue 312](https://github.com/martinfrancois/seizurecheck/issues/312)): one pixel of a stripe 10 pixels wide moves, and no stripe swaps light for dark | `single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass` pins the two passes as they are, and fails when a later reading fails them |
+| Movements that the grey code values do not show | A turn counts in a tile of fine stripes only when the sums of grey code values show that its stripes moved. Stripes that move to and fro by less than 1/16 of a sample, stripes whose two edges move opposite ways by less than half a sample, and bands narrower than 9 tiles that move by less than half a sample opposite ways, or beside bands that stay, are in place by that measurement. So are lines and bands thinner than a tile that move opposite ways and stay within half a sample of where they lay at the reference frame. Where the edge reading saw a turn in them before [ADR 0292](../adr/0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md), it no longer counts. Measured: stripes with a period of 20 pixels in bands of 64 rows that move an eighth of a pixel opposite ways, with edge samples that cross the middle every 15 frames, failed with 604,992 changing pixels and now pass. Without the crossing edge samples the same bands passed before too, and so did stripes that grow a quarter of a pixel wider at each edge and back | `stripes_that_move_an_eighth_of_a_pixel_while_their_edge_samples_cross_the_middle_are_changing` pins an eighth of a pixel over the whole pattern; `bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen` pins the bands; `lines_that_go_a_pixel_opposite_ways_are_changing` pins the cases in which single lines and bands of 8 rows that go a whole pixel fail |
+| Thin stripes whose single rows lie as far apart as they are wide | Where single rows or columns of stripes go a pixel opposite ways, the pixels between the two places of an edge return to the stripes only when a quarter of the light and of the dark pixels around the tile stay without them ([ADR 0451](../adr/0451-pixels-between-shifted-rows-stay-in-their-stripes.md)). Light or dark stripes of 2 pixels or less keep none once their rows lie 2 pixels apart, so those tiles lose them. Slanted stripes that the scan measures along a diagonal have no such rule | `single_rows_and_columns_of_thin_stripes_that_go_a_pixel_opposite_ways_are_changing` covers stripes from 3 pixels wide, upright and level |
 | Stripes with fine texture or grain on them | Grain can break the scan chains. The separate held-picture observation covers equal-width upright or level stripes across the full frame with critically separated luminance ranges | 32 textured stripe pairs and their transpose |
 | Interlaced video | Frames are analysed as decoded. Combing on moving edges is a pattern with a period of 2 lines. At the default viewing condition that is inside the band for frames of fewer than about 660 lines, such as standard definition, and outside it for larger ones. The interlaced clip of the reference media passes | the reference clip |
 

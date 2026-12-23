@@ -439,9 +439,9 @@ Per ADR 0292 a stationary tile whose edges are shown in place reads no turn.
 #### Scenario: Lines that go a pixel opposite ways
 
 - **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
-  frames, and every 15 frames the stripes of every other band of 8 rows go a pixel one way and
-  those of the bands between them a pixel the other way, in one frame or in four, or those of
-  every other row do so in one frame
+  frames, and the stripes of every other band of 8 rows, or of every other single row, go a
+  pixel one way and those of the bands or rows between them a pixel the other way, every 15
+  frames in one frame or in four, or once at frame 30
 - **THEN** the video fails under the four rule sets: the sums of a tile cancel, and the window
   of each edge shows how far it went
 
@@ -1091,3 +1091,58 @@ interpretation.
 
 - **WHEN** the stripe is six samples wide instead and shifts three samples
 - **THEN** the pulse track MUST reset
+
+### Requirement: Pixels between shifted rows stay in their stripes
+
+The analysis core SHALL return a masked pixel to the pattern with its in-band stripe when its tile
+is a pattern or edge tile with an unmasked pixel inside the band and, over that tile and the tiles
+beside it along the stripe's direction, at least a quarter of the light and of the dark pixels of
+the stripes stay without the masked ones. The primary direction, the coherence test and the
+checkerboard test SHALL ignore it. The pattern model defines a masked pixel. ADR 0451 records
+this.
+
+#### Scenario: Single rows that go a pixel opposite ways
+
+- **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
+  frames, and every other row goes a pixel one way and the rows between them a pixel the other
+  way, over four frames every 15 frames, or once at frame 30
+- **THEN** the video fails under the four rule sets, as bands of 8 rows do
+
+#### Scenario: Stripes as wide as a tile whose single rows go a pixel opposite ways
+
+- **WHEN** upright stripes with a period of 32 pixels, each of which fills a column of tiles, cover
+  28.3% of a 1920 by 1080 frame for 60 frames, and their single rows go a pixel opposite ways over
+  four frames every 15 frames, or once at frame 30
+- **THEN** the video fails under the four rule sets
+
+#### Scenario: Thin stripes whose single rows or columns go a pixel opposite ways
+
+- **WHEN** upright or level stripes with a period of 12 pixels and light stripes of 4 or 3 cover the
+  left third of a 960 by 540 video at 30 frames per second shown at its own size, and once, a
+  second after the start, every other line across them goes a pixel one way and the lines between
+  them a pixel the other way
+- **THEN** the video fails under the four rule sets
+
+#### Scenario: Dots half a pitch apart that jump
+
+- **WHEN** rows of dots with a pitch of 8 or 10 pixels, every other row half a pitch further
+  along, cover the left third of a 960 by 540 video shown at 480 by 270 CSS pixels, and jump
+  together
+- **THEN** the video passes under the four rule sets: every pixel of a dot is masked, so none
+  returns
+
+#### Scenario: Single rows half a period apart that go a pixel together
+
+- **WHEN** upright stripes with a period of 20 pixels cover 28.1% of a 1920 by 1080 frame for 60
+  frames, every other row lies 10 pixels further along, and all rows go a pixel the same way
+  and back every 15 frames, in one frame or in four, or once at frame 30
+- **THEN** the video passes under the four rule sets: down each column light and dark alternate
+  every row, finer than the band, and no row continues into the next
+
+#### Scenario: A slanted grating finer than the band that jumps
+
+- **WHEN** stripes 40 pixels apart along the rows, each row 5 pixels further along than the one
+  above, cover the left third of a 960 by 540 video shown at 320 by 180 CSS pixels for 60
+  frames, and jump a pixel and back every 15 frames
+- **THEN** the video passes under the four rule sets: across the stripes they lie about 7.8
+  pixels apart, finer than the band
