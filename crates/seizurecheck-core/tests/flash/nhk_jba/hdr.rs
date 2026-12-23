@@ -555,6 +555,7 @@ fn a_verdict_on_hdr_content_lists_the_reading_for_hdr_content() {
             "transitions-within-66-ms-or-between-turning-points",
             "red-transitions-run-between-turning-points",
             "scene-change-within-66-ms",
+            "an-inversion-counts-however-long-it-takes",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",

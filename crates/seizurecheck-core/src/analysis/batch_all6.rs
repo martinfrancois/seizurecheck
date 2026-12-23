@@ -218,7 +218,7 @@ use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
-use crate::flash::scene::SceneChanges;
+use crate::flash::scene::{BandTurns, SceneChanges, StrongTurns};
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::RedTest;
@@ -404,6 +404,9 @@ struct All6BandFrameOut {
     near_areas: Vec<(u8, FlashArea)>,
     over_snaps: Vec<(u8, BatchOverSnap)>,
     scene_counts: [(u64, u64); 4],
+    /// The strong transitions between turning points, where a rule set
+    /// counts slow inversions and the band has any.
+    strong_turns: Option<BandTurns>,
     /// The transitions of each detection stage in cells, where a rule set
     /// links the flashes that move (skipped for `d_tcut`/`d_trace` and non-split
     /// `d_tall`/`d_jcut`/`d_jall`, which derive from `packed_wcag`/`packed_trace`).
@@ -1012,6 +1015,25 @@ impl Analyzer {
         }
         if self.photometries.iter().any(|p| p.cutoffs.len() > 4)
             || self.rules.iter().filter(|r| r.scene.is_some()).count() > 4
+        {
+            return None;
+        }
+        // The batch finds the strong turns of slow inversions with those of the relaxed tier.
+        let strong_turns = self
+            .rules
+            .iter()
+            .filter(|rule| rule.detection == turns[1])
+            .find_map(|rule| rule.tier.as_ref())
+            .map(|tier| tier.strengths.limit());
+        if self
+            .rules
+            .iter()
+            .filter_map(|r| r.scene.as_ref())
+            .any(|scene| {
+                scene.turns.is_some_and(|index| {
+                    index != turns[1] || strong_turns != Some(scene.changes.strength())
+                })
+            })
         {
             return None;
         }
@@ -1808,6 +1830,11 @@ fn run_all6_p1_parts(
                 .and_then(|r| r.tier.as_ref())
                 .map(|t| t.strengths.limit())
         });
+    let count_slow_inversions = rules.iter().any(|rule| {
+        rule.scene
+            .as_ref()
+            .is_some_and(|scene| scene.turns.is_some())
+    });
     for (ri, rule) in rules.iter_mut().enumerate() {
         if let Some(tier) = rule.tier.as_mut() {
             let lum_ci = counting_for[rule.kinds[0].counting];
@@ -2206,6 +2233,7 @@ fn run_all6_p1_parts(
                                 near_areas: Vec::new(),
                                 over_snaps: Vec::new(),
                                 scene_counts: [(0, 0); 4],
+                                strong_turns: None,
                                 cells: [const { None }; 7],
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
@@ -4138,6 +4166,21 @@ fn run_all6_p1_parts(
                                 if let Some(t_idx) = turns_scene_idx {
                                     fo.scene_counts[t_idx].0 += res.turns_scene[0];
                                     fo.scene_counts[t_idx].1 += res.turns_scene[1];
+                                }
+                                if count_slow_inversions && res.any_strong_turns {
+                                    let blocks = job.split.len();
+                                    let turns =
+                                        fo.strong_turns.get_or_insert_with(|| BandTurns {
+                                            rising: vec![0; blocks],
+                                            falling: vec![0; blocks],
+                                        });
+                                    let strong = &scratch.strong_turns_all[..t_blocks];
+                                    let rising = &mut turns.rising[t_blk0..t_blk1];
+                                    let falling = &mut turns.falling[t_blk0..t_blk1];
+                                    for (block, &strong) in strong.iter().enumerate() {
+                                        rising[block] = strong & r_tall[block];
+                                        falling[block] = strong & f_tall[block];
+                                    }
                                 }
                                 if let Some(s_idx) = joint_scene_idx {
                                     fo.scene_counts[s_idx].0 += res.joint_scene[0];
@@ -11387,6 +11430,7 @@ impl Analyzer {
                 red_summary,
                 sparse_reds_dirs,
                 scene_totals,
+                strong_turns,
                 moving,
                 levels,
                 packed_last_lum_all,
@@ -11470,6 +11514,7 @@ impl Analyzer {
             for (smeta, (rising, falling)) in scene_metas.iter().zip(scene_totals) {
                 if let Some(scene) = self.rules[smeta.rule_idx].scene.as_mut() {
                     scene.fused_counts = Some((number, rising, falling));
+                    scene.fused_turns = Some((number, strong_turns.clone()));
                 }
             }
 
@@ -11933,6 +11978,7 @@ struct ReducedBatchFrame {
     near_present: Vec<bool>,
     over_totals: Vec<Option<BatchOverSnap>>,
     scene_totals: Vec<(u64, u64)>,
+    strong_turns: Option<StrongTurns>,
     /// For each rule set, the parts of the frame that its count of flashes that move takes.
     moving: Vec<Vec<Part>>,
     /// Sample luminances extracted L1D-hot during Phase 1 for `LitArea::advance`.
@@ -12058,6 +12104,7 @@ fn reduce_single_frame_bands_ref(
         near_present: vec![false; num_batch_counts],
         over_totals: (0..num_batch_counts).map(|_| None).collect(),
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
+        strong_turns: None,
         moving: Vec::new(),
         levels: Levels::default(),
         wcag_packed: Vec::with_capacity(num_bands),
@@ -12243,6 +12290,12 @@ fn reduce_single_frame_bands_ref(
         for (s_idx, &(r, fl)) in f_out.scene_counts.iter().take(num_scenes).enumerate() {
             rf.scene_totals[s_idx].0 += r;
             rf.scene_totals[s_idx].1 += fl;
+        }
+        if let Some(turns) = f_out.strong_turns.take() {
+            let whole = rf.strong_turns.get_or_insert_with(|| StrongTurns {
+                bands: vec![BandTurns::default(); num_bands],
+            });
+            whole.bands[band_idx] = turns;
         }
     }
 
@@ -14141,6 +14194,10 @@ mod tests {
                                     (0, 0),
                                     (0, 0),
                                 ],
+                                strong_turns: (b + f).is_multiple_of(3).then(|| BandTurns {
+                                    rising: vec![u64::from(seed); 2],
+                                    falling: vec![!u64::from(seed); 2],
+                                }),
                                 cells: [const { None }; 7],
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
@@ -14250,6 +14307,7 @@ mod tests {
             assert_eq!(pr.near_totals, sr.near_totals, "f={f} near_totals");
             assert_eq!(pr.near_present, sr.near_present, "f={f} near_present");
             assert_eq!(pr.scene_totals, sr.scene_totals, "f={f} scene_totals");
+            assert_eq!(pr.strong_turns, sr.strong_turns, "f={f} strong_turns");
             assert_eq!(pr.wcag_packed, sr.wcag_packed, "f={f} wcag_packed");
             assert_eq!(pr.wcag_gradual, sr.wcag_gradual, "f={f} wcag_gradual");
             assert_eq!(pr.wcag_both_dirs, sr.wcag_both_dirs, "f={f} wcag_both_dirs");
@@ -15210,6 +15268,90 @@ mod tests {
         );
         let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
         analyzer.commit_all6_p2(prep2, p1b_2, 7, &mut |_, _| {});
+    }
+
+    /// A batch keeps the directions of the strong turns per band and tile, and a single frame reads
+    /// them from its transitions, so both have to find the same slow inversions (ADR 0530).
+    #[test]
+    fn all6_batches_count_slow_inversions_like_single_frames() {
+        for (width, height) in [(128_usize, 64_usize), (100, 50), (640, 40)] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, 25).expect("25 fps");
+            // Black, about 20 and about 42 cd/m2. The squares of a checkerboard swap the ends every
+            // 6 frames from frame 12 on, in two steps 3 frames apart, five times.
+            let path = [16_u8, 100, 134];
+            let frames: Vec<Frame> = (0..64_usize)
+                .map(|idx| {
+                    let half_swaps = (idx / 3).saturating_sub(3).min(10);
+                    let place = match half_swaps % 4 {
+                        0 => 0,
+                        2 => 2,
+                        _ => 1,
+                    };
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            let dark = (row / 10 + col / 10) % 2 == 0;
+                            (path[if dark { place } else { 2 - place }], 126, 130)
+                        },
+                    )
+                })
+                .collect();
+
+            let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                .expect("direct analyzer");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+            }
+            let expected = direct.finish().expect("direct finish");
+            let slow = expected
+                .results
+                .iter()
+                .find(|result| result.rule_set.id == crate::rule_set::RuleSetId::NhkJba)
+                .expect("a result for NHK/JBA");
+            assert!(
+                slow.failures
+                    .iter()
+                    .any(|failure| failure.limit == crate::analysis::Limit::SceneChanges),
+                "{width}x{height} must fail for its slow inversions"
+            );
+
+            let mut parallel = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel analyzer");
+            parallel.set_queue_capacity(64);
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            assert!(
+                parallel.primary_mut().max_committed_all6_batch > 1,
+                "{width}x{height} must take the batch path"
+            );
+            for (first, last) in parallel.replay_stretches(None) {
+                for position in first..=last {
+                    let index = usize::try_from(position).expect("small position");
+                    parallel.replay(position, &frames[index]);
+                }
+            }
+            let got = parallel
+                .finish(None)
+                .expect("parallel finish")
+                .expect("parallel resolved");
+            assert_eq!(got, expected, "{width}x{height}");
+        }
     }
 
     /// Guards ADR 0401, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 all-six fast path:

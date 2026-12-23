@@ -918,16 +918,28 @@ impl Analyzer {
             lookback,
             scene_rule.luminance_transition,
         );
-        self.detections[detection].own_measures_origins = true;
-        self.detections[detection].measures_origins = true;
+        let turns = scene_rule.slow_inversions.then(|| {
+            self.detection_stage(
+                photometry,
+                critical_difference,
+                lookback,
+                LuminanceTransition::AdjacentExtrema,
+            )
+        });
+        for index in turns.into_iter().chain([detection]) {
+            self.detections[index].own_measures_origins = true;
+            self.detections[index].measures_origins = true;
+        }
         SceneState {
             rule: scene_rule,
             detection,
+            turns,
             changes: SceneChanges::new(scene_rule, scene_rule.strength_for(numbers)),
             spans: Spans::default(),
             counts: Counts::default(),
             largest: 0,
             fused_counts: None,
+            fused_turns: None,
         }
     }
 
