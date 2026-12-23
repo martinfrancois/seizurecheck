@@ -784,9 +784,12 @@ Each rule set below is data: the code holds one constant per row, with the claus
 
 Annex 2 Figure 3 note 2 says "1/17 or more" where Guideline 1 says "more than 1/17". Guideline 1
 is the rule and decides
-([ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md)). The two
-differ only at exactly 1/17. Guideline 1 applies the contrast rule to HDR programmes only, so SDR
-content has no transition between two images that are both at 160 cd/m2 or more.
+([ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md)). On HDR content
+the two differ at exactly 1/17 with the darker image at 160 cd/m2 or above, and just above 160 cd/m2,
+where the note starts its contrast rule at 161.7 cd/m2 for PQ and 160.7 for HLG. On SDR content they differ over the whole band above
+160 cd/m2: the note gives SDR the contrast rule too, from 160.4 cd/m2 on, while Guideline 1 applies
+it to HDR programmes only. So SDR content has no transition between two images that are both at
+160 cd/m2 or more.
 
 ### Ofcom Guidance Notes, Section 2, Annex 1
 
