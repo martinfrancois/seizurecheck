@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.1",
+  "schema_version": "3.0",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -173,7 +173,7 @@
       "pattern_rule": false
     },
     {
-      "id": "itu-r-bt1702-3",
+      "id": "itu-r-bt1702",
       "name": "ITU-R BT.1702-3",
       "edition": "11/2023",
       "short_name": "ITU-R BT.1702-3",
@@ -418,7 +418,7 @@
       "pattern_rule": true
     },
     {
-      "id": "nhk-jba-2020",
+      "id": "nhk-jba",
       "name": "NHK/JBA guideline, revision of 1 April 2020",
       "edition": "revision of 1 April 2020",
       "short_name": "NHK/JBA",
