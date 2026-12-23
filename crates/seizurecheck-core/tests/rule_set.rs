@@ -147,7 +147,7 @@ fn the_rule_sets_pin_their_analysis_versions() {
     assert_eq!(ISO_9241_391.analysis_version, 6);
     assert_eq!(WCAG_2_3_1.analysis_version, 5);
     assert_eq!(TRACE_2024.analysis_version, 4);
-    assert_eq!(NHK_JBA_2020.analysis_version, 6);
+    assert_eq!(NHK_JBA_2020.analysis_version, 7);
 }
 
 #[test]

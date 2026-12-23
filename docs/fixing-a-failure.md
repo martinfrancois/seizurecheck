@@ -100,7 +100,8 @@ second apart count once.
 - A gentler cut: dissolve or fade over several frames, so no frame changes 80% of the frame by the
   scene-change strength.
 - A smaller jump in brightness between the two pictures.
-- Avoid inversions, such as a whole-picture negative or a polarity flip, which count every time.
+- Avoid inversions, such as a whole-picture negative or a polarity flip, which count every time. A
+  dissolve from a picture to its inversion and back counts too, however long it takes.
 
 **What the numbers point to.** A failure that gives 4 scene changes against a limit of 3 needs one
 fewer. The area is the most pixels that took part in one scene change, and a scene change needs

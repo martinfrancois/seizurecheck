@@ -1885,6 +1885,11 @@ pub(crate) mod tests {
             "luminance_transition",
             "left out: an interpretation names the transition model",
         ),
+        (
+            "SceneChangeRule",
+            "slow_inversions",
+            "left out: an interpretation says that inversions count however long they take",
+        ),
         ("SceneChangeRule", "run_limit", "the count limit"),
         (
             "PatternRule",

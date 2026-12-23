@@ -75,8 +75,9 @@ rule set's critical difference. Every rule set but the Trace Center 2024 proposa
 adjacent luminance extrema. Their red tests also count synchronized excursions along one
 linear-light RGB axis, and synchronized changes between turning points of the red share.
 Sampled comparisons, the proposal's luminance transitions and NHK/JBA scene changes require the
-difference within 66 ms of the first changed frame. ITU-R, Ofcom, ISO and NHK/JBA count luminance
-transitions within 66 ms as well, apart, and a frame fails when either count breaks the limit.
+difference within 66 ms of the first changed frame. An NHK/JBA inversion can take longer. ITU-R,
+Ofcom, ISO and NHK/JBA count luminance transitions within 66 ms as well, apart, and a frame fails
+when either count breaks the limit.
 _Avoid_: Flash (for a single change), flicker
 
 **Critical difference**:
@@ -173,7 +174,9 @@ _Avoid_: Shot change
 **Inversion**:
 A scene change without a direction: parts of the picture brighten while others darken, and
 neither part alone is 80% of the pixels. An inversion counts every time, where scene changes in
-one direction less than a second apart count once.
+one direction less than a second apart count once. A change that takes longer than a scene change
+may is an inversion too when at least 80% of the pixels go the other way than in the change of the
+picture before it.
 
 **Relaxed tier**:
 The limits of rule 1 (3) of the NHK/JBA guideline for luminance flashes. Where more than a

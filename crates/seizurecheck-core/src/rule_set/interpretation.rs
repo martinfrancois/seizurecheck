@@ -204,6 +204,9 @@ pub enum LenientReading {
     /// Only the count of each pixel decides, wherever the object that
     /// flashes goes.
     EachPixelAlone,
+    /// An inversion counts only when it is made within the time a scene
+    /// change has.
+    SlowInversionsLeftOut,
 }
 
 impl LenientReading {
@@ -223,6 +226,7 @@ impl LenientReading {
             Self::WholeFrameDotProjection => 10,
             Self::RedShareInOwnPrimariesAlone => 11,
             Self::EachPixelAlone => 12,
+            Self::SlowInversionsLeftOut => 13,
         }
     }
 }
@@ -489,14 +493,26 @@ pub(super) const RED_TRANSITIONS_RUN_BETWEEN_TURNING_POINTS: Interpretation = In
     applies_to: Findings::RED_FLASHES,
 };
 
-/// The NHK/JBA guideline's scene changes keep the 66 ms, see ADR 0325.
+/// The NHK/JBA guideline's scene changes keep the 66 ms, see ADR 0325, and
+/// its inversions don't, see ADR 0530.
 pub(super) const SCENE_CHANGE_WITHIN_66_MS: Interpretation = Interpretation {
     id: "scene-change-within-66-ms",
-    summary: "A pixel takes part in a scene change with a change that reaches the strength at most 66 ms after the first frame that shows it. A change made in steps further apart is no scene change, even where the flash rule counts it as one transition between turning points.",
+    summary: "A pixel takes part in a scene change with a change that reaches the strength at most 66 ms after the first frame that shows it. A change made in steps further apart is no scene change, even where the flash rule counts it as one transition between turning points, unless it is an inversion.",
     applied_reading: "a change that reaches the strength within 66 ms of the first frame that shows it",
     record: "docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md",
     relied_on: ReliedOn::Always,
     lenient: Lenient::NeedsASecondStage(Stage::TransitionDetection),
+    applies_to: Findings::SCENE_CHANGES,
+};
+
+/// The guideline asks for an abrupt change of a scene change alone, see ADR 0530.
+pub(super) const AN_INVERSION_COUNTS_HOWEVER_LONG_IT_TAKES: Interpretation = Interpretation {
+    id: "an-inversion-counts-however-long-it-takes",
+    summary: "The guideline limits inversions of the picture with strong contrast and abrupt scene changes, and asks for an abrupt change of the scene changes alone. A change between turning points in which at least 80% of the pixels pass the strength at one frame, and in which neither direction is 80% of the pixels, is an inversion when at least 80% of the pixels go the other way than in the change of the picture before it. It counts with the scene changes however long it takes, and so does the change it undoes. A slow change in one direction and a slow change to a new picture don't count.",
+    applied_reading: "an inversion that undoes the change before it counts however long it takes",
+    record: "docs/adr/0530-an-inversion-counts-however-long-it-takes.md",
+    relied_on: ReliedOn::Always,
+    lenient: Lenient::Evaluated(LenientReading::SlowInversionsLeftOut),
     applies_to: Findings::SCENE_CHANGES,
 };
 

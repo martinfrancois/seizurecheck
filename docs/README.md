@@ -301,7 +301,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R, Ofcom, ISO and
   NHK/JBA also count luminance and red flash transitions between turning points without a limit
   of time, red per pixel, next to the 66 ms, and a frame fails when either count breaks the
-  limit; NHK/JBA scene changes keep the 66 ms alone
+  limit; NHK/JBA scene changes keep the 66 ms alone; narrowed by ADR 0530
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
@@ -338,6 +338,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0338](adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md): a scene
   change continues the one before only when at least 80% of the frame goes the same way in both,
   so an inversion with parts in both directions always counts
+- [ADR 0530](adr/0530-an-inversion-counts-however-long-it-takes.md): an inversion that undoes the
+  change of the picture before it counts however long it takes; narrows ADR 0325
 - [ADR 0211](adr/0211-nhk-jba-holds-pq-and-hlg-content-up-to-200-cd-m2-to-the-sdr-numbers.md): NHK/JBA
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning, narrowed by ADR 0448 and ADR 0472
