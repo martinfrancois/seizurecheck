@@ -276,7 +276,7 @@ cargo update -p windows-sys@0.101.0 --precise 0.61.2
 ```
 
 Put the newer version in place of 0.101.0 once there is one. Remove this note when a plain
-`cargo update` leaves one version of each crate.
+`cargo update` leaves one version of `windows-sys` and one of `windows-link`.
 
 After maintenance, write `release/THIRD-PARTY.txt` again as
 [Releasing](../releasing.md#third-party-licences) says.
