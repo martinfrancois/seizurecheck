@@ -6222,16 +6222,16 @@ fn run_level15_check_with(
 
                     // Theorem 1: Sound monotone-stack superset over `[w_from..=T]`, switching
                     // immediately to exact `ShareExtrema` if zero-light is hit in `[w_from..=T]`.
-                    // Uses delayed push of `(hold_start_num, prev_rgb)` on change so every changed
-                    // frame is decoded once (zero lookahead reads) and held `w_from` origins are
-                    // handled soundly.
+                    // Pushes `prev_rgb` only when the colour changes, so every changed frame is decoded
+                    // once (zero lookahead reads). Like `ShareExtrema`, it dates an origin by the last
+                    // frame that showed the colour. Areas that turn together can have held their
+                    // colours for different times, so only that date is the same for all of them.
                     peak_stack.clear();
                     valley_stack.clear();
                     let mut exact_mid: Option<ShareExtrema> = None;
                     let mut prev_rgb = sources_ref[w_off].rgb8(i, row, col);
                     let mut prev_red =
                         ring_win_red_ref[0].is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0);
-                    let mut hold_start_num = w_from;
                     let mut prev_valid_origin = false;
                     if is_zero_light_rgb8(prev_rgb, table_256) {
                         exact_mid = Some(ShareExtrema::with_continuous_from(w_from));
@@ -6300,7 +6300,7 @@ fn run_level15_check_with(
                                     }
                                     peak_stack.pop();
                                 }
-                                peak_stack.push((hold_start_num, prev_rgb));
+                                peak_stack.push((cur_num - 1, prev_rgb));
                             } else {
                                 while let Some(&(_, top_rgb)) = valley_stack.last() {
                                     if compare_rgb8_shares(top_rgb, prev_rgb, table_256)
@@ -6310,7 +6310,7 @@ fn run_level15_check_with(
                                     }
                                     valley_stack.pop();
                                 }
-                                valley_stack.push((hold_start_num, prev_rgb));
+                                valley_stack.push((cur_num - 1, prev_rgb));
                             }
                         }
 
@@ -6321,7 +6321,6 @@ fn run_level15_check_with(
                             prev_rgb = cur_rgb;
                             prev_red = false;
                             prev_valid_origin = false;
-                            hold_start_num = cur_num;
                             continue;
                         }
 
@@ -6391,7 +6390,6 @@ fn run_level15_check_with(
                         prev_rgb = cur_rgb;
                         prev_red = cur_red;
                         prev_valid_origin = in_chg && (cur_red || cur_far_non_red);
-                        hold_start_num = cur_num;
                     }
                 }
             }
@@ -12744,7 +12742,7 @@ fn build_changed_mask_band(
 #[cfg(test)]
 mod tests {
     use super::super::parallel::ParallelAnalyzer;
-    use super::super::{Analysis, Analyzer, Offered};
+    use super::super::{Analysis, Analyzer, Offered, Verdict};
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::flash::red::ShareStates;
     use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
@@ -17257,5 +17255,165 @@ mod tests {
         let expected = run_eager(&[OFCOM_ANNEX_1, ISO_9241_391], &frames);
         let got3 = a3.finish().expect("finish 3");
         assert_eq!(got3, expected);
+    }
+
+    /// Analyses `frames` on several threads, with the frames the deferred check asks for.
+    fn run_deferred(rule: &RuleSet, frames: &[Frame], threads: usize) -> Analysis {
+        let mut parallel = ParallelAnalyzer::new(
+            std::slice::from_ref(rule),
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(threads).expect("threads"),
+            true,
+            1 << 20,
+        )
+        .expect("parallel");
+        parallel.keep_recent(1 << 24);
+        parallel
+            .feed(|offer| {
+                for (i, f) in frames.iter().enumerate() {
+                    let next = frames.get(i + 1).map(Frame::timestamp);
+                    assert_eq!(offer(f.clone(), next).expect("offer"), Offered::Analysed);
+                }
+            })
+            .expect("feed");
+        parallel.replay_recent(None, |_, _| {});
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &frames[usize::try_from(pos).expect("a position")]);
+            }
+        }
+        parallel
+            .finish(None)
+            .expect("finish")
+            .expect("every frame replayed")
+    }
+
+    /// Two areas of 20% of the frame, each under the area limit alone, repeat
+    /// their colours in step from frame 100 to frame 200. Before and after
+    /// they show the first colour.
+    fn two_areas(fps: u32, a: &[[u8; 3]], b: &[[u8; 3]]) -> Vec<Frame> {
+        assert_eq!(a.len(), b.len());
+        (0..300_usize)
+            .map(|n| {
+                let step = if (100..200).contains(&n) {
+                    (n - 100) % a.len()
+                } else {
+                    0
+                };
+                let pts = i64::try_from(n).expect("a tick");
+                make_rgb_frame(20, 20, pts, fps, |row, _| match row {
+                    0..4 => a[step],
+                    4..8 => b[step],
+                    _ => [90, 90, 90],
+                })
+            })
+            .collect()
+    }
+
+    /// The colours of [`two_areas`] in the tests below. `M` is farther from
+    /// `R2` than `Y` is. The colours on the way up and down are near both ends.
+    const R1: [u8; 3] = [255, 0, 90];
+    const R2: [u8; 3] = [255, 93, 0];
+    const Y: [u8; 3] = [143, 143, 0];
+    const M: [u8; 3] = [238, 0, 250];
+    const RISING: [u8; 3] = [255, 60, 200];
+    const FALLING: [u8; 3] = [200, 125, 70];
+
+    #[test]
+    fn areas_that_reach_their_extreme_on_different_frames_match_frame_by_frame() {
+        // Both areas turn on the same frames, but the second one reaches each
+        // extreme two frames after the first.
+        let a = [&[Y; 4][..], &[RISING; 3], &[R1; 4], &[FALLING; 3]].concat();
+        let b = [
+            &[Y; 2][..],
+            &[M; 2],
+            &[RISING; 3],
+            &[R2; 2],
+            &[R1; 2],
+            &[FALLING; 3],
+        ]
+        .concat();
+        let frames = two_areas(50, &a, &b);
+        for rule in [OFCOM_ANNEX_1, ISO_9241_391] {
+            let expected = run_eager(std::slice::from_ref(&rule), &frames);
+            assert_eq!(expected.results[0].verdict, Verdict::Fail);
+            for threads in [1, 4, 8] {
+                let got = run_deferred(&rule, &frames, threads);
+                assert_eq!(got, expected, "{} on {threads} threads", rule.standard);
+            }
+        }
+    }
+
+    #[test]
+    fn a_video_that_ends_in_the_flashing_fails_on_any_number_of_threads() {
+        // The falls are abrupt and the rises take 80 ms, so the sampled count
+        // sees falls alone and only the synchronized one fails. The video
+        // ends before the second under test starts inside a hold, where both
+        // areas would get the same date after all.
+        let a = [&[Y; 4][..], &[RISING; 8], &[R1; 4]].concat();
+        let b = [&[Y; 2][..], &[M; 2], &[RISING; 8], &[R2; 2], &[R1; 2]].concat();
+        let frames = two_areas(100, &a, &b);
+        for rule in [OFCOM_ANNEX_1, ISO_9241_391] {
+            let expected = run_eager(std::slice::from_ref(&rule), &frames[..200]);
+            assert_eq!(expected.results[0].verdict, Verdict::Fail);
+            for threads in [1, 4, 8] {
+                let got = run_deferred(&rule, &frames[..200], threads);
+                assert_eq!(
+                    got.results[0].verdict,
+                    Verdict::Fail,
+                    "{} on {threads} threads",
+                    rule.standard
+                );
+                assert_eq!(got, expected, "{} on {threads} threads", rule.standard);
+            }
+        }
+    }
+
+    #[test]
+    fn areas_that_turn_together_after_different_holds_match_frame_by_frame() {
+        const LOW: [[u8; 3]; 5] = [Y, M, [0, 220, 0], [180, 180, 180], [40, 100, 200]];
+        const BETWEEN: [[u8; 3]; 4] = [RISING, FALLING, [245, 130, 130], [250, 120, 10]];
+        const RED: [[u8; 3]; 4] = [R1, R2, [255, 0, 0], [240, 20, 20]];
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % (bound as u64)).expect("fits")
+        };
+        let mut different = Vec::new();
+        let mut failing = 0;
+        for case in 0..200 {
+            let fps = [50, 60, 100, 120][below(4)];
+            let (low, rise, red, fall) = (1 + below(6), below(11), 1 + below(6), below(4));
+            let (up, down) = (BETWEEN[below(4)], BETWEEN[below(4)]);
+            let mut area = || {
+                let (low_from, red_from) = (below(low), below(red));
+                [
+                    vec![LOW[below(5)]; low_from],
+                    vec![LOW[below(5)]; low - low_from],
+                    vec![up; rise],
+                    vec![RED[below(4)]; red_from],
+                    vec![RED[below(4)]; red - red_from],
+                    vec![down; fall],
+                ]
+                .concat()
+            };
+            let (a, b) = (area(), area());
+            // Every other video ends during the flashing.
+            let frames = &two_areas(fps, &a, &b)[..[200, 300][case % 2]];
+            for rule in [OFCOM_ANNEX_1, ISO_9241_391] {
+                let expected = run_eager(std::slice::from_ref(&rule), frames);
+                failing += usize::from(expected.results[0].verdict == Verdict::Fail);
+                let got = run_deferred(&rule, frames, 4);
+                if got != expected {
+                    let verdicts = (expected.results[0].verdict, got.results[0].verdict);
+                    different.push((case, rule.standard, verdicts));
+                }
+            }
+        }
+        assert!(failing > 100, "{failing} failing analyses");
+        assert!(different.is_empty(), "{different:?}");
     }
 }
