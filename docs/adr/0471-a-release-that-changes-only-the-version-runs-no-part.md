@@ -16,19 +16,18 @@ release-please opens a pull request that raises the version of seizurecheck's ow
 merge changes `Cargo.lock`, so the push to `main` runs every part once more
 ([ADR 0410](0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md)). Both check code
 that a run just passed. On 2026-12-23 martinfrancois asked to skip them when the version is all that
-changes. He weighed merging with his administrator bypass and chose a rule in `ci.yml`. How does the
-workflow know that nothing else changed?
+changes. How does the workflow know that nothing else changed?
 
 ## Decision Drivers
 
 * A release does not wait for checks of code that passed them already.
 * A change of anything else must run every part. So must a fault in finding out.
-* The ruleset keeps its three required checks, and nobody needs a bypass.
+* The ruleset keeps its three required checks, and every merge meets them.
 
 ## Considered Options
 
 * A script compares every changed line, and the parts are skipped
-* Merge the release pull request with the administrator bypass
+* Merge the release pull request without its checks
 * Trust the name of the release branch
 * Run every part, as before
 
@@ -83,9 +82,9 @@ A job of a few seconds decides, and the matrix of parts does not start.
 * Bad, because a new kind of file that release-please changes has to be added to the script. Until
   then every part runs.
 
-### Merge the release pull request with the administrator bypass
+### Merge the release pull request without its checks
 
-The maintainer's right to pass over the ruleset merges the pull request without checks.
+The ruleset makes an exception for the release pull request.
 
 * Good, because it needs no code.
 * Bad, because nothing checks that only the version changed.
