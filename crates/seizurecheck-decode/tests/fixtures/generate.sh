@@ -637,6 +637,66 @@ for frame in 1 2 3 4 5 6 7 8; do
 done
 ff -framerate 25 -f image2 -c:v jpeg2000 -i "$scratch/fields-%d.j2k" -c copy -map_metadata -1 \
   -fflags +bitexact "$media/jpeg2000-two-fields-in-a-packet.mxf"
+# --- JPEG 2000 with whole chroma outside MXF ------------------------------------------------------
+# Three components of one size are Y'CbCr 4:4:4 or R'G'B', and only a JP2 header says which: FFmpeg
+# writes one into each packet, and a bare code stream has none. The whole picture changes between two
+# levels every two frames, 12 frames at 24 a second. Arguments: the file, its pixel format, the two
+# levels of its first component, that of the other two, and the options of the encoder.
+whole_chroma_flash() {
+  local file=$1 format=$2 first=$3 second=$4 rest=$5
+  shift 5
+  log "${file##*/}"
+  local level="if(gte(mod(N\\,4)\\,2)\\,$second\\,$first)" planes
+  case "$format" in
+    gbrp) planes="r='$level':g=$rest:b=$rest" ;;
+    *) planes="lum='$level':cb=$rest:cr=$rest" ;;
+  esac
+  ff -f lavfi -i color=s=64x32:r=24 -frames:v 12 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "format=$format,geq=$planes" "$@" "$file"
+}
+jp2=(-c:v jpeg2000 -pred 1)
+whole_chroma_flash "$media/jpeg2000-444-8-flash.mov" yuv444p 60 150 128 "${jp2[@]}"
+whole_chroma_flash "$media/jpeg2000-rgb-8-flash.mov" gbrp 60 150 30 "${jp2[@]}"
+for container in mov mkv avi; do
+  whole_chroma_flash "$media/jpeg2000-444-8-flash-without-a-header.$container" yuv444p 60 150 128 \
+    "${jpeg2000[@]}"
+done
+# Matroska states the matrix of R'G'B', and MOV states none.
+for container in mov mkv; do
+  whole_chroma_flash "$media/jpeg2000-rgb-8-flash-without-a-header.$container" gbrp 60 150 30 \
+    "${jpeg2000[@]}"
+done
+# The same flash as places in a palette, which the JP2 header of each packet holds.
+log jpeg2000-palette-flash.mov
+ff -i "$media/jpeg2000-rgb-8-flash.mov" -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact "${jp2[@]}" -vf "split[pictures][colours];\
+[colours]palettegen=reserve_transparent=0[palette];[pictures][palette]paletteuse=dither=none" \
+  "$media/jpeg2000-palette-flash.mov"
+# The first three packets have the header of R'G'B' and the others that of Y'CbCr.
+for format in gbrp yuv444p; do
+  whole_chroma_flash "$scratch/$format-%02d.jp2" "$format" 60 150 128 "${jp2[@]}"
+done
+log jpeg2000-444-8-after-rgb-8.mov
+for frame in 01 02 03; do
+  cp "$scratch/gbrp-$frame.jp2" "$scratch/yuv444p-$frame.jp2"
+done
+ff -framerate 24 -f image2 -c:v jpeg2000 -i "$scratch/yuv444p-%02d.jp2" -c copy -map_metadata -1 \
+  -fflags +bitexact "$media/jpeg2000-444-8-after-rgb-8.mov"
+# GStreamer writes Motion JPEG 2000 with one JP2 header for the track, in the sample description,
+# where FFmpeg does not look. The muxer writes the time of day into the file, so the clock is held.
+gstreamer_jpeg2000() {
+  log "$1"
+  whole_chroma_flash "$scratch/flash.nut" "$2" 60 150 "$4" -c:v rawvideo -pix_fmt "$3"
+  ff -i "$scratch/flash.nut" -f rawvideo "$scratch/flash.raw"
+  FAKETIME='2026-11-18 12:00:00' FAKETIME_DONT_FAKE_MONOTONIC=1 \
+    LD_PRELOAD=/usr/lib/faketime/libfaketime.so.1 \
+    gst-launch-1.0 -q filesrc location="$scratch/flash.raw" blocksize="$5" \
+    ! rawvideoparse width=64 height=32 format="$6" framerate=24/1 \
+    ! openjpegenc ! image/x-j2c ! mj2mux ! filesink location="$media/$1" >&2
+}
+gstreamer_jpeg2000 jpeg2000-444-8-flash-gstreamer.mj2 yuv444p yuv444p 128 $((64 * 32 * 3)) y444
+gstreamer_jpeg2000 jpeg2000-rgb-8-flash-gstreamer.mj2 gbrp 0rgb 30 $((64 * 32 * 4)) xrgb
+
 # The composition playlist of an IMF package and of a digital cinema package, which name their
 # track files and hold no video.
 composition_playlist() {
@@ -4311,6 +4371,30 @@ log display-orientation-90.hevc
   bytes_of_hex_pairs "00 00 01 4e 01 2f 03 08 00 18 80"
   tail -c "+$((${#before} / 2 + 1))" "$media/hevc-bare.hevc"
 } >"$media/display-orientation-90.hevc"
+# --- A JPEG 2000 track with two sample descriptions -----------------------------------------------
+# The second one names Y'CbCr where the first names R'G'B'. FFmpeg hands over the first when it opens
+# the file. The boxes around the descriptions grow by the added one, and the pictures stand before
+# them, so their places stay. No sample uses the second one.
+log jpeg2000-rgb-8-flash-with-two-descriptions.mj2
+one="$media/jpeg2000-rgb-8-flash-gstreamer.mj2"
+two="$media/jpeg2000-rgb-8-flash-with-two-descriptions.mj2"
+descriptions=$(box_at "$one" "73 74 73 64" "$(stat -c %s "$one")")
+end=$((descriptions - 4 + $(big_endian_at "$one" $((descriptions - 4)) 4)))
+# The first description follows the type of the box, its version and flags, and the count.
+first_description=$((descriptions + 12))
+{
+  head -c "$end" "$one"
+  tail -c "+$((first_description + 1))" "$one" | head -c $((end - first_description))
+  tail -c "+$((end + 1))" "$one"
+} >"$two"
+# The number of the colour space is the last field of the description's `colr` box.
+colour=$(box_at "$two" "63 6f 6c 72" $((end + end - first_description)))
+big_endian_written "$two" $((colour + 7)) 4 18
+big_endian_written "$two" $((descriptions + 8)) 4 2
+for box in "6d 6f 6f 76" "74 72 61 6b" "6d 64 69 61" "6d 69 6e 66" "73 74 62 6c" "73 74 73 64"; do
+  size_at=$(($(box_at "$two" "$box" "$descriptions") - 4))
+  big_endian_written "$two" "$size_at" 4 $(($(big_endian_at "$two" "$size_at" 4) + end - first_description))
+done
 
 rm -r "$scratch"
 ls -l "$media" >&2

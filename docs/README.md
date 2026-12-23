@@ -877,6 +877,9 @@ Platform, language and decoding:
 - [ADR 0483](adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md): JPEG 2000
   with two code streams in a packet, or one field in each MXF item, is refused, because FFmpeg leaves
   out the second or gives each field the time of a frame
+- [ADR 0561](adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md): JPEG 2000
+  outside MXF whose three components have one size is read as what its JP2 header names, and refused
+  where the file says nothing
 - [ADR 0439](adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md): a raw DV
   file has FFmpeg's `r_frame_rate` as its frame rate, for DV25 25 or 30,000/1,001, in place of the
   60,000 frames per second FFmpeg's reader states as its average
