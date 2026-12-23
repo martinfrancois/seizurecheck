@@ -3,7 +3,9 @@ name = "seizurecheck-cli"
 description = "seizurecheck: find flashes in videos that can trigger seizures. The command-line program."
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# The crate's code is Apache-2.0. The clips under self-test made from the Trace Center's test media
+# are BSD-3-Clause, see self-test/README.md.
+license = "Apache-2.0 AND BSD-3-Clause"
 repository.workspace = true
 keywords.workspace = true
 # A crate's own list replaces the inherited one, so this repeats the workspace's categories.
@@ -27,6 +29,9 @@ anstream = { version = "=1.0.1", default-features = false, features = ["auto", "
 # Parses the options. Its own --help and --version are switched off, see
 # docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md
 clap = { version = "=4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "suggestions", "usage", "wrap_help"] }
+# Reads the JSON report in the self-test and in the tests. seizurecheck-report writes it with the
+# same crate.
+serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 # The fingerprint of the input file.
 sha3 = { version = "=0.12.0", default-features = false }
 # The memory the system has available, and the limit of a container, before an analysis starts.
@@ -45,8 +50,6 @@ base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }
 png = { version = "=0.18.1", default-features = false }
 # Renders the Trace Center's test videos.
 seizurecheck-testgen = { version = "=0.5.0", path = "../seizurecheck-testgen" } # x-release-please-version
-# Reads the JSON report.
-serde_json = { version = "=1.0.157", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

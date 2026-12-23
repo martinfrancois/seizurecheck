@@ -1,5 +1,5 @@
 //! Runs a `seizurecheck` program on a video this task generates and compares its JSON report with a
-//! pinned digest.
+//! pinned digest. The program of an archive also runs its self-test.
 //!
 //! The release workflow runs it on the program of every archive, on the platform the archive is
 //! for, and `ci/check.sh` runs it on the program of each check. The same digest everywhere is
@@ -168,9 +168,10 @@ fn command_output(program: &Path, option: &str) -> Result<String, String> {
         .map_err(|error| cannot("start", program, &error))?;
     if !output.status.success() {
         return Err(format!(
-            "{} {option} exited with {}: {}",
+            "{} {option} exited with {}: {}{}",
             program.display(),
             output.status,
+            String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));
     }
@@ -227,12 +228,15 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
         Scratch(env::temp_dir().join(format!("seizurecheck-smoke-{}", std::process::id())));
     let _ = fs::remove_dir_all(&scratch.0);
     fs::create_dir_all(&scratch.0).map_err(|error| cannot("create", &scratch.0, &error))?;
+    let mut self_test = String::new();
     let program = match program {
         Program::Build => built_program(repository)?,
         Program::Path(path) => path,
         Program::Archive(archive) => {
             let program = unpack(&archive, &scratch.0.join("archive"))?;
             check_guide_links(&program)?;
+            // The tests run the self-test of a program that is not in an archive.
+            self_test = command_output(&program, "--self-test")?;
             program
         }
     };
@@ -275,7 +279,7 @@ pub fn check(repository: &Path, program: Program) -> Result<String, String> {
     let digest = report_digest(&text)?;
     if digest == REPORT_DIGEST {
         Ok(format!(
-            "{summary}\n{} gives the pinned report on the generated video: SHA3-256 {digest}",
+            "{summary}\n{self_test}{} gives the pinned report on the generated video: SHA3-256 {digest}",
             program.display()
         ))
     } else {

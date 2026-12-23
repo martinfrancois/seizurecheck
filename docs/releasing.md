@@ -45,17 +45,18 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `reference-results.json` | per-video reference-set results and expectations, with the analysis versions, Trace digests and changes since the release before |
 | `provenance.sigstore.json` | the build provenance attestation of the archives, the install scripts and both files |
 
-Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE`,
-`THIRD-PARTY.txt` (from `release/THIRD-PARTY.txt`), on Linux `musl-COPYRIGHT` (from
-`release/musl-COPYRIGHT`, since the static program holds musl's C library), and
-`ffmpeg/BUILD-INFO`, `ffmpeg/licenses/` and `ffmpeg/patches/` from the FFmpeg build it links: the
-FFmpeg version, configure flags, source URLs and checksums, the licence texts of FFmpeg, dav1d and
-zlib, `FFmpeg-NOTICES.txt` with the notices of the FFmpeg files under other licences and the
-Independent JPEG Group credit, `dav1d-NOTICES.txt` with the copyright lines and ISC notices of
-dav1d's files, and the changes made to FFmpeg's source. `cargo xtask dist` stops when the FFmpeg
-build lacks one of the two notices files. It fills in `README.txt` with the tag and with the
-release page of the FFmpeg build, which holds the source archives of FFmpeg, dav1d and zlib and
-the patch archive; `sources` in `crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
+Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE` (with
+the licence text of the Trace Center's clips in the self-test), `THIRD-PARTY.txt` (from
+`release/THIRD-PARTY.txt`), on Linux `musl-COPYRIGHT` (from `release/musl-COPYRIGHT`, since the
+static program holds musl's C library), and `ffmpeg/BUILD-INFO`, `ffmpeg/licenses/` and
+`ffmpeg/patches/` from the FFmpeg build it links: the FFmpeg version, configure flags, source URLs
+and checksums, the licence texts of FFmpeg, dav1d and zlib, `FFmpeg-NOTICES.txt` with the notices of
+the FFmpeg files under other licences and the Independent JPEG Group credit, `dav1d-NOTICES.txt`
+with the copyright lines and ISC notices of dav1d's files, and the changes made to FFmpeg's source.
+`cargo xtask dist` stops when the FFmpeg build lacks one of the two notices files. It fills in
+`README.txt` with the tag and with the release page of the FFmpeg build, which holds the source
+archives of FFmpeg, dav1d and zlib and the patch archive; `sources` in
+`crates/seizurecheck-decode/ffmpeg-pin.toml` names that page.
 
 `install.sh` and `install.ps1` are `release/install.sh` and `release/install.ps1` with the
 version, the repository and the release's download address filled in by
@@ -228,11 +229,13 @@ the first release the tag does not exist.
 
 `cargo xtask smoke-test --archive <archive>` unpacks the archive and checks that `README.txt`
 and `--help` link the guide to reading the output at the release tag. It also checks the README's
-link to what a pass does not cover. It then runs the program on a video it generates and
-compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
+link to what a pass does not cover. It runs the archive's `seizurecheck --self-test`
+([what it shows](reading-the-output.md#the-self-test)). It then runs the program on a video it
+generates and compares the JSON report with the digest pinned in `xtask/src/smoke.rs`.
 On Windows the release workflow also uses `Expand-Archive` to extract the ZIP and passes its
-`seizurecheck.exe` to `cargo xtask smoke-test --program`. The ZIP timestamps use UTC with the
-two-second resolution of the format ([ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md)).
+`seizurecheck.exe` to `cargo xtask smoke-test --program`, then runs its self-test. The ZIP
+timestamps use UTC with the two-second resolution of the format
+([ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md)).
 `ci/check.sh` runs the same check on the program of every `ci/run`. When it fails after a change
 that alters a result or the report on purpose, replace `REPORT_DIGEST` with the digest it
 prints, in the same change.
