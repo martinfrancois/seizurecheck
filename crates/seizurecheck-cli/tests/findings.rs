@@ -1492,6 +1492,59 @@ fn coarse_stripes_of_pixels_narrower_than_square_are_measured_as_shown() {
     );
 }
 
+/// Columns one pixel wide in square pixels or in pixels of 4:3, before larger grey pictures whose
+/// pixels are not square. Enlarging the columns first and making them square after rounds twice and
+/// makes neighbouring pairs too unequal for a pattern. Why it takes one step:
+/// `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+#[test]
+fn fine_stripes_before_a_larger_picture_of_other_pixels_still_fail() {
+    let directory = scratch("fine_stripes_before_a_larger_picture_of_other_pixels_still_fail");
+    for (name, size) in [
+        (
+            "h264-columns-of-480x270-before-640x540.h264",
+            (960, 540, "3:2"),
+        ),
+        (
+            "h264-columns-of-360x270-before-480x360.h264",
+            (640, 360, "4:3"),
+        ),
+    ] {
+        let video = fixture(name);
+        // The first range ends before the size changes, so the columns are read on their own.
+        for (range, whole) in [(&["--to", "0.7"][..], None), (&[], Some(size))] {
+            let options = [&["--rule-set", "itu-r-bt1702"], range].concat();
+            let (_, report, _, summary) = run(&directory, &video, &options);
+            let entry = rule_set(&report, "itu-r-bt1702");
+            assert_eq!(entry["verdict"], "fail", "{name} {range:?}: {summary}");
+            assert_eq!(
+                failures(entry, "pattern_area")[0]["kind"],
+                "stationary_pattern",
+                "{name} {range:?}"
+            );
+            if let Some((width, height, shape)) = whole {
+                assert_eq!(report["video"]["width"], width, "{name}");
+                assert_eq!(report["video"]["height"], height, "{name}");
+                let title = |id: &str| {
+                    entry["interpretations"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .find(|interpretation| interpretation["id"] == id)
+                        .and_then(|interpretation| interpretation["title"].as_str())
+                        .unwrap_or_else(|| panic!("{name} does not list {id}"))
+                };
+                let enlarged = title("pictures-of-another-size-enlarged");
+                assert!(enlarged.contains("10 frames were enlarged"), "{enlarged}");
+                let square = title("picture-stretched-to-square-pixels");
+                assert!(
+                    square.contains(&format!("a pixel shape of {shape},")),
+                    "{square}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_pixel_shape_that_stretches_the_picture_more_than_four_times_gets_no_verdict() {
     let video = fixture("grey-pixels-5-1.nut");

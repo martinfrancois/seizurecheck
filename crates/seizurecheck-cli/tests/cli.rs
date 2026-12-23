@@ -2317,7 +2317,8 @@ fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
         ("h264-crop-old.h264", "different crops"),
         (
             "h264-crop-resent.h264",
-            "the picture size changes from 64 by 96 to 128 by 96",
+            "the shape of the picture changes within the video: it is 64 by 96 in one picture and \
+             128 by 96 at",
         ),
     ] {
         let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(name).as_os_str()]);
@@ -2333,6 +2334,96 @@ fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
     assert_eq!(
         support::rule_set(&report, "itu-r-bt1702")["verdict"],
         "fail"
+    );
+}
+
+#[test]
+fn a_flash_that_spans_a_change_of_the_picture_size_is_counted() {
+    // Four frames of 64 by 48 and four of 96 by 72 pixels. Each part has three transitions, and only
+    // the seven of both make more than three flashes in a second. The last file goes on with four
+    // frames of 128 by 96 pixels.
+    for (name, size, count, place) in [
+        (
+            "vp8-picture-grows-partway.webm",
+            (96, 72),
+            4,
+            "0:00.00 and 0:00.30",
+        ),
+        (
+            "vp8-picture-shrinks-partway.webm",
+            (96, 72),
+            4,
+            "0:00.40 and 0:00.70",
+        ),
+        (
+            "vp8-picture-grows-twice.webm",
+            (128, 96),
+            8,
+            "0:00.00 and 0:00.70",
+        ),
+    ] {
+        let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(report["video"]["width"], size.0, "{name}");
+        assert_eq!(report["video"]["height"], size.1, "{name}");
+        let rule_sets = report["rule_sets"].as_array().expect("the rule sets");
+        assert_eq!(rule_sets.len(), 6, "{name}");
+        for rule_set in rule_sets {
+            let id = &rule_set["id"];
+            assert_eq!(rule_set["verdict"], "fail", "{name} {id}");
+            let enlarged = rule_set["interpretations"]
+                .as_array()
+                .expect("the interpretations")
+                .iter()
+                .find(|interpretation| interpretation["id"] == "pictures-of-another-size-enlarged")
+                .unwrap_or_else(|| panic!("{name} {id} does not name the enlarged pictures"));
+            assert_eq!(
+                enlarged["title"],
+                format!(
+                    "The picture size of the video changes. {count} frames were enlarged to the \
+                     size of the largest picture the analysis read, {} by {} square pixels, by \
+                     repeating whole columns and rows, between {place}. A player can show them \
+                     smaller.",
+                    size.0, size.1
+                ),
+                "{name} {id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_larger_picture_after_a_time_range_does_not_count() {
+    // The frames of 128 by 96 pixels start at 0.8 s.
+    let video = fixture("vp8-picture-grows-twice.webm");
+    for (to, size) in [("0.45", (96, 72)), ("0.75", (128, 96))] {
+        let output = seizurecheck([
+            "--rule-set".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--to".as_ref(),
+            to.as_ref(),
+            video.as_os_str(),
+            "--json".as_ref(),
+            "-".as_ref(),
+        ]);
+        let report = support::json(&output);
+        assert_eq!(report["video"]["width"], size.0, "to {to}");
+        assert_eq!(report["video"]["height"], size.1, "to {to}");
+    }
+}
+
+#[test]
+fn interlaced_video_whose_picture_size_changes_gets_no_verdict() {
+    let output = seizurecheck([fixture("h264-interlaced-picture-grows-partway.h264").as_os_str()]);
+    assert_refused(&output);
+    let message = stderr(&output);
+    assert!(
+        message.contains(
+            "the picture size of interlaced video changes within the video: it is 64 by 64 in one \
+             picture and 96 by 96 at frame 5"
+        ),
+        "{message}"
     );
 }
 

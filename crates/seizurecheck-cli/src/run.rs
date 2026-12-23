@@ -22,8 +22,8 @@ use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{
-    Notes, Options, Presentation, PresentationDecodeError, PresentationState, PresentedVideo,
-    VideoInfo,
+    DecodeError, Notes, Options, PictureSize, Presentation, PresentationDecodeError,
+    PresentationState, PresentedVideo, VideoFile, VideoInfo,
 };
 use seizurecheck_report::{
     self as report, InputFile, Mark, Report, ReportError, Sha3Digest, Verdict,
@@ -306,7 +306,10 @@ fn measure(
         check,
         &input,
         true,
-        decode_threads,
+        Decoding {
+            threads: decode_threads,
+            picture_size: None,
+        },
         &mut warned_memory,
         available,
         progress,
@@ -394,6 +397,42 @@ fn should_reopen_replay_decoder(
             && last.saturating_sub(first) >= seek_threshold)
 }
 
+/// The size of the largest picture of a file with one of `size`, up to the first picture after the
+/// margin of the time range, which the analysis reads to learn that the range ended. Found before the
+/// analysis starts again, so that a file whose size grows many times is analysed again once.
+fn largest_picture(
+    path: &Path,
+    options: &Options,
+    size: PictureSize,
+    start: Timestamp,
+    limited: Option<(TimeRange, Margins)>,
+) -> PictureSize {
+    let options = Options {
+        picture_size: Some(size),
+        ..options.clone()
+    };
+    let clock = Clock {
+        first: start,
+        grid: None,
+        pass: None,
+    };
+    let end = limited.and_then(|(range, margins)| range.to()?.checked_add(margins.after));
+    // The analysis at this size meets an error of the file again and says it.
+    VideoFile::open_with(path, &options).map_or(size, |video| {
+        video.largest_picture(|time| {
+            end.is_some_and(|end| clock.seconds(time).is_ok_and(|time| time > end))
+        })
+    })
+}
+
+/// How one run of the check decodes the file.
+#[derive(Clone, Copy)]
+struct Decoding {
+    threads: usize,
+    /// The size every frame gets, once a picture larger than the first was found.
+    picture_size: Option<PictureSize>,
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "keeps decoding, range validation, analysis and report writing in execution order"
@@ -402,14 +441,26 @@ fn check_using(
     check: &Check,
     input: &InputFile,
     parallel: bool,
-    decode_threads: usize,
+    decoding: Decoding,
     warned_memory: &mut bool,
     available: Option<u64>,
     progress: &dyn Progress,
 ) -> Result<(Checked, PendingUnchanged), NoVerdict> {
     let path = &check.file;
-    let mut options = decoder_options();
-    options.decode_threads = decode_threads;
+    let Decoding {
+        threads: decode_threads,
+        picture_size,
+    } = decoding;
+    // The decoding that gives an error the last word: one thread, with the size found so far.
+    let one_thread = Decoding {
+        threads: 1,
+        ..decoding
+    };
+    let options = Options {
+        decode_threads,
+        picture_size,
+        ..decoder_options()
+    };
     let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
         Ok(video) => video,
         Err(_) if decode_threads > 1 => {
@@ -418,7 +469,7 @@ fn check_using(
                 check,
                 input,
                 parallel,
-                1,
+                one_thread,
                 warned_memory,
                 available,
                 progress,
@@ -487,7 +538,7 @@ fn check_using(
                 check,
                 input,
                 parallel,
-                1,
+                one_thread,
                 warned_memory,
                 available,
                 progress,
@@ -506,6 +557,7 @@ fn check_using(
         "full analysis"
     };
     progress.pass(stage, expected_frames(&info, limited), 65);
+    let start = first.timestamp();
     let read = match decode(
         video,
         first,
@@ -524,7 +576,7 @@ fn check_using(
                 check,
                 input,
                 parallel,
-                1,
+                one_thread,
                 warned_memory,
                 available,
                 progress,
@@ -532,6 +584,29 @@ fn check_using(
         }
         Err(error) => return Err(error),
     };
+    // Shrinking a larger picture would lose detail of it. Why:
+    // docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md.
+    if let Some(PresentationDecodeError::Decode(DecodeError::LargerPicture { size, .. })) =
+        read.refused
+    {
+        drop(analyzer);
+        drop(pictures);
+        progress.step("looking for the largest picture", 0);
+        let size = largest_picture(path, &options, size, start, limited);
+        progress.step("restarting at the size of the largest picture", 0);
+        return check_using(
+            check,
+            input,
+            parallel,
+            Decoding {
+                picture_size: Some(size),
+                ..decoding
+            },
+            warned_memory,
+            available,
+            progress,
+        );
+    }
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
@@ -540,7 +615,7 @@ fn check_using(
             check,
             input,
             false,
-            decode_threads,
+            decoding,
             warned_memory,
             available,
             progress,
@@ -555,7 +630,7 @@ fn check_using(
                 check,
                 input,
                 parallel,
-                1,
+                one_thread,
                 warned_memory,
                 available,
                 progress,
@@ -847,7 +922,7 @@ fn check_using(
             check,
             input,
             false,
-            decode_threads,
+            decoding,
             warned_memory,
             available,
             progress,
