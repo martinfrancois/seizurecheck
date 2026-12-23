@@ -270,7 +270,7 @@ The listed results of these five agree with what the definitions contain.
 
 | Topic | One source | Another source | seizurecheck |
 | --- | --- | --- | --- |
-| HDR contrast limit in ITU-R BT.1702-3 | Annex 1 Guideline 1: "more than 1/17" | Annex 2 Figure 3 note 2: "1/17 or more"; the Trace proposal and WCAG: 1/17 or greater | each rule set follows its own text; ITU-R follows Guideline 1 |
+| Contrast limit above 160 cd/m2 in ITU-R BT.1702-3 | Annex 1 Guideline 1: "more than 1/17", for HDR only | Annex 2 Figure 3 note 2: "1/17 or more", for SDR too; the Trace proposal and WCAG: 1/17 or greater | each rule set follows its own text; ITU-R follows Guideline 1 |
 | Red chromaticity boundary | ISO 5.2.3 and WCAG: more than 0.2 | Trace proposal: 0.2 or greater | each rule set keeps its own |
 | Area boundary | the standards: more than 25% | Harding FPA's page on interpreting its results: at least 25%; Trace's mask README: 25% or more | the standards' texts |
 | Ofcom's screen | footnote 1: gamma 2.2 | its own voltage table, which is not a pure 2.2 power | the table |
