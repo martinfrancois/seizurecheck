@@ -11,7 +11,9 @@ use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Tags};
 use crate::composition_playlist::package_of;
 use crate::error::{DecodeError, Position, TimestampProblem};
-use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts};
+use crate::ffi::{
+    Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts,
+};
 use crate::frame_slots::FrameSlots;
 use crate::info::{
     DroppedPictures, Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource,
@@ -204,16 +206,14 @@ fn stopped(frame: u64, fault: Fault) -> DecodeError {
         frame,
         byte: fault.byte,
     };
-    if fault.not_read {
-        DecodeError::NotRead {
+    let message = fault.message;
+    match fault.cause {
+        FaultCause::Damaged => DecodeError::Damaged { position, message },
+        FaultCause::NotRead => DecodeError::NotRead {
             position,
-            reason: fault.message,
-        }
-    } else {
-        DecodeError::Damaged {
-            position,
-            message: fault.message,
-        }
+            reason: message,
+        },
+        FaultCause::Interrupted => DecodeError::Interrupted { message },
     }
 }
 
@@ -240,6 +240,7 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
                 message,
             },
         },
+        OpenFault::Interrupted(message) => DecodeError::Interrupted { message },
         OpenFault::Step { operation, message } => DecodeError::OpenStep {
             path: path.to_path_buf(),
             operation,
@@ -265,10 +266,7 @@ fn stated_by_the_image(
         ANIMATED_WEBP => plays::of_webp(path).map(parts),
         _ => Ok(parts(plays::Stated::default())),
     };
-    read.map_err(|error| DecodeError::Open {
-        path: path.to_path_buf(),
-        message: error.to_string(),
-    })
+    read.map_err(|error| opening_error(path, error.into()))
 }
 
 /// Notes what the source left out of the start of its stream. An MPEG stream is read in one

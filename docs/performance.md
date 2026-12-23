@@ -1719,7 +1719,7 @@ more, 160 frames in all against the HEVC clip's 60
 
 The other rule sets were not run at this size. Their estimates are 9.8 GB for ITU-R BT.1702-3,
 11.8 GB for ISO 9241-391, 10.7 GB for Ofcom, 12.0 GB for NHK/JBA and 35.5 GB for all six. Under all
-six, the command refused the HEVC clip on this machine on 2026-12-20 with exit code 2 before the
+six, the command ended without a verdict on the HEVC clip on this machine on 2026-12-20, before the
 analysis, with the estimate of that day: "needs about 31.7 GB of memory under the selected rule
 sets, and 28.4 GB are available".
 

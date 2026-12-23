@@ -8,12 +8,20 @@ What `seizurecheck <file>` tells you, and what it does not.
 | --- | --- |
 | 0 | The file was analysed in full, and every rule set you checked passes. With `--from` or `--to`, every rule set passes in that time range only, not in the file. |
 | 1 | The file was analysed in full, and at least one rule set you checked fails. With `--from` or `--to`, at least one fails in that time range. |
-| 2 | No verdict. The file could not be analysed in full, or the command could not finish what you asked for. |
+| 2 | No verdict: the file is refused. It is damaged, or seizurecheck does not read what is in it. The same check gives the same answer on every machine. |
+| 3 | No verdict: the run could not finish, for a reason that says nothing about the file. Fix the cause and check the file again. |
 
-When the code is 2, standard error says what was wrong, and the run leaves no report of its own on
-disk. Standard output is empty, unless writing to it failed partway. A report an
-earlier run wrote to the same path usually stays, but not when the failure came after the new
-report had replaced it. So read the exit code rather than checking whether the report file exists.
+So a program that sorts files by the code sends a file with code 2 back to whoever supplied it, and
+on code 3 tries again or tells the person who runs it
+([ADR 0521](adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md)). Treat any
+other code like 3: the system ended the program, for example with 137 in a Linux shell when memory
+ran out.
+
+When the code is 2 or 3, standard error says what was wrong, and the run leaves no report of its own
+on disk. Standard output is empty, unless writing to it failed partway, and never holds a complete
+report. A report an earlier run wrote to the same path usually stays, but not when the failure came
+after the new report had replaced it. So read the exit code rather than checking whether the report
+file exists.
 
 A program that stops reading early changes nothing: `seizurecheck video.mp4 | head -n 1` prints the
 first line, writes the report, and seizurecheck still exits with the code of the verdict. After a
@@ -21,22 +29,26 @@ pipe, though, `$?` is the code of `head`. In bash, read `${PIPESTATUS[0]}` or ru
 first. In PowerShell, `Select-Object -First` leaves `$LASTEXITCODE` as an earlier command set it, so
 write `(seizurecheck video.mp4) | Select-Object -First 1`.
 
-Code 2 covers every case without a verdict. The causes, by where they lie:
+What gives a run without a verdict:
 
-| Cause | Examples |
-| --- | --- |
-| The input | A file that does not exist or can't be read; a pipe or a device in place of a regular file; a file that changed while seizurecheck read it; a still image or a file with fewer than two frames; a file damaged at any frame, such as a Matroska, AVI, MXF, NUT or fragmented MP4 recording that [stops inside a packet](#a-recording-that-stops-inside-a-packet) |
-| The format | A file that is not a video; a codec, pixel format or colour description seizurecheck has no reading for; an MPEG-1 or MPEG-2 video written in a layout seizurecheck does not read; an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one way; a video whose container states other colours than its stream; a PNG stream whose pictures carry different colour chunks; a Motion JPEG stream with the comment of the narrow range in some pictures but not all; an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with every coded video sequence |
-| The command | A mistake in the arguments; a time range the file does not have |
-| Resources | An analysis that seizurecheck estimates to need more memory than the system has available |
-| The output | A report you asked for, or standard output, that can't be written |
-| The program | An internal error |
+| Code | Cause | Examples |
+| --- | --- | --- |
+| 2 | Damage | A file damaged at any frame, such as a Matroska, AVI, MXF, NUT or fragmented MP4 recording that [stops inside a packet](#a-recording-that-stops-inside-a-packet) |
+| 2 | The format | A file that is not a video; a codec, pixel format or colour description seizurecheck has no reading for; an MPEG-1 or MPEG-2 video written in a layout seizurecheck does not read; an H.264, HEVC, AV1 or MPEG-4 Part 2 video whose headers describe the colours in more than one way; a video whose container states other colours than its stream; a PNG stream whose pictures carry different colour chunks; a Motion JPEG stream with the comment of the narrow range in some pictures but not all; an H.264 or HEVC video whose alternative transfer characteristics messages do not come alike with every coded video sequence |
+| 2 | Too few pictures | A still image or a file with fewer than two frames |
+| 3 | The command | A mistake in the arguments; a time range the file does not have |
+| 3 | The path to the file | A file that does not exist or can't be read; a folder, a pipe or a device in place of a regular file |
+| 3 | Reading the file | A disk or a network share that fails during the run; a file name that is not valid Unicode, which the decoder needs |
+| 3 | A file that changed | A file that another program still writes, such as one that is being copied. Before seizurecheck refuses a file, it reads the bytes again. If they changed, the code is 3 |
+| 3 | Resources | An analysis that seizurecheck estimates to need more memory than the system has available |
+| 3 | The output | A report you asked for that can't be written, or standard output on a full disk |
+| 3 | The program | An internal error |
 
 seizurecheck reads regular files only. It reads the video several times to take its fingerprint,
 analyse the pictures and check that the file has not changed. If your video comes from a pipe
 or a device, save it to a file and check that file. On Linux, `seizurecheck /dev/stdin < video.mp4`
 works when `video.mp4` is a regular file. `cat video.mp4 | seizurecheck /dev/stdin` supplies a pipe
-and exits with code 2.
+and exits with code 3.
 
 An error that FFmpeg's decoder for the audio or the subtitles of a file reports gives no code 2,
 for example audio that starts in the middle of an audio frame in a recording cut out of a
@@ -55,7 +67,7 @@ seizurecheck --no-html --json report.json video.mp4 &&
 ```
 
 On a valid report, `jq` exits 0 if no rule set has a warning and 1 if any does. If seizurecheck
-exits 1 or 2, the shell skips `jq` and keeps that exit code.
+exits with another code, the shell skips `jq` and keeps that exit code.
 
 ## The summary
 
@@ -269,7 +281,7 @@ temporary folder instead (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), where o
 you can read it. The summary's line labelled "Report"
 gives the path. When neither folder takes it, that line says why, and the verdict and the
 exit code stay what they are. `--html PATH` writes the report to that path instead; a report
-there that can't be written then gives exit code 2, like any report you ask for. `--no-html`
+there that can't be written then gives exit code 3, like any report you ask for. `--no-html`
 writes no HTML report. With `--json -` the run writes no HTML report unless you give `--html`.
 Why: [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md).
 
@@ -895,11 +907,11 @@ a check of a range near the end of a long file still takes the time to decode th
 Whatever the rule sets, decoding stops after the range, any margin after it and the few frames the
 decoder reads ahead, so seizurecheck does not see damage later in the file, and the JSON report
 gives no duration for the file. A range that ends where it starts or before, or that starts at or
-after the end of the file, gets no verdict and exit code 2.
+after the end of the file, gets no verdict and exit code 3.
 
 A timecode or a frame number is counted at the frame rate the file states, before seizurecheck
 reads the frames. A file that states no frame rate, a timecode in a file that states none, or a
-timecode before the first frame's gets no verdict and exit code 2. So does a check whose frames
+timecode before the first frame's gets no verdict and exit code 3. So does a check whose frames
 then turn out not to keep the rate the file states: give that range in seconds.
 
 ## How many threads the analysis takes
@@ -919,7 +931,7 @@ how much of the picture flashes.
 Before the analysis starts, seizurecheck makes two estimates and compares them with the memory the
 system has available, or with what a control group of the process allows:
 
-- The first is for ordinary video. When it does not fit, the run ends with exit code 2 and says how
+- The first is for ordinary video. When it does not fit, the run ends with exit code 3 and says how
   much the analysis needs and how much there is.
 - The second is for video that flashes over the whole frame. When only this one does not fit, the
   analysis starts, and standard error first warns that if memory runs short the system may end it
@@ -930,7 +942,7 @@ Under all six rule sets, at up to 60 frames per second:
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
 | --- | ---: | ---: | --- | --- |
 | 1920 by 1080 | 2.4 GB | 3.1 GB | Starts; no warning when 3.1 GB are available | Starts; no warning when 3.1 GB are available |
-| 3840 by 2160 | 9.0 GB | 11.9 GB | Refused; one rule set alone needs at most 4.6 GB | Starts when 9.0 GB are available; warns below 11.9 GB |
+| 3840 by 2160 | 9.0 GB | 11.9 GB | Exit code 3; one rule set alone needs at most 4.6 GB | Starts when 9.0 GB are available; warns below 11.9 GB |
 
 Each frame per second above 60 adds 4 bytes per pixel, so 120 frames per second need 0.5 GB more at
 1920 by 1080 and 2.0 GB more at 3840 by 2160. Both are estimates: a file can need more than either.

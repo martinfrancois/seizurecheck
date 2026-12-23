@@ -185,6 +185,6 @@ words of the message say which kind it is. A refusal of a format says nothing ab
 | `the file is damaged at frame` | Damage, with the frame and, where the container knows it, the byte of a packet at or shortly after the damage ([ADR 0317](adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)) | An MP4 with bytes zeroed in its picture data |
 | `the file holds one picture` | A still image | `still.png` |
 
-[Reading the output](reading-the-output.md#exit-codes) lists every cause of exit code 2, and
+[Reading the output](reading-the-output.md#exit-codes) lists every cause of a run without a verdict, and
 [Damaged and cut files](reading-the-output.md#damaged-and-cut-files) says what a damaged or cut
 file gets.
