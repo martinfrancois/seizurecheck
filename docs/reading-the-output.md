@@ -69,6 +69,78 @@ seizurecheck --no-html --json report.json video.mp4 &&
 On a valid report, `jq` exits 0 if no rule set has a warning and 1 if any does. If seizurecheck
 exits with another code, the shell skips `jq` and keeps that exit code.
 
+## Check a folder of files
+
+seizurecheck checks one file per run. To check a folder, save one of the two scripts below in the
+folder with your videos and run it there. Each script
+
+- checks one video after the other. One run already uses every processor;
+- takes the files with the endings named in it, from this folder and not from the folders inside it.
+  It does not list any other file, and none of them changes the code at the end;
+- writes both reports of `episode 1.mp4` beside it, as `episode 1.mp4.html` and `episode 1.mp4.json`,
+  and removes older ones first. Once the lists are printed, a report beside a listed video belongs to
+  this check;
+- prints four lists at the end: the videos that pass, that fail, that seizurecheck refuses, and those
+  whose run could not finish. The reason for each of the last two is printed as it happens;
+- ends with code 0 when every video passes, else with 1, also when it finds no video.
+
+Change the endings in the script to the ones your files have, and add options such as `--rule-set`
+after `seizurecheck`. If `seizurecheck` is not on your PATH, write the full path of the program in
+its place: `"/path to/seizurecheck"` in the script for Linux and macOS, and
+`& 'C:\path to\seizurecheck.exe'` in the one for Windows.
+
+On Linux and macOS, save this as `check-folder.sh` and run `sh check-folder.sh`. A pattern such as
+`*.[Mm][Pp]4` finds `.mp4` and `.MP4`:
+
+```sh
+passes= failures= refused= unfinished=
+for video in ./*.[Mm][Pp]4 ./*.[Mm][Oo][Vv] ./*.[Mm][Xx][Ff] ./*.[Gg][Ii][Ff]; do
+  [ -f "$video" ] || continue
+  rm -f "$video.json" "$video.html"
+  seizurecheck --json "$video.json" --html "$video.html" "$video" > /dev/null
+  case $? in
+    0) passes="$passes
+  $video" ;;
+    1) failures="$failures
+  $video" ;;
+    2) refused="$refused
+  $video" ;;
+    *) unfinished="$unfinished
+  $video" ;;
+  esac
+done
+printf '%s\n' "Passes:$passes" "Fails:$failures" \
+  "Refused, needs another copy or export:$refused" \
+  "Not finished, check again:$unfinished"
+[ -n "$passes" ] && [ -z "$failures$refused$unfinished" ]
+```
+
+On Windows, save this as `check-folder.ps1` and run
+`powershell -ExecutionPolicy Bypass -File check-folder.ps1`:
+
+```powershell
+$passes = @(); $failures = @(); $refused = @(); $unfinished = @()
+$videos = Get-ChildItem -File | Where-Object { $_.Extension -in '.mp4', '.mov', '.mxf', '.gif' }
+foreach ($video in $videos) {
+    $json = "$($video.FullName).json"
+    $html = "$($video.FullName).html"
+    foreach ($report in $json, $html) { [IO.File]::Delete($report) }
+    $global:LASTEXITCODE = 3  # stays when seizurecheck does not start
+    seizurecheck --json $json --html $html $video.FullName | Out-Null
+    switch ($LASTEXITCODE) {
+        0 { $passes += "  $($video.Name)" }
+        1 { $failures += "  $($video.Name)" }
+        2 { $refused += "  $($video.Name)" }
+        default { $unfinished += "  $($video.Name)" }
+    }
+}
+'Passes:'; $passes
+'Fails:'; $failures
+'Refused, needs another copy or export:'; $refused
+'Not finished, check again:'; $unfinished
+if (-not $passes -or $failures -or $refused -or $unfinished) { exit 1 }
+```
+
 ## The summary
 
 The command prints a short summary and writes the details into the
