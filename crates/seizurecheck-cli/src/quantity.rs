@@ -1,15 +1,18 @@
-//! Values that carry their unit on the command line, such as `70cm`, `27in`, `509x286mm` or
-//! `300x200px`.
+//! Values that carry their unit on the command line, such as `70cm`, `27in`, `509x286mm`,
+//! `300x200px` or `4GB`.
 //!
 //! One parser reads them for every option that takes a unit, so each such option takes the same
 //! form and refuses a value with the same words: one number, or two joined by `x`, then the unit
 //! with no space. The unit is required, so a bare `23` is never read as one unit or another. Why:
-//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md` and, for the CSS
-//! pixel, `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`.
+//! `docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md`, for the CSS pixel
+//! `docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md`, and for memory
+//! `docs/adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md`.
 
 use seizurecheck_core::viewing_condition::{
     LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen, ViewingCondition,
 };
+
+use crate::memory::{GIGABYTE, MEGABYTE};
 
 /// A number as written: its digits without the point, and how many of them follow the point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +94,17 @@ impl Decimal {
             })
     }
 
+    /// The number times `factor` without its decimals, or `None` when it does not fit 128 bits,
+    /// which no size of memory in 64 bits comes near. Decimals past 18 places are dropped first: a
+    /// factor of at most 10^9 cannot carry them to a whole number.
+    fn whole(self, factor: u64) -> Option<u128> {
+        let dropped = self.places.saturating_sub(18);
+        let digits = 10_u128
+            .checked_pow(dropped)
+            .map_or(0, |divisor| self.digits / divisor);
+        Some(digits.checked_mul(u128::from(factor))? / 10_u128.pow(self.places - dropped))
+    }
+
     /// The number times `factor`, rounded half up to a whole number, when that is from 1 to
     /// [`LONGEST_LENGTH_MICROMETRES`]. Decimals past 18 places are dropped first: a factor of at
     /// most 10^6 cannot carry them to the first place, and dropping them never moves a value
@@ -135,6 +149,31 @@ struct CssPixel;
 impl Unit for CssPixel {
     fn symbol(self) -> &'static str {
         "px"
+    }
+}
+
+/// A unit of memory, by powers of 1000 as the messages about memory count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MemoryUnit {
+    Megabyte,
+    Gigabyte,
+}
+
+impl MemoryUnit {
+    fn bytes(self) -> u64 {
+        match self {
+            Self::Megabyte => MEGABYTE,
+            Self::Gigabyte => GIGABYTE,
+        }
+    }
+}
+
+impl Unit for MemoryUnit {
+    fn symbol(self) -> &'static str {
+        match self {
+            Self::Megabyte => "MB",
+            Self::Gigabyte => "GB",
+        }
     }
 }
 
@@ -358,6 +397,46 @@ pub(crate) fn shown_at(text: &str) -> Result<ViewingCondition, String> {
     ViewingCondition::shown_at(width, height).map_err(|error| error.to_string())
 }
 
+/// Reads `--memory`: a size above 0 whose bytes fit in 64 bits, in whole bytes.
+pub(crate) fn memory(text: &str) -> Result<u64, String> {
+    let form = Form {
+        accepts: |text| memory(text).is_ok(),
+        units: &[MemoryUnit::Megabyte, MemoryUnit::Gigabyte],
+        example: "4GB",
+        // A bare 4000 may mean megabytes and a bare 4 gigabytes, so no unit is guessed.
+        example_of_one: None,
+        example_of_two: None,
+    };
+    // In 4,000MB the comma may group thousands, and in 1,5GB it stands before the decimals.
+    if text.contains(',') {
+        return Err(
+            "write the number without commas, and decimals with a point, such as 1500MB or 1.5GB"
+                .to_owned(),
+        );
+    }
+    let quantity = read(text, &form)?;
+    let [number] = quantity.numbers.as_slice() else {
+        return Err("a size of memory is one number with its unit, such as 4GB".to_owned());
+    };
+    let bytes = match number {
+        Number::Read(decimal) => decimal.whole(quantity.unit.bytes()),
+        Number::Malformed | Number::TooLarge => None,
+    };
+    match bytes.and_then(|bytes| u64::try_from(bytes).ok()) {
+        Some(0) => Err(format!(
+            "{text}: a size of memory must be above 0, such as {}",
+            form.example
+        )),
+        Some(bytes) => Ok(bytes),
+        None => Err(format!(
+            "{text} is larger than {}GB, the largest size seizurecheck reads; write a smaller \
+             size, such as {}",
+            u64::MAX / GIGABYTE,
+            form.example
+        )),
+    }
+}
+
 /// `number` of `unit` as a length, or why it is none: 0, finer than a micrometre or longer than
 /// a kilometre.
 fn length(
@@ -448,7 +527,7 @@ fn exact(numerator: u64, denominator: u64) -> String {
 mod tests {
     use seizurecheck_core::viewing_condition::{Length, LengthUnit, Screen};
 
-    use super::{distance, given, screen};
+    use super::{distance, given, memory, screen};
 
     fn micrometres(length: Length) -> (u64, LengthUnit) {
         (length.micrometres(), length.unit())
@@ -636,6 +715,90 @@ mod tests {
                  70cm"
             )
         );
+    }
+
+    #[test]
+    fn a_size_of_memory_takes_megabytes_and_gigabytes_with_decimals() {
+        for (text, bytes) in [
+            ("4GB", 4_000_000_000),
+            ("4000MB", 4_000_000_000),
+            ("1.5GB", 1_500_000_000),
+            ("0.5MB", 500_000),
+            ("0.000000001GB", 1),
+            // A part of a byte is left out, so the limit is never larger than stated.
+            ("1.0000000019GB", 1_000_000_001),
+            ("1.3333333333333333333333333333333333GB", 1_333_333_333),
+            ("18446744073GB", 18_446_744_073_000_000_000),
+            ("18446744073709.551615MB", u64::MAX),
+        ] {
+            assert_eq!(memory(text), Ok(bytes), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_size_of_memory_without_a_known_unit_is_refused_with_an_example() {
+        let too_large = |text: &str| {
+            format!(
+                "{text} is larger than 18446744073GB, the largest size seizurecheck reads; write \
+                 a smaller size, such as 4GB"
+            )
+        };
+        let with_a_comma =
+            "write the number without commas, and decimals with a point, such as 1500MB or 1.5GB";
+        for (text, reason) in [
+            (
+                "4000",
+                "4000 has no unit; write one of MB or GB right after the number, such as 4GB"
+                    .to_owned(),
+            ),
+            (
+                "4g",
+                "g is not a unit seizurecheck reads here; write one of MB or GB, such as 4GB"
+                    .to_owned(),
+            ),
+            (
+                "4GiB",
+                "GiB is not a unit seizurecheck reads here; write one of MB or GB, such as 4GB"
+                    .to_owned(),
+            ),
+            (
+                "4 GB",
+                "write the unit right after the number, with no space, such as 4GB".to_owned(),
+            ),
+            ("4,000MB", with_a_comma.to_owned()),
+            ("1,5GB", with_a_comma.to_owned()),
+            (
+                "GB",
+                "GB is not a number with a unit, such as 4GB".to_owned(),
+            ),
+            (
+                "-4GB",
+                "-4GB is not a number with a unit, such as 4GB".to_owned(),
+            ),
+            (
+                "4x5GB",
+                "a size of memory is one number with its unit, such as 4GB".to_owned(),
+            ),
+            (
+                "0GB",
+                "0GB: a size of memory must be above 0, such as 4GB".to_owned(),
+            ),
+            (
+                "0.0000000009GB",
+                "0.0000000009GB: a size of memory must be above 0, such as 4GB".to_owned(),
+            ),
+            ("18446744073.8GB", too_large("18446744073.8GB")),
+            (
+                "18446744073709.551616MB",
+                too_large("18446744073709.551616MB"),
+            ),
+            (
+                "99999999999999999999999999999999999999999GB",
+                too_large("99999999999999999999999999999999999999999GB"),
+            ),
+        ] {
+            assert_eq!(memory(text), Err(reason), "{text}");
+        }
     }
 
     #[test]

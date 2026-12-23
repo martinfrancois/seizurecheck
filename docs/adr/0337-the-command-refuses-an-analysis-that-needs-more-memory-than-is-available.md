@@ -15,6 +15,9 @@ reduce the allowance, and by
 measures most of the clips again, raises five of the figures below and describes the
 parallel pass.
 
+Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limit is stated as
+`--memory 4GB`, with its unit, in place of `--memory-mb 4000`.
+
 ## Context and Problem Statement
 
 The analysis holds planes of the frame's size for as long as it runs. Under all six rule sets an

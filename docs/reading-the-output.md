@@ -955,10 +955,12 @@ figures and how they were measured.
 With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
 go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 11.8 GB
 available, and a flashing video then peaked at 8.0 GB without an HTML report.
-The pictures for the report can take up to 4.3 GB more of what is free. To hold seizurecheck to less, for example under the
-limit of a service or when several checks run side by side, state the megabytes each may take with
-`--memory-mb`. The verdicts and the reports stay the same. Checking fewer rule sets with
-`--standard` needs less.
+The pictures for the report can take up to 4.3 GB more of what is free.
+
+To hold seizurecheck to less, for example under the limit of a service or when several checks run
+side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or
+`--memory 1500MB`. A GB is 1,000,000,000 bytes and an MB 1,000,000 bytes, as in the messages. The
+verdicts and the reports stay the same. Checking fewer rule sets with `--standard` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
 WCAG 2.3.1. Under all six rule sets the estimate is about 35.5 GB, and the analysis needs a

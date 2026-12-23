@@ -14,8 +14,8 @@ use support::{fixture, json, seizurecheck, stderr};
 fn assert_fails(name: &str, matrix: &str, transfer: &str) {
     let output = seizurecheck([
         fixture(name).as_os_str(),
-        "--memory-mb".as_ref(),
-        "11000".as_ref(),
+        "--memory".as_ref(),
+        "11GB".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
