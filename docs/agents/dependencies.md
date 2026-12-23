@@ -265,6 +265,20 @@ Check that the versions they share agree and that the update keeps any recent se
 A full update [can drop a fix younger than seven days](https://github.com/rust-lang/cargo/issues/17642).
 If that happens, rerun maintenance once the fix has aged.
 
+Maintenance brings in a second version of `windows-sys` and `windows-link`, which `deny.toml`
+refuses. anstyle-query and anstyle-wincon accept both versions, and other crates only the older
+one. Hold them at the older version on the maintenance branch:
+
+```sh
+cargo update -p windows-sys@0.101.0 --precise 0.61.2
+```
+
+Put the newer version in place of 0.101.0 once there is one. Remove this note when a plain
+`cargo update` leaves one version of each crate.
+
+After maintenance, write `release/THIRD-PARTY.txt` again as
+[Releasing](../releasing.md#third-party-licences) says.
+
 For a crate security alert, Renovate asks Cargo to lift the wait for that command. If the
 Renovate administrator disables this exception, run
 `CARGO_RESOLVER_INCOMPATIBLE_PUBLISH_AGE=allow cargo update -p NAME --precise VERSION` for
