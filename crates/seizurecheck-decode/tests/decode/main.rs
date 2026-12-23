@@ -28,6 +28,7 @@ mod every_run;
 mod facts;
 mod field_pictures;
 mod frame_slots;
+mod h264_field_pictures;
 mod images;
 mod imf;
 mod lossless;

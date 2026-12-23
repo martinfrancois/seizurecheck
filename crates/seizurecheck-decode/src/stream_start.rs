@@ -753,9 +753,8 @@ const MOST_REFERENCE_FRAMES: u32 = 16;
 /// before it: the reference frames since the start fill the [`Window`] of the stream one by one.
 ///
 /// A picture lost after the start gives the same message. A lost frame leaves a gap in the frame
-/// numbers, and a lost field leaves the other field of its frame alone. Forgiving ends at both. A
-/// message about the first field of a frame can be the one the loss of the field before it gives,
-/// so it waits until the second field comes, and is an error where none does.
+/// numbers, where the forgiving ends. A lost field leaves none, and `crate::h264` refuses the
+/// stream for the field left alone before FFmpeg gets the picture after it.
 ///
 /// To tell, FFmpeg's decoder logs, for every slice, the frame number of its picture
 /// and whether it is a field (`FF_DEBUG_PICT_INFO`), and for every operation its number and the
@@ -780,13 +779,6 @@ pub(crate) struct StartReferences {
     reference: Option<u32>,
     /// Whether FFmpeg logs the operations of the current picture.
     marking: bool,
-    /// The first field of a frame whose second field has not come.
-    lone: Option<Slice>,
-    /// The messages forgiven for a first field, unless its second field does not come, each with
-    /// a slice of the field.
-    waiting: Vec<(Slice, String)>,
-    /// The messages of `waiting` that are errors after all.
-    unforgiven: Vec<String>,
     /// How often the frame number changed since the start.
     changes: u32,
     /// The last memory management operation logged: its number and the picture number it names.
@@ -806,33 +798,23 @@ pub(crate) struct Window {
 /// The line FFmpeg logs for a slice, as far as it is read here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Slice {
-    /// The structure of its picture: `F` for a frame, `T` and `B` for a top and a bottom field.
-    structure: char,
+    /// Whether its picture is a field.
+    field: bool,
     idr: bool,
     frame: u32,
-    /// The picture order counts of the two fields of its frame, which no other frame of the coded
-    /// video sequence has.
-    counts: (i32, i32),
 }
 
 impl Slice {
-    /// Reads the line after `slice:`: the number of the slice, the structure, more, ` IDR` for an
-    /// IDR picture, ` frame:` with the frame number and ` poc:` with the two counts.
+    /// Reads the line after `slice:`: the number of the slice, the structure of its picture, `F` for
+    /// a frame and `T` or `B` for a field, more, ` IDR` for an IDR picture and ` frame:` with the
+    /// frame number.
     fn read(line: &str) -> Option<Self> {
         let (before, after) = line.split_once(" frame:")?;
-        let mut after = after.split(' ');
-        let frame = after.next()?.parse().ok()?;
-        let (top, bottom) = after.next()?.strip_prefix("poc:")?.split_once('/')?;
         Some(Self {
-            structure: before.split(' ').nth(1)?.chars().next()?,
+            field: !before.split(' ').nth(1)?.starts_with('F'),
             idr: before.ends_with(" IDR"),
-            frame,
-            counts: (top.parse().ok()?, bottom.parse().ok()?),
+            frame: after.split(' ').next()?.parse().ok()?,
         })
-    }
-
-    fn is_field(self) -> bool {
-        self.structure != 'F'
     }
 }
 
@@ -857,18 +839,15 @@ impl StartReferences {
             current: None,
             reference: None,
             marking: false,
-            lone: None,
-            waiting: Vec::new(),
-            unforgiven: Vec::new(),
             changes: 0,
             operation: None,
             open: true,
         }
     }
 
-    /// Whether messages are still forgiven, or wait for a second field.
+    /// Whether messages are still forgiven.
     pub(crate) fn is_open(&self) -> bool {
-        self.open || !self.waiting.is_empty()
+        self.open
     }
 
     /// Reads the lines FFmpeg logged since the last call, in order, each with whether it is a
@@ -905,39 +884,18 @@ impl StartReferences {
                         .is_some_and(|frame| self.before_start(frame))
                 } else if text.starts_with("Missing reference picture, default is ") {
                     // The line of the slice whose list lacks the picture.
-                    let slice = after
+                    after
                         .find_map(|next| next.strip_prefix("slice:"))
                         .and_then(Slice::read)
-                        .filter(|&slice| {
+                        .is_some_and(|slice| {
                             !slice.idr && window.is_some_and(|window| self.follows(slice, window))
-                        });
-                    if let Some(slice) = slice
-                        && self.is_a_first_field(slice)
-                    {
-                        self.waiting.push((slice, line.to_owned()));
-                    }
-                    slice.is_some()
+                        })
                 } else {
                     false
                 };
             stays.push(!forgiven);
         }
         stays
-    }
-
-    /// The messages that were forgiven before and are errors after all, since the last call. `end`
-    /// says that no picture comes after those read.
-    pub(crate) fn take_unforgiven(&mut self, end: bool) -> Option<String> {
-        if end {
-            self.give_up(|_| true);
-        }
-        (!self.unforgiven.is_empty()).then(|| std::mem::take(&mut self.unforgiven).join("; "))
-    }
-
-    /// Makes the waiting messages about the slices `lost` names errors.
-    fn give_up(&mut self, lost: impl Fn(Slice) -> bool) {
-        let errors = self.waiting.extract_if(.., |(about, _)| lost(*about));
-        self.unforgiven.extend(errors.map(|(_, message)| message));
     }
 
     fn trace(&mut self, text: &str, window: Option<Window>) {
@@ -977,9 +935,8 @@ impl StartReferences {
     /// number 0 from here on, and the next one counts from it (ITU-T H.264 7.4.3).
     fn restart_the_numbers(&mut self) {
         self.open = false;
-        let waiting = self.waiting.iter_mut().map(|(about, _)| about);
-        for slice in self.current.iter_mut().chain(&mut self.lone).chain(waiting) {
-            slice.frame = 0;
+        if let Some(current) = &mut self.current {
+            current.frame = 0;
         }
     }
 
@@ -998,16 +955,6 @@ impl StartReferences {
         if slice.idr || !window.is_some_and(|window| self.follows(slice, window)) {
             self.open = false;
         }
-        if !self.continues_its_picture(slice) {
-            if self.completes_a_frame(slice) {
-                self.waiting.clear();
-                self.lone = None;
-            } else {
-                // The messages about this slice came before its line, and wait on.
-                self.give_up(|about| about != slice);
-                self.lone = slice.is_field().then_some(slice);
-            }
-        }
         if self
             .current
             .is_some_and(|current| current.frame != slice.frame)
@@ -1021,44 +968,14 @@ impl StartReferences {
         self.since_start.insert(slice.frame);
     }
 
-    /// Whether a slice belongs to the same picture as the slice before it.
-    fn continues_its_picture(&self, slice: Slice) -> bool {
-        self.current == Some(slice)
-    }
-
-    /// Whether a slice belongs to the second field of the frame whose first field came last. An IDR
-    /// picture never does (ITU-T H.264 clause 3, complementary reference field pair), though FFmpeg
-    /// joins one to a field left alone whose frame number is 0 too.
-    fn completes_a_frame(&self, slice: Slice) -> bool {
-        self.lone.is_some_and(|lone| {
-            slice.is_field()
-                && !slice.idr
-                && slice.structure != lone.structure
-                && slice.frame == lone.frame
-        })
-    }
-
-    /// Whether a slice belongs to a field picture whose frame has no field before it.
-    fn is_a_first_field(&self, slice: Slice) -> bool {
-        slice.is_field()
-            && if self.continues_its_picture(slice) {
-                self.lone == Some(slice)
-            } else {
-                !self.completes_a_frame(slice)
-            }
-    }
-
     /// Whether the stream can still hold a picture from before the start at `slice`, with no
     /// picture missing before it since the start.
     fn follows(&self, slice: Slice, window: Window) -> bool {
         let numbers = 1_u32.checked_shl(window.frame_number_bits).unwrap_or(0);
-        let next_number = self.reference.is_none_or(|reference| {
+        let follows = self.reference.is_none_or(|reference| {
             slice.frame == reference || (reference + 1).checked_rem(numbers) == Some(slice.frame)
         });
-        let whole_frames = self.continues_its_picture(slice)
-            || self.lone.is_none()
-            || self.completes_a_frame(slice);
-        next_number && whole_frames && !self.fills(window)
+        follows && !self.fills(window)
     }
 
     /// Whether the reference frames since the start are all that the stream keeps.
@@ -1070,7 +987,7 @@ impl StartReferences {
     /// picture numbers for each frame number (ITU-T H.264 8.2.4.1).
     fn frame_of(&self, picture: u32) -> u32 {
         match self.current {
-            Some(current) if current.is_field() => picture >> 1,
+            Some(current) if current.field => picture >> 1,
             _ => picture,
         }
     }
@@ -1714,161 +1631,6 @@ mod tests {
             &reference("h264: slice:1 F mb:0 P frame:9 poc:9/9"),
         );
         assert!(!references.is_open());
-    }
-
-    #[test]
-    fn a_missing_picture_after_a_lone_field_stays_an_error() {
-        let top = "h264: slice:1 T mb:0 I fix frame:5 poc:20/2147483647 ref:0/0";
-        let bottom = "h264: slice:1 B mb:16 P frame:5 poc:20/21 ref:1/0";
-        let next = "h264: slice:1 T mb:0 P frame:6 poc:22/2147483647 ref:4/0";
-        assert!(!missing_stays(&[top], bottom, Some(WINDOW)));
-        assert!(!missing_stays(&[top, bottom], next, Some(WINDOW)));
-        // The bottom field of frame 5 is lost.
-        assert!(missing_stays(&[top], next, Some(WINDOW)));
-        assert!(missing_stays(
-            &[top],
-            "h264: slice:1 F mb:0 P frame:6 poc:22/22 ref:4/0",
-            Some(WINDOW)
-        ));
-    }
-
-    #[test]
-    fn a_missing_picture_of_a_first_field_is_an_error_where_its_second_field_does_not_come() {
-        let start = "h264: slice:1 F mb:0 I fix frame:0 poc:0/1 ref:0/0";
-        let bottom = "h264: slice:1 B mb:16 P frame:1 poc:2147483647/3 ref:4/0";
-        let top = "h264: slice:1 T mb:0 P frame:1 poc:2/3 ref:4/0";
-        let next = "h264: slice:1 T mb:0 P frame:2 poc:4/2147483647 ref:4/0";
-        // What is given back after the first field, after the picture `then`, and at the end.
-        let given_back = |then: Option<&str>| {
-            let mut references = StartReferences::new();
-            sift(&mut references, &reference(start));
-            let stays = sift(
-                &mut references,
-                &[(MISSING, false), (MISSING, false), (bottom, true)],
-            );
-            assert_eq!(stays, [false; 3]);
-            assert_eq!(references.take_unforgiven(false), None);
-            if let Some(then) = then {
-                sift(&mut references, &reference(then));
-            }
-            let after = references.take_unforgiven(false);
-            (after, references.take_unforgiven(true))
-        };
-        let both = Some(format!("{MISSING}; {MISSING}"));
-        assert_eq!(given_back(Some(top)), (None, None));
-        // The top field of frame 1 is lost, before a field, an IDR picture and the end.
-        assert_eq!(given_back(Some(next)), (both.clone(), None));
-        assert_eq!(
-            given_back(Some(
-                "h264: slice:1 F mb:0 I fix IDR frame:0 poc:0/1 ref:0/0"
-            )),
-            (both.clone(), None)
-        );
-        assert_eq!(given_back(None), (None, both));
-    }
-
-    #[test]
-    fn an_idr_field_is_not_the_second_field_of_a_field_left_alone() {
-        // The frame numbers start again at 0, and the top field of that frame is lost.
-        let start = "h264: slice:1 F mb:0 I fix frame:15 poc:0/1 ref:0/0";
-        let bottom = "h264: slice:1 B mb:16 P frame:0 poc:2147483647/3 ref:4/0";
-        for (top, given_back) in [
-            ("h264: slice:1 T mb:0 P frame:0 poc:2/3 ref:4/0", None),
-            (
-                "h264: slice:1 T mb:0 I fix IDR frame:0 poc:0/3 ref:0/0",
-                Some(MISSING.to_owned()),
-            ),
-        ] {
-            let mut references = StartReferences::new();
-            sift(&mut references, &reference(start));
-            let first = [&[(MISSING, false)][..], &reference(bottom)].concat();
-            assert!(!sift(&mut references, &first)[0]);
-            sift(&mut references, &reference(top));
-            assert_eq!(references.take_unforgiven(false), given_back);
-        }
-    }
-
-    #[test]
-    fn an_operation_that_restarts_the_frame_numbers_is_followed_for_a_field_left_alone() {
-        let start = "h264: slice:1 F mb:0 I fix frame:0 poc:0/1 ref:0/0";
-        let restart = ("h264: mmco:5 0 0", true);
-        // The first field carries the operation, so the second one has the frame number 0. The next
-        // field has the number and the parity of the first field where the second one is lost.
-        let top = "h264: slice:1 T mb:0 P frame:1 poc:2/2147483647 ref:4/0";
-        let second = "h264: slice:1 B mb:16 P frame:0 poc:0/1 ref:1/0";
-        let next = "h264: slice:1 T mb:0 P frame:1 poc:2/2147483647 ref:4/0";
-        // The second field of frame 1 carries the operation, and its first field is lost. The next
-        // frame has the number 1 again.
-        let alone = "h264: slice:1 B mb:16 P frame:1 poc:2147483647/3 ref:4/0";
-        for (first, then, given_back) in [
-            (top, second, None),
-            (top, next, Some(MISSING.to_owned())),
-            (alone, next, Some(MISSING.to_owned())),
-        ] {
-            let mut references = StartReferences::new();
-            sift(&mut references, &reference(start));
-            let lines = [
-                (MISSING, false),
-                (first, true),
-                restart,
-                ("h264: short term list:", true),
-            ];
-            assert!(!sift(&mut references, &lines)[0]);
-            sift(&mut references, &reference(then));
-            assert_eq!(references.take_unforgiven(false), given_back, "{then}");
-        }
-    }
-
-    #[test]
-    fn a_message_waits_on_for_the_second_field_once_nothing_more_is_forgiven() {
-        // The stream keeps one frame, which the first field of frame 1 fills.
-        let window = Some(Window {
-            frames: 1,
-            ..WINDOW
-        });
-        let first = "h264: slice:1 T mb:0 P frame:1 poc:2/2147483647 ref:2/0";
-        for (then, given_back) in [
-            ("h264: slice:1 B mb:16 P frame:1 poc:2/3 ref:1/0", None),
-            (
-                "h264: slice:1 T mb:0 P frame:2 poc:4/2147483647 ref:2/0",
-                Some(MISSING.to_owned()),
-            ),
-        ] {
-            let mut references = StartReferences::new();
-            let lines = [&[(MISSING, false)][..], &reference(first)].concat();
-            assert!(!references.sift(&lines, window)[0]);
-            assert!(!references.open);
-            assert!(references.is_open());
-            references.sift(&reference(then), window);
-            assert!(!references.is_open());
-            assert_eq!(references.take_unforgiven(false), given_back);
-        }
-    }
-
-    #[test]
-    fn each_slice_of_a_first_field_waits_for_the_second_field() {
-        let mut references = StartReferences::new();
-        sift(
-            &mut references,
-            &reference("h264: slice:1 F mb:0 I fix frame:0 poc:0/1 ref:0/0"),
-        );
-        let bottom = "h264: slice:1 B mb:16 P frame:1 poc:2147483647/3 ref:4/0";
-        sift(
-            &mut references,
-            &[(bottom, true), (MISSING, false), (bottom, true)],
-        );
-        // A message about the second field needs no other field.
-        let top = "h264: slice:1 T mb:0 P frame:1 poc:2/3 ref:4/0";
-        let second = [&[(MISSING, false)][..], &reference(top)].concat();
-        sift(&mut references, &second);
-        assert_eq!(references.take_unforgiven(true), None);
-        let next = "h264: slice:1 B mb:16 P frame:2 poc:2147483647/5 ref:4/0";
-        sift(
-            &mut references,
-            &[(next, true), (MISSING, false), (next, true)],
-        );
-        assert_eq!(references.take_unforgiven(false), None);
-        assert_eq!(references.take_unforgiven(true), Some(MISSING.to_owned()));
     }
 
     #[test]

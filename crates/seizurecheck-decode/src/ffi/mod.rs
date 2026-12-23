@@ -1362,7 +1362,7 @@ enum PacketRule {
 }
 
 enum PacketFault {
-    MissingFrame(crate::h264::Gap),
+    Damaged(String),
     NotRead(String),
 }
 
@@ -2133,18 +2133,15 @@ impl Source {
     /// Fails when FFmpeg has logged an error for this file since the last check, or has not
     /// found the start codes seizurecheck read in every packet of MPEG video sent.
     fn check(&self) -> Result<(), Fault> {
-        let mut unforgiven = None;
         if let Some(references) = self.references.borrow_mut().as_mut() {
             let window = match &self.packet_rule {
                 PacketRule::H264(numbers) => numbers.window(),
                 _ => None,
             };
             self.sink.sift(|lines| references.sift(lines, window));
-            unforgiven = references.take_unforgiven(self.end_sent);
         }
-        let messages: Vec<String> = unforgiven.into_iter().chain(self.sink.take()).collect();
-        if !messages.is_empty() {
-            return Err(self.fault(messages.join("; ")));
+        if let Some(message) = self.sink.take() {
+            return Err(self.fault(message));
         }
         if self.strays.replace(log::strays()) != self.strays.get() {
             return Err(self.fault(format!(
@@ -2467,6 +2464,12 @@ impl Source {
             if let Some(found) = contradiction {
                 return Err(self.fault(found));
             }
+            // After what the container says, which can tell that the file was cut there.
+            if let PacketRule::H264(numbers) = &self.packet_rule
+                && let Some(lone) = numbers.lone_field(true)
+            {
+                return Err(self.fault(lone.to_string()));
+            }
             if let Some((held, read)) = self
                 .asf_frames
                 .as_ref()
@@ -2505,7 +2508,13 @@ impl Source {
                     numbers.configure(configuration);
                 }
                 // FFmpeg would decode on with a copy of an earlier frame.
-                numbers.packet(data).map_err(PacketFault::MissingFrame)?;
+                numbers
+                    .packet(data)
+                    .map_err(|gap| PacketFault::Damaged(gap.to_string()))?;
+                // FFmpeg would leave the frame of the field out.
+                if let Some(lone) = numbers.lone_field(false) {
+                    return Err(PacketFault::Damaged(lone.to_string()));
+                }
                 if numbers.conflicting_crop() {
                     return Err(PacketFault::NotRead(
                         "the H.264 picture parameter set and the replacement sequence parameter set \
@@ -2666,7 +2675,7 @@ impl Source {
                     }
                     Self::check_packet_rule(&mut self.packet_rule, &packet, self.multi_threaded)
                         .map_err(|fault| match fault {
-                            PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),
+                            PacketFault::Damaged(message) => self.fault(message),
                             PacketFault::NotRead(message) => self.not_read(message),
                         })?;
                     if let Err(unstated) = self.stated_rates() {

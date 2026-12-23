@@ -825,7 +825,11 @@ Platform, language and decoding:
   header to its last whole picture, and the report names the packets and pictures left out
 - [ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md):
   an H.264 or HEVC recording that starts inside a longer stream is analysed from its first random
-  access picture, and the report names the packets and leading pictures left out
+  access picture, and the report names the packets and leading pictures left out; narrowed by
+  ADR 0560
+- [ADR 0560](adr/0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md): an
+  H.264 stream with a field picture that has no other field of its frame beside it is refused, because
+  FFmpeg leaves the frame out
 - [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
   HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
   pictures FFmpeg dropped and when
