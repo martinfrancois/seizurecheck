@@ -945,7 +945,9 @@ nothing.
   `ceil((width - 1) / 4)` pixels nearest the end are not deep. At most a quarter of the flips may
   be deep, so `j` can be up to 4/3 of that number: about a third of the stripe, a sixth of the
   period, and a fifth for a period of 20 pixels. There a step of 4 pixels a frame sits exactly
-  on the limit, with one flip in four deep, and a step of 5 is changing.
+  on the limit, with one flip in four deep, and a step of 5 is changing. One study found a low
+  risk for steps past this end, and
+  [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) says why the limit stays.
 - The test with 4 pixels a frame passes at each of seven frame rates from 20 to 60 frames per
   second, and the test with 5 pixels fails at each
   ([pattern prototype](../research/pattern-prototype.md#the-fast-end-of-flow-at-seven-frame-rates)).
@@ -1359,7 +1361,7 @@ failed.
 | Checkerboard shares and period tolerance | frame map | 1/2, 1/2 and 1/4 |
 | Tile size, which decides what splits a pattern | band setup | 16 pixels at 1920 x 1080 |
 | Speed at which a drift becomes smooth flow | motion | half a period per second for stripes narrower than a tile, up to about one period per second for coarse ones |
-| Step per frame at which a drift stops being smooth | motion | about a sixth of a period per frame |
+| Step per frame at which a drift stops being smooth | motion | about a sixth of a period per frame; [ADR 0100](../adr/0100-pattern-motion-classes-from-polarity-flips.md) says why a study that found a low risk past it does not move it |
 | Shares of the flow test | motion | 1/4 of the flips with a side, flips against the direction at most 1/4 of those with it, 1/4 deep; the same 1/2 and 1/4 judge stripe moves and changes of width |
 | Motion judged per tile and not per pattern | motion | per tile; a flowing tile is judged once more with the one tile ahead of it along the scan line, at the share of the flips against the direction |
 | A stripe that the frame's edge cuts | scan | a stripe, when it is no wider than the next one of its sense and its period is similar to the next one |
