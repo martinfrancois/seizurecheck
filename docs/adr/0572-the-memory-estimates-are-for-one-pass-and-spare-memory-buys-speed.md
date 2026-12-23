@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The memory estimates are for one pass, and spare memory buys speed
 
+Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limit is stated as
+`--memory 4GB`, with its unit, in place of `--memory-mb 4000`.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

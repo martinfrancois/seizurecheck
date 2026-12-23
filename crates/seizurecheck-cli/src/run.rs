@@ -3011,7 +3011,7 @@ mod tests {
     }
 
     #[test]
-    fn the_available_memory_limits_a_run_without_memory_mb() {
+    fn the_available_memory_limits_a_run_without_a_stated_limit() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
         let args = [
@@ -3021,7 +3021,7 @@ mod tests {
             path.into_os_string(),
         ];
         let super::Request::Check(check) = super::arguments::parse(&args) else {
-            panic!("the command accepts the video without --memory-mb");
+            panic!("the command accepts the video without --memory");
         };
         let refusal = super::check_with_progress(&check, &super::Progress::silent(), || {
             Some(100 * crate::memory::MEGABYTE)

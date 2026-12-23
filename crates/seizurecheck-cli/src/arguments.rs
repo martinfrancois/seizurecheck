@@ -19,7 +19,7 @@ use seizurecheck_core::viewing_condition::{
 };
 
 use crate::time_range::{Asked, Position};
-use crate::{mapping, memory, quantity, terminal, time_range};
+use crate::{mapping, quantity, terminal, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -56,7 +56,7 @@ pub struct Check {
     pub positions: Option<time_range::Positions>,
     /// How many threads analyse each frame.
     pub threads: NonZeroUsize,
-    /// The bytes the analysis may hold, as `--memory-mb` states them, or `None` for what the
+    /// The bytes the analysis may hold, as `--memory` states them, or `None` for what the
     /// system has available.
     pub memory: Option<u64>,
     /// Whether the summary is coloured: on a terminal, or always, or never.
@@ -177,11 +177,12 @@ struct Arguments {
     #[arg(long, value_name = "N", value_parser = threads)]
     threads: Option<NonZeroUsize>,
 
-    /// The memory the analysis may take, in megabytes of 1,000,000 bytes, a whole number from 1
-    /// to 18446744073709. Without it, the memory the system has available. A file whose analysis
-    /// needs more by the command's estimate gets no verdict before the analysis starts.
-    #[arg(long, value_name = "MEGABYTES", value_parser = megabytes)]
-    memory_mb: Option<u64>,
+    /// The memory the analysis may take, such as 4GB or 1500MB. Units: MB for 1,000,000 bytes or
+    /// GB for 1,000,000,000 bytes, written right after the number. Without it, the memory the
+    /// system has available. A file whose analysis needs more by the command's estimate gets no
+    /// verdict before the analysis starts.
+    #[arg(long, value_name = "SIZE", value_parser = quantity::memory)]
+    memory: Option<u64>,
 
     /// When to colour the summary: auto colours it when standard output is a terminal and the
     /// environment variable `NO_COLOR` is unset or empty; always and never decide it for any
@@ -271,9 +272,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
         threads: parsed
             .threads
             .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN)),
-        memory: parsed
-            .memory_mb
-            .map(|megabytes| megabytes * memory::MEGABYTE),
+        memory: parsed.memory,
         colour: match parsed.color {
             clap::ColorChoice::Auto => anstream::ColorChoice::Auto,
             clap::ColorChoice::Always => anstream::ColorChoice::Always,
@@ -389,15 +388,6 @@ fn threads(text: &str) -> Result<NonZeroUsize, String> {
         .map_err(|_| format!("{text} is not a whole number of threads above 0"))
 }
 
-/// A whole number of megabytes from 1 to the most whose bytes fit in 64 bits.
-fn megabytes(text: &str) -> Result<u64, String> {
-    let most = u64::MAX / memory::MEGABYTE;
-    text.parse::<u64>()
-        .ok()
-        .filter(|megabytes| (1..=most).contains(megabytes))
-        .ok_or_else(|| format!("{text} is not a whole number of megabytes from 1 to {most}"))
-}
-
 /// The usage, with the rule sets the command knows and the FFmpeg it decodes with.
 pub fn help(ffmpeg_version: &str) -> String {
     // Probe stdout alone. clap also considers stderr when stdout is a pipe.
@@ -492,7 +482,7 @@ mod tests {
     fn narrow_help_keeps_the_usage_and_descriptions_inside_the_terminal() {
         for columns in [24, 30, 36, 80] {
             let help = super::help_at_width("8.1.4", columns);
-            assert!(help.contains("--memory-mb"));
+            assert!(help.contains("--memory <SIZE>"));
             for line in help.lines() {
                 assert!(
                     line.chars().count() <= columns || line.trim().starts_with("https://"),
