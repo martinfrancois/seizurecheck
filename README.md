@@ -234,7 +234,7 @@ on Linux or macOS, or `.\seizurecheck.exe` in Windows PowerShell.
 
 ```sh
 seizurecheck video.mp4                                   # every rule set, summary on screen, HTML report
-seizurecheck --standard wcag-2-3-1,trace-2024 video.mp4  # only these rule sets
+seizurecheck --rule-set wcag-2-3-1,trace video.mp4       # only these rule sets
 seizurecheck --screen 27in --distance 70cm video.mp4     # a known screen, seen from 70 cm
 seizurecheck --shown-at 300x200px banner.gif             # a GIF a web page shows at 300 by 200 CSS pixels
 seizurecheck --shown-at 640x360px hero.mp4               # a banner video with no full-screen control
@@ -278,7 +278,7 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 
 | Option | What it does |
 | --- | --- |
-| `--standard <ID>` | Check only these [rule sets](#rule-sets). Separate several with commas, or give the option more than once. |
+| `--rule-set <ID>` | Check only these [rule sets](#rule-sets), in upper or lower case. Separate several with commas, or give the option more than once. |
 | `--screen <SIZE>` | The screen's diagonal, such as `27in`, or its picture's width and height, such as `509x286mm`, in `mm`, `cm`, `m` or `in` ([ADR 0369](docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md)). Needs `--distance`. |
 | `--distance <LENGTH>` | The distance from the viewer's eyes to the screen, such as `70cm`. Needs `--screen`. |
 | `--shown-at <SIZE>` | The size in CSS pixels at which a web page draws the file's picture, such as `300x200px` for a GIF or `640x360px` for a banner video ([ADR 0370](docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md), [which size to state](docs/reading-the-output.md#checking-content-of-a-web-page)). Not with `--screen` or `--distance`. |
@@ -316,11 +316,11 @@ red flashes, SDR and HDR.
 | Identifier | Rule set and edition | Who it is for | Patterns | Also |
 | --- | --- | --- | --- | --- |
 | `wcag-2-3-1` | Success Criterion 2.3.1 of [WCAG 2.0](https://www.w3.org/TR/WCAG20/#seizure-does-not-violate), [2.1](https://www.w3.org/TR/WCAG21/#three-flashes-or-below-threshold) and [2.2](https://www.w3.org/TR/WCAG22/#three-flashes-or-below-threshold), one check for all three, red flashes as WCAG 2.2 defines them ([ADR 0010](docs/adr/0010-current-editions-only-one-wcag-choice.md)); a pass can fail [the red formula of WCAG 2.0](docs/what-a-pass-does-not-cover.md#red-flashes-under-the-wcag-2-0-formula) | Websites and apps; US and EU accessibility rules [point to WCAG](docs/research/sources.md#law-naming-wcag-versions-context-for-the-editions-decision) | ❌&nbsp;No | Success Criterion 2.3.1 is Level A; 2.3.2, 2.2.2 and 2.3.3 are not checked ([issue 393](https://github.com/martinfrancois/seizurecheck/issues/393)) |
-| `trace-2024` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
+| `trace` | [Trace Center 2024 proposal](https://github.com/traceRERC/pseGuidelines/blob/48d0c20f22a3333f64f444159b52c8c9eb097c71/pseGuidelines.md), not a standard | Phones, large screens, HDR and high frame rates ([digest](docs/standards/trace-2024-proposal.md)) | ❌&nbsp;No | |
 | `iso-9241-391` | [ISO 9241-391:2016](https://www.iso.org/standard/56350.html), first edition of 1 February 2016 | Any screen content; it names games ([digest](docs/standards/iso-9241-391-2016.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `itu-r-bt1702-3` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `ofcom-annex-1` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf#page=19), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
-| `nhk-jba-2020` | [NHK/JBA guideline](https://j-ba.or.jp/stance/jba103852.html), revision of 1 April 2020 | Japanese television, animation included ([digest](docs/standards/nhk-jba-2020.md)) | ✅&nbsp;Yes | Scene changes |
+| `itu-r-bt1702` | [ITU-R BT.1702-3](https://www.itu.int/rec/R-REC-BT.1702-3-202311-I/en) (11/2023) | Television; UK delivery rules accept it ([digest](docs/standards/itu-r-bt-1702-3.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `ofcom` | [Ofcom Guidance Notes, Section 2, Annex 1](https://www.ofcom.org.uk/siteassets/resources/documents/tv-radio-and-on-demand/broadcast-guidance/programme-guidance/broadcast-code-guidance/section-2-guidance-notes.pdf#page=19), issue of 18 July 2017 | UK television ([digest](docs/standards/ofcom-annex-1-2017.md)) | ✅&nbsp;Yes | Extended-flashing warning&nbsp;¹ |
+| `nhk-jba` | [NHK/JBA guideline](https://j-ba.or.jp/stance/jba103852.html), revision of 1 April 2020 | Japanese television, animation included ([digest](docs/standards/nhk-jba-2020.md)) | ✅&nbsp;Yes | Scene changes |
 
 ¹ When flashing near the limit fills 80% of any five seconds; it changes no verdict
 ([ADR 0035](docs/adr/0035-extended-flashing-is-a-warning.md)).
@@ -348,7 +348,7 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 | Rule sets | Elapsed time&nbsp;¹ | Playback speed | Frames/s |
 | --- | ---: | ---: | ---: |
 | All six rule sets (default) | 14m 54s | 8.1× | 201 |
-| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m 06s | 9.9× | 248 |
+| Ofcom Annex 1 (`--rule-set ofcom`) | 12m 06s | 9.9× | 248 |
 
 ¹ Measured with default settings (plus JSON output) on a 24-core Intel Core Ultra 9 285 desktop
 checking the two-hour 1080p H.264 copy of [*Dominion*](https://dominionmovement.com/download)

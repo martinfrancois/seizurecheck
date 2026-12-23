@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 PINNED = ROOT / "docs/reference-set/real-footage-results.toml"
 TRACE = ROOT / "crates/seizurecheck-core/tests/flash/trace-reference-results.tsv"
 # The order of RULE_SETS in seizurecheck-core.
-SETS = ["wcag-2-3-1", "trace-2024", "iso-9241-391", "itu-r-bt1702-3", "ofcom-annex-1", "nhk-jba-2020"]
+SETS = ["wcag-2-3-1", "trace", "iso-9241-391", "itu-r-bt1702", "ofcom", "nhk-jba"]
 FLASHING = ("Arm-", "DOD_", "Lightning", "tears_of_steel_720p")
 METHODS = {
     "follow, as JP2007193192A": ["nhk"],
@@ -152,7 +152,7 @@ def main():
             ]
             print(f"  footage, {len(footage)} pieces: {len(new)} added", new)
             # How near the count comes to the limit of the frame, and to the fields of WCAG and the Trace proposal.
-            for s, kind, field, limit in (("itu-r-bt1702-3", "itu", 0, 25), ("wcag-2-3-1", "itu", 1, 25), ("trace-2024", "trace", 2, 25)):
+            for s, kind, field, limit in (("itu-r-bt1702", "itu", 0, 25), ("wcag-2-3-1", "itu", 1, 25), ("trace", "trace", 2, 25)):
                 near = [
                     (max(r["peaks"].get(f"{m}/{k}", [0] * 3)[field] for m in methods for k in (kind, "red")), name)
                     for name, rows in footage.items()

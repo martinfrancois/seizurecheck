@@ -31,8 +31,8 @@ _Avoid_: Guideline (unversioned), rules, criteria
 **Rule set**:
 The limits seizurecheck checks a video against for one standard, or for the Trace Center 2024
 proposal, which is not a standard. Each rule set gives one verdict and keeps the boundaries its
-own text states. Each has a stable identifier, such as `itu-r-bt1702-3`, that `--standard` and
-the reports use.
+own text states. Each has a stable identifier, such as `itu-r-bt1702`, that `--rule-set` and
+the reports use. It names the document and the rule, and stands for the current edition (ADR 0523).
 _Avoid_: Mode, profile
 
 **Verdict**:

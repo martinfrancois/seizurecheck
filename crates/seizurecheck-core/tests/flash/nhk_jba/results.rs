@@ -443,7 +443,7 @@ fn a_tier_or_scene_changes_next_to_a_window_or_an_admission_rule_are_refused() {
     assert_eq!(
         refusal(&in_a_window).map(|error| error.to_string()),
         Some(
-            "the rule set nhk-jba-2020 has a relaxed tier or a rule for scene changes together \
+            "the rule set nhk-jba has a relaxed tier or a rule for scene changes together \
              with an area limit in a window or an admission rule, which the analysis can't \
              combine"
                 .to_owned()

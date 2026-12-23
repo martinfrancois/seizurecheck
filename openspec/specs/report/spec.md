@@ -15,7 +15,7 @@ every JSON report SHALL be valid against it.
 #### Scenario: A report is written
 
 - **WHEN** a report is written as JSON
-- **THEN** its `schema_version` is `3.0`
+- **THEN** its `schema_version` is `4.0`
 - **AND** the document is valid against the JSON Schema in the repository
 
 #### Scenario: The model changes without the schema
@@ -1238,8 +1238,8 @@ sets.
 #### Scenario: Every rule set
 
 - **WHEN** a video is checked under every rule set
-- **THEN** the entries' identifiers are `wcag-2-3-1`, `trace-2024`, `iso-9241-391`,
-  `itu-r-bt1702-3`, `ofcom-annex-1` and `nhk-jba-2020`, in this order, with the short names "WCAG
+- **THEN** the entries' identifiers are `wcag-2-3-1`, `trace`, `iso-9241-391`,
+  `itu-r-bt1702`, `ofcom` and `nhk-jba`, in this order, with the short names "WCAG
   2.3.1", "Trace 2024 proposal", "ISO 9241-391", "ITU-R BT.1702-3", "Ofcom" and "NHK/JBA"
 - **AND** the Ofcom entry's edition is "issue of 18 July 2017", and the HTML report shows it next
   to the name

@@ -60,8 +60,8 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
     }
     animation.finish();
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--to".as_ref(),
         "2".as_ref(),
         "--json".as_ref(),
@@ -70,7 +70,7 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
     ]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let report = json(&output);
-    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let itu = rule_set(&report, "itu-r-bt1702");
     let counts = itu["transition_counts"]
         .as_array()
         .expect("count stretches");
@@ -109,7 +109,7 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
         "-".as_ref(),
         video.as_os_str(),
     ]));
-    let counts = rule_set(&clipped, "itu-r-bt1702-3")["transition_counts"]
+    let counts = rule_set(&clipped, "itu-r-bt1702")["transition_counts"]
         .as_array()
         .expect("clipped counts");
     assert_eq!(
@@ -134,8 +134,8 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
     // NHK scene changes fail; the ITU-R result remains a pass.
     assert_eq!(fractional.status.code(), Some(1), "{}", stderr(&fractional));
     let fractional = json(&fractional);
-    assert_eq!(rule_set(&fractional, "itu-r-bt1702-3")["verdict"], "pass");
-    let counts = rule_set(&fractional, "itu-r-bt1702-3")["transition_counts"]
+    assert_eq!(rule_set(&fractional, "itu-r-bt1702")["verdict"], "pass");
+    let counts = rule_set(&fractional, "itu-r-bt1702")["transition_counts"]
         .as_array()
         .unwrap();
     assert_eq!(counts.last().unwrap()["end"]["seconds"], 0.61);
@@ -179,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "3.0");
+    assert_eq!(report["schema_version"], "4.0");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -285,8 +285,8 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     // are measured.
     let video = fixture("mpeg2-field-pictures-top-first.m2v");
     let report = json(&seizurecheck([
-        "--standard".as_ref(),
-        "ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "ofcom".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
         video.as_os_str(),
@@ -305,8 +305,8 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
 
     let summary = stdout(&seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "ofcom".as_ref(),
         video.as_os_str(),
     ]));
     assert_eq!(
@@ -356,8 +356,8 @@ fn the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf_file() {
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         json_path.as_os_str(),
         "--html".as_ref(),
@@ -408,7 +408,7 @@ fn the_reports_state_the_frame_count_and_format_of_an_interlaced_mxf_file() {
 #[test]
 fn the_reports_give_no_frame_rate_for_frames_off_the_grid_of_every_stated_rate() {
     let output = seizurecheck([
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -425,7 +425,7 @@ fn the_reports_give_no_frame_rate_for_frames_off_the_grid_of_every_stated_rate()
 
     let summary = stdout(&seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         fixture("h264-vfr.mkv").as_os_str(),
     ]));
@@ -440,7 +440,7 @@ fn the_reports_give_no_frame_rate_for_frames_off_the_grid_of_every_stated_rate()
 #[test]
 fn the_reports_give_a_fractional_frame_rate_exactly() {
     let output = seizurecheck([
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -460,7 +460,7 @@ fn the_reports_give_a_fractional_frame_rate_exactly() {
 #[test]
 fn the_reports_give_the_stated_rate_where_frames_skip_every_other_slot_of_ffmpeg_s_rate() {
     let output = seizurecheck([
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -481,7 +481,7 @@ fn the_reports_give_the_stated_rate_where_frames_skip_every_other_slot_of_ffmpeg
 #[test]
 fn a_frame_missing_from_a_constant_rate_keeps_the_frame_rate() {
     let output = seizurecheck([
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -518,11 +518,11 @@ fn assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours(file: &str
         rule_set_ids(&report),
         [
             "wcag-2-3-1",
-            "trace-2024",
+            "trace",
             "iso-9241-391",
-            "itu-r-bt1702-3",
-            "ofcom-annex-1",
-            "nhk-jba-2020"
+            "itu-r-bt1702",
+            "ofcom",
+            "nhk-jba"
         ],
         "{file}"
     );
@@ -621,20 +621,20 @@ fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
     // The core picks the model from the content and the rule set; every SDR model has white at
     // 200 cd/m2.
     assert_eq!(
-        model("itu-r-bt1702-3"),
+        model("itu-r-bt1702"),
         serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
     );
     assert_eq!(
-        model("ofcom-annex-1"),
+        model("ofcom"),
         serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 })
     );
 }
 
 /// The rule sets that measure SDR video on the BT.1886 display, in the report's order.
-const BT1886_RULE_SETS: [&str; 4] = ["itu-r-bt1702-3", "wcag-2-3-1", "trace-2024", "nhk-jba-2020"];
+const BT1886_RULE_SETS: [&str; 4] = ["itu-r-bt1702", "wcag-2-3-1", "trace", "nhk-jba"];
 
 /// The rule sets that measure SDR video with the curve fitted to Ofcom's voltage table.
-const OFCOM_TABLE_RULE_SETS: [&str; 2] = ["ofcom-annex-1", "iso-9241-391"];
+const OFCOM_TABLE_RULE_SETS: [&str; 2] = ["ofcom", "iso-9241-391"];
 
 /// The JSON report of an animated PNG of 160 by 96 pixels whose whole frame switches between
 /// black and the grey `level` on every frame, 30 frames at 10 frames per second: five flashes
@@ -807,24 +807,20 @@ fn a_png_that_states_a_gamma_of_2_2_fails_the_flash_its_srgb_twins_fail() {
         let srgb = "srgb-content-on-a-200-cd-m2-screen";
         for (id, untagged, stated_gamma) in [
             (
-                "itu-r-bt1702-3",
+                "itu-r-bt1702",
                 srgb_screen,
                 &[png_power, gamma_display, television, srgb][..],
             ),
-            (
-                "ofcom-annex-1",
-                srgb_screen,
-                &[png_power, ofcom_table, srgb],
-            ),
+            ("ofcom", srgb_screen, &[png_power, ofcom_table, srgb]),
             (
                 "wcag-2-3-1",
                 no_chunks,
                 &[png_power, gamma_display, television],
             ),
             ("iso-9241-391", srgb_screen, &[png_power, ofcom_table, srgb]),
-            ("trace-2024", no_chunks, &[png_power, gamma_display, sdr_tv]),
+            ("trace", no_chunks, &[png_power, gamma_display, sdr_tv]),
             (
-                "nhk-jba-2020",
+                "nhk-jba",
                 srgb_screen,
                 &[png_power, gamma_display, television, srgb],
             ),
@@ -1503,7 +1499,7 @@ fn a_cicp_chunk_without_a_transfer_function_leaves_the_stated_gamma_in_place() {
             "{colour:?}"
         );
         assert_eq!(
-            rule_set(&report, "itu-r-bt1702-3")["also_measured_with"],
+            rule_set(&report, "itu-r-bt1702")["also_measured_with"],
             serde_json::json!([sdr_model("srgb")]),
             "{colour:?}"
         );
@@ -1524,7 +1520,7 @@ fn a_cicp_chunk_that_names_a_display_gamma_takes_the_place_of_the_gamma() {
     assert_eq!(report["video"]["colour"]["transfer"], "bt470m");
     assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["pass"; 4]);
     assert_eq!(
-        rule_set(&report, "itu-r-bt1702-3")["also_measured_with"],
+        rule_set(&report, "itu-r-bt1702")["also_measured_with"],
         serde_json::json!([sdr_model("bt1886")])
     );
 }
@@ -1626,7 +1622,7 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
         );
         // The Trace proposal names the BT.1886 display for SDR television itself, and lists the
         // reading that the television's signal is SDR television.
-        let expected: &[&str] = if id == "trace-2024" {
+        let expected: &[&str] = if id == "trace" {
             &[
                 "gamma-2-2-content-on-a-gamma-2-2-display",
                 "sdr-video-is-television-on-a-bt1886-display",
@@ -1662,7 +1658,7 @@ const CICP_GAMMA_2_2: &[u8] = &[1, 4, 0, 1];
 const CICP_GAMMA_2_8: &[u8] = &[1, 5, 0, 1];
 
 /// The rule sets whose texts count a change only while its darker state is below 160 cd/m2.
-const BELOW_160_RULE_SETS: [&str; 2] = ["itu-r-bt1702-3", "wcag-2-3-1"];
+const BELOW_160_RULE_SETS: [&str; 2] = ["itu-r-bt1702", "wcag-2-3-1"];
 
 /// The photometric model with `curve` and white at 200 cd/m2, as the JSON report writes it.
 fn sdr_model(curve: &str) -> Value {
@@ -1722,7 +1718,7 @@ fn a_stated_display_gamma_of_2_2_is_also_measured_on_a_television() {
     }
     // The Trace proposal and NHK/JBA also count a contrast from 160 cd/m2 on, so the flash fails
     // them on both displays, and each failure names its own.
-    for id in ["trace-2024", "nhk-jba-2020"] {
+    for id in ["trace", "nhk-jba"] {
         let measured_with = failures_measured_with(&fails, id);
         assert!(measured_with.contains(&sdr_model("gamma22")), "{id}");
         assert!(measured_with.contains(&sdr_model("bt1886")), "{id}");
@@ -1929,8 +1925,8 @@ fn a_trace_verdict_on_bt709_video_names_its_television_reading() {
         write_ycbcr_greys(&video, (160, 96), 25, &lumas, transfer);
 
         let output = seizurecheck([
-            "--standard".as_ref(),
-            "trace-2024".as_ref(),
+            "--rule-set".as_ref(),
+            "trace".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
             "--html".as_ref(),
@@ -1945,7 +1941,7 @@ fn a_trace_verdict_on_bt709_video_names_its_television_reading() {
             stderr(&output)
         );
         let report = json(&output);
-        let entry = rule_set(&report, "trace-2024");
+        let entry = rule_set(&report, "trace");
         assert_eq!(entry["verdict"], verdict, "code {transfer}");
         assert_eq!(
             interpretation_ids(entry).contains(&TELEVISION.to_owned()),
@@ -1965,10 +1961,10 @@ fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
     let two = seizurecheck([
         "--json".as_ref(),
         "-".as_ref(),
-        "--standard".as_ref(),
-        "ofcom-annex-1,itu-r-bt1702-3".as_ref(),
-        "--standard".as_ref(),
-        "ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "ofcom,itu-r-bt1702".as_ref(),
+        "--rule-set".as_ref(),
+        "ofcom".as_ref(),
         video.as_os_str(),
     ]);
 
@@ -1976,17 +1972,14 @@ fn every_rule_set_is_reported_in_seizurecheck_s_order_once() {
         rule_set_ids(&json(&all)),
         [
             "wcag-2-3-1",
-            "trace-2024",
+            "trace",
             "iso-9241-391",
-            "itu-r-bt1702-3",
-            "ofcom-annex-1",
-            "nhk-jba-2020"
+            "itu-r-bt1702",
+            "ofcom",
+            "nhk-jba"
         ]
     );
-    assert_eq!(
-        rule_set_ids(&json(&two)),
-        ["itu-r-bt1702-3", "ofcom-annex-1"]
-    );
+    assert_eq!(rule_set_ids(&json(&two)), ["itu-r-bt1702", "ofcom"]);
 }
 
 #[test]
@@ -1996,7 +1989,7 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
 
     let report = json(&output);
-    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let itu = rule_set(&report, "itu-r-bt1702");
     assert_eq!(itu["name"], "ITU-R BT.1702-3");
     assert_eq!(itu["kind"], "standard");
     assert_eq!(itu["verdict"], "fail");
@@ -2050,7 +2043,7 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
             .all(|stretch| stretch["lower_bound"] == false)
     );
 
-    let trace = rule_set(&report, "trace-2024");
+    let trace = rule_set(&report, "trace");
     assert_eq!(trace["kind"], "proposal");
     assert_eq!(trace["failures"][0]["area"]["limit"], 0);
     let iso = rule_set(&report, "iso-9241-391");
@@ -2065,7 +2058,7 @@ fn a_rule_set_with_windows_gives_its_window_and_the_share_of_it() {
     let output = seizurecheck([
         "--json".as_ref(),
         "-".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         video.as_os_str(),
     ]);
@@ -2097,8 +2090,8 @@ fn a_trace_failure_says_that_any_pixel_over_the_count_fails() {
 
     let output = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "trace-2024".as_ref(),
+        "--rule-set".as_ref(),
+        "trace".as_ref(),
         video.as_os_str(),
     ]);
 
@@ -2118,7 +2111,7 @@ fn a_window_larger_than_its_field_reads_the_limit_the_field_sets() {
 
     let output = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         video.as_os_str(),
     ]);
@@ -2253,7 +2246,7 @@ fn narrow_band_video() -> &'static Path {
 /// pass of the band animation so the APNG loop tail is not re-analysed.
 fn wcag_band(video: &Path, options: &[&str]) -> (Value, Value, Value) {
     let mut arguments: Vec<&std::ffi::OsStr> =
-        ["--json", "-", "--standard", "wcag-2-3-1", "--to", "1.2"]
+        ["--json", "-", "--rule-set", "wcag-2-3-1", "--to", "1.2"]
             .iter()
             .chain(options)
             .map(std::ffi::OsStr::new)
@@ -2307,7 +2300,7 @@ fn equal_field_areas_keep_the_window_that_held_all_nine_flashing_pixels() {
     let output = seizurecheck([
         "--json".as_ref(),
         "-".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--to".as_ref(),
         "1.2".as_ref(),
@@ -2392,7 +2385,7 @@ fn a_flash_on_the_frame_before_a_repeated_time_is_counted() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let itu = rule_set(&report, "itu-r-bt1702");
     assert_eq!(itu["verdict"], "fail");
     let failure = &itu["failures"][0];
     assert_eq!(failure["kind"], "luminance_flash");
@@ -2417,7 +2410,7 @@ fn a_flash_on_the_frame_before_a_near_repeat_is_counted() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let itu = rule_set(&report, "itu-r-bt1702");
     assert_eq!(itu["verdict"], "fail");
     let failure = &itu["failures"][0];
     assert_eq!(failure["kind"], "luminance_flash");
@@ -2451,7 +2444,7 @@ fn a_flash_in_a_frame_an_edit_list_shows_in_part_is_counted() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    let itu = rule_set(&report, "itu-r-bt1702-3");
+    let itu = rule_set(&report, "itu-r-bt1702");
     assert_eq!(itu["verdict"], "fail");
     let failure = &itu["failures"][0];
     assert_eq!(failure["kind"], "luminance_flash");
@@ -2461,11 +2454,11 @@ fn a_flash_in_a_frame_an_edit_list_shows_in_part_is_counted() {
 /// The five rule sets whose flash limit is six transitions in any one second. Under NHK/JBA
 /// the same changes are scene changes, which have a limit of their own.
 const FLASH_LIMIT_OF_SIX: [&str; 5] = [
-    "itu-r-bt1702-3",
-    "ofcom-annex-1",
+    "itu-r-bt1702",
+    "ofcom",
     "wcag-2-3-1",
     "iso-9241-391",
-    "trace-2024",
+    "trace",
 ];
 
 #[test]
@@ -2478,7 +2471,7 @@ fn a_file_with_a_variable_frame_rate_passes_a_second_and_fails_a_millisecond_les
         let output = seizurecheck([
             "--json".as_ref(),
             "-".as_ref(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             FLASH_LIMIT_OF_SIX.join(",").as_ref(),
             fixture(name).as_os_str(),
         ]);
@@ -2567,11 +2560,11 @@ fn what_the_decoder_decided_is_listed_as_an_interpretation() {
 /// The rule sets in the order of the cases below.
 const EVERY_RULE_SET: [&str; 6] = [
     "wcag-2-3-1",
-    "trace-2024",
+    "trace",
     "iso-9241-391",
-    "itu-r-bt1702-3",
-    "ofcom-annex-1",
-    "nhk-jba-2020",
+    "itu-r-bt1702",
+    "ofcom",
+    "nhk-jba",
 ];
 
 /// Check one second of the animation. Each file stores the picture upright.
@@ -2963,11 +2956,11 @@ fn dolby_vision_with_an_hdr10_base_layer_gets_a_verdict_on_that_base_layer() {
             rule_set_ids(&report),
             [
                 "wcag-2-3-1",
-                "trace-2024",
+                "trace",
                 "iso-9241-391",
-                "itu-r-bt1702-3",
-                "ofcom-annex-1",
-                "nhk-jba-2020"
+                "itu-r-bt1702",
+                "ofcom",
+                "nhk-jba"
             ],
             "{file}"
         );
@@ -3120,7 +3113,7 @@ fn a_video_has_no_length_of_a_loop_and_its_times_no_pass() {
 
     let report = json(&output);
     assert_eq!(report["video"]["loop_duration"], Value::Null);
-    let failure = &rule_set(&report, "itu-r-bt1702-3")["failures"][0];
+    let failure = &rule_set(&report, "itu-r-bt1702")["failures"][0];
     assert!(failure["start"]["seconds"].is_number(), "{report}");
     assert_eq!(failure["start"]["pass"], Value::Null);
 }
@@ -3499,8 +3492,8 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--to".as_ref(),
         "1.0".as_ref(),
         "--html".as_ref(),
@@ -3577,8 +3570,8 @@ fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
         "--html".as_ref(),
@@ -3588,7 +3581,7 @@ fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    let failure = &rule_set(&report, "itu-r-bt1702-3")["failures"][0];
+    let failure = &rule_set(&report, "itu-r-bt1702")["failures"][0];
     // An animated image has no frame numbers, so the times give the frames: the failure runs
     // from frame 7 to frame 53, past frame 40, where the square stops flashing.
     assert_eq!(
@@ -3683,8 +3676,8 @@ fn the_first_three_failures_have_a_marked_picture_and_the_next_one_says_why_not(
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
         video.as_os_str(),
@@ -3728,8 +3721,8 @@ fn a_picture_held_for_long_before_the_flashes_is_part_of_the_second_count() {
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
         video.as_os_str(),
@@ -3748,8 +3741,8 @@ fn a_failure_for_scene_changes_says_that_no_pixels_are_marked() {
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "nhk-jba-2020".as_ref(),
+        "--rule-set".as_ref(),
+        "nhk-jba".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
         flashing_video().as_os_str(),
@@ -3890,7 +3883,7 @@ fn the_reports_name_the_sequence_timing_of_h264_in_a_transport_stream() {
     let html = scratch("h264-field-clock").join("fields.html");
     let output = seizurecheck([
         fixture("h264-field-patch-tff.ts").as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3915,7 +3908,7 @@ fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
         let file = fixture(name);
         let output = seizurecheck([
             file.as_os_str(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
@@ -3967,8 +3960,8 @@ fn the_html_report_names_the_measurement_of_each_failure() {
     let html_path = directory.join("report.html");
     let output = seizurecheck([
         fixture("ffv1-field-patch-tff.avi").as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
     ]);
@@ -4054,7 +4047,7 @@ fn the_fields_are_clipped_at_field_boundaries_without_counting_prefetch() {
     ] {
         let output = seizurecheck([
             file.as_os_str(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--from".as_ref(),
             from.as_ref(),
@@ -4085,8 +4078,8 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
     let file = fixture("ffv1-field-stripes-tff.avi");
     let output = seizurecheck([
         file.as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--screen".as_ref(),
         "100x64mm".as_ref(),
         "--distance".as_ref(),
@@ -4098,7 +4091,7 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    let result = rule_set(&report, "itu-r-bt1702-3");
+    let result = rule_set(&report, "itu-r-bt1702");
     let failures = result["failures"].as_array().unwrap();
     assert_ne!(failures.as_slice(), [] as [serde_json::Value; 0]);
     assert!(
@@ -4116,7 +4109,7 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
     let identities = report["presentation"]["failures"].as_array().unwrap();
     assert_eq!(identities.len(), in_fields.len());
     for ((index, failure), identity) in in_fields.into_iter().zip(identities) {
-        assert_eq!(identity["rule_set"], "itu-r-bt1702-3");
+        assert_eq!(identity["rule_set"], "itu-r-bt1702");
         assert_eq!(identity["failure"], index);
         assert_eq!(identity["first"]["time"], failure["start"]);
         assert_eq!(identity["last"]["time"], failure["end"]);
@@ -4198,8 +4191,8 @@ fn the_summary_of_a_fail_names_each_failure_under_its_rule_set() {
     let output = seizurecheck_in(
         &directory,
         [
-            "--standard".as_ref(),
-            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702,ofcom".as_ref(),
             video.as_os_str(),
         ],
     );
@@ -4259,8 +4252,8 @@ fn the_first_line_gives_the_answer_and_the_exit_code() {
         (
             vec![
                 "--no-html".as_ref(),
-                "--standard".as_ref(),
-                "ofcom-annex-1".as_ref(),
+                "--rule-set".as_ref(),
+                "ofcom".as_ref(),
                 flashing.as_os_str(),
             ],
             "✘ Fails 1 of 1 rule set",
@@ -4269,8 +4262,8 @@ fn the_first_line_gives_the_answer_and_the_exit_code() {
         (
             vec![
                 "--no-html".as_ref(),
-                "--standard".as_ref(),
-                "ofcom-annex-1".as_ref(),
+                "--rule-set".as_ref(),
+                "ofcom".as_ref(),
                 grey.as_os_str(),
             ],
             "✔ Passes 1 of 1 rule set",
@@ -4562,8 +4555,8 @@ fn a_rule_set_that_fails_more_than_once_shows_its_first_failure_and_counts_the_r
     let report = json(&seizurecheck([
         "--json".as_ref(),
         "-".as_ref(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         video.as_os_str(),
     ]));
     let failures = report["rule_sets"][0]["failures"]
@@ -4574,8 +4567,8 @@ fn a_rule_set_that_fails_more_than_once_shows_its_first_failure_and_counts_the_r
     let output = seizurecheck_in(
         &directory,
         [
-            "--standard".as_ref(),
-            "itu-r-bt1702-3".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702".as_ref(),
             video.as_os_str(),
         ],
     );
@@ -4604,8 +4597,8 @@ fn without_an_html_report_the_rest_of_the_failures_are_one_option_away() {
         &directory,
         [
             "--no-html".as_ref(),
-            "--standard".as_ref(),
-            "itu-r-bt1702-3".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702".as_ref(),
             video.as_os_str(),
         ],
     );
@@ -4632,8 +4625,8 @@ fn a_rule_set_that_fails_once_shows_that_failure_and_nothing_more() {
         &directory,
         [
             "--no-html".as_ref(),
-            "--standard".as_ref(),
-            "itu-r-bt1702-3".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702".as_ref(),
             video.as_os_str(),
         ],
     );
@@ -4737,8 +4730,8 @@ fn timecode_reports_of(name: &str) -> (Option<i32>, Value, String, String) {
     let json_path = directory.join("report.json");
     let html_path = directory.join("report.html");
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         json_path.as_os_str(),
         "--html".as_ref(),

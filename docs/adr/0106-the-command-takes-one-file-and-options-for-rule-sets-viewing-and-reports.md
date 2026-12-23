@@ -21,6 +21,9 @@ distance.
 Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
 request the command can't carry out ends with code 3.
 
+Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md):
+`--rule-set` selects the rule sets, by identifiers that stand for the current edition.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the command does by
