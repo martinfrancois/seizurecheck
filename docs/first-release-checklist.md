@@ -223,6 +223,8 @@ changes. The third is issue 37 above.
    The result goes into a comment on the release pull request.
 6. The release of [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43), as
    [Releasing](releasing.md#cut-a-release) describes. Issue 43 asks for a dry run of the
-   release build first and lists what both must confirm.
+   release build first and lists what both must confirm. The publish job now also checks
+   that the published files are the ones it built and can no longer change
+   ([ADR 0541](adr/0541-a-published-release-and-its-tag-never-change.md)).
 7. The README changes from building from source to installing a release, as
    [Releasing](releasing.md#the-readme-at-the-first-release) lists.
