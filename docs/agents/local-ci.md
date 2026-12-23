@@ -281,7 +281,7 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
-On `macos-26`, `ci/macos-footage.sh` adds `--memory-mb 9000` for
+On `macos-26`, `ci/macos-footage.sh` adds `--memory 9GB` for
 `big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
 the program's default memory check. The footage task still runs each 4K clip alone and compares
 the results against the same Linux pins.

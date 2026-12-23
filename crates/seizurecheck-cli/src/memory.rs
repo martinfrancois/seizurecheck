@@ -9,8 +9,11 @@
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use sysinfo::{ProcessesToUpdate, System};
 
-/// Bytes of a megabyte, the unit of `--memory-mb`.
+/// Bytes of a megabyte, `MB` in the value of `--memory`.
 pub const MEGABYTE: u64 = 1_000_000;
+
+/// Bytes of a gigabyte, `GB` in the value of `--memory` and in every message about memory.
+pub const GIGABYTE: u64 = 1_000 * MEGABYTE;
 
 /// The bytes an analysis holds whatever the size of its pictures: the program, FFmpeg and the
 /// decoder's threads.
@@ -124,7 +127,7 @@ fn estimate(
 /// How much memory the analysis may take, and who said so.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Allowed {
-    /// The user's `--memory-mb`, in bytes.
+    /// The user's `--memory`, in bytes.
     Stated(u64),
     /// What the system says is available to this process, in bytes.
     Available(u64),
@@ -189,18 +192,23 @@ pub fn fit(
     allowed: Allowed,
 ) -> Fit {
     let has = match allowed {
-        Allowed::Stated(bytes) => format!("--memory-mb allows {}", gigabytes_down(bytes)),
+        Allowed::Stated(bytes) => format!("--memory allows {}", gigabytes_down(bytes)),
         Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
     };
     let needed = needed(width, height, frames_per_second, rule_sets);
+    let at_most = needed_at_most(width, height, frames_per_second, rule_sets);
     if needed > allowed.bytes() {
         let remedy = match allowed {
-            Allowed::Stated(_) => {
-                "Allow more with --memory-mb, or select fewer rule sets with --standard"
-            }
+            Allowed::Stated(_) => format!(
+                "Allow more with --memory, such as --memory {}, or select fewer rule sets with \
+                 --standard",
+                // The higher estimate, so that the next run does not ask for more again.
+                enough(at_most)
+            ),
             Allowed::Available(_) => {
                 "Check the file on a machine with more memory, close other programs, or select \
                  fewer rule sets with --standard"
+                    .to_owned()
             }
         };
         return Fit::Short(format!(
@@ -209,11 +217,13 @@ pub fn fit(
             gigabytes_up(needed)
         ));
     }
-    let at_most = needed_at_most(width, height, frames_per_second, rule_sets);
     if at_most > allowed.bytes() {
         let remedy = match allowed {
-            Allowed::Stated(_) => "raise the memory limit and --memory-mb with it",
-            Allowed::Available(_) => "close other programs",
+            Allowed::Stated(_) => format!(
+                "raise the memory limit and --memory with it, such as --memory {}",
+                enough(at_most)
+            ),
+            Allowed::Available(_) => "close other programs".to_owned(),
         };
         return Fit::Perhaps(format!(
             "the analysis of pictures of {width} by {height} pixels needs about {} of memory \
@@ -226,6 +236,11 @@ pub fn fit(
         ));
     }
     Fit::Enough
+}
+
+/// A value of `--memory` that allows `bytes`: whole gigabytes, as they are easy to type.
+fn enough(bytes: u64) -> String {
+    format!("{}GB", bytes.div_ceil(GIGABYTE))
 }
 
 /// `bytes` in gigabytes of 1,000,000,000 bytes, rounded up to a tenth: a need is never shown
@@ -364,8 +379,8 @@ mod tests {
             fit(1920, 1080, None, &rule_sets, Allowed::Stated(471_039_999)),
             Fit::Short(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
-                 under the selected rule sets, and --memory-mb allows 0.4 GB. Allow more with \
-                 --memory-mb, or select fewer rule sets with --standard"
+                 under the selected rule sets, and --memory allows 0.4 GB. Allow more with \
+                 --memory, such as --memory 1GB, or select fewer rule sets with --standard"
                     .to_owned()
             )
         );
@@ -396,10 +411,10 @@ mod tests {
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
                  under the selected rule sets, about 0.7 GB if the video flashes over much of the \
-                 frame, and --memory-mb allows 0.5 GB. The analysis starts; if memory runs short, \
+                 frame, and --memory allows 0.5 GB. The analysis starts; if memory runs short, \
                  the system may end it with no verdict, no report and no message from \
-                 seizurecheck. To make that less likely, raise the memory limit and --memory-mb \
-                 with it, or select fewer rule sets with --standard"
+                 seizurecheck. To make that less likely, raise the memory limit and --memory \
+                 with it, such as --memory 1GB, or select fewer rule sets with --standard"
                     .to_owned()
             )
         );

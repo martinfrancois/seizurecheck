@@ -1067,13 +1067,13 @@ user can do. Why:
 
 #### Scenario: A picture too large for the memory allowed
 
-- **WHEN** a user runs `seizurecheck --memory-mb 1000` on a GIF whose screen is 8000 by 8000
+- **WHEN** a user runs `seizurecheck --memory 1GB` on a GIF whose screen is 8000 by 8000
   pixels
 - **THEN** the exit code is 3
 - **AND** standard output is empty
 - **AND** standard error names the file, the picture size of 8000 by 8000 pixels, the memory the
-  analysis needs, the 1.0 GB that `--memory-mb` allows and `--standard`, and says there is no
-  verdict
+  analysis needs, the 1.0 GB that `--memory` allows, a value of `--memory` that is enough, and
+  `--standard`, and says there is no verdict
 
 #### Scenario: An analysis that needs exactly the memory allowed
 
@@ -1087,7 +1087,7 @@ user can do. Why:
 
 #### Scenario: A small video within the memory allowed
 
-- **WHEN** a user runs `seizurecheck --memory-mb 1000` on a video of 640 by 360 pixels at 20 frames
+- **WHEN** a user runs `seizurecheck --memory 1GB` on a video of 640 by 360 pixels at 20 frames
   per second whose centre flashes and fails
 - **THEN** the exit code is 1
 - **AND** standard error holds no memory warning
@@ -1103,10 +1103,10 @@ user can do. Why:
 
 #### Scenario: A raw DV file has the estimate of the same pictures in AVI
 
-- **WHEN** a user runs `seizurecheck --memory-mb 600` on a raw DV file of DV25 PAL, on an AVI file
+- **WHEN** a user runs `seizurecheck --memory 600MB` on a raw DV file of DV25 PAL, on an AVI file
   of the same pictures, and on a raw DV file of DV25 NTSC
 - **THEN** standard error warns with about 0.6 GB and about 0.8 GB for both PAL files and about
-  0.5 GB and about 0.7 GB for the NTSC file, and each analysis starts
+  0.6 GB and about 0.8 GB for the NTSC file, and each analysis starts
 
 ### Requirement: A warning when video that flashes over the frame may not fit
 
@@ -1118,11 +1118,11 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 
 #### Scenario: A small video between the two estimates
 
-- **WHEN** a user runs `seizurecheck --memory-mb 400` on that video, whose estimates are about
+- **WHEN** a user runs `seizurecheck --memory 400MB` on that video, whose estimates are about
   0.4 GB and about 0.5 GB
-- **THEN** the exit code is 1 and standard output is the one the run with `--memory-mb 1000` gives
-- **AND** standard error warns with both figures, the 0.4 GB that `--memory-mb` allows and that
-  the system can end the run with no verdict
+- **THEN** the exit code is 1 and standard output is the one the run with `--memory 1GB` gives
+- **AND** standard error warns with both figures, the 0.4 GB that `--memory` allows, that the
+  system can end the run with no verdict, and a value of `--memory` that covers both estimates
 
 #### Scenario: The second estimate exactly
 
@@ -1137,7 +1137,7 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 
 ### Requirement: The memory an analysis may take
 
-The memory an analysis may take SHALL be the megabytes of `--memory-mb` when the user gives the
+The memory an analysis may take SHALL be the size `--memory` states when the user gives the
 option, else what the system says the process can still get: the available memory, or less where
 a control group of the process limits it, plus what the process holds already. Without the
 option, the command SHALL read that allowance once before hashing the input and use it for
@@ -1146,13 +1146,13 @@ the comparison.
 
 #### Scenario: The memory allowed is stated
 
-- **WHEN** a user runs `seizurecheck --memory-mb 1000` on a file that needs more
-- **THEN** standard error says that `--memory-mb` allows 1.0 GB
+- **WHEN** a user runs `seizurecheck --memory 1GB` on a file that needs more
+- **THEN** standard error says that `--memory` allows 1.0 GB
 
 #### Scenario: The memory allowed is what the system has
 
 - **WHEN** a user checks a file that needs more memory than the system has available, without
-  `--memory-mb`
+  `--memory`
 - **THEN** standard error says how much memory is available
 
 #### Scenario: Reading the file fills the group's page cache
@@ -1160,26 +1160,6 @@ the comparison.
 - **GIVEN** the analysis fits within a Linux control group's remaining memory
 - **WHEN** hashing the video fills enough of the group's page cache to leave less than the estimate
 - **THEN** the analysis starts with the allowance from before the read
-
-### Requirement: A memory allowance is a whole number of megabytes
-
-`--memory-mb` SHALL take a whole number of megabytes of 1,000,000 bytes from 1 to the most whose bytes fit in
-64 bits, and SHALL end the run with exit code 3 for any other value.
-
-#### Scenario: The least and the most megabytes there are
-
-- **WHEN** a user runs `seizurecheck --memory-mb 1` on a flashing video of 640 by 360 pixels
-- **THEN** the exit code is 3
-- **AND** standard error says that `--memory-mb` allows 0.0 GB
-- **WHEN** a user runs `seizurecheck --memory-mb 18446744073709` on the same video
-- **THEN** the exit code is 1
-
-#### Scenario: A memory allowance outside 1 to 18446744073709 megabytes
-
-- **WHEN** a user gives `--memory-mb` the value 0, 1.5, 2GB or 18446744073710
-- **THEN** the exit code is 3
-- **AND** standard error says that the value is not a whole number of megabytes from 1 to
-  18446744073709
 
 ### Requirement: The HTML report without being asked
 
@@ -1881,3 +1861,43 @@ run, because a file that is still being copied reads like a damaged one.
   it damaged
 - **THEN** the exit code is 3
 - **AND** standard error says that the file changed and asks to run the check again
+
+### Requirement: The memory limit is a size with its unit
+
+`--memory` SHALL take one number, with decimals allowed, followed without a space by `MB` for
+1,000,000 bytes or `GB` for 1,000,000,000 bytes. A part of a byte is left out. Any other value
+SHALL end the run with exit code 3 before the file is read, with a message that says what is wrong
+and gives an example: a number without a unit, another unit, a comma, a size below one byte, and a
+size whose bytes do not fit in 64 bits. See ADR 0522
+(`docs/adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md`).
+
+#### Scenario: Two units and decimals
+
+- **WHEN** a user gives `--memory` the value 1.5GB in one run and 1500MB in another
+- **THEN** both runs may take 1,500,000,000 bytes
+
+#### Scenario: A limit below what the video needs
+
+- **WHEN** a user runs `seizurecheck --memory 1MB` on a flashing video of 640 by 360 pixels
+- **THEN** the exit code is 3
+- **AND** standard error says that `--memory` allows 0.0 GB
+
+#### Scenario: A number without a unit
+
+- **WHEN** a user gives `--memory 4`
+- **THEN** the exit code is 3
+- **AND** standard error includes "4 has no unit; write one of MB or GB right after the number, such
+  as 4GB"
+
+#### Scenario: A unit in powers of 1024
+
+- **WHEN** a user gives `--memory 4GiB`
+- **THEN** the exit code is 3
+- **AND** standard error says that `GiB` is not a unit seizurecheck reads here and names `MB` and
+  `GB`
+
+#### Scenario: A comma between the thousands
+
+- **WHEN** a user gives `--memory 4,000MB`
+- **THEN** the exit code is 3
+- **AND** standard error asks for a number without commas and does not suggest 4.000MB

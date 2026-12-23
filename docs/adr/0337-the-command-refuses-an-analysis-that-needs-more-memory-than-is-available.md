@@ -12,6 +12,9 @@ Narrowed by [ADR 0421](0421-read-the-memory-allowance-before-hashing-the-video.m
 which reads the system allowance before hashing the video so that the read does not
 reduce the allowance.
 
+Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limit is stated as
+`--memory 4GB`, with its unit, in place of `--memory-mb 4000`.
+
 ## Context and Problem Statement
 
 The analysis holds planes of the frame's size for as long as it runs. Under all six rule sets an

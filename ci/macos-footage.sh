@@ -5,7 +5,7 @@ set -eu
 clip=${!#}
 case ${clip##*/} in
   big-buck-bunny-forest-2160p60.mp4 | cosmos-laundromat-4k-10bit.mp4)
-    set -- --memory-mb 9000 "$@"
+    set -- --memory 9GB "$@"
     ;;
 esac
 exec "${CARGO_TARGET_DIR:-target}/release/seizurecheck" "$@"

@@ -1237,8 +1237,8 @@ fn a_pattern_on_the_first_frame_replays_with_four_threads() {
         let output = seizurecheck_as_given([
             "--threads",
             threads,
-            "--memory-mb",
-            "2000",
+            "--memory",
+            "2GB",
             "--json",
             "-",
             video.to_str().unwrap(),
@@ -2395,8 +2395,11 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
 
     // 160 MB and 64,000,000 pixels at 950 bytes each under all six rule sets, at 150 under WCAG
     // alone.
-    for (rule_sets, needed) in [(None, "61.0 GB"), (Some("wcag-2-3-1"), "9.8 GB")] {
-        let mut arguments = vec!["--memory-mb", "1000"];
+    for (rule_sets, needed, enough) in [
+        (None, "61.0 GB", "91GB"),
+        (Some("wcag-2-3-1"), "9.8 GB", "15GB"),
+    ] {
+        let mut arguments = vec!["--memory", "1GB"];
         arguments.extend(rule_sets.iter().flat_map(|id| ["--standard", id]));
         arguments.push(gif);
         let output = seizurecheck_as_given(arguments);
@@ -2405,9 +2408,9 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
         assert!(
             stderr(&output).contains(&format!(
                 "screen-8000.gif: the analysis of pictures of 8000 by 8000 pixels needs about \
-                 {needed} of memory under the selected rule sets, and --memory-mb allows 1.0 GB. \
-                 Allow more with --memory-mb, or select fewer rule sets with --standard. There is \
-                 no verdict."
+                 {needed} of memory under the selected rule sets, and --memory allows 1.0 GB. \
+                 Allow more with --memory, such as --memory {enough}, or select fewer rule sets \
+                 with --standard. There is no verdict."
             )),
             "{}",
             stderr(&output)
@@ -2428,8 +2431,8 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
         video.finish();
         seizurecheck([
             "--no-html",
-            "--memory-mb",
-            "161",
+            "--memory",
+            "161MB",
             path.to_str().expect("a UTF-8 path"),
         ])
     };
@@ -2443,25 +2446,25 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
     let refused = run((41, 2500));
     assert_unfinished(&refused);
     let reason = stderr(&refused);
-    assert!(reason.contains("--memory-mb allows 0.1 GB"), "{reason}");
+    assert!(reason.contains("--memory allows 0.1 GB"), "{reason}");
 }
 
 #[test]
 fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
 
-    // 230,400 pixels need about 0.4 GB under all six rule sets, and the most megabytes there are
+    // 230,400 pixels need about 0.4 GB under all six rule sets, and the largest size there is
     // allows that too.
-    for megabytes in ["1000", "18446744073709"] {
-        let output = seizurecheck(["--no-html", "--memory-mb", megabytes, video]);
+    for memory in ["1GB", "18446744073709.551615MB"] {
+        let output = seizurecheck(["--no-html", "--memory", memory, video]);
 
         assert_eq!(
             output.status.code(),
             Some(1),
-            "{megabytes}: {}",
+            "{memory}: {}",
             stderr(&output)
         );
-        assert_eq!(stderr(&output), "", "{megabytes}");
+        assert_eq!(stderr(&output), "", "{memory}");
     }
 }
 
@@ -2471,8 +2474,8 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 
     // 160 MB and 230,400 pixels at 950 bytes each, 378,880,000 bytes, fit in 400 MB; at the 1,415
     // bytes of video that flashes over the whole frame, 486,016,000 bytes, they do not.
-    let output = seizurecheck(["--no-html", "--memory-mb", "400", video]);
-    let without = seizurecheck(["--no-html", "--memory-mb", "1000", video]);
+    let output = seizurecheck(["--no-html", "--memory", "400MB", video]);
+    let without = seizurecheck(["--no-html", "--memory", "1GB", video]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
@@ -2480,10 +2483,10 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
         format!(
             "seizurecheck: warning: {video}: the analysis of pictures of 640 by 360 pixels needs \
              about 0.4 GB of memory under the selected rule sets, about 0.5 GB if the video \
-             flashes over much of the frame, and --memory-mb allows 0.4 GB. The analysis starts; \
-             if memory runs short, the system may end it with no verdict, no report and no message \
-             from seizurecheck. To make that less likely, raise the memory limit and --memory-mb \
-             with it, or select fewer rule sets with --standard.\n"
+             flashes over much of the frame, and --memory allows 0.4 GB. The analysis starts; if \
+             memory runs short, the system may end it with no verdict, no report and no message \
+             from seizurecheck. To make that less likely, raise the memory limit and --memory \
+             with it, such as --memory 1GB, or select fewer rule sets with --standard.\n"
         )
     );
     // The warning changes nothing in the verdicts.
@@ -2514,8 +2517,8 @@ fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
         let video = fixture(name);
         let output = seizurecheck([
             "--no-html".as_ref(),
-            "--memory-mb".as_ref(),
-            "600".as_ref(),
+            "--memory".as_ref(),
+            "600MB".as_ref(),
             video.as_os_str(),
         ]);
 
@@ -2523,7 +2526,7 @@ fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
             stderr(&output).contains(&format!(
                 "{}: the analysis of pictures of {size} pixels needs about {needed} of memory \
                  under the selected rule sets, about {at_most} if the video flashes over much of \
-                 the frame, and --memory-mb allows 0.6 GB. The analysis starts;",
+                 the frame, and --memory allows 0.6 GB. The analysis starts;",
                 video.display()
             )),
             "{name}: {}",
@@ -2539,28 +2542,40 @@ fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
 }
 
 #[test]
-fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_are() {
+fn the_memory_allowed_is_a_size_with_its_unit() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
 
-    // 1 is taken, and is too little for the video.
-    let output = seizurecheck_as_given(["--memory-mb", "1", video]);
+    // 1 MB is taken, and is too little for the video.
+    let output = seizurecheck_as_given(["--memory", "1MB", video]);
     assert_unfinished(&output);
     assert!(
-        stderr(&output).contains("and --memory-mb allows 0.0 GB."),
+        stderr(&output).contains("and --memory allows 0.0 GB."),
         "{}",
         stderr(&output)
     );
 
-    for megabytes in ["0", "1.5", "2GB", "18446744073710"] {
-        let output = seizurecheck_as_given(["--memory-mb", megabytes, video]);
+    for (memory, reason) in [
+        (
+            "4",
+            "4 has no unit; write one of MB or GB right after the number, such as 4GB",
+        ),
+        (
+            "4GiB",
+            "GiB is not a unit seizurecheck reads here; write one of MB or GB, such as 4GB",
+        ),
+        ("0GB", "0GB: a size of memory must be above 0, such as 4GB"),
+        (
+            "18446744073709.551616MB",
+            "18446744073709.551616MB is larger than 18446744073GB, the largest size",
+        ),
+    ] {
+        let output = seizurecheck_as_given(["--memory", memory, video]);
 
-        assert_eq!(output.status.code(), Some(3), "{megabytes}");
-        assert_eq!(stdout(&output), "", "{megabytes}");
+        assert_eq!(output.status.code(), Some(3), "{memory}");
+        assert_eq!(stdout(&output), "", "{memory}");
         assert!(
-            stderr(&output).contains(&format!(
-                "{megabytes} is not a whole number of megabytes from 1 to 18446744073709"
-            )),
-            "{megabytes}: {}",
+            stderr(&output).contains(reason),
+            "{memory}: {}",
             stderr(&output)
         );
     }
@@ -3839,8 +3854,8 @@ fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     let json = scratch("the_fields_do_not_fit_in_memory").join("report.json");
     let output = seizurecheck([
         fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),
-        "--memory-mb".as_ref(),
-        "167".as_ref(),
+        "--memory".as_ref(),
+        "167MB".as_ref(),
         "--no-html".as_ref(),
         "--json".as_ref(),
         json.as_os_str(),
@@ -3878,10 +3893,10 @@ fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     // With more memory the fields are measured and find the flash. Video that flashes over the
     // whole frame may need 169.056 MB as frames and 170.08 MB as fields: below both the user
     // reads the same warning once, between them the warning of the fields.
-    for (memory, warnings) in [("169", 1), ("170", 1), ("171", 0)] {
+    for (memory, warnings) in [("169MB", 1), ("170MB", 1), ("171MB", 0)] {
         let output = seizurecheck([
             fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),
-            "--memory-mb".as_ref(),
+            "--memory".as_ref(),
             memory.as_ref(),
             "--no-html".as_ref(),
         ]);

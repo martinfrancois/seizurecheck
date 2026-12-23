@@ -834,8 +834,10 @@ how much the analysis needs and how much there is. Video that flashes over the w
 more, and seizurecheck makes a second estimate for it, under all six rule sets about 1,415 bytes per
 pixel at up to 60 frames per second. When only the second estimate does not fit, the analysis
 starts, and standard error first warns that if memory runs short the system may end it with no
-verdict, no report and no message from seizurecheck. Both are estimates: a file can need more than either. `--memory-mb` sets the megabytes the analysis
-may take, for example the limit of a service that runs seizurecheck. Checking fewer rule sets
+verdict, no report and no message from seizurecheck. Both are estimates: a file can need more than
+either. `--memory` sets the memory the analysis may take, such as `--memory 4GB` or
+`--memory 1500MB`, for example the limit of a service that runs seizurecheck. A GB is 1,000,000,000
+bytes and an MB 1,000,000 bytes, as in the messages. Checking fewer rule sets
 with `--standard` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under

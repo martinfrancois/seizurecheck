@@ -116,17 +116,14 @@ fn a_video_of_7680_by_4320_pixels_gets_the_verdict_of_the_same_pictures_at_3840_
     write_video(&large_video, 2);
 
     // All six rule sets are refused before the analysis starts.
-    let output = seizurecheck_as_given([
-        large_video.as_os_str(),
-        "--memory-mb".as_ref(),
-        "8000".as_ref(),
-    ]);
+    let output =
+        seizurecheck_as_given([large_video.as_os_str(), "--memory".as_ref(), "8GB".as_ref()]);
     assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     let message = stderr(&output);
     assert!(
         message.contains(
             "the analysis of pictures of 7680 by 4320 pixels needs about 31.7 GB of memory under \
-             the selected rule sets, and --memory-mb allows 8.0 GB"
+             the selected rule sets, and --memory allows 8.0 GB"
         ),
         "{message}"
     );
