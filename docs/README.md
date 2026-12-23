@@ -829,6 +829,13 @@ Platform, language and decoding:
 - [ADR 0216](adr/0216-every-header-of-an-elementary-stream-states-its-frame-rate.md): an
   H.264, HEVC or AV1 elementary stream gets no verdict once one of its headers states no frame
   rate, and an AV1 elementary stream has the rate its sequence headers state
+- [ADR 0481](adr/0481-a-composition-playlist-is-refused-by-name.md): the composition playlist of an
+  IMF or digital cinema package is refused with a message that says what to check instead
+- [ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md): the
+  descriptor of an MXF track says whether JPEG 2000 pictures are Y'CbCr or R'G'B', and in which range
+- [ADR 0483](adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md): JPEG 2000
+  with two code streams in a packet, or one field in each MXF item, is refused, because FFmpeg leaves
+  out the second or gives each field the time of a frame
 - [ADR 0439](adr/0439-a-raw-dv-file-has-the-frame-rate-ffmpeg-finds-on-its-frames.md): a raw DV
   file has FFmpeg's `r_frame_rate` as its frame rate, for DV25 25 or 30,000/1,001, in place of the
   60,000 frames per second FFmpeg's reader states as its average

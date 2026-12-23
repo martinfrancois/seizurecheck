@@ -6,6 +6,8 @@ use std::path::PathBuf;
 
 use seizurecheck_core::frame::FrameError;
 
+use crate::composition_playlist::Package;
+
 /// Where in a file decoding stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Position {
@@ -176,6 +178,12 @@ pub enum DecodeError {
         path: PathBuf,
         /// What went wrong, in the words of the operating system or of FFmpeg.
         message: String,
+    },
+    /// The file is the composition playlist of a package, which names the files that hold the
+    /// video.
+    CompositionPlaylist {
+        /// The kind of package.
+        package: Package,
     },
     /// The reader identified the container but failed while opening the video stream.
     OpenStep {
@@ -404,6 +412,10 @@ impl fmt::Display for DecodeError {
                     "cannot open the file: cannot {operation}. {message}"
                 )
             }
+            Self::CompositionPlaylist { package } => write!(
+                formatter,
+                "no video to analyse: the file is the composition playlist of {package}"
+            ),
             Self::NoVideoStream { reason } => write!(formatter, "no video to analyse: {reason}"),
             Self::UnsupportedCodec { codec } => {
                 write!(formatter, "no decoder for the codec {codec}")

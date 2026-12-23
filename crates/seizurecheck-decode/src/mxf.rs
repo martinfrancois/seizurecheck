@@ -8,6 +8,8 @@ use std::io::{self, Read, Seek};
 use crate::file_bytes::bytes_at;
 use crate::stated_length::Statement;
 
+pub(crate) mod picture_descriptor;
+
 const PARTITION: [u8; 13] = [6, 14, 43, 52, 2, 5, 1, 1, 13, 1, 2, 1, 1];
 /// The first bytes of every key of an item, which FFmpeg looks for (`mxf_read_sync_klv` in
 /// `libavformat/mxfdec.c`).
@@ -21,11 +23,9 @@ pub(crate) fn statement<R: Read + Seek>(
     length: u64,
     _stream: usize,
 ) -> io::Result<Statement> {
-    let prefix = bytes_at(file, 0, MAX_RUN_IN + 16)?;
-    let Some(run_in) = prefix.windows(16).position(|key| is_partition(key, 2)) else {
+    let Some(run_in) = header_partition(file)? else {
         return Ok(Statement::Unchecked);
     };
-    let run_in = run_in as u64;
     let Some(header) = partition(file, run_in, length, 2)? else {
         return Ok(Statement::Short(format!(
             "cannot read MXF header at byte \"{run_in}\": expected a whole partition pack"
@@ -45,6 +45,15 @@ pub(crate) fn statement<R: Read + Seek>(
         "cannot read MXF footer at offset \"{footer}\": expected a whole footer partition \
          after the {run_in}-byte run-in within the {length}-byte file"
     )))
+}
+
+/// The byte the header partition pack starts at, after a run-in, `None` where there is none.
+fn header_partition<R: Read + Seek>(file: &mut R) -> io::Result<Option<u64>> {
+    let prefix = bytes_at(file, 0, MAX_RUN_IN + 16)?;
+    Ok(prefix
+        .windows(16)
+        .position(|key| is_partition(key, 2))
+        .map(|run_in| run_in as u64))
 }
 
 /// Where the file contradicts the items that follow one another by their lengths from the item

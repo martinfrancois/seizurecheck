@@ -81,6 +81,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
 | MPEG-1 | MPEG-PS, AVI, bare |
+| JPEG 2000 | MXF, as the video track file of an IMF package |
 | MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |
 | Motion JPEG | AVI, JPEG still |
 | FFV1 | Matroska, AVI |
@@ -94,6 +95,10 @@ The DNxHD and DNxHR files cover DNxHD at 1280 by 720 with 8 bits and at 1920 by 
 bits, and DNxHR LB, SQ and HQX with 8 or 10 bits, in BT.709 and one in BT.2020 PQ.
 `crates/seizurecheck-cli/tests/dnxhr.rs` checks two of them from the file to the verdict. DNxHR of
 12 bits has no test file, because FFmpeg's encoder writes none.
+
+The JPEG 2000 files hold Y'CbCr 4:2:2 of 10 bits, and Y'CbCr 4:4:4 and R'G'B' of 12 bits, up to 3840
+by 2160 and in BT.2020 PQ. The MXF track says whether the pictures are Y'CbCr or R'G'B'
+([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md)).
 
 **Checked by hand.** Clips made with FFmpeg 8.1.2 from its test pattern, each given a verdict:
 
@@ -146,7 +151,9 @@ the light model you expect.
 | An FFmpeg concat list | Refuses the format, for the same reason | `ffmpeg -f concat -i list.ffconcat -c copy joined.mkv` |
 | An image sequence, such as numbered PNG, DPX or OpenEXR files | Reads one file at a time and never a sequence. DPX and OpenEXR files are refused as formats; a single PNG or JPEG opens as a still image and gets no verdict | Put the pictures into one video file at the sequence's frame rate, for PNG at 25 frames a second: `ffmpeg -framerate 25 -i frame%03d.png -c:v ffv1 sequence.mkv` |
 | A digital cinema package (DCP) | Its composition playlist is XML, not video. Its picture track opens, but its JPEG 2000 pictures are in CIE XYZ, which seizurecheck does not measure | Export a video file from the mastering tool |
-| An IMF package | Its composition playlist is XML, not video | Export a video file from the mastering tool |
+| An IMF package | Its composition playlist is XML that names other files, and seizurecheck opens none of them ([ADR 0481](adr/0481-a-composition-playlist-is-refused-by-name.md)). Its MXF video track files are read one by one | Export the whole composition as one video file, or check each video track file. A flash across the join of two track files is only checked in an export |
+| JPEG 2000 with whole chroma, 4:4:4 or R'G'B', whose file does not say which of the two it is, such as a copy of code streams to MXF by FFmpeg, or in MXF with a component beside its colours | Refuses it: read the wrong way, a flash can pass ([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md)) | Export the video in another format, such as ProRes in MOV, from the program that made it |
+| JPEG 2000 with a picture for each field, as an interlaced MXF or MOV file can hold it | Refuses it where a packet holds two pictures or the MXF track says that each holds one field: FFmpeg decodes only the first of two, or shows the fields at half their rate ([ADR 0483](adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md)) | Export the video as a progressive file, or as interlaced video in another codec, such as ProRes |
 | A QuickTime reference movie | seizurecheck does not set FFmpeg's option to open the files a reference movie points to, so it reads none of their tracks. Not tested with a real reference movie | Export a self-contained movie |
 | RealMedia, GXF | Refuses the format: neither is on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Convert it to a listed container |
 | AV1 in its Annex B form | Refuses the format: FFmpeg's reader for it is not on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Put the stream in IVF, MP4 or Matroska |
@@ -164,7 +171,8 @@ words of the message say which kind it is. A refusal of a format says nothing ab
 | The message starts with | What it means | Example |
 | --- | --- | --- |
 | `cannot open the file: seizurecheck does not read this file format.` | The file's container is off the list. The file can be sound, and FFmpeg's text that follows names the reader, such as `hls`, `concat`, `rm`, `gxf`, `dpx_pipe` or `exr_pipe` | `playlist.m3u8` |
-| `cannot open the file: no readable video header.` | No reader recognises the start of the file: it is no video, or its start is missing | A DCP's or IMF package's composition playlist |
+| `cannot open the file: no readable video header.` | No reader recognises the start of the file: it is no video, or its start is missing | A text file |
+| `no video to analyse: the file is the composition playlist of` | The file lists the track files of an IMF package or a DCP. The message says what to check instead | `CPL_….xml` |
 | `cannot open the file: the reader found no MP4 header describing the tracks` | An MP4 or MOV file without the header that lists its tracks, as a recording that stopped can leave | |
 | `unsupported pixel format` | The codec is read, but its pictures are in a form seizurecheck does not measure | `xyz12le` of a DCP |
 | `unsupported` and a colour property | A colour tag seizurecheck does not read | |
