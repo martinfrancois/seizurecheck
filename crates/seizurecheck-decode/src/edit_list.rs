@@ -14,6 +14,7 @@
 use crate::error::STREAM_COPY_HINT;
 use crate::info::Rational;
 use crate::mp4::StoredEditList;
+use crate::sequence_starts::InEdits;
 
 /// Why an edit list that starts after its first edit inside a frame is not read.
 const LATER_EDIT_INSIDE_A_FRAME: &str = "an edit of the video track's edit list after the first \
@@ -304,6 +305,20 @@ impl<T> EditedFrames<T> {
     /// Whether an edit shows media from before the media time `time`.
     pub(crate) fn shows_media_before(&self, time: i64) -> bool {
         self.edits.edits.iter().any(|edit| edit.from < time)
+    }
+
+    /// Whether the edits show the picture of the media time `time`, going by the times of pictures
+    /// alone. The duration of a packet can be the step of its decoding time, so it does not count.
+    pub(crate) fn shows(&self, time: i64) -> InEdits {
+        let edits = &self.edits.edits;
+        match self.edits.holding(time) {
+            Some(edit) if edits[edit].from < time => InEdits::Shown,
+            Some(edit) => InEdits::AtTheStart { edit, time },
+            None => self
+                .edits
+                .after(time)
+                .map_or(InEdits::LeftOut, |edit| InEdits::AtTheStart { edit, time }),
+        }
     }
 
     /// Maps a presentation timestamp back to media time when the edit list is a single
@@ -893,6 +908,27 @@ mod tests {
         let unknown = [(0, 100), (100, 0)];
         assert!(
             shown(&[(100, 150, 1)], &unknown).is_err_and(|reason| reason.contains("no duration"))
+        );
+    }
+
+    #[test]
+    fn the_time_of_a_picture_says_whether_an_edit_can_show_it() {
+        // The edits show the media from 80 to 200 and from 320 on.
+        let list = [(120, 80, 1), (80, 320, 1)];
+        let edited = EditedFrames::<()>::new(edits(&list).unwrap().unwrap());
+        let shows = [40, 80, 81, 199, 200, 320, 400].map(|time| edited.shows(time));
+        let at_the_start = |edit, time| InEdits::AtTheStart { edit, time };
+        assert_eq!(
+            shows,
+            [
+                at_the_start(0, 40),
+                at_the_start(0, 80),
+                InEdits::Shown,
+                InEdits::Shown,
+                at_the_start(1, 200),
+                at_the_start(1, 320),
+                InEdits::LeftOut,
+            ]
         );
     }
 

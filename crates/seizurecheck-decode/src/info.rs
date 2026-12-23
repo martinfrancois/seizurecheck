@@ -218,6 +218,23 @@ pub struct EmptyFrameSlots {
     pub last: Timestamp,
 }
 
+/// The pictures FFmpeg dropped without a message where a coded video sequence starts inside an
+/// HEVC stream, as where a file joins two recordings: leading pictures that can predict from
+/// pictures before that place, and pictures that still waited to be shown when it came. Why:
+/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DroppedPictures {
+    /// How many pictures.
+    pub count: u64,
+    /// At how many places.
+    pub places: u64,
+    /// The time of the first frame after the first of these places, or of the last frame where
+    /// none comes after it.
+    pub first: Timestamp,
+    /// The same for the last of these places.
+    pub last: Timestamp,
+}
+
 /// What the end of a file shows when the decoder has no verified total length or frame count
 /// for the selected video stream. The decoder notes it for elementary streams, MPEG transport
 /// or program streams, raw DV, AVI, IVF, FLV and ASF written without a length, and fragmented
@@ -311,6 +328,9 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
+    /// The pictures FFmpeg dropped after the start of an HEVC video. Those at the start are
+    /// [`Self::leading_pictures_left_out`].
+    pub dropped_pictures: Option<DroppedPictures>,
     /// The frame rate on whose grid every frame read so far sits: the grid of
     /// [`EmptyFrameSlots`], else the rate the file states ([`VideoInfo::frame_rate`]), where frames sit on
     /// the grid as [`EmptyFrameSlots`] counts them, a lost frame allowed. `None` for an animated

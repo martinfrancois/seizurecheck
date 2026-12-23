@@ -301,12 +301,9 @@ cached result to tell apart.
   access picture, and the fixtures do.
 * Bad, because a MOV file with a timecode track and an edit list, whose start was left out, gets no
   timecode: the edit list hides how long the part left out is.
-* Bad, because only the first start in a file is found this way. Where a file joins two recordings,
-  FFmpeg drops the leading pictures of an HEVC broken link access picture, or of a clean random
-  access picture after an end of sequence, in the middle of the file without a message. A bare
-  stream gets no note of it, before this change as after it. `docs/what-a-pass-does-not-cover.md`
-  has a row, and [issue 867](https://github.com/martinfrancois/seizurecheck/issues/867) holds the
-  work on it.
+* Neutral, because only the first start in a file is found this way. Where a file joins two recordings,
+  FFmpeg drops pictures of an HEVC stream in the middle of the file without a message, which
+  [ADR 0484](0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md) counts.
 * Bad, because the trace of FFmpeg's decoder is read by its words. A version of FFmpeg that logs
   other words leaves the messages unforgiven, and such a stream is refused again. The fixtures
   show it.

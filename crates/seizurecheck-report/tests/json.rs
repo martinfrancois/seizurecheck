@@ -10,9 +10,9 @@ use seizurecheck_report::{
     Warning, WarningKind, WindowSize,
 };
 use support::{
-    default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
-    nhk_failing, nine_empty_slots, not_checked, number, one_to_seven_seconds, time, video, wcag,
-    whole_frame_over_a_quarter,
+    default_viewing_condition, dropped_pictures, input, iso, itu, itu_pattern,
+    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked, number,
+    one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
 };
 
 fn example() -> Report {
@@ -822,6 +822,27 @@ fn states_whether_the_file_states_no_length_and_what_a_hole_leaves_out() {
             serde_json::json!({ "missing_at_the_end": expected })
         );
     }
+}
+
+#[test]
+fn states_the_pictures_dropped_inside_the_video() {
+    assert!(json_value(&example())["video"]["dropped_pictures"].is_null());
+    let mut video = video();
+    video.dropped_pictures = Some(dropped_pictures(3, 1));
+    let report = Report::new(
+        "0.1.0",
+        input(),
+        video,
+        default_viewing_condition(),
+        Vec::new(),
+        vec![itu()],
+    )
+    .expect("consistent");
+    let dropped = &json_value(&report)["video"]["dropped_pictures"];
+    assert_eq!(dropped["count"], 3);
+    assert_eq!(dropped["places"], 1);
+    assert_eq!(dropped["first"]["seconds"], 0.36);
+    assert_eq!(dropped["last"], dropped["first"]);
 }
 
 #[test]
