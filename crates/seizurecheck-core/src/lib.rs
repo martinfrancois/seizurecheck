@@ -49,6 +49,7 @@ mod bands;
 pub mod colour;
 pub mod conversion;
 mod flash;
+pub mod motion_review;
 pub mod frame;
 pub mod pattern;
 pub mod photometry;

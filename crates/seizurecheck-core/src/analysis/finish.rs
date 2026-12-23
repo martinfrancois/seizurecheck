@@ -76,7 +76,13 @@ impl Analyzer {
     ///
     /// [`AnalysisError::NoFrames`] when no frame was pushed.
     pub fn finish(self) -> Result<Analysis, AnalysisError> {
-        self.finish_with(None)
+        let mut this = self;
+        let pictures = this.review.take();
+        let mut analysis = this.finish_with(None)?;
+        if let Some(pictures) = &pictures {
+            crate::motion_review::review(&mut analysis, pictures);
+        }
+        Ok(analysis)
     }
 
     /// Ends the video, whose last frame stops being shown at `end`, and gives
@@ -91,7 +97,13 @@ impl Analyzer {
     /// Those of [`Self::finish`], and [`AnalysisError::TimeBaseChanged`] when
     /// `end` has another time base than the frames.
     pub fn finish_at(self, end: Timestamp) -> Result<Analysis, AnalysisError> {
-        self.finish_with(Some(end))
+        let mut this = self;
+        let pictures = this.review.take();
+        let mut analysis = this.finish_with(Some(end))?;
+        if let Some(pictures) = &pictures {
+            crate::motion_review::review(&mut analysis, pictures);
+        }
+        Ok(analysis)
     }
 
     /// Ends the newest frame at the end of the margin after the time range,

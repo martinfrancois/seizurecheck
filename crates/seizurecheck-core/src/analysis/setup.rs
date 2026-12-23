@@ -114,6 +114,7 @@ impl Analyzer {
         }
         let pixels = frame.width * frame.height;
         let mut analyzer = Self {
+            review: None,
             format,
             frame,
             viewing_condition,
@@ -221,6 +222,7 @@ impl Analyzer {
         }
         let pixels = frame.width * frame.height;
         let mut analyzer = Self {
+            review: None,
             format,
             frame,
             viewing_condition,
