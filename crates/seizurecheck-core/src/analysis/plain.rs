@@ -923,26 +923,21 @@ impl Plain {
                 if kind.kind == FlashKind::Luminance && !rule.judges(FlashKind::Luminance) {
                     continue;
                 }
-                let cap = match kind.kind {
-                    FlashKind::Luminance => {
-                        super::rule_state::luminance_limits_asked(&rule.rule_set)[0]
-                    }
-                    FlashKind::Red => flash.transition_limit(),
-                } + 1;
-                let supported = |count: u32| {
-                    let set = runs.with(count as usize, from);
+                let supported = |count: usize| {
+                    let set = runs.with(count, from);
                     match flash.area_test() {
                         AreaTest::EachTransition => set.contains(&true),
                         AreaTest::FlashArea => is_exceeded(&set, width, flash.area, rule.window),
                     }
                 };
-                let of_runs = (1..=cap).take_while(|&count| supported(count)).last();
+                let most = runs.of_pixels.iter().map(Vec::len).max().unwrap_or(0);
+                let of_runs = (1..=most).take_while(|&count| supported(count)).last();
                 let of_cohorts = kind.cohorts.iter();
                 self.counts.push(Counted {
                     rule: of_rule,
                     kind: of_kind,
                     number,
-                    of_runs: of_runs.unwrap_or(0),
+                    of_runs: u32::try_from(of_runs.unwrap_or(0)).expect("a small count"),
                     of_cohorts: of_cohorts.map(|&index| self.most_together(index)).collect(),
                 });
             }

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A failure is an unbroken span of frames over the area limit
 
+Narrowed by [ADR 0532](0532-a-failure-reports-its-highest-count.md): `transitions` is the highest
+count while the failure lasted, not the limit plus one.
+
 ## Context and Problem Statement
 
 The analysis model says a failure carries its clause, kind, start, end, count and area. A rule set

@@ -516,7 +516,10 @@ impl Found {
                 moving_flashes_elsewhere |= !during.any(|counted| reach.stays_in(counted.bounds));
             }
         }
-        let failures = reported;
+        let mut failures = reported;
+        for failure in &mut failures {
+            failure.take_highest_count(&self.transition_counts, &self.held_at_the_last_frame);
+        }
         let judged: Vec<[Timestamp; 2]> = failures
             .iter()
             .filter_map(flashes_of_the_failure)
@@ -727,6 +730,7 @@ mod tests {
             start: at(100),
             end: at(110),
             transitions: 7,
+            transitions_lower_bound: false,
             area_pixels: 4,
             region_pixels: 4,
             bounds: BOUNDS,

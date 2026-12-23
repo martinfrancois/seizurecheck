@@ -128,11 +128,11 @@ as grey openings, still pictures, flashes, ramps, held reds, cuts, fades and gap
 - `src/analysis/plain.rs` holds the analyzer against a plain analysis that follows each pixel by
   itself, after every frame, and at every frame of a batch. It covers the detection of luminance
   and red changes, the start of each gradual red change, the fine-pattern test, the synchrony gate,
-  the runs, the windows and the largest count. It doesn't cover patterns, scene changes, flashes
-  that move, the relaxed tier of NHK/JBA, the place and area of a finding, or content with a second
-  red test. For ISO 9241-391 and for WCAG's small bursts it checks a bound and not the exact count.
-  In a batch it also leaves out the gradual red changes of Ofcom and ISO 9241-391, which are counted
-  later, and the counters that another one stands in for. `tests/agreement.rs` covers these.
+  the runs, the windows and the largest count, also above the limit. It doesn't cover patterns, scene
+  changes, flashes that move, the relaxed tier of NHK/JBA, the place and area of a finding, or content
+  with a second red test. For ISO 9241-391 and for WCAG's small bursts it checks a bound and not the
+  exact count. In a batch it also leaves out the gradual red changes of Ofcom and ISO 9241-391, which
+  are counted later, and the counters that another one stands in for. `tests/agreement.rs` covers these.
 
 Comparing the ways with each other is not enough, because they share code. Analysing one frame at
 a time uses the fast detection too.

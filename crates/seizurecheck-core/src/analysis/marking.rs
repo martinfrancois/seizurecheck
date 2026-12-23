@@ -90,6 +90,7 @@ fn flashes_alone(rule_set: &RuleSet) -> RuleSet {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarkedPixels {
     width: usize,
+    transitions: u32,
     over: Bits,
 }
 
@@ -100,6 +101,13 @@ impl MarkedPixels {
     #[must_use]
     pub fn pixels(&self) -> u64 {
         self.over.count()
+    }
+
+    /// The fewest transitions within the counting window that put a pixel over
+    /// the limit. The failure gives its highest count, which can be more.
+    #[must_use]
+    pub fn transitions(&self) -> u32 {
+        self.transitions
     }
 
     /// Whether the pixel in column `x` of row `y` is marked.
@@ -158,6 +166,8 @@ struct Found {
     limit: Limit,
     at: FrameTime,
     area: FrameArea,
+    /// The fewest transitions over the limit.
+    transitions: u32,
     /// The pixels over the limit, unless the count of the frame held others.
     over: Option<Bits>,
 }
@@ -183,6 +193,7 @@ impl Marking {
             limit: failure.limit,
             at: failure.start,
             area: failure.at_start,
+            transitions: failure.transitions,
             over,
         });
     }
@@ -277,7 +288,7 @@ impl Marker {
             .iter()
             .map(|wanted| {
                 let failure = &wanted.failure;
-                let mut together: Option<(FrameArea, Bits)> = None;
+                let mut together: Option<(FrameArea, u32, Bits)> = None;
                 let found = self
                     .analyzer
                     .rules
@@ -296,16 +307,20 @@ impl Marker {
                 for found in found {
                     let over = found.over.as_ref()?;
                     match &mut together {
-                        Some((area, all)) => {
+                        Some((area, _, all)) => {
                             *area = area.and(found.area);
                             all.or(over);
                         }
-                        None => together = Some((found.area, over.clone())),
+                        None => together = Some((found.area, found.transitions, over.clone())),
                     }
                 }
-                together
-                    .filter(|&(area, _)| area == failure.at_start)
-                    .map(|(_, over)| MarkedPixels { width, over })
+                together.filter(|&(area, ..)| area == failure.at_start).map(
+                    |(_, transitions, over)| MarkedPixels {
+                        width,
+                        transitions,
+                        over,
+                    },
+                )
             })
             .collect()
     }

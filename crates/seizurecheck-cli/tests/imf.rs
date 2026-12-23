@@ -9,7 +9,7 @@ use support::{fixture, json, seizurecheck, stderr};
 
 /// Checks the colours of a file that flashes, and that every rule set fails it at the last frame.
 ///
-/// The estimate for 4320 by 2160 pixels is 10.1 GB, for a video of any length, and these 8 frames
+/// The estimate for 4320 by 2160 pixels is 11.0 GB, for a video of any length, and these 8 frames
 /// take 2.4 GB. The limit lets the file start on a machine with less memory than the estimate.
 fn assert_fails(name: &str, matrix: &str, transfer: &str) {
     let output = seizurecheck([
