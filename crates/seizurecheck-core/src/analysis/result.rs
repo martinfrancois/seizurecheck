@@ -345,6 +345,11 @@ pub enum WarningKind {
     /// The text names flashing for more than five seconds as a possible risk
     /// without a limit.
     ExtendedFlashing,
+    /// A possible flash on an object that moves: the lit area of the frame
+    /// goes back and forth by more than the area limit, more often than the
+    /// flash limit allows, and too few pixels see enough of it for the
+    /// verdict.
+    MovingFlash,
 }
 
 /// One unbroken span of frames with a finding that does not change the
@@ -360,7 +365,9 @@ pub struct Warning {
     pub start: FrameTime,
     /// The last frame of the span.
     pub end: FrameTime,
-    /// The largest flash area of the span, in pixels.
+    /// The largest flash area of the span, in pixels. For
+    /// [`WarningKind::MovingFlash`], the largest change of the lit area,
+    /// estimated from a sample of the pixels.
     pub area_pixels: u64,
     /// The pixels of the region the area limit is a share of: the whole
     /// frame.

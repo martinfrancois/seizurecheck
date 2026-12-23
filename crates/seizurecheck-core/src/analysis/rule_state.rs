@@ -7,6 +7,7 @@ use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
+use crate::flash::moving::MovingFlashState;
 use crate::flash::scene::SceneChanges;
 use crate::pattern::PatternRuleState;
 use crate::photometry::{PhotometricModel, RedTest};
@@ -144,6 +145,9 @@ pub(super) struct RuleState {
     pub(super) pattern: Option<PatternRuleState>,
     /// Its warning for extended flashing, when the text names it.
     pub(super) extended: Option<ExtendedFlashingState>,
+    /// Its warning for a possible flash on a moving object, which the first
+    /// state of the rule set has.
+    pub(super) moving: Option<MovingFlashState>,
     /// The lenient readings it evaluates, each once, see
     /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
     pub(super) evaluated: Vec<LenientReading>,

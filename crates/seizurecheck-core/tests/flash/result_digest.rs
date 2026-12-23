@@ -36,12 +36,12 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
         3,
-        "f873fd15229fbe316c7f4901a3f32a4436ea056171defabf2fb93d7bb1734eca",
+        "628c49449eed809f07c1d1cfe05b6c631dfa981cfd971f3c178d25f9acd2bfbf",
     ),
     (
         RuleSetId::OfcomAnnex1,
         3,
-        "15a9112b39c23b596fd022c2f8a5c646628854a8aca2654ed912bc3a7621daa2",
+        "878728406561f542179c734b0784ca30bceb7345072721a789a4c5091bfdc4ba",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -51,7 +51,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::Iso9241_391,
         3,
-        "29af2fd7300a9b4561132eec370a27e16c900e31b3df6e18d0467a009557bc3d",
+        "7afcd7782f52fc34961fac704147654c6c3c77da05257eb16e3c756f03971d3e",
     ),
     (
         RuleSetId::Trace2024,
@@ -61,7 +61,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::NhkJba,
         4,
-        "87c848c035b23f157facdd0fe4a8c90c2978883f21fd5d21b3f4d89f3bf30b2c",
+        "59800d3ed1bbaa3ddc3a1798e41293c8b0c795a7b86847842386ae14ed0df357",
     ),
 ];
 
@@ -87,11 +87,11 @@ fn limit_text(limit: Limit) -> String {
 const FLASH_PART: [(RuleSetId, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        "10950287d5ffc1d8715ab10d162703ff960ad4981c7689be1d18c31e16539b4b",
+        "432653b0f706fe32889fd81fe3cf9669501d5c0acc42a0ff4da543cb8f17878e",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        "23d1a3de9f8630c2e84934cebca24da5629a6fa11a243304292cc35c4ec16b5d",
+        "45e682ad2ae0e845d1fd091fcd2b0af91f671c70a24042c27463e469f7aa28bb",
     ),
     (
         RuleSetId::Wcag2_3_1,
@@ -99,7 +99,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        "007e03645ebcacd22c419674e560075017ccb10da99e3a2a3966dd69ad8cb2bc",
+        "187895a6c48bc03c19391b21997da327f1be024f6ea465997b1159f15eb68cca",
     ),
     (
         RuleSetId::Trace2024,
@@ -107,7 +107,7 @@ const FLASH_PART: [(RuleSetId, &str); 6] = [
     ),
     (
         RuleSetId::NhkJba,
-        "194f0fd68130f6266a34d3841bd44cb64ff1726146754b32a874f456a93cca32",
+        "69f927402370d8d40653cf6cfcfad0abd9969bfee095c30dd5e2ad0d38e7b80e",
     ),
 ];
 
@@ -164,6 +164,7 @@ fn warning_line(warning: &Warning) -> String {
     let kind = match kind {
         WarningKind::RelaxedTier => "relaxed tier",
         WarningKind::ExtendedFlashing => "extended flashing",
+        WarningKind::MovingFlash => "moving flash",
     };
     format!(
         "  warning: {kind}; {clause}; frames {}..={}; pts {}..={}; \

@@ -178,6 +178,31 @@ Check the changed file again: a changed file needs a new check
 ([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no
 promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
+## Possible flash on a moving object
+
+**What the limit measures.** This is a warning, and it changes no verdict. The lit area of the
+picture went up and down more than six times within a second, each time by more than a quarter of
+the frame, or a tenth under WCAG 2.3.1 and the Trace Center 2024 proposal. The places that flashed
+that often themselves are too few to count, so the flash limit isn't broken where seizurecheck
+measures it. An object can flash while it moves, or lights in different places can flash in turn.
+
+**What to change.**
+
+- Play the passage. If something flashes while it moves, treat it as a flash: a viewer whose eyes
+  follow it sees every one.
+- Slow the flashing to three flashes a second or fewer, or keep the object lit while it moves.
+- Reduce the difference between the bright and the dark state to less than the critical difference.
+- Make the object smaller.
+
+**What the numbers point to.** The warning gives its time span and the most area that went bright or
+dark at once, estimated from a sample of the pixels. It gives no place, because an object that moves
+can be anywhere in the picture during the passage.
+
+A changed file without the warning can still hold a smaller flash that moves, so look at the passage
+again. A changed file needs a new check
+([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no
+promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
+
 ## Relaxed tier
 
 **What the limit measures.** This is a warning under NHK/JBA, and it changes no verdict. The

@@ -59,7 +59,7 @@ impl FastCritical {
     /// Minimum luminance difference `brighter - darker` required to reach this threshold
     /// at any luminance (`>= 1` when reachable). Returns `None` if no luminance pair can reach it.
     #[inline]
-    fn min_change(self) -> Option<u32> {
+    pub(crate) fn min_change(self) -> Option<u32> {
         let abs_min = self.change.filter(|_| self.max_dark.is_some());
         let bright_min = self.bright.and_then(|c| {
             if c.numerator == 0 {

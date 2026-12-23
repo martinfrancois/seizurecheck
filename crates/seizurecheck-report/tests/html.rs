@@ -7,7 +7,7 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use base64::Engine as _;
 use seizurecheck_report::{
     CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
-    UnstatedLength, Verdict, ViewingCondition, WindowSize,
+    UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -687,7 +687,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.0"));
+    assert!(html.contains("JSON schema version 2.1"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));
@@ -1434,6 +1434,31 @@ fn shows_the_area_of_extended_flashing_as_the_area_near_the_limit() {
         warning.in_words()
     );
     assert!(!warning.in_words().contains("fails"));
+}
+
+#[test]
+fn a_possible_flash_on_a_moving_object_says_that_it_cannot_be_judged() {
+    let mut warning = iso().warnings[0].clone();
+    warning.kind = WarningKind::MovingFlash;
+
+    let words = warning.in_words();
+
+    assert!(
+        words.starts_with("Possible flash on a moving object, "),
+        "{words}"
+    );
+    assert!(words.contains("follows no object and can't judge this"));
+    assert!(words.contains("A video without this warning can still hold such a flash."));
+    assert!(
+        words.ends_with("Lit area that comes and goes: 100% of the frame (the area limit is 25%)."),
+        "{words}"
+    );
+    assert!(!words.contains("fails"));
+    assert_eq!(
+        warning.in_brief_words(),
+        "warning: possible flash on a moving object, on 100% of the frame (limit 25%); \
+         seizurecheck can't judge it, so it changes no verdict"
+    );
 }
 
 #[test]

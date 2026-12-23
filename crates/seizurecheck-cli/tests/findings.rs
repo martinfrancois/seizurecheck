@@ -896,6 +896,52 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
     );
 }
 
+#[test]
+fn a_flash_on_a_moving_object_is_a_warning_in_every_report() {
+    let directory = scratch("a_flash_on_a_moving_object_is_a_warning_in_every_report");
+    // White over 19 of 64 columns, 2 further right on each frame, and dark on every other pair of
+    // frames: no pixel sees more than six of the changes. The picture then stays black until a
+    // second after the last of them, so that the loop's next pass adds none.
+    let video = directory.join("moving.apng");
+    let frames: Vec<Picture> = (0..70_u32)
+        .map(|frame| {
+            if frame < 24 && (frame / 2).is_multiple_of(2) {
+                whole(BLACK).with_rectangle((2 * frame, 0, 19, HEIGHT), WHITE)
+            } else {
+                whole(BLACK)
+            }
+        })
+        .collect();
+    write_apng(&video, 30, frames.iter());
+
+    let (code, report, html, summary) = run(&directory, &video, &[]);
+
+    assert_eq!(code, Some(0), "{summary}");
+    for (id, limit) in [
+        ("wcag-2-3-1", 0.1),
+        ("trace-2024", 0.1),
+        ("iso-9241-391", 0.25),
+        ("itu-r-bt1702-3", 0.25),
+        ("ofcom-annex-1", 0.25),
+        ("nhk-jba-2020", 0.25),
+    ] {
+        let result = rule_set(&report, id);
+        assert_eq!(result["verdict"], "pass", "{id}");
+        let warning = &result["warnings"][0];
+        assert_eq!(warning["kind"], "moving_flash", "{id}");
+        assert_eq!(warning["area"]["limit"], limit, "{id}");
+    }
+    assert!(
+        html.contains("Possible flash on a moving object, 0:0"),
+        "{html}"
+    );
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: ");
+    assert!(
+        words.starts_with("warning: possible flash on a moving object, on "),
+        "{summary}"
+    );
+}
+
 /// The words of the interpretation that a failure names when at least an eighth of its
 /// transitions are balanced, as the JSON report gives them.
 const MOTION_COUNTS_AS_FLASHING: &str = "Transitions are balanced where about as many pixels \

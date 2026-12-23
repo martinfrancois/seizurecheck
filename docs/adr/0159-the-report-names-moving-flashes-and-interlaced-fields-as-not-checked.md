@@ -16,6 +16,9 @@ whose fields the field model measured to the end does not name flashes between t
 and the test of this note runs on `mpeg2-field-pictures-bottom-first.ts`, which the model does not
 admit.
 
+Narrowed by [ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): a video in which a moving object
+may flash also draws a warning. The case stays named as not checked in every report.
+
 ## Context and Problem Statement
 
 `docs/reading-the-output.md` promised that the summary and both reports name each kind of hazard

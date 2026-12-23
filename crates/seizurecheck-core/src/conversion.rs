@@ -14,7 +14,7 @@ use crate::colour::{
     LUMA_WEIGHT_DENOMINATOR, LumaWeights, Matrix, NARROW_RANGE_CHROMA_SPAN_8_BIT,
     NARROW_RANGE_LUMA_SPAN_8_BIT, Range,
 };
-use crate::frame::{BitDepth, Frame, Pixels, RGB_COMPONENTS};
+use crate::frame::{BitDepth, ChromaSubsampling, Frame, Pixels, RGB_COMPONENTS};
 
 /// Fractional bits of a stored conversion coefficient.
 ///
@@ -699,6 +699,68 @@ pub(crate) fn rgb_pixel(frame: &Frame, x: usize, y: usize) -> [u16; 3] {
             ])
         }
     }
+}
+
+/// The R'G'B' code values of the pixels of `frame` at `places`, each a column and a row, as
+/// [`rgb_pixel`] gives them. All codes are read before the first is converted: places far apart
+/// wait for memory, and reads that follow each other closely wait together.
+pub(crate) fn rgb_pixels(frame: &Frame, places: &[(usize, usize)]) -> Vec<[u16; 3]> {
+    let width = frame.width();
+    let chroma_index = |subsampling: ChromaSubsampling| {
+        let (chroma_width, _) = subsampling.chroma_size(width, frame.height());
+        let (across, down) = (subsampling.horizontal_shift(), subsampling.vertical_shift());
+        move |x: usize, y: usize| (y >> down) * chroma_width + (x >> across)
+    };
+    let mut codes: Vec<[u16; 3]> = match frame.pixels() {
+        Pixels::PackedRgb(samples) => {
+            let code = |&(x, y): &(usize, usize)| {
+                let first = (y * width + x) * RGB_COMPONENTS;
+                [samples[first], samples[first + 1], samples[first + 2]]
+            };
+            return places.iter().map(code).collect();
+        }
+        Pixels::PlanarYCbCr {
+            subsampling,
+            y: luma,
+            cb,
+            cr,
+        } => {
+            let chroma_index = chroma_index(*subsampling);
+            let code = |&(x, y): &(usize, usize)| {
+                let chroma = chroma_index(x, y);
+                [luma[y * width + x], cb[chroma], cr[chroma]]
+            };
+            places.iter().map(code).collect()
+        }
+        Pixels::PlanarYCbCr8 {
+            subsampling,
+            y: luma,
+            cb,
+            cr,
+        } => {
+            let chroma_index = chroma_index(*subsampling);
+            let code = |&(x, y): &(usize, usize)| {
+                let chroma = chroma_index(x, y);
+                [luma[y * width + x], cb[chroma], cr[chroma]].map(u16::from)
+            };
+            places.iter().map(code).collect()
+        }
+    };
+    let format = frame.format();
+    let (matrix, range) = (format.colour.matrix, format.colour.range);
+    let table = table8(matrix, range).filter(|_| format.bit_depth.bits() == 8);
+    if let Some(table) = table {
+        for code in &mut codes {
+            let [luma, cb, cr] = *code;
+            *code = add_luma8(luma, table.chroma_offsets(cb, cr)).map(u16::from);
+        }
+    } else {
+        let converter = Converter::new(matrix, range, format.bit_depth);
+        for code in &mut codes {
+            *code = converter.convert(*code);
+        }
+    }
+    codes
 }
 
 /// Sets `out`, which holds `rows * width` pixels in row-major order starting at
@@ -1903,6 +1965,50 @@ mod tests {
     }
 
     #[test]
+    fn single_places_give_the_codes_of_their_rows_in_10_bits_and_in_rgb() {
+        use crate::colour::{ColourDescription, Primaries, Transfer};
+        use crate::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
+
+        let codes = |count: u16, step: u16| (0..count).map(|at| at * step % 1021).collect();
+        let (width, height) = (7, 5);
+        let videos = [
+            (Matrix::Identity, Pixels::PackedRgb(codes(7 * 5 * 3, 37))),
+            (
+                Matrix::Bt2020NonConstant,
+                Pixels::PlanarYCbCr {
+                    subsampling: ChromaSubsampling::Cs420,
+                    y: codes(7 * 5, 37),
+                    cb: codes(4 * 3, 83),
+                    cr: codes(4 * 3, 97),
+                },
+            ),
+        ];
+        for (matrix, pixels) in videos {
+            let format = FrameFormat {
+                width,
+                height,
+                bit_depth: BitDepth::new(10).expect("10 bits"),
+                colour: ColourDescription {
+                    primaries: Primaries::Bt2020,
+                    transfer: Transfer::Pq,
+                    matrix,
+                    range: Range::Full,
+                },
+                field_order: FieldOrder::Progressive,
+            };
+            let timestamp = Timestamp {
+                pts: 0,
+                time_base: TimeBase::new(1, 25).expect("a time base"),
+            };
+            let frame = Frame::new(format, timestamp, pixels).expect("a frame");
+            let mut row = vec![[0_u16; 3]; 7];
+            rgb_row_into(&frame, 3, &mut row);
+            let places = [(6, 3), (0, 3), (3, 3)];
+            assert_eq!(rgb_pixels(&frame, &places), [row[6], row[0], row[3]]);
+        }
+    }
+
+    #[test]
     fn planar_ycbcr8_matches_u16_across_subsampling_and_odd_dimensions() {
         use crate::colour::{ColourDescription, Primaries, Transfer};
         use crate::frame::{
@@ -1982,6 +2088,11 @@ mod tests {
                     rgb_band_into_8(&f16, 0, &mut out16);
                     rgb_band_into_8(&f8, 0, &mut out8);
                     assert_eq!(out8, out16, "{subsampling:?} {width}x{height} {range:?}");
+                    let every: Vec<(usize, usize)> =
+                        (0..w * h).map(|index| (index % w, index / w)).collect();
+                    let whole: Vec<[u16; 3]> = out8.iter().map(|rgb| rgb.map(u16::from)).collect();
+                    assert_eq!(rgb_pixels(&f16, &every), whole);
+                    assert_eq!(rgb_pixels(&f8, &every), whole);
 
                     // Recycle into the pool and verify reuse returns equal-capacity planes.
                     if let Pixels::PlanarYCbCr8 { y, .. } = f8.into_pixels() {

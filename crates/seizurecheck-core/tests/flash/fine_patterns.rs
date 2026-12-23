@@ -219,7 +219,7 @@ pub fn frames_sized(
 /// `frames` frames of `width` by `height` grey pixels at 30 frames per
 /// second, of which `code` gives for a frame and a pixel, counted in row
 /// order, the value from 0 for black to 255 for white.
-fn grey_frames_sized(
+pub fn grey_frames_sized(
     width: u32,
     height: u32,
     frames: u64,

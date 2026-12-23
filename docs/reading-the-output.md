@@ -185,7 +185,8 @@ Where some kind of hazard is not checked yet, the summary and both reports name 
 - Flashes on an object that moves across the picture, in every report. seizurecheck compares each pixel with itself from one
   frame to the next and follows no object. A patch that flashes while it moves is found where
   each pixel it crosses sees enough of its flashes. One that crosses the frame fast enough can
-  pass, though it flashes over more than the area limit.
+  pass, though it flashes over more than the area limit. A large one draws a
+  [warning](#a-possible-flash-on-a-moving-object).
 - Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
   says it is interlaced and the field model did not measure the fields to the end.
   seizurecheck then measures such a frame as decoded, both fields woven into one picture at the
@@ -321,11 +322,34 @@ What to change in the video so a failure or warning goes away is on
 A warning never changes a verdict. It marks something a reader should look at: extended flashing
 under ITU-R BT.1702-3, Ofcom and ISO 9241-391 (frames near the limit that fill at least 80% of a
 five-second span), flashing under the NHK/JBA guideline that stays within the limits only under
-its relaxed tier, patterns that
+its relaxed tier, a [possible flash on a moving object](#a-possible-flash-on-a-moving-object),
+patterns that
 are each within the limit but together over it, stripes seizurecheck did not count, a flowing pattern
 the text exempts, or a pattern that left before it had been on screen for 0.5 s. Each warning gives
 its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
 time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
+
+### A possible flash on a moving object
+
+Every rule set can give this warning. The lit area of the picture came and went more often than the
+flash limit allows, but the places that flashed that often themselves are too few to count. Two
+things look like this: an object that flashes while it moves, and lights in different places that
+flash in turn. seizurecheck follows no object, so it can't tell which it is and gives no verdict on
+it. Look at the passage yourself.
+
+The area is the most that went bright or dark at once, estimated from a sample of the pixels. ITU-R
+BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline warn above a quarter of the frame. WCAG
+2.3.1 and the Trace Center 2024 proposal warn above a tenth of it, because ordinary movement can
+reach their own, much smaller limit. On a small screen or a distant one their own limit can be more
+than a tenth of the frame, and then they warn above that. Where the rule set already fails for
+luminance flashes in the same measurement, or warns of its relaxed tier, a warning that begins and
+ends within a second of those flashes is left out.
+
+A video without this warning can still hold such a flash: a smaller one, one that changes only its
+colour, or two objects that flash against each other. That is why the case stays under
+[what seizurecheck does not check](#what-a-verdict-means).
+[ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) has the method and
+its numbers.
 
 ## Timecodes and frame numbers
 

@@ -159,6 +159,10 @@ pub(crate) fn warning(warning: &Warning) -> String {
         WarningKind::ExtendedFlashing => format!(
             "warning: flashing near the limits for a long stretch, on {area}; changes no verdict"
         ),
+        WarningKind::MovingFlash => format!(
+            "warning: possible flash on a moving object, on {area}; seizurecheck can't judge it, so \
+             it changes no verdict"
+        ),
         WarningKind::RelaxedTier => {
             format!("warning: flashing within the limits only under the relaxed tier, on {area}")
         }

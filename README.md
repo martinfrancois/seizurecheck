@@ -329,7 +329,8 @@ pass can be wrong. For now, seizurecheck leaves out
 ([ADR 0026](docs/adr/0026-version-1-scope-files-in-verdicts-out.md)):
 
 - Flashes on an object that moves across the picture: it compares each pixel with itself and
-  follows no object. Every report names this case ([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)).
+  follows no object. Every report names this case ([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)),
+  and a large one draws a warning ([ADR 0463](docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)).
 - Live sources: screen capture, streams and cameras.
 - Games and apps while they run.
 - Still images and audio.

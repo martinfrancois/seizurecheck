@@ -207,8 +207,9 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
+                        let levels = self.levels_of(cur_frames.iter().map(|(frame, _)| &**frame));
                         let mut cur_iter = cur_frames.into_iter();
-                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
+                        self.commit_all6_p2(prep, p1b_out, &levels, 0, &mut |_, analyzer| {
                             let job = cur_iter.next().expect("frame per batch slot");
                             on_event(
                                 StreamEvent::Frame {
@@ -250,8 +251,9 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
+                        let levels = self.levels_of(cur_frames.iter().map(|(frame, _)| &**frame));
                         let mut cur_iter = cur_frames.into_iter();
-                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
+                        self.commit_all6_p2(prep, p1b_out, &levels, 0, &mut |_, analyzer| {
                             let job = cur_iter.next().expect("frame per batch slot");
                             on_event(
                                 StreamEvent::Frame {
@@ -745,6 +747,7 @@ impl Analyzer {
             self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());
         }
 
+        let levels = self.levels_of(batch.iter().map(|(frame, _)| &**frame));
         let k = plan.frames.len();
         let width = self.frame.width;
         let height = self.frame.height;
@@ -1966,6 +1969,7 @@ impl Analyzer {
             if !self.unresolved {
                 self.drain_async_pattern_bounds(false);
             }
+            self.track_moving_flashes(&levels[f], number, at);
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {

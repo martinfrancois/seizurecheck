@@ -202,6 +202,24 @@ runs in the last second cover more than the rule set's area limit. Four runs are
 second. The time near the limit decides the extended-flashing warning.
 _Avoid_: Close to failing, borderline
 
+**Lit area**:
+The pixels of a frame that turned up last less those that turned down last, each by the critical
+difference from its turning point before, counted since the first frame. Movement leaves it as it
+is, because an object lights as many pixels as it leaves. A flash changes it.
+_Avoid_: Brightness, bright area
+
+**Swing**:
+A rise or a fall of the lit area by more than an area limit, up and down in turn. More swings in a
+second than the transition limit draw the warning for a possible flash on a moving object.
+_Avoid_: Transition, which is a change of one pixel
+
+**Possible flash on a moving object**:
+A stretch of frames whose lit area has more swings in a second than the transition limit, while the
+pixels that see as many transitions themselves are within the area limit. It is an object that
+flashes while it moves, or lights in different places that flash in turn. seizurecheck can't judge
+which, so it draws a warning and never changes a verdict.
+_Avoid_: Moving flash as the name of a finding, motion flash
+
 **Regular pattern**:
 Light and dark stripes that a viewer can clearly tell apart, in any orientation, straight or
 curved, including rows of repeated elements such as dots.
@@ -539,8 +557,8 @@ _Avoid_: Violation, error, hit, incident
 
 **Warning**:
 A finding of a rule set that does not change its verdict, such as extended flashing, flashing
-that stays within the limits only under the relaxed tier of the NHK/JBA guideline, or a flowing
-pattern over a quarter of the frame.
+that stays within the limits only under the relaxed tier of the NHK/JBA guideline, a possible flash
+on a moving object, or a flowing pattern over a quarter of the frame.
 _Avoid_: Soft fail, caution, partial fail
 
 **Viewer warning**:
