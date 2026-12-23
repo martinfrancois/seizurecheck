@@ -38,7 +38,7 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
     DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, Screen, ViewingCondition,
 };
-use seizurecheck_decode::{EmptyFrameSlots, Notes, StartTimecode, TimecodeSource};
+use seizurecheck_decode::{DroppedPictures, EmptyFrameSlots, Notes, StartTimecode, TimecodeSource};
 use seizurecheck_report as report;
 
 use crate::quantity;
@@ -1295,6 +1295,11 @@ pub fn video(
             .start_timecode
             .map(|start| start_timecode(start, clock)),
         colour: colour(format.colour),
+        dropped_pictures: notes
+            .dropped_pictures
+            .as_ref()
+            .map(|dropped| dropped_pictures(dropped, clock))
+            .transpose()?,
         empty_frame_slots: notes
             .empty_frame_slots
             .as_ref()
@@ -1361,6 +1366,19 @@ const fn scan(first: FieldOrder, other: u64) -> report::Scan {
         (FieldOrder::TopFieldFirst, 0) => report::Scan::TopFieldFirst,
         (FieldOrder::BottomFieldFirst, 0) => report::Scan::BottomFieldFirst,
     }
+}
+
+/// The pictures FFmpeg dropped inside the video, at times from the first frame.
+fn dropped_pictures(
+    dropped: &DroppedPictures,
+    clock: Clock,
+) -> Result<report::DroppedPictures, MappingError> {
+    Ok(report::DroppedPictures {
+        count: dropped.count,
+        places: dropped.places,
+        first: clock.time(dropped.first)?,
+        last: clock.time(dropped.last)?,
+    })
 }
 
 /// The slots of the frame rate that hold no frame, at times from the first frame.

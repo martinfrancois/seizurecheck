@@ -13,14 +13,15 @@ use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{Fault, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts};
 use crate::frame_slots::FrameSlots;
 use crate::info::{
-    Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength,
-    VideoInfo,
+    DroppedPictures, Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource,
+    UnstatedLength, VideoInfo,
 };
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::picture_metadata::{
     DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved, matches_decoder_time,
 };
 use crate::plays;
+use crate::sequence_starts::Dropped;
 use crate::shown_delays::{self, ShownDelays};
 use crate::timing::{Clock, StoredTime};
 
@@ -187,6 +188,8 @@ pub struct VideoFile {
     /// The grid of the rate the file states, when it differs from the rate of [`Self::slots`],
     /// so that the report can give that rate when the frames sit on its grid only.
     stated_grid: Option<FrameSlots>,
+    /// The time of the frame yielded last.
+    last: Option<Timestamp>,
     /// Optional reusable pool for decoded frame planes.
     plane_pool: Option<PlanePool>,
 }
@@ -520,6 +523,7 @@ impl VideoFile {
             shown,
             slots: None,
             stated_grid: None,
+            last: None,
             plane_pool: None,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
@@ -584,6 +588,27 @@ impl VideoFile {
             pts,
             time_base: self.clock.time_base(),
         })
+    }
+
+    /// Notes the pictures FFmpeg dropped up to the frame yielded last, at the time of that frame
+    /// where they are more than before.
+    fn note_dropped(&mut self, dropped: Dropped) {
+        let before = self.notes.dropped_pictures;
+        let Some(here) = self.last else {
+            return;
+        };
+        self.notes.dropped_pictures = (dropped.pictures > 0).then(|| {
+            let last = match before {
+                Some(before) if dropped.pictures <= before.count => before.last,
+                _ => here,
+            };
+            DroppedPictures {
+                count: dropped.pictures,
+                places: dropped.places,
+                first: before.map_or(last, |before| before.first),
+                last,
+            }
+        });
     }
 
     fn here(&self) -> Position {
@@ -700,6 +725,12 @@ impl VideoFile {
             > self.clock.placed().map_or(0, |placed| placed.count);
         self.clock = clock;
         self.shown = shown;
+        let timestamp = Timestamp {
+            pts,
+            time_base: self.clock.time_base(),
+        };
+        self.last = Some(timestamp);
+        self.note_dropped(facts.dropped);
         for grid in [self.slots.as_mut(), self.stated_grid.as_mut()]
             .into_iter()
             .flatten()
@@ -718,10 +749,6 @@ impl VideoFile {
             .fixed
             .plan
             .read(picture, self.fixed.reading, self.plane_pool.as_ref())?;
-        let timestamp = Timestamp {
-            pts,
-            time_base: self.clock.time_base(),
-        };
         let frame = Frame::new(self.info.format, timestamp, read.pixels)
             .map_err(|error| DecodeError::Frame { position, error })?;
         self.notes.transparent_frames += u64::from(read.transparent);
@@ -845,6 +872,11 @@ impl VideoFile {
                 Some(picture) => return self.frame(&picture, discard),
                 None if self.repeat()? => {}
                 None => {
+                    let dropped = self
+                        .source
+                        .as_ref()
+                        .map(Source::dropped_at_a_sequence_start);
+                    self.note_dropped(dropped.unwrap_or_default());
                     let missing = self.source.as_ref().and_then(Source::missing_at_the_end);
                     if let Some(unstated) = &mut self.notes.unstated_length {
                         unstated.missing_at_the_end = missing;

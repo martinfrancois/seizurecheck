@@ -788,6 +788,9 @@ fn check_using(
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
     let start_left_out = video.start_left_out.map(|start| start.in_words());
+    let dropped_pictures = video
+        .dropped_pictures
+        .map(|dropped| dropped.in_words(limited.is_some()));
     let mut unchecked = match &fields {
         FieldMeasurement::Measured(fields) if fields.stopped.is_none() => {
             not_checked(false).into_iter().map(str::to_owned).collect()
@@ -1091,6 +1094,7 @@ fn check_using(
                         not_checked: &unchecked,
                         time_range: stated,
                         start_left_out: start_left_out.as_deref(),
+                        dropped_pictures: dropped_pictures.as_deref(),
                         full_report: match (&check.html, automatic) {
                             (Html::At(html), _) => {
                                 summary::FullReport::At(html.display().to_string())

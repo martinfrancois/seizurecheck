@@ -77,6 +77,8 @@ fn only_the_fixtures_with_gaps_in_frame_times_have_empty_slots() {
             // Cut at both ends, and no packet holds the frame at 136,800 ticks.
             ("cut-at-both-ends.ts".to_owned(), 1),
             ("h264-missing-frame.mkv".to_owned(), 1),
+            // FFmpeg drops the three pictures before the join.
+            ("hevc-joined-at-a-broken-link.ts".to_owned(), 3),
             // Picture 12 lasts two periods, so the slot after it holds no frame.
             ("prores-field-patch-two-durations.mov".to_owned(), 1),
             // Two HLS segments of 9 frames joined without the one between them.

@@ -99,6 +99,9 @@ pub struct Context<'a> {
     /// The start of the video that was left out, as [`seizurecheck_report::StartLeftOut::in_words`]
     /// gives it.
     pub start_left_out: Option<&'a str>,
+    /// The pictures FFmpeg dropped inside the video, as
+    /// [`seizurecheck_report::DroppedPictures::in_words`] gives them.
+    pub dropped_pictures: Option<&'a str>,
     /// Where the HTML report went.
     pub full_report: FullReport,
 }
@@ -115,6 +118,9 @@ pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
     // Nor does one for a recording whose start predicts from pictures the file does not hold.
     if let Some(start) = context.start_left_out {
         labelled(&mut text, "Left out", start);
+    }
+    if let Some(dropped) = context.dropped_pictures {
+        labelled(&mut text, "Left out", dropped);
     }
     text.push('\n');
     for row in &rows.lines {

@@ -28,6 +28,7 @@ use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
 use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
+use crate::sequence_starts::{Dropped, SequenceStarts};
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
 /// The video and sequence parameter sets, which together state the frame rate of a slice.
@@ -108,12 +109,48 @@ pub(crate) struct ColourDescriptions {
     /// How many pictures that depend on pictures before the first random access picture FFmpeg
     /// left out after it.
     leading_left_out: u64,
+    /// What FFmpeg drops where a coded video sequence starts inside the stream.
+    sequence_starts: SequenceStarts,
     transfers: Transfers,
     /// Whether a picture of the base layer was read.
     picture_read: bool,
     /// Whether a unit that ends a sequence came after the last picture, so that a clean random
-    /// access picture starts a new one (`last_eos` in `libavcodec/hevc/hevcdec.c`).
+    /// access picture starts a new one.
     after_end: bool,
+    /// Where FFmpeg takes the units that end a sequence to be.
+    ends: Ends,
+}
+
+/// Which clean random access pictures FFmpeg takes for the start of a sequence. A unit that ends a
+/// sequence counts for its own packet where no other unit comes before it, and for the next packet
+/// alone otherwise (`decode_nal_units` in `libavcodec/hevc/hevcdec.c`).
+#[derive(Clone, Copy, Debug, Default)]
+struct Ends {
+    /// Whether a sequence ended before this packet (`last_eos`).
+    before: bool,
+    /// Whether a sequence ends inside this packet (`eos`).
+    inside: bool,
+    /// Whether this packet has had a unit of another kind (`eos_at_start` is 0).
+    other_unit: bool,
+}
+
+impl Ends {
+    fn packet(&mut self) {
+        *self = Self {
+            before: self.inside,
+            ..Self::default()
+        };
+    }
+
+    fn unit(&mut self, ends: bool) {
+        if !ends {
+            self.other_unit = true;
+        } else if self.other_unit {
+            self.inside = true;
+        } else {
+            self.before = true;
+        }
+    }
 }
 
 impl ColourDescriptions {
@@ -131,9 +168,11 @@ impl ColourDescriptions {
             leading_shown: false,
             random_access_pictures: 0,
             leading_left_out: 0,
+            sequence_starts: SequenceStarts::default(),
             transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
+            ends: Ends::default(),
         };
         descriptions.configure(configuration);
         descriptions
@@ -155,6 +194,8 @@ impl ColourDescriptions {
     /// Reads a packet of the stream. An error once a slice of the base layer, in this packet or
     /// one before, reaches a set that describes the colours in another way than the first.
     pub(crate) fn packet(&mut self, data: &[u8]) -> Result<(), Mixed> {
+        self.sequence_starts.packet();
+        self.ends.packet();
         let size = self.length_size;
         if size == 0 {
             units(data, split_at_start_codes).for_each(|unit| self.unit(unit, false));
@@ -188,7 +229,8 @@ impl ColourDescriptions {
     fn take_place(
         &mut self,
         unit: Unit,
-        fields: Option<((bool, u32), OrderFields)>,
+        slice_fields: Option<(bool, u32)>,
+        order: Option<OrderFields>,
         bits: &mut Bits,
     ) {
         /// The last type of a picture that later pictures of its temporal layer do not depend
@@ -200,28 +242,30 @@ impl ColourDescriptions {
             self.random_access_pictures += 1;
         }
         if unit.starts {
+            self.sequence_starts.start();
             self.display_order.start_sequence(None);
             self.leading_shown = false;
         } else if RANDOM_ACCESS_SLICES.contains(&unit.kind) {
             self.leading_shown = true;
         }
+        // `None` where the header cannot be read as far as the flag.
+        let stated = slice_fields.and_then(|(output_flag_present, extra_bits)| {
+            bits.skip(extra_bits)?;
+            let _slice_type = bits.unsigned()?;
+            Some(!output_flag_present || bits.take(1)? == 1)
+        });
+        let shown = stated.unwrap_or(true);
         if skipped_leading && !self.leading_shown {
-            if self.random_access_pictures == 1 {
+            if self.random_access_pictures > 1 {
+                self.sequence_starts.skipped(shown);
+            } else if shown {
                 self.leading_left_out += 1;
             }
             return;
         }
-        let Some(((output_flag_present, extra_bits), order)) = fields else {
-            self.display_order.take_unknown();
-            return;
-        };
-        let read = (|| {
-            bits.skip(extra_bits)?;
-            let _slice_type = bits.unsigned()?;
-            // A picture that is not output still has its place on the steps of the stream.
-            if output_flag_present {
-                let _output = bits.take(1)?;
-            }
+        self.sequence_starts.picture(shown);
+        // A picture that is not output still has its place on the steps of the stream.
+        let low = stated.zip(order).and_then(|(_, order)| {
             if order.separate_colour_planes {
                 let _colour_plane = bits.take(2)?;
             }
@@ -230,9 +274,9 @@ impl ColourDescriptions {
             } else {
                 bits.take(order.count_bits)?
             };
-            Some(low)
-        })();
-        let Some(low) = read else {
+            Some((low, order.count_bits))
+        });
+        let Some((low, count_bits)) = low else {
             self.display_order.take_unknown();
             return;
         };
@@ -242,7 +286,7 @@ impl ColourDescriptions {
         let place = if unit.starts {
             self.order_count.start_at(low)
         } else {
-            self.order_count.value(low, order.count_bits, keep)
+            self.order_count.value(low, count_bits, keep)
         };
         self.display_order.take(place);
     }
@@ -253,6 +297,16 @@ impl ColourDescriptions {
     /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
     pub(crate) fn leading_left_out(&self) -> u64 {
         self.leading_left_out
+    }
+
+    /// What FFmpeg drops where a coded video sequence starts after the first picture.
+    pub(crate) fn sequence_starts(&mut self) -> &mut SequenceStarts {
+        &mut self.sequence_starts
+    }
+
+    /// What FFmpeg dropped before the frame returned last where a coded video sequence starts.
+    pub(crate) fn dropped_at_a_sequence_start(&self) -> Dropped {
+        self.sequence_starts.dropped()
     }
 
     /// An error once the alternative transfer characteristics messages read so far can give a
@@ -287,6 +341,10 @@ impl ColourDescriptions {
             return;
         }
         let base_layer = layer == 0;
+        let ends_sequence = kind == END_OF_SEQUENCE || kind == END_OF_STREAM;
+        if !configuration {
+            self.ends.unit(ends_sequence);
+        }
         let payload = without_emulation_prevention(payload);
         let mut bits = Bits::new(&payload);
         if kind == VIDEO_PARAMETER_SET {
@@ -305,7 +363,7 @@ impl ColourDescriptions {
             } else {
                 self.transfers.unit(&payload);
             }
-        } else if kind == END_OF_SEQUENCE || kind == END_OF_STREAM {
+        } else if ends_sequence {
             self.after_end = true;
         } else if base_layer && SLICES.iter().any(|slices| slices.contains(&kind)) {
             self.slice(kind, *second, &mut bits);
@@ -338,10 +396,15 @@ impl ColourDescriptions {
         let starts_picture = bits.take(1) == Some(1);
         // A clean random access picture starts a coded video sequence when it is the first
         // picture or follows the end of one.
-        let starts = SEQUENCE_STARTS.contains(&kind)
-            || (kind == CRA_NUT && (!self.picture_read || self.after_end));
+        let starts_after = |ended: bool| {
+            SEQUENCE_STARTS.contains(&kind) || (kind == CRA_NUT && (!self.picture_read || ended))
+        };
+        // FFmpeg overlooks some ends. What it does with the pictures follows its own rule, and a
+        // sequence that lacks its message counts wherever the stream starts one.
+        let starts = starts_after(self.ends.before);
+        let starts_by_the_stream = starts || starts_after(self.after_end);
         if starts_picture {
-            self.transfers.picture(starts);
+            self.transfers.picture(starts_by_the_stream);
             self.picture_read = true;
             self.after_end = false;
         }
@@ -360,10 +423,8 @@ impl ColourDescriptions {
                 temporal_id: (second & 0b111) - 1,
                 starts,
             };
-            let fields = picture_set
-                .and_then(|picture_set| picture_set.slice_fields)
-                .zip(set.and_then(|set| set.order));
-            self.take_place(unit, fields, bits);
+            let slice_fields = picture_set.and_then(|picture_set| picture_set.slice_fields);
+            self.take_place(unit, slice_fields, set.and_then(|set| set.order), bits);
         }
         if let Some(set) = set {
             self.descriptions.take(set.description);
@@ -1002,8 +1063,8 @@ mod tests {
                 starts,
             };
             let header = from_bits(header);
-            let fields = Some(((output_flag, extra_bits), order));
-            descriptions.take_place(unit, fields, &mut Bits::new(&header));
+            let slice_fields = Some((output_flag, extra_bits));
+            descriptions.take_place(unit, slice_fields, Some(order), &mut Bits::new(&header));
         }
         descriptions.display_order.places()
     }
@@ -1070,6 +1131,87 @@ mod tests {
             let packet = with_start_codes(&[vec![end << 1, 1], clean.clone()]);
             descriptions.packet(&packet).unwrap();
             assert_eq!(descriptions.transfers(), Err(MISSING));
+        }
+    }
+
+    const TRAIL: &str = "1 1 011 1 00000100 1";
+    const NOT_SHOWN: &str = "1 1 011 0 00000100 1";
+    /// The start of the header of a random access picture has one flag more.
+    const RANDOM_ACCESS: &str = "1 0 1 011 1 00000100 1";
+    const NO_OUTPUT_BEFORE: &str = "1 1 1 011 1 00000100 1";
+
+    /// What counts as dropped of packets of units, given as their type and the bits after the
+    /// unit's header, once the frames of the packets `returned` have come back. The picture
+    /// parameter set says that each slice header holds `pic_output_flag`.
+    fn dropped(packets: &[&[(u8, &str)]], returned: &[u64]) -> (u64, u64) {
+        let picture_set = [
+            vec![PICTURE_PARAMETER_SET << 1, 1],
+            from_bits("1 1 0 1 000 1"),
+        ]
+        .concat();
+        let configuration = with_start_codes(&[set_without_colours(), picture_set]);
+        let mut descriptions = ColourDescriptions::new(&configuration);
+        for packet in packets {
+            let units: Vec<Vec<u8>> = packet
+                .iter()
+                .map(|&(kind, bits)| [vec![kind << 1, 1], from_bits(bits)].concat())
+                .collect();
+            descriptions.packet(&with_start_codes(&units)).unwrap();
+        }
+        for &packet in returned {
+            descriptions.sequence_starts().returned(packet);
+        }
+        let dropped = descriptions.dropped_at_a_sequence_start();
+        (dropped.pictures, dropped.places)
+    }
+
+    #[test]
+    fn an_idr_picture_that_discards_the_waiting_pictures_drops_those_that_are_shown() {
+        let packets: [&[(u8, &str)]; 4] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            &[(TRAIL_R, TRAIL)],
+            &[(TRAIL_R, NOT_SHOWN)],
+            &[(IDR_W_RADL, NO_OUTPUT_BEFORE)],
+        ];
+        assert_eq!(dropped(&packets, &[1, 4]), (1, 1));
+        assert_eq!(dropped(&packets, &[1, 2, 4]), (0, 0));
+    }
+
+    #[test]
+    fn a_skipped_leading_picture_that_is_not_shown_is_not_dropped() {
+        let packets: [&[(u8, &str)]; 4] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            &[(BLA_W_LP, RANDOM_ACCESS)],
+            &[(RASL_N, NOT_SHOWN)],
+            &[(RASL_R, TRAIL)],
+        ];
+        assert_eq!(dropped(&packets, &[1, 2]), (1, 1));
+        // At the start of the stream they belong to the pictures left out there.
+        assert_eq!(dropped(&packets[1..], &[1]), (0, 0));
+    }
+
+    #[test]
+    fn an_end_of_a_sequence_counts_where_ffmpeg_takes_it_for_one() {
+        const DELIMITER: (u8, &str) = (35, "010 1");
+        let idr: &[(u8, &str)] = &[(IDR_W_RADL, RANDOM_ACCESS)];
+        let clean = (CRA_NUT, RANDOM_ACCESS);
+        let leading: &[(u8, &str)] = &[(RASL_N, TRAIL)];
+        for end in [(END_OF_SEQUENCE, ""), (END_OF_STREAM, "")] {
+            // At the start of the packet, or behind the picture of the packet before.
+            assert_eq!(
+                dropped(&[idr, &[end, DELIMITER, clean], leading], &[1, 2]),
+                (1, 1)
+            );
+            let ended = [idr[0], end];
+            assert_eq!(dropped(&[&ended, &[clean], leading], &[1, 2]), (1, 1));
+            // Behind another unit it counts for the next packet, which has no such picture.
+            let behind: &[(u8, &str)] = &[DELIMITER, end, clean];
+            assert_eq!(dropped(&[idr, behind, leading], &[1, 3, 2]), (0, 0));
+            // A packet that holds the end alone counts for itself.
+            assert_eq!(
+                dropped(&[idr, &[end], &[clean], leading], &[1, 4, 3]),
+                (0, 0)
+            );
         }
     }
 
