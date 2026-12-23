@@ -23,6 +23,12 @@ same rule.
 Narrowed by [ADR 0464](0464-a-change-of-markdown-alone-is-checked-on-linux-only.md): for a change of
 Markdown alone, the macOS and Windows checks pass without running their parts.
 
+Narrowed by [ADR 0470](0470-a-draft-pull-request-is-checked-on-linux-only.md): on a draft, which
+cannot be merged, the macOS and Windows checks fail without running their parts.
+
+Narrowed by [ADR 0471](0471-a-release-that-changes-only-the-version-runs-no-part.md): for a release
+that changes only the version and the changelog, the three checks pass without running their parts.
+
 ## Context and Problem Statement
 
 While the repository was private, hosted minutes were scarce, so the macOS and Windows jobs of

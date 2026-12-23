@@ -423,7 +423,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0305](adr/0305-the-complete-check-takes-the-test-memory-limit-from-the-machine.md): the complete check takes the test memory limit from the machine
 - [ADR 0447](adr/0447-an-8k-video-is-tested-under-the-trace-proposal-alone.md): an 8K video is tested in CI under the Trace proposal alone, against the same pictures at 3840 by 2160, and measured once under WCAG 2.3.1 too
 - [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
-- [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree
+- [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree, narrowed by ADR 0471
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development
 - [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
@@ -964,9 +964,13 @@ How the work is run:
   say to merge
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
   the public repository requires the three platform jobs before a merge, narrowed by ADR 0373,
-  ADR 0416, ADR 0417 and ADR 0464
+  ADR 0416, ADR 0417, ADR 0464, ADR 0470 and ADR 0471
 - [ADR 0464](adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md): a change of Markdown
   alone is checked on Linux only
+- [ADR 0470](adr/0470-a-draft-pull-request-is-checked-on-linux-only.md): a draft pull request is
+  checked on Linux only
+- [ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md): a release that
+  changes only the version runs no part
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
   run the checks in parts side by side, and `Check on <os>` passes when every part passed,
   narrowed by ADR 0411 and ADR 0464
