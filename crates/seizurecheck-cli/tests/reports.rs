@@ -4400,3 +4400,75 @@ fn a_file_without_a_timecode_gives_frames_and_no_timecode() {
     assert!(!summary.contains("timecode"), "{summary}");
     assert!(!html.contains("timecode"), "{html}");
 }
+
+#[test]
+fn the_pictures_dropped_where_a_file_joins_two_recordings_are_said() {
+    let id = "pictures-dropped-at-a-sequence-start";
+    let joined = fixture("hevc-joined-after-an-end-of-sequence.hevc");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), joined.as_os_str()]);
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
+    let report = json(&output);
+    let dropped = &report["video"]["dropped_pictures"];
+    assert_eq!(dropped["count"], 5, "{dropped}");
+    assert_eq!(dropped["places"], 1, "{dropped}");
+    // Frames 0 to 6 come before the join.
+    assert_eq!(dropped["first"]["seconds"], 0.28, "{dropped}");
+    assert_eq!(dropped["last"], dropped["first"], "{dropped}");
+    for entry in report["rule_sets"].as_array().expect("a list") {
+        let interpretation = entry["interpretations"]
+            .as_array()
+            .expect("a list of interpretations")
+            .iter()
+            .find(|interpretation| interpretation["id"] == id)
+            .unwrap_or_else(|| panic!("{} lacks {id}", entry["id"]));
+        assert_eq!(
+            interpretation["title"],
+            "FFmpeg dropped 5 pictures of the video at the start of a sequence inside it, as a file \
+             has where it joins two recordings: pictures that predict from pictures before that \
+             place, or that still waited to be shown when it came. seizurecheck did not analyse \
+             them. A player may show them."
+        );
+    }
+
+    let summary_of = |file: &std::path::Path| {
+        stdout(&seizurecheck([file.as_os_str()]))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let summary = summary_of(&joined);
+    assert!(
+        summary.contains(
+            "Left out 5 pictures that FFmpeg dropped at 0:00.28, where the video goes on with a new \
+             sequence, as a file has where it joins two recordings. They predict from pictures \
+             before that place or still waited to be shown when it came. A player may show them, and \
+             the verdicts say nothing about them."
+        ),
+        "{summary}"
+    );
+
+    // The checked part starts after the join.
+    let range = ["--from".as_ref(), "0.4".as_ref(), joined.as_os_str()];
+    let summary = stdout(&seizurecheck(range));
+    let summary = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        summary.contains(
+            "the verdicts say nothing about them. The count starts at the start of the video, not at \
+             the start of the time range."
+        ),
+        "{summary}"
+    );
+
+    let whole = fixture("hevc-open-groups.ts");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), whole.as_os_str()]);
+    let report = json(&output);
+    assert!(report["video"]["dropped_pictures"].is_null());
+    for entry in report["rule_sets"].as_array().expect("a list") {
+        assert!(!interpretation_ids(entry).iter().any(|found| found == id));
+    }
+    assert!(!summary_of(&whole).contains("Left out"));
+}

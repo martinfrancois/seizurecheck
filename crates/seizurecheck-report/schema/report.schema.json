@@ -357,6 +357,38 @@
         "denominator"
       ]
     },
+    "DroppedPictures": {
+      "description": "The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after the\nfirst: leading pictures that can predict from pictures before that place, and pictures that still\nwaited to be shown when it came. Why:\n`docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "description": "How many pictures were dropped.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "first": {
+          "description": "The time of the first frame after the first of these places, or of the last frame where\nnone comes after it.",
+          "$ref": "#/$defs/Time"
+        },
+        "last": {
+          "description": "The same for the last of these places, equal to `first` for one place.",
+          "$ref": "#/$defs/Time"
+        },
+        "places": {
+          "description": "At how many places.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "count",
+        "places",
+        "first",
+        "last"
+      ]
+    },
     "EmptyFrameSlots": {
       "description": "The slots of the grid of a video's frame rate that hold no frame, while the frames around\nthem sit on that grid. Each such slot lost its frame, or shows the frame before it for\nlonger. A file can lose a frame and still decode without an error, and a lost frame can be\none that flashes, so a pass says nothing about these slots. Why:\n`docs/adr/0206-frame-slots-that-hold-no-frame-are-named-in-the-report.md`.",
       "type": "object",
@@ -1684,6 +1716,17 @@
         "container": {
           "description": "FFmpeg's name for the container format, for example `mxf` or `mov,mp4,m4a,3gp,3g2,mj2`.",
           "type": "string"
+        },
+        "dropped_pictures": {
+          "description": "The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after\nthe first, as where a file joins two recordings. The verdicts say nothing about them. Null\nwhen it dropped none there, and for any other codec.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DroppedPictures"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "duration": {
           "description": "From the start of the first frame to the end of the last, or null when decoding stopped\nafter a time range that ended before the file did.",

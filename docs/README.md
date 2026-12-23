@@ -760,6 +760,9 @@ Platform, language and decoding:
 - [ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md):
   an H.264 or HEVC recording that starts inside a longer stream is analysed from its first random
   access picture, and the report names the packets and leading pictures left out
+- [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
+  HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
+  pictures FFmpeg dropped and when
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors, narrowed by ADR 0395
 - [ADR 0395](adr/0395-frame-threaded-decoding-with-single-thread-fallback.md): opt-in frame threads

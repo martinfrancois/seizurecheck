@@ -10,9 +10,9 @@ use seizurecheck_report::{
     Still, Time, UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
-    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
-    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked, number,
-    one_to_seven_seconds, still, time, video, wcag,
+    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
+    itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked,
+    number, one_to_seven_seconds, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -1260,6 +1260,56 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
     let header = &html[..html.find("</header>").expect("a header")];
     assert!(header.contains(note), "{header}");
     assert!(!self::html().contains("slots of that grid"));
+}
+
+#[test]
+fn says_under_the_heading_which_pictures_were_dropped_inside_the_video() {
+    let header_of = |dropped| {
+        let mut video = video();
+        video.dropped_pictures = dropped;
+        let html = Report::new(
+            "0.1.0",
+            input(),
+            video,
+            default_viewing_condition(),
+            vec![],
+            vec![itu(), wcag(), nhk()],
+        )
+        .expect("the example report is consistent")
+        .to_html(&stills())
+        .expect("the stills match failures");
+        html[..html.find("</header>").expect("a header")].to_owned()
+    };
+    assert!(!header_of(None).contains("FFmpeg dropped"));
+    for (count, places, words) in [
+        (
+            1,
+            1,
+            "Left out: 1 picture that FFmpeg dropped at 0:00.36, where the video goes on with a new \
+             sequence, as a file has where it joins two recordings. It predicts from a picture \
+             before that place or still waited to be shown when it came. A player may show it, and \
+             the verdicts say nothing about it.",
+        ),
+        (
+            3,
+            1,
+            "Left out: 3 pictures that FFmpeg dropped at 0:00.36, where the video goes on with a \
+             new sequence, as a file has where it joins two recordings. They predict from pictures \
+             before that place or still waited to be shown when it came. A player may show them, \
+             and the verdicts say nothing about them.",
+        ),
+        (
+            1200,
+            2,
+            "pictures that FFmpeg dropped at 2 places where the video goes on with a new sequence, \
+             the first at 0:00.36 and the last at 0:00.72, as a file has where it joins two \
+             recordings. They predict from pictures before such a place or still waited to be shown \
+             when it came.",
+        ),
+    ] {
+        let header = header_of(Some(dropped_pictures(count, places)));
+        assert!(header.contains(words), "{header}");
+    }
 }
 
 #[test]

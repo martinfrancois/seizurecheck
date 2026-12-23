@@ -66,6 +66,7 @@ pub fn interpretations(
     found.extend(last_picture_left_out(notes));
     found.extend(left_out_before_the_first_random_access_picture(notes));
     found.extend(leading_pictures_left_out(notes));
+    found.extend(dropped_pictures(notes));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -505,6 +506,32 @@ fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
     ))
 }
 
+/// The pictures FFmpeg dropped where a coded video sequence starts inside an HEVC video.
+fn dropped_pictures(notes: &Notes) -> Option<Interpretation> {
+    notes.dropped_pictures.map(|dropped| {
+        let one = dropped.count == 1;
+        interpretation(
+            "pictures-dropped-at-a-sequence-start",
+            "the pictures FFmpeg drops where a sequence starts inside the video left out",
+            format!(
+                "FFmpeg dropped {} of the video at {}, as a file has where it joins two \
+                 recordings: pictures that predict from pictures before that place, or that still \
+                 waited to be shown when it came. seizurecheck did not analyse {}. A player may \
+                 show {}.",
+                count(dropped.count, "picture", "pictures"),
+                if dropped.places == 1 {
+                    "the start of a sequence inside it".to_owned()
+                } else {
+                    format!("the starts of {} sequences inside it", dropped.places)
+                },
+                if one { "it" } else { "them" },
+                if one { "it" } else { "them" },
+            ),
+            "docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md",
+        )
+    })
+}
+
 /// An interpretation of the decoder, with the reading it applies in the few words that the
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which seizurecheck does not do, see
@@ -559,8 +586,8 @@ mod tests {
 
     use seizurecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
     use seizurecheck_decode::{
-        LeadingPictures, Notes, Options, PlacedFrames, PlayCount, Rational, VideoFile, VideoInfo,
-        ZeroStuffing,
+        DroppedPictures, LeadingPictures, Notes, Options, PlacedFrames, PlayCount, Rational,
+        VideoFile, VideoInfo, ZeroStuffing,
     };
     use seizurecheck_report::Interpretation;
 
@@ -623,6 +650,12 @@ mod tests {
             rounded_frame_delays: 6,
             lengthened_frame_delays: 12,
             empty_frame_slots: None,
+            dropped_pictures: Some(DroppedPictures {
+                count: 15,
+                places: 2,
+                first: at(3_600),
+                last: at(7_200),
+            }),
             frame_rate_held: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
@@ -656,6 +689,7 @@ mod tests {
                 "cut-last-picture-left-out",
                 "start-before-the-first-random-access-picture-left-out",
                 "leading-pictures-left-out",
+                "pictures-dropped-at-a-sequence-start",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",

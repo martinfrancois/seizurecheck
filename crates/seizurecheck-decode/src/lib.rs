@@ -51,6 +51,7 @@ pub mod pixel_shape;
 mod plays;
 mod png;
 mod presentation;
+mod sequence_starts;
 mod shown_delays;
 mod stated_length;
 mod stated_rates;
@@ -62,8 +63,8 @@ mod video_file;
 pub use colour::ColourTags;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, EmptyFrameSlots, LeadingPictures, Notes, PlacedFrames, PlayCount, Rational,
-    StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
+    Crop, DroppedPictures, EmptyFrameSlots, LeadingPictures, Notes, PlacedFrames, PlayCount,
+    Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;

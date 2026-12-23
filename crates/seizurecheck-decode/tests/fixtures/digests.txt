@@ -414,7 +414,13 @@ cb84c69f48a9ce35126c2621b58c211e7b6f3464c8c6eb2634dcd8ee1438caa2  hevc-bursts-at
 1640e1402c0f706619ad53af5dee3845919060e1d966a6dcaa8a5999c120f35e  hevc-bursts-at-120000-over-1001.mp4
 167d6ac9cb270dd8d1b84d0dcab1e5f9cebe58a1ba31c1252b6a08926942d9fa  hevc-closed-groups-cut-inside.ts
 a7f33b67388e204284945c7ad43cd82d91ca78ebbcd385db6a1641de60ca42ec  hevc-closed-groups.ts
+c4a6cd54ac642dbc0c33d78fd5886e81d11596af9eacb381b1c3bc735fe20661  hevc-end-of-sequence-behind-a-delimiter.hevc
 6a746556dbcd856275906564b9d2811895ddf565a307e475ad4bc8190f4bc06a  hevc-hlg-message-every-sequence.mp4
+55f2718bf9b06d155779f7b16ab2574a73327f4d86bfd2857750b48f496426d5  hevc-joined-after-an-end-of-sequence.hevc
+195425ba0e5021b09bf7d99c9b4ba0761337209dfa82ac04f75f7673ff2183b3  hevc-joined-at-a-broken-link.hevc
+dc80e6b560ecbc1fa87d9f6c8e23105bbe1670c4e99f27a0f29b129841f04e44  hevc-joined-at-a-broken-link.ts
+5354857c91b5f65b011c50e25d224c633dd189aa7ce5eca83b3555daaf9b63c7  hevc-joined-before-the-start-of-the-edit.mp4
+e27a7e8a3f0781f258da944d5b0a79165986caf3fc97ce0bce2e8da81f353c7b  hevc-joined-behind-the-end-of-the-edit.mp4
 refused  hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc
 04f0148462dc613cda903d6e0c95f7eb9b71aa937b4706bed02ae9c2e4ffc2be  hevc-open-groups-cut-inside.ts
 2de7059664459289da2f49234f3df1c1014681d49a9d398f02d2eb4a9ff0dbd4  hevc-open-groups.ts

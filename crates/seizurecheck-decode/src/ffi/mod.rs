@@ -52,6 +52,7 @@ use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::orientation::{DisplayMatrix, Turns};
 use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
+use crate::sequence_starts::Dropped;
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
@@ -347,6 +348,8 @@ pub(crate) struct FrameFacts {
     pub(crate) pixel_shape: PixelShape,
     /// Whether the colour components are already multiplied by the opacity.
     pub(crate) premultiplied: bool,
+    /// What FFmpeg dropped before the frame where a coded video sequence starts.
+    pub(crate) dropped: Dropped,
 }
 
 /// The primaries the bindings have an enumerator for. FFmpeg knows a few more, which the
@@ -1864,6 +1867,15 @@ impl Source {
         }
     }
 
+    /// What FFmpeg dropped so far where a coded video sequence starts inside an HEVC stream. Why:
+    /// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+    pub(crate) fn dropped_at_a_sequence_start(&self) -> Dropped {
+        match &self.packet_rule {
+            PacketRule::Hevc(descriptions) => descriptions.dropped_at_a_sequence_start(),
+            _ => Dropped::default(),
+        }
+    }
+
     /// How many pictures are missing from a hole in display order near the end of the packets
     /// read so far, for H.264, HEVC and MPEG-1 and MPEG-2 video. `None` when there is none, the
     /// order cannot tell, or the codec is another. Why:
@@ -2168,6 +2180,9 @@ impl Source {
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
                     }
+                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
+                        descriptions.sequence_starts().returned(packet_of(&frame));
+                    }
                     let mut picture = self.picture(frame)?;
                     if self.first_picture == FirstPicture::Awaited {
                         self.first_picture = FirstPicture::Returned;
@@ -2179,6 +2194,9 @@ impl Source {
                     self.check()?;
                     if self.awaited_grey_b.is_some() {
                         return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
+                    }
+                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
+                        descriptions.sequence_starts().end();
                     }
                     if let Some((pts, picture)) = self.mpeg_timestamps.as_ref().and_then(|times| {
                         times
@@ -2408,6 +2426,21 @@ impl Source {
         colours.map_err(PacketFault::NotRead)
     }
 
+    /// Tells the count of dropped HEVC pictures whether the edit list shows the picture of `packet`,
+    /// the next one it takes.
+    fn compare_with_the_edit_list(&mut self, packet: &Packet) {
+        if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
+            let in_edits = self
+                .edited
+                .as_ref()
+                .zip(packet.pts())
+                .map(|(edited, time)| edited.shows(time));
+            descriptions
+                .sequence_starts()
+                .next_in_edits(in_edits.unwrap_or_default());
+        }
+    }
+
     /// Reads the next packet of the video stream and holds it. `false` is the end of the file.
     fn hold_next(&mut self) -> Result<bool, Fault> {
         loop {
@@ -2486,6 +2519,7 @@ impl Source {
                         }
                         Some(stream_start::Packet::Send) | None => {}
                     }
+                    self.compare_with_the_edit_list(&packet);
                     Self::check_packet_rule(&mut self.packet_rule, &packet, self.multi_threaded)
                         .map_err(|fault| match fault {
                             PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),
@@ -2493,6 +2527,9 @@ impl Source {
                         })?;
                     if let Err(unstated) = self.stated_rates() {
                         return Err(self.not_read(unstated.to_string()));
+                    }
+                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
+                        number(&mut packet, descriptions.sequence_starts().number());
                     }
                     let h264 = match &self.packet_rule {
                         PacketRule::H264(numbers) if self.mpeg_timestamps.is_some() => {
@@ -2775,6 +2812,7 @@ impl Source {
             repeated_fields,
             pixel_shape,
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
+            dropped: self.dropped_at_a_sequence_start(),
         };
         if let Some(timestamps) = &mut self.mpeg_timestamps {
             let transformed = self
@@ -3394,6 +3432,21 @@ fn stated(
     stated_length::statement(path, opened)
 }
 
+/// Gives a packet a number, which FFmpeg copies to the frame it decodes from it.
+fn number(packet: &mut Packet, number: u64) {
+    let number = usize::try_from(number).unwrap_or(usize::MAX);
+    // SAFETY: the packet is valid, and `opaque` is the caller's field. FFmpeg copies the value and
+    // never reads through it.
+    unsafe { (*packet.as_mut_ptr()).opaque = std::ptr::without_provenance_mut(number) };
+}
+
+/// The number [`number`] gave the packet of a frame.
+fn packet_of(frame: &Video) -> u64 {
+    // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid. The value is
+    // only read as a number.
+    unsafe { (*frame.as_ptr()).opaque.addr() as u64 }
+}
+
 /// Opens a decoder for a stream whose error messages go to `sink`.
 ///
 /// # Safety
@@ -3450,6 +3503,11 @@ unsafe fn open_decoder(
     // FFmpeg only copies to the contexts of its worker threads. The caller keeps the sink where
     // it is for as long as the decoder lives.
     unsafe { (*context.as_mut_ptr()).opaque = sink.as_opaque() };
+    if codec_id == codec::Id::HEVC {
+        // SAFETY: the context is valid and not open yet. The flag makes FFmpeg copy the number of
+        // each packet to its frame.
+        unsafe { (*context.as_mut_ptr()).flags |= sys::AV_CODEC_FLAG_COPY_OPAQUE.cast_signed() };
+    }
     let mut options = Dictionary::new();
     for (name, value) in DECODER_OPTIONS {
         options.set(name, value);

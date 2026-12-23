@@ -1084,6 +1084,17 @@ whose edit list starts at the time of the first packet, before frame 12, so it i
 as a bare stream from its second picture, with an access unit delimiter and no picture at its
 end. FFmpeg's parser logs it as an error while the file opens, and the file is refused.
 
+Three files go on with a new sequence at frame 12 of the open HEVC stream, as where two recordings are
+joined. In `hevc-joined-at-a-broken-link.hevc` and `.ts` the picture there is a broken link access
+picture, and FFmpeg drops the three pictures shown before it. In
+`hevc-joined-after-an-end-of-sequence.hevc` a unit that ends a sequence comes before it, and FFmpeg
+drops two pictures that still waited to be shown as well.
+In `hevc-end-of-sequence-behind-a-delimiter.hevc` that unit comes behind an access unit delimiter, and
+FFmpeg drops nothing. Two MP4 files hold the stream with the broken link access picture and an edit
+list: `hevc-joined-behind-the-end-of-the-edit.mp4` shows frames 0 to 10, of which FFmpeg drops 9 and
+10, and `hevc-joined-before-the-start-of-the-edit.mp4` shows the frames from 12 on, all of which come
+back.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to

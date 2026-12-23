@@ -2576,6 +2576,41 @@ packet "$scratch/hevc-open-groups.hevc" 1
   tail -c "+$((offset + 1))" "$scratch/hevc-open-groups.hevc"
   printf '\0\0\0\1\x46\x01\x50'
 } >"$media/hevc-open-groups-cut-inside-ending-with-an-access-unit-delimiter.hevc"
+# The open HEVC stream as a file that joins two recordings at frame 12, packet 9 in decoding order.
+# A splicer turns the clean random access picture there (unit type 21) into a broken link access
+# picture (16), or leaves the unit that ends a sequence (type 36) before it. x265 writes one slice for
+# each picture here, so only one unit changes.
+bare="$scratch/hevc-open-groups.hevc"
+packet "$bare" 9
+log hevc-joined-after-an-end-of-sequence.hevc
+{
+  head -c "$offset" "$bare"
+  printf '\0\0\0\1\x48\x01'
+  tail -c "+$((offset + 1))" "$bare"
+} >"$media/hevc-joined-after-an-end-of-sequence.hevc"
+for join in "$bare" "$media/hevc-open-groups.ts"; do
+  name="hevc-joined-at-a-broken-link.${join##*.}"
+  log "$name"
+  cp "$join" "$media/$name"
+  slice=$(offsets_of "$join" "00 00 01 2a 01")
+  written_over "$name" "$((slice + 3))" '\x20'
+done
+# The unit that ends a sequence behind an access unit delimiter, in the packet of the clean random
+# access picture, where FFmpeg does not take it for the end of the sequence before that picture.
+log hevc-end-of-sequence-behind-a-delimiter.hevc
+{
+  head -c "$offset" "$bare"
+  printf '\0\0\0\1\x46\x01\x50\0\0\0\1\x48\x01'
+  tail -c "+$((offset + 1))" "$bare"
+} >"$media/hevc-end-of-sequence-behind-a-delimiter.hevc"
+# The file with the broken link access picture in MP4, where frame n has the media time
+# 7,200 + 3,600 n. One edit shows frames 0 to 10 for 440 ms, the other frames 12 to 23 for 480 ms.
+ff -i "$media/hevc-joined-at-a-broken-link.ts" -c copy -map_metadata -1 -fflags +bitexact \
+  "$scratch/hevc-joined.mp4"
+edited "$scratch/hevc-joined.mp4" hevc-joined-behind-the-end-of-the-edit.mp4 \
+  "00 00 01 b8 00 00 1c 20 00 01 00 00"
+edited "$scratch/hevc-joined.mp4" hevc-joined-before-the-start-of-the-edit.mp4 \
+  "00 00 01 e0 00 00 c4 e0 00 01 00 00"
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

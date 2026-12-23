@@ -24,9 +24,9 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
-    Report, RuleSetResult, StartLeftOut, Time, TimeRange, UnstatedLength, Video, ViewingCondition,
-    Warning, Window,
+    Area, DroppedPictures, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement,
+    PhotometricModel, Report, RuleSetResult, StartLeftOut, Time, TimeRange, UnstatedLength, Video,
+    ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -588,6 +588,16 @@ impl StartLeftOut {
     }
 }
 
+impl DroppedPictures {
+    /// What the HTML report and the terminal summary say about them, for example "3 pictures that
+    /// FFmpeg dropped at 0:00.96, where the video goes on with a new sequence, ..." `in_range` says
+    /// whether the verdicts cover a time range of the video alone.
+    #[must_use]
+    pub fn in_words(&self, in_range: bool) -> String {
+        view::dropped_pictures_note(self, in_range)
+    }
+}
+
 impl UnstatedLength {
     /// The note the HTML report gives when the selected video stream has no verified length.
     #[must_use]
@@ -1044,6 +1054,7 @@ mod tests {
                 empty_frame_slots: None,
                 unstated_length: None,
                 start_left_out: None,
+                dropped_pictures: None,
             },
             ViewingCondition::Default {
                 display_width_css_px: 1920,

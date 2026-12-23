@@ -109,6 +109,7 @@ dl.about dd { margin: 0; }
 {% if let Some(presentation) = presentation %}<p class="presentation">{{ presentation }}</p>{% endif %}
 {% if let Some(time_range) = time_range %}<p class="time-range"><strong>{{ time_range }}</strong></p>{% endif %}
 {% if let Some(start_left_out) = start_left_out %}<p class="start-left-out"><strong>{{ start_left_out }}</strong></p>{% endif %}
+{% if let Some(dropped_pictures) = dropped_pictures %}<p class="dropped-pictures"><strong>{{ dropped_pictures }}</strong></p>{% endif %}
 {% if let Some(empty_frame_slots) = empty_frame_slots %}<p class="empty-frame-slots">{{ empty_frame_slots }}</p>{% endif %}
 {% if let Some(unstated_length) = unstated_length %}<p class="unstated-length">{{ unstated_length }}</p>{% endif %}
 <p class="not-covered">{% if let Some(not_checked) = not_covered.not_checked %}{{ not_checked }} The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known one.{% else %}The page <a href="{{ not_covered.url }}">what a pass does not cover</a> lists every known case a pass does not cover.{% endif %}</p>

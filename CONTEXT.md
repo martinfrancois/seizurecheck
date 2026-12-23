@@ -346,6 +346,13 @@ encoder that leaves out a frame repeating the one before. The report names the e
 and the verdicts stay as they are.
 _Avoid_: Dropped frame, frame gap
 
+**Dropped pictures**:
+Pictures an HEVC video holds and says are shown, for which FFmpeg returns no frame where a coded
+video sequence starts inside the video, as where a file joins two recordings. The report says how
+many there are and where, and each verdict lists them as an interpretation. An empty frame slot is
+a time without a frame, whatever the reason.
+_Avoid_: Dropped frames, lost pictures
+
 **Unstated length**:
 The case where seizurecheck has no verified total length or frame count for the selected video
 stream. A cut at a frame boundary can leave a file that looks complete. The report gives the
