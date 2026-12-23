@@ -40,12 +40,12 @@ values, by the requirement "Transparent pixels on a backdrop" (ADR 0076).
 
 ### Requirement: A frame number an H.264 stream skips
 
-The decoder SHALL follow H.264 frame numbers with parameter sets it reads itself, as the
-decoding library reads them except in the streams ADR 0085 and ADR 0258 name. It SHALL reject a
-non-IDR picture whose number is neither that of the last frame others depend on nor its
-successor. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice without
-readable sets SHALL clear the count without reporting a gap. Active number-property changes
-SHALL restart the count under ADR 0265.
+The decoder SHALL follow H.264 frame numbers with parameter sets it reads itself. Damaged or
+odd sets can read otherwise than in the decoding library (ADRs 0085, 0258 and 0317). It SHALL
+reject a non-IDR picture whose number is neither that of the last frame others depend on nor the
+next. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice without
+readable sets SHALL clear the count and report no gap. Changed active number properties SHALL
+restart the count (ADR 0265).
 
 #### Scenario: A frame missing from an MP4 file
 
