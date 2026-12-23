@@ -34,12 +34,12 @@ pub use model::{
     Area, BalancedTransitions, CodeValueRange, ColourDescription, Comparison, CountEffect,
     CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
     EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FieldsStopped, FlashMap, FoundIn,
-    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
-    PhotometricModel, PresentationFailure, PresentationReport, Quantity, RedTransition, Region,
-    Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest, SourceSample,
-    StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode, TimecodeSource,
-    UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER,
-    Warning, WarningKind, Window, WindowSize,
+    FrameRate, InputFile, Interpretation, LargestFlashArea, LenientReading, Limit, Measurement,
+    Number, PatternFound, PhotometricModel, PresentationFailure, PresentationReport, Quantity,
+    RedTransition, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest,
+    SourceSample, StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode,
+    TimecodeSource, UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition,
+    WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
 pub use not_covered::{NotCovered, NotCoveredId};
 

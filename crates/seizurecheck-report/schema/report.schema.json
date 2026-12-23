@@ -837,6 +837,29 @@
         "lenient_reading"
       ]
     },
+    "LargestFlashArea": {
+      "description": "The largest flash area of one kind that stayed within the area limit, and when. Why:\n`docs/adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md`.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "description": "The pixels with more transitions within the last second than the flash limit allows,\nagainst the area limit they stayed within.",
+          "$ref": "#/$defs/Area"
+        },
+        "at": {
+          "description": "The first frame that reached the area.",
+          "$ref": "#/$defs/Time"
+        },
+        "kind": {
+          "description": "Luminance flashes or red flashes.",
+          "$ref": "#/$defs/FailureKind"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "area"
+      ]
+    },
     "LenientReading": {
       "description": "What seizurecheck does with the lenient reading of an interpretation: the reading of the text\nunder which the fewest videos fail. The reasons are in\n`docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.",
       "oneOf": [
@@ -1568,6 +1591,16 @@
           "description": "Whether the rule set is a published standard or a proposal.",
           "$ref": "#/$defs/RuleSetKind"
         },
+        "largest_flash_areas": {
+          "description": "Per kind of flash, the largest flash area that stayed within the area limit, and when: the\nmost pixels of one frame with more transitions within the last second than the flash limit\nallows. Null for a rule set that does not measure it: one that measures its flash area in a\nwindow, as WCAG 2.3.1, or tests the area of each transition, as the Trace Center 2024\nproposal.\n\nThe list leaves out a kind of flash that fails, whose area is in `failures`, and luminance\nflashes under the relaxed tier, whose area is in `warnings` with the kind `relaxed_tier`.\nWith a time range, it also leaves out luminance flashes over the area limit that broke a\nlimit of the relaxed tier only outside the range. Nothing else in the report gives their\narea. When none of these is the case, a missing kind means that no pixel had more\ntransitions than the limit allows. Red flashes are the exception: those that build up over\nseveral frames are not included, so their area can be larger than given, or missing. In the\nreport since schema version 4.0.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/LargestFlashArea"
+          }
+        },
         "name": {
           "description": "The standard, or the proposal, as a reader knows it. For people, as `edition` and\n`short_name` are; a program finds a rule set by its `id`.",
           "type": "string"
@@ -1642,6 +1675,7 @@
         "warnings",
         "interpretations",
         "transition_counts",
+        "largest_flash_areas",
         "count_limits",
         "transition_counts_scope",
         "window",

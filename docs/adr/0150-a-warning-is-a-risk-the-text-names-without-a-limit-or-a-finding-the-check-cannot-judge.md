@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): a possible flash on a moving
 object is a seventh kind, a finding the check does not count.
 
+Narrowed by [ADR 0531](0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md): an area
+close to its limit still draws no warning, and the reports give the largest one with its time.
+
 ## Context and Problem Statement
 
 The report lists warnings per rule set, apart from the failures, and a warning never changes a

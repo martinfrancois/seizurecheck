@@ -7,9 +7,9 @@
 use super::format;
 use super::view::kind_label;
 use crate::model::{
-    Area, Comparison, Curve, Failure, FoundIn, Limit, Measurement, Number, PhotometricModel,
-    Quantity, Region, Scan, StartTimecode, Time, TimeRange, TimecodeSource, Video,
-    ViewingCondition, Warning, WarningKind,
+    Area, Comparison, Curve, Failure, FailureKind, FoundIn, LargestFlashArea, Limit, Measurement,
+    Number, PhotometricModel, Quantity, Region, Scan, StartTimecode, Time, TimeRange,
+    TimecodeSource, Video, ViewingCondition, Warning, WarningKind,
 };
 
 /// The video, for example "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video
@@ -82,6 +82,24 @@ pub(crate) fn frames_of(start: Time, end: Time) -> Option<String> {
     Some(match (start.timecode(), end.timecode()) {
         (Some(from), Some(to)) => format!("timecode {from}–{to}, {frames}"),
         _ => frames,
+    })
+}
+
+/// The frame at `at` and its timecode where the file states one, such as "timecode 10:00:01:00,
+/// frame 25". Without a frame rate, its place in a pass after the first of a looping animated
+/// image, such as "in the second pass, 0:00.10 of the file".
+pub(crate) fn frame_of(at: Time) -> Option<String> {
+    if let Some(later) = at.pass().filter(|pass| pass.number() > 1) {
+        return Some(format!(
+            "in the {}, {} of the file",
+            pass(later.number()),
+            format::time(later.in_the_file())
+        ));
+    }
+    let frame = at.frame()?;
+    Some(match at.timecode() {
+        Some(timecode) => format!("timecode {timecode}, frame {frame}"),
+        None => format!("frame {frame}"),
     })
 }
 
@@ -245,6 +263,22 @@ pub(crate) fn warning(warning: &Warning) -> String {
         None if display.is_empty() => words,
         None => format!("{words}; measured{display}"),
     }
+}
+
+/// The largest flash area of one kind that stayed within the area limit, for example "largest
+/// luminance flash area: 24% of the frame (limit 25%)".
+pub(crate) fn largest_flash_area(largest: &LargestFlashArea) -> String {
+    format!(
+        "largest {} area: {}",
+        match largest.kind {
+            FailureKind::RedFlash => "red flash",
+            FailureKind::LuminanceFlash
+            | FailureKind::SceneChange
+            | FailureKind::StationaryPattern
+            | FailureKind::ChangingPattern => "luminance flash",
+        },
+        area_against(&largest.area, |limit| format!("limit {limit}"))
+    )
 }
 
 /// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3–9
@@ -521,7 +555,7 @@ fn lower_first(text: &str) -> String {
 mod tests {
     use std::num::NonZeroU64;
 
-    use super::{frames_of, pass};
+    use super::{frame_of, frames_of, pass};
     use crate::model::Time;
 
     /// A time of `hundredths` of a second in a loop whose passes last 0.9 s.
@@ -540,6 +574,20 @@ mod tests {
         assert_eq!(
             frames_of(at(80), at(190)).as_deref(),
             Some("from 0:00.80 of the file in the first pass to 0:00.10 in the third pass")
+        );
+    }
+
+    #[test]
+    fn a_time_names_its_frame_or_its_place_in_a_later_pass() {
+        assert_eq!(frame_of(at(10)), None);
+        assert_eq!(
+            frame_of(at(100)).as_deref(),
+            Some("in the second pass, 0:00.10 of the file")
+        );
+        let time = Time::new(1, NonZeroU64::new(2).expect("not 0"));
+        assert_eq!(
+            frame_of(time.at_frame(12, None)).as_deref(),
+            Some("frame 12")
         );
     }
 

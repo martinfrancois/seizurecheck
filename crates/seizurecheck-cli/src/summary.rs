@@ -251,21 +251,7 @@ fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
         .map(|result| result.short_name.as_str())
         .collect();
     let name_width = names.iter().map(|name| width(name)).max().unwrap_or(0);
-    let span_width = results
-        .iter()
-        .flat_map(|result| {
-            shown_failures(result)
-                .map(|failure| span(failure.start, failure.end))
-                .chain(
-                    result
-                        .warnings
-                        .iter()
-                        .map(|warning| span(warning.start, warning.end)),
-                )
-        })
-        .map(|span| width(&span))
-        .max()
-        .unwrap_or(0);
+    let span_width = results.iter().map(widest_span).max().unwrap_or(0);
     // Symbol, name, verdict word and the spaces between them.
     let lead = 2 + name_width + 2 + 4 + 2;
     let words_width = WIDTH
@@ -335,6 +321,15 @@ fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
             );
             row(span(warning.start, warning.end), paragraphs);
         }
+        for largest in shown_areas(result) {
+            let mut paragraphs = vec![atoms(&largest.in_brief_words())];
+            paragraphs.extend(
+                largest
+                    .frame_in_words()
+                    .map(|frame| values(&frame, words_width)),
+            );
+            row(largest.at.in_words(), paragraphs);
+        }
         if let Some(head) = head {
             rows.lines.push(head);
         }
@@ -348,12 +343,40 @@ fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
     rows
 }
 
+/// The width of the widest time span in the rows of `result`.
+fn widest_span(result: &RuleSetResult) -> usize {
+    shown_failures(result)
+        .map(|failure| span(failure.start, failure.end))
+        .chain(
+            result
+                .warnings
+                .iter()
+                .map(|warning| span(warning.start, warning.end)),
+        )
+        .chain(shown_areas(result).map(|largest| largest.at.in_words()))
+        .map(|span| width(&span))
+        .max()
+        .unwrap_or(0)
+}
+
 /// The first failures of `result` in time.
 fn shown_failures(result: &RuleSetResult) -> impl Iterator<Item = &seizurecheck_report::Failure> {
     result
         .failures_in_time_order()
         .into_iter()
         .take(SHOWN_FAILURES)
+}
+
+/// The largest flash areas of a pass, which say how close it came to the area limit. Beside a
+/// failure they would read as a part of it, so a fail leaves them to the reports.
+fn shown_areas(
+    result: &RuleSetResult,
+) -> impl Iterator<Item = &seizurecheck_report::LargestFlashArea> {
+    result
+        .largest_flash_areas
+        .iter()
+        .flatten()
+        .filter(|_| result.verdict == Verdict::Pass)
 }
 
 /// A time span, such as `0:01.44–0:04.96`.
