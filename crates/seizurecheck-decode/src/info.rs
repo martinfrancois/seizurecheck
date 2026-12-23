@@ -235,6 +235,18 @@ pub struct DroppedPictures {
     pub last: Timestamp,
 }
 
+/// The frames of a video whose picture size changes that were enlarged to the size of the others. Why:
+/// `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EnlargedFrames {
+    /// How many frames.
+    pub count: u64,
+    /// The time of the first of them.
+    pub first: Timestamp,
+    /// The time of the last.
+    pub last: Timestamp,
+}
+
 /// What the end of a file shows when the decoder has no verified total length or frame count
 /// for the selected video stream. The decoder notes it for elementary streams, MPEG transport
 /// or program streams, raw DV, AVI, IVF, FLV and ASF written without a length, and fragmented
@@ -326,6 +338,12 @@ pub struct Notes {
     /// and when the file does not say, as a stream without times and a track with an edit list
     /// do not.
     pub start_left_out_length: Option<Timestamp>,
+    /// The frames whose picture was stored in another size than [`VideoInfo::format`] and enlarged to
+    /// it, when there are any.
+    pub enlarged_frames: Option<EnlargedFrames>,
+    /// The first pixel shape whose pixels the decoder made square, because the picture size of the
+    /// video changes. The pixels of all frames are square then.
+    pub pixels_made_square: Option<Rational>,
     /// The slots of the frame rate that hold no frame, when the frames of a video file sit on
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.

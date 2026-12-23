@@ -1127,6 +1127,102 @@ for parts in "large small size-changes" "small 422 pixel-format-changes" \
   log "$name.h264"
   cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$name.h264"
 done
+# The picture size changes partway, as in the recording of a live stream whose quality is switched. The
+# whole picture changes between black and grey in each frame, at 10 frames a second, so four frames of
+# one size have three transitions, which every rule set passes, and eight frames have seven, which
+# every rule set fails.
+flashes="if(mod(N\\,2)\\,180\\,16)"
+# Encodes four frames. Arguments: output file, size, luma, more filters, then the options.
+part_of_a_size() {
+  ff -f lavfi -i "color=s=$2:r=10" -frames:v 4 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "format=yuv420p,geq=lum='$3':cb=128:cr=128$4" "${@:5}" "$1"
+}
+vp8=(-c:v libvpx -crf 10 -b:v 400k)
+part_of_a_size "$scratch/small.webm" 64x48 "$flashes" "" "${vp8[@]}"
+part_of_a_size "$scratch/large.webm" 96x72 "$flashes" "" "${vp8[@]}"
+part_of_a_size "$scratch/largest.webm" 128x96 "$flashes" "" "${vp8[@]}"
+part_of_a_size "$scratch/wide.webm" 96x64 "$flashes" "" "${vp8[@]}"
+for width in 200 202 204; do
+  part_of_a_size "$scratch/$width.webm" "${width}x100" "$flashes" "" "${vp8[@]}"
+done
+for parts in "vp8-picture-grows-partway small large" "vp8-picture-shrinks-partway large small" \
+  "vp8-picture-grows-twice small large largest" "vp8-picture-changes-shape-partway small wide" \
+  "vp8-picture-widens-twice 200 202 204"; do
+  read -r name parts <<<"$parts"
+  log "$name.webm"
+  for part in $parts; do
+    printf "file '%s'\n" "$scratch/$part.webm"
+  done >"$scratch/parts.txt"
+  ff -f concat -safe 0 -i "$scratch/parts.txt" -c copy -map_metadata -1 -fflags +bitexact \
+    "$media/$name.webm"
+done
+# A track that says it is interlaced, although its pictures do not.
+log vp8-interlaced-track-picture-grows-partway.mkv
+ff -i "$media/vp8-picture-grows-partway.webm" -c copy -field_order tt -map_metadata -1 \
+  -fflags +bitexact "$media/vp8-interlaced-track-picture-grows-partway.mkv"
+# The same in interlaced H.264, where enlarging a woven picture would mix its two fields, in H.264
+# without colour tags from 480 to 720 lines, where the height decides the colours. Then
+# columns that are black and white in turn, one pixel wide, without loss.
+interlaced=(-c:v libx264 -preset medium -qp 0 -flags:v +ilme+ildct+bitexact -x264-params tff=1 -f h264)
+part_of_a_size "$scratch/interlaced-small" 64x64 "$flashes" ",setfield=tff" "${interlaced[@]}"
+part_of_a_size "$scratch/interlaced-large" 96x96 "$flashes" ",setfield=tff" "${interlaced[@]}"
+part_of_a_size "$scratch/sd" 32x480 "$flashes" "" "${x264[@]}" -f h264
+part_of_a_size "$scratch/hd" 48x720 "$flashes" "" "${x264[@]}" -f h264
+columns="if(mod(X\\,2)\\,235\\,16)"
+part_of_a_size "$scratch/columns-small" 64x48 "$columns" "" "${x264[@]}" -f h264
+part_of_a_size "$scratch/columns-large" 96x72 "$columns" "" "${x264[@]}" -f h264
+for parts in "h264-interlaced-picture-grows-partway.h264 interlaced-small interlaced-large" \
+  "h264-untagged-picture-grows-to-hd.h264 sd hd" \
+  "h264-columns-shrink-partway.h264 columns-large columns-small"; do
+  read -r name first_part last_part <<<"$parts"
+  log "$name"
+  cat "$scratch/$first_part" "$scratch/$last_part" >"$media/$name"
+done
+# Motion JPEG whose larger pictures state in their headers that their pixels are not square. Nothing
+# before them states a shape, and neither does the container.
+jpeg=(-pix_fmt yuvj420p -c:v mjpeg -q:v 2 -f mjpeg)
+part_of_a_size "$scratch/no-shape" 64x48 "$flashes" ",setsar=0" "${jpeg[@]}"
+part_of_a_size "$scratch/not-square" 96x72 "$flashes" ",setsar=2/1" "${jpeg[@]}"
+cat "$scratch/no-shape" "$scratch/not-square" >"$scratch/pictures.mjpeg"
+log mjpeg-larger-pictures-with-a-pixel-shape.mkv
+ff -r 10 -i "$scratch/pictures.mjpeg" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/mjpeg-larger-pictures-with-a-pixel-shape.mkv"
+# The same with the larger pictures first. In the first three files the fifth to the eighth picture are as
+# large as those before them, and state another pixel shape (the first two) or are interlaced (the third).
+# The last four pictures of the second file keep that pixel shape.
+part_of_a_size "$scratch/square" 96x72 "$flashes" ",setsar=1/1" "${x264[@]}" -f h264
+part_of_a_size "$scratch/wider" 96x72 "$flashes" ",setsar=4/3" "${x264[@]}" -f h264
+part_of_a_size "$scratch/square-small" 64x48 "$flashes" ",setsar=1/1" "${x264[@]}" -f h264
+part_of_a_size "$scratch/wider-small" 64x48 "$flashes" ",setsar=4/3" "${x264[@]}" -f h264
+part_of_a_size "$scratch/progressive" 96x96 "$flashes" "" "${x264[@]}" -f h264
+part_of_a_size "$scratch/progressive-small" 64x64 "$flashes" "" "${x264[@]}" -f h264
+part_of_a_size "$scratch/no-shape-large" 96x72 "$flashes" ",setsar=0" "${jpeg[@]}"
+log h264-pixel-shape-changes-before-smaller-pictures.h264
+cat "$scratch/square" "$scratch/wider" "$scratch/square-small" \
+  >"$media/h264-pixel-shape-changes-before-smaller-pictures.h264"
+log h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
+cat "$scratch/square" "$scratch/wider" "$scratch/wider-small" \
+  >"$media/h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264"
+log h264-interlaced-pictures-before-smaller-ones.h264
+cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/progressive-small" \
+  >"$media/h264-interlaced-pictures-before-smaller-ones.h264"
+log mjpeg-pixel-shape-before-smaller-pictures.mkv
+cat "$scratch/no-shape-large" "$scratch/not-square" "$scratch/no-shape" >"$scratch/pictures.mjpeg"
+ff -r 10 -i "$scratch/pictures.mjpeg" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/mjpeg-pixel-shape-before-smaller-pictures.mkv"
+# A second of columns that are black and white in turn, one pixel wide, and then a second of larger grey
+# pictures whose pixels are not square, without loss.
+second=("${x264[@]}" -frames:v 10 -f h264)
+part_of_a_size "$scratch/480x270" 480x270 "$columns" ",setsar=1/1,$bt709" "${second[@]}"
+part_of_a_size "$scratch/640x540" 640x540 128 ",setsar=3/2,$bt709" "${second[@]}"
+part_of_a_size "$scratch/360x270" 360x270 "$columns" ",setsar=4/3,$bt709" "${second[@]}"
+part_of_a_size "$scratch/480x360" 480x360 128 ",setsar=4/3,$bt709" "${second[@]}"
+for parts in "480x270 640x540" "360x270 480x360"; do
+  read -r first_part last_part <<<"$parts"
+  log "h264-columns-of-$first_part-before-$last_part.h264"
+  cat "$scratch/$first_part" "$scratch/$last_part" \
+    >"$media/h264-columns-of-$first_part-before-$last_part.h264"
+done
 # MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
 # meaning. The decoder must refuse it by that number.
 log mpeg2-primaries-number-200.m2v

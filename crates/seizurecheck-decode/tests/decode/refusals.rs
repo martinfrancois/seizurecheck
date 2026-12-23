@@ -555,26 +555,6 @@ fn colour_tags_that_change_end_the_decoding() {
 }
 
 #[test]
-fn a_picture_size_that_changes_ends_the_decoding() {
-    let (decoded, error) = error_of("size-changes.h264");
-    assert_eq!(decoded, 3);
-    let DecodeError::Changed {
-        position,
-        property,
-        from,
-        to,
-    } = error
-    else {
-        panic!("the size change gives {error:?}");
-    };
-    assert_eq!(position.frame, 3);
-    assert_eq!(
-        (property, from.as_str(), to.as_str()),
-        ("the picture size", "64 by 32", "16 by 8")
-    );
-}
-
-#[test]
 fn a_frame_missing_from_an_h264_stream_is_damage() {
     // The fifth of nine frames, each of which depends on the one before, was never written.
     // FFmpeg decodes on with a copy of an earlier frame and reports no error.

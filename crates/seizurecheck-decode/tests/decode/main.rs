@@ -45,6 +45,7 @@ mod refusals;
 mod sequence_starts;
 mod shown_delays;
 mod shown_whole;
+mod sizes;
 mod starts_inside_a_stream;
 mod stated_length;
 mod stuffing;

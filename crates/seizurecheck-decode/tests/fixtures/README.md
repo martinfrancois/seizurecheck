@@ -1192,3 +1192,30 @@ a second between black and a grey at 0.361 of the range, and state neither prima
 function. The change is above the limit of 20 cd/m2 on the sRGB curve and below it on a BT.1886
 display. The first and the last store Y'CbCr. The grey of `untagged-darker-flash.avif` is at 0.345: its
 change is below the limit on the sRGB curve and above it in the table that Ofcom gives for television.
+
+## Picture sizes that change
+
+`vp8-picture-grows-partway.webm` and `vp8-picture-shrinks-partway.webm` hold four frames of 64 by 48
+pixels and four of 96 by 72 pixels, in the two orders. The whole picture goes between black and grey
+in each frame, at 10 frames a second, so only both parts together exceed three flashes in a second.
+`vp8-picture-grows-twice.webm` goes on with four frames of 128 by 96 pixels.
+`h264-columns-shrink-partway.h264` has columns that are black and white in turn, one pixel wide, first
+in 96 by 72 pixels and then in 64 by 48. The `h264-columns-of-` files have a second of such columns before
+a second of larger grey pictures whose pixels are not square: 480 by 270 square pixels before 640 by 540 of
+3:2, and 360 by 270 before 480 by 360, both of 4:3.
+
+The other files flash in the same way and are refused, most of them at their fifth frame:
+
+- `vp8-picture-changes-shape-partway.webm` goes from 64 by 48 to 96 by 64 pixels.
+- `vp8-picture-widens-twice.webm` goes from 200 to 202 and 204 by 100 pixels, less than 1 part in 100 at a
+  time. It is refused at the size of its last pictures, at its first frame.
+- `h264-interlaced-picture-grows-partway.h264` is interlaced. In
+  `vp8-interlaced-track-picture-grows-partway.mkv` only the track says so.
+- `h264-untagged-picture-grows-to-hd.h264` states no colours and goes from 480 to 720 lines.
+- `mjpeg-larger-pictures-with-a-pixel-shape.mkv` states in the headers of its larger pictures that their
+  pixels are twice as wide as high.
+- Four files start with eight large pictures and are refused at the ninth, which is smaller. The fifth to the
+  eighth are not like the first four: in `h264-pixel-shape-changes-before-smaller-pictures.h264` and
+  `h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264` their pixels are 4:3, which the smaller pictures
+  of the second file keep, in `h264-interlaced-pictures-before-smaller-ones.h264` they are interlaced, and in
+  `mjpeg-pixel-shape-before-smaller-pictures.mkv` their headers state pixels twice as wide as high.

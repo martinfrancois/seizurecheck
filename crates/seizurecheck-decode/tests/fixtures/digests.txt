@@ -370,6 +370,9 @@ cb84c69f48a9ce35126c2621b58c211e7b6f3464c8c6eb2634dcd8ee1438caa2  h264-bursts-at
 d92a5edea7e47e159839ff7bebe49a625f726118fc7f8c5f884c6250d456d3da  h264-bursts-at-120000-over-1001.mxf
 2477ec775742d7c90c5719e88954ae009fae06bf49d5f4a6147bd01fe1c5427e  h264-closed-groups-cut-inside.ts
 4bef7dba83838f2c128b602d73300f7a18511ca7df8b44c16fb9442521194787  h264-closed-groups.ts
+refused  h264-columns-of-360x270-before-480x360.h264
+refused  h264-columns-of-480x270-before-640x540.h264
+36329836c55771ff30b11db5dd5fe9a2faa97bbbf97d920aebd8b37a343dab40  h264-columns-shrink-partway.h264
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
@@ -400,6 +403,8 @@ b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-messa
 4f2a3ca00eb7bf115c09789b06169998b41c3f784ee713f9eaa0bbaa44cabe12  h264-in-mxf-1920-wide.mxf
 007041216ca79e57fd286fe1f736c2560eeacca48c43ec2d0e6bfcdd24a89286  h264-in-mxf-960-wide.mxf
 9487ec44abb28e3385fc0d14742c17936763bad9eaefe3730bf5fe23aabf5036  h264-interlaced-open-groups-cut-inside.ts
+refused  h264-interlaced-picture-grows-partway.h264
+refused  h264-interlaced-pictures-before-smaller-ones.h264
 69a7e68af8e193e2ed99ede1e73ea55ad339b6c801b82d263eae2c60d8905c87  h264-long-gop-copied-from-mxf.mp4
 b82ddb5eeae72b6b5e6cc77df4afc12669f69d4060979f9a431194877ac12de1  h264-long-gop.mxf
 f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-frame.mkv
@@ -418,6 +423,8 @@ bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-grou
 3b9c34e30ffe0d94e55af45e83b4a9f67c26ed8742df0d8def131b8c41edd80f  h264-open-groups.ts
 67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-first-picture.h264
 67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-second-picture.h264
+refused  h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
+refused  h264-pixel-shape-changes-before-smaller-pictures.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
 239cd13586515d8dcf09c5c9ce67df87c6896ad7efe6653c6bee4928d0f96758  h264-strobe-1080i25.mov
@@ -428,6 +435,7 @@ e5bb7fa6c1a69fc3f5e4d4aab84419a2023b6d6739d7e6b4047da2f474658cb0  h264-strobe-mi
 011cac41558f28b5863c5b05d36e9017ae46910c4737bc8461ace1e2d341679a  h264-strobe-pts-wrap.ts
 e5bb7fa6c1a69fc3f5e4d4aab84419a2023b6d6739d7e6b4047da2f474658cb0  h264-strobe-vui-30.ts
 2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
+refused  h264-untagged-picture-grows-to-hd.h264
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-unused-pps.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
 refused  h264-without-a-start.ts
@@ -488,6 +496,8 @@ refused  jpeg2000-rgba-8.mxf
 refused  jpeg2000-two-fields-in-a-packet.mxf
 refused  jpeg2000-xyz-12.mxf
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  mjpeg-420-full-range.avi
+refused  mjpeg-larger-pictures-with-a-pixel-shape.mkv
+refused  mjpeg-pixel-shape-before-smaller-pictures.mkv
 432d48f16f3926cbd5499355c3bf6b16dab1d153d8009478fb688675ab1fb366  mpeg1-at-24000-over-1001.m1v
 006cd72c12ddac740f98527f7aa2372bdfd83aa8b3f657e3b425ed69894ca9e1  mpeg1-at-30-cut-before-a-long-group.m1v
 38761aedabdca0edaca964d57a61e9d1cade4d64db49b61a4aeb83cbaea3a4f3  mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v
@@ -700,7 +710,7 @@ f42107351d82e07316258bcf565d8c90f82cc08116041766bb39d9837767f689  raw-yuyv422.nu
 003f6d5a845f23de310c8addc576f979c021528ba5fe1c994aff97979e3a76de  sample-table-in-dash-fragments.mp4
 95b2e1d0b589f5feb3095099419d7cb79e003a423733d5eea0188832b55b57da  sample-table-of-two-video-tracks.mp4
 22fac0b3bb4a1679fd1eaf50f1bdf3b3e196f9ce00919633e0667dd273c3d5f7  sample-table-variable-rate-turned-with-audio.mp4
-refused  size-changes.h264
+9b54da38eb537998d062fd2ef8652e95e38baec72273c35241423b1c71691968  size-changes.h264
 refused  size-changes.m2v
 8622a27e507424721178e8f963ba8ee091fb492f41ed21e7bfc4d795e7b91241  smpte170m-transfer-in-the-stream-only.mp4
 40e8d8df949c78eaffd486af613840cd0bfe61c864f35eea79f2be4fa6b3eb69  starts-with-an-open-group.m2v
@@ -837,6 +847,12 @@ eda506a57e32dcc252f1d120a4224a82dd609154734d9b58db1c491595337dc7  unsupported-yu
 fb9ff95af7b9130ac45ef2e7120f5d33b3d4cecdf6bdda23903e167d38403fbe  vfr-seventh-transition-1000-ms-after-the-first.mkv
 9d5ae59e18fdf248bb84363bd7b34d8d94795923ac8603afae3449e10f2d3492  vfr-seventh-transition-999-ms-after-the-first.mkv
 refused  vp8-alpha.webm
+refused  vp8-interlaced-track-picture-grows-partway.mkv
+refused  vp8-picture-changes-shape-partway.webm
+refused  vp8-picture-grows-partway.webm
+refused  vp8-picture-grows-twice.webm
+21c2e3e30e7e241da74bb688511565293ee826a65632d7c6dc0c4988f6012570  vp8-picture-shrinks-partway.webm
+refused  vp8-picture-widens-twice.webm
 336664f83a04e5b73ceae5e937c33a8820b3a16541b9e54efc8565f687f23476  vp8.webm
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-420-8.webm
 0d7522e34aea2b4dbcbe0bb698f3434030c5b7a5dc6c4929968b291dbc68069d  vp9-444-10.webm

@@ -190,6 +190,13 @@ impl Turns {
 }
 
 impl Orientation {
+    /// The orientation of a picture shown as stored.
+    pub(crate) const AS_STORED: Self = Self {
+        transposed: false,
+        columns_reversed: false,
+        rows_reversed: false,
+    };
+
     /// What a player does to the stored picture, in the words of the `transpose`, `hflip` and
     /// `vflip` filters of FFmpeg that do it, such as "turned by 90 degrees clockwise".
     #[must_use]
