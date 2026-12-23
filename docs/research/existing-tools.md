@@ -46,8 +46,10 @@ FPA v3.5, v2.5 for SD tape
   for motion and noise", then a search for the opposing transition; a per-pixel count of transitions
   in the most recent second; the verdict looks at "the most active 25% of the image frame"; all
   video is resized and analysed in 16:9; a Japan-mode scene change is 80% of the image with a 20 IRE
-  transition, which lowers the allowed transitions from 6 to 3; extended-flash warnings for
-  near-limit activity in at least 80% of the most recent 5 s; a pattern detector for stationary,
+  transition, which lowers the allowed transitions from 6 to 3; an "extended failure" when
+  luminance or red flashing stays at its warning level in at least 80% of the most recent 5 s, which
+  its results list beside the other failures ([HD manual 3.6.0, pages 85 and
+  86](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf#page=86)); a pattern detector for stationary,
   regular patterns with an unpublished regularity limit.
 - What it does not publish: its red definition, its motion compensation, its accumulation rule, its
   luminance mapping, and its warning thresholds in physical units. A licensee's manual gives a red
@@ -57,9 +59,9 @@ FPA v3.5, v2.5 for SD tape
   Cerify licenses from CRS, defines a saturated red as red exceeding 80% of the total colour
   content, and gives no colour-difference threshold. A CRS paper, quoted second-hand, gives
   R/(R+G+B) ≥ 0.8 ([red flash definitions](red-flash-definitions.md)). The
-  [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S33) reports Harding failing a
-  video when flashing is "close to the guideline limit … in more than 80% of video frames in the
-  last 5 s"; the Harding manual itself calls this a warning.
+  [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S33) reports Harding raising an
+  extended failure when flashing is "close to the guideline limit … in more than 80% of video frames
+  in the last 5 s", as the Harding manual does.
 
 ## PEAT (Trace Center)
 
