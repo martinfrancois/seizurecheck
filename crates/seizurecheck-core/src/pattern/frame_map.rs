@@ -1418,6 +1418,95 @@ pub(super) struct CompactMapScratch {
     edges_buf: Vec<Edge>,
     exact_scratch: Vec<FastEdge>,
     runs_buf: Vec<StrongRun>,
+    tile_min_pairs: Vec<u8>,
+    tile_max_period: Vec<u32>,
+}
+
+/// Conservative lower bound on `pairs` and upper bound on `period` already written to every pixel
+/// of each surviving tile by earlier directions (`Rows`, `Columns`). Any diagonal run with
+/// `pairs <= tile_min_pairs[t]` and `period >= tile_max_period[t]` cannot change any pixel in
+/// tile `t` (nor introduce a new too-fine pixel) under [`write_map_pixel`].
+#[derive(Clone, Copy)]
+struct TileDominance<'a> {
+    global_min_pairs: u8,
+    global_max_period: u32,
+    tile_min_pairs: &'a [u8],
+    tile_max_period: &'a [u32],
+}
+
+impl TileDominance<'_> {
+    #[inline]
+    const fn dominates_all(self, pairs: u8, period: u32) -> bool {
+        self.global_min_pairs >= pairs && self.global_max_period <= period
+    }
+
+    #[inline]
+    fn dominates_tile(self, tile: usize, pairs: u8, period: u32) -> bool {
+        self.tile_min_pairs[tile] >= pairs && self.tile_max_period[tile] <= period
+    }
+}
+
+/// Scans surviving tiles in `out` row-by-row to compute [`TileDominance`] before diagonal
+/// directions run. Any tile containing a pixel with `pairs == 0` gets `min_pairs = 0`, which
+/// never dominates any strong run (`pairs >= 1`).
+fn compute_tile_dominance<'a>(
+    out: &MapOutput<'_>,
+    tiles: Tiles,
+    width: usize,
+    height: usize,
+    surviving_tiles: &[u64],
+    min_pairs: &'a mut Vec<u8>,
+    max_period: &'a mut Vec<u32>,
+) -> TileDominance<'a> {
+    let tile_count = tiles.count();
+    min_pairs.resize(tile_count, 0);
+    max_period.resize(tile_count, u32::MAX);
+    let mut global_min = u8::MAX;
+    let mut global_max = 0_u32;
+    let side = tiles.side;
+    let tile_cols = tiles.columns;
+    for (wi, &word) in surviving_tiles.iter().enumerate() {
+        let mut m = word;
+        let base_t = wi * 64;
+        while m != 0 {
+            let bit = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let t = base_t + bit;
+            if t >= tile_count {
+                break;
+            }
+            let r0 = (t / tile_cols) * side;
+            let r1 = height.min(r0 + side);
+            let c0 = (t % tile_cols) * side;
+            let c1 = width.min(c0 + side);
+            let mut t_min = u8::MAX;
+            let mut t_max = 0_u32;
+            'tile: for row in r0..r1 {
+                for px in out.row_range(row, c0, c1, width) {
+                    if px.pairs == 0 {
+                        t_min = 0;
+                        break 'tile;
+                    }
+                    t_min = t_min.min(px.pairs);
+                    t_max = t_max.max(px.period());
+                }
+            }
+            min_pairs[t] = t_min;
+            max_period[t] = t_max;
+            global_min = global_min.min(t_min);
+            if t_min > 0 {
+                global_max = global_max.max(t_max);
+            } else {
+                global_max = u32::MAX;
+            }
+        }
+    }
+    TileDominance {
+        global_min_pairs: global_min,
+        global_max_period: global_max,
+        tile_min_pairs: min_pairs.as_slice(),
+        tile_max_period: max_period.as_slice(),
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -2102,6 +2191,17 @@ impl MapOutput<'_> {
     }
 
     #[inline]
+    fn row_range(&self, row: usize, c0: usize, c1: usize, width: usize) -> &[MapPixel] {
+        match self {
+            Self::Full(map) => &map[row * width + c0..row * width + c1],
+            Self::CompactBands { band_starts, buf } => {
+                let base = band_starts[row >> 4] + (row & 15) * width;
+                &buf[base + c0..base + c1]
+            }
+        }
+    }
+
+    #[inline]
     fn row_range_mut(&mut self, row: usize, c0: usize, c1: usize, width: usize) -> &mut [MapPixel] {
         match self {
             Self::Full(map) => &mut map[row * width + c0..row * width + c1],
@@ -2459,6 +2559,7 @@ fn emit_line_recorded_runs_clipped(
     out: &mut MapOutput<'_>,
     too_fine_tiles: &mut [u64],
     any_too_fine_tile: &mut bool,
+    tile_dom: Option<TileDominance<'_>>,
 ) {
     let dir_bits = u8::try_from(di).expect("four directions");
     let side = tiles.side;
@@ -2632,6 +2733,10 @@ fn emit_line_recorded_runs_clipped(
         Direction::DownRight => {
             let stride = width + 1;
             for &run in runs {
+                let run_period = u32::from(run.period);
+                if tile_dom.is_some_and(|dom| dom.dominates_all(run.pairs, run_period)) {
+                    continue;
+                }
                 let r_start = usize::from(run.start);
                 let r_end = usize::from(run.end);
                 let mut even_bit_opt: Option<u8> = None;
@@ -2657,7 +2762,10 @@ fn emit_line_recorded_runs_clipped(
                             (tr, tc, (to - pos).min(step_r).min(step_c))
                         };
                         let t = tr * tile_cols + tc;
-                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0
+                            && !tile_dom
+                                .is_some_and(|dom| dom.dominates_tile(t, run.pairs, run_period))
+                        {
                             let even_bit = *even_bit_opt
                                 .get_or_insert_with(|| recorded_run_even_bit(edges_q, run));
                             let flags = base_flags | even_bit;
@@ -2704,6 +2812,10 @@ fn emit_line_recorded_runs_clipped(
         Direction::DownLeft => {
             let stride = width.saturating_sub(1);
             for &run in runs {
+                let run_period = u32::from(run.period);
+                if tile_dom.is_some_and(|dom| dom.dominates_all(run.pairs, run_period)) {
+                    continue;
+                }
                 let r_start = usize::from(run.start);
                 let r_end = usize::from(run.end);
                 let mut even_bit_opt: Option<u8> = None;
@@ -2729,7 +2841,10 @@ fn emit_line_recorded_runs_clipped(
                             (tr, tc, (to - pos).min(step_r).min(step_c))
                         };
                         let t = tr * tile_cols + tc;
-                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0 {
+                        if ((surviving_tiles[t >> 6] >> (t & 63)) & 1) != 0
+                            && !tile_dom
+                                .is_some_and(|dom| dom.dominates_tile(t, run.pairs, run_period))
+                        {
                             let even_bit = *even_bit_opt
                                 .get_or_insert_with(|| recorded_run_even_bit(edges_q, run));
                             let flags = base_flags | even_bit;
@@ -2982,7 +3097,23 @@ fn emit_surviving_map_from_recorded_runs(
     let mut any_too_fine_tile = false;
     let min_strong_edges = 2 * usize::from(rule.strong_pairs);
 
+    let mut diag_dom_bounds: Option<(u8, u32)> = None;
     for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+        if di == 2
+            && (!lines.active_strong_lines[2].is_empty()
+                || !lines.active_strong_lines[3].is_empty())
+        {
+            let dom = compute_tile_dominance(
+                out,
+                tiles,
+                width,
+                height,
+                surviving_tiles,
+                &mut scratch.tile_min_pairs,
+                &mut scratch.tile_max_period,
+            );
+            diag_dom_bounds = Some((dom.global_min_pairs, dom.global_max_period));
+        }
         let limits = ChainLimits::new(dir, band);
         let stride = dir.stride(width);
         let active_len = lines.active_strong_lines[di].len();
@@ -3018,6 +3149,14 @@ fn emit_surviving_map_from_recorded_runs(
                 };
                 let start_idx = off as usize;
                 let runs = &lines.strong_runs[di][start_idx..start_idx + usize::from(cnt)];
+                let tile_dom = (di >= 2).then_some(diag_dom_bounds).flatten().map(
+                    |(global_min_pairs, global_max_period)| TileDominance {
+                        global_min_pairs,
+                        global_max_period,
+                        tile_min_pairs: scratch.tile_min_pairs.as_slice(),
+                        tile_max_period: scratch.tile_max_period.as_slice(),
+                    },
+                );
                 emit_line_recorded_runs_clipped(
                     dir,
                     di,
@@ -3032,6 +3171,7 @@ fn emit_surviving_map_from_recorded_runs(
                     out,
                     &mut scratch.too_fine_tiles,
                     &mut any_too_fine_tile,
+                    tile_dom,
                 );
                 continue;
             }
@@ -5221,5 +5361,152 @@ mod tests {
             total_recorded_runs > 0,
             "must have exercised recorded strong runs"
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "differential test covering full, partial, and non-dominated diagonal tile emission"
+    )]
+    fn tile_dominance_diagonal_skip_matches_undominated_emit_bit_exact() {
+        use super::{
+            CHAIN_PERIOD_UNITS, Direction, MapOutput, PERIOD_UNITS, compute_tile_dominance,
+            emit_line_recorded_runs_clipped,
+        };
+        use crate::pattern::scan_q::{EdgeQ, RecordedStrongRun};
+
+        let width = 64_usize;
+        let height = 48_usize;
+        let tiles = Tiles::new(16, width, height);
+        let tile_count = tiles.count();
+        let surviving = vec![!0_u64; tile_count.div_ceil(64)];
+        let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+        let finest = 500_u64;
+
+        // Pre-fill surviving tiles with a mix of:
+        // - tile 0: fully covered with pairs=20, period=160 (dominates pairs<=20, period>=160)
+        // - tile 1: partially covered (one pixel pairs=0 -> must NOT dominate!)
+        // - tile 2: fully covered with pairs=10, period=200 (dominated only by weaker/coarser)
+        // - tile 3: fully covered with pairs=20, period=300 (period > diag period 240 -> must NOT dominate!)
+        let mut base_map = vec![MapPixel::default(); width * height];
+        for row in 0..16 {
+            for col in 0..16 {
+                base_map[row * width + col] = MapPixel::new(20, 0, 1, 1, 160);
+            }
+            for col in 16..32 {
+                if !(row == 7 && col == 23) {
+                    base_map[row * width + col] = MapPixel::new(20, 0, 1, 1, 160);
+                }
+            }
+            for col in 32..48 {
+                base_map[row * width + col] = MapPixel::new(10, 0, 1, 1, 200);
+            }
+            for col in 48..64 {
+                base_map[row * width + col] = MapPixel::new(20, 0, 1, 1, 300);
+            }
+        }
+        // Build diagonal runs across DownRight and DownLeft with mixed pairs/periods.
+        let edges_q: Vec<EdgeQ> = (0..=16)
+            .map(|i| EdgeQ::for_test(i * 3, i % 2 == 0))
+            .collect();
+        let runs = [
+            RecordedStrongRun {
+                start: 0,
+                end: 16,
+                c_first: 0,
+                c_last: 16,
+                pairs: 12,
+                period: 240,
+            },
+            RecordedStrongRun {
+                start: 0,
+                end: 16,
+                c_first: 0,
+                c_last: 16,
+                pairs: 25,
+                period: 180,
+            },
+        ];
+
+        let mut with_dom = base_map.clone();
+        let mut without_dom = base_map;
+        let mut tf_with = vec![0_u64; surviving.len()];
+        let mut tf_without = vec![0_u64; surviving.len()];
+        let mut any_tf_with = false;
+        let mut any_tf_without = false;
+        let mut min_pairs = Vec::new();
+        let mut max_period = Vec::new();
+        let bound = super::super::scan::BoundLines::new(width, height);
+
+        let dom_bounds = {
+            let out = MapOutput::Full(&mut with_dom);
+            let dom = compute_tile_dominance(
+                &out,
+                tiles,
+                width,
+                height,
+                &surviving,
+                &mut min_pairs,
+                &mut max_period,
+            );
+            assert_eq!(dom.tile_min_pairs[0], 20);
+            assert_eq!(dom.tile_max_period[0], 160);
+            assert_eq!(dom.tile_min_pairs[1], 0);
+            assert_eq!(dom.tile_min_pairs[2], 10);
+            assert_eq!(dom.tile_min_pairs[3], 20);
+            assert_eq!(dom.tile_max_period[3], 300);
+            (dom.global_min_pairs, dom.global_max_period)
+        };
+        let dom = super::TileDominance {
+            global_min_pairs: dom_bounds.0,
+            global_max_period: dom_bounds.1,
+            tile_min_pairs: &min_pairs,
+            tile_max_period: &max_period,
+        };
+
+        for (di, dir) in [(2, Direction::DownRight), (3, Direction::DownLeft)] {
+            for &line in &bound.all[di] {
+                if line.length < 48 {
+                    continue;
+                }
+                let mut out_a = MapOutput::Full(&mut with_dom);
+                emit_line_recorded_runs_clipped(
+                    dir,
+                    di,
+                    line,
+                    &edges_q,
+                    &runs,
+                    width,
+                    tiles,
+                    &surviving,
+                    fine_unit,
+                    finest,
+                    &mut out_a,
+                    &mut tf_with,
+                    &mut any_tf_with,
+                    Some(dom),
+                );
+                let mut out_b = MapOutput::Full(&mut without_dom);
+                emit_line_recorded_runs_clipped(
+                    dir,
+                    di,
+                    line,
+                    &edges_q,
+                    &runs,
+                    width,
+                    tiles,
+                    &surviving,
+                    fine_unit,
+                    finest,
+                    &mut out_b,
+                    &mut tf_without,
+                    &mut any_tf_without,
+                    None,
+                );
+            }
+        }
+        assert_eq!(with_dom, without_dom);
+        assert_eq!(tf_with, tf_without);
+        assert_eq!(any_tf_with, any_tf_without);
     }
 }

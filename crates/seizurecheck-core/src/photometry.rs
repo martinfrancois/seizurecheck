@@ -2207,6 +2207,226 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
 }
 
 impl Photometer {
+    /// Whether the 3-op SSE2 1.5x red pre-filter `r16 > gb16 + (gb16 >> 1)` (with
+    /// `x16 = x.saturating_sub(16)`) is a sound superset of own-primaries saturated red for
+    /// this 8-bit photometer.
+    pub(crate) fn can_use_red_15x_prefilter(&self) -> bool {
+        let Some(max_gb) = self.max_gb_excl_red8.as_deref() else {
+            return false;
+        };
+        (0..=255_u8).all(|r| {
+            let lim = max_gb[usize::from(r)];
+            let r16 = r.saturating_sub(16);
+            (0..lim).all(|gb| {
+                let gb16 = gb.saturating_sub(16);
+                r16 > gb16.saturating_add(gb16 >> 1)
+            })
+        })
+    }
+
+    /// Measures one 8-bit own-primaries photometer over `SoA` `(codes_r, codes_g, codes_b)`,
+    /// writing luminance, quantized `i16` luminance, 64-pixel bit-packed `u64` saturated-red
+    /// masks, and `16×16` block extrema in one L1D-hot pass.
+    #[inline(never)]
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        clippy::cast_possible_truncation,
+        clippy::similar_names,
+        clippy::verbose_bit_mask,
+        reason = "single-photometer SoA strip writing bit-packed red masks and fused quantized luminance"
+    )]
+    pub(crate) fn measure_strip_own_8_with_blocks_bits_soa(
+        &self,
+        red_15x_prefilter: bool,
+        codes_r: &[u8],
+        codes_g: &[u8],
+        codes_b: &[u8],
+        width: usize,
+        changed_mask: &[u64],
+        lum_out: &mut [u32],
+        lum_q_out: &mut [i16],
+        red_bits: &mut [u64],
+        block_row: &mut [(u32, u32)],
+        prev_lum: &[u32],
+        prev_lum_q: Option<&[i16]>,
+        prev_red_bits: &[u64],
+        prev_any_red: bool,
+    ) -> Option<(u32, bool, bool)> {
+        if !width.is_multiple_of(64)
+            || crate::bands::BAND_ROWS != 16
+            || codes_r.len() != codes_g.len()
+            || codes_r.len() != codes_b.len()
+            || lum_q_out.len() != lum_out.len()
+            || prev_lum_q.is_some_and(|s| s.len() != lum_out.len())
+        {
+            return None;
+        }
+        let [wr, wg, wb] = self.weighted8.as_deref()?;
+        let max_gb = self.max_gb_excl_red8.as_deref()?;
+        let table: &[u32; 256] = self.table.as_slice().try_into().ok()?;
+        let mut strip_max = 0_u32;
+        let mut any_red = false;
+        let mut same_lum = true;
+        let mut blk_idx = 0_usize;
+        let rows = codes_r.len() / width;
+        let bpr = width / 64;
+        for row_idx in 0..rows {
+            let r_off = row_idx * width;
+            let r_row = &codes_r[r_off..r_off + width];
+            let g_row = &codes_g[r_off..r_off + width];
+            let b_row = &codes_b[r_off..r_off + width];
+            let l_row = &mut lum_out[r_off..r_off + width];
+            let lq_row = &mut lum_q_out[r_off..r_off + width];
+            let pl_row = &prev_lum[r_off..r_off + width];
+            let plq_row = prev_lum_q.map(|s| &s[r_off..r_off + width]);
+            for chunk_idx in 0..bpr {
+                let c_off = chunk_idx * 64;
+                let b_off = chunk_idx * 4;
+                let l64 = &mut l_row[c_off..c_off + 64];
+                let lq64 = &mut lq_row[c_off..c_off + 64];
+                let pl64 = &pl_row[c_off..c_off + 64];
+                let blk_mask = changed_mask[blk_idx];
+                if blk_mask == 0 {
+                    let rw = if prev_any_red {
+                        prev_red_bits[blk_idx]
+                    } else {
+                        0
+                    };
+                    red_bits[blk_idx] = rw;
+                    any_red |= rw != 0;
+                    if let Some(plq_r) = plq_row {
+                        lq64.copy_from_slice(&plq_r[c_off..c_off + 64]);
+                        for sub in 0..4 {
+                            let s_off = sub * 16;
+                            let (_, chi) = copy_and_minmax_16(
+                                &pl64[s_off..s_off + 16],
+                                &mut l64[s_off..s_off + 16],
+                                &mut block_row[b_off + sub],
+                            );
+                            strip_max = strip_max.max(chi);
+                        }
+                    } else {
+                        for sub in 0..4 {
+                            let s_off = sub * 16;
+                            let (_, chi) = copy_minmax_and_quantize_16(
+                                &pl64[s_off..s_off + 16],
+                                &mut l64[s_off..s_off + 16],
+                                &mut lq64[s_off..s_off + 16],
+                                &mut block_row[b_off + sub],
+                            );
+                            strip_max = strip_max.max(chi);
+                        }
+                    }
+                } else {
+                    let r64 = &r_row[c_off..c_off + 64];
+                    let g64 = &g_row[c_off..c_off + 64];
+                    let b64 = &b_row[c_off..c_off + 64];
+                    let prev_rw = if prev_any_red {
+                        prev_red_bits[blk_idx]
+                    } else {
+                        0
+                    };
+                    let mut rw = 0_u64;
+                    for sub in 0..4 {
+                        let s_off = sub * 16;
+                        let sub_shift = sub * 16;
+                        if ((blk_mask >> sub_shift) & 0xFFFF) == 0 {
+                            let (_, chi) = if let Some(plq_r) = plq_row {
+                                lq64[s_off..s_off + 16]
+                                    .copy_from_slice(&plq_r[c_off + s_off..c_off + s_off + 16]);
+                                copy_and_minmax_16(
+                                    &pl64[s_off..s_off + 16],
+                                    &mut l64[s_off..s_off + 16],
+                                    &mut block_row[b_off + sub],
+                                )
+                            } else {
+                                copy_minmax_and_quantize_16(
+                                    &pl64[s_off..s_off + 16],
+                                    &mut l64[s_off..s_off + 16],
+                                    &mut lq64[s_off..s_off + 16],
+                                    &mut block_row[b_off + sub],
+                                )
+                            };
+                            strip_max = strip_max.max(chi);
+                            rw |= prev_rw & (0xFFFF_u64 << sub_shift);
+                            continue;
+                        }
+                        let r16: &[u8; 16] = r64[s_off..s_off + 16].try_into().expect("16 r");
+                        let g16: &[u8; 16] = g64[s_off..s_off + 16].try_into().expect("16 g");
+                        let b16: &[u8; 16] = b64[s_off..s_off + 16].try_into().expect("16 b");
+                        let l16: &mut [u32; 16] =
+                            (&mut l64[s_off..s_off + 16]).try_into().expect("16 lum");
+                        let mut gb16 = [0_u8; 16];
+                        let mut any_red_cand = 0_u8;
+                        if red_15x_prefilter {
+                            for k in 0..16 {
+                                let gb = g16[k].max(b16[k]);
+                                gb16[k] = gb;
+                                let r_s = r16[k].saturating_sub(16);
+                                let gb_s = gb.saturating_sub(16);
+                                any_red_cand |= r_s.saturating_sub(gb_s.saturating_add(gb_s >> 1));
+                            }
+                        } else {
+                            for k in 0..16 {
+                                let gb = g16[k].max(b16[k]);
+                                gb16[k] = gb;
+                                any_red_cand |= u8::from(r16[k] > gb);
+                            }
+                        }
+                        let mut cand = 0_u16;
+                        if any_red_cand == 0 {
+                            for k in 0..16 {
+                                l16[k] = ((wr[usize::from(r16[k])]
+                                    + wg[usize::from(g16[k])]
+                                    + wb[usize::from(b16[k])])
+                                    >> FRACTION_BITS)
+                                    as u32;
+                            }
+                        } else {
+                            for k in 0..16 {
+                                let ru = usize::from(r16[k]);
+                                l16[k] =
+                                    ((wr[ru] + wg[usize::from(g16[k])] + wb[usize::from(b16[k])])
+                                        >> FRACTION_BITS)
+                                        as u32;
+                                cand |= u16::from(gb16[k] < max_gb[ru]) << k;
+                            }
+                        }
+                        if cand != 0 {
+                            let mut sub_r = 0_u64;
+                            let mut m = cand;
+                            while m != 0 {
+                                let k = m.trailing_zeros() as usize;
+                                m &= m - 1;
+                                let rl = u64::from(table[usize::from(r16[k])]);
+                                let gl = u64::from(table[usize::from(g16[k])]);
+                                let bl = u64::from(table[usize::from(b16[k])]);
+                                if rl > 0 && rl >= ((gl + bl) << 2) {
+                                    sub_r |= 1_u64 << k;
+                                }
+                            }
+                            rw |= sub_r << sub_shift;
+                        }
+                        let (_, chi) = update_block_minmax_and_quantize_16(
+                            &l64[s_off..s_off + 16],
+                            &mut lq64[s_off..s_off + 16],
+                            &mut block_row[b_off + sub],
+                        );
+                        strip_max = strip_max.max(chi);
+                    }
+                    red_bits[blk_idx] = rw;
+                    any_red |= rw != 0;
+                    if same_lum && l64 != pl64 {
+                        same_lum = false;
+                    }
+                }
+                blk_idx += 1;
+            }
+        }
+        Some((strip_max, any_red, same_lum))
+    }
+
     /// Measures two 8-bit own-primaries photometers in one pass over `SoA` `(codes_r, codes_g,
     /// codes_b)`, writing bit-packed 64-pixel `u64` saturated-red masks directly (zero `AoS`
     /// stride-3 unpacking and zero `bool` arrays).
@@ -2943,6 +3163,153 @@ mod tests {
                     assert_eq!(mins_b, exp_mins_b);
                     assert_eq!(res[0], (exp_max_a, exp_any_ra, exp_lum_a == prev_lum_a));
                     assert_eq!(res[1], (exp_max_b, exp_any_rb, exp_lum_b == prev_lum_b));
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        clippy::similar_names,
+        reason = "differential test comparing single-photometer SoA bit-packed strip against AoS and quantize_row"
+    )]
+    fn measure_strip_own_8_with_blocks_bits_soa_matches_aos_and_quantize_bit_exact() {
+        let width = 128_usize;
+        let rows = 4_usize;
+        let len = width * rows;
+        let num_blocks = len / 64;
+        let bcols = width / 16;
+        let mut rng = 0x51A0_2026_u64;
+        let mut next_u8 = || -> u8 {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng & 0xFF) as u8
+        };
+        let mut prev_codes = vec![[0_u8; 3]; len];
+        let mut now_codes = vec![[0_u8; 3]; len];
+        for i in 0..len {
+            let p = [next_u8(), next_u8(), next_u8()];
+            prev_codes[i] = p;
+            // Mix unchanged blocks, saturated red pixels, and natural colours.
+            now_codes[i] = if (i / 64) == 0 {
+                p
+            } else if i % 19 == 0 {
+                [235, 16, 16]
+            } else if (i / 16) % 5 == 0 {
+                p
+            } else {
+                [next_u8(), next_u8(), next_u8()]
+            };
+        }
+        let mut masks = vec![0_u64; num_blocks];
+        for blk in 0..num_blocks {
+            let mut m = 0_u64;
+            for k in 0..64 {
+                if prev_codes[blk * 64 + k] != now_codes[blk * 64 + k] {
+                    m |= 1_u64 << k;
+                }
+            }
+            masks[blk] = m;
+        }
+        let now_r: Vec<u8> = now_codes.iter().map(|c| c[0]).collect();
+        let now_g: Vec<u8> = now_codes.iter().map(|c| c[1]).collect();
+        let now_b: Vec<u8> = now_codes.iter().map(|c| c[2]).collect();
+
+        for model in [PhotometricModel::OfcomTable, PhotometricModel::Bt1886] {
+            for range in [Range::Narrow, Range::Full] {
+                let meter = Photometer::new(
+                    model,
+                    BitDepth::new(8).expect("8-bit"),
+                    range,
+                    Primaries::Bt709,
+                );
+                let mut prev_lum = vec![0_u32; len];
+                let mut prev_red = vec![false; len];
+                let mut prev_blk = vec![(u32::MAX, 0_u32); bcols];
+                let (_, prev_any_red, _) = meter
+                    .measure_strip_own_8_with_blocks(
+                        &prev_codes,
+                        &mut prev_lum,
+                        &mut prev_red,
+                        width,
+                        &mut prev_blk,
+                        None,
+                        None,
+                        None,
+                    )
+                    .expect("aos prev");
+                let mut prev_lum_q = vec![0_i16; len];
+                crate::pattern::quantize_row(&prev_lum, &mut prev_lum_q);
+                let mut prev_red_bits = vec![0_u64; num_blocks];
+                for (blk, slot) in prev_red_bits.iter_mut().enumerate() {
+                    let mut w = 0_u64;
+                    for k in 0..64 {
+                        if prev_red[blk * 64 + k] {
+                            w |= 1_u64 << k;
+                        }
+                    }
+                    *slot = w;
+                }
+
+                let mut exp_lum = vec![0_u32; len];
+                let mut exp_red = vec![false; len];
+                let mut exp_blk = vec![(u32::MAX, 0_u32); bcols];
+                let exp_res = meter
+                    .measure_strip_own_8_with_blocks(
+                        &now_codes,
+                        &mut exp_lum,
+                        &mut exp_red,
+                        width,
+                        &mut exp_blk,
+                        Some(&prev_lum),
+                        Some(&prev_red),
+                        Some(&masks),
+                    )
+                    .expect("aos now");
+                let mut exp_lum_q = vec![0_i16; len];
+                crate::pattern::quantize_row(&exp_lum, &mut exp_lum_q);
+                let mut exp_red_bits = vec![0_u64; num_blocks];
+                for (blk, slot) in exp_red_bits.iter_mut().enumerate() {
+                    let mut w = 0_u64;
+                    for k in 0..64 {
+                        if exp_red[blk * 64 + k] {
+                            w |= 1_u64 << k;
+                        }
+                    }
+                    *slot = w;
+                }
+
+                let prefilter = meter.can_use_red_15x_prefilter();
+                for use_prev_q in [false, true] {
+                    let mut lum = vec![0_u32; len];
+                    let mut lum_q = vec![0_i16; len];
+                    let mut red_bits = vec![0_u64; num_blocks];
+                    let mut blk = vec![(u32::MAX, 0_u32); bcols];
+                    let res = meter
+                        .measure_strip_own_8_with_blocks_bits_soa(
+                            prefilter,
+                            &now_r,
+                            &now_g,
+                            &now_b,
+                            width,
+                            &masks,
+                            &mut lum,
+                            &mut lum_q,
+                            &mut red_bits,
+                            &mut blk,
+                            &prev_lum,
+                            use_prev_q.then_some(prev_lum_q.as_slice()),
+                            &prev_red_bits,
+                            prev_any_red,
+                        )
+                        .expect("soa now");
+                    assert_eq!(res, exp_res);
+                    assert_eq!(lum, exp_lum);
+                    assert_eq!(lum_q, exp_lum_q);
+                    assert_eq!(red_bits, exp_red_bits);
+                    assert_eq!(blk, exp_blk);
                 }
             }
         }

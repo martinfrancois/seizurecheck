@@ -392,6 +392,11 @@ impl EdgeQ {
         }
     }
 
+    #[cfg(test)]
+    pub(super) const fn for_test(at: usize, rising: bool) -> Self {
+        Self::new(at, rising, 0, 0)
+    }
+
     #[inline(always)]
     #[expect(clippy::inline_always, reason = "tiny edge accessor")]
     pub(super) const fn at(self) -> usize {

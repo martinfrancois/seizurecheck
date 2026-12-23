@@ -419,6 +419,7 @@ const UNIQUE_SPAN: u32 = PULSE_SHIFT.unsigned_abs() as u32 * 2;
 /// Matching both ends avoids borrowing a track from a stripe that changed width. The
 /// half-period guard and the unique match keep the track from jumping to a nearby stripe.
 /// See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
+#[inline]
 fn carried_from(
     before: &[MapPixel],
     map: MapPixel,
@@ -428,7 +429,39 @@ fn carried_from(
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
     }
-    let direction = DIRECTIONS[map.primary()];
+    let primary = map.primary();
+    if primary == 0 {
+        const MAX_SKIP_ORTHO: u32 = 2 * (PULSE_SHIFT.unsigned_abs() as u32) * CHAIN_PERIOD_UNITS;
+        if map.period() <= MAX_SKIP_ORTHO {
+            return None;
+        }
+        let shift = usize::from(PULSE_SHIFT.unsigned_abs());
+        let row_base = row * width;
+        let back = column.checked_sub(shift).and_then(|c| {
+            let source = row_base + c;
+            let then = before[source];
+            (then.to_start == map.to_start
+                && then.to_end == map.to_end
+                && then.light() == map.light()
+                && comparable(then, map))
+            .then_some(source)
+        });
+        let ahead = (column + shift < width)
+            .then_some(row_base + column + shift)
+            .and_then(|source| {
+                let then = before[source];
+                (then.to_start == map.to_start
+                    && then.to_end == map.to_end
+                    && then.light() == map.light()
+                    && comparable(then, map))
+                .then_some(source)
+            });
+        return match (back, ahead) {
+            (Some(source), None) | (None, Some(source)) => Some(source),
+            _ => None,
+        };
+    }
+    let direction = DIRECTIONS[primary];
     let period = u64::from(map.period()) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
     if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step() {
         return None;
@@ -444,11 +477,11 @@ fn carried_from(
         )?;
         let source = row * width + column;
         let then = before[source];
-        (comparable(then, map)
+        (then.to_start == map.to_start
+            && then.to_end == map.to_end
             && then.light() == map.light()
-            && then.to_start == map.to_start
-            && then.to_end == map.to_end)
-            .then_some(source)
+            && comparable(then, map))
+        .then_some(source)
     });
     match (back, ahead) {
         (Some(source), None) | (None, Some(source)) => Some(source),
@@ -663,6 +696,7 @@ fn count_band(
             let before_row_roles = before_roles
                 .filter(|br| has_pushed && br.len() == tiles.count())
                 .map(|br| &br[row_tile..row_tile + tile_cols]);
+            levels.begin_row(row);
             let row_in_tile = row % tile_side;
             let row_interior_for_carry = row_in_tile >= PULSE_SHIFT.unsigned_abs() as usize
                 && row_in_tile + (PULSE_SHIFT.unsigned_abs() as usize) < tile_side;
@@ -716,7 +750,7 @@ fn count_band(
                         };
                         if let Some(source) = source {
                             *track = carried[source];
-                            let level = Some(levels.of(luminance, now, map, column, row));
+                            let level = Some(levels.of_in_row(luminance, now, map, column, row));
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
                             let pulsed = unknown_step
@@ -735,7 +769,7 @@ fn count_band(
                             }
                         } else {
                             *track = Track::default();
-                            levels.skip(column, row);
+                            levels.skip_in_row(column);
                             any_unsettled = true;
                         }
                         local_present += 1;
@@ -872,9 +906,9 @@ fn count_band(
                     };
                     let level = if let Some(source) = source {
                         *track = carried[source];
-                        Some(levels.of(luminance, now, map, column, row))
+                        Some(levels.of_in_row(luminance, now, map, column, row))
                     } else {
-                        levels.skip(column, row);
+                        levels.skip_in_row(column);
                         None
                     };
                     let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
@@ -892,9 +926,24 @@ fn count_band(
                     any_unsettled |= track.level == NO_LEVEL;
                     local_present += 1;
                     let direction = map.primary();
-                    let along = DIRECTIONS[direction].along();
-                    let beside = |steps: isize| step(column, row, along, steps, width, height);
-                    let at = |steps: isize| beside(steps).map(|(column, row)| row * width + column);
+                    let at = |steps: isize| {
+                        if direction == 0 {
+                            column
+                                .checked_add_signed(steps)
+                                .filter(|&c| c < width)
+                                .map(|c| row_base + c)
+                        } else {
+                            step(
+                                column,
+                                row,
+                                DIRECTIONS[direction].along(),
+                                steps,
+                                width,
+                                height,
+                            )
+                            .map(|(c, r)| r * width + c)
+                        }
+                    };
                     if let Some(before_px) = kept {
                         let left_behind = |steps: isize| {
                             at(steps).is_some_and(|other| {
