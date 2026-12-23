@@ -59,7 +59,7 @@ use crate::stated_rates::Unstated;
 use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::video_file::AVIF_SEQUENCE_BRAND;
-use crate::{av1, avi_indexes, hevc, jpeg2000, mp4, mpeg4, mxf};
+use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -321,6 +321,9 @@ pub(crate) struct StreamFacts {
     pub(crate) timecode: Option<String>,
     /// What the descriptors of an MXF file say about its pictures.
     pub(crate) described: Option<Described>,
+    /// What the JP2 header of a JPEG 2000 track outside MXF names, such as the one in the sample
+    /// description of a MOV or MP4 file.
+    pub(crate) jp2_header: Option<jp2_header::Stated>,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -1357,8 +1360,9 @@ enum PacketRule {
     Mjpeg(RangeComments),
     /// No rule of its own.
     Plain,
-    /// A JPEG 2000 packet with two code streams has a picture FFmpeg leaves out.
-    Jpeg2000,
+    /// A JPEG 2000 packet with two code streams has a picture FFmpeg leaves out. Holds what the JP2
+    /// header of the last packet names.
+    Jpeg2000(Option<jp2_header::Stated>),
 }
 
 enum PacketFault {
@@ -1457,6 +1461,9 @@ impl Source {
                 .map_or_default(std::mem::take);
             let stated = stated(path, &input, &stream, !indexed.is_empty());
             facts.length_unstated |= stated.unstated();
+            if facts.container != MXF && stream.parameters().id() == codec::Id::JPEG2000 {
+                facts.jp2_header = jp2_header_of(path, length, &stream, &facts, &stated)?;
+            }
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
             // Frame threads read ahead. Keep the last provable field before a missing
@@ -1472,7 +1479,7 @@ impl Source {
             // SAFETY: the sink is in a box that `Source` keeps, and `Source` drops the decoder
             // before the sink, so the sink outlives the decoder and never moves.
             let (decoder, multi_threaded) =
-                unsafe { open_decoder(&stream, &sink, decode_threads, facts.described) }?;
+                unsafe { open_decoder(&stream, &sink, decode_threads, says_ycbcr(&facts)) }?;
             let configured = header.configured.contains(&stream.index());
             Ok((
                 input,
@@ -1511,7 +1518,7 @@ impl Source {
                 header_tags: None,
             },
             codec::Id::MJPEG => PacketRule::Mjpeg(RangeComments::default()),
-            codec::Id::JPEG2000 => PacketRule::Jpeg2000,
+            codec::Id::JPEG2000 => PacketRule::Jpeg2000(None),
             _ => PacketRule::Plain,
         };
         let avi_presentation = (facts.container == AVI && codec == codec::Id::FFV1)
@@ -2241,7 +2248,10 @@ impl Source {
         self.shown.clear();
         self.fault = None;
         self.end_sent = false;
-        self.packet_rule = PacketRule::Plain;
+        // The rule for JPEG 2000 looks at each packet alone.
+        if !matches!(self.packet_rule, PacketRule::Jpeg2000(_)) {
+            self.packet_rule = PacketRule::Plain;
+        }
         self.decoding_times = DecodingTimes::default();
         self.held = HeldPackets::passing();
         self.awaited_grey_b = None;
@@ -2568,10 +2578,14 @@ impl Source {
             PacketRule::Apng { header, .. } => one_gamma(header.packet(data)),
             PacketRule::Mjpeg(comments) => comments.packet(data).map_err(|mixed| mixed.to_string()),
             PacketRule::Theora => theora_frame_packet(data),
-            PacketRule::Jpeg2000 if jpeg2000::holds_two_pictures(data) => {
+            PacketRule::Jpeg2000(_) if jpeg2000::holds_two_pictures(data) => {
                 Err(TWO_JPEG_2000_PICTURES.to_owned())
             }
-            PacketRule::Jpeg2000 | PacketRule::Plain => Ok(()),
+            PacketRule::Jpeg2000(stated) => {
+                *stated = jp2_header::in_packet(data);
+                Ok(())
+            }
+            PacketRule::Plain => Ok(()),
         };
         colours.map_err(PacketFault::NotRead)
     }
@@ -2879,7 +2893,8 @@ impl Source {
     /// which FFmpeg does not read. A JPEG 2000 frame is refused where the file does not say that it
     /// is the R'G'B' FFmpeg took it for, where it has a component beside its colours, and where its
     /// samples are not at the scale of its format.
-    /// Why: `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md`.
+    /// Why: `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md`, and for
+    /// a palette ADR 0561.
     fn described_tags(
         &self,
         format: format::Pixel,
@@ -2890,6 +2905,12 @@ impl Source {
         let jpeg2000 = self.decoder.id() == codec::Id::JPEG2000;
         // SAFETY: the context is valid and open, and the field is a plain integer.
         let coded = unsafe { (*self.decoder.as_ptr()).bits_per_raw_sample };
+        if jpeg2000 && layout.flags & flag::PALETTE != 0 {
+            return Err(self.not_read(format!(
+                "JPEG 2000 video with a palette, which FFmpeg can apply in another way than the file \
+                 says, so seizurecheck cannot tell its colours. {ANOTHER_FORMAT}"
+            )));
+        }
         if jpeg2000 && !scaled_to(format, layout, u32::try_from(coded).unwrap_or(0)) {
             return Err(self.not_read(format!(
                 "JPEG 2000 video of {coded} bits a sample, which FFmpeg puts into the format {} \
@@ -2904,23 +2925,32 @@ impl Source {
                  {ANOTHER_FORMAT}"
             )));
         }
-        if !is_rgb(layout) {
-            return Ok(tags);
-        }
         let samples = self.facts.described.and_then(|described| described.samples);
-        // Outside MXF the samples are what FFmpeg guesses, unless the file states a matrix that
-        // only Y'CbCr has.
+        let rgb = is_rgb(layout);
         let contradicted = if mxf {
-            !matches!(samples, Some(Samples::Rgb { in_order: true, .. }))
+            rgb && !matches!(samples, Some(Samples::Rgb { in_order: true, .. }))
         } else {
-            tags.space != Tag::Named(color::Space::RGB)
-                && tags.space != Tag::Named(color::Space::Unspecified)
+            let in_packet = match self.packet_rule {
+                PacketRule::Jpeg2000(stated) => stated,
+                _ => None,
+            };
+            contradicted_outside_mxf(in_packet, self.facts.jp2_header, layout, tags.space)
         };
         if jpeg2000 && contradicted {
+            let decoded = if rgb {
+                "R'G'B'"
+            } else if layout.components.len() < 3 {
+                "grey"
+            } else {
+                "Y'CbCr"
+            };
             return Err(self.not_read(format!(
                 "JPEG 2000 video whose file does not describe the pictures as FFmpeg decodes them, \
-                 as R'G'B', so seizurecheck cannot tell their colours. {ANOTHER_FORMAT}"
+                 as {decoded}, so seizurecheck cannot tell their colours. {ANOTHER_FORMAT}"
             )));
+        }
+        if !rgb {
+            return Ok(tags);
         }
         match samples {
             Some(Samples::Rgb { range, .. })
@@ -3421,6 +3451,7 @@ fn stream_facts(
         container_colours: None,
         timecode: stated_timecode(input, stream),
         described: None,
+        jp2_header: None,
     }
 }
 
@@ -3690,6 +3721,35 @@ fn sample_durations_of(
     Ok(durations)
 }
 
+/// What the JP2 header of a JPEG 2000 track outside MXF names. FFmpeg hands over the one of the first
+/// sample description of a MOV or MP4 track, so where there are more, no picture can go by it.
+fn jp2_header_of(
+    path: &Path,
+    length: u64,
+    stream: &format::stream::Stream,
+    facts: &StreamFacts,
+    stated: &Statement,
+) -> Result<Option<jp2_header::Stated>, OpenFault> {
+    let header = jp2_header::of_track(&extradata(&stream.parameters()));
+    if facts.container.split(',').next() != Some("mov") {
+        return Ok(header);
+    }
+    // `edits_of` refuses a track without a number.
+    let Ok(track) = u32::try_from(stream.id()) else {
+        return Ok(header);
+    };
+    let file = std::fs::File::open(path).map_err(OpenFault::from)?;
+    let one = read_mp4_boxes(
+        mp4::has_one_sample_description(&mut BufReader::new(file), length, track),
+        stated,
+    )?;
+    Ok(if one == Some(false) {
+        Some(jp2_header::Stated::Unusable)
+    } else {
+        header
+    })
+}
+
 /// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut
 /// gives nothing and keeps the fault FFmpeg finds while decoding.
 fn read_mp4_boxes<T>(
@@ -3754,7 +3814,7 @@ unsafe fn open_decoder(
     stream: &format::stream::Stream,
     sink: &Sink,
     decode_threads: usize,
-    described: Option<Described>,
+    says_ycbcr: bool,
 ) -> Result<(decoder::Video, bool), OpenFault> {
     let parameters = stream.parameters();
     let codec_id = parameters.id();
@@ -3765,7 +3825,8 @@ unsafe fn open_decoder(
         .decoder();
     context.set_packet_time_base(stream.time_base());
     if codec_id == codec::Id::JPEG2000
-        && let Some(format) = described.and_then(|described| ycbcr_of(&context, described))
+        && says_ycbcr
+        && let Some(format) = ycbcr_of(&context)
     {
         // SAFETY: the context is valid and not open yet, and `pix_fmt` is the caller's field.
         // FFmpeg's decoder keeps a format that has the components of the picture, and otherwise
@@ -3838,11 +3899,19 @@ unsafe fn open_decoder(
         .map_err(|error| Opening::Decoder(codec_id).stopped_by(sink, error))
 }
 
+/// Whether the file describes the pictures of its track as Y'CbCr.
+fn says_ycbcr(facts: &StreamFacts) -> bool {
+    facts.jp2_header == Some(jp2_header::Stated::YCbCr)
+        || facts
+            .described
+            .is_some_and(|described| described.samples == Some(Samples::YCbCr))
+}
+
 /// The format of JPEG 2000 pictures that the file describes as Y'CbCr and FFmpeg, which looked at the
 /// first one while it opened the file, took for R'G'B'. `None` where FFmpeg took them for something
 /// else, such as the X'Y'Z' of a digital cinema package, or no format has their depth: FFmpeg writes
 /// the samples of a deeper one without scaling them.
-fn ycbcr_of(context: &decoder::Decoder, described: Described) -> Option<format::Pixel> {
+fn ycbcr_of(context: &decoder::Decoder) -> Option<format::Pixel> {
     // SAFETY: the context is valid. `pix_fmt` holds a format FFmpeg chose, and
     // `bits_per_raw_sample` is a plain integer.
     let (format, bits) = unsafe {
@@ -3852,7 +3921,7 @@ fn ycbcr_of(context: &decoder::Decoder, described: Described) -> Option<format::
             (*raw).bits_per_raw_sample,
         )
     };
-    if described.samples != Some(Samples::YCbCr) || !is_rgb(&layout_of(format)?) {
+    if !is_rgb(&layout_of(format)?) {
         return None;
     }
     match bits {
@@ -3888,6 +3957,38 @@ fn scaled_to(format: format::Pixel, layout: &Layout, bits: u32) -> bool {
 
 fn is_rgb(layout: &Layout) -> bool {
     layout.flags & flag::RGB != 0
+}
+
+/// Whether FFmpeg decoded a JPEG 2000 picture outside MXF as something its file does not say it is.
+/// The JP2 header of its packet counts before the one of its track, and without either R'G'B' counts
+/// as said where the file states the matrix of R'G'B'. Y'CbCr with whole chroma needs a header.
+/// Pictures with subsampled chroma are Y'CbCr. Why:
+/// `docs/adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md`.
+fn contradicted_outside_mxf(
+    in_packet: Option<jp2_header::Stated>,
+    of_track: Option<jp2_header::Stated>,
+    layout: &Layout,
+    matrix: Tag<color::Space>,
+) -> bool {
+    use jp2_header::Stated;
+
+    // X'Y'Z' is known by the profile in its code stream, and refused with its own reason.
+    if layout.flags & flag::XYZ != 0 {
+        return false;
+    }
+    let header = in_packet.or(of_track);
+    let whole_chroma = layout.components.len() >= 3 && layout.chroma_shift == (0, 0);
+    if header == Some(Stated::Unusable) {
+        true
+    } else if is_rgb(layout) {
+        match matrix {
+            Tag::Named(color::Space::RGB) => header.is_some_and(|stated| stated != Stated::Rgb),
+            Tag::Named(color::Space::Unspecified) => header != Some(Stated::Rgb),
+            _ => true,
+        }
+    } else {
+        whole_chroma && header != Some(Stated::YCbCr)
+    }
 }
 
 /// What the descriptor of an MXF file says with the matrix it states, which FFmpeg reads. FFmpeg
@@ -5675,6 +5776,74 @@ mod tests {
         // SAFETY: the group points to two streams and to `layers`. All of them live until the
         // call returns, and nothing else reads or writes them after the pointers were taken.
         unsafe { enhancement_layer_of(&group) }
+    }
+
+    #[test]
+    fn a_jpeg_2000_picture_is_refused_unless_its_file_says_what_it_was_decoded_as() {
+        use jp2_header::Stated::{Other, Rgb, Unusable, YCbCr};
+
+        let unstated = Tag::Named(color::Space::Unspecified);
+        let rgb = Tag::Named(color::Space::RGB);
+        let bt709 = Tag::Named(color::Space::BT709);
+        // The header of the packet, that of the track, the decoded format, the matrix.
+        for (in_packet, of_track, format, matrix, refused) in [
+            // Nothing but the matrix of R'G'B' stands in for a header, and only for R'G'B'.
+            (None, None, format::Pixel::RGB24, unstated, true),
+            (None, None, format::Pixel::RGB24, rgb, false),
+            (None, None, format::Pixel::RGB24, bt709, true),
+            (None, None, format::Pixel::YUV444P, bt709, true),
+            // Either header is enough.
+            (Some(Rgb), None, format::Pixel::RGB24, unstated, false),
+            (None, Some(Rgb), format::Pixel::RGB24, unstated, false),
+            (Some(YCbCr), None, format::Pixel::YUV444P, unstated, false),
+            (None, Some(YCbCr), format::Pixel::YUV444P, bt709, false),
+            // The picture is something else than the header names.
+            (Some(YCbCr), None, format::Pixel::RGB24, unstated, true),
+            (Some(YCbCr), None, format::Pixel::RGB24, rgb, true),
+            (Some(Rgb), None, format::Pixel::YUV444P, unstated, true),
+            (Some(Other), None, format::Pixel::RGB24, unstated, true),
+            (Some(Other), None, format::Pixel::RGB24, rgb, true),
+            (Some(Other), None, format::Pixel::YUV444P, unstated, true),
+            // The matrix contradicts the header.
+            (Some(Rgb), None, format::Pixel::RGB24, bt709, true),
+            // The header of the packet counts before that of the track.
+            (
+                Some(Rgb),
+                Some(YCbCr),
+                format::Pixel::RGB24,
+                unstated,
+                false,
+            ),
+            (Some(YCbCr), Some(Rgb), format::Pixel::RGB24, unstated, true),
+            (
+                Some(Rgb),
+                Some(Unusable),
+                format::Pixel::RGB24,
+                unstated,
+                false,
+            ),
+            // Subsampled chroma and grey need no header.
+            (None, None, format::Pixel::YUV422P, unstated, false),
+            (None, None, format::Pixel::GRAY8, unstated, false),
+            (Some(Other), None, format::Pixel::GRAY8, unstated, false),
+            // What FFmpeg does not apply counts against every picture.
+            (None, Some(Unusable), format::Pixel::RGB24, rgb, true),
+            (None, Some(Unusable), format::Pixel::YUV422P, unstated, true),
+            (None, Some(Unusable), format::Pixel::GRAY8, unstated, true),
+            (
+                Some(Unusable),
+                Some(Rgb),
+                format::Pixel::RGB24,
+                unstated,
+                true,
+            ),
+        ] {
+            assert_eq!(
+                contradicted_outside_mxf(in_packet, of_track, &layout_of(format).unwrap(), matrix),
+                refused,
+                "{in_packet:?} {of_track:?} {format:?} {matrix:?}"
+            );
+        }
     }
 
     #[test]
