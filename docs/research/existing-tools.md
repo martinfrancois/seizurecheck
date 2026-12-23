@@ -49,17 +49,27 @@ FPA v3.5, v2.5 for SD tape
   transition, which lowers the allowed transitions from 6 to 3; extended-flash warnings for
   near-limit activity in at least 80% of the most recent 5 s; a pattern detector for stationary,
   regular patterns with an unpublished regularity limit.
-- What it does not publish: its red definition, its motion compensation, its accumulation rule, its
-  luminance mapping, and its warning thresholds in physical units. A licensee's manual gives a red
-  share. The
-  [Cerify user manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)
+- What its maker published in 2004 ([explanatory
+  notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf))
+  and no current Harding FPA document found repeats: a saturated red has a red share of at least
+  0.8, a red change counts from 20 on in (R − G − B) x 1.6 on a scale of 0 to 200, a transition
+  needs a step of at least 6 cd/m2 between two frames, motion of up to 1/8 of the screen per frame
+  is compensated, and stripes count at 0.5 to 6 cycles per degree ([red flash
+  definitions](red-flash-definitions.md#1-harding-fpa-and-cambridge-research-systems-crs), [flash
+  measurement details](flash-measurement-details.md), [pattern
+  hazards](pattern-hazards.md#3-tools)).
+- What it does not publish: the red definition of the current version, how it finds motion, its
+  accumulation rule, its luminance mapping apart from the gamma of 2.2 that the 2004 notes assume,
+  and its current warning thresholds in physical units. A
+  licensee's manual gives a red share. The [Cerify user manual
+  7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)
   (page 110, read 2026-12-03), whose PSE analysis uses the HardingFPA OEM interface library that
   Cerify licenses from CRS, defines a saturated red as red exceeding 80% of the total colour
   content, and gives no colour-difference threshold. A CRS paper, quoted second-hand, gives
-  R/(R+G+B) ≥ 0.8 ([red flash definitions](red-flash-definitions.md)). The
-  [Trace paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S33) reports Harding failing a
-  video when flashing is "close to the guideline limit … in more than 80% of video frames in the
-  last 5 s"; the Harding manual itself calls this a warning.
+  R/(R+G+B) ≥ 0.8 ([red flash definitions](red-flash-definitions.md)). The [Trace
+  paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/#S33) reports Harding failing a video
+  when flashing is "close to the guideline limit … in more than 80% of video frames in the last 5
+  s"; the Harding manual itself calls this a warning.
 
 ## PEAT (Trace Center)
 

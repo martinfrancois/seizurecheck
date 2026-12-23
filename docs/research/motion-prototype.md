@@ -145,12 +145,13 @@ direction does not notice that the other direction agrees just as much.
 
 ### What the tools publish (1c)
 
-- Harding FPA says it "identifies a transition of at least 20cd/m2 at pixel level after
-  compensation for motion and noise" and calls its algorithm "robust to motion, image noise and
-  other non-flash activity". It publishes no method. Its manual also says a "camera pan or zoom
-  etc can steadily increase the number of transitions", and that version 3 is "more lenient to
-  complex, rapid motion". So the accepted tool removes some motion, and fast motion can still
-  raise its count.
+- Harding FPA says it "identifies a transition of at least 20cd/m2 at pixel level after compensation
+  for motion and noise" and calls its algorithm "robust to motion, image noise and other non-flash
+  activity". It publishes no method that finds the motion. Its maker's notes of 2004, found after
+  this page was written, give the limit of its compensation ([ninth
+  attempt](motion-ninth-attempt.md)). Its manual also says a "camera pan or zoom etc can steadily
+  increase the number of transitions", and that version 3 is "more lenient to complex, rapid
+  motion". So the accepted tool removes some motion, and fast motion can still raise its count.
 - IRIS and the Vidcheck patent do nothing about motion. FFmpeg's `photosensitivity` filter
   averages over a coarse grid, which blurs motion and flashes alike.
 - PEAT publishes no method.

@@ -11,7 +11,9 @@ Japanese guideline text, ITU-R BT.1702-3, the Ofcom notes, and medical reviews (
 Status marks: VERIFIED means the source at the given address (or the named copy) was read and says
 what the row reports. UNVERIFIED means only an abstract, a citation in another paper, or nothing was
 found. The evidence is thinnest on motion, noise and grain (section 4) and on how tools map code
-values to cd/m2 (section 7): no tool publishes thresholds or algorithms there.
+values to cd/m2 (section 7). The Harding FPA's maker published limits for motion and for the size of
+a region in 2004, and some tools show their luminance curve. No other thresholds or algorithms of a
+tool were found there.
 
 Short names used in the tables:
 
@@ -52,8 +54,12 @@ Short names used in the tables:
 - Best-supported reading: a transition is an accumulated monotonic change that reaches the threshold
   within 66 ms (Trace). The ISO bound of 65 most likely comes from the Harding and Jeavons data
   echoed in Fisher 2005's "1-65 Hz"; no source states this outright.
-- No published value for: how slow a ramp may be in Harding, ITU, WCAG or ISO; variable frame rate
-  handling; sine versus square risk at equal energy.
+- The maker of the Harding FPA asked in 2004 for a step of at least 6 cd/m2 between two frames
+  inside a transition of 20 cd/m2 ([explanatory
+  notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf),
+  section 3 (i)). It cites a verbal communication by Harding.
+- No published value for: how slow a ramp may be in the current Harding FPA, ITU, WCAG or ISO;
+  variable frame rate handling; sine versus square risk at equal energy.
 
 ## 2. Accumulating luminance into a transition
 
@@ -92,14 +98,18 @@ Short names used in the tables:
 |---|---|---|
 | ITU-R BT.1702-3 Annex 3 | "Motion estimation" and "Motion compensation: Reduce spurious detection due to panning and object motion" | VERIFIED |
 | [Harding data sheet (V3.4), archived copy of 2024-08-10](https://web.archive.org/web/20240810221633/https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | "robust to motion, image noise and other non-flash activity" | VERIFIED |
+| [Explanatory notes of the Harding FPA's maker](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf), 2004, section 3.1.1 (ii) | Changes from motion are generally exempt, because the viewer follows what moves. A move of up to 1/8 of the screen from one frame to the next is taken out before the flash analysis. A faster move is taken out up to that limit | VERIFIED |
+| The same notes, section 3.1.1 (i) | Flashing without spatial correlation, such as noise, is no flash failure. A region counts when it is connected and at least one degree square, 1/75 of a 4:3 screen | VERIFIED |
 | Harding manual | A "camera pan or zoom etc can steadily increase the number of transitions" | VERIFIED |
 | Trace paper | "no specific, actionable guidance available on motion compensation thresholds"; quotes Binnie: "running feet, trains passing, … fast pans" | VERIFIED; Binnie et al. 2002 ([doi 10.5594/J15330](https://doi.org/10.5594/J15330)) lists these as false alarms of its broadcast survey (p. 327) |
 | IRIS, Vidcheck patent | No motion handling. The patent text has zero hits for "motion" | VERIFIED |
 
 - Best-supported reading: compensate for motion before measuring, as ITU Annex 3 sketches, without
   claiming any standard threshold.
-- No published value for: any motion or noise threshold or algorithm. This gap goes to step 2 of
-  [ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md), measured on harmless footage.
+- The explanatory notes give the one published limit for motion. They give no way to tell a motion
+  from lights that are lit in turn, and no tolerance. Whether the current analyser still uses that
+  limit is not published. [The ninth attempt](motion-ninth-attempt.md) says what follows.
+- No published value for: a noise threshold, or an algorithm that finds the motion.
 
 ## 5. Scene cuts and the Japanese rules
 
@@ -128,7 +138,11 @@ Short names used in the tables:
 | Wilkins 1995, ISBN 0 19 852174 X, p. 9 | The longer the stimulation, the greater the chance of a seizure; for safety reasons no study measured how much | VERIFIED (read 2026-12-07) |
 
 - Best-supported reading: near-limit activity in at least 80% of a 5 s window.
-- No published value for: Harding's warning band in physical units.
+- The maker's notes of 2004 (section 2) call flashing extended when it reaches a third of what a
+  failure needs in at least 80% of the images of 5 s ([explanatory
+  notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf)).
+  PEAT's guide has the same numbers.
+- No published value for: the warning band of the current Harding FPA in physical units.
 - How seizurecheck treats it: [ADR 0035](../adr/0035-extended-flashing-is-a-warning.md).
 
 ## 7. Luminance mapping
@@ -140,7 +154,7 @@ Short names used in the tables:
 | Trace proposal | BT.1886 with Lw = 200 and Lb = 0; PQ and HLG with a 200 cd/m2 reference; "Luma … is not the same as relative luminance" | VERIFIED |
 | IRIS | sRGB curve through a lookup table, Rec. 709 weights | VERIFIED |
 | Apple VideoFlashingReduction, MATLAB code | `(RGB/255).^2.2` with 0.299/0.587/0.114 weights, default 100 nits | VERIFIED |
-| Harding | Nothing published on range, matrix, HLG/PQ or black level | UNVERIFIED |
+| Harding | The explanatory notes of 2004, linked in section 4 of this page, assume a gamma of 2.2 in their introduction. Nothing published on range, matrix, HLG/PQ or black level | The gamma: VERIFIED. The rest: UNVERIFIED |
 
 - Best-supported reading: ITU Table 1 and BT.1886 at 200 cd/m2, with a black level of 0.
 - No published value for: flare, or limited versus full range handling in any tool.

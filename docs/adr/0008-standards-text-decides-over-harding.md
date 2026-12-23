@@ -29,8 +29,10 @@ When the text of a standard and Harding FPA's behaviour disagree, which does sei
 * Interpretations are settled by published sources in a fixed order
   ([ADR 0015](0015-four-step-procedure-for-interpretations.md)); a tool maker's published reading is one of them,
   after another standard's number and Trace's test videos.
-* Harding publishes only fragments of its method; its red rule, motion handling and thresholds in
-  physical units are unpublished.
+* Harding publishes only fragments of its method; its current red rule, motion handling and
+  thresholds in physical units are unpublished. Its maker's [explanatory notes of
+  2004](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf),
+  found on 2026-12-23, give a red rule and a limit for motion for the analyser of that time.
 
 ## Considered Options
 
