@@ -131,11 +131,35 @@ fn a_frame_of_another_format_is_refused() {
 }
 
 #[test]
-fn an_analysis_whose_threads_did_not_start_says_so() {
+fn an_analysis_whose_threads_did_not_start_says_why() {
+    let error = AnalysisError::ThreadsNotStarted {
+        reason: "Resource temporarily unavailable (os error 11)".to_owned(),
+    };
     assert_eq!(
-        AnalysisError::ThreadsNotStarted.to_string(),
-        "the system did not start the threads for the analysis"
+        error.to_string(),
+        "the system did not start the threads for the analysis: Resource temporarily unavailable \
+         (os error 11)"
     );
+}
+
+#[test]
+fn a_message_counts_the_refused_frame_from_1() {
+    for (error, words) in [
+        (
+            AnalysisError::FormatChanged { frame: 0 },
+            "frame 1 has another size",
+        ),
+        (
+            AnalysisError::TimeBaseChanged { frame: 0 },
+            "frame 1 has another time base",
+        ),
+        (
+            AnalysisError::TimestampNotIncreasing { frame: 0 },
+            "the timestamp of frame 1 is not after",
+        ),
+    ] {
+        assert!(error.to_string().starts_with(words), "{error}");
+    }
 }
 
 #[test]

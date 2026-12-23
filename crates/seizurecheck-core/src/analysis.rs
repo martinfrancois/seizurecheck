@@ -24,7 +24,7 @@ use std::sync::Arc;
 use crate::bands::Bands;
 use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
-use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
+use crate::flash::clock::{Clock, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::flash::moving::{Levels, LitArea, Samples};
 use crate::frame::{Frame, FrameFormat, Timestamp};
 use crate::pattern::{
@@ -1903,13 +1903,7 @@ impl Analyzer {
         let number = self
             .clock
             .advance(frame.timestamp())
-            .map_err(|error| match error {
-                ClockError::TimeBaseChanged => AnalysisError::TimeBaseChanged { frame: position },
-                ClockError::NotIncreasing => {
-                    AnalysisError::TimestampNotIncreasing { frame: position }
-                }
-                ClockError::TooManyFrames => AnalysisError::TooManyFrames,
-            })?;
+            .map_err(|error| AnalysisError::from_clock(error, position))?;
 
         let keep_from = self.oldest_frame_reached();
         if self.countings.iter().any(|s| s.counter.is_bitsliced()) {
@@ -3404,9 +3398,12 @@ impl Analyzer {
                 }
             }
             let position = self.frames;
-            let Ok(number) = self.clock.advance(item.timestamp) else {
-                result = Err(AnalysisError::TimestampNotIncreasing { frame: position });
-                break;
+            let number = match self.clock.advance(item.timestamp) {
+                Ok(number) => number,
+                Err(error) => {
+                    result = Err(AnalysisError::from_clock(error, position));
+                    break;
+                }
             };
             let mut plan_groups_pre: Vec<Option<Vec<_>>> = Vec::with_capacity(num_plans);
             if raw_repeat[f] {

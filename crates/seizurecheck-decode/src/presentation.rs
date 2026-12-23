@@ -76,7 +76,8 @@ impl PresentationState {
     }
 }
 
-/// A decoding failure or an unsupported explicit presentation.
+/// A decoding failure or an unsupported explicit presentation. An error of the decoder or the core
+/// reads as it does on its own, and [`source`](std::error::Error::source) gives its cause.
 #[derive(Debug)]
 pub enum PresentationDecodeError {
     /// The unchanged decoder error.
@@ -113,8 +114,8 @@ impl fmt::Display for PresentationDecodeError {
 impl std::error::Error for PresentationDecodeError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Decode(error) => Some(error),
-            Self::Prepare(error) => Some(error),
+            Self::Decode(error) => error.source(),
+            Self::Prepare(error) => error.source(),
             Self::UnprovedSource(_) | Self::AlreadyReadSource { .. } => None,
         }
     }
