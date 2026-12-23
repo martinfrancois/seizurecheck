@@ -188,7 +188,8 @@ follow:
    gh release download "$tag" --repo "$repo" --pattern checksums.txt \
      --pattern 'ffmpeg-decode-static-*.tar.xz'
    for file in *; do
-     gh attestation verify "$file" --repo "$repo" --source-ref "refs/tags/$tag" || echo "FAILED: $file"
+     gh attestation verify "$file" --repo "$repo" --source-ref "refs/tags/$tag" \
+       && echo "verified: $file" || echo "FAILED: $file"
    done
    cksum --check --ignore-missing checksums.txt   # GNU coreutils 9.8 or newer
    ```
