@@ -12,8 +12,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Harmless motion can fail a rule set
 ([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). Nine of the 24 harmless clips
-fail at least one. Seven attempts were not adopted. The last two passed scrolling credits and also
-the laser grid of Tears of Steel, which flashes.
+fail at least one. Seven attempts were not adopted. The last two let scrolling credits
+pass only where they also lost the laser grid of Tears of Steel under ITU-R or Trace.
 [Issue 397](https://github.com/martinfrancois/seizurecheck/issues/397) asks for a method that loses no
 flash.
 

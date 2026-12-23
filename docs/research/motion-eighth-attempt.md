@@ -119,7 +119,7 @@ The four failures of Tears of Steel that form B clears are at 162.0 to 163.3 s (
 and the mean light of each has no reversal the size of a flash.
 
 The two scenes that form B passes matter more than the rest of the table. Every acceptance test, every
-Trace verdict and every film kept its result, and the method still lost a hazard. Those tests are not
+Trace verdict and every flash in the films kept its result, and the method still lost a hazard. Those tests are not
 enough to accept a method that follows motion. The cause is the tolerance of 16 code values from frame
 to frame. Near white it is 26 cd/m2, and small steps add up.
 
@@ -160,10 +160,10 @@ credits clip, next to other work on the machine.
 
 ## What blocks a method
 
-1. **Fine text shimmers.** The credits move 3.75 pixels a frame in a picture 1,280 pixels wide. Their thin strokes meet the pixel grid
-   at another place each frame, so followed along the motion their light really changes. That covers up
-   to 31.8% of a WCAG field and 15% of the frame. Condition 3 can't tell it from fine detail that
-   flickers. Without condition 3, detail that flickers passes.
+1. **Fine text shimmers.** The credits move 3.75 pixels a frame in a picture 1,280 pixels wide. Their
+   thin strokes meet the pixel grid at another place each frame, so followed along the motion their
+   light really changes. That covers up to 31.8% of a WCAG field and 15% of the frame. Condition 3
+   can't tell it from fine detail that flickers. Without condition 3, detail that flickers passes.
 2. **Fast pans flicker when averaged.** Averaged over 24 pixels, a tracking shot of Tears of Steel
    still reads 52.1% under ITU-R, more than the laser grid with 11.8%. No box size separates them, so
    condition 1 keeps most pans.
@@ -196,10 +196,11 @@ Whether to take it further is a choice for martinfrancois.
 
 ## What was not measured
 
-- The two 4K clips, of which one fails today, HDR content and content with a stated display gamma. The prototype never clears
-  the last two.
-- Form C on the four flashing files, on the whole of Tears of Steel, on the 27 scenes and on seven of
-  the harmless clips. What it keeps there follows from form B. What it clears there is not known.
+- The two 4K clips, of which one fails today. HDR content and content with a stated display gamma, which
+  the prototype never clears.
+- Form C on the four flashing files, on the whole of Tears of Steel, on the 27 scenes and on six of the
+  harmless clips. What form B keeps there, C keeps. Whether C clears the four failures of Tears of
+  Steel and the three plain crawls and pans that B clears is not known.
 - Footage of real screens or signs whose moving text flickers. Only generated scenes hold that case.
 - The Ofcom curve is worked out from the light of an equal grey, which is an approximation for
   coloured pixels.
