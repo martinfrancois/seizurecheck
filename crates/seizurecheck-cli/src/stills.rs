@@ -22,7 +22,7 @@ use seizurecheck_decode::{Options, Presentation, PresentationState, PresentedVid
 use seizurecheck_report::{StillImage, Time, ValidatedPngDataUri, Window};
 
 use crate::no_verdict::NoVerdict;
-use crate::progress::Progress;
+use crate::steps::Progress;
 
 /// The widest a still frame is.
 const MAX_WIDTH: u32 = 960;
@@ -65,7 +65,7 @@ pub(super) struct EncodedStill {
 pub(super) fn read_encoded(
     path: &Path,
     options: &Options,
-    progress: &Progress,
+    progress: &dyn Progress,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
     threads: NonZeroUsize,
@@ -388,7 +388,7 @@ fn read_seek_chunk(
     options: &Options,
     presentation: Presentation,
     chunk: &[(u64, Timestamp)],
-    progress: &Progress,
+    progress: &dyn Progress,
 ) -> Result<Option<Vec<(u64, EncodedScaled)>>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
     let mut video = PresentedVideo::open_with(path, options, presentation)
@@ -500,7 +500,7 @@ fn encode_decoded_missing(
 pub(super) fn read_encoded_with_cache(
     path: &Path,
     options: &Options,
-    progress: &Progress,
+    progress: &dyn Progress,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
     saved: Pictures,
@@ -955,7 +955,7 @@ mod tests {
         let cached = super::read_encoded_with_cache(
             &path,
             &options,
-            &super::Progress::silent(),
+            &crate::steps::Silent,
             None,
             &wanted,
             pictures,
@@ -965,7 +965,7 @@ mod tests {
         let uncached = super::read_encoded(
             &path,
             &options,
-            &super::Progress::silent(),
+            &crate::steps::Silent,
             None,
             &wanted,
             threads,

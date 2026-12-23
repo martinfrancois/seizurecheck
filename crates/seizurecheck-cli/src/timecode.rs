@@ -139,7 +139,7 @@ pub struct Label {
 
 impl Label {
     /// Whether `;` or `.` marks the label as drop frame.
-    pub const fn drop_frame(self) -> bool {
+    pub(crate) const fn drop_frame(self) -> bool {
         self.drop_frame
     }
 }

@@ -15,11 +15,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use seizurecheck_cli::{EXIT_FAIL, EXIT_PASS, EXIT_REFUSED, EXIT_UNFINISHED, Progress, terminal};
 use serde_json::Value;
-
-use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_REFUSED, EXIT_UNFINISHED};
-use crate::progress::Progress;
-use crate::terminal;
 
 /// A clip with its reference verdicts.
 struct Clip {
@@ -65,7 +62,7 @@ pub struct Outcome {
 }
 
 /// Checks every clip, or says why the self-test can't run.
-pub fn run(progress: &Progress) -> Result<Outcome, String> {
+pub fn run(progress: &dyn Progress) -> Result<Outcome, String> {
     let program = env::current_exe()
         .map_err(|error| format!("cannot find the program's own file: {error}"))?;
     let directory = tempfile::Builder::new()

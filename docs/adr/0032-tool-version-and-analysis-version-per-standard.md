@@ -20,6 +20,9 @@ version is 1 at the first release and goes up from there. Until that release it 
 change that alters results updates the pinned digests and the recorded results only. A number
 that a record written before the restart names counts no released version.
 
+Narrowed by [ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): of the library
+interface, the tool version covers the check of a file and reading its report.
+
 ## Context and Problem Statement
 
 A broadcaster who passed a film with one release needs to know whether the next release could judge

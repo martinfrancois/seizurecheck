@@ -9,6 +9,7 @@ use std::borrow::Cow;
 
 /// `text` with each control character written as its escape, the line feed too, so it prints
 /// as one line.
+#[must_use]
 pub fn line(text: &str) -> Cow<'_, str> {
     if !text.chars().any(char::is_control) {
         return Cow::Borrowed(text);

@@ -13,13 +13,12 @@ use std::path::PathBuf;
 
 use clap::{CommandFactory as _, Parser};
 use seizurecheck_core::rule_set::RuleSet;
-use seizurecheck_core::time_range::TimeRange;
 use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Length, Screen, ViewingCondition,
 };
 
-use crate::time_range::{Asked, Position};
-use crate::{mapping, quantity, terminal, time_range};
+use seizurecheck_cli::time_range::Position;
+use seizurecheck_cli::{RequestedRange, offered_rule_sets, quantity, terminal, time_range};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -50,12 +49,8 @@ pub struct Check {
     pub json: Option<Destination>,
     /// Where the HTML report goes.
     pub html: Html,
-    /// The part of the file to check, or `None` for the whole file or for a part given with a
-    /// timecode or a frame number, until the file is open.
-    pub time_range: Option<TimeRange>,
-    /// The part of the file to check given with a timecode or a frame number, which the file's
-    /// frame rate and timecode turn into [`Self::time_range`] once it is open.
-    pub positions: Option<time_range::Positions>,
+    /// The part of the file to check.
+    pub time_range: RequestedRange,
     /// How many threads analyse each frame.
     pub threads: NonZeroUsize,
     /// The bytes the analysis may hold, as `--memory` states them, or `None` for what the
@@ -253,10 +248,8 @@ pub fn parse(arguments: &[OsString]) -> Request {
         Ok(condition) => condition,
         Err(message) => return refused(&message),
     };
-    let (time_range, positions) = match time_range::range(parsed.from, parsed.to) {
-        Ok(Asked::WholeFile) => (None, None),
-        Ok(Asked::Range(range)) => (Some(range), None),
-        Ok(Asked::Positions(positions)) => (None, Some(positions)),
+    let time_range = match time_range::range(parsed.from, parsed.to) {
+        Ok(range) => range,
         Err(message) => return refused(&message),
     };
     if parsed
@@ -285,7 +278,6 @@ pub fn parse(arguments: &[OsString]) -> Request {
             (None, false) => Html::Automatic,
         },
         time_range,
-        positions,
         // The work of a frame splits over the threads with the same result on any number, so
         // the default can follow the machine. See
         // docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md
@@ -346,7 +338,7 @@ fn clap_refusal(arguments: &[OsString], mut error: clap::Error) -> String {
 /// The rule sets the identifiers name, in seizurecheck's order and each once. No identifier selects
 /// every rule set the command offers.
 fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
-    let offered = mapping::offered_rule_sets();
+    let offered = offered_rule_sets();
     if identifiers.is_empty() {
         return Ok(offered);
     }
@@ -457,7 +449,7 @@ pub fn help(ffmpeg_version: &str) -> String {
 
 fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
     let mut after = String::from("Rule sets, each checked unless --rule-set selects some:\n");
-    let offered = mapping::offered_rule_sets();
+    let offered = offered_rule_sets();
     let width = offered
         .iter()
         .map(|rule_set| rule_set.id.as_str().len())
