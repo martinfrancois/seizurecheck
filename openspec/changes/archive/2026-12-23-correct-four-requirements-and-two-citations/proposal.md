@@ -13,8 +13,8 @@ No behaviour changes.
 
 - Decoding: the message about colour tags is given as it reads, and the backdrop of transparent
   pictures is named as the one exception to unchanged code values.
-- Decoding: the frame-number check reads its own parameter sets, and the two records that name
-  where they differ from the decoding library's are cited.
+- Decoding: the frame-number check reads its own parameter sets, and the three records on where
+  they differ from the decoding library's are cited.
 - Flash analysis: a red change 66.7 ms after its first frame has no transition under the Trace
   Center 2024 proposal only.
 - Pattern analysis: the requirement on held textured stripes says what a user can observe in place

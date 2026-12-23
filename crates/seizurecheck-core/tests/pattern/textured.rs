@@ -340,8 +340,7 @@ fn the_stripe_period_must_lie_in_the_band_of_the_frame() {
                 expected,
                 "{stripe}"
             );
-            // Out of the band the stripes add no area. What fails at one pixel a stripe is the
-            // grain, on less than the frame.
+            // Out of the band, what fails at one pixel a stripe covers less than the frame.
             let failures = &r.pattern.as_ref().unwrap().failures;
             assert_eq!(
                 failures
