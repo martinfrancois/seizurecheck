@@ -1033,6 +1033,14 @@ and ADR 0125.
   finds more than three flashes in a second, and the video ends during the flashing
 - **THEN** the analysis on 1, 4 and 8 threads fails
 
+#### Scenario: Red areas side by side with different colours on the way
+
+- **WHEN** columns of 8 pixels alternate between two red flashes with different colours between low
+  and red under Ofcom Annex 1, the first rise takes 100 ms and the other changes are quick, only
+  the count between turning points finds more than three flashes in a second, and the video ends
+  on the frame of the seventh change
+- **THEN** the analysis on 1, 4 and 8 threads fails
+
 #### Scenario: No number of threads
 
 - **WHEN** an analysis is set up without a number of threads
