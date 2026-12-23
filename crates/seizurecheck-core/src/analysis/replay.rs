@@ -4041,7 +4041,7 @@ impl Analyzer {
         let number = self
             .clock
             .advance(frame.timestamp())
-            .map_err(|_| AnalysisError::TimestampNotIncreasing { frame: position })?;
+            .map_err(|error| AnalysisError::from_clock(error, position))?;
         let keep_from = self.oldest_frame_reached().min(number.saturating_sub(1));
         if !self.measure_pattern_replay(frame, number) {
             self.measure(frame, number, keep_from);

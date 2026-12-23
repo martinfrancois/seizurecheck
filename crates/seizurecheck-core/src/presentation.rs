@@ -418,7 +418,8 @@ fn repeat_field_chroma<T: Copy>(
     samples
 }
 
-/// Why a source picture cannot be measured under this presentation assumption.
+/// Why a source picture cannot be measured under this presentation assumption. The message leaves
+/// out the cause when [`source`](std::error::Error::source) gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PresentationError {
     /// No independent source duration was supplied.
@@ -443,18 +444,33 @@ pub enum PresentationError {
 
 impl std::fmt::Display for PresentationError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("cannot prepare presentation \"spatial-bob-repeat\": ")?;
-        formatter.write_str(match self {
-            Self::UnknownDuration => "each picture needs an independently established duration, including the last picture",
-            Self::InexactTiming => "picture times must be exact, consecutive and separated by a positive declared duration",
-            Self::RepeatedFields => "repeated fields are not supported; each interlaced picture must represent exactly two fields",
-            Self::UnknownRowParity => "row 0 must be a known uncropped top-field row without rotation or row reordering",
+        formatter.write_str("cannot prepare presentation \"spatial-bob-repeat\"")?;
+        let reason = match self {
+            Self::UnknownDuration => {
+                "each picture needs an independently established duration, including the last picture"
+            }
+            Self::InexactTiming => {
+                "picture times must be exact, consecutive and separated by a positive declared duration"
+            }
+            Self::RepeatedFields => {
+                "repeated fields are not supported; each interlaced picture must represent exactly two fields"
+            }
+            Self::UnknownRowParity => {
+                "row 0 must be a known uncropped top-field row without rotation or row reordering"
+            }
             Self::ChangedSource => "source format, field order and duration must stay fixed",
-            Self::UnsupportedPixels => "field reconstruction needs even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four",
-            Self::UnsupportedColour => "this presentation supports SDR; PQ and HLG require a separate reconstruction policy",
-            Self::Overflow => "exact sample timing or source identity exceeds the supported integer range",
-            Self::Frame(error) => return error.fmt(formatter),
-        })
+            Self::UnsupportedPixels => {
+                "field reconstruction needs even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four"
+            }
+            Self::UnsupportedColour => {
+                "this presentation supports SDR; PQ and HLG require a separate reconstruction policy"
+            }
+            Self::Overflow => {
+                "exact sample timing or source identity exceeds the supported integer range"
+            }
+            Self::Frame(_) => return Ok(()),
+        };
+        write!(formatter, ": {reason}")
     }
 }
 

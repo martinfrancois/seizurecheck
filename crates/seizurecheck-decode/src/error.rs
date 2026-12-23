@@ -521,7 +521,9 @@ impl fmt::Display for DecodeError {
                 }
                 Ok(())
             }
-            Self::Frame { position, error } => write!(formatter, "{error} {position}"),
+            Self::Frame { position, .. } => {
+                write!(formatter, "the analysis can't take the picture {position}")
+            }
             Self::NoFrameRate => write!(
                 formatter,
                 "the stream stores no frame times and its headers state no frame rate, so \

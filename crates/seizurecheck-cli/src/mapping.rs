@@ -58,6 +58,8 @@ impl fmt::Display for MappingError {
     }
 }
 
+impl std::error::Error for MappingError {}
+
 fn error(what: impl Into<String>) -> MappingError {
     MappingError(what.into())
 }

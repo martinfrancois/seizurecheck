@@ -145,8 +145,8 @@ impl Analyzer {
             .clock
             .end_of_newest(end)
             // The end belongs to the last frame analysed.
-            .map_err(|_| AnalysisError::TimeBaseChanged {
-                frame: self.gate.skipped + self.frames - 1,
+            .map_err(|error| {
+                AnalysisError::from_clock(error, self.gate.skipped + self.frames - 1)
             })?;
         if let (Some(timeline), Some(end)) = (self.timeline.as_mut(), end) {
             timeline.end_at(end);

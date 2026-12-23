@@ -33,7 +33,7 @@ use crate::displays;
 use crate::mapping::{self, Clock, Entry};
 use crate::marks;
 use crate::memory;
-use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_UNFINISHED, NoVerdict};
+use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_UNFINISHED, NoVerdict, with_causes};
 use crate::progress::Progress;
 use crate::self_test;
 use crate::stills::{self, Wanted};
@@ -345,7 +345,9 @@ fn check_using(
                 *warned_memory = true;
             }
         }
-        memory::Fit::Short(reason) => return Err(NoVerdict::unfinished(path, reason)),
+        memory::Fit::Short(refusal) => {
+            return Err(NoVerdict::unfinished(path, refusal.as_str()));
+        }
     }
     let first = match video.next() {
         Some(Ok(frame)) => frame,
@@ -367,7 +369,7 @@ fn check_using(
     };
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), &info, parallel, available)
-            .map_err(|error| NoVerdict::analysis(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let stage = if parallel {
         "analysing"
@@ -708,7 +710,7 @@ fn check_using(
     progress.step("finishing analysis", 85);
     let Some(analysis) = file_read
         .finish(analyzer)
-        .map_err(|error| NoVerdict::analysis(path, error))?
+        .map_err(|error| NoVerdict::analysis(path, &error))?
     else {
         drop(pictures);
         progress.step("restarting full analysis", 0);
@@ -1533,7 +1535,7 @@ fn measure_on_another_display(
     };
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(&again, *first.format(), info, false, available_memory)
-            .map_err(|error| NoVerdict::analysis(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = time_range::with_margins(again.time_range, &again.rule_sets);
     progress.pass(
         displays::pass_label(display),
@@ -1555,7 +1557,7 @@ fn measure_on_another_display(
     let analysis = read
         .decoded
         .finish(analyzer)
-        .map_err(|error| NoVerdict::analysis(path, error))?
+        .map_err(|error| NoVerdict::analysis(path, &error))?
         .expect("an analysis on one thread measures patterns in full detail");
     let decided = decoder::interpretations(info, &read.notes, &options, read.decoded.clock);
     mapping::entries(
@@ -1686,7 +1688,7 @@ fn measure_fields_on_display(
     }
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), info, false, available_memory)
-            .map_err(|error| NoVerdict::analysis(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
@@ -1728,7 +1730,7 @@ fn measure_fields_on_display(
                 stopped.reason
             )));
         }
-        (Err(error), _) => return Err(NoVerdict::analysis(path, error)),
+        (Err(error), _) => return Err(NoVerdict::analysis(path, &error)),
     };
     let clock = read.decoded.clock;
     let entries = mapping::entries(
@@ -1781,7 +1783,7 @@ const fn model_refusal(error: &PresentationDecodeError) -> bool {
 fn refusal_words(error: &PresentationDecodeError) -> String {
     match error {
         PresentationDecodeError::UnprovedSource(why) => why.to_string(),
-        other => other.to_string(),
+        other => with_causes(other),
     }
 }
 
@@ -2020,7 +2022,7 @@ fn decode(
                 |worker| offer(frames, worker, progress, path),
                 |position, frame| pictures.capture_arc(position, frame),
             )
-            .map_err(|error| NoVerdict::analysis(path, error))
+            .map_err(|error| NoVerdict::analysis(path, &error))
             .and_then(|offered| offered);
         drop(decoded);
         (offered, decoding.join())
@@ -2152,7 +2154,7 @@ fn offer(
             .map(Frame::timestamp);
         let timestamp = frame.timestamp();
         first.get_or_insert(timestamp);
-        let offered = worker(frame, next).map_err(|error| NoVerdict::analysis(path, error))?;
+        let offered = worker(frame, next).map_err(|error| NoVerdict::analysis(path, &error))?;
         if offered == Offered::Ended {
             stopped = true;
             break;

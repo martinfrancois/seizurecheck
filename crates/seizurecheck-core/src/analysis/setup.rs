@@ -194,7 +194,7 @@ impl Analyzer {
         let frame = measurable_size(rule_sets, &format)?;
         let pixels = frame.width * frame.height;
         let bands = Bands::with_threads(frame.width, options.threads)
-            .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+            .map_err(AnalysisError::threads_not_started)?;
         let limits = options.time_range.map(|range| {
             let margins = options
                 .margins
