@@ -1178,7 +1178,7 @@ struct PageRow {
     rule_sets: Vec<String>,
 }
 
-/// The rows of every table on the page, with the heading of the group each one is under.
+/// The rows of every table of cases on the page, with the heading of the group each one is under.
 fn page_rows() -> Vec<PageRow> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -1186,13 +1186,16 @@ fn page_rows() -> Vec<PageRow> {
     let page = std::fs::read_to_string(path).expect("the page is readable");
     let mut group = String::new();
     let mut rows = Vec::new();
+    let mut in_cases = false;
     for line in page.lines() {
         if line.starts_with("## ") {
             line.clone_into(&mut group);
-        } else if line.starts_with("| ")
-            && !line.starts_with("| Case |")
-            && !line.starts_with("| --- |")
-        {
+        }
+        if line.starts_with("| Case |") {
+            in_cases = true;
+        } else if !line.starts_with('|') {
+            in_cases = false;
+        } else if in_cases && !line.starts_with("| --- |") {
             let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
             let [case, _, _, sets, _] = cells[..] else {
                 panic!("a row of five cells: {line}");

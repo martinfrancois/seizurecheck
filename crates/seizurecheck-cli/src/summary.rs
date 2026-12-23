@@ -22,7 +22,7 @@ use std::fmt::Write as _;
 
 use anstyle::{AnsiColor, Style};
 use seizurecheck::{Checked, terminal};
-use seizurecheck_report::{NotCoveredId, RuleSetResult, Verdict, ViewingCondition};
+use seizurecheck_report::{NotCoveredId, RuleSetResult, Verdict, ViewingCondition, WarningKind};
 
 /// The width the summary fits where its words allow: lines wrap before it, each continuation
 /// under the start of its column. A web address or a long file name is not broken.
@@ -368,7 +368,8 @@ fn shown_failures(result: &RuleSetResult) -> impl Iterator<Item = &seizurecheck_
 }
 
 /// The largest flash areas of a pass, which say how close it came to the area limit. Beside a
-/// failure they would read as a part of it, so a fail leaves them to the reports.
+/// failure they would read as a part of it, so a fail leaves them to the reports. A warning of a
+/// flash of the same area gives it already.
 fn shown_areas(
     result: &RuleSetResult,
 ) -> impl Iterator<Item = &seizurecheck_report::LargestFlashArea> {
@@ -376,7 +377,12 @@ fn shown_areas(
         .largest_flash_areas
         .iter()
         .flatten()
-        .filter(|_| result.verdict == Verdict::Pass)
+        .filter(|largest| {
+            result.verdict == Verdict::Pass
+                && !result.warnings.iter().any(|warning| {
+                    warning.kind == WarningKind::LargeInView && warning.area == largest.area
+                })
+        })
 }
 
 /// A time span, such as `0:01.44–0:04.96`.

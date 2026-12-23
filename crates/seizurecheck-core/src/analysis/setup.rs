@@ -12,6 +12,7 @@ use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::EdgeAllowance;
 use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::in_view::LargeInView;
 use crate::flash::map::Tally;
 use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
 use crate::flash::moving_count::{MovingFlashes, MovingRule};
@@ -22,11 +23,11 @@ use crate::photometry::{
     LUMINANCE_UNITS_PER_CD_M2, PhotometricModel, RedTest, reads_the_red_share_in_bt709,
 };
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval,
+    Admission, AreaTest, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval,
     LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
 };
 use crate::time_range::{Limits, Margins, TimeRange};
-use crate::viewing_condition::{ViewingCondition, Window};
+use crate::viewing_condition::{LARGE_IN_VIEW_MICROSTERADIANS, ViewingCondition, Window};
 use core::num::NonZeroUsize;
 
 use super::counting::{AdmissionRule, other_windows_of, window_of};
@@ -756,8 +757,28 @@ impl Analyzer {
                 leading_edges,
                 pixels,
             );
-            KindState::new(kind, clause, counting)
+            let in_view = self
+                .most_pixels_not_large_in_view(rule)
+                .map(|pixels| LargeInView::new(clause, pixels, frame_pixels(self.frame)));
+            KindState::new(kind, clause, counting, in_view)
         })
+    }
+
+    /// The most pixels of a flash that is not yet large in the view, for a
+    /// `rule` whose area limit is a share of the frame and allows more of
+    /// them, see
+    /// `docs/adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md`.
+    pub(super) fn most_pixels_not_large_in_view(&self, rule: &FlashRule) -> Option<u64> {
+        if rule.area_test() != AreaTest::FlashArea || rule.area.region != Region::WholeFrame {
+            return None;
+        }
+        let pixels = self.viewing_condition.most_pixels_within(
+            LARGE_IN_VIEW_MICROSTERADIANS,
+            self.format.width,
+            self.format.height,
+        );
+        let next = pixels.saturating_add(1);
+        (!rule.area.is_exceeded(next, frame_pixels(self.frame))).then_some(pixels)
     }
 
     /// The analysis with flash maps, see [`AnalyzerOptions::flash_maps`].

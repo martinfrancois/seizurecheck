@@ -37,7 +37,8 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
     DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_PICTURE_HEIGHTS,
     DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
-    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, Screen, ViewingCondition,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_TENTHS_OF_PICTURE_HEIGHTS, LARGE_IN_VIEW_MICROSTERADIANS,
+    Screen, ViewingCondition,
 };
 use seizurecheck_decode::{DroppedPictures, EmptyFrameSlots, Notes, StartTimecode, TimecodeSource};
 use seizurecheck_report as report;
@@ -280,7 +281,7 @@ pub fn entries(
     analysis
         .results
         .iter()
-        .map(|result| entry(result, &analysis.format, clock, decoder, range_end))
+        .map(|result| entry(result, analysis, clock, decoder, range_end))
         .collect()
 }
 
@@ -293,13 +294,15 @@ struct Mapping<'a> {
     /// The decoder's interpretations, which can decide every failure.
     decoder: &'a [report::Interpretation],
     format: &'a FrameFormat,
+    /// What the solid angle of a warning is measured under.
+    viewing_condition: ViewingCondition,
     frame: NonZeroU32,
     clock: Clock,
 }
 
 fn entry(
     result: &RuleSetResult,
-    format: &FrameFormat,
+    analysis: &Analysis,
     clock: Clock,
     decoder: &[report::Interpretation],
     range_end: Option<Seconds>,
@@ -309,8 +312,9 @@ fn entry(
         rule_set,
         result,
         decoder,
-        format,
-        frame: frame_pixels(format)?,
+        format: &analysis.format,
+        viewing_condition: analysis.viewing_condition,
+        frame: frame_pixels(&analysis.format)?,
         clock,
     };
     let mut failures = Vec::new();
@@ -967,7 +971,18 @@ impl Mapping<'_> {
                     warning.region_pixels,
                 )?,
             ),
+            WarningKind::LargeInView => (
+                report::WarningKind::LargeInView,
+                self.whole_frame_area(
+                    &self.rule_set.luminance_flash.area,
+                    warning.area_pixels,
+                    warning.region_pixels,
+                )?,
+            ),
         };
+        let solid_angle = (warning.kind == WarningKind::LargeInView)
+            .then(|| self.solid_angle(warning.area_pixels))
+            .transpose()?;
         Ok(report::Warning {
             kind,
             clause: warning.clause.to_owned(),
@@ -976,8 +991,23 @@ impl Mapping<'_> {
             area,
             interpretations: Vec::new(),
             uncounted: None,
+            solid_angle,
             found_in: None,
             measured_with: None,
+        })
+    }
+
+    /// How much of the view `pixels` cover, against what is large in it.
+    fn solid_angle(&self, pixels: u64) -> Result<report::SolidAngle, MappingError> {
+        let microsteradians =
+            self.viewing_condition
+                .microsteradians(pixels, self.format.width, self.format.height);
+        // Every screen and distance a person states gives far less than 2^32.
+        let whole = u32::try_from(microsteradians).unwrap_or(u32::MAX);
+        let steradians = |value: u32| number("solid angle", f64::from(value) / 1_000_000.0);
+        Ok(report::SolidAngle {
+            steradians: steradians(whole)?,
+            limit_steradians: steradians(LARGE_IN_VIEW_MICROSTERADIANS)?,
         })
     }
 
@@ -1129,6 +1159,7 @@ impl Mapping<'_> {
             )?,
             interpretations: Vec::new(),
             uncounted,
+            solid_angle: None,
             found_in: None,
             measured_with: None,
         })
@@ -2811,7 +2842,12 @@ pub(crate) mod tests {
         ),
         (
             "WarningKind",
-            &["RelaxedTier", "ExtendedFlashing", "MovingFlash"],
+            &[
+                "RelaxedTier",
+                "ExtendedFlashing",
+                "MovingFlash",
+                "LargeInView",
+            ],
         ),
         ("PatternKind", &["Stationary", "Changing"]),
         (

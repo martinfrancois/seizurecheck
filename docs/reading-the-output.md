@@ -578,6 +578,9 @@ The 1.5% share is a provisional choice for the warning
 For example, a box covering 5% of the frame that flashes five times a second for ten seconds
 can draw a warning while the video passes.
 
+Under those three and the NHK/JBA guideline, seizurecheck also warns of a
+[large flash within the area limit](#a-large-flash-within-the-area-limit).
+
 Other warnings cover flashing within NHK/JBA's limits only under its relaxed tier, a
 [possible flash on a moving object](#a-possible-flash-on-a-moving-object), patterns that together
 exceed the limit, stripes seizurecheck did not count, a flowing pattern the text exempts, or a
@@ -590,6 +593,27 @@ An analyser used in delivery can fail a programme for extended flashing. Harding
 test, run that test. It can fail a video that gets this warning, and it can also report an extended
 failure where seizurecheck gives no warning, because the two measure it at different levels
 ([ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)).
+
+### A large flash within the area limit
+
+ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline allow any flash on up to a quarter of
+the screen. The quarter comes from a 20-inch television seen from 7 times its picture height. On a
+larger or closer screen the same share covers more of the view, and the risk grows with that.
+
+So a passing flash draws this warning when it covers more than 0.006 sr of the view, the area that the
+consensus of 2005 gives. The verdict stays, because the texts limit the share alone. The JSON report
+has the angle in `solid_angle`. It is the area on the screen over the square of the distance, as if
+the flash were in the middle of the view. For a range of distances it is taken from the nearest one,
+where the flash covers most.
+
+Without a stated screen, seizurecheck assumes a full 1920 by 1080 display at 3 picture heights,
+where 0.006 sr are 3% of a 16:9 frame. State your own with `--screen` and `--distance`
+([the viewing condition](#the-viewing-condition)). A flash that also fails, or that passes through
+the relaxed tier, has no such warning, because that finding reports it. That holds too where it is over the area
+limit only on another display or only in the fields of an interlaced file. With a time range, a
+flash over the area limit draws none either when it broke a limit of the relaxed tier only outside
+the range, although nothing else reports it then.
+[ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md) has the sources.
 
 ### A possible flash on a moving object
 
@@ -840,7 +864,7 @@ picture, and `--distance` the distance from the viewer's eyes. Each value needs 
 | A diagonal | `--screen 27in` | A screen of the video's own shape, the largest picture a 27-inch screen shows; for patterns also a 16:9 screen of 27 inches turned the other way |
 | Width and height | `--screen 598x336mm` or `--screen 59.8x33.6cm` | That picture; the video fills it as far as its shape allows |
 | Distance | `--distance 70cm`, the same as `0.7m` or `700mm` | That distance |
-| Several viewers | `--distance 50cm..150cm`, the nearest and the farthest | For patterns every distance between the two; for the flash windows of WCAG and the Trace proposal the two ends |
+| Several viewers | `--distance 50cm..150cm`, the nearest and the farthest | For patterns every distance between the two; for the flash windows of WCAG and the Trace proposal the two ends; for the warning of a [large flash](#a-large-flash-within-the-area-limit) the nearest |
 
 Use a range when viewers sit at different distances. A run at the nearest and one at the farthest
 can both pass a pattern whose stripes are too coarse for the one viewer and too fine for the other,

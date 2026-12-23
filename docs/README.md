@@ -365,8 +365,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   flashing over the count limit on more than 1.5% of the frame counts toward the extended-flashing
   warning too
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
-- [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463 and ADR 0531
+- [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463, ADR 0531 and ADR 0533
 - [ADR 0531](adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md): a pass says how large a flash came within the area limit, and when, without a warning
+- [ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md): a flash within the area limit that covers more than 0.006 sr of the view draws a warning
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
 - [ADR 0333](adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): Ofcom and ISO 9241-391 take ITU-R's limit for flashes and stripes between bright images of HDR content, narrowed by ADR 0351
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns

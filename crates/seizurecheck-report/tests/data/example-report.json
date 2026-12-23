@@ -945,6 +945,7 @@
           },
           "interpretations": [],
           "uncounted": null,
+          "solid_angle": null,
           "found_in": null,
           "measured_with": null
         }
@@ -2250,6 +2251,7 @@
           },
           "interpretations": [],
           "uncounted": null,
+          "solid_angle": null,
           "found_in": null,
           "measured_with": null
         }

@@ -493,10 +493,15 @@ pub enum WarningKind {
     /// flash limit allows, and too few pixels see enough of it for the
     /// verdict.
     MovingFlash,
+    /// Flashing above the flash limit on an area within the area limit, a
+    /// share of the frame, that covers more than 0.006 sr of the view at the
+    /// viewing condition.
+    LargeInView,
 }
 
-/// One unbroken span of frames with a finding that does not change the
-/// verdict.
+/// One span of frames with a finding that does not change the verdict. It is
+/// unbroken but for [`WarningKind::LargeInView`], which goes on over frames
+/// without a finding for up to a second.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Warning {
@@ -518,6 +523,19 @@ pub struct Warning {
     /// The smallest rectangle around the flash area of every frame of the
     /// span.
     pub bounds: Bounds,
+}
+
+impl Warning {
+    /// Takes in the area of `other`, a warning of the same kind whose frames
+    /// this one covers too. For flashes that are large in the view, the clause
+    /// is that of the larger area.
+    pub(super) fn take_area(&mut self, other: &Self) {
+        if self.kind == WarningKind::LargeInView && other.area_pixels > self.area_pixels {
+            self.clause = other.clause;
+        }
+        self.area_pixels = self.area_pixels.max(other.area_pixels);
+        self.bounds = self.bounds.union(other.bounds);
+    }
 }
 
 /// What a whole-video count measures.

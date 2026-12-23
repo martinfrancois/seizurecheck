@@ -5,7 +5,7 @@
 //! `docs/adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md`.
 
 use super::format;
-use super::view::kind_label;
+use super::view::{kind_label, solid_angle};
 use crate::model::{
     Area, Comparison, Curve, Failure, FailureKind, FoundIn, LargestFlashArea, Limit, Measurement,
     Number, PhotometricModel, Quantity, Region, Scan, StartTimecode, Time, TimeRange,
@@ -237,6 +237,13 @@ pub(crate) fn warning(warning: &Warning) -> String {
         WarningKind::MovingFlash => format!(
             "warning: possible flash on a moving object, on {area}; seizurecheck can't judge it, so \
              it changes no verdict"
+        ),
+        WarningKind::LargeInView => format!(
+            "warning: large flash within the area limit, on {area}{}; changes no verdict",
+            warning.solid_angle.map_or_default(|angle| {
+                let (steradians, limit) = solid_angle(angle);
+                format!(", {steradians} sr of the view (over {limit})")
+            })
         ),
         WarningKind::RelaxedTier => {
             format!("warning: flashing within the limits only under the relaxed tier, on {area}")

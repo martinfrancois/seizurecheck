@@ -621,8 +621,14 @@ _Avoid_: Violation, error, hit, incident
 **Warning**:
 A finding of a rule set that does not change its verdict, such as extended flashing, flashing
 that stays within the limits only under the relaxed tier of the NHK/JBA guideline, a possible flash
-on a moving object, or a flowing pattern over a quarter of the frame.
+on a moving object, a large flash within the area limit, or a flowing pattern over a quarter of the
+frame.
 _Avoid_: Soft fail, caution, partial fail
+
+**Large flash within the area limit**:
+Flashing over the count limit on an area that a rule set allows as a share of the frame, and that
+covers more than 0.006 sr of the view at the viewing condition. It draws a warning.
+_Avoid_: Near miss, oversized flash
 
 **Viewer warning**:
 A notice to the audience before a video that it holds flashing images or patterns. Ofcom's

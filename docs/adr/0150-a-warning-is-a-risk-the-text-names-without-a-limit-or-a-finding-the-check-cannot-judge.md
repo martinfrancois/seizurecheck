@@ -14,6 +14,10 @@ object is a seventh kind, a finding the check does not count.
 Narrowed by [ADR 0531](0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md): an area
 close to its limit still draws no warning, and the reports give the largest one with its time.
 
+Narrowed by [ADR 0533](0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md):
+a flash on an area that the text allows as a share of the frame, and that is large in the view on the
+screen assumed, is an eighth kind and a fourth case.
+
 ## Context and Problem Statement
 
 The report lists warnings per rule set, apart from the failures, and a warning never changes a

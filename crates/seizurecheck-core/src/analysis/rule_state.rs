@@ -9,6 +9,7 @@ use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::tally::{CountFound, PixelsPerCount};
 use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, PACING_FRAMES, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
+use crate::flash::in_view::LargeInView;
 use crate::flash::moving::MovingFlashState;
 use crate::flash::moving_count::{Moment, MovingFlashes, Part};
 use crate::flash::scene::{SceneChanges, StrongTurns};
@@ -43,6 +44,9 @@ pub(super) struct KindState {
     /// The most pixels over the flash limit's count at a reported frame, and
     /// the first frame that had them. `None` while there were none.
     pub(super) largest: Option<(u64, FrameTime)>,
+    /// The warnings for flashes within the area limit that are large in the
+    /// view, where the area limit is a share of the frame.
+    pub(super) in_view: Option<LargeInView>,
     /// Indexes of the independent synchronized red readings selected.
     pub(super) cohorts: Vec<usize>,
     /// For `FlashKind::Red`, the single-frame failure recorded on the newest frame (before
@@ -52,7 +56,12 @@ pub(super) struct KindState {
 }
 
 impl KindState {
-    pub(super) fn new(kind: FlashKind, clause: &'static str, counting: usize) -> Self {
+    pub(super) fn new(
+        kind: FlashKind,
+        clause: &'static str,
+        counting: usize,
+        in_view: Option<LargeInView>,
+    ) -> Self {
         Self {
             kind,
             clause,
@@ -61,6 +70,7 @@ impl KindState {
             spans: Spans::default(),
             counts: Counts::default(),
             largest: None,
+            in_view,
             last_red_failure: None,
         }
     }
@@ -674,6 +684,17 @@ impl RuleState {
             if reported && self.kinds[kind_index].is_larger(active_fail) {
                 self.kinds[kind_index].largest = Some((active_fail, at));
             }
+            if let Some(in_view) = &mut self.kinds[kind_index].in_view {
+                let large = (reported && in_view.is_large(active_fail)).then(|| {
+                    over_snap
+                        .expect("batch precomputed the over snapshot of an area large in the view")
+                        .area
+                });
+                in_view.track(
+                    at,
+                    large.and_then(|area| area.bounds.map(|bounds| (area.pixels, bounds))),
+                );
+            }
             let over_limit = flash.area.is_exceeded(active_fail, frame_pixels);
 
             if kind == FlashKind::Luminance
@@ -1012,6 +1033,7 @@ impl RuleState {
     fn judge_kind(&mut self, kind_index: usize, frame: &mut CountedFrame<'_>) {
         let kind = self.kinds[kind_index].kind;
         self.track_largest_area(kind_index, frame);
+        self.track_large_in_view(kind_index, frame);
         let tiered = kind == FlashKind::Luminance && self.tier.is_some();
         let over = if tiered {
             None
@@ -1044,6 +1066,22 @@ impl RuleState {
         {
             self.kinds[kind_index].largest = Some((pixels, frame.counted.arrival.at));
         }
+    }
+
+    /// Takes the flash area of `frame` into the warnings for flashes that are
+    /// large in the view, for the kind of flash at `kinds[kind_index]`. The
+    /// stage measured the rectangle around an area this large.
+    fn track_large_in_view(&mut self, kind_index: usize, frame: &CountedFrame<'_>) {
+        let small_bursts = self.only_small_bursts(self.kinds[kind_index].kind, frame);
+        let Some(in_view) = &mut self.kinds[kind_index].in_view else {
+            return;
+        };
+        let area = frame.counted.area;
+        let large = area
+            .bounds
+            .filter(|_| in_view.is_large(area.pixels) && frame.is_reported() && !small_bursts)
+            .map(|bounds| (area.pixels, bounds));
+        in_view.track(frame.counted.arrival.at, large);
     }
 
     /// Whether the rule set has a largest flash area. Only an area limit that

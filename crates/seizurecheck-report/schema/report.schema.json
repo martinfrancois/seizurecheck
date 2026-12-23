@@ -1717,6 +1717,24 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
     },
+    "SolidAngle": {
+      "description": "How much of the view an area on the screen covers at the report's viewing condition, from the\nnearest distance it assumes, taken to lie in the middle of the view. For a stated range of\ndistances that is `viewing_distance_mm`.",
+      "type": "object",
+      "properties": {
+        "limit_steradians": {
+          "description": "The most that is not large in the view, in steradians.",
+          "type": "number"
+        },
+        "steradians": {
+          "description": "The area on the screen over the square of the distance, in steradians.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "steradians",
+        "limit_steradians"
+      ]
+    },
     "SourceSample": {
       "description": "Source identity of one reported presentation sample.",
       "type": "object",
@@ -2198,7 +2216,7 @@
               "type": "string"
             },
             "farthest_viewing_distance_mm": {
-              "description": "The farthest distance of a range, in the same way, or null for one distance. Patterns\nare checked from every distance between the two, and the flash windows are measured\nfrom the two ends\n(`docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`).\nIn the report since schema version 4.0.",
+              "description": "The farthest distance of a range, in the same way, or null for one distance. Patterns\nare checked from every distance between the two, and the flash windows are measured\nfrom the two ends. A flash that is large in the view is measured from the nearest one\n(`docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`).\nIn the report since schema version 4.0.",
               "type": [
                 "number",
                 "null"
@@ -2291,7 +2309,7 @@
       "type": "object",
       "properties": {
         "area": {
-          "description": "The largest area the warning is about within its span, against its area limit: the flash\narea for extended flashing and for a relaxed tier, the largest change of the lit area for a\npossible flash on a moving object, estimated from a sample of the pixels, or the pixels of a\npattern warning. The area is over the limit, except where extended flashing is over the\ncount limit on a smaller area.",
+          "description": "The largest area the warning is about within its span, against its area limit: the flash\narea for extended flashing and for a relaxed tier, the largest change of the lit area for a\npossible flash on a moving object, estimated from a sample of the pixels, or the pixels of a\npattern warning. The area is over the limit, except where extended flashing is over the\ncount limit on a smaller area, and for a flash that is large in the view, whose area is\nwithin the limit.",
           "$ref": "#/$defs/Area"
         },
         "clause": {
@@ -2335,6 +2353,17 @@
             }
           ]
         },
+        "solid_angle": {
+          "description": "For a flash that is large in the view: how much of the view its largest area covers. Null\nfor any other kind.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SolidAngle"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "start": {
           "description": "The first frame it is about.",
           "$ref": "#/$defs/Time"
@@ -2359,6 +2388,7 @@
         "area",
         "interpretations",
         "uncounted",
+        "solid_angle",
         "found_in",
         "measured_with"
       ]
@@ -2375,6 +2405,11 @@
           "description": "A possible flash on an object that moves across the picture. The lit area of the frame goes\nup and down by more than `limit` of `area`, more often within a second than the rule set's\nflash limit allows, too few pixels see enough of it for the verdict, and the places that change\noverlap too little to count as one flash that moves. So seizurecheck cannot judge the case. A video without this warning can still hold\nsuch a flash.",
           "type": "string",
           "const": "moving_flash"
+        },
+        {
+          "description": "Flashing above the flash limit on an area that the rule set allows as a share of the frame\nand that covers more than 0.006 sr of the view, the area that a consensus of 2005 gives\nbeside a quarter of the screen. `solid_angle` gives how much.",
+          "type": "string",
+          "const": "large_in_view"
         },
         {
           "description": "The flashing of the warning's time span stays within the limits only under the relaxed\ntier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can\nstill fail the video.",
