@@ -23,8 +23,11 @@ Guideline 1 names no flash at all. Which wording does the ITU-R rule set encode?
 
 * The standard's text decides ([ADR 0008](0008-standards-text-decides-over-harding.md)), and each
   rule set keeps the boundaries of its own text (ADR 0017).
-* The two wordings differ only at a Michelson contrast of exactly 1/17 and for a darker image
-  between 160 and about 160.4 cd/m2.
+* The two wordings differ in three places: at a Michelson contrast of exactly 1/17 with the darker
+  image at 160 cd/m2 or above; for a darker image between 160 cd/m2 and the level the note takes from
+  a code value, 160.4 cd/m2 for SDR, 161.7 for PQ and 160.7 for HLG; and on SDR content over the
+  whole band above 160 cd/m2. There the note gives SDR a limit, and Guideline 1 keeps the contrast
+  rule to HDR programmes.
 * A test at the boundary needs one expected result.
 
 ## Considered Options
@@ -107,3 +110,34 @@ contrast rule on or off for the broadcast lists changes no result (137 of 138 ag
 the candidate table in [Trace test media](../research/trace-test-media.md)). The boundaries of all
 six rule sets as encoded are listed in the [analysis
 model](../architecture/analysis-model.md#boundaries-as-encoded).
+
+### Correction of 2026-12-23: Annex 2 also gives SDR content a limit above 160 cd/m2
+
+This record first said that the two wordings differ only at exactly 1/17 and between 160 and about
+160.4 cd/m2 ([issue 419](https://github.com/martinfrancois/seizurecheck/issues/419)). Note 2 under
+Figure 3 gives its level for SDR, PQ and HLG and then one contrast rule for all three. So on SDR
+content the two also differ wherever both images are above that level and at least 1/17 apart. A
+change from 165 cd/m2 to white at 200 cd/m2, a contrast of 0.096, is a flash under the note and none
+under Guideline 1. Up to white, the darker image can go up to about 178 cd/m2. A narrow-range file
+can also hold levels above white, at 8 bits up to 246.67 cd/m2, which seizurecheck keeps. A change
+from 200 cd/m2 to that level, a contrast of 0.104, is then one more flash that only the note counts,
+and the darker image can go up to about 219 cd/m2.
+
+The option to follow the note would therefore also count flashes between two bright SDR images, as
+the Trace proposal does. The options above weigh the contrast rule on SDR content only under "The
+stricter of the two at every point".
+
+The decision stands, also for SDR content:
+
+* Guideline 1 defines the harmful flash, and it says of the contrast rule that it is for HDR
+  programmes only. The first rule, below 160 cd/m2, it gives to SDR and HDR programmes. That is a
+  statement about SDR content, not a gap.
+* Note 2 of Guideline 1 sends the reader to Annex 2 for the relation between signal level and screen
+  luminance. Annex 2 is there to measure the luminance that Guideline 1 judges. Its note does not
+  say that it widens the guideline.
+* BT.1702-2 (10/2019) has the same two sentences. BT.1702-0 and BT.1702-1, from before the HDR rule,
+  count no flash with the darker image at 160 cd/m2 or more, in the rule and in the note alike.
+  Ofcom Annex 1 paragraph 3 does the same.
+
+No published finding was found that applies the note to SDR content. The Trace proposal applies its
+contrast rule to all content, so its rule set fails such flashing.

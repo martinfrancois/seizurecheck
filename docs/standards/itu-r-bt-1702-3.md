@@ -90,10 +90,12 @@ obviously discernible".
 The decisions source flagged this boundary for checking because two secondary sources disagreed. The
 ITU text itself states it two ways:
 
-| Place in BT.1702-3 | Darker image | Brighter image counts as a flash when |
-| --- | --- | --- |
-| Annex 1, Guideline 1, second bullet | "not less than 160 cd/m2" | "a difference of more than 1/17 Michelson contrast" |
-| Annex 2, Fig. 3 Note 2 | "above this level" (160.4 cd/m2 SDR, 161.7 PQ, 160.7 HLG, from code values) | "Michelson luminance contrast is 1/17 or more" |
+| Place in BT.1702-3 | Content | Darker image | Brighter image counts as a flash when |
+| --- | --- | --- | --- |
+| Annex 1, Guideline 1, second bullet | PQ and HLG | "not less than 160 cd/m2" | "a difference of more than 1/17 Michelson contrast" |
+| Annex 1, Guideline 1, second bullet | SDR | "not less than 160 cd/m2" | never: the bullet is for "HDR programmes only" |
+| Annex 2, Fig. 3 Note 2 | PQ and HLG | "above this level" (161.7 cd/m2 PQ, 160.7 HLG, from code values) | "Michelson luminance contrast is 1/17 or more" |
+| Annex 2, Fig. 3 Note 2 | SDR | "above this level" (160.4 cd/m2, from a code value) | the same |
 
 WCAG's Understanding page for 2.3.1 repeats the Annex 2 form ("160 cd/m2 or more", "1/17 or
 greater"), and the Trace paper quotes ITU as "equals or exceeds 1/17". Fig. 1 also carries an
@@ -101,11 +103,21 @@ annotation that, if the criterion were based on luminance difference even in the
 HDR images, the area above a dashed 20 cd/m2 line would also count as harmful; Guideline 1 does not
 adopt that reading.
 
-What differs in practice: a flash whose Michelson contrast is exactly 1/17 with the darker image at
-or above 160 cd/m2 fails under Annex 2 and passes under Guideline 1. Between 160 and about 160.4
-cd/m2 the two texts also disagree on which branch applies. Guideline 1 is the rule; Annex 2 is
-guidance on measurement and maps its levels from rounded code values. So the text points to "more
-than 1/17" with the split at 160 cd/m2, and [ADR 0008](../adr/0008-standards-text-decides-over-harding.md) says the
+What differs in practice:
+
+- On HDR content, a flash whose Michelson contrast is exactly 1/17 with the darker image at or above
+  160 cd/m2 fails under Annex 2 and passes under Guideline 1.
+- On HDR content with the darker image between 160 cd/m2 and the level of Note 2, the two disagree on
+  which branch applies: a contrast in Guideline 1, still a change of 20 cd/m2 in Annex 2. On SDR
+  content Guideline 1 has no rule there.
+- On SDR content the two differ over the whole band above 160 cd/m2. Under Annex 2 a flash between a
+  darker image of 165 cd/m2 and white at 200 cd/m2 counts, with a contrast of 0.096. Under
+  Guideline 1 it does not. With the darker image at 180 cd/m2 the contrast to white is 0.053, below
+  1/17, and neither counts it. A level above white, which a narrow-range file can hold, extends the
+  band: from 200 to 246.67 cd/m2 the contrast is 0.104.
+
+Guideline 1 is the rule; Annex 2 is guidance on measurement and maps its levels from rounded code
+values. So the text points to "more than 1/17" with the split at 160 cd/m2, for HDR content only, and [ADR 0008](../adr/0008-standards-text-decides-over-harding.md) says the
 standard's own rule text decides.
 
 [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) confirms this reading.
