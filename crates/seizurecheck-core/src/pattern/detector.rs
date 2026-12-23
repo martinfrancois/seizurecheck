@@ -324,6 +324,39 @@ pub(crate) enum PrecomputedMap {
     Fallback,
 }
 
+impl PrecomputedMap {
+    /// The map and its tile roles, for a stage whose map later stages of the group can copy.
+    fn as_leader(&self) -> Option<(frame_map::LeaderMapRef<'_>, &[TileRole])> {
+        match self {
+            Self::ActiveFull {
+                band_mask,
+                map,
+                roles,
+                ..
+            } => Some((
+                frame_map::LeaderMapRef::Full {
+                    band_mask: *band_mask,
+                    map,
+                },
+                roles,
+            )),
+            Self::ActiveBands {
+                band_mask,
+                active_bands,
+                roles,
+                ..
+            } => Some((
+                frame_map::LeaderMapRef::Bands {
+                    band_mask: *band_mask,
+                    active_bands,
+                },
+                roles,
+            )),
+            _ => None,
+        }
+    }
+}
+
 /// Precomputed plateau candidate lines for one stage in a replay batch.
 #[derive(Clone, Debug)]
 pub(crate) enum PrecomputedPlateau {
@@ -2019,6 +2052,25 @@ impl PatternDetector {
                                 } else {
                                     None
                                 };
+                                let leader_map = out_stages.first().and_then(|s| s.map.as_leader());
+                                let diff_outcome = match (diff_outcome, leader_map) {
+                                    (
+                                        Some(DiffTilesOutcome::Exact { diff_count }),
+                                        Some((leader_map, _)),
+                                    ) => Some(DiffTilesOutcome::Exact {
+                                        diff_count: diff_count
+                                            + frame_map::add_tiles_whose_masked_pixels_differ(
+                                                &worker.replay.compact,
+                                                tiles,
+                                                width,
+                                                rule.finest,
+                                                &worker.replay.surviving_tiles,
+                                                leader_map,
+                                                &mut worker.replay.diff_emit_tiles,
+                                            ),
+                                    }),
+                                    (diff_outcome, _) => diff_outcome,
+                                };
                                 let pre_emit_share =
                                     if let Some(DiffTilesOutcome::Exact { diff_count: 0 }) =
                                         diff_outcome
@@ -2077,35 +2129,8 @@ impl PatternDetector {
                                         };
                                     if let Some(DiffTilesOutcome::Exact { diff_count }) =
                                         diff_outcome
-                                        && let Some(leader_stage) = out_stages.first()
                                         && let Some((leader_map_ref, l_roles)) =
-                                            match &leader_stage.map {
-                                                PrecomputedMap::ActiveFull {
-                                                    band_mask,
-                                                    map,
-                                                    roles,
-                                                    ..
-                                                } => Some((
-                                                    frame_map::LeaderMapRef::Full {
-                                                        band_mask: *band_mask,
-                                                        map: map.as_slice(),
-                                                    },
-                                                    roles.as_slice(),
-                                                )),
-                                                PrecomputedMap::ActiveBands {
-                                                    band_mask,
-                                                    active_bands,
-                                                    roles,
-                                                    ..
-                                                } => Some((
-                                                    frame_map::LeaderMapRef::Bands {
-                                                        band_mask: *band_mask,
-                                                        active_bands: active_bands.as_slice(),
-                                                    },
-                                                    roles.as_slice(),
-                                                )),
-                                                _ => None,
-                                            }
+                                            out_stages.first().and_then(|s| s.map.as_leader())
                                     {
                                         let tile_words = tiles.count().div_ceil(64);
                                         worker.replay.clear_tiles.resize(tile_words, 0);
