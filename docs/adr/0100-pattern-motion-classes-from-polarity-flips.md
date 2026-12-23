@@ -97,11 +97,25 @@ stationary otherwise
   measured at a period of 20 pixels only, where the limit is a fifth: 4 pixels a frame flow,
   with exactly a quarter of the flips deep, and 5 are changing. At seven frame rates from 20 to
   60 frames per second the test with 4 pixels passes with at most 21.7% of the frame in
-  changing tiles, and the test with 5 pixels fails. No source
+  changing tiles, and the test with 5 pixels fails. No standard
   says where smooth flow ends. This end is where the flips
   stop telling a drift from a reversal. At 20 frames per second and above, a drift that fast is
   more than three periods per second, so each point of the pattern also goes light and dark
   more than three times a second, which the flash check judges on its own.
+  - One study measured drifts past this end. Binnie, Findlay and Wilkins
+    (1985, [doi 10.1016/0013-4694(85)91065-x](https://doi.org/10.1016/0013-4694(85)91065-x))
+    found a probability of a response of 0.04 at steps of a quarter and of a third of a period per
+    frame, against 0.38 for still stripes, in 10 patients on a 60 Hz display. This does not move
+    the limit. The two halves of the pattern drifted toward the fixation point, and a drift of the
+    whole field in one direction was not tested.
+  - Two papers on television give no reason to relax it either. Harding et al.
+    (2005, [doi 10.1111/j.1528-1167.2005.31305.x](https://doi.org/10.1111/j.1528-1167.2005.31305.x))
+    say that drifting patterns on television seem about as risky as still ones. Wilkins, Emmett and
+    Harding (2005,
+    [doi 10.1111/j.1528-1167.2005.01405.x](https://doi.org/10.1111/j.1528-1167.2005.01405.x)) name
+    two cases in which drifting patterns may have provoked seizures, though a short freeze of the
+    picture may be the cause. They add that on a screen that redraws its picture a drift is hard to
+    tell from a vibration.
 - A flip tells a side only from the wider of the two stripes. A thin line that moves by more
   than its own width per frame leaves pixels that sat in its middle. Without this rule thin
   lines that drift fast are changing.
@@ -157,6 +171,8 @@ carries a warning with the area.
 * Bad, because a slow steady drift fails at 40% although a viewer may call it smooth flow.
 * Bad, because a pan faster than about a sixth of a period per frame is a changing pattern and
   meets the 25% limit.
+* Bad, because a drift that the 1985 study found low risk fails above 25% of the frame. Reopen
+  this when a study tests a drift of the whole field in one direction at these steps.
 * Bad, because coarse stripes need a faster drift than fine ones to flow as a whole.
 * Bad, because a pattern that drifts and shakes at once can be flowing when the drift outweighs
   the shake. No test covers it, and it is in the open points of the pattern model.
