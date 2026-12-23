@@ -42,6 +42,7 @@ pub fn video() -> Video {
         height: 1080,
         frames: 300,
         duration: Some(time(300, 30)),
+        loop_duration: None,
         frame_rate: Some(FrameRate::new(30, NonZeroU64::MIN)),
         scan: Scan::Progressive,
         codec: "h264".to_owned(),

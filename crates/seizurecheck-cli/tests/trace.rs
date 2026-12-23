@@ -177,7 +177,7 @@ fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
             "{}/{}: {frames} frames written, {} s analysed with the loop, in {seconds:.1} s",
             test.set(),
             test.name(),
-            report["video"]["duration"]["seconds"]
+            report["video"]["loop_duration"]["seconds"]
         );
     }
     eprintln!("{checked} verdicts agree with Trace's lists");

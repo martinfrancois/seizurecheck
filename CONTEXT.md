@@ -484,6 +484,12 @@ A GIF, an APNG, an animated WebP or an AVIF sequence with two or more frames. A 
 a loop, so it is analysed as a loop.
 _Avoid_: Animation (for the file), moving picture
 
+**Pass of a loop**:
+One showing of all frames of an animated image, counted from 1. The first pass has the times of the
+file, and a time in a later pass is also given as the time since that pass started, "of the file".
+Write "the second pass" and never "pass" alone where a verdict could be meant.
+_Avoid_: Iteration, cycle, repetition
+
 **Loop tail**:
 How long an animated image is repeated after the end of its first pass, 5 seconds unless the
 caller sets it. A loop tail that would take more than 1,000 passes is refused.
