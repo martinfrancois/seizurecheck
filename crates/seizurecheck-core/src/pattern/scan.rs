@@ -16147,7 +16147,7 @@ pub(crate) mod tests {
     };
     use crate::bands::Bands;
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
-    use crate::rule_set::CriticalDifference;
+    use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
     /// The critical difference of ITU-R, Ofcom and ISO on SDR content.
     pub(crate) const CRITICAL: CriticalDifference = CriticalDifference {
@@ -16595,6 +16595,67 @@ pub(crate) mod tests {
         assert_eq!((edges[1].at, edges[1].rising), (2, true));
         // A darker stripe at 160 cd/m2 makes no edge on SDR content under ITU-R.
         find_edges(&[cd(160), cd(255), cd(160)], CRITICAL, &mut edges);
+        assert_eq!(edges, [] as [Edge; 0]);
+    }
+
+    /// A critical difference that equal luminances would reach if they counted as a change: an
+    /// inclusive contrast at every darker state, black included.
+    const fn inclusive_contrast(numerator: u32, denominator: u32) -> CriticalDifference {
+        CriticalDifference {
+            least_change_cd_m2: 1,
+            darker_state_below_cd_m2: Some(0),
+            bright_state_contrast: Some(MichelsonContrast {
+                numerator,
+                denominator,
+                comparison: Comparison::OrMore,
+            }),
+        }
+    }
+
+    /// The least change of 0 cd/m2, which equal luminances differ by.
+    const NO_LEAST_CHANGE: CriticalDifference = CriticalDifference {
+        least_change_cd_m2: 0,
+        darker_state_below_cd_m2: None,
+        bright_state_contrast: None,
+    };
+
+    #[test]
+    fn a_uniform_line_has_no_edge_under_a_limit_that_equal_luminances_meet() {
+        let mut edges = Vec::new();
+        for critical in [
+            inclusive_contrast(1, 1),
+            inclusive_contrast(1, 17),
+            inclusive_contrast(0, 1),
+            NO_LEAST_CHANGE,
+        ] {
+            for level in [0, 1, cd(200)] {
+                for samples in [vec![level; 3], vec![level; 40]] {
+                    find_edges(&samples, critical, &mut edges);
+                    assert_eq!(edges, [] as [Edge; 0], "{critical:?} at {level}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_line_that_changes_keeps_its_edges_under_an_inclusive_contrast_of_one() {
+        let mut edges = Vec::new();
+        // Only black against light has a contrast of 1.
+        find_edges(
+            &[0, 0, cd(200), cd(200), 0, 0],
+            inclusive_contrast(1, 1),
+            &mut edges,
+        );
+        let senses: Vec<(usize, bool)> = edges.iter().map(|edge| (edge.at, edge.rising)).collect();
+        assert_eq!(senses, [(0, false), (2, true), (4, false), (6, true)]);
+        find_edges(
+            &[cd(200), cd(200), 0, 0, 1, 1],
+            inclusive_contrast(1, 1),
+            &mut edges,
+        );
+        let senses: Vec<(usize, bool)> = edges.iter().map(|edge| (edge.at, edge.rising)).collect();
+        assert_eq!(senses, [(0, true), (2, false), (4, true), (6, false)]);
+        find_edges(&[1, cd(200), 1], inclusive_contrast(1, 1), &mut edges);
         assert_eq!(edges, [] as [Edge; 0]);
     }
 
