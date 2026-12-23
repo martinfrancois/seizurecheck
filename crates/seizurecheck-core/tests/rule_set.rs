@@ -1355,6 +1355,9 @@ fn the_page_of_what_a_pass_does_not_cover_names_only_interpretations_the_code_ha
 
 const OPEN_QUESTIONS_PAGE: &str = "docs/open-questions-in-the-standards.md";
 
+/// The one interpretation that no rule set lists: a result adds it when a run gives cause.
+const ADDED_BY_A_RUN: &str = "leading-edge-spacing-on-synchronized-red";
+
 /// The rows of the page of open questions that name an interpretation: the identifiers and the
 /// rule sets of each.
 fn open_question_rows() -> Vec<(Vec<String>, Vec<String>)> {
@@ -1392,6 +1395,7 @@ fn the_page_of_open_questions_has_every_interpretation_once_with_its_rule_sets()
         .iter()
         .flat_map(RuleSet::all_interpretations)
         .map(|interpretation| interpretation.id)
+        .chain([ADDED_BY_A_RUN])
         .collect();
     in_code.sort_unstable();
     in_code.dedup();
