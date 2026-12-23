@@ -290,8 +290,8 @@ shows it. "New high" means no sample between the two is brighter than the curren
 means the pixel changes at frame `k`: a level that was reached at an earlier frame and only holds
 has no transition
 ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)). The
-rule applies to the luminance of the Trace proposal and to NHK/JBA scene changes. The critical
-difference depends on the rule set.
+rule applies to the luminance of the Trace proposal and to NHK/JBA scene changes, but not to slow
+inversions. The critical difference depends on the rule set.
 
 The luminance flashes of ITU-R, Ofcom, WCAG, ISO and NHK/JBA instead track the preceding turning
 point of each pixel, without an age cutoff
@@ -940,6 +940,13 @@ limit.
   transitions: runs of the same direction count once, and more than 3 runs within one second
   fail. An inversion continues no run and none continues it, so each one counts
   ([ADR 0338](../adr/0338-a-scene-change-continues-the-one-before-only-in-one-direction.md)).
+  An inversion can take longer than the 66 ms of a scene change. Where at least 80% of the pixels
+  pass the strength at one frame, each measured from its last turning point, the frame holds a slow
+  change of the picture. The change goes on while at least 80% of the frame goes the same way pixel
+  by pixel. It is an inversion, and counts with the scene changes, when at least 80% go the other way
+  than in the change before and neither direction is 80%. The change it undoes counts too, unless one
+  direction is 80% of it. Slow changes in one direction and slow changes to a new picture don't count
+  ([ADR 0530](../adr/0530-an-inversion-counts-however-long-it-takes.md)).
   The 80% is Harding FPA's published reading
   (step 1c). Trace's experimental set `scene_30fps_0p1rl` expects the same logic with a 0.1
   threshold: the event model agrees with 12 of 12, the pixel model of rule 1 with 10 of 12, and
@@ -1204,8 +1211,9 @@ What the code has of this today, and where it differs:
 - The relaxed tier and the scene changes of the NHK/JBA guideline are evaluated per rule set:
   the scene changes after detection, the tier after counting. The tier reads the eleven-place
   rings of the guideline's luminance transitions and keeps the strength of each pixel's newest
-  run. Scene changes keep nothing per pixel
-  ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
+  run ([ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md)).
+  Scene changes keep two bits per pixel, the direction it went in the last change of the picture
+  (ADR 0530).
   Both are measured on the whole frame from every transition, so the analysis refuses a rule set
   that combines either with a window or an admission rule.
 - Photometry gives luminance and the saturated-red flag. The chromaticity is no plane: the
@@ -1426,6 +1434,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | A range of distances measures the windows of both ends | a range fails what either end fails; the stricter reading for flashes in several places | [ADR 0590](../adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md) |
 | A size shown at scales the CSS-pixel window in each direction on its own | WCAG's own estimate for web content, on the picture as the page draws it | [ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md) |
 | On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
+| An NHK/JBA inversion that undoes the change of the picture before it counts however long it takes | step 1: the text asks for an abrupt change of a scene change alone | [ADR 0530](../adr/0530-an-inversion-counts-however-long-it-takes.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |
 | The extended-flashing warning needs 4 runs a second over the area limit for 80% of five seconds, for luminance or for red flashes | step 1c (IRIS for the level; Harding FPA and PEAT for the span and for the two kinds of flash); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md), [ADR 0448](../adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md) |

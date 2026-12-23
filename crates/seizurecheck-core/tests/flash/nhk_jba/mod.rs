@@ -11,6 +11,7 @@ mod relaxed_tier;
 mod results;
 mod scene_changes;
 mod sdr_video;
+mod slow_inversions;
 pub mod trace_scene;
 
 use seizurecheck_core::analysis::{Analysis, Failure, Limit, RuleSetResult, Verdict, WarningKind};

@@ -227,7 +227,8 @@ expectation. The questions a publisher could still answer are in the
 and [ADR 0291](../adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md)
 settled the upper bound of a flash transition's duration under ITU-R, Ofcom, ISO and NHK/JBA and
 for WCAG red, which [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181) asked
-for. The Trace proposal and NHK/JBA scene changes keep the 66 ms.
+for. The Trace proposal and NHK/JBA scene changes keep the 66 ms, and NHK/JBA inversions don't
+([ADR 0530](../adr/0530-an-inversion-counts-however-long-it-takes.md)).
 The [first-release checklist](../first-release-checklist.md#the-evidence) records the results
 for all four gates in [release acceptance issue 245](https://github.com/martinfrancois/seizurecheck/issues/245).
 

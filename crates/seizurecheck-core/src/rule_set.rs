@@ -991,6 +991,10 @@ pub struct SceneChangeRule {
     /// Scene changes are counted under one reading, so it is not
     /// [`LuminanceTransition::Either`].
     pub luminance_transition: LuminanceTransition,
+    /// Whether an inversion that undoes the change of the frame before it
+    /// counts however long it takes, between turning points, see
+    /// `docs/adr/0530-an-inversion-counts-however-long-it-takes.md`.
+    pub slow_inversions: bool,
     /// More runs of scene changes than this within [`COUNTING_WINDOW`] break
     /// the rule.
     pub run_limit: u32,
@@ -1338,7 +1342,8 @@ impl RuleSet {
             | LenientReading::ChangingTilesApart
             | LenientReading::DurationFromTheOldestRun
             | LenientReading::RedShareInOwnPrimariesAlone
-            | LenientReading::EachPixelAlone => None,
+            | LenientReading::EachPixelAlone
+            | LenientReading::SlowInversionsLeftOut => None,
         })
     }
 }

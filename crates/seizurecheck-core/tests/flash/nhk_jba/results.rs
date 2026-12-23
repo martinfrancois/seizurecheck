@@ -261,6 +261,7 @@ fn a_verdict_lists_the_interpretations_it_relied_on() {
             "transitions-within-66-ms-or-between-turning-points",
             "red-transitions-run-between-turning-points",
             "scene-change-within-66-ms",
+            "an-inversion-counts-however-long-it-takes",
             "runs-in-a-half-open-second",
             "flash-area-is-counted-per-pixel",
             "the-whole-frame-is-analysed",

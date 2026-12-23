@@ -1051,6 +1051,7 @@ fn the_stricter_sides_are_the_readings_of_points_the_text_is_silent_on() {
         ids,
         [
             "a-flash-that-moves-counts",
+            "an-inversion-counts-however-long-it-takes",
             "changing-tiles-count-toward-the-stationary-limit",
             "nhk-jba-pattern-numbers-from-itu-r",
             "nine-frames-are-360-ms",
