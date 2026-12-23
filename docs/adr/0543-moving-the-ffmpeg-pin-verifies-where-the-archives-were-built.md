@@ -51,8 +51,9 @@ output. A release without attestations is not pinned.
 
 ### Confirmation
 
-The same command confirmed every file of seizurecheck's own v0.4.0 that its release workflow
-attests, and it fails with "Not Found" for the `checksums.txt` of the helper's v9.0.3-3.
+The command confirmed every file of seizurecheck's own v0.4.0 that its release workflow attests,
+with `--source-ref refs/heads/main` because that workflow runs on `main` and not on a tag. It fails
+with "Not Found" for the `checksums.txt` of the helper's v9.0.3-3.
 
 ## Pros and Cons of the Options
 
