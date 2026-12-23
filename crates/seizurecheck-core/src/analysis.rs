@@ -329,6 +329,8 @@ impl PatternStage {
 )]
 #[derive(Debug)]
 pub struct Analyzer {
+    /// Research prototype: the frames the motion review reads.
+    review: Option<crate::motion_review::Pictures>,
     pass: MeasurementPass,
     unresolved: bool,
     offered_end: Option<Timestamp>,
@@ -1807,7 +1809,18 @@ impl Analyzer {
             // Without the next frame's time no frame can be skipped.
             return self.offer(frame, None).map(|_| ());
         }
-        self.analyse(frame)
+        let position = self.frames;
+        self.analyse(frame)?;
+        // Research prototype: the review reads every frame again once the video has ended.
+        if crate::motion_review::enabled() {
+            if position == 0 {
+                self.review = crate::motion_review::Pictures::new(frame);
+            }
+            if let Some(pictures) = &mut self.review {
+                pictures.push(position, frame);
+            }
+        }
+        Ok(())
     }
 
     /// Limits what the analysis reports to the frames of `range`, and what it

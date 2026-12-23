@@ -652,7 +652,7 @@ fn check_using(
         }
     }
     progress.step("finishing analysis", 85);
-    let Some(analysis) = file_read
+    let Some(mut analysis) = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::file(path, error))?
     else {
@@ -668,6 +668,9 @@ fn check_using(
             progress,
         );
     };
+    if seizurecheck_core::motion_review::enabled() {
+        review_motion(path, &options, &mut analysis);
+    }
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
@@ -1874,6 +1877,45 @@ fn replay(
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         reader_ok && (stopped_for_retry || reached_last)
     })
+}
+
+/// Prototype: reads the frames around each luminance flash failure again and reviews it.
+fn review_motion(path: &Path, options: &Options, analysis: &mut Analysis) {
+    use seizurecheck_core::motion_review::{Pictures, review, windows};
+    let windows = windows(analysis);
+    if windows.is_empty() {
+        return;
+    }
+    let Ok(mut video) = PresentedVideo::open_with(path, options, Presentation::StoredPictures)
+    else {
+        return;
+    };
+    let mut position = 0_u64;
+    for (first, last) in windows {
+        while position < first {
+            if !video.skip_replay_picture() {
+                return;
+            }
+            position += 1;
+        }
+        let mut pictures: Option<Pictures> = None;
+        while position <= last {
+            let Some(Ok(frame)) = video.next() else {
+                return;
+            };
+            if pictures.is_none() {
+                pictures = Pictures::new(&frame);
+            }
+            let Some(pictures) = pictures.as_mut() else {
+                return;
+            };
+            pictures.push(position, &frame);
+            position += 1;
+        }
+        if let Some(pictures) = pictures {
+            review(analysis, &pictures);
+        }
+    }
 }
 
 /// What decoding the file gave besides the frames.
