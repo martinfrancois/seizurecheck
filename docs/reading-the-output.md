@@ -328,6 +328,13 @@ the text exempts, or a pattern that left before it had been on screen for 0.5 s.
 its time span, its clause and the area it is about. The relaxed-tier warning speaks of its own
 time span only: the video can still fail on flashing elsewhere, and the verdict then says fail.
 
+An analyser used in delivery can fail a programme for extended flashing. Harding FPA reports it as an
+"extended failure" by a limit of its own
+([ADR 0035](adr/0035-extended-flashing-is-a-warning.md)). So where a broadcaster asks for a Harding
+test, run that test. It can fail a video that gets this warning, and it can also report an extended
+failure where seizurecheck gives no warning, because the two measure it at different levels
+([ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)).
+
 ### A possible flash on a moving object
 
 Every rule set can give this warning. The lit area of the picture came and went more often than the
