@@ -12,7 +12,7 @@ use seizurecheck_report::{
     FieldsStopped, FlashMap, FoundIn, LargestFlashArea, NotCovered, NotCoveredId, Number,
     PhotometricModel, PresentationFailure, PresentationField, PresentationIntervalOrigin,
     PresentationModel, PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult,
-    SourceSample, Verdict,
+    SourceSample, Verdict, Warning, WarningKind,
 };
 
 /// `result` as a pass: no failure, no warning and no count.
@@ -341,6 +341,51 @@ fn the_larger_flash_area_of_both_measurements_stands_without_a_failure() {
     };
     let combined = RuleSetResult::measured_both_ways(frames, fields).unwrap();
     assert_eq!(combined.largest_flash_areas, Some(vec![]));
+}
+
+/// A flash that is within the area limit in one measurement and over it in the other is reported by
+/// the failure or by the warning of the relaxed tier alone.
+#[test]
+fn a_large_flash_in_the_view_goes_beside_a_failure_of_the_other_measurement() {
+    let warning = |kind, start, end| Warning {
+        kind,
+        start: support::time(start, 30),
+        end: support::time(end, 30),
+        ..support::iso().warnings[0].clone()
+    };
+    let large = |start, end| warning(WarningKind::LargeInView, start, end);
+    let with = |warnings| RuleSetResult {
+        warnings,
+        ..passing(support::itu())
+    };
+    let kept = |combined: RuleSetResult| {
+        combined
+            .warnings
+            .iter()
+            .filter(|warning| warning.kind == WarningKind::LargeInView)
+            .map(|warning| warning.start)
+            .collect::<Vec<_>>()
+    };
+    // The luminance failure of the fixture lasts from 67/30 to 105/30 s.
+    let mut failing = support::itu();
+    failing.failures.truncate(1);
+    let first = with(vec![large(0, 66), large(60, 67), large(106, 120)]);
+    let expected = [support::time(0, 30), support::time(106, 30)];
+    let both = RuleSetResult::measured_both_ways(first.clone(), failing.clone()).unwrap();
+    assert_eq!(kept(both), expected);
+    let mut other_display = failing.clone();
+    other_display.photometric_model.curve = Curve::Gamma28;
+    let displays = RuleSetResult::measured_on_displays(first.clone(), vec![other_display]).unwrap();
+    assert_eq!(kept(displays), expected);
+
+    let tier = with(vec![warning(WarningKind::RelaxedTier, 67, 105)]);
+    let both = RuleSetResult::measured_both_ways(first.clone(), tier).unwrap();
+    assert_eq!(kept(both), expected);
+
+    // A scene change says nothing about the flash.
+    failing.failures[0].kind = FailureKind::SceneChange;
+    let both = RuleSetResult::measured_both_ways(first, failing).unwrap();
+    assert_eq!(kept(both).len(), 3);
 }
 
 #[test]

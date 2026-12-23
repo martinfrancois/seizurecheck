@@ -18,8 +18,9 @@ use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
     EmptyFrameSlots, Failure, FailureKind, FoundIn, Interpretation, LargestFlashArea, Limit,
     Measurement, Number, PatternFound, PhotometricModel, Quantity, Region, Report, RuleSetKind,
-    RuleSetResult, SCHEMA_VERSION, StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels,
-    UnstatedLength, Verdict, Video, ViewingCondition, Warning, WarningKind, WindowSize,
+    RuleSetResult, SCHEMA_VERSION, SolidAngle, StartLeftOut, StripePeriod, Time, TimeRange,
+    UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition, Warning, WarningKind,
+    WindowSize,
 };
 use crate::not_covered::{NotCovered, NotCoveredId};
 
@@ -686,6 +687,10 @@ fn warning_fixing(kind: WarningKind) -> FixingLink {
             "possible-flash-on-a-moving-object",
             "a possible flash on a moving object",
         ),
+        WarningKind::LargeInView => (
+            "large-flash-within-the-area-limit",
+            "a large flash within the area limit",
+        ),
         WarningKind::RelaxedTier => ("relaxed-tier", "the relaxed tier"),
         WarningKind::PatternsAddUp => ("patterns-that-add-up", "patterns that add up"),
         WarningKind::UncountedPattern => ("uncounted-pattern", "an uncounted pattern"),
@@ -1125,6 +1130,21 @@ pub(crate) fn largest_flash_area(largest: &LargestFlashArea) -> String {
     )
 }
 
+/// How much of the view a flash within the area limit covers, in a sentence of its own.
+fn large_in_view(angle: SolidAngle) -> String {
+    let (steradians, limit) = solid_angle(angle);
+    format!(
+        " On the screen and from the nearest distance this report assumes, it covers {steradians} sr \
+         of the view. The consensus of 2005 that allows a quarter of the screen also gives {limit} \
+         sr."
+    )
+}
+
+/// The solid angle and its limit in steradians, on the side of the limit it is on.
+pub(crate) fn solid_angle(angle: SolidAngle) -> (String, String) {
+    format::against(angle.steradians.value(), angle.limit_steradians.value(), 3)
+}
+
 pub(crate) fn warning_text(warning: &Warning) -> String {
     let start = format::moment(warning.start);
     let end = format::moment(warning.end);
@@ -1132,7 +1152,8 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
     let label = match warning.kind {
         WarningKind::ExtendedFlashing => "Area near the limit",
         WarningKind::MovingFlash => "Lit area that comes and goes",
-        WarningKind::RelaxedTier
+        WarningKind::LargeInView
+        | WarningKind::RelaxedTier
         | WarningKind::PatternsAddUp
         | WarningKind::UncountedPattern
         | WarningKind::FlowingPattern
@@ -1152,6 +1173,12 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
              different places can flash in turn. The places overlap too little for seizurecheck to \
              judge which, so it doesn't change the verdict. A video without this warning can still hold \
              such a flash. Clause: {clause}."
+        ),
+        WarningKind::LargeInView => format!(
+            "Large flash within the area limit, {start} to {end}: more flashes than the flash limit \
+             allows, on an area that this rule set allows as a share of the frame.{} The text limits \
+             the share alone, so it doesn't change the verdict. Clause: {clause}.",
+            warning.solid_angle.map_or_default(large_in_view)
         ),
         WarningKind::RelaxedTier => format!(
             "Relaxed tier, {start} to {end}: the flashing in this time span stays within the \
@@ -1642,6 +1669,7 @@ fn timeline(rule_set: &RuleSetResult, drawn: Drawn) -> Timeline {
         let kind = match warning.kind {
             WarningKind::ExtendedFlashing => "extended flashing warning",
             WarningKind::MovingFlash => "possible flash on a moving object warning",
+            WarningKind::LargeInView => "large flash within the area limit warning",
             WarningKind::RelaxedTier => "relaxed tier warning",
             WarningKind::PatternsAddUp => "patterns that add up warning",
             WarningKind::UncountedPattern => "uncounted pattern warning",
@@ -2013,9 +2041,10 @@ mod tests {
         FailureKind::ChangingPattern,
     ];
 
-    const WARNING_KINDS: [WarningKind; 7] = [
+    const WARNING_KINDS: [WarningKind; 8] = [
         WarningKind::ExtendedFlashing,
         WarningKind::MovingFlash,
+        WarningKind::LargeInView,
         WarningKind::RelaxedTier,
         WarningKind::PatternsAddUp,
         WarningKind::UncountedPattern,

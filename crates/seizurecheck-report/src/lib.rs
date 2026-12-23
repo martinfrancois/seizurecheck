@@ -37,7 +37,7 @@ pub use model::{
     FrameRate, InputFile, Interpretation, LargestFlashArea, LenientReading, Limit, Measurement,
     Number, PatternFound, PhotometricModel, PresentationFailure, PresentationReport, Quantity,
     RedTransition, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest,
-    SourceSample, StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode,
+    SolidAngle, SourceSample, StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode,
     TimecodeSource, UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition,
     WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };

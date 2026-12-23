@@ -139,7 +139,8 @@ struct Arguments {
     /// The distance from the viewer's eyes to the screen, such as 70cm, 0.7m or 28in, or the
     /// nearest and the farthest distance of several viewers, such as 50cm..150cm. A range checks
     /// patterns from every distance in it, and the flash windows of WCAG and the Trace proposal
-    /// from its two ends. Needs --screen.
+    /// from its two ends. The other rule sets warn of a flash that is large in the view from the
+    /// nearest. Needs --screen.
     #[arg(long, value_name = "LENGTH", value_parser = quantity::distance)]
     distance: Option<Distance>,
 

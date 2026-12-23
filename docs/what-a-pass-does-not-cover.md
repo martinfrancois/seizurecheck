@@ -56,11 +56,31 @@ The texts themselves let through some video that studies found provocative for a
 steady flashing three times a second or less, flashes a little under the critical difference on a
 dark screen, steady intervals at 65 flashes a second or faster under ISO (their onset can still fail)
 and at about 67 or faster under Trace,
-colour changes without a saturated red, a flash under the area limit on a large or close screen
-([issue 555](https://github.com/martinfrancois/seizurecheck/issues/555)), and SDR content on
+colour changes without a saturated red, a [flash under the area limit on a large or close
+screen](#large-or-close-screens), and SDR content on
 screens brighter than the 200 cd/m2 the measurement assumes. These are not stricter readings of a
 text, so they have no row below; [risks the rules leave](research/risks-the-rules-leave.md) gives
 the numbers.
+
+<a id="large-or-close-screens"></a>ISO, ITU-R, Ofcom and NHK/JBA allow a flash on up to a quarter of
+the screen, whatever the screen. The quarter was chosen for the first row of this table. The risk is
+that of a flash on a quarter of the frame in the middle of the view, against one on the whole of that
+first screen, by the model of [Binnie et al. 2002](https://doi.org/10.5594/J15330):
+
+| Screen and distance | A quarter of the frame covers | Risk |
+| --- | --- | --- |
+| 20-inch 4:3 at 7 picture heights | 22 square degrees | 31% |
+| 6.1-inch phone at 30 cm | 92 square degrees | about 100% |
+| 16:9 at 3.2 picture heights | 138 square degrees | 130% |
+| 65-inch 16:9 at 2.5 m | 148 square degrees | 135% |
+| 27-inch 16:9 monitor at 60 cm | 414 square degrees | about 225% |
+
+The second column is a quarter of the picture's horizontal angle times its vertical one.
+
+A pass under these four draws a
+[warning](reading-the-output.md#a-large-flash-within-the-area-limit) when a flash covers more than
+0.006 sr of the view, about 20 square degrees, on the screen you state or on the default one
+([ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md)).
 
 The cases come in four groups:
 

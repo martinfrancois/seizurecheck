@@ -700,7 +700,7 @@ pub enum ViewingCondition {
         viewing_distance_mm: Number,
         /// The farthest distance of a range, in the same way, or null for one distance. Patterns
         /// are checked from every distance between the two, and the flash windows are measured
-        /// from the two ends
+        /// from the two ends. A flash that is large in the view is measured from the nearest one
         /// (`docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`).
         /// In the report since schema version 4.0.
         farthest_viewing_distance_mm: Option<Number>,
@@ -1043,6 +1043,7 @@ impl RuleSetResult {
             combined.warnings.extend(warnings);
         }
         combined.leave_out_areas_of_failing_kinds();
+        combined.leave_out_large_flashes_over_the_limit();
         Ok(combined)
     }
 
@@ -1219,7 +1220,37 @@ impl RuleSetResult {
             ..frames
         };
         combined.leave_out_areas_of_failing_kinds();
+        combined.leave_out_large_flashes_over_the_limit();
         Ok(combined)
+    }
+
+    /// Leaves out each warning of a flash that is large in the view where another measurement has a
+    /// flash failure or a warning of the relaxed tier at the same time: there the flash is over the
+    /// area limit.
+    fn leave_out_large_flashes_over_the_limit(&mut self) {
+        let over: Vec<(Time, Time)> = self
+            .failures
+            .iter()
+            .filter(|failure| {
+                matches!(
+                    failure.kind,
+                    FailureKind::LuminanceFlash | FailureKind::RedFlash
+                )
+            })
+            .map(|failure| (failure.start, failure.end))
+            .chain(
+                self.warnings
+                    .iter()
+                    .filter(|warning| warning.kind == WarningKind::RelaxedTier)
+                    .map(|warning| (warning.start, warning.end)),
+            )
+            .collect();
+        self.warnings.retain(|warning| {
+            warning.kind != WarningKind::LargeInView
+                || over
+                    .iter()
+                    .all(|&(start, end)| start.is_after(warning.end) || warning.start.is_after(end))
+        });
     }
 
     /// Leaves out the largest flash area of each kind that has a failure, or whose flashing passed
@@ -1385,7 +1416,7 @@ impl RuleSetResult {
             });
         }
         if !self.failures.iter().all(Failure::findings_fit)
-            || !self.warnings.iter().all(Warning::uncounted_fits)
+            || !self.warnings.iter().all(Warning::findings_fit)
             || !self.largest_flash_areas_fit()
         {
             return Err(ReportError::FindingsContradictKind {
@@ -2031,6 +2062,24 @@ impl Failure {
 }
 
 impl Warning {
+    /// Whether the findings fit the warning's kind.
+    fn findings_fit(&self) -> bool {
+        self.uncounted_fits() && self.solid_angle_fits()
+    }
+
+    /// Whether the solid angle fits the warning: present on a flash that is large in the view
+    /// only, and above its limit there while the area is within its own.
+    fn solid_angle_fits(&self) -> bool {
+        match self.solid_angle {
+            None => self.kind != WarningKind::LargeInView,
+            Some(angle) => {
+                self.kind == WarningKind::LargeInView
+                    && angle.steradians.value() > angle.limit_steradians.value()
+                    && !self.area.is_over_its_limit()
+            }
+        }
+    }
+
     /// Whether the uncounted pixels fit the warning: present on an uncounted pattern only, each
     /// reason with no more pixels than the warning's area.
     fn uncounted_fits(&self) -> bool {
@@ -2271,17 +2320,32 @@ pub struct Warning {
     /// area for extended flashing and for a relaxed tier, the largest change of the lit area for a
     /// possible flash on a moving object, estimated from a sample of the pixels, or the pixels of a
     /// pattern warning. The area is over the limit, except where extended flashing is over the
-    /// count limit on a smaller area.
+    /// count limit on a smaller area, and for a flash that is large in the view, whose area is
+    /// within the limit.
     pub area: Area,
     /// Identifiers of the interpretations it relied on.
     pub interpretations: Vec<String>,
     /// For an uncounted pattern: of the pixels of `area`, those the pattern check did not count
     /// for each reason. Null for any other kind.
     pub uncounted: Option<UncountedPixels>,
+    /// For a flash that is large in the view: how much of the view its largest area covers. Null
+    /// for any other kind.
+    pub solid_angle: Option<SolidAngle>,
     /// Which measurement raised the warning, as `found_in` of a failure says.
     pub found_in: Option<FoundIn>,
     /// The display the warning was measured on, as `measured_with` of a failure says.
     pub measured_with: Option<PhotometricModel>,
+}
+
+/// How much of the view an area on the screen covers at the report's viewing condition, from the
+/// nearest distance it assumes, taken to lie in the middle of the view. For a stated range of
+/// distances that is `viewing_distance_mm`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct SolidAngle {
+    /// The area on the screen over the square of the distance, in steradians.
+    pub steradians: Number,
+    /// The most that is not large in the view, in steradians.
+    pub limit_steradians: Number,
 }
 
 /// Why the stripes of an uncounted pattern were not counted, in pixels of the frame. A pixel can
@@ -2307,6 +2371,10 @@ pub enum WarningKind {
     /// overlap too little to count as one flash that moves. So seizurecheck cannot judge the case. A video without this warning can still hold
     /// such a flash.
     MovingFlash,
+    /// Flashing above the flash limit on an area that the rule set allows as a share of the frame
+    /// and that covers more than 0.006 sr of the view, the area that a consensus of 2005 gives
+    /// beside a quarter of the screen. `solid_angle` gives how much.
+    LargeInView,
     /// The flashing of the warning's time span stays within the limits only under the relaxed
     /// tier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can
     /// still fail the video.

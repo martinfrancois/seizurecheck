@@ -184,6 +184,7 @@ pub(super) fn warnings(
         WarningKind::RelaxedTier => 0,
         WarningKind::ExtendedFlashing => 1,
         WarningKind::MovingFlash => 2,
+        WarningKind::LargeInView => 3,
     };
     warnings.sort_by_key(|warning| (order(warning), warning.start.frame));
     let mut joined: Vec<Warning> = Vec::with_capacity(warnings.len());
@@ -196,8 +197,7 @@ pub(super) fn warnings(
                 if warning.end.frame > last.end.frame {
                     last.end = warning.end;
                 }
-                last.area_pixels = last.area_pixels.max(warning.area_pixels);
-                last.bounds = last.bounds.union(warning.bounds);
+                last.take_area(&warning);
             }
             _ => joined.push(warning),
         }

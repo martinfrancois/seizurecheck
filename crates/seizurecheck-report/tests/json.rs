@@ -6,8 +6,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
     Area, BalancedTransitions, Comparison, CountEffect, CountLimit, CountStretch, FailureKind,
-    LargestFlashArea, Limit, Number, Report, ReportError, RuleSetKind, StartLeftOut, Time,
-    UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind, WindowSize,
+    LargestFlashArea, Limit, Number, Report, ReportError, RuleSetKind, SolidAngle, StartLeftOut,
+    Time, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind, WindowSize,
 };
 use support::{
     default_viewing_condition, dropped_pictures, input, iso, itu, itu_pattern,
@@ -505,6 +505,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
         area: whole_frame_over_a_quarter(),
         interpretations: vec![],
         uncounted: None,
+        solid_angle: None,
         found_in: None,
         measured_with: None,
     }];
@@ -551,6 +552,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             },
             "interpretations": [],
             "uncounted": null,
+            "solid_angle": null,
             "found_in": null,
             "measured_with": null
         }])
@@ -1661,6 +1663,51 @@ fn refuses_findings_that_do_not_fit_the_kind() {
         ("a largest flash area over its limit", over_its_limit),
         ("two largest flash areas of one kind", twice),
         ("a largest flash area beside a failure", beside_a_failure),
+    ] {
+        let error = Report::new(
+            "0.1.0",
+            input(),
+            video(),
+            default_viewing_condition(),
+            Vec::new(),
+            vec![rule_set],
+        )
+        .expect_err(case);
+
+        assert_eq!(
+            error,
+            ReportError::FindingsContradictKind {
+                rule_set: "itu-r-bt1702".to_owned()
+            },
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn refuses_a_solid_angle_that_does_not_fit_the_warning() {
+    let angle = |steradians| SolidAngle {
+        steradians: number(steradians),
+        limit_steradians: number(0.006),
+    };
+    let mut angle_elsewhere = itu_pattern();
+    angle_elsewhere.warnings[0].solid_angle = Some(angle(0.007));
+    let mut angle_missing = itu_pattern();
+    angle_missing.warnings[0].kind = WarningKind::LargeInView;
+    let mut angle_over_the_area_limit = angle_missing.clone();
+    angle_over_the_area_limit.warnings[0].solid_angle = Some(angle(0.007));
+    let mut angle_too_small = angle_missing.clone();
+    angle_too_small.warnings[0].area = largest_area(FailureKind::LuminanceFlash, 200).area;
+    angle_too_small.warnings[0].solid_angle = Some(angle(0.006));
+
+    for (case, rule_set) in [
+        ("a solid angle on another warning", angle_elsewhere),
+        ("a flash large in the view without one", angle_missing),
+        ("a solid angle within its limit", angle_too_small),
+        (
+            "a flash large in the view over the area limit",
+            angle_over_the_area_limit,
+        ),
     ] {
         let error = Report::new(
             "0.1.0",

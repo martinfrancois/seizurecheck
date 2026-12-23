@@ -1013,6 +1013,19 @@ them. A time range reads the span before it, so that every span that ends in the
 span that ends after the range is not, so a range that ends inside such flashing can miss its
 warning.
 
+## Large flashes within the area limit
+
+Decision record: [ADR 0533](../adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md).
+
+A quarter of the frame covers more of the view on a large or close screen than on the television it
+was chosen for. A rule set that measures the whole frame warns when the pixels with more runs than its
+count limit are within its area limit and `area / distance^2` is over 0.006 sr. Area and distance are
+those of the viewing condition, by default 3 picture heights, and the nearest distance of a range. The
+comparison is made once, as the
+largest whole number of pixels that is not over it. Frames in a row make one warning, which goes when
+it overlaps or touches a flash failure or a warning of the relaxed tier. The rest are joined when at
+most a second apart with no such failure or warning between them.
+
 ## Possible flashes on moving objects
 
 Decision record: [ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md).

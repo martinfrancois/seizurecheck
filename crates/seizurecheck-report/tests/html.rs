@@ -6,14 +6,15 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered, NotCoveredId,
-    NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult, StartLeftOut, Still,
-    Time, UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
+    Area, Comparison, CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered,
+    NotCoveredId, NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult,
+    SolidAngle, StartLeftOut, Still, Time, UnstatedLength, Verdict, ViewingCondition, WarningKind,
+    WindowSize,
 };
 use support::{
-    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
-    itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_covered,
-    number, one_to_seven_seconds, sharing_an_interpretation, still, time, video, wcag,
+    MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, frame_pixels, input,
+    iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots,
+    not_covered, number, one_to_seven_seconds, sharing_an_interpretation, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -1858,6 +1859,35 @@ fn a_possible_flash_on_a_moving_object_says_that_it_cannot_be_judged() {
         warning.in_brief_words(),
         "warning: possible flash on a moving object, on 100% of the frame (limit 25%); \
          seizurecheck can't judge it, so it changes no verdict"
+    );
+}
+
+#[test]
+fn a_large_flash_within_the_area_limit_says_how_much_of_the_view_it_covers() {
+    let mut warning = iso().warnings[0].clone();
+    warning.kind = WarningKind::LargeInView;
+    warning.area = Area::whole_frame(207_360, frame_pixels(), number(0.25), Comparison::MoreThan);
+    warning.solid_angle = Some(SolidAngle {
+        steradians: number(0.019_754),
+        limit_steradians: number(0.006),
+    });
+
+    let words = warning.in_words();
+
+    assert!(
+        words.starts_with("Large flash within the area limit, "),
+        "{words}"
+    );
+    assert!(words.contains("it covers 0.02 sr of the view"), "{words}");
+    assert!(words.contains("doesn't change the verdict"), "{words}");
+    assert!(
+        words.ends_with("Area: 10% of the frame (the area limit is 25%)."),
+        "{words}"
+    );
+    assert_eq!(
+        warning.in_brief_words(),
+        "warning: large flash within the area limit, on 10% of the frame (limit 25%), 0.02 sr of \
+         the view (over 0.006); changes no verdict"
     );
 }
 
