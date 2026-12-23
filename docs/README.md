@@ -425,7 +425,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0375](adr/0375-reuse-flash-measurements-while-their-inputs-agree.md) records when flash measurements share planes or run ring updates.
 - [ADR 0381](adr/0381-count-mixed-flash-blocks-in-32-bits.md) records the measurements behind the 32-bit count of pixels in a flash-area block.
-- [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
+- [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds, narrowed by ADR 0532
+- [ADR 0532](adr/0532-a-failure-reports-its-highest-count.md): a failure reports its highest count, tallied only near the limit
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
   by ADR 0165
 - [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
@@ -457,7 +458,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
 - [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree, narrowed by ADR 0471
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development
-- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337 and ADR 0572
+- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337, ADR 0534 and ADR 0572
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
@@ -615,9 +616,10 @@ The program:
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
-  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147 and ADR 0149
+  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147, ADR 0149 and
+  ADR 0532
 - [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
-  the rule's area and disclose saturated history
+  the rule's area and disclose saturated history, narrowed by ADR 0532
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
   matches the core's enums without a wildcard arm
 - [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what
@@ -678,12 +680,16 @@ The program:
   analysis takes its memory's share of the processors, narrowed by ADR 0187 and ADR 0157
 - [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
   the command estimates the memory an analysis needs and gives no verdict before it starts when
-  the machine has less; narrows ADR 0316, narrowed by ADR 0421, ADR 0522 and
-  ADR 0572
+  the machine has less; narrows ADR 0316, narrowed by ADR 0421, ADR 0522,
+  ADR 0534 and ADR 0572
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522 and ADR 0591
+  ADR 0522, ADR 0534 and ADR 0591
+- [ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
+  estimate for flashing video has a frame-rate term of its own, and both estimates count what a
+  failure's count past the limit keeps; narrows ADR 0316, ADR 0337, ADR 0380 and
+  ADR 0572
 - [ADR 0522](adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md): `--memory` takes a size in MB or
   GB, with the unit in the value; narrows ADR 0337 and ADR 0572
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
@@ -1101,7 +1107,7 @@ How the work is run:
   narrowed by ADR 0438
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
-- [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files, narrowed by ADR 0572
+- [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files, narrowed by ADR 0534 and ADR 0572
 - [ADR 0384](adr/0384-use-verified-https-mirrors-for-pinned-downloads.md) records how pinned downloads use verified HTTPS mirrors
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321,

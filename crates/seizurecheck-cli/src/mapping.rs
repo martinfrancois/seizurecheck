@@ -615,7 +615,7 @@ impl Mapping<'_> {
 
     fn failure(&self, failure: &Failure) -> Result<report::Failure, MappingError> {
         let flash = &self.rule_set.luminance_flash;
-        let transitions = |limit: u32| self.transitions(failure.transitions, limit);
+        let transitions = |limit: u32| self.transitions(failure, limit);
         let (kind, limit, measurements, area) = match (failure.kind, failure.limit) {
             (FlashKind::Luminance | FlashKind::Red, Limit::Flashes) => {
                 self.check_flash_limit_allowed(failure)?;
@@ -666,7 +666,7 @@ impl Mapping<'_> {
                     report::Limit::SceneChanges,
                     vec![report::Measurement {
                         quantity: report::Quantity::SceneChangesInOneSecond,
-                        ..self.transitions(failure.transitions, scene.run_limit)?
+                        ..self.transitions(failure, scene.run_limit)?
                     }],
                     self.whole_frame_area(&scene.area, failure.area_pixels, failure.region_pixels)?,
                 )
@@ -775,13 +775,13 @@ impl Mapping<'_> {
         })
     }
 
-    /// The count of a failure against `limit`. The core stops counting at one more than the
-    /// limit, so the count is a lower bound and must break the limit.
+    /// The highest count of a failure against `limit`, which it must break.
     fn transitions(
         &self,
-        transitions: u32,
+        failure: &Failure,
         limit: u32,
     ) -> Result<report::Measurement, MappingError> {
+        let transitions = failure.transitions;
         if transitions <= limit {
             return Err(error(format!(
                 "a failure of {} counts {transitions}, within the limit of {limit}",
@@ -791,7 +791,7 @@ impl Mapping<'_> {
         Ok(report::Measurement {
             quantity: report::Quantity::TransitionsInOneSecond,
             measured: number("transition count", f64::from(transitions))?,
-            lower_bound: true,
+            lower_bound: failure.transitions_lower_bound,
             limit: number("transition limit", f64::from(limit))?,
             comparison: report::Comparison::MoreThan,
         })
@@ -1686,10 +1686,11 @@ pub(crate) mod tests {
         ),
         ("Failure", "start", "the start time and the still frame"),
         ("Failure", "end", "the end time"),
+        ("Failure", "transitions", "the measured count"),
         (
             "Failure",
-            "transitions",
-            "the measured count, a lower bound, and the count stretches",
+            "transitions_lower_bound",
+            "whether the measured count is a lower bound",
         ),
         ("Failure", "area_pixels", "the area's pixels"),
         (
@@ -2328,7 +2329,7 @@ pub(crate) mod tests {
                 .filter(|stretch| stretch.kind == CountKind::Luminance)
                 .map(|stretch| stretch.count)
                 .collect::<Vec<_>>(),
-            [1, 2, 3, 4, 5, 6, 7]
+            [1, 2, 3, 4, 5, 6, 7, 8, 9]
         );
 
         let mixed = analysis_of(&[ITU_R_BT1702_3], 10, |frame, pixel| {
@@ -2381,7 +2382,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_ten_transition_burst_keeps_nhk_exact_while_red_and_ordinary_counts_saturate() {
+    fn a_ten_transition_burst_is_counted_exactly_by_every_rule_set() {
         use seizurecheck_core::analysis::CountKind;
         let analysis = analysis_of(&RULE_SETS, 40, |frame, _| {
             if frame < 10 && frame % 2 == 1 {
@@ -2397,25 +2398,16 @@ pub(crate) mod tests {
                     .iter()
                     .filter(|stretch| stretch.kind == kind)
                     .collect();
-                let nhk_luminance =
-                    result.rule_set.id == NHK_JBA_2020.id && kind == CountKind::Luminance;
-                let expected: &[u32] = if nhk_luminance {
-                    &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]
-                } else {
-                    &[1, 2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1]
-                };
                 assert_eq!(
                     counts
                         .iter()
                         .map(|stretch| stretch.count)
                         .collect::<Vec<_>>(),
-                    expected,
+                    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
                     "{:?}, {kind:?}",
                     result.rule_set.id
                 );
-                for stretch in counts {
-                    assert_eq!(stretch.lower_bound, !nhk_luminance && stretch.count == 7);
-                }
+                assert!(counts.iter().all(|stretch| !stretch.lower_bound));
             }
         }
     }
@@ -2455,16 +2447,19 @@ pub(crate) mod tests {
                 .iter()
                 .map(|stretch| stretch.count)
                 .collect::<Vec<_>>(),
-            [1, 2, 3, 4, 5, 6, 7]
+            (1..=19).collect::<Vec<_>>()
         );
-        assert!(red_counts.last().unwrap().lower_bound);
+        assert!(!red_counts.last().unwrap().lower_bound);
         assert_eq!(red_counts.last().unwrap().end, timestamp(19));
 
         let white = analysis_of(&[NHK_JBA_2020], 20, |frame, _| {
             if frame % 2 == 0 { [0; 3] } else { [255; 3] }
         });
         let counts = &white.results[0].transition_counts;
-        for (kind, cap) in [(CountKind::Luminance, 11), (CountKind::SceneChange, 4)] {
+        for (kind, highest, lower_bound) in [
+            (CountKind::Luminance, 19, false),
+            (CountKind::SceneChange, 4, true),
+        ] {
             let counts: Vec<_> = counts
                 .iter()
                 .filter(|stretch| stretch.kind == kind)
@@ -2474,9 +2469,9 @@ pub(crate) mod tests {
                     .iter()
                     .map(|stretch| stretch.count)
                     .collect::<Vec<_>>(),
-                (1..=cap).collect::<Vec<_>>()
+                (1..=highest).collect::<Vec<_>>()
             );
-            assert!(counts.last().unwrap().lower_bound);
+            assert_eq!(counts.last().unwrap().lower_bound, lower_bound);
             assert_eq!(counts.last().unwrap().end, timestamp(19));
         }
     }

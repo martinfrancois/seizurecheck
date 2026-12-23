@@ -126,9 +126,8 @@ difference), Window (a rectangle of the frame)
 **Reported transition count**:
 The largest run count supported by enough pixels in the rule set's required area or viewing
 window, at each reported frame. For per-transition area admission, the transitions have already
-passed admission. seizurecheck keeps at most one run more for a pixel than the highest count
-limit, so a count at that value is a lower bound. Counts alone do not replace the tier,
-strength, duration or pacing rules that decide a verdict.
+passed admission. A count that can be higher than seizurecheck found is marked as a lower bound.
+Counts alone do not replace the tier, strength, duration or pacing rules that decide a verdict.
 
 **Flash**:
 A pair of opposing transitions: an increase followed by a decrease, or a decrease followed by an

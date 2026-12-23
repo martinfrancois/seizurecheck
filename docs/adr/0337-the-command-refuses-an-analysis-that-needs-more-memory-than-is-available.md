@@ -18,6 +18,9 @@ parallel pass.
 Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limit is stated as
 `--memory 4GB`, with its unit, in place of `--memory-mb 4000`.
 
+Narrowed by [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
+second estimate has a frame-rate term of its own, and both estimates are higher.
+
 ## Context and Problem Statement
 
 The analysis holds planes of the frame's size for as long as it runs. Under all six rule sets an

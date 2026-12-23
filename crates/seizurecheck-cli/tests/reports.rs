@@ -2002,8 +2002,8 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
         failure["measurements"],
         serde_json::json!([{
             "quantity": "transitions_in_one_second",
-            "measured": 7,
-            "lower_bound": true,
+            "measured": 20,
+            "lower_bound": false,
             "limit": 6,
             "comparison": "more_than",
         }])
@@ -2024,17 +2024,12 @@ fn a_failure_carries_its_measurements_area_and_the_lower_bound() {
             .iter()
             .map(|stretch| stretch["count"].as_u64().unwrap())
             .collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7]
+        (1..=20).collect::<Vec<_>>()
     );
-    let capped = stretches.last().expect("a saturated count");
-    assert_eq!(capped["kind"], "luminance_flash");
-    assert_eq!(capped["lower_bound"], true);
-    assert_eq!(capped["start"], failure["start"]);
-    assert!(
-        stretches[..6]
-            .iter()
-            .all(|stretch| stretch["lower_bound"] == false)
-    );
+    assert_eq!(stretches[6]["start"], failure["start"]);
+    assert!(stretches.iter().all(|stretch| {
+        stretch["kind"] == "luminance_flash" && stretch["lower_bound"] == false
+    }));
 
     let trace = rule_set(&report, "trace");
     assert_eq!(trace["kind"], "proposal");
@@ -4307,7 +4302,7 @@ fn the_summary_of_a_fail_names_each_failure_under_its_rule_set() {
 const FAIL_SUMMARY: &str = concat!(
     "✘ Fails 2 of 2 rule sets                                                               exit code 1\n",
     "\n",
-    "✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
+    "✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 20 transitions a second (max 6),\n",
     "                                          100% of the frame (max 25%)\n",
     "                                          from 0:00.35 of the file in the first pass to 0:00.95 in\n",
     "                                          the sixth pass\n",
@@ -4315,7 +4310,7 @@ const FAIL_SUMMARY: &str = concat!(
     "                                          100% of the frame (limit 25%); changes no verdict\n",
     "                                          from 0:00.20 of the file in the first pass to 0:00.95 in\n",
     "                                          the sixth pass\n",
-    "✘ Ofcom            fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
+    "✘ Ofcom            fail  0:00.35–0:05.95  luminance flashes: 20 transitions a second (max 6),\n",
     "                                          100% of the frame (max 25%)\n",
     "                                          from 0:00.35 of the file in the first pass to 0:00.95 in\n",
     "                                          the sixth pass\n",

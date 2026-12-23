@@ -40,7 +40,7 @@ run just that test locally as described in [Cut a release](../releasing.md#cut-a
 and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
 digests of the 24 harmless clips, the ten published clips and four flashing files with the pinned ones. A missing manifest
 or selected clip fails the check. If free memory covers the test budget (at least 3,000 MB)
-plus 9,600 MB, the footage check runs alongside the tests and prints its output after the smoke
+plus 10,400 MB, the footage check runs alongside the tests and prints its output after the smoke
 test. A failure in an earlier step stops it. Otherwise it runs after the smoke test.
 [ADR 0316](../adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md)
 
@@ -327,12 +327,13 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
-On `macos-26`, `ci/macos-footage.sh` adds `--memory 10GB` for
+On `macos-26`, `ci/macos-footage.sh` adds `--memory 11GB` for
 `big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
 the program's default memory check. The footage task still runs each 4K clip alone and compares
 the results against the same Linux pins.
 [ADR 0380](../adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md)
 [ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md)
+[ADR 0534](../adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md)
 
 On the hosted runners, `harmless` added 21.5 minutes to part 0 on Linux and 39 minutes on
 Windows ([run 48303829173](https://github.com/martinfrancois/seizurecheck/actions/runs/48303829173),

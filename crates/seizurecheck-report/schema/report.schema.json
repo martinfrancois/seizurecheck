@@ -280,7 +280,7 @@
           "$ref": "#/$defs/FailureKind"
         },
         "lower_bound": {
-          "description": "Whether the actual count is at least this value because retained history\nsaturated.",
+          "description": "Whether the real count can be higher than this value, as `lower_bound` of a failure says.",
           "type": "boolean"
         },
         "start": {
@@ -1028,7 +1028,7 @@
           "type": "number"
         },
         "lower_bound": {
-          "description": "True when the analysis stopped counting at the measured value, so the true value can be\nhigher.",
+          "description": "Whether the true value can be higher than the measured one. The transitions of a flash can be\nmore where the analysis stopped counting, and are exact where this is false, also above the\nlimit.",
           "type": "boolean"
         },
         "measured": {

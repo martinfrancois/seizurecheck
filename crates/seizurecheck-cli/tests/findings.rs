@@ -389,8 +389,8 @@ fn flashing_too_strong_for_the_relaxed_tier_names_the_strength_limit() {
         failure["measurements"],
         serde_json::json!([{
             "quantity": "transitions_in_one_second",
-            "measured": 7,
-            "lower_bound": true,
+            "measured": 8,
+            "lower_bound": false,
             "limit": 6,
             "comparison": "more_than",
         }])
@@ -410,7 +410,7 @@ fn flashing_too_strong_for_the_relaxed_tier_names_the_strength_limit() {
     assert_eq!(span, "0:00.87–0:01.37", "{summary}");
     assert!(
         words.starts_with(
-            "luminance flashes (relaxed tier): 7+ transitions a second (more than 6), runs of \
+            "luminance flashes (relaxed tier): 8 transitions a second (more than 6), runs of \
              more than 40 cd/m2 on 50% of the frame (max 25%)"
         ),
         "{summary}"
@@ -440,8 +440,8 @@ fn flashing_too_fast_for_the_relaxed_tier_counts_against_ten_transitions() {
         fast[0]["measurements"],
         serde_json::json!([{
             "quantity": "transitions_in_one_second",
-            "measured": 11,
-            "lower_bound": true,
+            "measured": 12,
+            "lower_bound": false,
             "limit": 10,
             "comparison": "more_than",
         }])
@@ -497,7 +497,7 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
     let (_, words) = row_of(&summary, "NHK/JBA", "luminance flashes");
     assert!(
         words.starts_with(
-            "luminance flashes (relaxed tier): 7+ transitions a second (more than 6), lasted "
+            "luminance flashes (relaxed tier): 8 transitions a second (more than 6), lasted "
         ),
         "{summary}"
     );
@@ -1525,6 +1525,74 @@ fn a_pass_says_how_large_a_flash_came_within_the_area_limit() {
     for text in [&html, &summary] {
         assert!(!text.to_lowercase().contains("largest area of"), "{text}");
         assert!(!text.contains("flash area:"), "{text}");
+    }
+}
+
+/// A failure says how many transitions its flashing had, so that a reader can tell a flash just
+/// over the limit from a strobe.
+#[test]
+fn a_failure_says_how_far_over_the_limit_its_flashing_went() {
+    let directory = scratch("a_failure_says_how_far_over_the_limit");
+    let ids = [
+        "itu-r-bt1702",
+        "ofcom",
+        "iso-9241-391",
+        "nhk-jba",
+        "wcag-2-3-1",
+        "trace",
+    ];
+    let selected = ids.join(",");
+    for (flashes, transitions) in [(4, 8_u64), (8, 16), (12, 24)] {
+        let path = directory.join(format!("{flashes}-flashes.apng"));
+        let frames: Vec<Picture> = (0_u64..150)
+            .map(|frame| {
+                // Two seconds of flashes at 50 frames per second.
+                let changes = (frame * transitions).div_ceil(50).min(2 * transitions);
+                whole(if changes % 2 == 0 { BLACK } else { WHITE })
+            })
+            .collect();
+        write_apng(&path, 50, frames.iter());
+
+        let (code, report, html, summary) = run(&directory, &path, &["--rule-set", &selected]);
+
+        assert_eq!(code, Some(1), "{summary}");
+        for id in ids {
+            let entry = rule_set(&report, id);
+            let failure = entry["failures"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .find(|failure| failure["kind"] == "luminance_flash")
+                .unwrap_or_else(|| panic!("{id} finds no flash: {entry}"));
+            let measured = &failure["measurements"][0];
+            assert_eq!(
+                (&measured["quantity"], &measured["measured"]),
+                (&"transitions_in_one_second".into(), &transitions.into()),
+                "{id}: {measured}"
+            );
+            assert_eq!(measured["lower_bound"], false, "{id}");
+            let highest = entry["transition_counts"]
+                .as_array()
+                .expect("a list")
+                .iter()
+                .filter(|stretch| stretch["kind"] == "luminance_flash")
+                .filter_map(|stretch| stretch["count"].as_u64())
+                .max();
+            assert_eq!(highest, Some(transitions), "{id}");
+        }
+        assert!(
+            summary.contains(&format!("{transitions} transitions a second (max 6)")),
+            "{summary}"
+        );
+        assert!(!summary.contains("+ transitions"), "{summary}");
+        assert!(
+            html.contains(&format!("{transitions} transitions in one second")),
+            "{flashes}"
+        );
+        assert!(
+            html.contains(&format!("Highest count: {transitions} ")),
+            "{flashes}"
+        );
     }
 }
 

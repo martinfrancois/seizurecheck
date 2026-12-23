@@ -65,7 +65,7 @@ no verdict where something else changes with the size, or where the size cannot 
   ([ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md)).
 
 The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.9 GB under the
-Trace proposal, 5.7 GB under WCAG 2.3.1 and 37.5 GB under all six rule sets when it writes a report,
+Trace proposal, 5.7 GB under WCAG 2.3.1 and 38.5 GB under all six rule sets when it writes a report,
 and refuses an
 analysis that does not fit
 ([How much memory the analysis takes](reading-the-output.md#how-much-memory-the-analysis-takes)).

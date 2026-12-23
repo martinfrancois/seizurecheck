@@ -15,6 +15,10 @@ Narrowed by [ADR 0591](0591-a-map-adds-up-the-counted-transitions-of-each-part-o
 run that writes a report also keeps flash maps, which add 15 bytes per pixel for each rule set and at
 most 60. The figures below do not count them: the peaks were measured before there were flash maps.
 
+Narrowed by [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md):
+the count of a failure past the limit raised both estimates, and the second has a frame-rate term of
+its own.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

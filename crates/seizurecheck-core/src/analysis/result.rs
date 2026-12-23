@@ -203,12 +203,13 @@ pub struct Failure {
     pub start: FrameTime,
     /// The last frame of the span.
     pub end: FrameTime,
-    /// The transitions within one second that every pixel of the flash area
-    /// saw: one more than the limit allows. This failure measurement is a
-    /// lower bound; the count timeline also records below-limit counts.
-    /// For scene changes, the runs of scene changes
-    /// within one second, counted the same way.
+    /// The most transitions within one second that more pixels than the area
+    /// limit allows saw at one frame of the failure, see
+    /// `docs/adr/0532-a-failure-reports-its-highest-count.md`. For scene
+    /// changes and flashes that move, one more than the limit allows.
     pub transitions: u32,
+    /// Whether the real number of transitions can be higher.
+    pub transitions_lower_bound: bool,
     /// The largest flash area of the span, in pixels. Where the area limit
     /// is measured in a window, these are the pixels of the flash area
     /// inside the one window that holds the most of them. For scene changes,
@@ -312,6 +313,48 @@ impl LenientOutcome {
 }
 
 impl Failure {
+    /// Gives the failure the highest of the `counts` of its kind while it
+    /// lasted. One of them can be higher than it says, and then so can the
+    /// highest. The final stretch of a kind in `held` holds the moment it
+    /// ends at, where a failure can begin.
+    pub(super) fn take_highest_count(&mut self, counts: &[CountStretch], held: &[CountKind]) {
+        let kind = match (self.limit, self.kind) {
+            (Limit::SceneChanges | Limit::MovingFlashes, _) => return,
+            (_, FlashKind::Luminance) => CountKind::Luminance,
+            (_, FlashKind::Red) => CountKind::Red,
+        };
+        let (start, end) = (self.start.timestamp.pts, self.end.timestamp.pts);
+        let held = held
+            .contains(&kind)
+            .then(|| counts.iter().rposition(|stretch| stretch.kind == kind))
+            .flatten();
+        let mut during = counts
+            .iter()
+            .enumerate()
+            .filter(|&(index, stretch)| {
+                stretch.kind == kind
+                    && stretch.start.pts <= end
+                    && (stretch.end.pts > start
+                        || stretch.start.pts == start
+                        || (held == Some(index) && stretch.end.pts == start))
+            })
+            .map(|(_, stretch)| stretch)
+            .peekable();
+        if during.peek().is_none() {
+            return;
+        }
+        let (highest, lower_bound) = during.fold((0, false), |(highest, lower_bound), stretch| {
+            (
+                stretch.count.max(highest),
+                stretch.lower_bound | lower_bound,
+            )
+        });
+        if highest >= self.transitions {
+            self.transitions = highest;
+            self.transitions_lower_bound = lower_bound;
+        }
+    }
+
     #[expect(
         clippy::large_types_passed_by_value,
         reason = "its parts move into the failure it returns"
@@ -504,7 +547,7 @@ pub struct CountStretch {
     pub end: Timestamp,
     /// Runs in the trailing second supported by the required area.
     pub count: u32,
-    /// The retained history is full, so the actual count is at least this value.
+    /// Whether the real count can be higher than this one.
     pub lower_bound: bool,
 }
 

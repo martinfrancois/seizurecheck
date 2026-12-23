@@ -1746,8 +1746,7 @@ fn chart(rule_set: &RuleSetResult, drawn: Drawn) -> Chart {
         scope_note: match rule_set.transition_counts_scope {
             CountScope::WholeVideo => Some(
                 "Counts cover the reported frames and require the rule set's area. \
-                 Counts at the retained-history limit are lower bounds. Tier and pacing rules \
-                 also affect the verdict.",
+                 Tier and pacing rules also affect the verdict.",
             ),
             CountScope::FailuresOnly => Some(
                 "The chart shows the count during the failures only. Counts at or below the \

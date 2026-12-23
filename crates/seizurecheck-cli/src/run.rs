@@ -2461,17 +2461,17 @@ mod tests {
             denominator: 2,
         });
         let format = info.format;
-        // For 128 pixels at 61 fps, count 160 MB plus 54 shared bytes, 15 for
+        // For 128 pixels at 61 fps, count 160 MB plus 60 shared bytes, 15 for
         // the flash map and the rule's flashing allowance per pixel. Parallel analysis reserves
         // twice that estimate plus 832 bytes per pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_038_272, 320_183_040, false),
-            ("trace", 160_023_552, 320_153_600, false),
-            ("iso-9241-391", 160_065_152, 320_236_800, true),
-            ("itu-r-bt1702", 160_062_592, 320_231_680, true),
-            ("ofcom", 160_069_632, 320_245_760, true),
-            ("nhk-jba", 160_066_432, 320_239_360, true),
+            ("wcag-2-3-1", 160_039_680, 320_185_856, false),
+            ("trace", 160_025_600, 320_157_696, false),
+            ("iso-9241-391", 160_067_840, 320_242_176, true),
+            ("itu-r-bt1702", 160_063_360, 320_233_216, true),
+            ("ofcom", 160_070_400, 320_247_296, true),
+            ("nhk-jba", 160_069_120, 320_244_736, true),
         ];
         assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
         for (id, estimate, reserve, eligible) in cases {
@@ -3049,7 +3049,7 @@ mod tests {
         let (format, info) = fixture_1080p25_info();
         let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
         let cases = [
-            // 24t all-six: 32 GiB (>18.09 GiB), 16 GiB (15.40..18.09 GiB), 8 GiB (<15.40 GiB).
+            // 24t all-six: 32 GiB (>19.06 GiB), 17 GiB (16.37..19.06 GiB), 8 GiB (<16.37 GiB).
             ScheduleExpect {
                 asks: (None, 24, None),
                 ram_gib: 32,
@@ -3062,7 +3062,7 @@ mod tests {
             },
             ScheduleExpect {
                 asks: (None, 24, None),
-                ram_gib: 16,
+                ram_gib: 17,
                 bounds: true,
                 ahead: 8,
                 qcap: 16,

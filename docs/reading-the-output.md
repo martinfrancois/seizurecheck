@@ -183,7 +183,7 @@ spans, after their timecodes when the file states a timecode for its first frame
 `teaser.mp4`:
 
 ```text
-✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
 ```
@@ -201,7 +201,7 @@ full:
   seizurecheck turns each stored colour value into cd/m2 on the screen the rule set assumes, its
   [photometric model](#what-a-verdict-means).
 - A flash is a pair of opposite transitions: brighter, then darker, or darker, then brighter.
-  "7+ transitions a second (max 6)" is more than three flashes in one second.
+  "13 transitions a second (max 6)" is more than six flashes in one second where three are allowed.
 - The time span runs from the first frame checked at which the video breaks the limit to the last
   frame that still breaks it. The flashing counted towards that first frame began up to one
   second before it, as [Failures, limits and warnings](#failures-limits-and-warnings) says.
@@ -210,9 +210,10 @@ full:
   [window](#the-viewing-condition).
 
 The parentheses give what the rule set allows: "max 6" means 6 passes and more than 6 fails, and
-"below 6", as for the stripe pairs of a pattern, means 6 or more fails. "7+" means at least 7;
-the count can be higher. The Trace Center proposal tests the area of each transition before it
-counts it, so its failures read "any pixel over the count fails" in place of an area limit. A
+"below 6", as for the stripe pairs of a pattern, means 6 or more fails. A failure gives the
+highest count it reached. "7+" means at least 7; the count can be higher
+([why](#the-transition-count-chart)). The Trace Center proposal tests the area of each transition before
+it counts it, so its failures read "any pixel over the count fails" in place of an area limit. A
 failure under the relaxed tier of the NHK/JBA guideline says "(relaxed tier)" and names the limit
 of that tier it breaks, such as "runs of more than 40 cd/m2". Under its strength or duration
 limit the count reads "(more than 6)": above 6 the tier applies, and the strength or the
@@ -456,12 +457,16 @@ so the next stretch can start where it stops.
 Stretches where the count is 0 are left out of the JSON report and drawn at 0. Where the file
 states no end, the chart stops at the start of the last frame.
 
-seizurecheck keeps no more transitions for a pixel than one above the highest count limit it
-checks: 7 where 6 are allowed, and 11 for luminance flashes under the NHK/JBA guideline, whose
-relaxed tier allows up to 10. Scene changes are counted up to 4, one above the 3 a second the
-guideline allows. A count at that value means that many or more. The JSON report marks
-such a count with `lower_bound`, and the HTML report says "at least" before the highest count and
-calls this value the retained-history limit. Lower counts are exact.
+A count can go on above the limit, so twelve flashes a second read 24 where 6 are allowed. Some
+counts are lower bounds, and the real number can be higher:
+
+- Scene changes are counted up to 4, one above the 3 a second the guideline allows, and flashes on an
+  object that moves across the picture up to one above their limit.
+- Slow red flashes, whose changes build up over many frames, are counted up to one above their
+  limit.
+
+The JSON report marks such a count with `lower_bound`, and the HTML report says "at least" before the
+highest count.
 
 A count alone does not predict a failure: the relaxed tier, its strength and duration limits and
 the pacing rules decide the verdict too. Lines across the chart mark the count limits, and the
@@ -1118,22 +1123,24 @@ Under all six rule sets, at up to 60 frames per second, in a run that writes a r
 
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
 | --- | ---: | ---: | --- | --- |
-| 1920 by 1080 | 2.5 GB | 3.3 GB | Starts; no warning when 3.3 GB are available | Starts; no warning when 3.3 GB are available |
-| 3840 by 2160 | 9.5 GB | 12.4 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.5 GB are available; warns below 12.4 GB |
+| 1920 by 1080 | 2.6 GB | 3.7 GB | Starts; no warning when 3.7 GB are available | Starts; no warning when 3.7 GB are available |
+| 3840 by 2160 | 9.8 GB | 14.0 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.8 GB are available; warns below 14.0 GB |
 
 [The flash maps](#the-flash-map) are up to 60 bytes per pixel of it, 0.1 GB at 1920 by 1080 and 0.5 GB
 at 3840 by 2160. A run with `--no-html` and without `--json` makes none.
 
-Each frame per second above 60 adds 4 bytes per pixel, so 120 frames per second need 0.5 GB more at
-1920 by 1080 and 2.0 GB more at 3840 by 2160. Both are estimates: a file can need more than either.
-In the clips measured for them, ordinary video peaked at 1.9 to 2.2 GB at 1920 by 1080
-and at 8.0 GB at 3840 by 2160, and stripes that flash over the whole frame at up to 2.8 GB at
-1920 by 1080.
-[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) has the
+Each frame per second above 60 adds 4 bytes per pixel to the first estimate and 10 to the second. At
+120 frames per second that is 0.5 and 1.3 GB more at 1920 by 1080, and 2.0 and 5.0 GB more at 3840 by
+2160. Both are estimates: a file can need more than either. In the clips measured for them at 60
+frames per second or fewer, ordinary video peaked at 2.0 to 2.3 GB at 1920 by 1080, and stripes that
+flash over the whole frame at 3.3 GB. At 3840 by 2160 the last measurement was for version 0.5.0, 8.0
+GB for ordinary video.
+[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
+[ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md) have the
 figures and how they were measured.
 
 With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
-go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.0 GB
+go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.8 GB
 available, and a flashing video then peaked at 8.0 GB without an HTML report.
 The pictures for the report can take up to 4.3 GB more of what is free.
 
@@ -1143,7 +1150,7 @@ side by side, state the memory each may take with `--memory`, such as `--memory 
 verdicts and the reports stay the same. Checking fewer rule sets with `--rule-set` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
-WCAG 2.3.1. Under all six rule sets the estimate is about 37.5 GB with a report, and the analysis needs a
+WCAG 2.3.1. Under all six rule sets the estimate is about 38.5 GB with a report, and the analysis needs a
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
 

@@ -14,7 +14,9 @@ which raises the memory counted for the footage from 6,000 MB to 8,600 MB, the c
 estimate for its largest clip, because the command now refuses a file whose estimate the memory
 does not hold, and by
 [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md), which raises
-it to 9,600 MB with that estimate.
+it to 9,600 MB with that estimate, and by
+[ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md), which raises it
+to 10,400 MB.
 
 ## Context and Problem Statement
 

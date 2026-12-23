@@ -10,7 +10,7 @@
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
-use seizurecheck_core::analysis::{Analysis, RuleSetResult};
+use seizurecheck_core::analysis::{Analysis, CountKind, Failure, RuleSetResult};
 use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, RuleSetId,
     TRACE_2024, WCAG_2_3_1,
@@ -340,7 +340,7 @@ fn the_two_trace_kind_only_cases_keep_luminance_when_the_red_endpoint_is_removed
             .find(|failure| failure.kind == FlashKind::Red)
             .expect("the original has the additional red failure");
         assert_eq!(red.start.frame, 40, "{name}");
-        assert_eq!(red.transitions, 7, "{name}");
+        assert_eq!(count_at_the_start(measured, red), 7, "{name}");
 
         let mut control = media.definition(test).expect("a readable definition");
         assert_eq!(control.layers.len(), 1);
@@ -453,7 +453,7 @@ impl BroadcastDisposition {
             .failures
             .iter()
             .filter(|failure| failure.kind == FlashKind::Luminance)
-            .map(|failure| (failure.start.frame, failure.transitions))
+            .map(|failure| (failure.start.frame, count_at_the_start(result, failure)))
             .collect();
         let listed: &[(u64, u32)] = if self.listed_luminance == TraceVerdict::Fail {
             &[(40, 7)]
@@ -466,6 +466,22 @@ impl BroadcastDisposition {
             self.set, self.test, result.rule_set.standard
         );
     }
+}
+
+/// The transitions at the first frame of `failure`, which is where it broke the limit. The
+/// failure itself gives the highest count while it lasted.
+fn count_at_the_start(result: &RuleSetResult, failure: &Failure) -> u32 {
+    let kind = match failure.kind {
+        FlashKind::Luminance => CountKind::Luminance,
+        FlashKind::Red => CountKind::Red,
+    };
+    result
+        .transition_counts
+        .iter()
+        .filter(|stretch| stretch.kind == kind)
+        .rfind(|stretch| stretch.start.pts <= failure.start.timestamp.pts)
+        .expect("a failing frame has a count")
+        .count
 }
 
 /// The lists stay as published and the measured failures stay beside them. Each failure names
@@ -502,9 +518,9 @@ fn the_eight_broadcast_trace_dispositions_keep_the_listed_results_beside_the_mea
                 .filter(|failure| failure.kind == case.kind)
                 .collect();
             assert_eq!(
-                disputed
-                    .first()
-                    .map(|failure| (failure.start.frame, failure.transitions)),
+                disputed.first().map(|failure| {
+                    (failure.start.frame, count_at_the_start(measured, failure))
+                }),
                 Some((case.first_frame, 7)),
                 "{set}/{name}, {standard}"
             );
