@@ -28,7 +28,7 @@ that only a pull request changes?
 
 ## Considered Options
 
-* A `package.json` and npm's lockfile in `ci/npm/`, installed with `npm ci --ignore-scripts`
+* A `package.json` and npm's lockfile in `ci/npm/`
 * mise's own lockfile
 * pnpm with its lockfile
 
@@ -68,8 +68,8 @@ builds and smoke-tests the archive for x86-64 Linux.
 
 ### A `package.json` and npm's lockfile in `ci/npm/`
 
-npm writes the version and digest of every package into the lockfile, and `npm ci` installs exactly
-those.
+npm writes the version and digest of every package into the lockfile, and `npm ci --ignore-scripts`
+installs exactly those and runs none of their scripts.
 
 * Good, because GitHub's dependency graph reads `package-lock.json`, so an advisory for any of the
   packages raises an alert, and Renovate answers alerts with a pull request.
