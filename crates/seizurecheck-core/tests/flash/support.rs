@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, Limit, RuleSetResult, Verdict};
+use seizurecheck_core::analysis::{
+    Analysis, Analyzer, AnalyzerOptions, Limit, RuleSetResult, Verdict,
+};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -861,9 +863,16 @@ fn analyse_on<F: Borrow<Frame>>(
     let format = *frames.peek().expect("at least one frame").borrow().format();
     let memory = AnalysisMemory::of(&format, rule_sets);
     let threads = threads.unwrap_or_else(|| memory.threads());
-    let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
-        .and_then(|analyzer| analyzer.with_threads(threads))
-        .expect("content the rule sets can measure");
+    let mut analyzer = Analyzer::with_options(
+        rule_sets,
+        viewing_condition,
+        format,
+        AnalyzerOptions {
+            threads,
+            ..Default::default()
+        },
+    )
+    .expect("content the rule sets can measure");
     for frame in frames {
         analyzer.push(frame.borrow()).expect("frames in order");
     }

@@ -2,10 +2,10 @@
 
 use core::num::NonZeroU64;
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, Failure, Verdict};
+use seizurecheck_core::analysis::{Analysis, Analyzer, AnalyzerOptions, Failure, Verdict};
 use seizurecheck_core::frame::Frame;
 use seizurecheck_core::rule_set::{FlashKind::Red, ISO_9241_391, RuleSet, WCAG_2_3_1};
-use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
+use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{ColourEncoding, Mask, VideoDefinition};
 
@@ -136,18 +136,16 @@ fn analyse_from(video: &VideoDefinition, rule: &RuleSet, from: Seconds) -> Analy
         .expect("a definition that renders")
         .map(|frame| core_frame_as(frame, colour))
         .peekable();
-    let mut analyzer = Analyzer::new(
+    let mut analyzer = Analyzer::with_options(
         std::slice::from_ref(rule),
         ViewingCondition::Default,
         *frames.peek().expect("the first frame").format(),
+        AnalyzerOptions {
+            time_range: Some(TimeRange::new(from, None).expect("an open-ended range")),
+            ..Default::default()
+        },
     )
     .expect("WCAG measures sRGB");
-    analyzer
-        .limit_to(
-            TimeRange::new(from, None).expect("an open-ended range"),
-            Margins::for_rule_sets(std::slice::from_ref(rule)),
-        )
-        .expect("the range starts before any frame is offered");
     while let Some(frame) = frames.next() {
         analyzer
             .offer(&frame, frames.peek().map(Frame::timestamp))

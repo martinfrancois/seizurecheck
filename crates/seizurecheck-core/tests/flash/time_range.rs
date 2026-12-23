@@ -24,8 +24,8 @@ use core::num::{NonZeroU64, NonZeroUsize};
 use std::thread;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, Analyzer, CountKind, Failure, FrameTime, Limit, Offered, Warning,
-    WarningKind,
+    Analysis, AnalysisError, Analyzer, AnalyzerOptions, CountKind, Failure, FrameTime, Limit,
+    Offered, Verdict, Warning, WarningKind,
 };
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -158,11 +158,15 @@ fn analyse_range(
     range: TimeRange,
     margins: Margins,
 ) -> (Result<Analysis, AnalysisError>, Offers) {
-    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, *frames[0].format())
-        .expect("content the rule sets can measure");
-    analyzer
-        .limit_to(range, margins)
-        .expect("no frame given yet");
+    let options = AnalyzerOptions {
+        time_range: Some(range),
+        margins: Some(margins),
+        ..AnalyzerOptions::default()
+    };
+    let format = *frames[0].format();
+    let mut analyzer =
+        Analyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
+            .expect("content the rule sets can measure");
     let mut offers = Offers::default();
     for (index, frame) in frames.iter().enumerate() {
         let next = frames.get(index + 1).map(Frame::timestamp);
@@ -901,23 +905,43 @@ fn a_range_after_the_last_frame_has_no_verdict() {
     assert_eq!(analysis, Err(AnalysisError::NoFrameInTheTimeRange));
 }
 
+/// A caller that states a range alone gets the margins the rule sets need, so
+/// it can't lose a failure by not knowing that it needs any. With no margin,
+/// a flash that began before the range is missed.
 #[test]
-fn a_range_set_after_the_first_frame_is_refused() {
+fn a_range_without_margins_takes_those_the_rule_sets_need() {
     let frames = frames(&bursts((30, 1)));
-    let mut analyzer = Analyzer::new(
-        &[ITU_R_BT1702_3],
-        ViewingCondition::Default,
-        *frames[0].format(),
-    )
-    .expect("content the rule set can measure");
-    analyzer.push(&frames[0]).expect("a first frame");
-    assert_eq!(
-        analyzer.limit_to(
-            range(1_000, None),
-            Margins::for_rule_sets(&[ITU_R_BT1702_3])
-        ),
-        Err(AnalysisError::TimeRangeAfterTheFirstFrame)
-    );
+    let rule_sets = [within_the_lookback_alone(ITU_R_BT1702_3)];
+    let analysed = |margins| {
+        let options = AnalyzerOptions {
+            time_range: Some(range(4_000, Some(4_500))),
+            margins,
+            ..AnalyzerOptions::default()
+        };
+        let mut analyzer = Analyzer::with_options(
+            &rule_sets,
+            ViewingCondition::Default,
+            *frames[0].format(),
+            options,
+        )
+        .expect("content the rule set can measure");
+        for (index, frame) in frames.iter().enumerate() {
+            let next = frames.get(index + 1).map(Frame::timestamp);
+            analyzer.offer(frame, next).expect("frames in order");
+        }
+        analyzer.finish().expect("frames in the range").results[0].clone()
+    };
+    let none = Margins {
+        from_start: false,
+        before: Seconds::ZERO,
+        after: Seconds::ZERO,
+    };
+
+    let unstated = analysed(None);
+
+    assert_eq!(unstated, analysed(Some(Margins::for_rule_sets(&rule_sets))));
+    assert_eq!(unstated.verdict, Verdict::Fail);
+    assert_eq!(analysed(Some(none)).verdict, Verdict::Pass);
 }
 
 /// Two blocks of 300 pixels in one window of the Trace proposal on a 192 by

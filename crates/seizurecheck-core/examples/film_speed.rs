@@ -22,7 +22,7 @@ use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use seizurecheck_core::analysis::{ParallelAnalyzer, Verdict};
+use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, PlanePool, TimeBase,
@@ -499,16 +499,15 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
     let feed_frames: Vec<Frame> = frames.to_vec();
 
     let start = Instant::now();
-    let mut analyzer = ParallelAnalyzer::new(
-        rule_sets,
-        ViewingCondition::Default,
-        format,
+    let options = ParallelOptions {
         threads,
-        true,
-        0,
-    )
-    .expect("valid parallel analyzer");
-    analyzer.set_queue_capacity(128);
+        pattern_bounds: true,
+        queue_capacity: 128,
+        ..ParallelOptions::default()
+    };
+    let mut analyzer =
+        ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
+            .expect("valid parallel analyzer");
     analyzer.set_plane_pool(PlanePool::new());
 
     analyzer

@@ -33,7 +33,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-use seizurecheck_core::analysis::{Analyzer, Verdict};
+use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -165,9 +165,16 @@ fn run(
         usize::try_from(format.height).expect("a height fits in usize"),
         Palette::new(format.bit_depth.bits(), content.encoding),
     );
-    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
-        .and_then(|analyzer| analyzer.with_threads(threads))
-        .expect("a supported format and the threads");
+    let mut analyzer = Analyzer::with_options(
+        rule_sets,
+        ViewingCondition::Default,
+        format,
+        AnalyzerOptions {
+            threads,
+            ..Default::default()
+        },
+    )
+    .expect("a supported format and the threads");
     let mut spent = Duration::ZERO;
     let mut hasher = Sha3_256::new();
     for pts in 0..i64::try_from(frames).expect("a frame count fits in i64") {

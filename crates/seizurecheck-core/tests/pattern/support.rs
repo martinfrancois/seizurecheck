@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, Offered, Verdict};
+use seizurecheck_core::analysis::{Analysis, Analyzer, AnalyzerOptions, Offered, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -228,14 +228,19 @@ fn analyse_on(
     let rule_sets_count = u64::try_from(rule_sets.len()).expect("a handful of rule sets");
     let slot = Slot::take(u64::from(format.width) * u64::from(format.height) * rule_sets_count);
     let threads = threads.unwrap_or_else(|| slot.threads());
-    let mut analyzer = Analyzer::new(rule_sets, viewing_condition, format)
-        .and_then(|analyzer| analyzer.with_threads(threads))
+    let (time_range, margins) = match ending {
+        Ending::Range(range, margins) => (Some(range), Some(margins)),
+        Ending::Unstated | Ending::At(_) => (None, None),
+    };
+    let options = AnalyzerOptions {
+        time_range,
+        margins,
+        threads,
+    };
+    let mut analyzer = Analyzer::with_options(rule_sets, viewing_condition, format, options)
         .expect("content the rule sets can measure");
     match ending {
-        Ending::Range(range, margins) => {
-            analyzer
-                .limit_to(range, margins)
-                .expect("no frame given yet");
+        Ending::Range(..) => {
             // Each frame with the time of the one after it, as the command offers them.
             while let Some(frame) = frames.next() {
                 let next = frames.peek().map(Frame::timestamp);
