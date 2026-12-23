@@ -72,7 +72,8 @@ red; NHK/JBA scene changes keep the 66 ms", because it catches the slow flickers
 under all four rule sets, short of one the NHK/JBA relaxed tier allows, fails every frame that
 failed with the 66 ms alone outside one case under NHK/JBA (below), keeps fades,
 dissolves passing, adds no failing verdict on the harmless clips, and leaves Trace's scene-change set in agreement with
-rule 2. martinfrancois chose turning points on 2026-12-01 from the measurements in
+rule 2 under Trace's threshold. martinfrancois chose turning points on 2026-12-01 from the
+measurements in
 [issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7482740661), and on
 2026-12-02 asked that a transition count when either reading finds it, once turning points alone
 passed a burst that fails with the 66 ms.
@@ -197,7 +198,8 @@ transitions, per pixel, each counted apart. NHK/JBA reads scene changes within 6
 
 * Good, because it catches the slow flickers and leaves the harmless footage alone, as measured.
 * Good, because every frame that failed with the 66 ms alone still fails.
-* Good, because rule 2 keeps its agreement with Trace's scene-change set.
+* Good, because rule 2 with Trace's threshold of 20 cd/m2 in place of the guideline's keeps its
+  agreement with all 12 lists of Trace's scene-change set.
 * Bad, because each of the four reads luminance transitions twice and holds both counts against
   its limits.
 * Bad, because of the 750 ms rise and the costs under the consequences.
@@ -218,9 +220,13 @@ the 66 ms, and NHK/JBA reads scene changes from a stage of its own with the 66 m
 The same, with scene changes measured from the turning points too.
 
 * Good, because NHK/JBA has one reading of a transition.
-* Bad, because two of Trace's scene-change videos, `scene_30fps_0p1rl/f01f026` and `f05f024`, then
-  fail rule 2 where the list passes them: a change of 41 cd/m2 in two steps 167 ms apart counts as
-  one scene change. With Trace's threshold `f05y027` fails too.
+* Neutral, because two of Trace's scene-change videos, `scene_30fps_0p1rl/f01f026` and `f05f024`,
+  then fail rule 2, as Trace's list expects, but not for the list's reason. A change of about
+  41 cd/m2 in two steps 167 ms apart counts as one scene change there. The list fails them because
+  each step alone reaches Trace's threshold of 20 cd/m2.
+* Bad, because `f05y027` then fails with Trace's threshold where the list passes it. Its rise of
+  37 cd/m2 comes in two steps of about 18.5 cd/m2, 133 ms apart. The list does not count the two
+  steps as one change.
 * Bad, because a scene change is a cut, and nothing in issue 181 argues that a slow change is one.
 
 ### Keep the 66 ms
@@ -239,6 +245,39 @@ A transition must reach the critical difference within a longer time from its fi
   measured these bounds; each needs a lookback of that many frames of state.
 
 ## More Information
+
+### Correction of 2026-12-23: what Trace's list says of the scene changes
+
+This record first said that Trace's list passes `f01f026` and `f05f024`, and gave that as a reason
+against turning points for scene changes. The list fails both
+([issue 452](https://github.com/martinfrancois/seizurecheck/issues/452)). `scene_30fps_0p1rl.csv` of
+[Trace's test media](../research/trace-test-media.md) has `f01f026,FALSE,FAIL`,
+`f05f024,FALSE,FAIL` and `f05y027,TRUE,luminance`; the second column says whether the video passes.
+The comment on issue 181 linked below has the same mistake.
+
+The decision stands without that reason. The first point below is a reason added on 2026-12-23. The
+record did not weigh it before:
+
+* The text of rule 2 limits 「急激な場面転換」, abrupt scene changes
+  ([digest](../standards/nhk-jba-2020.md#rule-2-inversions-and-scene-changes)). Turning points would
+  count a change however long it takes, which the word rules out. Rule 1 has no such word for
+  flashing, so the two rules can be read differently.
+* The set does not ask for turning points. With the guideline's threshold of more than 40 cd/m2,
+  rule 2 passes all 12 videos, also the four that the list fails, because no video has more than
+  two such changes within 66 ms. With Trace's threshold it agrees with all 12 lists within 66 ms,
+  and turning points break the agreement on `f05y027`.
+
+Two limits of this reading remain:
+
+* The guideline gives no time for "abrupt", so the 66 ms is still the Trace proposal's number and the
+  report lists it as `scene-change-within-66-ms`.
+* 急激な stands before the scene changes, not before the inversions of the same rule, for which the
+  guideline states neither a time nor a strength. seizurecheck holds inversions to the same 66 ms, so
+  the word does not support the 66 ms there. Four strong inversions a second that each take longer
+  pass rule 2, and rule 1 allows six such changes.
+  Whether they should is [issue 869](https://github.com/martinfrancois/seizurecheck/issues/869).
+
+### Measurements
 
 The measurements before the decision are in
 [the comment on issue 181](https://github.com/martinfrancois/seizurecheck/issues/181#issuecomment-7482740661),
