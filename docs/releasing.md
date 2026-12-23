@@ -237,7 +237,7 @@ rule-set metadata and Trace digests under `rule_sets`. The per-video objects hav
 | Field | What it records |
 | --- | --- |
 | `trace` | Seizurecheck's verdict and, for a fail, the broken limits for each rule set on each Trace video, keyed by `set/test`. Includes the NHK/JBA results on the scene-change set. |
-| `real_footage` | The observations in [real-footage-results.toml](reference-set/real-footage-results.toml), keyed by the whole-file or time-range name. Each verdict keeps the analysis version at which it was recorded. |
+| `real_footage` | The observations in [real-footage-results.toml](reference-set/real-footage-results.toml), keyed by the name of the whole file, the time range or the stated screen. Each verdict keeps the analysis version at which it was recorded. |
 | `pattern_tests` | The expected verdict of the pattern check for each rule set in the synthetic pattern test's definition. |
 | `documented_rebuilds` | The expected verdict for each rule set on each synthetic rebuild, with the kind of flash expected for a fail. |
 

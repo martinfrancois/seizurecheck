@@ -124,7 +124,7 @@ stale entries. Use those behavioral checks, rather than tests that assert docume
 
 ## The reference set
 
-The reference set has three parts, and each is stored differently.
+The reference set has four parts, and each is stored differently.
 
 - **Synthetic threshold tests** are generated when the tests run. The repository holds the
   generator and the definitions, plus a checksum for each generated video, so every platform is
@@ -152,6 +152,9 @@ The reference set has three parts, and each is stored differently.
   A harmless clip that does not pass is a finding: write it down in
   `docs/reference-set/real-footage.toml`, never change the expectation to match seizurecheck.
   [Real footage](../reference-set/real-footage.md) has the procedure.
+- **Published test clips**, whose makers say what verdict they expect, are fetched by digest from
+  where they were published and checked by the same command. The expectation stays as published.
+  Where seizurecheck differs, a `[[finding]]` in `docs/reference-set/real-footage.toml` says why.
 - **Real broadcasts with a documented outcome**, most of them failures, are copyrighted. This
   repository holds only a list, `docs/reference-set/broadcasts.toml`: what the clip is, where its
   outcome was documented, the time range and the expected verdict. The files stay on the

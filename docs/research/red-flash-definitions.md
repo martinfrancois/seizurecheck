@@ -84,7 +84,7 @@ qualifying under Harding.
 |---|---|---|
 | [FFmpeg vf_photosensitivity](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c), [Apple VideoFlashingReduction](https://github.com/apple-aiml-research/VideoFlashingReduction) | None. FFmpeg sums RGB differences; Apple uses luminance only. | VERIFIED |
 | [iris-pse-detection](https://github.com/tokoroten/iris-pse-detection/blob/main/src/iris_pse_detection/flash.py), [PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2/blob/master/rkbcore.cpp) | `red_ratio >= 0.8`, `(r - g - b) * 320` (the WCAG 2.0 formula) | VERIFIED |
-| Luma (Includia) | Nothing found | UNVERIFIED |
+| Luma (Includia) | The WCAG 2.0 formula, equations 4 to 7 of the [paper](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf) | VERIFIED |
 
 No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use the WCAG 2.0 formula
 (see [existing tools](existing-tools.md)).

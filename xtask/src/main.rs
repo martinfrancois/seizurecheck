@@ -84,12 +84,14 @@ fn main() -> ExitCode {
 
 const REAL_FOOTAGE_USAGE: &str = "
 cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--program PATH]
-                         [check|harmless|flashing|CLIP...]
+                         [check|harmless|flashing|published|CLIP...]
 
   The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest. --offline skips missing files unless --require-all makes their absence an
   error. --record writes the results instead of comparing them. Without a selection every clip is checked.
-  check selects the harmless clips and the four flashing files other than Tears of Steel.
+  check selects the harmless and the published clips and the four flashing files other than
+  Tears of Steel. published selects the test clips that other makers published with the result
+  they expect.
   Every clip is checked whole. A time range in the list gets its verdicts from the report of
   its whole file; a range marked own_run is also checked by a run of its own, which must agree
   with the whole file. --jobs N checks up to N files side by side (default
@@ -587,13 +589,20 @@ fn observe(
 
 /// Adds what a run of `part` gave to `observed`. A whole file's run gives its time ranges
 /// without a run of their own their verdicts, and stays in `whole_runs` for the ranges that have
-/// one, whose run must agree with it. The runs of a clip come whole file first.
+/// one, whose run must agree with it. A run on a stated screen can differ from the whole file's.
+/// The runs of a clip come whole file first.
 fn take_run(
     observed: &mut Observed,
     whole_runs: &mut BTreeMap<String, footage::Ran>,
     part: &footage::Part<'_>,
     ran: footage::Ran,
 ) {
+    if part.screen.is_some() {
+        observed
+            .results
+            .insert(part, ran.observation, ran.report_digest);
+        return;
+    }
     if part.range.is_none() {
         for (range, derived) in footage::derived_ranges(part.clip, &ran) {
             match derived {
@@ -709,6 +718,8 @@ mod tests {
             pixels: Some(1280 * 720),
             frames: None,
             time_ranges: vec![range("1", "3", true), range("40", "45", false)],
+            expected: BTreeMap::new(),
+            screens: Vec::new(),
         }
     }
 

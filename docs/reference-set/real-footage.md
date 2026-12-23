@@ -2,7 +2,8 @@
 
 Until this page, seizurecheck had seen only generated frames and small decoder fixtures. This page
 runs real video through the `seizurecheck` command: the 24 harmless clips of the public media
-repository and five openly licensed files that flash. It lists what seizurecheck said, compares that
+repository, five openly licensed files that flash and ten test clips that the makers of another
+analyser published. It lists what seizurecheck said, compares that
 with what each clip is expected to get, and says what the footage shows about the analysis.
 
 [real-footage.toml](real-footage.toml) lists the footage and the findings.
@@ -13,8 +14,8 @@ records why it works this way.
 ## Running it
 
 `cargo xtask real-footage` keeps the files in the directory that `SEIZURECHECK_FOOTAGE` names. Pick a
-directory outside the checkout; the files take about 75 MB for the harmless clips and 600 MB for
-the footage that flashes. Run it through `ci/run`, which mounts that directory in the container:
+directory outside the checkout; the files take about 75 MB for the harmless clips, 600 MB for
+the footage that flashes and 0.4 MB for the published clips. Run it through `ci/run`, which mounts that directory in the container:
 
 ```sh
 export SEIZURECHECK_FOOTAGE=/path/to/footage
@@ -22,6 +23,7 @@ ci/run cargo xtask fetch-ffmpeg                     # prepare the libraries for 
 ci/run cargo xtask real-footage check               # fill the cache for the complete check
 ci/run cargo xtask real-footage harmless            # the harmless clips, downloaded if missing
 ci/run cargo xtask real-footage flashing            # the footage that flashes
+ci/run cargo xtask real-footage published           # the test clips other makers published
 ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
 ci/run cargo xtask real-footage --offline           # only what the directory holds
 ci/run cargo xtask real-footage --jobs 2            # two files side by side instead of four
@@ -65,7 +67,7 @@ finding explains. It ends with a count of the results, the skipped clips and the
 fails when anything changed, failed or is unexplained.
 
 `ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline --require-all check`.
-It requires the manifest, all 24 harmless clips, Arm-Stroboscope, Lightningblackout1, DOD and
+It requires the manifest, all 24 harmless clips, the ten published clips, Arm-Stroboscope, Lightningblackout1, DOD and
 Lightningstorm01. It downloads nothing and fails on a missing file. An offline run by hand
 without `--require-all` still skips missing files. The release check includes all five flashing files.
 [ADR 0419](../adr/0419-require-four-flashing-files-in-the-complete-check.md) explains the selection.
@@ -136,8 +138,8 @@ A change that alters a verdict also raises that rule set's analysis version
 ([ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md)), so the recorded
 version moves with it.
 
-For each whole file, the results also pin the report digest: the SHA3-256 digest of the JSON
-report without `tool_version`, as the smoke test computes it. Any changed time, area, count or
+For each whole file and each run on a stated screen, the results also pin the report digest: the
+SHA3-256 digest of the JSON report without `tool_version`, as the smoke test computes it. Any changed time, area, count or
 word of the report changes it, and so does a new field. A whole file whose digest is not pinned
 also counts as a change. After a change to the report or to any result, record again and say
 which digests changed and why. `--record` writes the digest of every file. The time ranges pin
@@ -166,6 +168,13 @@ Trace 2024 is a proposal, not a standard
 **Footage that flashes: no outside verdict.** Nobody has published a verdict for these files. The
 results are observations, checked against the stills of the HTML report and against contact sheets
 of the failing seconds: does seizurecheck report flashing where and when the frames show it?
+
+**Published test clips: what their makers expect.** Luma's ten clips have an expected WCAG verdict
+each, kept as published, and none under the other rule sets. Four are also checked on a stated
+screen, with the results named `luma-test_case_4.mp4 on 480x360mm at 914mm` and the like. The
+[reference set](README.md#lumas-test-clips) has the table and
+[ADR 0490](../adr/0490-published-test-clips-keep-the-result-their-makers-expect.md) the reasons for
+each difference.
 
 **Every clip: a verdict.** A file that seizurecheck refuses is a finding.
 

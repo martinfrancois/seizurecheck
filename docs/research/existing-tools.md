@@ -178,8 +178,9 @@ claims conformance with WCAG 2.3.1 and ITU-R BT.1702-2.
 - WCAG area: one third of the frame's width by one third of its height (160 x 120 at 480 x 360) as a
   sliding 10° window. That is about 2.6 times more lenient than WCAG's 341 x 256 px rectangle on a
   1920 x 1080 frame (2.78% of the frame against 1.05%).
-- 11 synthetic test videos on Zenodo, record 7049057.
-- Analyses the whole frame. No published red rule was found (UNVERIFIED).
+- 10 of its 11 synthetic test videos are on Zenodo, record 7049057. The
+  [reference set](../reference-set/README.md#lumas-test-clips) compares them with seizurecheck.
+- Analyses the whole frame. Its red rule is equations 4 to 7 of the paper, the formula of WCAG 2.0.
 
 ## Other commercial QC tools
 

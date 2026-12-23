@@ -38,7 +38,7 @@ broadcasts read-only, for the test that checks them; see
 
 `SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
-digests of the 24 harmless clips and four flashing files with the pinned ones. A missing manifest
+digests of the 24 harmless clips, the ten published clips and four flashing files with the pinned ones. A missing manifest
 or selected clip fails the check. If free memory covers the test budget (at least 3,000 MB)
 plus 8,600 MB, the footage check runs alongside the tests and prints its output after the smoke
 test. A failure in an earlier step stops it. Otherwise it runs after the smoke test.
