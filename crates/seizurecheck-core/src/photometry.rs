@@ -1150,7 +1150,7 @@ pub(crate) struct DualPhotoTables {
     wg: [DualWeight; 256],
     wb: [DualWeight; 256],
     has_packed_max_gb: bool,
-    has_red_15x_prefilter: bool,
+    has_red_175x_prefilter: bool,
 }
 
 impl DualPhotoTables {
@@ -1165,16 +1165,16 @@ impl DualPhotoTables {
             && max_b < (1_u64 << 56)
             && max_gb_a.is_some()
             && max_gb_b.is_some();
-        // Self-certify across all 65,536 (r, gb) pairs whether the 3-op SSE2 1.5x red pre-filter
-        // `r16 > gb16 + (gb16 >> 1)` (with `x16 = x.saturating_sub(16)`) is a sound superset of
-        // saturated red under BOTH photometers `a` and `b`.
-        let has_red_15x_prefilter = match (max_gb_a, max_gb_b) {
+        // Self-certify across all 65,536 (r, gb) pairs whether the SSE2 1.75x red pre-filter
+        // `r16 > gb16 + (gb16 >> 1) + (gb16 >> 2)` (with `x16 = x.saturating_sub(16)`) is a
+        // sound superset of saturated red under BOTH photometers `a` and `b`.
+        let has_red_175x_prefilter = match (max_gb_a, max_gb_b) {
             (Some(ga), Some(gb_lim)) => (0..=255_u8).all(|r| {
                 let lim = ga[usize::from(r)].max(gb_lim[usize::from(r)]);
                 let r16 = r.saturating_sub(16);
                 (0..lim).all(|gb| {
                     let gb16 = gb.saturating_sub(16);
-                    r16 > gb16.saturating_add(gb16 >> 1)
+                    r16 > gb16.saturating_add(gb16 >> 1).saturating_add(gb16 >> 2)
                 })
             }),
             _ => false,
@@ -1192,7 +1192,7 @@ impl DualPhotoTables {
             wg: core::array::from_fn(|i| DualWeight([wga[i], wgb[i]])),
             wb: core::array::from_fn(|i| DualWeight([wba[i], wbb[i]])),
             has_packed_max_gb,
-            has_red_15x_prefilter,
+            has_red_175x_prefilter,
         })
     }
 }
@@ -1704,7 +1704,7 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
     wg: &[DualWeight; 256],
     wb: &[DualWeight; 256],
     packed_max_gb: bool,
-    red_15x_prefilter: bool,
+    red_175x_prefilter: bool,
     max_gb_a: &[u8],
     max_gb_b: &[u8],
     table_a: &[u32; 256],
@@ -2041,13 +2041,15 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
                         (&mut lb64[s_off..s_off + 16]).try_into().expect("16 lb");
                     let mut gb16 = [0_u8; 16];
                     let mut any_red_cand = 0_u8;
-                    if red_15x_prefilter {
+                    if red_175x_prefilter {
                         for k in 0..16 {
                             let gb = g16[k].max(b16[k]);
                             gb16[k] = gb;
                             let r_s = r16[k].saturating_sub(16);
                             let gb_s = gb.saturating_sub(16);
-                            any_red_cand |= r_s.saturating_sub(gb_s.saturating_add(gb_s >> 1));
+                            any_red_cand |= r_s.saturating_sub(
+                                gb_s.saturating_add(gb_s >> 1).saturating_add(gb_s >> 2),
+                            );
                         }
                     } else {
                         for k in 0..16 {
@@ -2207,10 +2209,10 @@ fn measure_strip_dual_own_8_bits_inner_soa<const B_SUBSET: bool>(
 }
 
 impl Photometer {
-    /// Whether the 3-op SSE2 1.5x red pre-filter `r16 > gb16 + (gb16 >> 1)` (with
+    /// Whether the SSE2 1.75x red pre-filter `r16 > gb16 + (gb16 >> 1) + (gb16 >> 2)` (with
     /// `x16 = x.saturating_sub(16)`) is a sound superset of own-primaries saturated red for
     /// this 8-bit photometer.
-    pub(crate) fn can_use_red_15x_prefilter(&self) -> bool {
+    pub(crate) fn can_use_red_175x_prefilter(&self) -> bool {
         let Some(max_gb) = self.max_gb_excl_red8.as_deref() else {
             return false;
         };
@@ -2219,7 +2221,7 @@ impl Photometer {
             let r16 = r.saturating_sub(16);
             (0..lim).all(|gb| {
                 let gb16 = gb.saturating_sub(16);
-                r16 > gb16.saturating_add(gb16 >> 1)
+                r16 > gb16.saturating_add(gb16 >> 1).saturating_add(gb16 >> 2)
             })
         })
     }
@@ -2238,7 +2240,7 @@ impl Photometer {
     )]
     pub(crate) fn measure_strip_own_8_with_blocks_bits_soa(
         &self,
-        red_15x_prefilter: bool,
+        red_175x_prefilter: bool,
         codes_r: &[u8],
         codes_g: &[u8],
         codes_b: &[u8],
@@ -2253,10 +2255,13 @@ impl Photometer {
         prev_red_bits: &[u64],
         prev_any_red: bool,
     ) -> Option<(u32, bool, bool)> {
-        if !width.is_multiple_of(64)
+        if width == 0
+            || !width.is_multiple_of(64)
             || crate::bands::BAND_ROWS != 16
             || codes_r.len() != codes_g.len()
             || codes_r.len() != codes_b.len()
+            || lum_out.len() != codes_r.len()
+            || prev_lum.len() != codes_r.len()
             || lum_q_out.len() != lum_out.len()
             || prev_lum_q.is_some_and(|s| s.len() != lum_out.len())
         {
@@ -2359,13 +2364,15 @@ impl Photometer {
                             (&mut l64[s_off..s_off + 16]).try_into().expect("16 lum");
                         let mut gb16 = [0_u8; 16];
                         let mut any_red_cand = 0_u8;
-                        if red_15x_prefilter {
+                        if red_175x_prefilter {
                             for k in 0..16 {
                                 let gb = g16[k].max(b16[k]);
                                 gb16[k] = gb;
                                 let r_s = r16[k].saturating_sub(16);
                                 let gb_s = gb.saturating_sub(16);
-                                any_red_cand |= r_s.saturating_sub(gb_s.saturating_add(gb_s >> 1));
+                                any_red_cand |= r_s.saturating_sub(
+                                    gb_s.saturating_add(gb_s >> 1).saturating_add(gb_s >> 2),
+                                );
                             }
                         } else {
                             for k in 0..16 {
@@ -2489,7 +2496,7 @@ impl Photometer {
                 &dual_tables.wg,
                 &dual_tables.wb,
                 dual_tables.has_packed_max_gb,
-                dual_tables.has_red_15x_prefilter,
+                dual_tables.has_red_175x_prefilter,
                 max_gb_a,
                 max_gb_b,
                 table_a,
@@ -2528,7 +2535,7 @@ impl Photometer {
                 &dual_tables.wg,
                 &dual_tables.wb,
                 dual_tables.has_packed_max_gb,
-                dual_tables.has_red_15x_prefilter,
+                dual_tables.has_red_175x_prefilter,
                 max_gb_a,
                 max_gb_b,
                 table_a,
@@ -3039,8 +3046,8 @@ mod tests {
                 }
                 if range == Range::Narrow {
                     assert!(
-                        dual.has_red_15x_prefilter,
-                        "Limited-range BT.1886+Ofcom must self-certify 1.5x red pre-filter"
+                        dual.has_red_175x_prefilter,
+                        "Limited-range BT.1886+Ofcom must self-certify 1.75x red pre-filter"
                     );
                 }
 
@@ -3281,7 +3288,13 @@ mod tests {
                     *slot = w;
                 }
 
-                let prefilter = meter.can_use_red_15x_prefilter();
+                let prefilter = meter.can_use_red_175x_prefilter();
+                if range == Range::Narrow {
+                    assert!(
+                        prefilter,
+                        "Limited-range SDR must self-certify 1.75x red pre-filter"
+                    );
+                }
                 for use_prev_q in [false, true] {
                     let mut lum = vec![0_u32; len];
                     let mut lum_q = vec![0_i16; len];

@@ -7628,7 +7628,8 @@ impl Analyzer {
                             return false;
                         };
                         // Overlap Phase 2 of batch B with Phase 1 of batch B+1 inside this worker's
-                        // isolated `step_bands` pool (zero cross-worker contention!).
+                        // selected `step_bands` pool (isolated when `my_worker_threads >= 3`,
+                        // shared on low-core runs).
                         let (p2_ok, pre_next) = step_bands.join(
                             || {
                                 consume_ready(

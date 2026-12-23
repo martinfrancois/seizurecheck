@@ -232,7 +232,7 @@ impl Levels {
         }
         let ts = usize::from(here.to_start);
         let te = usize::from(here.to_end);
-        if column < ts || column + te >= width {
+        if row >= self.height || column < ts || column + te >= width {
             return NO_LEVEL;
         }
         let first = row_base + column - ts;

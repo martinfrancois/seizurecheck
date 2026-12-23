@@ -165,6 +165,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             max_committed_band_batch: 0,
+            #[cfg(test)]
+            used_soa_bits_band_batch: false,
         };
         // The band and the tile depend on the frame's size and the viewing
         // condition only, so one serves every detector.
@@ -208,6 +210,10 @@ impl Analyzer {
     /// pairings as [`Self::new`] so [`Self::take_over`] matches 1-to-1) and reuses `bands`,
     /// skipping all flash detection, red detection, red cohort, bit-sliced counting, tier,
     /// scene-change, and temporal-tracker allocations.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "initializes Analyzer fields identically to Analyzer::new for pattern-only replay"
+    )]
     pub(super) fn new_patterns_only(
         rule_sets: &[RuleSet],
         viewing_condition: ViewingCondition,
@@ -269,6 +275,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             max_committed_band_batch: 0,
+            #[cfg(test)]
+            used_soa_bits_band_batch: false,
         };
         let band = Band::new(viewing_condition, format.width, format.height);
         let numbers = Numbers::of(format.colour.transfer);

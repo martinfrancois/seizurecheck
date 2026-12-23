@@ -956,6 +956,7 @@ struct SharedState {
     width: usize,
     max_concurrent: usize,
     max_burst: usize,
+    flush_max_burst: usize,
     burst_active: AtomicUsize,
     work: Mutex<Work>,
     cancel: AtomicBool,
@@ -1084,6 +1085,14 @@ impl AsyncPatternBounds {
         let max_burst = threads
             .saturating_sub(max_concurrent + 2)
             .min((threads / 3).max(2));
+        // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
+        // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
+        // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without
+        // exceeding L3-friendly burst limits on large machines.
+        let flush_max_burst = threads
+            .saturating_sub(max_concurrent + 1)
+            .min(4)
+            .max(max_burst);
         let max_in_flight = (max_concurrent * 24).clamp(160, 224);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
@@ -1092,6 +1101,7 @@ impl AsyncPatternBounds {
                 width,
                 max_concurrent,
                 max_burst,
+                flush_max_burst,
                 burst_active: AtomicUsize::new(0),
                 work: Mutex::new(Work {
                     jobs: VecDeque::with_capacity(max_in_flight),
@@ -1102,7 +1112,7 @@ impl AsyncPatternBounds {
                             skip_scratch: empty_skip_masks(),
                         })
                         .collect(),
-                    burst_idle: Vec::with_capacity(max_burst),
+                    burst_idle: Vec::with_capacity(flush_max_burst),
                     burst_created: 0,
                 }),
                 cancel: AtomicBool::new(false),
@@ -1302,7 +1312,7 @@ impl AsyncPatternBounds {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let first = work.jobs.pop_front();
-                let burst_cap = self.shared.max_burst;
+                let burst_cap = self.shared.flush_max_burst;
                 let active = self.shared.burst_active.load(Ordering::Relaxed);
                 let extra = if first.is_some() && !work.jobs.is_empty() && active < burst_cap {
                     work.jobs.len().min(burst_cap - active)

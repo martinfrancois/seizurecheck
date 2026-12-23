@@ -736,7 +736,7 @@ fn count_band(
                         *pending = [0; 2];
                         if map.pairs == 0 {
                             *track = Track::default();
-                            levels.skip(column, row);
+                            levels.skip_in_row(column);
                             continue;
                         }
                         let interior = row_interior_for_carry
@@ -803,7 +803,7 @@ fn count_band(
                         if map.pairs == 0 {
                             *pending = [0; 2];
                             *track = Track::default();
-                            levels.skip(column, row);
+                            levels.skip_in_row(column);
                             continue;
                         }
                         let kept = before
@@ -824,9 +824,9 @@ fn count_band(
                         };
                         let level = if let Some(source) = source {
                             *track = carried[source];
-                            Some(levels.of(luminance, now, map, column, row))
+                            Some(levels.of_in_row(luminance, now, map, column, row))
                         } else {
-                            levels.skip(column, row);
+                            levels.skip_in_row(column);
                             None
                         };
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
@@ -883,7 +883,7 @@ fn count_band(
                     if map.pairs == 0 {
                         *pending = [0; 2];
                         *track = Track::default();
-                        levels.skip(column, row);
+                        levels.skip_in_row(column);
                         continue;
                     }
                     let before_px_opt = before.map(|before| before[pixel]);

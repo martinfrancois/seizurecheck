@@ -1485,6 +1485,7 @@ fn compute_tile_dominance<'a>(
                 for px in out.row_range(row, c0, c1, width) {
                     if px.pairs == 0 {
                         t_min = 0;
+                        t_max = u32::MAX;
                         break 'tile;
                     }
                     t_min = t_min.min(px.pairs);

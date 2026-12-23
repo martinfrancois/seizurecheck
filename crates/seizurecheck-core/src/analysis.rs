@@ -427,6 +427,10 @@ pub struct Analyzer {
     /// (test observation only).
     #[cfg(test)]
     pub(crate) max_committed_band_batch: usize,
+    /// Whether `run_band_batch` executed its `SoA` + compact-bitset fast path
+    /// (test observation only).
+    #[cfg(test)]
+    pub(crate) used_soa_bits_band_batch: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
