@@ -245,6 +245,8 @@ seizurecheck --from 5:00 --to 5:20 film.mov              # only that time range
 seizurecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
 ```
 
+To check many files, [run it over a folder](docs/reading-the-output.md#check-a-folder-of-files).
+
 ### What a run writes
 
 - **Summary.** In the terminal: the verdicts, the first failure of each rule set, and what it
