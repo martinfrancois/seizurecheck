@@ -254,6 +254,8 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
   - It never animates ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)).
   - It shows the first and the last frame of every failure as stills
     ([an example](crates/seizurecheck-report/tests/data/example-report.html)).
+  - For the first failures of each rule set it marks the pixels over the limit
+    ([ADR 0511](docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)).
   - For a PDF, print it from a browser
     ([issue 559](https://github.com/martinfrancois/seizurecheck/issues/559)).
 - **JSON report.** Only with `--json`.

@@ -22,6 +22,7 @@ mod generated_digest;
 mod hdr;
 mod lenient_readings;
 mod luminance;
+mod marking;
 mod motion_acceptance;
 mod moving_flash_warning;
 mod moving_flashes;

@@ -97,5 +97,29 @@ fn frame_threaded_decoding_and_replay_seeking_match_single_threaded_decoding() {
                 );
             }
         }
+
+        // A stretch starts with the frame on screen at its time, and the next frames follow.
+        for pair in presented_expected.windows(2).skip(1).rev() {
+            let [before, target_frame] = pair else {
+                unreachable!("two frames")
+            };
+            let mut between = before.timestamp();
+            between.pts += 1;
+            if before.timestamp().pts == first_pts || target_frame.timestamp().pts <= between.pts {
+                continue;
+            }
+            assert_eq!(
+                seeker.seek_replay_from(between).as_ref(),
+                Some(before),
+                "{name} seek_replay_from mismatch after {:?}",
+                before.timestamp()
+            );
+            assert_eq!(
+                seeker.next().transpose().expect("the next frame").as_ref(),
+                Some(target_frame),
+                "{name} does not go on after {:?}",
+                before.timestamp()
+            );
+        }
     }
 }

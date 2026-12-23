@@ -186,6 +186,9 @@ dl.about dd { margin: 0; }
 {% endfor %}
 </div>
 {% endif %}
+{%- if let Some(not_marked) = failure.not_marked %}
+<p class="note">{{ not_marked }}</p>
+{% endif %}
 </article>
 {% endfor %}
 </div>

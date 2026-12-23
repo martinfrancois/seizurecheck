@@ -1,9 +1,10 @@
 //! The still frames of the HTML report: the first and the last frame of each failure, scaled
 //! down to at most [`MAX_WIDTH`] pixels wide, with its window, flash area or pattern outlined.
 //!
-//! The report uses thumbnails captured at flash and pattern starts. A separate decode
-//! supplies any missing stills, such as every last frame. A frame of the second pass must have the timestamp the first
-//! pass gave it, or the stills could show another picture than the one that failed. Why:
+//! The report uses thumbnails captured during the analysis, of the first and the last frame of
+//! flash failures and of pattern starts. A separate decode supplies any missing stills, such as
+//! the last frame of a pattern. A frame of the second pass must have the timestamp the first pass
+//! gave it, or the stills could show another picture than the one that failed. Why:
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
 
 use std::collections::{BTreeMap, HashSet};
@@ -682,21 +683,21 @@ pub(super) fn read_encoded_with_cache(
 
 /// A frame scaled down by a whole factor.
 #[derive(Debug, Clone)]
-struct Scaled {
-    image: StillImage,
-    factor: u32,
+pub(super) struct Scaled {
+    pub(super) image: StillImage,
+    pub(super) factor: u32,
 }
 
 /// A scaled frame already encoded as a validated PNG `data:` URI.
 #[derive(Debug, Clone)]
-struct EncodedScaled {
+pub(super) struct EncodedScaled {
     width: NonZeroU32,
     height: NonZeroU32,
     factor: u32,
-    data_uri: ValidatedPngDataUri,
+    pub(super) data_uri: ValidatedPngDataUri,
 }
 
-fn encode_scaled(scaled: &Scaled, png_scratch: &mut Vec<u8>) -> EncodedScaled {
+pub(super) fn encode_scaled(scaled: &Scaled, png_scratch: &mut Vec<u8>) -> EncodedScaled {
     let data_uri = scaled
         .image
         .encode_validated_png_data_uri_with_scratch(png_scratch);
@@ -711,7 +712,7 @@ fn encode_scaled(scaled: &Scaled, png_scratch: &mut Vec<u8>) -> EncodedScaled {
 /// The frame as 8-bit R'G'B', each block of `factor` by `factor` pixels averaged into one, with
 /// the smallest factor that makes it at most [`MAX_WIDTH`] wide. A block at the right or bottom
 /// edge can be smaller and is averaged over the pixels it has.
-fn scaled(frame: &Frame) -> Scaled {
+pub(super) fn scaled(frame: &Frame) -> Scaled {
     let format = frame.format();
     if format.width.div_ceil(MAX_WIDTH) == 2
         && format.bit_depth.bits() == 8
@@ -830,7 +831,7 @@ impl EightBits {
 }
 
 /// The outline in the still's pixels: the blocks the bounds touch.
-fn outline_for(
+pub(super) fn outline_for(
     bounds: Bounds,
     width: NonZeroU32,
     height: NonZeroU32,

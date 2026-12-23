@@ -11,6 +11,7 @@ use askama::Template;
 
 use super::brief;
 use super::format;
+use super::marks::{self, Mark};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
@@ -161,21 +162,34 @@ struct FailureView {
     /// What the failure relies on besides what its rule set relies on for every failure.
     relies_on: Option<String>,
     stills: Vec<StillView>,
+    /// Why no picture marks the pixels over the limit.
+    not_marked: Option<String>,
 }
 
-struct StillView {
-    data_uri: Arc<str>,
-    width: u32,
-    height: u32,
-    outline: Option<Rectangle>,
-    caption: String,
+pub(super) struct StillView {
+    pub(super) data_uri: Arc<str>,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) outline: Option<Rectangle>,
+    pub(super) caption: String,
 }
 
-struct Rectangle {
+pub(super) struct Rectangle {
     x: u32,
     y: u32,
     width: u32,
     height: u32,
+}
+
+impl From<crate::model::Window> for Rectangle {
+    fn from(window: crate::model::Window) -> Self {
+        Self {
+            x: window.x,
+            y: window.y,
+            width: window.width.get(),
+            height: window.height.get(),
+        }
+    }
 }
 
 struct InterpretationView {
@@ -255,7 +269,7 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 }
 
 impl Page {
-    pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>]) -> Self {
+    pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>], marks: &[Mark]) -> Self {
         let drawn = Drawn::of(report);
         let mut stills_by_failure: HashMap<(&str, usize), Vec<&EncodedStill<'_>>> =
             HashMap::with_capacity(stills.len());
@@ -265,6 +279,10 @@ impl Page {
                 .or_default()
                 .push(encoded);
         }
+        let marks: HashMap<(&str, usize), &Mark> = marks
+            .iter()
+            .map(|mark| ((mark.rule_set.as_str(), mark.failure), mark))
+            .collect();
         Self {
             title: format!("seizurecheck report: {}", report.input.name),
             presentation: report
@@ -300,7 +318,7 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, report, &stills_by_failure))
+                .map(|rule_set| rule_set_view(rule_set, drawn, report, &stills_by_failure, &marks))
                 .collect(),
             about: about(report),
             light: LIGHT,
@@ -878,6 +896,7 @@ fn rule_set_view(
     drawn: Drawn,
     report: &Report,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
+    marks: &HashMap<(&str, usize), &Mark>,
 ) -> RuleSetView {
     RuleSetView {
         anchor: anchor(rule_set),
@@ -891,7 +910,7 @@ fn rule_set_view(
             .iter()
             .enumerate()
             .map(|(index, failure)| {
-                failure_view(rule_set, index, failure, report, stills_by_failure)
+                failure_view(rule_set, index, failure, report, stills_by_failure, marks)
             })
             .collect(),
         warnings: rule_set
@@ -1087,6 +1106,7 @@ fn failure_view(
     failure: &Failure,
     report: &Report,
     stills_by_failure: &HashMap<(&str, usize), Vec<&EncodedStill<'_>>>,
+    marks: &HashMap<(&str, usize), &Mark>,
 ) -> FailureView {
     let titles: Vec<String> = failure
         .interpretations
@@ -1099,6 +1119,23 @@ fn failure_view(
                 .map(|interpretation| in_this_report(&interpretation.title))
         })
         .collect();
+    let mut stills: Vec<StillView> = stills_by_failure
+        .get(&(rule_set.id.as_str(), index))
+        .map_or_default(|list| {
+            list.iter()
+                .map(|encoded| still_view(encoded, failure))
+                .collect()
+        });
+    let mut not_marked = None;
+    match marks
+        .get(&(rule_set.id.as_str(), index))
+        .map(|mark| &mark.picture)
+    {
+        // Beside the still of the same frame, which comes first.
+        Some(Ok(marked)) => stills.insert(stills.len().min(1), marks::view(marked, failure)),
+        Some(Err(reason)) => not_marked = Some(reason.in_words()),
+        None => {}
+    }
     FailureView {
         heading: format!(
             "{}, {} to {}{}",
@@ -1126,13 +1163,8 @@ fn failure_view(
             .collect(),
         lenient: lenient_readings(failure, &rule_set.interpretations),
         relies_on: relies_on(failure, &titles),
-        stills: stills_by_failure
-            .get(&(rule_set.id.as_str(), index))
-            .map_or_default(|list| {
-                list.iter()
-                    .map(|encoded| still_view(encoded, failure))
-                    .collect()
-            }),
+        stills,
+        not_marked,
     }
 }
 
@@ -1325,12 +1357,7 @@ pub(crate) fn pattern_found(
 }
 
 fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
-    let outline = encoded.outline.map(|window| Rectangle {
-        x: window.x,
-        y: window.y,
-        width: window.width.get(),
-        height: window.height.get(),
-    });
+    let outline = encoded.outline.map(Rectangle::from);
     let outlined = if failure.focus.is_some() {
         "display focus"
     } else {

@@ -7,9 +7,11 @@
 
 mod brief;
 mod format;
+mod marks;
 mod palette;
 mod view;
 
+pub use marks::{Mark, MarkedPicture, NotMarked};
 pub(crate) use view::repository_url;
 
 use std::collections::{HashMap, HashSet};
@@ -161,7 +163,27 @@ impl Report {
         stills: impl AsRef<[Still]>,
         threads: NonZeroUsize,
     ) -> Result<String, ReportError> {
-        let page = self.page_with_pictures(stills.as_ref(), threads)?;
+        self.to_html_with_marks(stills, &[], threads)
+    }
+
+    /// Like [`Self::to_html_with_threads`], with what each of `marks` says of the pixels over the
+    /// limit at the first frame of its failure.
+    ///
+    /// # Errors
+    ///
+    /// The same invalid still frames as in [`Self::to_html`], and a mark for a failure the report
+    /// does not have or with an outline outside its picture.
+    ///
+    /// # Panics
+    ///
+    /// The report template fails to render.
+    pub fn to_html_with_marks(
+        &self,
+        stills: impl AsRef<[Still]>,
+        marks: &[Mark],
+        threads: NonZeroUsize,
+    ) -> Result<String, ReportError> {
+        let page = self.page_with_pictures(stills.as_ref(), marks, threads)?;
         // Owned thumbnails can be released before allocating the HTML.
         drop(stills);
         Ok(page.render().expect("the report template renders"))
@@ -179,7 +201,7 @@ impl Report {
         threads: NonZeroUsize,
         writer: &mut dyn io::Write,
     ) -> Result<io::Result<()>, ReportError> {
-        let page = self.page_with_pictures(stills.as_ref(), threads)?;
+        let page = self.page_with_pictures(stills.as_ref(), &[], threads)?;
         drop(stills);
         Ok(page.write_into(writer))
     }
@@ -279,17 +301,19 @@ impl Report {
         >,
         writer: &mut dyn io::Write,
     ) -> Result<io::Result<()>, ReportError> {
-        let page = self.page_with_validated_stills(stills)?;
+        let page = self.page_with_validated_stills(stills, &[])?;
         Ok(page.write_into(writer))
     }
 
     /// Like [`Self::html_writer_with_encoded_stills`], accepting [`ValidatedPngDataUri`] values
-    /// so their base64 bytes are not re-scanned.
+    /// so their base64 bytes are not re-scanned, and with what each of `marks` says of the pixels
+    /// over the limit at the first frame of its failure.
     ///
     /// # Errors
     ///
     /// Returns `Err(ReportError)` for the same invalid still frames as in
-    /// [`Self::html_writer_with_encoded_stills`].
+    /// [`Self::html_writer_with_encoded_stills`], and for a mark of a failure the report does not
+    /// have or with an outline outside its picture.
     #[expect(
         clippy::type_complexity,
         reason = "returns a boxed streaming writer closure without adding a new public wrapper type"
@@ -307,8 +331,9 @@ impl Report {
                 ValidatedPngDataUri,
             ),
         >,
+        marks: &[Mark],
     ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
-        let page = self.page_with_validated_stills(stills)?;
+        let page = self.page_with_validated_stills(stills, marks)?;
         Ok(Box::new(move |writer: &mut dyn io::Write| {
             page.write_into(writer)
         }))
@@ -338,6 +363,7 @@ impl Report {
     fn page_with_pictures(
         &self,
         stills: &[Still],
+        marks: &[Mark],
         threads: NonZeroUsize,
     ) -> Result<view::Page, ReportError> {
         let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
@@ -388,7 +414,8 @@ impl Report {
                 data_uri: Arc::clone(&urls[index]),
             })
             .collect();
-        Ok(view::Page::new(self, &encoded))
+        self.check_marks(marks)?;
+        Ok(view::Page::new(self, &encoded, marks))
     }
 
     fn page_with_encoded_stills<'a>(
@@ -405,7 +432,7 @@ impl Report {
             ),
         >,
     ) -> Result<view::Page, ReportError> {
-        self.page_with_encoded_stills_inner(stills, true)
+        self.page_with_encoded_stills_inner(stills, &[], true)
     }
 
     fn page_with_validated_stills<'a>(
@@ -421,6 +448,7 @@ impl Report {
                 ValidatedPngDataUri,
             ),
         >,
+        marks: &[Mark],
     ) -> Result<view::Page, ReportError> {
         self.page_with_encoded_stills_inner(
             stills.into_iter().map(
@@ -428,8 +456,31 @@ impl Report {
                     (rule_set, failure, time, width, height, outline, data_uri.0)
                 },
             ),
+            marks,
             false,
         )
+    }
+
+    /// Refuses a mark for a failure the report does not have or with an outline outside its picture.
+    fn check_marks(&self, marks: &[Mark]) -> Result<(), ReportError> {
+        for mark in marks {
+            let (rule_set, failure) = (mark.rule_set.clone(), mark.failure);
+            let known = self
+                .rule_sets
+                .iter()
+                .any(|result| result.id == rule_set && failure < result.failures.len());
+            if !known {
+                return Err(ReportError::StillForUnknownFailure { rule_set, failure });
+            }
+            if let Ok(marked) = &mark.picture
+                && marked
+                    .outline
+                    .is_some_and(|outline| !fits(outline, marked.width, marked.height))
+            {
+                return Err(ReportError::OutlineOutsideStill { rule_set, failure });
+            }
+        }
+        Ok(())
     }
 
     fn page_with_encoded_stills_inner<'a>(
@@ -445,6 +496,7 @@ impl Report {
                 Arc<str>,
             ),
         >,
+        marks: &[Mark],
         validate_uris: bool,
     ) -> Result<view::Page, ReportError> {
         let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
@@ -488,7 +540,8 @@ impl Report {
                 source,
             });
         }
-        Ok(view::Page::new(self, &encoded))
+        self.check_marks(marks)?;
+        Ok(view::Page::new(self, &encoded, marks))
     }
 }
 
@@ -1315,7 +1368,10 @@ mod tests {
         assert_eq!(streamed, baseline.as_bytes());
 
         let writer = report
-            .html_writer_with_validated_stills([("rule-a", 0, time(0, 24), w, w, None, validated)])
+            .html_writer_with_validated_stills(
+                [("rule-a", 0, time(0, 24), w, w, None, validated)],
+                &[],
+            )
             .expect("valid writer");
         let mut from_writer = Vec::new();
         writer(&mut from_writer).expect("writer succeeds");
