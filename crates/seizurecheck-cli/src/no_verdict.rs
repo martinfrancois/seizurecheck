@@ -3,6 +3,7 @@
 //! finish and says nothing about the file. Why:
 //! `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
 
+use std::error::Error;
 use std::fmt;
 use std::path::Path;
 
@@ -51,19 +52,34 @@ pub struct NoVerdict {
     message: String,
 }
 
+/// `error` and each cause under it, outermost first, as "what failed: why: why". An error whose
+/// [`Error::source`] gives the cause leaves it out of its own message, so a caller that prints only
+/// the message loses it: `docs/adr/0581-an-error-leaves-its-cause-to-source.md`.
+pub fn with_causes(error: &dyn Error) -> String {
+    let mut words = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        words.push_str(": ");
+        words.push_str(&error.to_string());
+        cause = error.source();
+    }
+    words
+}
+
 impl NoVerdict {
-    /// The file `path` is refused: `reason` is about its content.
-    pub fn refused(path: &Path, reason: impl fmt::Display) -> Self {
-        Self::about(path, Cause::Refused, reason)
+    /// The file `path` is refused: `reason`, an error or words of the command's own, is about its
+    /// content.
+    pub fn refused<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
+        Self::about(path, Cause::Refused, &*reason.into())
     }
 
     /// The run could not finish checking the file `path`, for a `reason` that is not its content.
-    pub fn unfinished(path: &Path, reason: impl fmt::Display) -> Self {
-        Self::about(path, Cause::Unfinished, reason)
+    pub fn unfinished<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
+        Self::about(path, Cause::Unfinished, &*reason.into())
     }
 
     /// The analysis of the file `path` ended with `error`.
-    pub fn analysis(path: &Path, error: AnalysisError) -> Self {
+    pub fn analysis(path: &Path, error: &AnalysisError) -> Self {
         Self::about(path, Cause::of(error.is_about_the_content()), error)
     }
 
@@ -78,7 +94,8 @@ impl NoVerdict {
         Self::about(path, Cause::of(is_about_the_content), error)
     }
 
-    fn about(path: &Path, cause: Cause, reason: impl fmt::Display) -> Self {
+    fn about(path: &Path, cause: Cause, reason: &dyn Error) -> Self {
+        let reason = with_causes(reason);
         let mut message = format!("{}: {reason}", path.display());
         if !message.ends_with('.') {
             message.push('.');
@@ -100,7 +117,8 @@ impl NoVerdict {
     }
 
     /// The run failed for `reason`, which is about no single file.
-    pub fn run(reason: impl fmt::Display) -> Self {
+    pub fn run<'a>(reason: impl Into<Box<dyn Error + 'a>>) -> Self {
+        let reason = with_causes(&*reason.into());
         Self {
             cause: Cause::Unfinished,
             message: format!("{reason}. There is no verdict, and no report was written."),
@@ -141,6 +159,8 @@ mod tests {
     use std::path::Path;
 
     use seizurecheck_core::analysis::AnalysisError;
+    use seizurecheck_core::frame::FrameError;
+    use seizurecheck_core::presentation::PresentationError;
     use seizurecheck_decode::{DecodeError, Package, Position, PresentationDecodeError};
 
     use super::{EXIT_REFUSED, EXIT_UNFINISHED, NoVerdict};
@@ -153,10 +173,15 @@ mod tests {
             (AnalysisError::TooManyPixels, EXIT_REFUSED),
             (AnalysisError::FormatChanged { frame: 3 }, EXIT_REFUSED),
             (AnalysisError::NoFrameInTheTimeRange, EXIT_UNFINISHED),
-            (AnalysisError::ThreadsNotStarted, EXIT_UNFINISHED),
+            (
+                AnalysisError::ThreadsNotStarted {
+                    reason: "Resource temporarily unavailable (os error 11)".to_owned(),
+                },
+                EXIT_UNFINISHED,
+            ),
         ] {
             assert_eq!(
-                NoVerdict::analysis(path, error).exit_code(),
+                NoVerdict::analysis(path, &error).exit_code(),
                 code,
                 "{error}"
             );
@@ -204,6 +229,24 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    #[test]
+    fn an_error_is_written_with_each_cause_once() {
+        let format = AnalysisError::Format(FrameError::EmptyFrame);
+        let picture =
+            PresentationDecodeError::Prepare(PresentationError::Frame(FrameError::EmptyFrame));
+
+        assert_eq!(
+            NoVerdict::analysis(Path::new("a.mp4"), &format).to_string(),
+            "seizurecheck: a.mp4: the format can't be analysed: a frame needs a width and a height \
+             above 0. There is no verdict."
+        );
+        assert_eq!(
+            NoVerdict::decoding(Path::new("a.mp4"), &picture).to_string(),
+            "seizurecheck: a.mp4: cannot prepare presentation \"spatial-bob-repeat\": a frame needs \
+             a width and a height above 0. There is no verdict."
+        );
     }
 
     #[test]

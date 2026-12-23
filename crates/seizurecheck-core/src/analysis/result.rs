@@ -2,6 +2,7 @@
 //! set, and the errors that stop an analysis.
 
 use crate::flash::balance::BalancedTransitions;
+use crate::flash::clock::ClockError;
 use crate::flash::counting::Bounds;
 use crate::frame::{FieldOrder, FrameError, FrameFormat, Timestamp};
 use crate::pattern::PatternResult;
@@ -705,8 +706,10 @@ pub struct Stages {
     pub red_counting: usize,
 }
 
-/// Why a video can't be analysed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Why a video can't be analysed. The message leaves out the cause when
+/// [`source`](core::error::Error::source) gives it, see
+/// `docs/adr/0581-an-error-leaves-its-cause-to-source.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AnalysisError {
     /// The format has no pixels, or more than this platform can address.
@@ -724,17 +727,20 @@ pub enum AnalysisError {
     /// A frame's size, bit depth, colour description or field order differs
     /// from the format the analysis was started with.
     FormatChanged {
-        /// The position of the refused frame, from 0.
+        /// The position of the refused frame, counted from 0. The message
+        /// counts from 1: it names the first frame "frame 1".
         frame: u64,
     },
     /// A frame's time base differs from the first frame's.
     TimeBaseChanged {
-        /// The position of the refused frame, from 0.
+        /// The position of the refused frame, counted from 0. The message
+        /// counts from 1: it names the first frame "frame 1".
         frame: u64,
     },
     /// A frame's timestamp is not after the timestamp of the frame before.
     TimestampNotIncreasing {
-        /// The position of the refused frame, from 0.
+        /// The position of the refused frame, counted from 0. The message
+        /// counts from 1: it names the first frame "frame 1".
         frame: u64,
     },
     /// The video has more frames than the analysis can number.
@@ -745,10 +751,30 @@ pub enum AnalysisError {
     /// limited to.
     NoFrameInTheTimeRange,
     /// The system did not start the threads the analysis was asked to use.
-    ThreadsNotStarted,
+    ThreadsNotStarted {
+        /// Why, in the words of the operating system when it gave the reason.
+        reason: String,
+    },
 }
 
 impl AnalysisError {
+    /// The threads did not start because of `reason`.
+    pub(crate) fn threads_not_started(reason: impl fmt::Display) -> Self {
+        Self::ThreadsNotStarted {
+            reason: reason.to_string(),
+        }
+    }
+
+    /// The clock refused the time of the frame at position `frame` with
+    /// `error`.
+    pub(crate) fn from_clock(error: ClockError, frame: u64) -> Self {
+        match error {
+            ClockError::TimeBaseChanged => Self::TimeBaseChanged { frame },
+            ClockError::NotIncreasing => Self::TimestampNotIncreasing { frame },
+            ClockError::TooManyFrames => Self::TooManyFrames,
+        }
+    }
+
     /// Whether the error is about the video, so that the same analysis fails the same way on every
     /// machine. `false` for an error about what the caller asked for or about the system, which says
     /// nothing about the video.
@@ -756,7 +782,7 @@ impl AnalysisError {
     /// The match names every variant, so a new one does not compile until it is sorted here. Why:
     /// `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
     #[must_use]
-    pub fn is_about_the_content(self) -> bool {
+    pub fn is_about_the_content(&self) -> bool {
         match self {
             Self::Format(_)
             | Self::HlgWithCinemaWhite
@@ -768,7 +794,7 @@ impl AnalysisError {
             | Self::NoFrames => true,
             Self::TierOrSceneChangesNotOnTheWholeFrame(_)
             | Self::NoFrameInTheTimeRange
-            | Self::ThreadsNotStarted => false,
+            | Self::ThreadsNotStarted { .. } => false,
         }
     }
 }
@@ -776,7 +802,7 @@ impl AnalysisError {
 impl fmt::Display for AnalysisError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Format(error) => write!(formatter, "the format can't be analysed: {error}"),
+            Self::Format(_) => formatter.write_str("the format can't be analysed"),
             Self::HlgWithCinemaWhite => formatter.write_str(
                 "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required",
             ),
@@ -792,15 +818,18 @@ impl fmt::Display for AnalysisError {
             ),
             Self::FormatChanged { frame } => write!(
                 formatter,
-                "frame {frame} has another size, bit depth, colour description or field order than the video started with"
+                "frame {} has another size, bit depth, colour description or field order than the video started with",
+                frame + 1
             ),
             Self::TimeBaseChanged { frame } => write!(
                 formatter,
-                "frame {frame} has another time base than the first frame"
+                "frame {} has another time base than the first frame",
+                frame + 1
             ),
             Self::TimestampNotIncreasing { frame } => write!(
                 formatter,
-                "the timestamp of frame {frame} is not after the timestamp of the frame before it"
+                "the timestamp of frame {} is not after the timestamp of the frame before it",
+                frame + 1
             ),
             Self::TooManyFrames => write!(
                 formatter,
@@ -812,11 +841,19 @@ impl fmt::Display for AnalysisError {
             Self::NoFrameInTheTimeRange => formatter.write_str(
                 "no frame of the video starts inside the time range, so there is nothing to give a verdict on",
             ),
-            Self::ThreadsNotStarted => {
-                formatter.write_str("the system did not start the threads for the analysis")
-            }
+            Self::ThreadsNotStarted { reason } => write!(
+                formatter,
+                "the system did not start the threads for the analysis: {reason}"
+            ),
         }
     }
 }
 
-impl core::error::Error for AnalysisError {}
+impl core::error::Error for AnalysisError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Format(error) => Some(error),
+            _ => None,
+        }
+    }
+}

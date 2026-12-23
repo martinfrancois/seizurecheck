@@ -456,10 +456,9 @@ ADR 0066.
 
 The analysis core SHALL refuse a format of 2^32 pixels or more for a rule set that measures
 windows. It SHALL refuse a frame whose format differs from the analysis's, whose time base
-differs from the first frame's, or whose timestamp is not after the one before, and a refused
-frame SHALL change nothing. A video without frames SHALL get no verdict. Every transfer function
-of a colour description has a photometric model, so no content is refused for its transfer
-function.
+differs from the first frame's, or whose timestamp is not after the one before. A refused frame
+SHALL change nothing, and its message SHALL count the frames from 1. A video without frames SHALL
+get no verdict. Every transfer function has a photometric model, so no content is refused for it.
 
 #### Scenario: PQ content
 
@@ -470,6 +469,11 @@ function.
 
 - **WHEN** a frame has the timestamp of the frame before
 - **THEN** the frame is refused, and the analysis goes on with the next valid frame
+
+#### Scenario: The number of a refused frame
+
+- **WHEN** the second frame of a video is refused because its timestamp does not rise
+- **THEN** the message names frame 2
 
 #### Scenario: No frames
 
@@ -1076,7 +1080,8 @@ and ADR 0125.
 #### Scenario: A system that starts no threads
 
 - **WHEN** the system does not start the threads an analysis asks for
-- **THEN** the analysis is refused with an error that says so
+- **THEN** the analysis is refused with an error that says so and gives the reason of the operating
+  system, such as "Resource temporarily unavailable" at a process limit
 
 ### Requirement: Extended flashing draws a warning
 

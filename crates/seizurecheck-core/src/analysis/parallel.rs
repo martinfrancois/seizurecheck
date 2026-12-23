@@ -882,7 +882,7 @@ impl ParallelAnalyzer {
                             Ok::<_, AnalysisError>(captures.saved)
                         })
                     })
-                    .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+                    .map_err(AnalysisError::threads_not_started)?;
                 let fp_cap = (self.queue_capacity / 2).max(1);
                 let (fp_even_send, fp_even_recv) = mpsc::sync_channel::<Arc<Frame>>(fp_cap);
                 let (fp_odd_send, fp_odd_recv) = mpsc::sync_channel::<Arc<Frame>>(fp_cap);
@@ -898,7 +898,7 @@ impl ParallelAnalyzer {
                         }
                         fps
                     })
-                    .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+                    .map_err(AnalysisError::threads_not_started)?;
                 let fp_odd_worker = thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         let mut fps = Vec::new();
@@ -908,7 +908,7 @@ impl ParallelAnalyzer {
                         }
                         fps
                     })
-                    .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+                    .map_err(AnalysisError::threads_not_started)?;
                 let mut fp_odd = false;
                 let result = source(&mut |frame, next| {
                     if incomplete.load(Ordering::Relaxed) {
@@ -972,7 +972,7 @@ impl ParallelAnalyzer {
                             captures.end(analyzer, limit, &mut None);
                             Ok::<_, AnalysisError>(captures.saved)
                         })
-                        .map_err(|_| AnalysisError::ThreadsNotStarted)?,
+                        .map_err(AnalysisError::threads_not_started)?,
                 );
             }
             let mut captures = Captures::default();

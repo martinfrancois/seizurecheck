@@ -768,3 +768,55 @@ fn ycgco_without_primaries_is_refused() {
         "the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"
     );
 }
+
+/// The message of `error` and of each cause `source` gives under it, outermost first.
+fn chain(error: &dyn std::error::Error) -> Vec<String> {
+    std::iter::successors(Some(error), |error| error.source())
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn an_error_chain_holds_each_message_once() {
+    use seizurecheck_core::analysis::AnalysisError;
+    use seizurecheck_core::frame::FrameError;
+    use seizurecheck_core::presentation::PresentationError;
+    use seizurecheck_decode::{DecodeError, Position, PresentationDecodeError};
+
+    let frame = FrameError::EmptyFrame;
+    let cause = frame.to_string();
+    let position = Position {
+        frame: 0,
+        byte: Some(48),
+    };
+    let taken = "the analysis can't take the picture at frame 1, at or shortly before the packet at \
+                 byte 48";
+    let prepared = "cannot prepare presentation \"spatial-bob-repeat\"";
+
+    let refused = DecodeError::Frame {
+        position,
+        error: frame,
+    };
+    assert_eq!(chain(&refused), [taken, &cause]);
+    assert_eq!(
+        chain(&PresentationDecodeError::Decode(refused)),
+        [taken, &cause]
+    );
+    assert_eq!(
+        chain(&PresentationDecodeError::Prepare(PresentationError::Frame(
+            frame
+        ))),
+        [prepared, &cause]
+    );
+    assert_eq!(
+        chain(&PresentationDecodeError::Prepare(
+            PresentationError::InexactTiming
+        ))
+        .len(),
+        1
+    );
+    assert_eq!(
+        chain(&AnalysisError::Format(frame)),
+        ["the format can't be analysed", &cause]
+    );
+}

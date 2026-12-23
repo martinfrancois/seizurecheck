@@ -644,6 +644,8 @@ The program:
   ADR 0200, ADR 0385 and ADR 0580
 - [ADR 0580](adr/0580-an-analysis-is-set-up-in-one-call.md): an analysis gets its time range,
   threads and memory budgets when it is set up, in one call
+- [ADR 0581](adr/0581-an-error-leaves-its-cause-to-source.md): an error of the libraries leaves its
+  cause to `source()`, and the command writes the whole chain
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
