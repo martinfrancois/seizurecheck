@@ -1264,7 +1264,8 @@ impl RuleSet {
             | LenientReading::TileMotionAlone
             | LenientReading::ChangingTilesApart
             | LenientReading::DurationFromTheOldestRun
-            | LenientReading::RedShareInOwnPrimariesAlone => None,
+            | LenientReading::RedShareInOwnPrimariesAlone
+            | LenientReading::EachPixelAlone => None,
         })
     }
 }

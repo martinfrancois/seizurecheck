@@ -3,6 +3,7 @@
 
 tally.py <output directory>   prints every verdict a method adds to today's, and the totals
 tally.py --ranges             prints the ranges of the flashing footage for run.sh
+tally.py --sweep <directory>  counts the verdicts of `run.sh sweep <directory>`
 """
 
 import glob
@@ -80,7 +81,44 @@ def ranges():
                 break
 
 
+def sweep(out):
+    """How many scenes of each kind fail by the count over the whole frame alone."""
+    rows = {}
+    for name in glob.glob(f"{out}/sweep-*.txt"):
+        for line in open(name):
+            rows[line.split(" |")[0]] = line
+    counts, pairs, slow = defaultdict(lambda: [0] * 7), defaultdict(dict), []
+    for line in rows.values():
+        # The name can be longer than its column, the six verdicts cannot.
+        head = line.split(" |")[0]
+        name, verdicts = head[:-36].rstrip(), [head[-36:][i : i + 6].strip() for i in range(0, 36, 6)]
+        kind = re.match(r"pan|steady|(flash|lit) over (black|pan)", name)[0]
+        rate = float(re.search(r"([\d.]+)/s$", name)[1]) if "/s" in name else 0.0
+        if kind == "pan":
+            kind += " under 2.9 flashes a second" if rate < 2.9 else " from 2.9 flashes a second on"
+        counts[kind][0] += 1
+        for i, verdict in enumerate(verdicts):
+            counts[kind][i + 1] += verdict.startswith("m")
+        if kind.startswith("pan under") and any(v.startswith("m") for v in verdicts):
+            slow.append(f"{name}: {' '.join(verdicts)}")
+        if " over " in kind:
+            pairs[name.split(" ", 3)[3]][kind] = verdicts
+    print("kind, scenes, fail by the count alone under", ", ".join(SETS))
+    for kind, (number, *found) in sorted(counts.items()):
+        print(f"  {kind}: {number}, {found}")
+    print("a flash that fails over black by the count alone, and over the pan by any count")
+    for i, name in enumerate(SETS):
+        flash = [v for v in pairs.values() if len(v) == 3 and v["flash over black"][i].startswith("m")]
+        kept = sum(v["flash over pan"][i] != "p" for v in flash)
+        steady = sum(v["lit over pan"][i].startswith("m") for v in pairs.values() if len(v) == 3)
+        print(f"  {name}: {len(flash)}, {kept}. Steady over the pan: {steady} fail by the count alone")
+    print("pans under 2.9 flashes a second that fail by the count alone", *slow, sep="\n  ")
+
+
 def main():
+    if sys.argv[1] == "--sweep":
+        sweep(sys.argv[2])
+        return
     if sys.argv[1] == "--ranges":
         ranges()
         return

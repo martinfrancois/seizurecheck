@@ -15,14 +15,14 @@ use core::fmt;
 
 use super::spans::OverTheLimit;
 
-/// A flash on an object that moves: the analysis compares each pixel with
-/// itself and follows no object, so a patch that flashes while it crosses
-/// the frame fast enough gives no pixel more transitions than the limit.
-/// The words say that the flash moves with an object across the picture, so
-/// they don't read as "motion", which does count as flashing (issue 571).
-/// Why the report names it:
-/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`.
-const MOVING_FLASHES: &str = "flashes on an object that moves across the picture";
+/// A flash on an object that moves in a way the count over the whole frame
+/// does not follow: one that moves half its width or more between two
+/// changes, or that changes its colour alone. The words say that the flash
+/// moves with an object across the picture, so they don't read as "motion",
+/// which does count as flashing (issue 571). Why the report names it:
+/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`
+/// and `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md`.
+const MOVING_FLASHES: &str = "some flashes on an object that moves across the picture";
 
 /// A flash between the two fields of an interlaced frame: the analysis
 /// measures the frame as decoded, both fields woven into one picture at the
@@ -115,6 +115,11 @@ pub enum Limit {
     },
     /// More scene changes within one second than the rule allows.
     SceneChanges,
+    /// Flashes that move across the picture: more flashes in a row within one
+    /// second than the rule allows, each on more than the area limit, of which
+    /// too few pixels see enough, see
+    /// `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md`.
+    MovingFlashes,
 }
 
 /// One unbroken span of frames in which a limit of a rule set is broken.
@@ -540,13 +545,18 @@ impl RuleSetResult {
     /// red has its own entry for the unevaluated leading-edge allowance.
     pub fn evaluated_for_flash(&self, failure: &Failure) -> impl Iterator<Item = &Interpretation> {
         let synchronized = failure.synchronized_red;
+        let moving = failure.limit == Limit::MovingFlashes;
         self.flash_readings(failure)
             .filter_map(move |(reading, lenient)| {
                 let Lenient::Evaluated(choice) = lenient else {
                     return None;
                 };
-                (!synchronized || !matches!(choice, LenientReading::LeadingEdgesFramesApart { .. }))
-                    .then_some(reading)
+                let evaluated = match choice {
+                    LenientReading::EachPixelAlone => true,
+                    LenientReading::LeadingEdgesFramesApart { .. } => !synchronized && !moving,
+                    _ => !moving,
+                };
+                evaluated.then_some(reading)
             })
     }
 
@@ -556,12 +566,22 @@ impl RuleSetResult {
         failure: &Failure,
     ) -> impl Iterator<Item = &Interpretation> {
         let synchronized = failure.synchronized_red;
+        // The other readings are read on the counts of single pixels, which
+        // did not find a flash that moves.
+        let moving = failure.limit == Limit::MovingFlashes;
         self.flash_readings(failure)
-            .filter_map(|(reading, lenient)| {
-                matches!(lenient, Lenient::NeedsASecondStage(_)).then_some(reading)
+            .filter_map(move |(reading, lenient)| {
+                let open = match lenient {
+                    Lenient::NeedsASecondStage(_) => true,
+                    Lenient::Evaluated(choice) => {
+                        moving && choice != LenientReading::EachPixelAlone
+                    }
+                    Lenient::AppliedIsLenient | Lenient::NoLenientReading => false,
+                };
+                open.then_some(reading)
             })
             .filter(move |reading| {
-                if synchronized {
+                if synchronized || moving {
                     !reading.is_sampled_flash_area()
                 } else {
                     reading.id != crate::rule_set::SYNCHRONIZED_RED_PACING.id

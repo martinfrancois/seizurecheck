@@ -12,9 +12,9 @@
 //! `docs/adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md`.
 
 use super::interpretation::{
-    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
-    A_PATTERN_COUNTS_AFTER_HALF_A_SECOND, A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
-    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLASH_THAT_MOVES_COUNTS,
+    A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP, A_PATTERN_COUNTS_AFTER_HALF_A_SECOND,
+    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN, A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
     AN_EDGE_TILE_COUNTS_TOWARD_THE_PATTERN_NEXT_TO_IT, AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
@@ -151,7 +151,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
     standard: "NHK/JBA guideline",
     short_name: "NHK/JBA",
     edition: "revision of 1 April 2020",
-    analysis_version: 4,
+    analysis_version: 5,
     // Note 1 sets the nominal peaks of ITU-R BT.1702, whose Annex 2 gives
     // SDR screen luminance through BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,
@@ -303,6 +303,7 @@ pub const NHK_JBA_2020: RuleSet = RuleSet {
         RUNS_IN_A_HALF_OPEN_SECOND,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,
+        A_FLASH_THAT_MOVES_COUNTS,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RELAXED_TIER_ABOVE_THREE_FLASHES,
         RELAXED_DURATION_FROM_THE_START_OF_THE_SECOND,

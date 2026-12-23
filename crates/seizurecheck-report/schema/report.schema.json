@@ -478,7 +478,7 @@
           }
         },
         "lenient_readings_not_evaluated": {
-          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading seizurecheck does not evaluate, because it needs another\npass of a stage of the analysis. The failure can rest on one of them.",
+          "description": "Identifiers of the interpretations the verdict relied on that can decide this kind of\nfailure and whose lenient reading seizurecheck does not evaluate for it, because it needs\nanother pass of a stage of the analysis, or because it reads the counts of single pixels\nand the failure is for a flash that moves. The failure can rest on one of them.",
           "type": "array",
           "items": {
             "type": "string"
@@ -836,6 +836,19 @@
             "type": {
               "type": "string",
               "const": "scene_changes"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "description": "The flash limit, broken by a flash that moves across the picture: too few pixels see\ntoo many transitions, but as many changes in a row each cover more than the area limit.\nThe area is that of the smallest of these changes.",
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "moving_flashes"
             }
           },
           "required": [
@@ -1954,7 +1967,7 @@
           "const": "extended_flashing"
         },
         {
-          "description": "A possible flash on an object that moves across the picture. The lit area of the frame goes\nup and down by more than `limit` of `area`, more often within a second than the rule set's\nflash limit allows, and too few pixels see enough of it for the verdict. seizurecheck\nfollows no object, so it cannot judge the case. A video without this warning can still hold\nsuch a flash.",
+          "description": "A possible flash on an object that moves across the picture. The lit area of the frame goes\nup and down by more than `limit` of `area`, more often within a second than the rule set's\nflash limit allows, too few pixels see enough of it for the verdict, and the places that change\noverlap too little to count as one flash that moves. So seizurecheck cannot judge the case. A video without this warning can still hold\nsuch a flash.",
           "type": "string",
           "const": "moving_flash"
         },

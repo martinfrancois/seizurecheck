@@ -1741,6 +1741,27 @@ because the reads wait for memory together.
 The stage keeps 45 bytes per sample and critical difference, which is less than 0.5 MB at 1920 by 1080
 under all six rule sets.
 
+### Flashes that move
+
+The count over the whole frame ([ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)) adds up the
+transitions of each frame in cells and links them. `film_speed` on 240 frames with 4 threads, measured on 2026-12-23
+against `5a8a0aba`. Each figure is the mean of 8 runs per revision in the order base, head, head, base. Other
+work kept the machine busy, so both columns are slower than on an idle one:
+
+| Rule sets | Before | After | |
+| --- | ---: | ---: | ---: |
+| all six | 16.21 ms | 16.60 ms | +2.4% |
+| Ofcom | 10.99 ms | 11.21 ms | +2.0% |
+
+The first version took 7.5% more for all six. What made it cheap:
+
+- The batch paths hold a frame's transitions as one bit a pixel, and one addition counts those of eight cells.
+- A frame is read further only when enough pixels change one way to break an area limit.
+- Rule sets that ask for the same area of the same transitions share the parts of a frame.
+- The densest window is not searched for in a frame that brightens about as much as it darkens, such as a pan.
+
+The two-hour film of the table above was not measured again.
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps

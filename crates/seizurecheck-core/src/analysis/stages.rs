@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::bands::{Bands, same};
+use crate::bands::{BAND_ROWS, Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
@@ -14,6 +14,7 @@ use crate::flash::detection::{
     detect_extrema_band_sparse, detect_turns, detect_with_sparse_origins, restore_turns,
 };
 use crate::flash::history::History;
+use crate::flash::moving_count::{CellCounts, cell_side};
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{RunStrengths, StrengthBand};
@@ -906,6 +907,40 @@ pub(super) struct DetectionStage {
     pub(super) different: Vec<u64>,
     /// Per-frame active peer for stateless [`LuminanceTransition::WithinLookback`] stages.
     frame_peer: Option<usize>,
+    /// The transitions of a frame in cells, with the number of the frame,
+    /// once a rule set asked for them.
+    pub(super) in_cells: Option<(FrameNumber, CellCounts)>,
+}
+
+impl DetectionStage {
+    /// A batch measures every stage by itself, so none takes the transitions
+    /// that a frame before the batch shared with another one.
+    pub(super) fn reads_its_own_transitions(&mut self) {
+        self.frame_peer = None;
+    }
+
+    /// The transitions of the newest frame in cells, or `None` when it has
+    /// none.
+    pub(super) fn cells(
+        &mut self,
+        number: FrameNumber,
+        width: usize,
+        height: usize,
+    ) -> Option<&CellCounts> {
+        if !self.any_transition {
+            return None;
+        }
+        if self.in_cells.as_ref().is_none_or(|(of, _)| *of != number) {
+            let mut cells = CellCounts::empty(width, height, cell_side(width, height));
+            for (band, rows) in self.transitions.chunks(width * BAND_ROWS).enumerate() {
+                if self.band_any.get(band).copied().unwrap_or(true) {
+                    cells.add(width, band * BAND_ROWS, rows);
+                }
+            }
+            self.in_cells = Some((number, cells));
+        }
+        self.in_cells.as_ref().map(|(_, cells)| cells)
+    }
 }
 
 /// A reading that follows gradual red changes, with its state per pixel.
@@ -2516,6 +2551,7 @@ impl Analyzer {
             peer: None,
             different: Vec::new(),
             frame_peer: None,
+            in_cells: None,
         });
         self.detections.len() - 1
     }

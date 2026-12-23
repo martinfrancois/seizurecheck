@@ -897,16 +897,16 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
 }
 
 #[test]
-fn a_flash_on_a_moving_object_is_a_warning_in_every_report() {
-    let directory = scratch("a_flash_on_a_moving_object_is_a_warning_in_every_report");
-    // White over 19 of 64 columns, 2 further right on each frame, and dark on every other pair of
-    // frames: no pixel sees more than six of the changes. The picture then stays black until a
-    // second after the last of them, so that the loop's next pass adds none.
+fn a_flash_on_an_object_that_jumps_is_a_warning_in_every_report() {
+    let directory = scratch("a_flash_on_an_object_that_jumps_is_a_warning_in_every_report");
+    // White over 19 of 64 columns, in three places in turn with a dark moment between: no pixel
+    // sees more than four of the changes, and no change overlaps the last one. The picture then
+    // stays black until a second after the last of them, so that the loop's next pass adds none.
     let video = directory.join("moving.apng");
     let frames: Vec<Picture> = (0..70_u32)
         .map(|frame| {
             if frame < 24 && (frame / 2).is_multiple_of(2) {
-                whole(BLACK).with_rectangle((2 * frame, 0, 19, HEIGHT), WHITE)
+                whole(BLACK).with_rectangle((frame / 4 % 3 * 20, 0, 19, HEIGHT), WHITE)
             } else {
                 whole(BLACK)
             }
@@ -1014,6 +1014,65 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     // The summary leaves the lenient readings to the reports.
     assert!(!summary.contains(rests_on), "{summary}");
     assert!(!summary.contains(would_pass), "{summary}");
+}
+
+#[test]
+fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
+    let directory = scratch("a_flash_that_moves_across_the_picture");
+    // A patch over 30% of the frame changes at every second frame, 15 times a second, and moves
+    // its width in ten frames, so no pixel sees more than six changes. A second of black keeps
+    // the loop's next pass apart.
+    let pictures: Vec<Picture> = (0..23 + 31)
+        .map(|frame| {
+            let lit = frame < 23 && frame / 2 % 2 == 0;
+            let frame = frame.min(23);
+            let shown = if lit { WHITE } else { BLACK };
+            Picture::filled(200, 100, BLACK).with_rectangle((6 * frame, 0, 60, 100), shown)
+        })
+        .collect();
+    let video = directory.join("moving.apng");
+    write_apng(&video, 30, pictures.iter());
+
+    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+
+    assert_eq!(code, Some(1), "{summary}");
+    let entry = rule_set(&report, "itu-r-bt1702-3");
+    assert_eq!(entry["verdict_under_lenient_readings"], "pass");
+    let failure = &entry["failures"][0];
+    assert_eq!(failure["kind"], "luminance_flash");
+    assert_eq!(failure["limit"]["type"], "moving_flashes", "{failure}");
+    assert_eq!(failure["area"]["share"], 0.3);
+    assert_eq!(failure["measurements"][0]["measured"], 7);
+    assert_eq!(failure["measurements"][0]["limit"], 6);
+    assert_eq!(
+        failure["rests_on"],
+        serde_json::json!(["a-flash-that-moves-counts"])
+    );
+    // The other readings are read on the counts of single pixels, which found nothing.
+    let not_evaluated = failure["lenient_readings_not_evaluated"].to_string();
+    assert!(
+        not_evaluated.contains("runs-in-a-half-open-second"),
+        "{failure}"
+    );
+    assert!(
+        html.contains("Limit: flashes that move across the picture"),
+        "{html}"
+    );
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "luminance flashes");
+    assert!(
+        words.starts_with("luminance flashes (moving): 7+ transitions a second"),
+        "{summary}"
+    );
+
+    // The rule sets that measure a window report the whole window, not the cells it was read on.
+    let windowed = ["--standard", "wcag-2-3-1", "--standard", "trace-2024"];
+    let (code, report, _, summary) = run(&directory, &video, &windowed);
+
+    assert_eq!(code, Some(1), "{summary}");
+    for id in ["wcag-2-3-1", "trace-2024"] {
+        let failure = &rule_set(&report, id)["failures"][0];
+        assert_eq!(failure["limit"]["type"], "moving_flashes", "{failure}");
+    }
 }
 
 #[test]

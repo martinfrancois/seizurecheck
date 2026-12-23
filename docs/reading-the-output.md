@@ -69,7 +69,7 @@ The command prints a short summary and writes the details into the
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
-Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+Not checked  some flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
 Report       intro.mp4.seizurecheck.html
 Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
@@ -182,11 +182,10 @@ FFmpeg decodes. [What a pass does not cover](what-a-pass-does-not-cover.md) list
 where that falls short of a standard's text or of what a player shows, and every report links it.
 Where some kind of hazard is not checked yet, the summary and both reports name it as well:
 
-- Flashes on an object that moves across the picture, in every report. seizurecheck compares each pixel with itself from one
-  frame to the next and follows no object. A patch that flashes while it moves is found where
-  each pixel it crosses sees enough of its flashes. One that crosses the frame fast enough can
-  pass, though it flashes over more than the area limit. A large one draws a
-  [warning](#a-possible-flash-on-a-moving-object).
+- Some flashes on an object that moves across the picture, in every report. A patch that flashes while it moves
+  fails when each change overlaps the last one by more than half, in place or where the patch has moved to. One
+  that jumps further can pass, though it flashes over more than the area limit. So can one that changes only its
+  colour. A large one that passes can draw a [warning](#a-possible-flash-on-a-moving-object).
 - Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
   says it is interlaced and the field model did not measure the fields to the end.
   seizurecheck then measures such a frame as decoded, both fields woven into one picture at the
@@ -334,8 +333,8 @@ time span only: the video can still fail on flashing elsewhere, and the verdict 
 Every rule set can give this warning. The lit area of the picture came and went more often than the
 flash limit allows, but the places that flashed that often themselves are too few to count. Two
 things look like this: an object that flashes while it moves, and lights in different places that
-flash in turn. seizurecheck follows no object, so it can't tell which it is and gives no verdict on
-it. Look at the passage yourself.
+flash in turn. An object whose flashes overlap by more than half fails instead. Here they do not, so
+seizurecheck can't tell which it is and gives no verdict on it. Look at the passage yourself.
 
 The area is the most that went bright or dark at once, estimated from a sample of the pixels. ITU-R
 BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline warn above a quarter of the frame. WCAG
@@ -346,7 +345,7 @@ luminance flashes in the same measurement, or warns of its relaxed tier, a warni
 ends within a second of those flashes is left out.
 
 A video without this warning can still hold such a flash: a smaller one, one that changes only its
-colour, or two objects that flash against each other. That is why the case stays under
+colour, or small objects that move and flash against each other. That is why the case stays under
 [what seizurecheck does not check](#what-a-verdict-means).
 [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) has the method and
 its numbers.

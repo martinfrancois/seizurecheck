@@ -185,7 +185,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(report["video"]["height"], 36);
     assert_eq!(
         report["not_checked"],
-        serde_json::json!(["flashes on an object that moves across the picture"])
+        serde_json::json!(["some flashes on an object that moves across the picture"])
     );
     assert_eq!(
         report["what_a_pass_does_not_cover"],
@@ -294,7 +294,7 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     assert_eq!(
         report["not_checked"],
         serde_json::json!([
-            "flashes on an object that moves across the picture",
+            "some flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ])
     );
@@ -312,7 +312,7 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
     assert_eq!(
         labelled_values(&summary, "Not checked"),
         [format!(
-            "flashes on an object that moves across the picture or flashes between the two fields \
+            "some flashes on an object that moves across the picture or flashes between the two fields \
              of an interlaced frame; a pass says nothing about them {WHAT_A_PASS_DOES_NOT_COVER}"
         )],
         "{summary}"
@@ -3451,7 +3451,7 @@ fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
         assert_eq!(failure["still"], failure["first"]);
         assert_eq!(
             report["not_checked"],
-            serde_json::json!(["flashes on an object that moves across the picture"])
+            serde_json::json!(["some flashes on an object that moves across the picture"])
         );
         let html = std::fs::read_to_string(html_path).unwrap();
         assert!(html.contains("spatial-bob-repeat"));
@@ -3533,7 +3533,7 @@ fn a_file_the_field_model_refuses_at_its_first_picture_is_measured_as_frames() {
     assert_eq!(
         report["not_checked"],
         serde_json::json!([
-            "flashes on an object that moves across the picture",
+            "some flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ])
     );
@@ -3689,7 +3689,7 @@ const PASS_SUMMARY: &str = concat!(
     "Video        102 frames over 0:05.10, 64×36, no constant frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
-    "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
+    "Not checked  some flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
     "Report       grey.apng.seizurecheck.html\n",
     "Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",
@@ -3731,7 +3731,7 @@ const FAIL_SUMMARY: &str = concat!(
     "Video        120 frames over 0:06.00, 64×36, no constant frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
-    "Not checked  flashes on an object that moves across the picture; a pass says nothing about them\n",
+    "Not checked  some flashes on an object that moves across the picture; a pass says nothing about them\n",
     "             https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md\n",
     "Report       flashing.apng.seizurecheck.html\n",
     "Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md\n",

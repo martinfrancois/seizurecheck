@@ -103,6 +103,7 @@ pub(crate) fn failure(failure: &Failure) -> String {
         Limit::RelaxedFlashes | Limit::RelaxedStrength { .. } | Limit::RelaxedDuration { .. } => {
             " (relaxed tier)"
         }
+        Limit::MovingFlashes => " (moving)",
         Limit::FlashLimit | Limit::SceneChanges | Limit::PatternArea => "",
     };
     let parts: Vec<String> = failure
@@ -337,6 +338,7 @@ fn against_limit(measurement: &Measurement, broken: &Limit) -> String {
             Limit::FlashLimit
             | Limit::RelaxedFlashes
             | Limit::SceneChanges
+            | Limit::MovingFlashes
             | Limit::PatternArea => {
                 format!("{measured} transitions a second ({})", allowed(&limit))
             }
@@ -353,6 +355,7 @@ fn against_limit(measurement: &Measurement, broken: &Limit) -> String {
                 | Limit::RelaxedFlashes
                 | Limit::RelaxedStrength { .. }
                 | Limit::SceneChanges
+                | Limit::MovingFlashes
                 | Limit::PatternArea => String::new(),
             };
             format!(
@@ -406,6 +409,7 @@ fn failure_area(failure: &Failure) -> String {
         Limit::FlashLimit
         | Limit::RelaxedFlashes
         | Limit::RelaxedDuration { .. }
+        | Limit::MovingFlashes
         | Limit::PatternArea => failing_area(area),
     }
 }

@@ -3,12 +3,18 @@
 //! many flashes themselves are within the area limit, see
 //! `docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md`.
 //!
+//! Where the changes of the object overlap by more than half, the count of a flash that moves finds
+//! them and the rule set fails, see `moving_flashes.rs`. So the objects here jump further than that
+//! while they are dark.
+//!
 //! Every video here has 480 by 270 pixels and 30 frames per second unless a test says otherwise.
 //! The count of swings runs at every rate of `FRAME_RATES` and at variable frame times.
 
 use std::num::{NonZeroU64, NonZeroUsize};
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, ParallelAnalyzer, Warning, WarningKind};
+use seizurecheck_core::analysis::{
+    Analysis, Analyzer, Failure, Limit, ParallelAnalyzer, Warning, WarningKind,
+};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -69,7 +75,7 @@ fn analysis(code: impl Fn(u64, u64, u64) -> u16) -> Analysis {
     )
 }
 
-/// An object of `size` pixels whose left and top edges move by `step` pixels a frame and which
+/// An object of `size` pixels whose left and top edges move by `step` pixels at a time and which
 /// comes back in at the opposite edge.
 #[derive(Clone, Copy)]
 struct Object {
@@ -85,14 +91,22 @@ impl Object {
         step: (15, 0),
     };
 
-    /// The place on the object of the pixel at `column` and `row`, or `None` beside it.
-    fn at(self, frame: u64, column: u64, row: u64) -> Option<(u64, u64)> {
+    /// The same object, which jumps past its own width before each flash of [`flashing`]. No pixel
+    /// sees more than every fourth flash.
+    const JUMPING: Self = Self {
+        step: (156, 0),
+        ..Self::ACROSS
+    };
+
+    /// The place on the object of the pixel at `column` and `row` after `steps`, or `None` beside
+    /// it.
+    fn at(self, steps: u64, column: u64, row: u64) -> Option<(u64, u64)> {
         let place = |of_frame: u64, size: u64, step: u64, position: u64| {
             if step == 0 {
                 return (position < size).then_some(position);
             }
             let track = of_frame + size;
-            let from_the_edge = (position + track - (frame * step) % track) % track;
+            let from_the_edge = (position + track - (steps * step) % track) % track;
             (from_the_edge < size).then_some(from_the_edge)
         };
         place(WIDTH, self.size.0, self.step.0, column).zip(place(
@@ -109,13 +123,16 @@ fn lit(frame: u64, half: u64) -> bool {
     (frame / half).is_multiple_of(2)
 }
 
-/// A flash of `object` between white and `darker` over a black background, 7.5 times a second.
+/// A flash of `object` between white and `darker` over a black background, 7.5 times a second. It
+/// moves by a step for each flash.
 fn flashing(object: Object, darker: u16) -> Analysis {
-    analysis(|frame, column, row| match object.at(frame, column, row) {
-        Some(_) if lit(frame, 2) => WHITE[0],
-        Some(_) => darker,
-        None => BLACK[0],
-    })
+    analysis(
+        |frame, column, row| match object.at(frame / 4, column, row) {
+            Some(_) if lit(frame, 2) => WHITE[0],
+            Some(_) => darker,
+            None => BLACK[0],
+        },
+    )
 }
 
 fn assert_passes(analysis: &Analysis) {
@@ -126,18 +143,32 @@ fn assert_passes(analysis: &Analysis) {
 }
 
 #[test]
-fn a_flash_on_an_object_that_moves_across_draws_a_warning_and_changes_no_verdict() {
+fn a_flash_on_an_object_that_jumps_draws_a_warning_and_changes_no_verdict() {
     // To black, where the object disappears, and to a grey it never disappears in.
     for darker in [BLACK[0], 128] {
-        let analysis = flashing(Object::ACROSS, darker);
+        let analysis = flashing(Object::JUMPING, darker);
         assert_passes(&analysis);
         assert_eq!(warned(&analysis), EVERY_RULE_SET, "white and {darker}");
     }
 }
 
 #[test]
+fn a_flash_on_an_object_that_moves_slower_fails_and_draws_none() {
+    let analysis = analysis(|frame, column, row| {
+        let shown = Object::ACROSS.at(frame, column, row).is_some() && lit(frame, 2);
+        if shown { WHITE[0] } else { BLACK[0] }
+    });
+    for result in &analysis.results {
+        assert!(!result.failures.is_empty(), "{:?}", result.rule_set.id);
+    }
+    assert_eq!(warned(&analysis), []);
+}
+
+#[test]
 fn the_same_object_lit_steadily_draws_none() {
-    for step in [15, 58] {
+    // At 62 columns a frame it passes each place almost 3 times a second. From 63 on it passes some
+    // places more often than that, and they fail on their own.
+    for step in (15..55).step_by(8).chain(55..=62) {
         let object = Object {
             step: (step, 0),
             ..Object::ACROSS
@@ -164,7 +195,7 @@ fn the_same_flash_standing_still_fails_and_draws_none() {
 }
 
 #[test]
-fn a_flash_that_stands_still_and_then_moves_fails_and_draws_a_warning() {
+fn a_flash_that_stands_still_and_then_moves_away_fails_until_it_has_left() {
     let analysis = analysis_of_grey_frames_sized(
         480,
         270,
@@ -179,6 +210,101 @@ fn a_flash_that_stands_still_and_then_moves_fails_and_draws_a_warning() {
             let steps = frame.saturating_sub(30);
             let place = object.at(steps, index % WIDTH, index / WIDTH);
             let shown = place.is_some() && lit(frame, 4);
+            if shown { WHITE[0] } else { BLACK[0] }
+        },
+        &RULE_SETS,
+    );
+    for result in &analysis.results {
+        let id = result.rule_set.id;
+        let by_pixel = &result.failures[0];
+        assert_ne!(by_pixel.limit, Limit::MovingFlashes, "{id:?}");
+        // The count of flashes that move takes over from that of each pixel. The relaxed tier of
+        // the NHK/JBA guideline allows them, so it warns.
+        let last = result.failures.last().expect("a failure");
+        let moves_on = id != RuleSetId::NhkJba;
+        assert_eq!(last.limit == Limit::MovingFlashes, moves_on, "{id:?}");
+        if moves_on {
+            assert!(last.end.frame > by_pixel.end.frame + 30, "{result:?}");
+        }
+        assert_eq!(moving(&analysis, id).is_empty(), moves_on, "{id:?}");
+    }
+}
+
+#[test]
+fn a_pan_over_wide_bars_passes() {
+    // White bars and the gaps between them, in columns, and how far they slide on each frame. Each
+    // place flashes 2.4 to 2.9 times a second.
+    let pans: [(&[u64], u64); 6] = [
+        (&[226, 246], 38),
+        (&[236, 264], 41),
+        (&[274, 296], 54),
+        (&[423, 450], 77),
+        (&[137, 428, 330, 99], 40),
+        (&[474, 272, 389, 428], 73),
+    ];
+    for (bars, step) in pans {
+        let period: u64 = bars.iter().sum();
+        assert_passes(&analysis(|frame, column, _| {
+            let mut left = (column + step * frame) % period;
+            let bar = bars.iter().position(|&width| {
+                let inside = left < width;
+                left = left.saturating_sub(width);
+                inside
+            });
+            let white = bar.expect("a bar or a gap").is_multiple_of(2);
+            if white { WHITE[0] } else { BLACK[0] }
+        }));
+    }
+}
+
+#[test]
+fn a_small_flash_over_a_fast_pan_fails_the_rule_sets_that_measure_a_window() {
+    // Grey bars of 240 columns, 240 apart, slide 32 columns to the left on each frame, and a patch
+    // over 9.9% of the frame moves 16 to the right. The strips that the pan darkens are nearly as
+    // large as the patch and lie beside it, but have another shape.
+    let over_the_pan = |patch: fn(u64) -> u16| {
+        let code = |frame: u64, index: u64| {
+            let (column, row) = (index % WIDTH, index / WIDTH);
+            let left = 32 + 16 * frame;
+            if (left..left + 80).contains(&column) && (64..224).contains(&row) {
+                patch(frame)
+            } else if (column + 32 * frame) % 480 < 240 {
+                188
+            } else {
+                BLACK[0]
+            }
+        };
+        // Before the pan and the patch together change one pixel more than six times a second.
+        analysis_of_grey_frames_sized(480, 270, 20, code, &RULE_SETS)
+    };
+    let flash = over_the_pan(|frame| if lit(frame, 2) { WHITE[0] } else { BLACK[0] });
+    for result in &flash.results {
+        let id = result.rule_set.id;
+        let limits: Vec<Limit> = result
+            .failures
+            .iter()
+            .map(|failure| failure.limit)
+            .collect();
+        if WINDOWED.contains(&id) {
+            assert_eq!(limits, [Limit::MovingFlashes], "{id:?}");
+        } else {
+            assert_eq!(limits, [], "{id:?}");
+        }
+    }
+    assert_passes(&over_the_pan(|_| WHITE[0]));
+}
+
+#[test]
+fn a_flash_that_stands_still_and_then_jumps_fails_and_draws_a_warning() {
+    let analysis = analysis_of_grey_frames_sized(
+        480,
+        270,
+        92,
+        |frame, index| {
+            // Still for a second, then a jump before each flash.
+            let steps = frame.saturating_sub(30).div_ceil(4);
+            let place = Object::JUMPING.at(steps, index % WIDTH, index / WIDTH);
+            let shown = place.is_some() && lit(frame, 2);
             if shown { WHITE[0] } else { BLACK[0] }
         },
         &RULE_SETS,
@@ -204,7 +330,7 @@ fn a_warning_inside_a_luminance_flash_failure_is_dropped() {
             let light = column >= 420 && row < 70;
             let object = (15..60).contains(&frame)
                 && column < 420
-                && Object::ACROSS.at(frame - 15, column, row).is_some();
+                && Object::JUMPING.at(frame / 4, column, row).is_some();
             let shown = (light || object) && lit(frame, 2);
             if shown { WHITE[0] } else { BLACK[0] }
         },
@@ -224,11 +350,11 @@ fn a_warning_inside_a_luminance_flash_failure_is_dropped() {
 fn the_direction_of_the_movement_does_not_matter() {
     let down = Object {
         size: (WIDTH, 81),
-        step: (0, 9),
+        step: (0, 90),
     };
     let across_and_down = Object {
         size: (180, 220),
-        step: (18, 1),
+        step: (180, 12),
     };
     for (object, name) in [(down, "down"), (across_and_down, "across and down")] {
         let analysis = flashing(object, BLACK[0]);
@@ -247,7 +373,7 @@ fn texture(column: u64, row: u64, brightest: u16) -> u16 {
 #[test]
 fn a_moving_flash_is_found_over_a_background_that_moves_too() {
     let analysis = analysis(|frame, column, row| {
-        match Object::ACROSS.at(frame, column, row) {
+        match Object::JUMPING.at(frame / 4, column, row) {
             Some(_) if lit(frame, 2) => WHITE[0],
             Some(_) => BLACK[0],
             // Too dark for a critical difference of its own.
@@ -276,8 +402,8 @@ fn an_object_that_changes_between_red_and_black_draws_a_warning() {
         let shown = colour[usize::from(!lit(frame, 2))];
         let samples = (0..WIDTH * HEIGHT)
             .flat_map(|index| {
-                Object::ACROSS
-                    .at(frame, index % WIDTH, index / WIDTH)
+                Object::JUMPING
+                    .at(frame / 4, index % WIDTH, index / WIDTH)
                     .map_or(BLACK, |_| shown)
             })
             .collect();
@@ -299,9 +425,9 @@ fn at(frame: u64) -> Timestamp {
 fn the_area_limits_are_a_quarter_and_for_windows_a_tenth_of_the_frame() {
     // Widths in columns of 480: 120 is the quarter and 48 the tenth.
     let narrow = |width| {
-        // It moves its width in 6 frames and stays inside the frame for all of its flashes.
+        // It lights up in three places in turn.
         analysis(move |frame, column, _| {
-            let left = width / 6 * frame.min(16);
+            let left = frame / 4 % 3 * width;
             let inside = column >= left && column < left + width;
             if inside && lit(frame, 2) && frame <= 16 {
                 WHITE[0]
@@ -323,7 +449,7 @@ fn a_window_with_a_larger_limit_than_a_tenth_of_the_frame_keeps_its_own() {
     let small = ViewingCondition::shown_at(480, 270).expect("a size above 0");
     let warns = |viewing_condition, width| {
         let frames = grey_frames_sized(480, 270, FRAMES, |frame, index| {
-            let left = width / 6 * frame.min(16);
+            let left = frame / 4 % 3 * width;
             let inside = (left..left + width).contains(&(index % WIDTH));
             let shown = inside && lit(frame, 2) && frame <= 16;
             if shown { WHITE[0] } else { BLACK[0] }
@@ -349,8 +475,7 @@ fn seven_swings_in_a_second_draw_a_warning_and_six_do_not_at_every_frame_rate() 
     let changes = [167, 334, 500, 667, 834, 1_000, 1_167, 1_334, 1_500];
     let uneven = (milliseconds, variable_frame_times(&changes, 1_500));
     for (time_base, times) in constant.into_iter().chain([uneven]) {
-        // The object lights up or goes dark `changes` times a second. It moves 90 columns a
-        // second, so it is over each pixel for 0.8 s, and stays inside the frame.
+        // The object lights up or goes dark `changes` times a second, in three places in turn.
         let warned_at = |changes: i64| {
             let units = i64::from(time_base.denominator());
             let ticks = i64::from(time_base.numerator());
@@ -367,8 +492,9 @@ fn seven_swings_in_a_second_draw_a_warning_and_six_do_not_at_every_frame_rate() 
                 field_order: FieldOrder::Progressive,
             };
             let frames = times.iter().map(|&pts| {
-                let left = pts * ticks * 90 / units;
-                let shown = (pts * ticks * changes / units) % 2 == 0;
+                let change = pts * ticks * changes / units;
+                let left = change / 2 % 3 * 80;
+                let shown = change % 2 == 0;
                 let samples = (0..240 * 135)
                     .flat_map(|index| {
                         if shown && (left..left + 72).contains(&(index % 240)) {
@@ -421,7 +547,12 @@ fn movement_without_a_flash_draws_none() {
         }),
     ];
     for (name, code) in videos {
-        assert_eq!(warned(&analysis(code)), [], "{name}");
+        let analysis = analysis(code);
+        assert_eq!(warned(&analysis), [], "{name}");
+        for result in &analysis.results {
+            let moving = |failure: &Failure| failure.limit == Limit::MovingFlashes;
+            assert!(!result.failures.iter().any(moving), "{name}");
+        }
     }
 }
 
@@ -454,7 +585,7 @@ fn fast_flashes_that_stand_still_and_that_iso_merges_draw_none() {
 fn the_warning_says_when_and_where_and_how_much() {
     // White on frames 10, 11, 14, 15 and so on to 27, on 150 columns and rows 20 to 260.
     let analysis = analysis(|frame, column, row| {
-        let left = 30 + 15 * frame.saturating_sub(10);
+        let left = 30 + frame.saturating_sub(10) / 4 % 3 * 150;
         let inside = (left..left + 150).contains(&column) && (20..260).contains(&row);
         if inside && (10..28).contains(&frame) && lit(frame - 10, 2) {
             WHITE[0]
@@ -483,8 +614,8 @@ fn the_warning_says_when_and_where_and_how_much() {
 #[test]
 fn a_time_range_reports_the_part_inside_it() {
     let code = |frame: u64, index: u64| {
-        let shown = Object::ACROSS
-            .at(frame, index % WIDTH, index / WIDTH)
+        let shown = Object::JUMPING
+            .at(frame / 4, index % WIDTH, index / WIDTH)
             .is_some()
             && (60..120).contains(&frame)
             && lit(frame, 2);
@@ -515,9 +646,10 @@ fn a_time_range_reports_the_part_inside_it() {
     assert_eq!(warnings_in(60, 75), []);
 }
 
-/// Narrow-range 8-bit 4:2:0 frames of a coloured background and `Object::ACROSS` that flashes on
-/// it for the frames from 40 to 90, as a decoder gives them.
-fn video_frames() -> Vec<Frame> {
+/// Narrow-range 8-bit 4:2:0 frames of a coloured background and `Object::JUMPING`, or
+/// `Object::ACROSS` where `it_fails`, that flashes on it for the frames from 40 to 90, as a decoder
+/// gives them.
+fn video_frames(it_fails: bool) -> Vec<Frame> {
     let format = FrameFormat {
         width: 480,
         height: 272,
@@ -535,7 +667,12 @@ fn video_frames() -> Vec<Frame> {
             let luma = (0..WIDTH * 272)
                 .map(|index| {
                     let (column, row) = (index % WIDTH, index / WIDTH);
-                    let object = Object::ACROSS.at(frame, column, row.min(HEIGHT - 1));
+                    let row_of_object = row.min(HEIGHT - 1);
+                    let object = if it_fails {
+                        Object::ACROSS.at(frame, column, row_of_object)
+                    } else {
+                        Object::JUMPING.at(frame / 4, column, row_of_object)
+                    };
                     if object.is_some() && (40..90).contains(&frame) && lit(frame, 2) {
                         235
                     } else {
@@ -560,8 +697,13 @@ fn video_frames() -> Vec<Frame> {
 }
 
 #[test]
-fn batches_and_threads_give_the_warnings_of_single_frames() {
-    let frames = video_frames();
+fn batches_and_threads_give_the_warnings_and_failures_of_single_frames() {
+    for it_fails in [false, true] {
+        assert_every_way_is_the_same(&video_frames(it_fails), it_fails);
+    }
+}
+
+fn assert_every_way_is_the_same(frames: &[Frame], it_fails: bool) {
     let format = *frames[0].format();
     let one_by_one = |rule_sets: &[RuleSet], threads: usize| {
         let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
@@ -569,7 +711,7 @@ fn batches_and_threads_give_the_warnings_of_single_frames() {
                 analyzer.with_threads(NonZeroUsize::new(threads).expect("a thread"))
             })
             .expect("content the rule sets measure");
-        for frame in &frames {
+        for frame in frames {
             analyzer.push(frame).expect("frames in order");
         }
         analyzer.finish().expect("frames")
@@ -607,10 +749,10 @@ fn batches_and_threads_give_the_warnings_of_single_frames() {
         let expected = one_by_one(rule_sets, 1);
         assert!(
             expected.results.iter().all(|result| {
-                result
-                    .warnings
-                    .iter()
-                    .any(|warning| warning.kind == WarningKind::MovingFlash)
+                let warnings = &mut result.warnings.iter();
+                let failures = &mut result.failures.iter();
+                it_fails == failures.any(|failure| failure.limit == Limit::MovingFlashes)
+                    && it_fails != warnings.any(|warning| warning.kind == WarningKind::MovingFlash)
             }),
             "{expected:#?}"
         );
@@ -619,11 +761,9 @@ fn batches_and_threads_give_the_warnings_of_single_frames() {
             (in_batches(rule_sets), "batches"),
         ] {
             for (result, expected) in found.results.iter().zip(&expected.results) {
-                assert_eq!(
-                    result.warnings, expected.warnings,
-                    "{how}, {:?}",
-                    result.rule_set.id
-                );
+                let id = result.rule_set.id;
+                assert_eq!(result.warnings, expected.warnings, "{how}, {id:?}");
+                assert_eq!(result.failures, expected.failures, "{how}, {id:?}");
             }
         }
     }

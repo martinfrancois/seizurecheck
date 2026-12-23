@@ -199,6 +199,7 @@ impl Analyzer {
                     .as_ref()
                     .is_some_and(|tier| tier.dated_from_a_full_ring),
                 many_transitions_balanced: false,
+                moving_flash_found: false,
             };
             // A pattern rule has a detector, so the frames pushed made the timeline.
             let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
@@ -214,10 +215,12 @@ impl Analyzer {
                 tier.map_or_else(Default::default, TierState::into_spans);
             let warnings = in_order(tier_warnings, rule.extended, rule.moving, end);
             let scene = rule.scene.map(|scene| scene.spans);
+            let moving = rule.moving_count.map(|moving| moving.spans);
             let mut failures: Vec<Span> = core::iter::once(luminance)
                 .chain(tier_spans)
                 .chain([red])
                 .chain(scene)
+                .chain(moving)
                 .flat_map(|spans| spans.into_spans(boxes))
                 .collect();
             // The sort keeps the order of the kinds and limits where two
@@ -379,7 +382,22 @@ impl Found {
             mut seen,
             ..
         } = self;
-        let failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
+        let mut failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
+        // A flash that stands still breaks its limit pixel by pixel too, and is reported once. One
+        // that goes on when the pixels no longer see enough of it is reported to its end.
+        let counted_by_pixel: Vec<_> = failures
+            .iter()
+            .filter(|failure| {
+                failure.limit != Limit::MovingFlashes && flashes_of_the_failure(failure).is_some()
+            })
+            .map(|failure| (failure.start.frame, failure.end.frame))
+            .collect();
+        failures.retain(|failure| {
+            failure.limit != Limit::MovingFlashes
+                || !counted_by_pixel
+                    .iter()
+                    .any(|&(start, end)| start <= failure.start.frame && failure.end.frame <= end)
+        });
         let judged: Vec<[Timestamp; 2]> = failures
             .iter()
             .filter_map(flashes_of_the_failure)
@@ -394,6 +412,9 @@ impl Found {
         seen.many_transitions_balanced = failures
             .iter()
             .any(|failure| failure.interpretations().next().is_some());
+        seen.moving_flash_found = failures
+            .iter()
+            .any(|failure| failure.limit == Limit::MovingFlashes);
         let mut interpretations = listed_interpretations(&rule_set, &seen);
         if failures.iter().any(|failure| failure.synchronized_red)
             && interpretations.iter().any(|reading| {
@@ -455,6 +476,8 @@ struct Seen {
     /// Whether some luminance flash failure has enough of its transitions
     /// balanced to name that motion counts as flashing.
     many_transitions_balanced: bool,
+    /// Whether a flash that moves across the picture failed.
+    moving_flash_found: bool,
 }
 
 impl Seen {
@@ -515,6 +538,7 @@ impl ReliedOn {
             Self::RelaxedTier => seen.relaxed_tier,
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
             Self::ManyTransitionsBalanced => seen.many_transitions_balanced,
+            Self::MovingFlashFound => seen.moving_flash_found,
         }
     }
 }

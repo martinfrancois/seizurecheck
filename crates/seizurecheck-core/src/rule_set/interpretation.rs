@@ -87,6 +87,8 @@ pub enum ReliedOn {
     /// When enough of the transitions of a luminance flash failure are
     /// balanced, as `BalancedTransitions::name_the_interpretation` decides.
     ManyTransitionsBalanced,
+    /// When a failure was found by linking the changes of the whole frame.
+    MovingFlashFound,
 }
 
 /// A documented choice of how to measure what a standard leaves open.
@@ -199,6 +201,9 @@ pub enum LenientReading {
     /// The red share is read in the content's own primaries alone, so the
     /// second red test finds nothing.
     RedShareInOwnPrimariesAlone,
+    /// Only the count of each pixel decides, wherever the object that
+    /// flashes goes.
+    EachPixelAlone,
 }
 
 impl LenientReading {
@@ -217,6 +222,7 @@ impl LenientReading {
             Self::ScanChainsAlone => 9,
             Self::WholeFrameDotProjection => 10,
             Self::RedShareInOwnPrimariesAlone => 11,
+            Self::EachPixelAlone => 12,
         }
     }
 }
@@ -588,6 +594,18 @@ pub(crate) const MOTION_COUNTS_AS_FLASHING: Interpretation = Interpretation {
     record: "docs/adr/0140-motion-stays-in-the-flash-count.md",
     relied_on: ReliedOn::ManyTransitionsBalanced,
     lenient: Lenient::NoLenientReading,
+    applies_to: Findings::LUMINANCE_FLASHES,
+};
+
+/// The reading under which a flash on an object that moves fails, although too
+/// few pixels see enough of it.
+pub(super) const A_FLASH_THAT_MOVES_COUNTS: Interpretation = Interpretation {
+    id: "a-flash-that-moves-counts",
+    summary: "Changes that brighten and darken the picture in turn count as one row of transitions when more than half of each lies in the place of the one before, or in the place the object has moved to since. Each of them must be over the area limit on its own. So a flash on an object that moves across the picture fails, although too few pixels see enough of it. The texts limit how much of the picture changes at once and how often. They do not say whether each change must be in the same place.",
+    applied_reading: "a flash that moves across the picture counts as one flash",
+    record: "docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md",
+    relied_on: ReliedOn::MovingFlashFound,
+    lenient: Lenient::Evaluated(LenientReading::EachPixelAlone),
     applies_to: Findings::LUMINANCE_FLASHES,
 };
 

@@ -22,9 +22,10 @@ What came out:
   large: 28% for one that covers 24.0% of the frame, 44% for one that covers 30% during a pan. Counting on
   regions fails areas lit in turn. Both together add up their errors.
 
-[ADR 0462](../adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md) proposes the linking.
-Nothing in seizurecheck has changed: a moving flash still passes
-([what a pass does not cover](../what-a-pass-does-not-cover.md#moving-object-flashes)).
+[ADR 0462](../adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md) proposed the linking.
+seizurecheck now counts this way, in a form that goes further
+([ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)). [What was
+built](#what-was-built) has its results. The tables before that section are those of the measuring program.
 
 ## What the rule texts say
 
@@ -221,11 +222,61 @@ This page recommends the last one. It also covers the object that stays visible,
 alone, following finds 14 of 29 scenes against 12, but it also fails objects that cover 24.0% of the frame, areas in
 turn that share 40%, and two pans under the Trace proposal.
 
+## What was built
+
+seizurecheck adds up its own transitions in cells of 8 by 8 pixels and links them, as
+[ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md) describes. Three things differ from the
+program above. All changes of a frame in one direction also count together, so the pieces of an object behind bars add up.
+A change is also compared with an earlier one where the object would be if it went on as it last moved. And the edge of
+something that slides does not count.
+
+`run.sh built <output directory>` writes the verdicts of seizurecheck itself. 78 scenes joined the 126: lights that step
+across the picture, scrolling text, objects that move on while hidden, and a moving flash beside other lights, pans, noise
+and moving discs.
+
+Failures the count adds, out of the scenes that pass without it, for ITU-R / WCAG / the Trace proposal:
+
+| Scenes | Added | Passed without it |
+|---|---|---|
+| A, stays visible | 10 / 12 / 10 | 29 / 22 / 23 |
+| B, vanishes | 17 / 15 / 13 | 28 / 26 / 25 |
+| C, steady light | 0 / 0 / 0 | 12 / 10 / 13 |
+| D, lit in turn | 0 / 0 / 0 | 8 / 5 / 7 |
+| E, under a limit | 1 / 7 / 7 | 11 / 11 / 11 |
+| Moves on while hidden, behind bars, small, or dark on white | 5 / 11 / 11 | 19 / 17 / 16 |
+| Lights that step, sharing 0 to 40% of their width | 0 / 0 / 0 | 24 / 24 / 24 |
+| Lights that step, sharing 54% | 3 / 3 / 3 | 3 / 3 / 3 |
+| Running lights, scrolling text, steady discs and a fence that passes | 0 / 0 / 0 | 3 / 2 / 5 |
+| A moving flash with company | 6 / 2 / 2 | 6 / 2 / 2 |
+| The same company without the flash | 0 / 0 / 0 | 5 / 3 / 4 |
+
+- **Behind bars** an object that covers 30% of the frame reads as 30% and fails.
+- **Texture** decides two scenes of A that the program failed: pixel by pixel, less than a quarter of the frame changes by the
+  critical difference. They pass where they stand still too.
+- **Trace's videos:** none of the results of the 346 videos changes.
+- **A light that ramps over two frames** has to be dated at the first. Before that was so, 16 of Trace's videos failed by one
+  frame.
+- **Steady pictures that slide,** from `run.sh sweep`: 8,679 pans over bars of 40 to 475 columns of chance widths, at 6
+  to 89 columns a frame of 480. In 6,193 of them each place flashes less than 2.9 times a second. 3 of those fail WCAG by
+  the count alone, and none fails another rule set by it. If edges counted, 388 would fail WCAG and 344 the Trace proposal,
+  measured by the same sweep with `is_an_edge` in `moving_count.rs` always false.
+  Of 609 single lit objects that cross the picture at 8 to 120 columns a frame, the count fails none.
+- **Flashes over a pan,** from the same sweep: 1,500 objects of 60 to 199 columns that flash 7.5 times a second. Over black 443 fail WCAG by
+  the count alone, and 434 of those fail over a pan of grey bars too. For the Trace proposal it is 433 of 450, and for
+  ITU-R, Ofcom and ISO all 36. Counting edges would find no more. Narrower objects can be lost: one of 48 by 160
+  pixels passes over bars that slide 32 columns a frame, and would fail if edges counted. Under steady light, 1 of the 1,500 objects fails over
+  the pan, under WCAG.
+- **Footage:** no verdict changes on the 29 files of [the reference set](../reference-set/real-footage.md). The count adds
+  one failure, under WCAG, to a film that fails anyway: it closes a gap of 0.1 seconds between two failures of the count
+  per pixel at 8:10 in *Tears of Steel*.
+- **Time:** on the benchmark film of `film_speed` with 4 threads, 2.4% more time for all six rule sets and 2.0%
+  more for Ofcom alone. See [performance](../performance.md#flashes-that-move).
+
 ## What was not checked
 
 - The text of ISO 9241-391:2016.
-- The link inside seizurecheck, pixel by pixel on footage, and its cost in time.
 - Verdicts of Harding FPA or another analyser on these scenes.
-- PQ and HLG, interlaced fields, and scenes at any rate other than 30 frames a second.
+- PQ and HLG, interlaced fields, and the scenes at any rate other than 30 frames a second. The tests of seizurecheck
+  hold the limit of one second at nine rates.
 - Whether a moving flash is as hazardous as one that stands still. The two searches were short and do not show that
   no study exists.

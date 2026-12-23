@@ -783,7 +783,7 @@ fn never_calls_a_video_safe() {
 fn lists_what_seizurecheck_does_not_check_yet() {
     assert_eq!(
         json_value(&example())["not_checked"],
-        serde_json::json!(["flashes on an object that moves across the picture"])
+        serde_json::json!(["some flashes on an object that moves across the picture"])
     );
 }
 
@@ -1190,6 +1190,7 @@ fn says_whether_the_clause_of_a_failure_is_a_recommendation() {
 fn refuses_a_limit_that_does_not_fit_the_kind_of_failure() {
     let cases = [
         (FailureKind::RedFlash, Limit::RelaxedFlashes),
+        (FailureKind::RedFlash, Limit::MovingFlashes),
         (FailureKind::LuminanceFlash, Limit::SceneChanges),
         (FailureKind::SceneChange, Limit::FlashLimit),
         (FailureKind::StationaryPattern, Limit::FlashLimit),

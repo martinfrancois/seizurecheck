@@ -55,6 +55,9 @@ so a new rate or kind of content is added in one place.
 | Critical difference: 20 cd/m2, NHK/JBA's included, the darker state at 160 cd/m2, Michelson contrast 1/17 | 30 and 25: two frames' light | not timed | sRGB at both; BT.709, PQ and HLG at 25 |
 | Flash area: a quarter of the frame and one pixel more | 30 and 25: one frame's pixels | not timed | every kind at 25 |
 | WCAG and Trace windows | 30 and 25: one frame's pixels | not timed | every kind at 25 |
+| Flashes that move: seven changes that span one second and one frame less | every rate | yes | sRGB: a time |
+| Flashes that move: a quarter of the frame | 30 and 25: one frame's pixels | not timed | sRGB: a share of pixels, which the content can't move |
+| Flashes that move: a quarter of a window, more than half shared with the last change, at most half as many pixels that change the other way | 30: one frame's pixels | not timed | sRGB: a share of pixels, which the content can't move |
 | Red flash count | every rate | yes | every kind |
 | The 66 ms of a red transition under the Trace proposal: a change over the most frames that count and over one more | every rate | yes | sRGB: a time |
 | Ofcom's 9 frames read leniently as frames of the video: 9 frames apart and 8 | every rate | yes | sRGB: frames, which the content can't move |

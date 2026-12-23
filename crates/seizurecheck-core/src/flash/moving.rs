@@ -2,8 +2,9 @@
 //! the area limit more often than the flash limit allows. It draws a warning and never changes a
 //! verdict.
 //!
-//! The count behind a verdict asks how often one pixel changes, so an object that flashes while it
-//! moves away from each pixel in time stays within the limit. The lit area does not depend on
+//! The count of each pixel asks how often that pixel changes, so an object that flashes while it
+//! moves away from each pixel in time stays within the limit. The count over the whole frame, in
+//! [`super::moving_count`], finds it where its changes overlap by more than half. The lit area does not depend on
 //! where the object is: movement lights as many pixels as it darkens, a flash lights or darkens
 //! them all at once. The measure and its numbers are decided in
 //! `docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md`.

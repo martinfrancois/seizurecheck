@@ -574,7 +574,10 @@ fn counted(kind: FailureKind) -> &'static str {
 /// What a failure's area is the area of, which its limit decides.
 fn area_label(limit: &Limit) -> &'static str {
     match limit {
-        Limit::FlashLimit | Limit::RelaxedFlashes | Limit::RelaxedDuration { .. } => "Flash area",
+        Limit::FlashLimit
+        | Limit::RelaxedFlashes
+        | Limit::RelaxedDuration { .. }
+        | Limit::MovingFlashes => "Flash area",
         Limit::RelaxedStrength { .. } => "Area with a stronger run",
         Limit::SceneChanges => "Largest scene change",
         Limit::PatternArea => "Pattern area",
@@ -588,6 +591,7 @@ pub(crate) fn limit(failure: &Failure) -> Option<String> {
     match &failure.limit {
         Limit::FlashLimit | Limit::SceneChanges | Limit::PatternArea => None,
         Limit::RelaxedFlashes => Some("Limit: the flashes of the relaxed tier".to_owned()),
+        Limit::MovingFlashes => Some("Limit: flashes that move across the picture".to_owned()),
         Limit::RelaxedStrength {
             change_cd_m2,
             comparison,
@@ -691,6 +695,7 @@ fn failure_area(failure: &Failure) -> String {
         | Limit::RelaxedFlashes
         | Limit::RelaxedStrength { .. }
         | Limit::RelaxedDuration { .. }
+        | Limit::MovingFlashes
         | Limit::PatternArea => area(&failure.area),
     }
 }
@@ -990,9 +995,9 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
         WarningKind::MovingFlash => format!(
             "Possible flash on a moving object, {start} to {end}: the lit area of the picture comes \
              and goes more often than the flash limit allows, but the places that flash that often \
-             themselves are too few to count. An object can flash while it moves, or lights in \
-             different places can flash in turn. seizurecheck follows no object and can't judge \
-             this, so it doesn't change the verdict. A video without this warning can still hold \
+             themselves are too few to count. An object can flash while it jumps, or lights in \
+             different places can flash in turn. The places overlap too little for seizurecheck to \
+             judge which, so it doesn't change the verdict. A video without this warning can still hold \
              such a flash. Clause: {clause}."
         ),
         WarningKind::RelaxedTier => format!(

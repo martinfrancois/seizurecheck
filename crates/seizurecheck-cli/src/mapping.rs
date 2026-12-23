@@ -561,6 +561,16 @@ impl Mapping<'_> {
         Ok(())
     }
 
+    /// The transitions that a flash that moves may have in one second. Under a
+    /// relaxed tier it is held to the tier's count.
+    fn moving_flash_limit(&self) -> u32 {
+        self.rule_set
+            .relaxed_tier
+            .map_or(self.rule_set.luminance_flash.transition_limit(), |tier| {
+                tier.transition_limit()
+            })
+    }
+
     fn failure(&self, failure: &Failure) -> Result<report::Failure, MappingError> {
         let flash = &self.rule_set.luminance_flash;
         let transitions = |limit: u32| self.transitions(failure.transitions, limit);
@@ -601,6 +611,12 @@ impl Mapping<'_> {
                 ],
                 self.flash_area(failure)?,
             ),
+            (FlashKind::Luminance, Limit::MovingFlashes) => (
+                report::FailureKind::LuminanceFlash,
+                report::Limit::MovingFlashes,
+                vec![transitions(self.moving_flash_limit())?],
+                self.flash_area(failure)?,
+            ),
             (FlashKind::Luminance, Limit::SceneChanges) => {
                 let scene = self.scene()?;
                 (
@@ -618,7 +634,8 @@ impl Mapping<'_> {
                 Limit::RelaxedFlashes
                 | Limit::RelaxedStrength
                 | Limit::RelaxedDuration { .. }
-                | Limit::SceneChanges,
+                | Limit::SceneChanges
+                | Limit::MovingFlashes,
             ) => {
                 return Err(error(format!(
                     "a red flash of {} breaks a limit other than the flash limit, which red \
@@ -2600,6 +2617,7 @@ pub(crate) mod tests {
                 "RelaxedStrength",
                 "RelaxedDuration",
                 "SceneChanges",
+                "MovingFlashes",
             ],
         ),
         (

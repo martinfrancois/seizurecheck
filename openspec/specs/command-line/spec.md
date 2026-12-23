@@ -324,7 +324,7 @@ checked". The summary SHALL leave the interpretations and their count to the rep
 #### Scenario: What a pass does not cover
 
 - **WHEN** any video is checked
-- **THEN** the value labelled "Not checked" starts with "flashes on an object that moves across
+- **THEN** the value labelled "Not checked" starts with "some flashes on an object that moves across
   the picture" and ends with "; a pass says nothing about them"
 
 #### Scenario: An interlaced file

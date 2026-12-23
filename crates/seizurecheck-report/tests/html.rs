@@ -839,7 +839,7 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
         video(),
         default_viewing_condition(),
         vec![
-            "flashes on an object that moves across the picture".to_owned(),
+            "some flashes on an object that moves across the picture".to_owned(),
             "flashes between the two fields of an interlaced frame".to_owned(),
         ],
         vec![nhk()],
@@ -850,10 +850,13 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
     // The example fails some rule sets and names one item, the other report passes its only one
     // and names two.
     for (html, named) in [
-        (html(), "flashes on an object that moves across the picture"),
+        (
+            html(),
+            "some flashes on an object that moves across the picture",
+        ),
         (
             passing,
-            "flashes on an object that moves across the picture and flashes between the two fields of an interlaced frame",
+            "some flashes on an object that moves across the picture and flashes between the two fields of an interlaced frame",
         ),
     ] {
         assert!(
@@ -1447,7 +1450,7 @@ fn a_possible_flash_on_a_moving_object_says_that_it_cannot_be_judged() {
         words.starts_with("Possible flash on a moving object, "),
         "{words}"
     );
-    assert!(words.contains("follows no object and can't judge this"));
+    assert!(words.contains("overlap too little for seizurecheck to judge which"));
     assert!(words.contains("A video without this warning can still hold such a flash."));
     assert!(
         words.ends_with("Lit area that comes and goes: 100% of the frame (the area limit is 25%)."),
