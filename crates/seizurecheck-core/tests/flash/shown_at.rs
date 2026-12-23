@@ -231,10 +231,10 @@ fn the_rule_sets_without_a_window_keep_their_flash_verdicts() {
         assert_eq!(
             found,
             [
-                ("itu-r-bt1702-3", expected, None),
-                ("ofcom-annex-1", expected, None),
+                ("itu-r-bt1702", expected, None),
+                ("ofcom", expected, None),
                 ("iso-9241-391", expected, None),
-                ("nhk-jba-2020", expected, None),
+                ("nhk-jba", expected, None),
             ],
             "{pixels} pixels"
         );

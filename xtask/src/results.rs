@@ -441,7 +441,7 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
         let release = results(repository(), "9.9.9", None).expect("the results");
         assert_eq!(release["format_version"], 1);
         assert_eq!(
-            release["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702-3"]["verdict"],
+            release["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702"]["verdict"],
             "pass",
             "publish the verdict seizurecheck gave the Trace video"
         );
@@ -452,7 +452,7 @@ const PINNED: [(RuleSetId, u32, &str); 2] = [
                 .iter()
                 .filter(|(video, outcomes)| {
                     video.starts_with("scene_30fps_0p1rl/")
-                        && outcomes["nhk-jba-2020"]["verdict"].is_string()
+                        && outcomes["nhk-jba"]["verdict"].is_string()
                 })
                 .count(),
             12
@@ -493,20 +493,20 @@ no_verdict = "the file has no video"
     #[test]
     fn lists_verdict_changes_only_for_matching_videos_and_rule_sets() {
         let mut previous = results(repository(), "1.0.0", None).expect("the results");
-        previous["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702-3"] =
+        previous["trace"]["broadcast_30fps_inf02/f003tf01_f005ico01"]["itu-r-bt1702"] =
             json!({"verdict": "fail", "failures": ["luminance flash"]});
         previous["real_footage"]["DOD_100849516-720x406-800k.mp4"]["wcag-2-3-1"]["analysis_version"] =
             json!(8);
         previous["real_footage"]["DOD_100849516-720x406-800k.mp4 from 1:00 to 1:10"] =
             json!({"no_verdict": "the file has no video"});
-        previous["real_footage"]["removed.mp4"]["trace-2024"] = json!({"verdict": "pass"});
+        previous["real_footage"]["removed.mp4"]["trace"] = json!({"verdict": "pass"});
         let now = results(repository(), "1.1.0", Some(&previous)).expect("the results");
         assert_eq!(
             now["video_verdict_changes"],
             json!([{
                 "source": "trace",
                 "video": "broadcast_30fps_inf02/f003tf01_f005ico01",
-                "rule_set": "itu-r-bt1702-3",
+                "rule_set": "itu-r-bt1702",
                 "previous": {"verdict": "fail", "failures": ["luminance flash"]},
                 "current": {"verdict": "pass"},
             }])
@@ -540,15 +540,15 @@ no_verdict = "the file has no video"
     fn publishes_the_checked_pattern_and_rebuild_expectations() {
         let release = results(repository(), "9.9.9", None).expect("the results");
         assert_eq!(
-            release["pattern_tests"]["pairs-5"]["nhk-jba-2020"],
+            release["pattern_tests"]["pairs-5"]["nhk-jba"],
             json!({"expected_pattern_verdict": "pass"})
         );
         assert_eq!(
-            release["documented_rebuilds"]["citroen-yes-large-word-2012"]["ofcom-annex-1"],
+            release["documented_rebuilds"]["citroen-yes-large-word-2012"]["ofcom"],
             json!({"expected_verdict": "pass"})
         );
         assert_eq!(
-            release["documented_rebuilds"]["pokemon-episode-38"]["nhk-jba-2020"],
+            release["documented_rebuilds"]["pokemon-episode-38"]["nhk-jba"],
             json!({"expected_verdict": "fail", "failure_kind": "red flash"})
         );
     }

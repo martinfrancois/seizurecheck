@@ -204,13 +204,13 @@ pub fn fit(
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
                 "Allow more with --memory, such as --memory {}, or select fewer rule sets with \
-                 --standard",
+                 --rule-set",
                 // The higher estimate, so that the next run does not ask for more again.
                 enough(at_most)
             ),
             Allowed::Available(_) => {
                 "Check the file on a machine with more memory, close other programs, or select \
-                 fewer rule sets with --standard"
+                 fewer rule sets with --rule-set"
                     .to_owned()
             }
         };
@@ -233,7 +233,7 @@ pub fn fit(
              under the selected rule sets, about {} if the video flashes over much of the frame, \
              and {has}. The analysis starts; if memory runs short, the system may end it with no \
              verdict, no report and no message from seizurecheck. To make that less likely, \
-             {remedy}, or select fewer rule sets with --standard",
+             {remedy}, or select fewer rule sets with --rule-set",
             gigabytes_up(needed),
             gigabytes_up(at_most)
         ));
@@ -297,17 +297,17 @@ mod tests {
     fn each_rule_set_alone_adds_its_own_figure() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702-3", 761_344_000),
-            ("ofcom-annex-1", 813_184_000),
+            ("itu-r-bt1702", 761_344_000),
+            ("ofcom", 813_184_000),
             ("wcag-2-3-1", 471_040_000),
             ("iso-9241-391", 885_760_000),
-            ("trace-2024", 294_784_000),
-            ("nhk-jba-2020", 896_128_000),
+            ("trace", 294_784_000),
+            ("nhk-jba", 896_128_000),
         ] {
             assert_eq!(needed(1920, 1080, Some(30), &only(id)), bytes, "{id}");
         }
         // 50 + 100 + 15 = 165 bytes per pixel, under the 1,065 that all six are held to.
-        let wcag_and_trace = [only("wcag-2-3-1"), only("trace-2024")].concat();
+        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
         assert_eq!(needed(1920, 1080, Some(30), &wcag_and_trace), 502_144_000);
     }
 
@@ -328,12 +328,12 @@ mod tests {
     fn the_estimate_for_video_that_flashes_over_the_whole_frame_has_its_own_figures() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702-3", 1_134_592_000),
-            ("ofcom-annex-1", 1_248_640_000),
+            ("itu-r-bt1702", 1_134_592_000),
+            ("ofcom", 1_248_640_000),
             ("wcag-2-3-1", 740_608_000),
             ("iso-9241-391", 1_176_064_000),
-            ("trace-2024", 502_144_000),
-            ("nhk-jba-2020", 1_196_800_000),
+            ("trace", 502_144_000),
+            ("nhk-jba", 1_196_800_000),
         ] {
             assert_eq!(
                 needed_at_most(1920, 1080, Some(30), &only(id)),
@@ -342,7 +342,7 @@ mod tests {
             );
         }
         // 50 + 230 + 115 = 395 bytes per pixel.
-        let wcag_and_trace = [only("wcag-2-3-1"), only("trace-2024")].concat();
+        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag_and_trace),
             979_072_000
@@ -383,7 +383,7 @@ mod tests {
             Fit::Short(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
                  under the selected rule sets, and --memory allows 0.4 GB. Allow more with \
-                 --memory, such as --memory 1GB, or select fewer rule sets with --standard"
+                 --memory, such as --memory 1GB, or select fewer rule sets with --rule-set"
                     .to_owned()
             )
         );
@@ -399,7 +399,7 @@ mod tests {
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
                  under the selected rule sets, and 0.1 GB are available. Check the file on a \
                  machine with more memory, close other programs, or select fewer rule sets with \
-                 --standard"
+                 --rule-set"
                     .to_owned()
             )
         );
@@ -417,7 +417,7 @@ mod tests {
                  frame, and --memory allows 0.5 GB. The analysis starts; if memory runs short, \
                  the system may end it with no verdict, no report and no message from \
                  seizurecheck. To make that less likely, raise the memory limit and --memory \
-                 with it, such as --memory 1GB, or select fewer rule sets with --standard"
+                 with it, such as --memory 1GB, or select fewer rule sets with --rule-set"
                     .to_owned()
             )
         );
@@ -435,7 +435,7 @@ mod tests {
                  frame, and 0.6 GB are available. The analysis starts; if memory runs short, the \
                  system may end it with no verdict, no report and no message from seizurecheck. To \
                  make that less likely, close other programs, or select fewer rule sets with \
-                 --standard"
+                 --rule-set"
                     .to_owned()
             )
         );

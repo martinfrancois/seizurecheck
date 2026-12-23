@@ -55,7 +55,7 @@ for example audio that starts in the middle of an audio frame in a recording cut
 broadcast. seizurecheck analyses the pictures alone. An error the container reports still gives
 code 2, also when it is about the audio, because seizurecheck cannot tell which stream it is about.
 
-A rule set you did not select with `--standard` never changes the exit code.
+A rule set you did not select with `--rule-set` never changes the exit code.
 
 A pass with [warnings](#failures-limits-and-warnings) still exits 0. To check for warnings in a
 shell script, use `&&` so [jq](https://jqlang.org/manual/#invoking-jq) reads the new report only
@@ -960,7 +960,7 @@ The pictures for the report can take up to 4.3 GB more of what is free.
 To hold seizurecheck to less, for example under the limit of a service or when several checks run
 side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or
 `--memory 1500MB`. A GB is 1,000,000,000 bytes and an MB 1,000,000 bytes, as in the messages. The
-verdicts and the reports stay the same. Checking fewer rule sets with `--standard` needs less.
+verdicts and the reports stay the same. Checking fewer rule sets with `--rule-set` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
 WCAG 2.3.1. Under all six rule sets the estimate is about 35.5 GB, and the analysis needs a

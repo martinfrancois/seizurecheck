@@ -929,7 +929,7 @@ pub fn report_digest(code: Option<i32>, stdout: &str) -> Result<Option<String>, 
     }
 }
 
-/// An observation in one line, such as `itu-r-bt1702-3 pass (3), wcag-2-3-1 fail (2)`.
+/// An observation in one line, such as `itu-r-bt1702 pass (3), wcag-2-3-1 fail (2)`.
 #[must_use]
 pub fn describe(observation: &Observation) -> String {
     match observation {
@@ -1856,7 +1856,7 @@ time_ranges = [
         let now = observed(&[(
             "meadow.mp4",
             verdicts(&[
-                ("itu-r-bt1702-3", Verdict::Pass, 3),
+                ("itu-r-bt1702", Verdict::Pass, 3),
                 ("wcag-2-3-1", Verdict::Fail, 2),
             ]),
         )]);
@@ -1873,10 +1873,7 @@ time_ranges = [
 
     #[test]
     fn a_flashing_clip_may_fail_but_needs_a_finding_for_no_verdict() {
-        let failing = observed(&[(
-            "storm.webm",
-            verdicts(&[("ofcom-annex-1", Verdict::Fail, 3)]),
-        )]);
+        let failing = observed(&[("storm.webm", verdicts(&[("ofcom", Verdict::Fail, 3)]))]);
         assert_eq!(
             list("").unexplained(&clips(), &failing),
             Vec::<String>::new()
@@ -1948,7 +1945,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             verdicts(&[
                 ("wcag-2-3-1", wcag, 5),
                 // The makers expect nothing under the other rule sets.
-                ("trace-2024", Verdict::Fail, 4),
+                ("trace", Verdict::Fail, 4),
             ])
         };
         let now = observed(&[
@@ -2017,18 +2014,15 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
                 (
                     "meadow.mp4",
                     verdicts(&[
-                        ("itu-r-bt1702-3", Verdict::Pass, 3),
+                        ("itu-r-bt1702", Verdict::Pass, 3),
                         ("wcag-2-3-1", Verdict::Fail, 2),
                     ]),
                 ),
                 (
                     "clock.webp",
-                    verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
+                    verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]),
                 ),
-                (
-                    "gone.mp4",
-                    verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
-                ),
+                ("gone.mp4", verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)])),
             ]),
             &[],
         );
@@ -2036,13 +2030,13 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             (
                 "meadow.mp4",
                 verdicts(&[
-                    ("itu-r-bt1702-3", Verdict::Pass, 3),
+                    ("itu-r-bt1702", Verdict::Pass, 3),
                     ("wcag-2-3-1", Verdict::Pass, 3),
                 ]),
             ),
             (
                 "clock.webp",
-                verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]),
+                verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]),
             ),
             (
                 "storm.webm",
@@ -2055,7 +2049,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
             pinned.differences(&clips(), &results(now, &[])),
             vec![
                 "gone.mp4: pinned in docs/reference-set/real-footage-results.toml but no longer in the list".to_owned(),
-                "meadow.mp4: pinned itu-r-bt1702-3 pass (3), wcag-2-3-1 fail (2), now itu-r-bt1702-3 pass (3), wcag-2-3-1 pass (3)".to_owned(),
+                "meadow.mp4: pinned itu-r-bt1702 pass (3), wcag-2-3-1 fail (2), now itu-r-bt1702 pass (3), wcag-2-3-1 pass (3)".to_owned(),
                 "storm.webm: no result pinned in docs/reference-set/real-footage-results.toml".to_owned(),
             ]
         );
@@ -2091,7 +2085,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
                 (
                     "meadow.mp4",
                     verdicts(&[
-                        ("itu-r-bt1702-3", Verdict::Pass, 3),
+                        ("itu-r-bt1702", Verdict::Pass, 3),
                         ("wcag-2-3-1", Verdict::Fail, 2),
                     ]),
                 ),
@@ -2107,7 +2101,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
         let text = written.to_text();
         assert!(
             text.contains(
-                "\n[clips.\"meadow.mp4\"]\nitu-r-bt1702-3 = { verdict = \"pass\", analysis_version = 3 }\n"
+                "\n[clips.\"meadow.mp4\"]\nitu-r-bt1702 = { verdict = \"pass\", analysis_version = 3 }\n"
             ),
             "{text}"
         );
@@ -2122,7 +2116,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
 
     #[test]
     fn a_whole_file_whose_report_digest_differs_or_is_not_pinned_is_a_change() {
-        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
+        let passing = || verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]);
         let pinned = results(
             observed(&[
                 ("meadow.mp4", passing()),
@@ -2159,7 +2153,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
 
     #[test]
     fn recording_replaces_the_report_digests_of_the_observed_files_and_keeps_skipped_ones() {
-        let passing = || verdicts(&[("itu-r-bt1702-3", Verdict::Pass, 3)]);
+        let passing = || verdicts(&[("itu-r-bt1702", Verdict::Pass, 3)]);
         let pinned = results(
             observed(&[
                 ("meadow.mp4", passing()),
@@ -2238,7 +2232,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
     #[test]
     fn reads_the_verdicts_of_a_json_report() {
         let report = r#"{"schema_version": "1.0", "video": {"duration": null}, "rule_sets": [
-            {"id": "itu-r-bt1702-3", "verdict": "pass", "analysis_version": 3, "failures": [],
+            {"id": "itu-r-bt1702", "verdict": "pass", "analysis_version": 3, "failures": [],
              "warnings": []},
             {"id": "wcag-2-3-1", "verdict": "fail", "analysis_version": 2, "failures": [
                 {"start": {"numerator": 1, "denominator": 2}, "end": {"numerator": 1, "denominator": 1}}
@@ -2247,7 +2241,7 @@ screens = [{ screen = "480x360mm", distance = "914mm" }]
         assert_eq!(
             observation(Some(1), report, "", "/cache/meadow.mp4", "meadow.mp4"),
             Ok(verdicts(&[
-                ("itu-r-bt1702-3", Verdict::Pass, 3),
+                ("itu-r-bt1702", Verdict::Pass, 3),
                 ("wcag-2-3-1", Verdict::Fail, 2),
             ]))
         );
@@ -2600,14 +2594,14 @@ size = 30"#,
         // A warning fails nothing, and every rule set keeps its analysis version.
         let whole = report_with(&[
             (
-                "trace-2024",
+                "trace",
                 "pass",
                 12,
                 vec![],
                 vec![event((41, 1), (42, 1), 9)],
             ),
             (
-                "nhk-jba-2020",
+                "nhk-jba",
                 "fail",
                 33,
                 vec![event((2, 1), (3, 1), 9)],
@@ -2617,8 +2611,8 @@ size = 30"#,
         assert_eq!(
             whole.range_observation(range),
             Ok(verdicts(&[
-                ("trace-2024", Verdict::Pass, 12),
-                ("nhk-jba-2020", Verdict::Pass, 33),
+                ("trace", Verdict::Pass, 12),
+                ("nhk-jba", Verdict::Pass, 33),
             ]))
         );
     }
@@ -2750,7 +2744,7 @@ size = 30"#,
             ),
             // Fails the whole file only outside the range.
             (
-                "trace-2024",
+                "trace",
                 "fail",
                 12,
                 vec![event((41, 1), (42, 1), 9)],
@@ -2768,7 +2762,7 @@ size = 30"#,
         let run = |wcag: &str, failures: Vec<String>| {
             ran(report_with(&[
                 ("wcag-2-3-1", wcag, 16, failures, vec![]),
-                ("trace-2024", "pass", 12, vec![], vec![]),
+                ("trace", "pass", 12, vec![], vec![]),
             ]))
         };
         let differences = [
@@ -2786,15 +2780,15 @@ size = 30"#,
             [
                 Ok(None),
                 Ok(Some(format!(
-                    "{label}: the run gives trace-2024 pass (12), wcag-2-3-1 pass (16) and the whole file trace-2024 pass (12), wcag-2-3-1 fail (16)"
+                    "{label}: the run gives trace pass (12), wcag-2-3-1 pass (16) and the whole file trace pass (12), wcag-2-3-1 fail (16)"
                 ))),
                 Ok(Some(format!(
-                    "{label}: the run gives no verdict: error: no decoder and the whole file trace-2024 pass (12), wcag-2-3-1 fail (16)"
+                    "{label}: the run gives no verdict: error: no decoder and the whole file trace pass (12), wcag-2-3-1 fail (16)"
                 ))),
                 Ok(None),
                 Ok(None),
                 Ok(Some(format!(
-                    "{label}: the run gives trace-2024 pass (12), wcag-2-3-1 pass (16) and the whole file no verdict: error: no decoder"
+                    "{label}: the run gives trace pass (12), wcag-2-3-1 pass (16) and the whole file no verdict: error: no decoder"
                 ))),
             ]
         );
