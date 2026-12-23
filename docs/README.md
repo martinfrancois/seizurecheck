@@ -709,6 +709,8 @@ Platform, language and decoding:
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
   ADR 0440 and ADR 0562
+- [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
+  the picture size changes partway, every picture is enlarged to the size of the largest one
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
   that states no colours, such as a lossy WebP or an AVIF, is read as sRGB and not as television
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries

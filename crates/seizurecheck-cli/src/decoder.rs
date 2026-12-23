@@ -2,7 +2,7 @@
 //! verdict lists. Each names the decision record of the decoder that settles it. Why they are
 //! interpretations: `docs/adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md`.
 
-use seizurecheck_core::frame::FieldOrder;
+use seizurecheck_core::frame::{FieldOrder, Timestamp};
 use seizurecheck_decode::{
     DisplayMatrix, LeadingPictures, Notes, Options, PlayCount, VideoInfo, pixel_shape,
 };
@@ -67,6 +67,7 @@ pub fn interpretations(
     found.extend(left_out_before_the_first_random_access_picture(notes));
     found.extend(leading_pictures_left_out(notes));
     found.extend(dropped_pictures(notes));
+    found.extend(enlarged_frames(info, notes, clock));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -106,7 +107,7 @@ pub fn interpretations(
     }
     found.extend(one_of_several_streams(info));
     found.extend(picture_turned(info));
-    found.extend(pixels_made_square(info));
+    found.extend(pixels_made_square(info, notes));
     found
 }
 
@@ -164,20 +165,25 @@ fn one_of_several_streams(info: &VideoInfo) -> Option<Interpretation> {
     })
 }
 
-/// The frames whose stored time did not rise and that the decoding times placed, with where they
-/// are.
-fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation> {
-    let placed = notes.placed_frames?;
-    // A time before the first frame or too large to write leaves the place out, never the note.
+/// Where frames from `first` to `last` are, for the end of a clause. A time before the first frame
+/// or too large to write leaves the place out, never the note.
+fn place(clock: Clock, first: Timestamp, last: Timestamp) -> String {
     let time = |timestamp| {
         let seconds = clock.seconds(timestamp).ok()?;
         Some(Time::new(seconds.numerator(), seconds.denominator()).in_words())
     };
-    let place = match (time(placed.first), time(placed.last)) {
+    match (time(first), time(last)) {
         (Some(first), Some(last)) if first == last => format!(", at {first}"),
         (Some(first), Some(last)) => format!(", between {first} and {last}"),
         _ => String::new(),
-    };
+    }
+}
+
+/// The frames whose stored time did not rise and that the decoding times placed, with where they
+/// are.
+fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation> {
+    let placed = notes.placed_frames?;
+    let place = place(clock, placed.first, placed.last);
     Some(interpretation(
         "frame-times-from-the-decoding-times",
         "frame times that did not rise placed by the decoding times",
@@ -250,11 +256,12 @@ fn picture_turned(info: &VideoInfo) -> Option<Interpretation> {
 /// A pixel shape the file states that is not square, which the analysis applied by repeating
 /// whole columns or rows. A shape so near square that the stretched size rounds to the stored one
 /// repeats none and gets no interpretation.
-fn pixels_made_square(info: &VideoInfo) -> Option<Interpretation> {
+fn pixels_made_square(info: &VideoInfo, notes: &Notes) -> Option<Interpretation> {
     let stored = (info.format.width, info.format.height);
     let shape = info
         .sample_aspect_ratio
-        .filter(|&shape| pixel_shape::square_size(Some(shape), stored.0, stored.1) != stored)?;
+        .filter(|&shape| pixel_shape::square_size(Some(shape), stored.0, stored.1) != stored)
+        .or(notes.pixels_made_square)?;
     let repeated = if shape.numerator > shape.denominator {
         "columns"
     } else {
@@ -549,6 +556,26 @@ fn dropped_pictures(notes: &Notes) -> Option<Interpretation> {
     })
 }
 
+/// The frames whose picture was enlarged to the largest one the analysis read.
+fn enlarged_frames(info: &VideoInfo, notes: &Notes, clock: Clock) -> Option<Interpretation> {
+    let enlarged = notes.enlarged_frames?;
+    let place = place(clock, enlarged.first, enlarged.last);
+    Some(interpretation(
+        "pictures-of-another-size-enlarged",
+        "pictures of another size enlarged to the largest picture the analysis read",
+        format!(
+            "The picture size of the video changes. {} {} enlarged to the size of the largest \
+             picture the analysis read, {} by {} square pixels, by repeating whole columns and \
+             rows{place}. A player can show them smaller.",
+            frames(enlarged.count),
+            were(enlarged.count),
+            info.format.width,
+            info.format.height,
+        ),
+        "docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md",
+    ))
+}
+
 /// An interpretation of the decoder, with the reading it applies in the few words that the
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which seizurecheck does not do, see
@@ -604,8 +631,8 @@ mod tests {
 
     use seizurecheck_core::frame::{FieldOrder, TimeBase, Timestamp};
     use seizurecheck_decode::{
-        DroppedPictures, LeadingPictures, Notes, Options, PlacedFrames, PlayCount, Rational,
-        VideoFile, VideoInfo, ZeroStuffing,
+        DroppedPictures, EnlargedFrames, LeadingPictures, Notes, Options, PlacedFrames, PlayCount,
+        Rational, VideoFile, VideoInfo, ZeroStuffing,
     };
     use seizurecheck_report::Interpretation;
 
@@ -676,6 +703,12 @@ mod tests {
                 first: at(3_600),
                 last: at(7_200),
             }),
+            enlarged_frames: Some(EnlargedFrames {
+                count: 16,
+                first: at(3_600),
+                last: at(7_200),
+            }),
+            pixels_made_square: None,
             frame_rate_held: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
@@ -710,6 +743,7 @@ mod tests {
                 "start-before-the-first-random-access-picture-left-out",
                 "leading-pictures-left-out",
                 "pictures-dropped-at-a-sequence-start",
+                "pictures-of-another-size-enlarged",
                 "transparent-pixels-on-a-white-backdrop",
                 "animated-image-repeated-as-a-loop",
                 "frames-in-another-field-order",

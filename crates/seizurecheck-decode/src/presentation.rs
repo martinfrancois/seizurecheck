@@ -13,13 +13,6 @@ use seizurecheck_core::presentation::{
     SourcePicture, SpatialBobRepeat,
 };
 
-/// The orientation of a picture shown as stored.
-const AS_STORED: Orientation = Orientation {
-    transposed: false,
-    columns_reversed: false,
-    rows_reversed: false,
-};
-
 /// Which sequence the caller explicitly chooses to measure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Presentation {
@@ -363,7 +356,7 @@ impl PresentedVideo {
     fn shown_format(&self, format: FrameFormat) -> FrameFormat {
         let square = pixel_shape::square_size(self.shape, format.width, format.height);
         self.orientation
-            .unwrap_or(AS_STORED)
+            .unwrap_or(Orientation::AS_STORED)
             .shown_format(format, square)
     }
 
@@ -373,7 +366,7 @@ impl PresentedVideo {
         match self.orientation {
             Some(orientation) => orientation.show_square(&frame, square),
             None if square != (format.width, format.height) => {
-                AS_STORED.show_square(&frame, square)
+                Orientation::AS_STORED.show_square(&frame, square)
             }
             None => frame,
         }
