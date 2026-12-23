@@ -1,10 +1,12 @@
 //! Runs real footage through the `seizurecheck` command and compares the verdicts and report digests
 //! with the ones pinned in the repository.
 //!
-//! Two kinds of footage take part. The harmless clips of the public media repository come from
+//! Three kinds of footage take part. The harmless clips of the public media repository come from
 //! its manifest at the commit [`LIST_FILE`] pins, so the clips' digests live in that manifest
 //! alone. The footage that flashes comes from its original sources, each named in [`LIST_FILE`]
-//! by address and digest. Every file is kept in the directory [`CACHE_VARIABLE`] names, outside
+//! by address and digest. So do the clips that the makers of another analyser published with the
+//! result they expect, which is compared with seizurecheck's:
+//! `docs/adr/0490-published-test-clips-keep-the-result-their-makers-expect.md`. Every file is kept in the directory [`CACHE_VARIABLE`] names, outside
 //! the checkout, and checked by its SHA3-256 digest before each use. [`RESULTS_FILE`] pins what
 //! seizurecheck said about each clip, so a change to the analysis shows which real clips changed
 //! verdict, and the digest of the report on each whole file, so that a run on another platform
@@ -105,6 +107,8 @@ pub struct List {
     #[serde(default)]
     flashing: Vec<Flashing>,
     #[serde(default)]
+    published: Vec<Published>,
+    #[serde(default)]
     finding: Vec<Finding>,
 }
 
@@ -183,6 +187,60 @@ pub struct TimeRange {
     /// takes its verdicts from the report of its whole file.
     #[serde(default)]
     pub own_run: bool,
+}
+
+/// Test clips that the makers of another analyser published with the results they expect.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Published {
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    title: String,
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    credit: String,
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    doi: String,
+    /// The page the clips are published on.
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    page: String,
+    /// Where the makers say what they expect.
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    results: String,
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    licence: Licence,
+    /// The frame size of every clip.
+    width: u32,
+    height: u32,
+    clip: Vec<PublishedClip>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishedClip {
+    /// The name the file is kept under in the cache and known by in the results.
+    file: String,
+    url: String,
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    size: u64,
+    /// The digest the publisher states.
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    md5: String,
+    sha3_256: String,
+    /// What the clip shows, for readers.
+    #[expect(dead_code, reason = "read by people, not by the task")]
+    shows: String,
+    /// The verdict the makers expect under each rule set they name.
+    expected: BTreeMap<String, Verdict>,
+    /// The screens on which the clip is checked again, with the same expectation.
+    #[serde(default)]
+    screens: Vec<Screen>,
+}
+
+/// A screen seen from a distance, as `seizurecheck --screen` and `--distance` take them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Screen {
+    pub screen: String,
+    pub distance: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,6 +352,7 @@ struct Facts {
 pub enum Kind {
     Harmless,
     Flashing,
+    Published,
 }
 
 /// One file to check.
@@ -311,23 +370,54 @@ pub struct Clip {
     pub frames: Option<u64>,
     /// The time ranges with results of their own.
     pub time_ranges: Vec<TimeRange>,
+    /// The verdicts the makers of a published clip expect, by rule set.
+    pub expected: BTreeMap<String, Verdict>,
+    /// The screens on which the whole clip is checked again.
+    pub screens: Vec<Screen>,
 }
 
-/// What one run of seizurecheck checks: a whole clip, or one time range of it.
+/// What one run of seizurecheck checks: a whole clip, one time range of it, or the whole clip on a
+/// stated screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Part<'a> {
     pub clip: &'a Clip,
     pub range: Option<&'a TimeRange>,
+    pub screen: Option<&'a Screen>,
 }
 
 impl Part<'_> {
-    /// The name the results know the part by: the clip's name, followed for a time range by the
-    /// range.
+    /// The name the results know the part by: the clip's name, followed by the time range or by
+    /// the screen.
     #[must_use]
     pub fn name(&self) -> String {
-        match self.range {
-            None => self.clip.name.clone(),
-            Some(range) => format!("{} from {} to {}", self.clip.name, range.from, range.to),
+        let clip = &self.clip.name;
+        match (self.range, self.screen) {
+            (None, None) => clip.clone(),
+            (Some(range), _) => format!("{clip} from {} to {}", range.from, range.to),
+            (None, Some(Screen { screen, distance })) => {
+                format!("{clip} on {screen} at {distance}")
+            }
+        }
+    }
+
+    /// The name a finding gives the part by. A time range shares the findings of its clip, and a
+    /// stated screen, which can move a verdict, has its own.
+    fn finding_name(&self) -> String {
+        Self {
+            range: None,
+            ..*self
+        }
+        .name()
+    }
+
+    /// The verdict expected under `rule_set`, if any: `harmless` for a harmless clip and what the
+    /// makers expect for a published one. Footage that flashes has only the expectation of a
+    /// verdict.
+    fn expected(&self, rule_set: &str, harmless: Verdict) -> Option<Verdict> {
+        match self.clip.kind {
+            Kind::Harmless => Some(harmless),
+            Kind::Flashing => None,
+            Kind::Published => self.clip.expected.get(rule_set).copied(),
         }
     }
 
@@ -410,7 +500,7 @@ fn nanoseconds(text: &str) -> Option<u128> {
 
 impl Clip {
     /// What a run checks of this clip with seizurecheck: the whole clip, then each time range that
-    /// has a run of its own. The other ranges take their verdicts from the whole clip's report:
+    /// has a run of its own, then the clip on each stated screen. The other ranges take their verdicts from the whole clip's report:
     /// `docs/adr/0324-every-footage-file-is-checked-whole-and-its-ranges-read-from-that-report.md`.
     #[must_use]
     pub fn parts(&self) -> Vec<Part<'_>> {
@@ -419,16 +509,23 @@ impl Clip {
             .collect()
     }
 
-    /// Every part the results know of this clip: the whole clip and each of its time ranges.
+    /// Every part the results know of this clip: the whole clip, each of its time ranges and the
+    /// clip on each stated screen.
     fn every_part(&self) -> impl Iterator<Item = Part<'_>> {
-        std::iter::once(Part {
+        let whole = Part {
             clip: self,
             range: None,
-        })
-        .chain(self.time_ranges.iter().map(|range| Part {
-            clip: self,
+            screen: None,
+        };
+        let ranges = self.time_ranges.iter().map(move |range| Part {
             range: Some(range),
-        }))
+            ..whole
+        });
+        let screens = self.screens.iter().map(move |screen| Part {
+            screen: Some(screen),
+            ..whole
+        });
+        std::iter::once(whole).chain(ranges).chain(screens)
     }
 }
 
@@ -502,6 +599,20 @@ impl List {
                 }
             }
         }
+        for clip in list.published.iter().flat_map(|set| &set.clip) {
+            if !clip.url.starts_with("https://") {
+                return Err(format!(
+                    "{}: the address {:?} does not start with https://",
+                    clip.file, clip.url
+                ));
+            }
+            if clip.expected.is_empty() {
+                return Err(format!(
+                    "{}: a published clip needs the verdict its makers expect",
+                    clip.file
+                ));
+            }
+        }
         Ok(list)
     }
 
@@ -515,6 +626,8 @@ impl List {
             pixels: None,
             frames: None,
             time_ranges: Vec::new(),
+            expected: BTreeMap::new(),
+            screens: Vec::new(),
         }
     }
 
@@ -529,7 +642,7 @@ impl List {
     }
 
     /// Every clip: the harmless ones from the manifest's text, in its order, then the ones
-    /// that flash, in the list's order.
+    /// that flash and the published ones, in the list's order.
     pub fn clips(&self, manifest: &str) -> Result<Vec<Clip>, String> {
         let manifest: Manifest = serde_json::from_str(manifest)
             .map_err(|error| format!("cannot read the media manifest: {error}"))?;
@@ -548,6 +661,8 @@ impl List {
                     .map(|(width, height)| u64::from(width) * u64::from(height)),
                 frames: clip.facts.frame_count,
                 time_ranges: Vec::new(),
+                expected: BTreeMap::new(),
+                screens: Vec::new(),
             });
         }
         clips.extend(self.flashing.iter().map(|flashing| {
@@ -562,8 +677,23 @@ impl List {
                 pixels: Some(u64::from(flashing.width) * u64::from(flashing.height)),
                 frames: None,
                 time_ranges: flashing.time_ranges.clone(),
+                expected: BTreeMap::new(),
+                screens: Vec::new(),
             }
         }));
+        for set in &self.published {
+            clips.extend(set.clip.iter().map(|clip| Clip {
+                name: clip.file.clone(),
+                kind: Kind::Published,
+                urls: vec![clip.url.clone()],
+                sha3_256: clip.sha3_256.clone(),
+                pixels: Some(u64::from(set.width) * u64::from(set.height)),
+                frames: None,
+                time_ranges: Vec::new(),
+                expected: clip.expected.clone(),
+                screens: clip.screens.clone(),
+            }));
+        }
         let mut names = BTreeSet::new();
         for clip in &clips {
             if !is_name(&clip.name) || !is_digest(&clip.sha3_256) {
@@ -576,8 +706,13 @@ impl List {
                 return Err(format!("two clips are called {}", clip.name));
             }
         }
+        let parts: BTreeSet<String> = clips
+            .iter()
+            .flat_map(Clip::every_part)
+            .map(|part| part.finding_name())
+            .collect();
         for finding in &self.finding {
-            if !names.contains(finding.clip.as_str()) {
+            if !parts.contains(&finding.clip) {
                 return Err(format!(
                     "a finding names the clip {}, which is not in the list",
                     finding.clip
@@ -594,49 +729,60 @@ impl List {
         clips: &[Clip],
         observed: &BTreeMap<String, Observation>,
     ) -> Vec<String> {
-        let mut differences = BTreeSet::new();
+        let mut differences = BTreeMap::new();
         let mut checked = BTreeSet::new();
+        let mut problems = Vec::new();
         for part in clips.iter().flat_map(Clip::every_part) {
-            let clip = part.clip;
-            match observed.get(&part.name()) {
-                Some(Observation::NoVerdict { .. }) => {
-                    differences.insert((clip.name.as_str(), None));
+            let Some(observation) = observed.get(&part.name()) else {
+                continue;
+            };
+            let name = part.finding_name();
+            match observation {
+                Observation::NoVerdict { .. } => {
+                    differences.insert((name.clone(), None), None);
                 }
-                // Footage that flashes has no expected verdict, only the expectation of one.
-                Some(Observation::Verdicts(results)) if clip.kind == Kind::Harmless => {
+                Observation::Verdicts(results) => {
+                    problems.extend(
+                        part.clip
+                            .expected
+                            .keys()
+                            .filter(|rule_set| !results.contains_key(*rule_set))
+                            .map(|rule_set| {
+                                format!("{name}: the makers expect a verdict under {rule_set}, which seizurecheck did not check")
+                            }),
+                    );
                     for (rule_set, result) in results {
-                        if result.verdict != self.harmless.expected {
-                            differences.insert((clip.name.as_str(), Some(rule_set.as_str())));
+                        let expected = part.expected(rule_set, self.harmless.expected);
+                        if expected.is_some_and(|expected| expected != result.verdict) {
+                            differences.insert((name.clone(), Some(rule_set.as_str())), expected);
                         }
                     }
                 }
-                Some(Observation::Verdicts(_)) | None => {}
             }
-            if observed.contains_key(&part.name()) {
-                checked.insert(clip.name.as_str());
-            }
+            checked.insert(name);
         }
-        let known: BTreeSet<(&str, Option<&str>)> = self
+        let known: BTreeSet<(String, Option<&str>)> = self
             .finding
             .iter()
-            .map(|finding| (finding.clip.as_str(), finding.rule_set.as_deref()))
+            .map(|finding| (finding.clip.clone(), finding.rule_set.as_deref()))
             .collect();
-        let mut problems = Vec::new();
-        for (clip, rule_set) in &differences {
-            if !known.contains(&(*clip, *rule_set)) {
-                problems.push(match rule_set {
-                    None => format!(
-                        "{clip}: seizurecheck gave no verdict, and no finding in {LIST_FILE} says why"
-                    ),
-                    Some(rule_set) => format!(
-                        "{clip}: {rule_set} is not {}, and no finding in {LIST_FILE} says why",
-                        self.harmless.expected.as_str()
-                    ),
-                });
+        for (difference, expected) in &differences {
+            if known.contains(difference) {
+                continue;
             }
+            let (clip, rule_set) = difference;
+            problems.push(match rule_set.zip(*expected) {
+                None => format!(
+                    "{clip}: seizurecheck gave no verdict, and no finding in {LIST_FILE} says why"
+                ),
+                Some((rule_set, expected)) => format!(
+                    "{clip}: {rule_set} is not {}, and no finding in {LIST_FILE} says why",
+                    expected.as_str()
+                ),
+            });
         }
         for (clip, rule_set) in &known {
-            if checked.contains(clip) && !differences.contains(&(*clip, *rule_set)) {
+            if checked.contains(clip) && !differences.contains_key(&(clip.clone(), *rule_set)) {
                 problems.push(format!(
                     "{clip}: the finding about {} in {LIST_FILE} no longer matches what seizurecheck gives; remove it",
                     rule_set.unwrap_or("the missing verdict")
@@ -760,8 +906,8 @@ impl Results {
         lines
     }
 
-    /// Adds what seizurecheck said about `part`, and the digest of its report when `part` is a whole
-    /// file.
+    /// Adds what seizurecheck said about `part`, and the digest of its report unless `part` is a
+    /// time range.
     pub fn insert(
         &mut self,
         part: &Part<'_>,
@@ -1165,8 +1311,10 @@ fn check_digest(clip: &Clip, path: &Path) -> Result<(), String> {
 
 // A check needs examples that fail. Tears of Steel stays in the release run for its cost.
 // See docs/adr/0419-require-four-flashing-files-in-the-complete-check.md.
-const CHECK: [&str; 5] = [
+// The published clips are ten of two seconds each.
+const CHECK: [&str; 6] = [
     "harmless",
+    "published",
     "Lightningblackout1.webm",
     "Arm-Stroboscope_RaumZeitPiraten.mp4",
     "DOD_100849516-720x406-800k.mp4",
@@ -1174,7 +1322,7 @@ const CHECK: [&str; 5] = [
 ];
 
 /// The clips a selection names, in the order of `clips` and each once: every clip for an empty
-/// selection, the complete check for `check`, a kind for `harmless` or `flashing`, and files by name.
+/// selection, the complete check for `check`, a kind for `harmless`, `flashing` or `published`, and files by name.
 pub fn selected<'a>(clips: &'a [Clip], selection: &[String]) -> Result<Vec<&'a Clip>, String> {
     let mut names = Vec::new();
     for name in selection {
@@ -1202,6 +1350,7 @@ impl Clip {
         match name {
             "harmless" => self.kind == Kind::Harmless,
             "flashing" => self.kind == Kind::Flashing,
+            "published" => self.kind == Kind::Published,
             _ => self.name == name,
         }
     }
@@ -1218,7 +1367,7 @@ pub struct Ran {
 }
 
 /// Runs `seizurecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
-/// range, and reads what it says, its report and the report's digest.
+/// range and the options of a stated screen, and reads what it says, its report and the report's digest.
 pub fn run_seizurecheck(
     seizurecheck: &Path,
     path: &Path,
@@ -1229,6 +1378,9 @@ pub fn run_seizurecheck(
     command.args(["--threads", &threads.to_string()]);
     if let Some(range) = part.range {
         command.args(["--from", &range.from, "--to", &range.to]);
+    }
+    if let Some(screen) = part.screen {
+        command.args(["--screen", &screen.screen, "--distance", &screen.distance]);
     }
     let output = command
         .args(["--json", "-"])
@@ -1511,7 +1663,11 @@ time_ranges = [
 
     /// The part of `clip` that a run checks whole.
     fn whole_part(clip: &Clip) -> Part<'_> {
-        Part { clip, range: None }
+        Part {
+            clip,
+            range: None,
+            screen: None,
+        }
     }
 
     /// The part of `clip` that its time range at `index` makes.
@@ -1519,6 +1675,7 @@ time_ranges = [
         Part {
             clip,
             range: Some(&clip.time_ranges[index]),
+            screen: None,
         }
     }
 
@@ -1564,6 +1721,8 @@ time_ranges = [
                     pixels: Some(3840 * 2160),
                     frames: Some(482),
                     time_ranges: Vec::new(),
+                    expected: BTreeMap::new(),
+                    screens: Vec::new(),
                 },
                 Clip {
                     name: "clock.webp".to_owned(),
@@ -1573,6 +1732,8 @@ time_ranges = [
                     pixels: None,
                     frames: None,
                     time_ranges: Vec::new(),
+                    expected: BTreeMap::new(),
+                    screens: Vec::new(),
                 },
                 Clip {
                     name: "storm.webm".to_owned(),
@@ -1595,6 +1756,8 @@ time_ranges = [
                             own_run: false,
                         },
                     ],
+                    expected: BTreeMap::new(),
+                    screens: Vec::new(),
                 },
             ]
         );
@@ -1735,6 +1898,99 @@ time_ranges = [
             explained.unexplained(&clips(), &refused),
             Vec::<String>::new()
         );
+    }
+
+    /// A published clip whose makers expect a WCAG pass, checked on a stated screen as well.
+    const PUBLISHED: &str = r#"
+[[published]]
+title = "Test clips"
+credit = "Someone"
+doi = "10.1000/clips"
+page = "https://example.org/clips"
+results = "https://example.org/paper"
+licence = { name = "CC BY 4.0", url = "https://creativecommons.org/licenses/by/4.0/", statement_url = "https://example.org/clips", read_on = "2026-12-23" }
+width = 480
+height = 360
+
+[[published.clip]]
+file = "square.mp4"
+url = "https://example.org/clips/square.mp4"
+size = 40
+md5 = "d41d8cd98f00b204e9800998ecf8427e"
+sha3_256 = "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"
+shows = "a small square"
+expected = { wcag-2-3-1 = "pass" }
+screens = [{ screen = "480x360mm", distance = "914mm" }]
+"#;
+
+    const SQUARE_ON_A_SCREEN: &str = "square.mp4 on 480x360mm at 914mm";
+
+    #[test]
+    fn a_published_clip_is_checked_whole_and_on_each_stated_screen() {
+        let clips = list(PUBLISHED).clips(MANIFEST).expect("valid");
+        let names: Vec<String> = selected(&clips, &["published".to_owned()])
+            .expect("the kind is known")
+            .into_iter()
+            .flat_map(Clip::parts)
+            .map(|part| part.name())
+            .collect();
+        assert_eq!(names, ["square.mp4", SQUARE_ON_A_SCREEN]);
+    }
+
+    #[test]
+    fn a_published_clip_needs_a_finding_where_it_differs_from_what_its_makers_expect() {
+        let finding = |clip: &str| {
+            format!(
+                "{PUBLISHED}\n[[finding]]\nclip = \"{clip}\"\nrule_set = \"wcag-2-3-1\"\nnote = \"n\"\n"
+            )
+        };
+        let results = |wcag| {
+            verdicts(&[
+                ("wcag-2-3-1", wcag, 5),
+                // The makers expect nothing under the other rule sets.
+                ("trace-2024", Verdict::Fail, 4),
+            ])
+        };
+        let now = observed(&[
+            ("square.mp4", results(Verdict::Fail)),
+            (SQUARE_ON_A_SCREEN, results(Verdict::Pass)),
+        ]);
+        let unexplained = |text: &str| {
+            let list = list(text);
+            let clips = list.clips(MANIFEST).expect("valid");
+            list.unexplained(&clips, &now)
+        };
+        let missing = "square.mp4: wcag-2-3-1 is not pass, and no finding in docs/reference-set/real-footage.toml says why";
+        let stale = format!(
+            "{SQUARE_ON_A_SCREEN}: the finding about wcag-2-3-1 in docs/reference-set/real-footage.toml no longer matches what seizurecheck gives; remove it"
+        );
+        assert_eq!(unexplained(PUBLISHED), [missing]);
+        assert_eq!(unexplained(&finding("square.mp4")), Vec::<String>::new());
+        assert_eq!(unexplained(&finding(SQUARE_ON_A_SCREEN)), [missing, &stale]);
+        // A rule set that no report has would leave the clip compared with nothing.
+        let unknown = PUBLISHED.replace("wcag-2-3-1", "wcag-2-3");
+        assert_ne!(unknown, PUBLISHED);
+        assert_eq!(
+            unexplained(&unknown),
+            ["square.mp4", SQUARE_ON_A_SCREEN].map(|run| format!(
+                "{run}: the makers expect a verdict under wcag-2-3, which seizurecheck did not check"
+            ))
+        );
+    }
+
+    #[test]
+    fn refuses_a_published_clip_without_an_expected_verdict_or_an_https_address() {
+        for (from, to) in [
+            ("{ wcag-2-3-1 = \"pass\" }", "{}"),
+            (
+                "https://example.org/clips/square",
+                "http://example.org/square",
+            ),
+        ] {
+            let text = list_text(&PUBLISHED.replace(from, to));
+            let problem = List::parse(&text).expect_err("the clip is refused");
+            assert!(problem.starts_with("square.mp4: "), "{problem}");
+        }
     }
 
     #[test]
@@ -2696,6 +2952,8 @@ size = 30"#,
             pixels: Some(1920 * 1080),
             frames: Some(482),
             time_ranges: Vec::new(),
+            expected: BTreeMap::new(),
+            screens: Vec::new(),
         };
         let fence = Clip {
             pixels: Some(1920 * 1080),
@@ -2754,6 +3012,8 @@ size = 30"#,
                     own_run: true,
                 })
                 .collect(),
+            expected: BTreeMap::new(),
+            screens: Vec::new(),
         };
         let parts: Vec<Part<'_>> = (0..clip.time_ranges.len())
             .map(|index| range_part(&clip, index))
@@ -2835,6 +3095,8 @@ size = 30"#,
             pixels: Some(3),
             frames: Some(1),
             time_ranges: vec![range.clone()],
+            expected: BTreeMap::new(),
+            screens: Vec::new(),
         };
         let later = Clip {
             pixels: Some(1),
