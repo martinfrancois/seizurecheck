@@ -71,7 +71,7 @@ fn the_option_table_names_every_option_of_the_help_and_no_other() {
         })
         .map(|word| word.trim_end_matches(',').to_owned())
         .collect();
-    assert!(options.contains("--standard"), "{help}");
+    assert!(options.contains("--rule-set"), "{help}");
 
     assert_eq!(
         first_column(&repository_file("README.md"), "### Options"),
@@ -83,7 +83,7 @@ fn the_option_table_names_every_option_of_the_help_and_no_other() {
 fn the_rule_set_table_names_every_identifier_of_the_help_and_no_other() {
     let help = help();
     let identifiers: BTreeSet<String> = help
-        .split_once("Rule sets, each checked unless --standard selects some:\n")
+        .split_once("Rule sets, each checked unless --rule-set selects some:\n")
         .expect("the help lists the rule sets")
         .1
         .lines()
@@ -259,7 +259,7 @@ fn the_demo_clips_keep_their_verdicts() {
     let rule_sets = failure_kinds(&json(&teaser));
     assert_eq!(rule_sets.len(), 6, "{rule_sets:?}");
     for (id, kinds) in rule_sets {
-        let expected: &[&str] = if ["wcag-2-3-1", "trace-2024"].contains(&id.as_str()) {
+        let expected: &[&str] = if ["wcag-2-3-1", "trace"].contains(&id.as_str()) {
             &["luminance_flash", "red_flash"]
         } else {
             &["luminance_flash"]

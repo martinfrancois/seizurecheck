@@ -268,7 +268,7 @@ JSON and HTML output enabled, measured 2026-12-17):
 
 | Rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Exit code |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Ofcom Annex 1 (`--standard ofcom-annex-1`) | 12m05.83s (725.83 s) | 247.99 | 11,418.5 core-s | 15.73 | 1 |
+| Ofcom Annex 1 (`--rule-set ofcom`) | 12m05.83s (725.83 s) | 247.99 | 11,418.5 core-s | 15.73 | 1 |
 | All six rule sets | 14m53.78s (893.78 s) | 201.39 | 18,606.8 core-s | 20.82 | 1 |
 
 Both runs matched the reference JSON reports byte for byte (3,920,858 bytes for
@@ -320,7 +320,7 @@ and verify byte-identical reports on a Linux machine:
    bin="$PWD/target/perfbin/seizurecheck" # or target/release/seizurecheck for a native build
    film=/path/to/Dominion_2018_1080p.mp4
 
-   /usr/bin/time -v "$bin" --threads 24 --standard ofcom-annex-1 \
+   /usr/bin/time -v "$bin" --threads 24 --rule-set ofcom \
      --json "$out/ofcom.json" --html "$out/ofcom.html" "$film"
 
    /usr/bin/time -v "$bin" --threads 24 \
@@ -357,7 +357,7 @@ one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon 
 The HD rate gives little guidance for those inputs.
 
 To measure the cost of selecting all six rule sets, run the CLI twice on the same file
-with both reports enabled. Add `--standard ofcom-annex-1` only to the second command.
+with both reports enabled. Add `--rule-set ofcom` only to the second command.
 On 6,512 frames from *Dominion*, one experimental build took 74.430 s for all six and
 42.094 s for Ofcom alone. The extra rules added 77% on these excerpts. The sample covers
 the first 100 seconds, 100 seconds starting at second 1,000 and 60 seconds starting at

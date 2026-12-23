@@ -91,18 +91,20 @@ pub enum RuleSetId {
 }
 
 impl RuleSetId {
-    /// The identifier the command line takes and the reports write. It stays
-    /// the same between releases, and it changes only with the edition of
-    /// the text, because scripts select rule sets by it.
+    /// The identifier the command line takes and the reports write. It names
+    /// the document and the rule, and means the current edition, so a script
+    /// that selects a rule set by it keeps working when the standard gets a
+    /// newer edition. [`RuleSet::edition`] names the edition. Why:
+    /// `docs/adr/0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md`.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::ItuRBt1702 => "itu-r-bt1702-3",
-            Self::OfcomAnnex1 => "ofcom-annex-1",
+            Self::ItuRBt1702 => "itu-r-bt1702",
+            Self::OfcomAnnex1 => "ofcom",
             Self::Iso9241_391 => "iso-9241-391",
             Self::Wcag2_3_1 => "wcag-2-3-1",
-            Self::Trace2024 => "trace-2024",
-            Self::NhkJba => "nhk-jba-2020",
+            Self::Trace2024 => "trace",
+            Self::NhkJba => "nhk-jba",
         }
     }
 

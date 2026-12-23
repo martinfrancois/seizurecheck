@@ -178,12 +178,12 @@ time_ranges = [
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "itu-r-bt1702-3"
+rule_set = "itu-r-bt1702"
 note = "Scrolling credits: 34.9% of the frame from 0.92 s, at least 7 transitions in a second. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "ofcom-annex-1"
+rule_set = "ofcom"
 note = "Scrolling credits: 37.8% of the frame from 0.83 s. No flash on screen. Issue #37."
 
 [[finding]]
@@ -198,17 +198,17 @@ note = "Scrolling credits: 47.8% of the window from 0.79 s. No flash on screen. 
 
 [[finding]]
 clip = "tears-of-steel-credits-crawl.mov"
-rule_set = "nhk-jba-2020"
+rule_set = "nhk-jba"
 note = "Scrolling credits: runs above 40 cd/m2 on 34.6% of the frame from 0.91 s, past the strength of the relaxed tier, and past the duration limit of 2 s from 2.04 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "itu-r-bt1702-3"
+rule_set = "itu-r-bt1702"
 note = "Tracking shot past railings and facades: 26.6% of the frame from 7.96 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "ofcom-annex-1"
+rule_set = "ofcom"
 note = "Tracking shot past railings and facades: 31.9% of the frame from 7.71 s. No flash on screen. Issue #37."
 
 [[finding]]
@@ -223,12 +223,12 @@ note = "Tracking shot past railings and facades: 81.0% of the window from 6.96 s
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "Tracking shot past railings and facades: 4.6% of the frame from 7.5 s. No flash on screen. Issue #37."
 
 [[finding]]
 clip = "tears-of-steel-street-pan.mov"
-rule_set = "nhk-jba-2020"
+rule_set = "nhk-jba"
 note = "Tracking shot past railings and facades: runs above 40 cd/m2 on 26.4% of the frame from 7.95 s, past the strength of the relaxed tier. No flash on screen. Issue #37."
 
 [[finding]]
@@ -243,12 +243,12 @@ note = "A butterfly beats its wings in front of the rabbit: 43.4% of the window 
 
 [[finding]]
 clip = "big-buck-bunny-meadow-1080p60.mp4"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "The same butterfly: up to 1.1% of the frame. Issue #37."
 
 [[finding]]
 clip = "big-buck-bunny-forest-2160p60.mp4"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "A swinging branch and a bird in the forest: 1.1% of the frame at 2.32 s. No flash on screen. Issue #37."
 
 [[finding]]
@@ -258,7 +258,7 @@ note = "A bow and arrow move through a close-up before the fade: 29.3% of the wi
 
 [[finding]]
 clip = "big-buck-bunny-fade-to-black-1080p30.mp4"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "The same bow and arrow: 143 and 276 pixels. Issue #37."
 
 [[finding]]
@@ -268,7 +268,7 @@ note = "A handheld pan past a white car: up to 65.4% of the window from 0.76 s. 
 
 [[finding]]
 clip = "car-park-portrait-25fps.mpg"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "The same pan: 355 pixels from 4.32 s and 655 from 4.8 s, of 921,600, since a change over two frames counts. No flash on screen. Issue #37."
 
 [[finding]]
@@ -283,5 +283,5 @@ note = "The spoked wheel of the cart turns in the lower left: 72.2% of the windo
 
 [[finding]]
 clip = "dog-cart-1947-4x3.mpg"
-rule_set = "trace-2024"
+rule_set = "trace"
 note = "The same wheel: 0.4% of the frame from 3.23 s. No flash on screen. Issue #37."

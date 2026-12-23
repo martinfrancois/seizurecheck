@@ -79,7 +79,7 @@ fn lights(group: u32) -> Picture {
 /// Runs the NHK/JBA guideline on `video` and gives the exit code, the JSON report, the HTML
 /// report and the summary of one run each.
 fn nhk_jba(directory: &Path, video: &Path) -> (Option<i32>, Value, String, String) {
-    run(directory, video, &["--standard", "nhk-jba-2020"])
+    run(directory, video, &["--rule-set", "nhk-jba"])
 }
 
 fn run(directory: &Path, video: &Path, options: &[&str]) -> (Option<i32>, Value, String, String) {
@@ -131,11 +131,11 @@ fn a_report_discloses_first_member_run_dating_without_claiming_pass_dependence()
     one_frame_rise[6] = 0;
     let without_prior_rise = two_frame_rise[10..].to_vec();
     let rules = [
-        "itu-r-bt1702-3",
-        "ofcom-annex-1",
+        "itu-r-bt1702",
+        "ofcom",
         "wcag-2-3-1",
         "iso-9241-391",
-        "trace-2024",
+        "trace",
     ];
     let selected = rules.join(",");
     for (name, mut levels, expected, code) in [
@@ -150,7 +150,7 @@ fn a_report_discloses_first_member_run_dating_without_claiming_pass_dependence()
         let path = directory.join(format!("{name}.png"));
         write_apng(&path, 30, frames.iter());
         let (actual_code, report, html, summary) =
-            run(&directory, &path, &["--standard", &selected]);
+            run(&directory, &path, &["--rule-set", &selected]);
         assert_eq!(actual_code, Some(code), "{name}: {summary}");
         for id in rules {
             let entry = rule_set(&report, id);
@@ -204,7 +204,7 @@ fn a_pass_through_the_relaxed_tier_is_a_warning() {
     let (code, report, html, summary) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(0), "{summary}");
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     assert_eq!(entry["verdict"], "pass");
     let warnings = entry["warnings"].as_array().expect("a list");
     assert!(!warnings.is_empty(), "{entry}");
@@ -264,7 +264,7 @@ fn the_report_explains_why_one_red_transition_rules_out_the_relaxed_tier() {
     let (code, report, html, summary) = nhk_jba(&directory, &path);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     let failures = entry["failures"].as_array().expect("a list");
     // The animation repeats every 3.25 seconds. The same flash fails on each pass.
     assert_eq!(failures.len(), 3, "{failures:?}");
@@ -318,7 +318,7 @@ fn a_relaxed_tier_warning_under_a_fail_speaks_of_its_flashing_and_not_of_the_vid
     let (code, report, html, summary) = nhk_jba(&directory, &path);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     assert_eq!(entry["verdict"], "fail");
     assert!(!failures(entry, "relaxed_strength").is_empty(), "{entry}");
     let warning = entry["warnings"]
@@ -370,7 +370,7 @@ fn flashing_too_strong_for_the_relaxed_tier_names_the_strength_limit() {
     let (code, report, html, summary) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     let strong = failures(entry, "relaxed_strength");
     assert!(!strong.is_empty(), "{entry}");
     let failure = strong[0];
@@ -433,7 +433,7 @@ fn flashing_too_fast_for_the_relaxed_tier_counts_against_ten_transitions() {
     let (code, report, html, _) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1));
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     let fast = failures(entry, "relaxed_flashes");
     assert!(!fast.is_empty(), "{entry}");
     assert_eq!(
@@ -469,7 +469,7 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
     let (code, report, html, summary) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1));
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     let long = failures(entry, "relaxed_duration");
     assert!(!long.is_empty(), "{entry}");
     let failure = long[0];
@@ -521,7 +521,7 @@ fn scene_changes_fail_with_their_count_and_the_largest_scene_change() {
     let (code, report, html, summary) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1));
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     let scenes = failures(entry, "scene_changes");
     assert!(!scenes.is_empty(), "{entry}");
     let failure = scenes[0];
@@ -585,7 +585,7 @@ fn failures_of_one_kind_that_overlap_split_the_count_line() {
     let (code, report, _, _) = nhk_jba(&directory, &video);
 
     assert_eq!(code, Some(1));
-    let entry = rule_set(&report, "nhk-jba-2020");
+    let entry = rule_set(&report, "nhk-jba");
     assert!(!failures(entry, "relaxed_strength").is_empty(), "{entry}");
     assert!(!failures(entry, "relaxed_flashes").is_empty(), "{entry}");
     let stretches: Vec<&Value> = entry["transition_counts"]
@@ -628,13 +628,7 @@ fn pattern_verdicts(test: &str, pictures: &[(Picture, (u16, u16))]) -> [String; 
     }
     apng.finish();
     let (_, report, _, summary) = run(&directory, &video, &[]);
-    [
-        "itu-r-bt1702-3",
-        "ofcom-annex-1",
-        "iso-9241-391",
-        "nhk-jba-2020",
-    ]
-    .map(|id| {
+    ["itu-r-bt1702", "ofcom", "iso-9241-391", "nhk-jba"].map(|id| {
         let verdict = &rule_set(&report, id)["verdict"];
         verdict
             .as_str()
@@ -672,10 +666,10 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
 
     assert_eq!(code, Some(1), "{summary}");
     for (id, recommendation) in [
-        ("itu-r-bt1702-3", false),
-        ("ofcom-annex-1", false),
+        ("itu-r-bt1702", false),
+        ("ofcom", false),
         ("iso-9241-391", true),
-        ("nhk-jba-2020", false),
+        ("nhk-jba", false),
     ] {
         let entry = rule_set(&report, id);
         assert_eq!(entry["verdict"], "fail", "{id}");
@@ -706,7 +700,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
             "{id}"
         );
     }
-    for id in ["wcag-2-3-1", "trace-2024"] {
+    for id in ["wcag-2-3-1", "trace"] {
         let entry = rule_set(&report, id);
         assert_eq!(entry["verdict"], "pass", "{id}");
         assert_eq!(entry["pattern_rule"], false, "{id}");
@@ -756,7 +750,7 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
     let stated = ["--screen", "480x270mm", "--distance", "864mm"];
     let (code, report, html, summary) = run(&directory, &video, &stated);
     assert_eq!(code, Some(1), "{summary}");
-    let failure = &failures(rule_set(&report, "itu-r-bt1702-3"), "pattern_area")[0];
+    let failure = &failures(rule_set(&report, "itu-r-bt1702"), "pattern_area")[0];
     let period = &failure["pattern"]["shortest_period"];
     assert_eq!(period["cycles_per_degree"].as_f64(), Some(2.011));
     // The key is there and holds null.
@@ -783,7 +777,7 @@ fn a_pattern_on_a_screen_stated_by_its_diagonal_gives_both_figures() {
     let diagonal = ["--screen", "24in", "--distance", "70cm"];
     let (code, report, html, summary) = run(&directory, &video, &diagonal);
     assert_eq!(code, Some(1), "{summary}");
-    let failure = &failures(rule_set(&report, "itu-r-bt1702-3"), "pattern_area")[0];
+    let failure = &failures(rule_set(&report, "itu-r-bt1702"), "pattern_area")[0];
     let period = &failure["pattern"]["shortest_period"];
     assert_eq!(
         period["cycles_per_degree"].as_f64(),
@@ -816,10 +810,10 @@ fn a_pattern_shown_for_less_than_half_a_second_is_a_warning() {
         .collect();
     write_apng(&video, 20, frames.iter());
 
-    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
 
     assert_eq!(code, Some(0), "{summary}");
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     let warning = &entry["warnings"][0];
     assert_eq!(warning["kind"], "short_pattern", "{entry}");
     assert_eq!(
@@ -880,13 +874,13 @@ fn flashing_near_the_limit_for_long_is_a_warning_of_extended_flashing() {
         [
             ("iso-9241-391", "5.2.4"),
             ("iso-9241-391", "5.2.4"),
-            ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
-            ("itu-r-bt1702-3", "Annex 1, Guideline 1"),
-            ("ofcom-annex-1", "Annex 1, paragraph 2"),
-            ("ofcom-annex-1", "Annex 1, paragraph 2"),
+            ("itu-r-bt1702", "Annex 1, Guideline 1"),
+            ("itu-r-bt1702", "Annex 1, Guideline 1"),
+            ("ofcom", "Annex 1, paragraph 2"),
+            ("ofcom", "Annex 1, paragraph 2"),
         ]
     );
-    let warning = &rule_set(&report, "itu-r-bt1702-3")["warnings"][0];
+    let warning = &rule_set(&report, "itu-r-bt1702")["warnings"][0];
     assert_eq!(warning["area"]["share"], 0.5);
     assert_eq!(warning["area"]["limit"], 0.25);
     assert!(html.contains("Extended flashing, 0:0"), "{html}");
@@ -923,11 +917,11 @@ fn a_flash_on_an_object_that_jumps_is_a_warning_in_every_report() {
     assert_eq!(code, Some(0), "{summary}");
     for (id, limit) in [
         ("wcag-2-3-1", 0.1),
-        ("trace-2024", 0.1),
+        ("trace", 0.1),
         ("iso-9241-391", 0.25),
-        ("itu-r-bt1702-3", 0.25),
-        ("ofcom-annex-1", 0.25),
-        ("nhk-jba-2020", 0.25),
+        ("itu-r-bt1702", 0.25),
+        ("ofcom", 0.25),
+        ("nhk-jba", 0.25),
     ] {
         let result = rule_set(&report, id);
         assert_eq!(result["verdict"], "pass", "{id}");
@@ -988,10 +982,10 @@ fn a_failure_that_rests_on_an_interpretation_alone_says_so_in_every_report() {
     // video, they would pass.
     let path = flashes_apart(&directory, 9);
 
-    let (code, report, html, summary) = run(&directory, &path, &["--standard", "ofcom-annex-1"]);
+    let (code, report, html, summary) = run(&directory, &path, &["--rule-set", "ofcom"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "ofcom-annex-1");
+    let entry = rule_set(&report, "ofcom");
     assert_eq!(entry["verdict"], "fail");
     assert_eq!(entry["verdict_under_lenient_readings"], "pass");
     let failure = &entry["failures"][0];
@@ -1037,10 +1031,10 @@ fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
     let video = directory.join("moving.apng");
     write_apng(&video, 30, pictures.iter());
 
-    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     assert_eq!(entry["verdict_under_lenient_readings"], "pass");
     let failure = &entry["failures"][0];
     assert_eq!(failure["kind"], "luminance_flash");
@@ -1069,11 +1063,11 @@ fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
     );
 
     // The rule sets that measure a window report the whole window, not the cells it was read on.
-    let windowed = ["--standard", "wcag-2-3-1", "--standard", "trace-2024"];
+    let windowed = ["--rule-set", "wcag-2-3-1", "--rule-set", "trace"];
     let (code, report, _, summary) = run(&directory, &video, &windowed);
 
     assert_eq!(code, Some(1), "{summary}");
-    for id in ["wcag-2-3-1", "trace-2024"] {
+    for id in ["wcag-2-3-1", "trace"] {
         let failure = &rule_set(&report, id)["failures"][0];
         assert_eq!(failure["limit"]["type"], "moving_flashes", "{failure}");
     }
@@ -1086,10 +1080,10 @@ fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_o
     // decoder repeats an animated image as a loop, a reading seizurecheck does not evaluate.
     let path = flashes_apart(&directory, 8);
 
-    let (code, report, html, summary) = run(&directory, &path, &["--standard", "ofcom-annex-1"]);
+    let (code, report, html, summary) = run(&directory, &path, &["--rule-set", "ofcom"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "ofcom-annex-1");
+    let entry = rule_set(&report, "ofcom");
     assert_eq!(entry["verdict_under_lenient_readings"], "fail");
     let failure = &entry["failures"][0];
     assert_eq!(failure["rests_on"], serde_json::json!([]), "{failure}");
@@ -1130,10 +1124,10 @@ fn a_failure_whose_transitions_are_balanced_says_so_in_every_report() {
         16,
     );
 
-    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     let failure = &entry["failures"][0];
     assert_eq!(failure["kind"], "luminance_flash");
     let balanced = &failure["balanced_transitions"];
@@ -1205,10 +1199,10 @@ fn text_that_flashes_against_its_background_carries_the_note_in_every_report() {
         16,
     );
 
-    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     assert_eq!(entry["verdict"], "fail");
     let failure = &entry["failures"][0];
     assert_eq!(failure["balanced_transitions"]["share"], 1, "{failure}");
@@ -1261,8 +1255,8 @@ fn the_motion_note_points_at_the_stills_of_the_automatic_report() {
 
     // No --html and no --no-html: the run writes its automatic HTML report.
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         json_path.as_os_str(),
         video.as_os_str(),
@@ -1282,8 +1276,8 @@ fn without_an_html_report_the_motion_note_says_how_to_get_the_stills() {
     let json_path = directory.join("report.json");
 
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--no-html".as_ref(),
         "--json".as_ref(),
         json_path.as_os_str(),
@@ -1312,10 +1306,10 @@ fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
         16,
     );
 
-    let (code, report, html, summary) = run(&directory, &video, &["--standard", "itu-r-bt1702-3"]);
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", "itu-r-bt1702"]);
 
     assert_eq!(code, Some(1), "{summary}");
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     let failure = &entry["failures"][0];
     assert_eq!(failure["balanced_transitions"]["balanced"], 0, "{failure}");
     assert_eq!(failure["balanced_transitions"]["share"], 0);
@@ -1329,7 +1323,7 @@ fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
 /// and whether the verdict names the picture as stretched to square pixels.
 fn itu_pattern(directory: &Path, video: &Path, options: &[&str]) -> (String, Option<Value>, bool) {
     let (_, report, _, _) = run(directory, video, options);
-    let entry = rule_set(&report, "itu-r-bt1702-3");
+    let entry = rule_set(&report, "itu-r-bt1702");
     let pattern = failures(entry, "pattern_area")
         .into_iter()
         .find(|failure| failure["kind"] == "stationary_pattern")

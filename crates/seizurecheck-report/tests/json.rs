@@ -107,7 +107,7 @@ fn reports_the_iso_verdict_with_its_name_and_warning() {
 #[test]
 fn names_a_proposal_as_a_proposal() {
     let mut trace = nhk();
-    trace.id = "trace-2024".to_owned();
+    trace.id = "trace".to_owned();
     trace.name = "Trace Center 2024 proposal".to_owned();
     trace.kind = RuleSetKind::Proposal;
     let report = Report::new(
@@ -193,7 +193,7 @@ fn refuses_a_fail_without_a_failure() {
     assert_eq!(
         error,
         ReportError::VerdictContradictsFailures {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -216,7 +216,7 @@ fn refuses_a_pass_with_a_failure() {
     assert_eq!(
         error,
         ReportError::VerdictContradictsFailures {
-            rule_set: "nhk-jba-2020".to_owned()
+            rule_set: "nhk-jba".to_owned()
         }
     );
 }
@@ -266,7 +266,7 @@ fn refuses_a_warning_or_a_stretch_that_ends_before_it_starts() {
         assert_eq!(
             error,
             ReportError::EndBeforeStart {
-                rule_set: "nhk-jba-2020".to_owned()
+                rule_set: "nhk-jba".to_owned()
             }
         );
     }
@@ -311,7 +311,7 @@ fn refuses_a_failure_with_an_unlisted_interpretation() {
     assert_eq!(
         error,
         ReportError::UnlistedInterpretation {
-            rule_set: "itu-r-bt1702-3".to_owned(),
+            rule_set: "itu-r-bt1702".to_owned(),
             interpretation: "red-flash-by-the-iso-definition".to_owned()
         }
     );
@@ -335,7 +335,7 @@ fn refuses_a_warning_with_an_unlisted_interpretation() {
     assert_eq!(
         error,
         ReportError::UnlistedInterpretation {
-            rule_set: "nhk-jba-2020".to_owned(),
+            rule_set: "nhk-jba".to_owned(),
             interpretation: "relaxed-tier-in-candela".to_owned()
         }
     );
@@ -384,7 +384,7 @@ fn refuses_a_failure_that_names_an_interpretation_it_rests_on_without_saying_so(
     assert_eq!(
         refused(rule_set),
         ReportError::RestsOnNoInterpretation {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -396,7 +396,7 @@ fn refuses_a_failure_that_rests_on_a_reading_seizurecheck_does_not_evaluate() {
     assert_eq!(
         refused(rule_set),
         ReportError::LenientReadingContradictsClass {
-            rule_set: "itu-r-bt1702-3".to_owned(),
+            rule_set: "itu-r-bt1702".to_owned(),
             interpretation: "flash-area-per-pixel".to_owned()
         }
     );
@@ -406,7 +406,7 @@ fn refuses_a_failure_that_rests_on_a_reading_seizurecheck_does_not_evaluate() {
     assert_eq!(
         refused(rule_set),
         ReportError::LenientReadingContradictsClass {
-            rule_set: "itu-r-bt1702-3".to_owned(),
+            rule_set: "itu-r-bt1702".to_owned(),
             interpretation: "flash-area-per-pixel".to_owned()
         }
     );
@@ -420,7 +420,7 @@ fn refuses_a_verdict_under_the_lenient_readings_that_contradicts_the_failures() 
     assert_eq!(
         refused(rule_set),
         ReportError::LenientVerdictContradictsFailures {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
     let mut rule_set = itu();
@@ -428,7 +428,7 @@ fn refuses_a_verdict_under_the_lenient_readings_that_contradicts_the_failures() 
     assert_eq!(
         refused(rule_set),
         ReportError::LenientVerdictContradictsFailures {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -483,7 +483,7 @@ fn gives_each_rule_set_its_own_verdict_when_they_disagree() {
 
     assert_eq!(value["rule_sets"][0]["id"], "wcag-2-3-1");
     assert_eq!(value["rule_sets"][0]["verdict"], "fail");
-    assert_eq!(value["rule_sets"][1]["id"], "itu-r-bt1702-3");
+    assert_eq!(value["rule_sets"][1]["id"], "itu-r-bt1702");
     assert_eq!(value["rule_sets"][1]["verdict"], "pass");
 }
 
@@ -627,7 +627,7 @@ fn refuses_a_rule_set_given_twice() {
     assert_eq!(
         error,
         ReportError::DuplicateRuleSet {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -672,7 +672,7 @@ fn refuses_overlapping_stretches_of_one_kind() {
     assert_eq!(
         error,
         ReportError::OverlappingStretches {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -699,7 +699,7 @@ fn refuses_two_count_limits_for_one_kind() {
     assert_eq!(
         error,
         ReportError::DuplicateCountLimit {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         }
     );
 }
@@ -732,13 +732,13 @@ fn refuses_a_file_name_that_holds_a_directory() {
 #[test]
 fn errors_say_what_is_wrong() {
     let error = ReportError::UnlistedInterpretation {
-        rule_set: "itu-r-bt1702-3".to_owned(),
+        rule_set: "itu-r-bt1702".to_owned(),
         interpretation: "red-flash-by-the-iso-definition".to_owned(),
     };
 
     assert_eq!(
         error.to_string(),
-        "rule set itu-r-bt1702-3 relies on interpretation red-flash-by-the-iso-definition, which \
+        "rule set itu-r-bt1702 relies on interpretation red-flash-by-the-iso-definition, which \
          it does not list"
     );
 }
@@ -993,7 +993,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.1");
+    assert_eq!(value["schema_version"], "3.0");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1059,7 +1059,7 @@ fn refuses_a_time_range_that_a_failure_reaches_outside() {
     assert_eq!(
         report.of_time_range(range),
         Err(ReportError::OutsideTheTimeRange {
-            rule_set: "itu-r-bt1702-3".to_owned()
+            rule_set: "itu-r-bt1702".to_owned()
         })
     );
 }
@@ -1220,7 +1220,7 @@ fn refuses_a_limit_that_does_not_fit_the_kind_of_failure() {
         assert_eq!(
             error,
             ReportError::LimitContradictsKind {
-                rule_set: "itu-r-bt1702-3".to_owned(),
+                rule_set: "itu-r-bt1702".to_owned(),
                 kind,
             },
             "{kind:?} with {limit:?}"
@@ -1438,7 +1438,7 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         let expected = if fits {
             Ok(())
         } else {
-            refused("itu-r-bt1702-3")
+            refused("itu-r-bt1702")
         };
         assert_eq!(
             report(viewing_condition.clone(), vec![result]),
@@ -1462,7 +1462,7 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
     second.failures.push(later);
     assert_eq!(
         report(default_viewing_condition(), vec![wcag(), second]),
-        refused("itu-r-bt1702-3")
+        refused("itu-r-bt1702")
     );
 }
 
@@ -1518,7 +1518,7 @@ fn refuses_findings_that_do_not_fit_the_kind() {
         assert_eq!(
             error,
             ReportError::FindingsContradictKind {
-                rule_set: "itu-r-bt1702-3".to_owned()
+                rule_set: "itu-r-bt1702".to_owned()
             },
             "{case}"
         );

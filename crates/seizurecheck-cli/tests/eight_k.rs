@@ -56,8 +56,8 @@ fn write_video(path: &Path, scale: u32) {
 fn trace_report(path: &Path, scale: u32) -> Value {
     let output = seizurecheck_as_given([
         path.as_os_str(),
-        "--standard".as_ref(),
-        "trace-2024".as_ref(),
+        "--rule-set".as_ref(),
+        "trace".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
@@ -65,7 +65,7 @@ fn trace_report(path: &Path, scale: u32) -> Value {
     let report = json(&output);
     assert_eq!(report["video"]["width"], 3840 * scale);
     assert_eq!(report["video"]["height"], 2160 * scale);
-    assert_eq!(rule_set(&report, "trace-2024")["verdict"], "fail");
+    assert_eq!(rule_set(&report, "trace")["verdict"], "fail");
     report
 }
 
@@ -87,7 +87,7 @@ fn failures(report: &Value, scale: u64) -> Vec<Value> {
             }
         }
     };
-    rule_set(report, "trace-2024")["failures"]
+    rule_set(report, "trace")["failures"]
         .as_array()
         .expect("a list of failures")
         .iter()

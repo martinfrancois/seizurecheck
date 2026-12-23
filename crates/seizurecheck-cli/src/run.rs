@@ -2842,15 +2842,15 @@ mod tests {
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
             ("wcag-2-3-1", 160_029_312, 320_165_120, false),
-            ("trace-2024", 160_021_632, 320_149_760, false),
+            ("trace", 160_021_632, 320_149_760, false),
             ("iso-9241-391", 160_063_232, 320_232_960, true),
-            ("itu-r-bt1702-3", 160_054_272, 320_215_040, true),
-            ("ofcom-annex-1", 160_067_712, 320_241_920, true),
-            ("nhk-jba-2020", 160_064_512, 320_235_520, true),
+            ("itu-r-bt1702", 160_054_272, 320_215_040, true),
+            ("ofcom", 160_067_712, 320_241_920, true),
+            ("nhk-jba", 160_064_512, 320_235_520, true),
         ];
         assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
         for (id, estimate, reserve, eligible) in cases {
-            let args = ["--standard", id, "--threads", "4", "--to", "1", "video"].map(Into::into);
+            let args = ["--rule-set", id, "--threads", "4", "--to", "1", "video"].map(Into::into);
             let super::Request::Check(mut check) = super::arguments::parse(&args) else {
                 panic!("the command accepts {id}");
             };
@@ -3550,7 +3550,7 @@ mod tests {
             },
             // 24t and 12t Ofcom: set_pattern_workers upgrades from 2 to 8 (24t) and 6 (12t).
             ScheduleExpect {
-                args: &["--standard", "ofcom-annex-1", "--threads", "24", "f"],
+                args: &["--rule-set", "ofcom", "--threads", "24", "f"],
                 ram_gib: 16,
                 bounds: true,
                 ahead: 128,
@@ -3560,7 +3560,7 @@ mod tests {
                 budget: window,
             },
             ScheduleExpect {
-                args: &["--standard", "ofcom-annex-1", "--threads", "12", "f"],
+                args: &["--rule-set", "ofcom", "--threads", "12", "f"],
                 ram_gib: 16,
                 bounds: true,
                 ahead: 128,

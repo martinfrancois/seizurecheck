@@ -72,7 +72,7 @@ recording without tags, such as FFV1 in `bgr0`, already gets the sRGB curve. Che
 report names before you change a tag.
 
 Black and grey 90 (`#5A5A5A`) in turn over a whole 640 by 360 frame, 4.17 times a second, checked
-with `seizurecheck --standard wcag-2-3-1`. With the sRGB curve, grey 90 has a relative luminance
+with `seizurecheck --rule-set wcag-2-3-1`. With the sRGB curve, grey 90 has a relative luminance
 of 0.102, so a change from black to it is just over the change of 0.1 that WCAG 2.3.1 counts in
 its definition of a general flash. With BT.1886 it has 0.082.
 

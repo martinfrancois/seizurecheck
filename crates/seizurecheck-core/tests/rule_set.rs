@@ -921,11 +921,11 @@ fn each_rule_set_has_a_stable_identifier_for_the_command_line_and_reports() {
         identifiers,
         [
             "wcag-2-3-1",
-            "trace-2024",
+            "trace",
             "iso-9241-391",
-            "itu-r-bt1702-3",
-            "ofcom-annex-1",
-            "nhk-jba-2020",
+            "itu-r-bt1702",
+            "ofcom",
+            "nhk-jba",
         ]
     );
 }

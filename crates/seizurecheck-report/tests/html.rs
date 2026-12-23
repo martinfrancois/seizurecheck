@@ -28,7 +28,7 @@ fn example() -> Report {
 }
 
 fn stills() -> Vec<Still> {
-    vec![still("itu-r-bt1702-3", 0), still("wcag-2-3-1", 0)]
+    vec![still("itu-r-bt1702", 0), still("wcag-2-3-1", 0)]
 }
 
 fn html() -> String {
@@ -128,9 +128,7 @@ fn opens_with_what_failed_and_why() {
     let summary = html
         .find("3 rule sets checked: 2 fail, 1 passes.")
         .expect("counts");
-    let first_detail = html
-        .find("id=\"rule-set-itu-r-bt1702-3\"")
-        .expect("details");
+    let first_detail = html.find("id=\"rule-set-itu-r-bt1702\"").expect("details");
 
     assert!(summary < first_detail);
     let itu_line = html.find(
@@ -299,7 +297,7 @@ fn links_each_interpretation_to_its_record() {
 #[test]
 fn says_when_a_rule_set_is_a_proposal() {
     let mut trace = nhk();
-    trace.id = "trace-2024".to_owned();
+    trace.id = "trace".to_owned();
     trace.name = "Trace Center 2024 proposal".to_owned();
     trace.kind = seizurecheck_report::RuleSetKind::Proposal;
     let html = Report::new(
@@ -366,13 +364,13 @@ fn shows_still_frames_with_the_area_outlined() {
 #[test]
 fn refuses_a_still_for_a_failure_that_does_not_exist() {
     let error = example()
-        .to_html(&[still("itu-r-bt1702-3", 2)])
+        .to_html(&[still("itu-r-bt1702", 2)])
         .expect_err("ITU-R has two failures");
 
     assert_eq!(
         error,
         ReportError::StillForUnknownFailure {
-            rule_set: "itu-r-bt1702-3".to_owned(),
+            rule_set: "itu-r-bt1702".to_owned(),
             failure: 2
         }
     );
@@ -687,7 +685,7 @@ fn shows_the_versions_and_the_fingerprint() {
     let html = html();
 
     assert!(html.contains("seizurecheck 0.1.0"));
-    assert!(html.contains("JSON schema version 2.1"));
+    assert!(html.contains("JSON schema version 3.0"));
     assert!(html.contains("11/2023, analysis version 3"));
     assert!(html.contains("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"));
     assert!(html.contains("1,048,576 bytes"));

@@ -13,15 +13,15 @@ use support::{
     summary_verdicts, write_apng,
 };
 
-/// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
+/// The identifiers `--rule-set` takes, written out so that a renamed identifier fails here: a
 /// script that names a rule set breaks when its identifier changes.
 const IDENTIFIERS: [&str; 6] = [
     "wcag-2-3-1",
-    "trace-2024",
+    "trace",
     "iso-9241-391",
-    "itu-r-bt1702-3",
-    "ofcom-annex-1",
-    "nhk-jba-2020",
+    "itu-r-bt1702",
+    "ofcom",
+    "nhk-jba",
 ];
 
 /// The short names of the rule sets, in the order of `IDENTIFIERS`.
@@ -124,9 +124,9 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
         "{help}"
     );
     for (identifier, name, edition) in [
-        ("itu-r-bt1702-3", "ITU-R BT.1702-3", "11/2023"),
+        ("itu-r-bt1702", "ITU-R BT.1702-3", "11/2023"),
         (
-            "ofcom-annex-1",
+            "ofcom",
             "Ofcom Guidance Notes, Section 2, Annex 1",
             "issue of 18 July 2017",
         ),
@@ -141,15 +141,11 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
             "first edition of 1 February 2016",
         ),
         (
-            "trace-2024",
+            "trace",
             "Trace Center 2024 proposal",
             "proposal of 17 December 2024, not a standard",
         ),
-        (
-            "nhk-jba-2020",
-            "NHK/JBA guideline",
-            "revision of 1 April 2020",
-        ),
+        ("nhk-jba", "NHK/JBA guideline", "revision of 1 April 2020"),
     ] {
         let line = help
             .lines()
@@ -178,7 +174,7 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
     }
     for option in [
         "--color",
-        "--standard",
+        "--rule-set",
         "--screen <SIZE>",
         "--distance <LENGTH>",
         "--shown-at <SIZE>",
@@ -310,7 +306,7 @@ fn argument_errors_point_to_help_and_suggest_a_close_option() {
     for args in [
         &[][..],
         &["--jsn", "x.json", "clip.mp4"],
-        &["--standard", "unknown", "clip.mp4"],
+        &["--rule-set", "unknown", "clip.mp4"],
     ] {
         let output = seizurecheck_as_given(args);
         assert_eq!(output.status.code(), Some(3));
@@ -424,19 +420,93 @@ fn an_unknown_option_checks_nothing() {
 fn an_unknown_rule_set_lists_the_known_identifiers() {
     let video = still_video();
 
+    for (identifiers, suggestion) in [
+        // `wcag` is part of one identifier, and one identifier is part of `ITU-R-BT1702-3`.
+        (
+            "wcag",
+            Some("Did you mean wcag-2-3-1? The identifiers are: "),
+        ),
+        (
+            "trace,ITU-R-BT1702-3",
+            Some("Did you mean itu-r-bt1702? The identifiers are: "),
+        ),
+        // The short names of the reports.
+        (
+            "WCAG 2.3.1",
+            Some("Did you mean wcag-2-3-1? The identifiers are: "),
+        ),
+        (
+            "NHK/JBA",
+            Some("Did you mean nhk-jba? The identifiers are: "),
+        ),
+        // Several identifiers hold a 2, and none holds the other.
+        ("2", None),
+        ("wcag-2-2", None),
+    ] {
+        let output = seizurecheck([
+            "--rule-set".as_ref(),
+            identifiers.as_ref(),
+            video.as_os_str(),
+        ]);
+
+        assert_eq!(output.status.code(), Some(3), "{identifiers}");
+        assert_eq!(stdout(&output), "", "{identifiers}");
+        let error = stderr(&output);
+        let refused = identifiers.rsplit(',').next().expect("an identifier");
+        assert!(
+            error.contains(&format!(
+                "--rule-set {refused}: no rule set has this identifier. "
+            )),
+            "{error}"
+        );
+        match suggestion {
+            Some(suggestion) => assert!(error.contains(suggestion), "{error}"),
+            None => assert!(!error.contains("Did you mean"), "{error}"),
+        }
+        for identifier in IDENTIFIERS {
+            assert!(error.contains(identifier), "{identifier} missing: {error}");
+        }
+    }
+}
+
+#[test]
+fn an_empty_identifier_is_refused_as_such() {
+    let video = still_video();
+
+    for identifiers in ["", "wcag-2-3-1,", ",wcag-2-3-1"] {
+        let output = seizurecheck([
+            "--rule-set".as_ref(),
+            identifiers.as_ref(),
+            video.as_os_str(),
+        ]);
+
+        assert_eq!(output.status.code(), Some(3), "{identifiers:?}");
+        assert!(
+            stderr(&output).contains(
+                "--rule-set: an identifier is empty, for example because a comma has nothing \
+                 before or after it. The identifiers are: wcag-2-3-1, trace, "
+            ),
+            "{identifiers:?}: {}",
+            stderr(&output)
+        );
+    }
+}
+
+#[test]
+fn an_identifier_is_read_in_upper_and_lower_case() {
+    let video = still_video();
+
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "wcag-2-2".as_ref(),
+        "--no-html".as_ref(),
+        "--rule-set".as_ref(),
+        "NHK-JBA,Wcag-2-3-1,wcag-2-3-1".as_ref(),
         video.as_os_str(),
     ]);
 
-    assert_eq!(output.status.code(), Some(3));
-    assert_eq!(stdout(&output), "");
-    let error = stderr(&output);
-    assert!(error.contains("wcag-2-2"), "{error}");
-    for identifier in IDENTIFIERS {
-        assert!(error.contains(identifier), "{identifier} missing: {error}");
-    }
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let verdicts = summary_verdicts(&stdout(&output));
+    let names: Vec<&str> = verdicts.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["WCAG 2.3.1", "NHK/JBA"]);
 }
 
 #[test]
@@ -445,8 +515,8 @@ fn the_nhk_jba_guideline_is_offered_and_checked_without_a_selection() {
 
     let selected = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "nhk-jba-2020".as_ref(),
+        "--rule-set".as_ref(),
+        "nhk-jba".as_ref(),
         video.as_os_str(),
     ]);
     let every_rule_set = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
@@ -490,8 +560,8 @@ fn a_flashing_video_fails_and_the_summary_names_the_failure() {
 
     let output = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         video.as_os_str(),
     ]);
 
@@ -530,8 +600,8 @@ fn a_rule_set_that_was_not_selected_does_not_change_the_exit_code() {
     let every_rule_set = seizurecheck(["--no-html".as_ref(), video.as_os_str()]);
     let itu_only = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         video.as_os_str(),
     ]);
 
@@ -556,8 +626,8 @@ fn the_html_report_says_how_each_verdict_measured_the_light() {
     let output = seizurecheck_in(
         &directory,
         [
-            "--standard".as_ref(),
-            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702,ofcom".as_ref(),
             fixture("h264-420-8-bt709.mp4").as_os_str(),
         ],
     );
@@ -595,8 +665,8 @@ fn the_summary_is_coloured_only_where_asked() {
             environment,
             [
                 "--no-html".as_ref(),
-                "--standard".as_ref(),
-                "ofcom-annex-1".as_ref(),
+                "--rule-set".as_ref(),
+                "ofcom".as_ref(),
                 "--color".as_ref(),
                 colour.as_ref(),
                 video.as_os_str(),
@@ -654,7 +724,7 @@ fn without_a_stated_screen_the_summary_names_the_assumed_display_and_the_options
 
     let output = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         video.as_os_str(),
     ]);
@@ -677,8 +747,8 @@ fn a_rule_set_with_a_pattern_rule_relies_on_the_assumed_viewing_distance() {
 
     let output = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         video.as_os_str(),
     ]);
 
@@ -995,7 +1065,7 @@ fn a_file_shown_at_a_size_on_a_page_is_measured_in_that_many_css_pixels() {
     ] {
         let video = flashing_patch(&directory, width, height);
         let video = video.to_str().expect("a UTF-8 path");
-        let mut arguments = vec!["--no-html", "--standard", "wcag-2-3-1"];
+        let mut arguments = vec!["--no-html", "--rule-set", "wcag-2-3-1"];
         arguments.extend(shown_at.map(|size| ["--shown-at", size]).iter().flatten());
         arguments.push(video);
         let output = seizurecheck(&arguments);
@@ -1017,14 +1087,14 @@ fn a_size_shown_at_replaces_the_default_in_the_summary_and_the_report() {
     for (standard, line) in [
         ("wcag-2-3-1", "shown at 300×200 CSS pixels, as you stated"),
         (
-            "itu-r-bt1702-3",
+            "itu-r-bt1702",
             "shown at 300×200 CSS pixels, as you stated, patterns seen from 3,240–9,720 CSS \
              pixels\n             away",
         ),
     ] {
         let output = seizurecheck([
             "--no-html",
-            "--standard",
+            "--rule-set",
             standard,
             "--shown-at",
             "300x200px",
@@ -1341,15 +1411,15 @@ fn a_video_whose_name_is_not_utf_8_is_not_refused() {
 
 #[test]
 fn control_characters_in_a_refused_rule_set_print_as_escapes() {
-    let output = seizurecheck(["--standard", CONTROLS, "video.mp4"]);
+    let output = seizurecheck(["--rule-set", CONTROLS, "video.mp4"]);
 
     assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: --standard {CONTROLS_ESCAPED}: the command offers no rule set with this \
-             identifier. The identifiers are: {}. Run seizurecheck --help for the options.\n",
+            "seizurecheck: --rule-set {CONTROLS_ESCAPED}: no rule set has this identifier. The \
+             identifiers are: {}. Run seizurecheck --help for the options.\n",
             IDENTIFIERS.join(", ")
         )
     );
@@ -1393,8 +1463,8 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
     std::fs::copy(plain, &video).expect("the video is copied");
     let itu = |path: &Path| {
         seizurecheck([
-            "--standard".as_ref(),
-            "itu-r-bt1702-3".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702".as_ref(),
             path.as_os_str(),
         ])
     };
@@ -1630,7 +1700,7 @@ fn invalid_motion_codes_get_no_verdict_or_fresh_report() {
         let json = directory.join(format!("{name}.json"));
         let html = directory.join(format!("{name}.html"));
         let output = seizurecheck([
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             json.as_os_str(),
@@ -1681,7 +1751,7 @@ fn forbidden_macroblock_syntax_gets_no_verdict_or_fresh_report() {
         let json = directory.join(format!("{name}.json"));
         let html = directory.join(format!("{name}.html"));
         let output = seizurecheck([
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             json.as_os_str(),
@@ -1724,7 +1794,7 @@ fn the_controls_of_forbidden_macroblock_syntax_get_a_verdict() {
     ] {
         let output = seizurecheck([
             "--no-html".as_ref(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             fixture(name).as_os_str(),
         ]);
@@ -2204,7 +2274,7 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
     // An opaque VP9 video in WebM keeps its verdict.
     let opaque = seizurecheck([
         "--no-html".as_ref(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         fixture("vp9-420-8.webm").as_os_str(),
     ]);
@@ -2237,7 +2307,7 @@ fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
     assert_eq!(
-        support::rule_set(&report, "itu-r-bt1702-3")["verdict"],
+        support::rule_set(&report, "itu-r-bt1702")["verdict"],
         "fail"
     );
 }
@@ -2400,7 +2470,7 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
         (Some("wcag-2-3-1"), "9.8 GB", "15GB"),
     ] {
         let mut arguments = vec!["--memory", "1GB"];
-        arguments.extend(rule_sets.iter().flat_map(|id| ["--standard", id]));
+        arguments.extend(rule_sets.iter().flat_map(|id| ["--rule-set", id]));
         arguments.push(gif);
         let output = seizurecheck_as_given(arguments);
 
@@ -2410,7 +2480,7 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
                 "screen-8000.gif: the analysis of pictures of 8000 by 8000 pixels needs about \
                  {needed} of memory under the selected rule sets, and --memory allows 1.0 GB. \
                  Allow more with --memory, such as --memory {enough}, or select fewer rule sets \
-                 with --standard. There is no verdict."
+                 with --rule-set. There is no verdict."
             )),
             "{}",
             stderr(&output)
@@ -2486,7 +2556,7 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
              flashes over much of the frame, and --memory allows 0.4 GB. The analysis starts; if \
              memory runs short, the system may end it with no verdict, no report and no message \
              from seizurecheck. To make that less likely, raise the memory limit and --memory \
-             with it, such as --memory 1GB, or select fewer rule sets with --standard.\n"
+             with it, such as --memory 1GB, or select fewer rule sets with --rule-set.\n"
         )
     );
     // The warning changes nothing in the verdicts.
@@ -2982,7 +3052,7 @@ fn same_length_flv_damage_leaves_no_json_report() {
         let json = directory.join(format!("{name}.json"));
         assert!(!json.exists());
         let output = seizurecheck([
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             json.as_os_str(),
@@ -3020,8 +3090,8 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
     let json = directory.join("report.json");
     let html = directory.join("report.html");
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "trace-2024".as_ref(),
+        "--rule-set".as_ref(),
+        "trace".as_ref(),
         "--json".as_ref(),
         json.as_os_str(),
         "--html".as_ref(),
@@ -3061,7 +3131,7 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(
 ) -> serde_json::Value {
     let output = seizurecheck([
         fixture(name).as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3199,7 +3269,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
     for (path, measured, other) in cases {
         let output = seizurecheck([
             path.as_os_str(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             json.as_os_str(),
@@ -3300,8 +3370,8 @@ fn mpeg_ps_b_pictures_share_a_packet_and_fail_a_flash_between_their_fields() {
 fn mpeg_ps_strobe_fails_a_luminance_flash_in_the_fields_and_a_pattern_in_the_frames() {
     let output = seizurecheck([
         fixture("mpeg2-strobe-576i25.mpg").as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702,ofcom".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
@@ -3312,7 +3382,7 @@ fn mpeg_ps_strobe_fails_a_luminance_flash_in_the_fields_and_a_pattern_in_the_fra
     assert_eq!(presentation["source_pictures"], 27);
     assert_eq!(presentation["samples"], 54);
     assert_eq!(presentation.get("stopped"), Some(&serde_json::Value::Null));
-    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+    for standard in ["itu-r-bt1702", "ofcom"] {
         let rule_set = support::rule_set(&report, standard);
         assert_eq!(rule_set["verdict"], "fail", "{standard}");
         let failures = rule_set["failures"].as_array().unwrap();
@@ -3348,7 +3418,7 @@ fn mpeg_ps_keeps_the_flash_before_a_reference_with_the_wrong_time() {
             file.as_os_str(),
             "--threads".as_ref(),
             threads.as_ref(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
@@ -3376,7 +3446,7 @@ fn mpeg_ps_keeps_the_flash_before_a_reference_out_of_display_order() {
     std::fs::write(&file, bytes).unwrap();
     let output = seizurecheck([
         file.as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3397,7 +3467,7 @@ fn mpeg_ps_checks_the_marker_and_prefix_of_the_start_time() {
         let file = mpeg_ps_damaged_picture("mpeg2-field-patch-four-packets.mpg", offset, old, new);
         let output = seizurecheck([
             file.as_os_str(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
@@ -3416,7 +3486,7 @@ fn mpeg_ps_a_shared_picture_with_the_wrong_chroma_names_the_header_problem() {
     let file = mpeg_ps_damaged_picture("mpeg2-field-patch-four-packets.mpg", 610, 0x80, 0x81);
     let output = seizurecheck([
         file.as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3444,7 +3514,7 @@ fn mpeg_ps_a_b_picture_cannot_claim_a_reference_pictures_time() {
     std::fs::write(&file, bytes).unwrap();
     let output = seizurecheck([
         file.as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3462,7 +3532,7 @@ fn mpeg_ps_a_b_picture_cannot_claim_a_reference_pictures_time() {
 fn mpeg_ps_without_a_first_pes_time_reports_why_only_frames_were_measured() {
     let output = seizurecheck([
         fixture("mpeg2-field-patch-missing-first-pts.mpg").as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3518,8 +3588,8 @@ fn an_interlaced_h264_tff_mp4_fails_a_flash_between_its_fields_without_an_option
 fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
     let output = seizurecheck([
         fixture(name).as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702,ofcom".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
@@ -3532,7 +3602,7 @@ fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
         serde_json::Value::Null,
         "{name}"
     );
-    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+    for standard in ["itu-r-bt1702", "ofcom"] {
         let rule_set = support::rule_set(&report, standard);
         assert_eq!(rule_set["verdict"], "fail", "{name} {standard}");
         let found: Vec<(&str, &str)> = rule_set["failures"]
@@ -3640,7 +3710,7 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
 fn the_summary_names_the_measurement_of_a_failure_of_an_interlaced_file() {
     let output = seizurecheck([
         fixture("mpeg2-field-patch-tff.ts").as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--no-html".as_ref(),
     ]);
@@ -3660,14 +3730,14 @@ fn the_summary_names_the_measurement_of_a_failure_of_an_interlaced_file() {
 fn each_failure_of_an_interlaced_file_names_the_measurement_that_found_it() {
     let output = seizurecheck([
         fixture("ffv1-field-patch-tff.avi").as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
-    let found: Vec<(String, String)> = support::rule_set(&report, "itu-r-bt1702-3")["failures"]
+    let found: Vec<(String, String)> = support::rule_set(&report, "itu-r-bt1702")["failures"]
         .as_array()
         .unwrap()
         .iter()
@@ -3694,8 +3764,8 @@ fn each_failure_of_an_interlaced_file_names_the_measurement_that_found_it() {
 #[test]
 fn a_progressive_file_is_measured_once_and_names_no_measurement() {
     let output = seizurecheck([
-        "--standard".as_ref(),
-        "itu-r-bt1702-3".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
         flashing_video().as_os_str(),
@@ -3715,8 +3785,8 @@ fn the_h264_strobe_fails_in_the_fields_before_a_late_missing_pes_time() {
             fixture("h264-strobe-missing-a-late-pts.ts").as_os_str(),
             "--threads".as_ref(),
             threads.as_ref(),
-            "--standard".as_ref(),
-            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702,ofcom".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
         ]);
@@ -3734,7 +3804,7 @@ fn the_h264_strobe_fails_in_the_fields_before_a_late_missing_pes_time() {
         "the field model cannot prove the exact time of each picture (a packet of the video holds \
          a picture and no PES time)"
     );
-    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+    for standard in ["itu-r-bt1702", "ofcom"] {
         let entry = support::rule_set(&report, standard);
         assert_eq!(entry["verdict"], "fail", "{standard}");
         assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
@@ -3745,8 +3815,8 @@ fn the_h264_strobe_fails_in_the_fields_before_a_late_missing_pes_time() {
 fn h264_transport_fields_keep_the_flash_before_timestamp_wrap() {
     let output = seizurecheck([
         fixture("h264-strobe-pts-wrap.ts").as_os_str(),
-        "--standard".as_ref(),
-        "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702,ofcom".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
     ]);
@@ -3754,7 +3824,7 @@ fn h264_transport_fields_keep_the_flash_before_timestamp_wrap() {
     let report = support::json(&output);
     assert_eq!(report["presentation"]["samples"], 38);
     assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.76);
-    for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+    for standard in ["itu-r-bt1702", "ofcom"] {
         let entry = support::rule_set(&report, standard);
         assert_eq!(entry["verdict"], "fail", "{standard}");
         assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
@@ -3794,8 +3864,8 @@ fn h264_transport_fields_keep_the_flash_before_a_repeated_time() {
             // The woven frames fail later, so end before they do.
             "--to".as_ref(),
             "0.18".as_ref(),
-            "--standard".as_ref(),
-            "itu-r-bt1702-3,ofcom-annex-1".as_ref(),
+            "--rule-set".as_ref(),
+            "itu-r-bt1702,ofcom".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),
         ]);
@@ -3803,7 +3873,7 @@ fn h264_transport_fields_keep_the_flash_before_a_repeated_time() {
         let report = support::json(&output);
         assert_eq!(report["presentation"]["stopped"]["at"]["seconds"], 0.16);
         assert!(stdout(&output).contains("a PES time repeats"));
-        for standard in ["itu-r-bt1702-3", "ofcom-annex-1"] {
+        for standard in ["itu-r-bt1702", "ofcom"] {
             let entry = support::rule_set(&report, standard);
             assert_eq!(entry["verdict"], "fail", "{standard}");
             assert_eq!(entry["failures"][0]["found_in"], "fields", "{standard}");
@@ -3816,7 +3886,7 @@ fn h264_transport_fields_keep_the_flash_before_a_repeated_time() {
 fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
     let output = seizurecheck([
         fixture("mpeg2-field-patch-missing-a-late-pts.ts").as_os_str(),
-        "--standard".as_ref(),
+        "--rule-set".as_ref(),
         "wcag-2-3-1".as_ref(),
         "--json".as_ref(),
         "-".as_ref(),
@@ -3983,11 +4053,11 @@ fn a_time_range_after_the_model_stopped_keeps_the_verdict_of_the_frames() {
         verdicts,
         [
             ("wcag-2-3-1", "pass"),
-            ("trace-2024", "pass"),
+            ("trace", "pass"),
             ("iso-9241-391", "fail"),
-            ("itu-r-bt1702-3", "fail"),
-            ("ofcom-annex-1", "fail"),
-            ("nhk-jba-2020", "fail"),
+            ("itu-r-bt1702", "fail"),
+            ("ofcom", "fail"),
+            ("nhk-jba", "fail"),
         ]
     );
     assert!(!serde_json::to_string(&report).unwrap().contains("found_in"));
@@ -4031,7 +4101,7 @@ fn zero_macroblock_quantisers_get_no_verdict_or_report() {
         let json = directory.join(format!("{name}.json"));
         let html = directory.join(format!("{name}.html"));
         let output = seizurecheck([
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             json.as_os_str(),
@@ -4163,7 +4233,7 @@ fn bt2020_constant_reports_its_matrix_and_independent_tags() {
     ] {
         let html = directory.join(format!("{name}.html"));
         let output = seizurecheck([
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             "wcag-2-3-1".as_ref(),
             "--json".as_ref(),
             "-".as_ref(),

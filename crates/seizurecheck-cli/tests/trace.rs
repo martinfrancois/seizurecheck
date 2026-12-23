@@ -32,15 +32,15 @@ const SETS: [&str; 4] = [
 /// Delay of the last frame in ticks of 1/30 s: its own 1/30 s plus a 5 s hold (150/30 s).
 const LAST_FRAME_HOLD_TICKS: u16 = 151;
 
-/// The identifier `--standard` takes for a rule set of Trace's lists.
+/// The identifier `--rule-set` takes for a rule set of Trace's lists.
 fn identifier(rule_set: TraceRuleSet) -> &'static str {
     match rule_set {
-        TraceRuleSet::ItuR => "itu-r-bt1702-3",
-        TraceRuleSet::Ofcom => "ofcom-annex-1",
+        TraceRuleSet::ItuR => "itu-r-bt1702",
+        TraceRuleSet::Ofcom => "ofcom",
         TraceRuleSet::Iso => "iso-9241-391",
         TraceRuleSet::Wcag => "wcag-2-3-1",
-        TraceRuleSet::Trace2024 => "trace-2024",
-        TraceRuleSet::NhkJba => "nhk-jba-2020",
+        TraceRuleSet::Trace2024 => "trace",
+        TraceRuleSet::NhkJba => "nhk-jba",
     }
 }
 
@@ -144,7 +144,7 @@ fn a_sample_of_trace_s_videos_gets_the_listed_verdicts_through_the_command() {
         let output = seizurecheck_as_given([
             "--json".as_ref(),
             "-".as_ref(),
-            "--standard".as_ref(),
+            "--rule-set".as_ref(),
             standards.join(",").as_ref(),
             path.as_os_str(),
         ]);

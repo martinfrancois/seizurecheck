@@ -43,7 +43,7 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
         found,
         [
             ("wcag-2-3-1", Verdict::Pass, 0, None),
-            ("trace-2024", Verdict::Pass, 0, None),
+            ("trace", Verdict::Pass, 0, None),
             (
                 "iso-9241-391",
                 Verdict::Fail,
@@ -51,13 +51,13 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
                 Some(vec![(PatternKind::Stationary, "5.3", true)])
             ),
             (
-                "itu-r-bt1702-3",
+                "itu-r-bt1702",
                 Verdict::Fail,
                 0,
                 Some(vec![(PatternKind::Stationary, itu_clause, false)])
             ),
             (
-                "ofcom-annex-1",
+                "ofcom",
                 Verdict::Fail,
                 0,
                 Some(vec![(
@@ -67,7 +67,7 @@ fn a_stationary_pattern_fails_the_rule_sets_with_a_pattern_rule_only() {
                 )])
             ),
             (
-                "nhk-jba-2020",
+                "nhk-jba",
                 Verdict::Fail,
                 0,
                 Some(vec![(

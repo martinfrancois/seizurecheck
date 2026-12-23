@@ -38,7 +38,7 @@ error that `--version` takes no other argument, and exit with code 3.
 
 `seizurecheck --help` or `seizurecheck -h` SHALL print the usage to standard output and exit with code 0. The usage SHALL
 list every rule set the command offers in the order of the summary, each with the identifier
-`--standard` takes, its short name, its name and its edition, taken from the rule sets
+`--rule-set` takes, its short name, its name and its edition, taken from the rule sets
 themselves, and SHALL name the FFmpeg version built into the program and its licence. When
 either comes with any other argument, the command SHALL check no file and exit with code 3.
 
@@ -50,7 +50,7 @@ either comes with any other argument, the command SHALL check no file and exit w
 #### Scenario: Help is requested
 
 - **WHEN** a user runs `seizurecheck --help`
-- **THEN** standard output lists `wcag-2-3-1` first and `nhk-jba-2020` last, `itu-r-bt1702-3`
+- **THEN** standard output lists `wcag-2-3-1` first and `nhk-jba` last, `itu-r-bt1702`
   with "ITU-R BT.1702-3", and each rule set the command offers with its identifier, short name,
   name and edition
 - **AND** the exit code is 0
@@ -81,19 +81,19 @@ output, say on standard error what was wrong, and exit with code 3.
 
 ### Requirement: Every rule set unless the user selects some
 
-Without `--standard` the command SHALL analyse the file under every rule set it offers. With
-`--standard` it SHALL analyse it under the selected rule sets only, in the order seizurecheck lists
-them, each once. `--standard` SHALL take a rule set's identifier or several separated by commas,
-and MAY be given more than once.
+Without `--rule-set` the command SHALL analyse the file under every rule set it offers. With
+`--rule-set` it SHALL analyse it under the selected rule sets only, in the order seizurecheck lists
+them, each once. `--rule-set` SHALL take a rule set's identifier, in upper or lower case, or several
+separated by commas, and MAY be given more than once.
 
 #### Scenario: One rule set selected
 
-- **WHEN** a user runs `seizurecheck --standard wcag-2-3-1 video.mp4`
+- **WHEN** a user runs `seizurecheck --rule-set wcag-2-3-1 video.mp4`
 - **THEN** the output and the reports hold the WCAG 2.3.1 verdict and no other
 
 #### Scenario: Several rule sets in two ways
 
-- **WHEN** a user runs `seizurecheck --standard ofcom-annex-1,itu-r-bt1702-3 --standard ofcom-annex-1
+- **WHEN** a user runs `seizurecheck --rule-set ofcom,itu-r-bt1702 --rule-set ofcom
   video.mp4`
 - **THEN** the output holds the ITU-R BT.1702-3 verdict, then the Ofcom verdict, once each
 
@@ -102,6 +102,12 @@ and MAY be given more than once.
 - **WHEN** a user runs `seizurecheck video.mp4`
 - **THEN** the output holds one verdict for each of the six rule sets, the NHK/JBA guideline
   last
+
+#### Scenario: An identifier in upper case
+
+- **WHEN** a user runs `seizurecheck --rule-set WCAG-2-3-1 video.mp4`
+- **THEN** the output holds the WCAG 2.3.1 verdict and no other, and the reports give its identifier
+  as `wcag-2-3-1`
 
 ### Requirement: Exit code from the selected rule sets
 
@@ -124,7 +130,7 @@ rule set that was not selected SHALL NOT change the exit code. Refer to ADR 0027
 #### Scenario: Only an unselected rule set fails
 
 - **WHEN** a video whose flash fails WCAG 2.3.1 and passes ITU-R BT.1702-3 is checked with
-  `--standard itu-r-bt1702-3`
+  `--rule-set itu-r-bt1702`
 - **THEN** the exit code is 0
 
 ### Requirement: No verdict for a file not analysed in full
@@ -247,7 +253,7 @@ call a video safe.
 #### Scenario: A failing video
 
 - **WHEN** a video whose whole frame flashes between black and white 10 times per second is
-  checked with `--standard itu-r-bt1702-3`
+  checked with `--rule-set itu-r-bt1702`
 - **THEN** the first line of standard output starts with "✘ Fails 1 of 1 rule set" and ends with
   "exit code 1"
 - **AND** a row starts with "✘ ITU-R BT.1702-3  fail" and gives the luminance flash with its time
@@ -290,7 +296,7 @@ the limit it is over. The values come from the report crate, formatted as in the
 #### Scenario: A pass through the relaxed tier
 
 - **WHEN** a video whose whole frame flashes 4 times per second for 1 s with a change of 30 cd/m2
-  is checked with `--standard nhk-jba-2020`
+  is checked with `--rule-set nhk-jba`
 - **THEN** the NHK/JBA row says "pass"
 - **AND** a row gives the warning with its time span, "flashing within the limits only under the
   relaxed tier" and "100% of the frame (limit 25%)"
@@ -299,7 +305,7 @@ the limit it is over. The values come from the report crate, formatted as in the
 
 - **WHEN** a video at 8 frames per second flashes 4 times per second over the whole frame with a
   change within the relaxed tier, and later 4 times per second over half of the frame with a
-  change above 40 cd/m2, and is checked with `--standard nhk-jba-2020`
+  change above 40 cd/m2, and is checked with `--rule-set nhk-jba`
 - **THEN** the NHK/JBA row says "fail" and gives "luminance flashes (relaxed tier)" with "7+
   transitions a second (more than 6)" and "runs of more than 40 cd/m2 on 50% of the frame (max
   25%)"
@@ -808,13 +814,34 @@ number above 0 SHALL end the run with exit code 3 before any file is read. See A
 ### Requirement: An identifier of no rule set is refused
 
 An identifier of no rule set the command offers SHALL end the run with exit code 3 before any file
-is read, with a message that lists the identifiers the command offers.
+is read, with a message that lists the identifiers the command offers. When exactly one of them
+holds the text the user typed, or is part of it, by their letters and digits, the message SHALL
+suggest that one, and the run SHALL NOT select by it. An empty identifier SHALL get a message that
+says it is empty.
 
 #### Scenario: An unknown identifier
 
-- **WHEN** a user runs `seizurecheck --standard wcag-2-2 video.mp4`
+- **WHEN** a user runs `seizurecheck --rule-set wcag-2-2 video.mp4`
 - **THEN** the exit code is 3
 - **AND** standard error lists the six identifiers the command offers
+
+#### Scenario: Part of an identifier
+
+- **WHEN** a user runs `seizurecheck --rule-set wcag video.mp4`
+- **THEN** the exit code is 3
+- **AND** standard error asks "Did you mean wcag-2-3-1?" and lists the six identifiers
+
+#### Scenario: A short name of the report
+
+- **WHEN** a user runs `seizurecheck --rule-set "NHK/JBA" video.mp4`
+- **THEN** the exit code is 3
+- **AND** standard error asks "Did you mean nhk-jba?"
+
+#### Scenario: A comma with nothing after it
+
+- **WHEN** a user runs `seizurecheck --rule-set wcag-2-3-1, video.mp4`
+- **THEN** the exit code is 3
+- **AND** standard error says that an identifier is empty
 
 ### Requirement: Every limit of the NHK/JBA guideline is reported
 
@@ -876,7 +903,7 @@ count as flashing either way, and that the report's stills show which. Refer to 
 #### Scenario: Lights that are lit in turn
 
 - **WHEN** a video of lights in two groups that are lit in turn, 4 changes per second over half
-  of the frame, is checked with `--standard itu-r-bt1702-3`
+  of the frame, is checked with `--rule-set itu-r-bt1702`
 - **THEN** the failure's row ends with "100% of the transitions of this failure are balanced: it
   may be a false alarm if motion alone made them, real if an area flashes; they count as flashing
   either way, and the report's stills show which"
@@ -896,7 +923,7 @@ SHALL end with how to get the stills instead of pointing at the report's stills.
 #### Scenario: Lights that are lit in turn, without an HTML report
 
 - **WHEN** the video of the scenario "Lights that are lit in turn" is checked with
-  `--standard itu-r-bt1702-3 --no-html`
+  `--rule-set itu-r-bt1702 --no-html`
 - **THEN** the failure's row holds "100% of the transitions of this failure are balanced: it
   may be a false alarm if motion alone made them, real if an area flashes; they count as flashing
   either way; run again with --html PATH to write the report whose stills show which"
@@ -1026,7 +1053,7 @@ decoder message holds as its escape, such as `\u{1b}`, `\r` or `\n`. Why:
 
 #### Scenario: A refused argument with control characters
 
-- **WHEN** a user gives `--standard` an identifier that holds control characters, or an option
+- **WHEN** a user gives `--rule-set` an identifier that holds control characters, or an option
   of that name
 - **THEN** the exit code is 3
 - **AND** standard error quotes the argument with each control character shown as its escape
@@ -1073,7 +1100,7 @@ user can do. Why:
 - **AND** standard output is empty
 - **AND** standard error names the file, the picture size of 8000 by 8000 pixels, the memory the
   analysis needs, the 1.0 GB that `--memory` allows, a value of `--memory` that is enough, and
-  `--standard`, and says there is no verdict
+  `--rule-set`, and says there is no verdict
 
 #### Scenario: An analysis that needs exactly the memory allowed
 
@@ -1216,18 +1243,18 @@ failure.
 #### Scenario: A rule set that fails four times
 
 - **WHEN** a video flashes over the whole frame 10 times per second in four bursts of 1 s, after
-  5 s of black and then 3 s apart, and is checked with `--standard itu-r-bt1702-3`
+  5 s of black and then 3 s apart, and is checked with `--rule-set itu-r-bt1702`
 - **THEN** the rule set's one failure row starts at 0:05 and ends with "+3 more failures"
 - **AND** the JSON report lists four failures
 
 #### Scenario: A rule set that fails once
 
-- **WHEN** such a video with one burst is checked with `--standard itu-r-bt1702-3`
+- **WHEN** such a video with one burst is checked with `--rule-set itu-r-bt1702`
 - **THEN** the rule set has one failure row, and nothing says there are more
 
 #### Scenario: More failures than the summary shows, and no HTML report
 
-- **WHEN** such a video with two bursts is checked with `--standard itu-r-bt1702-3 --no-html`
+- **WHEN** such a video with two bursts is checked with `--rule-set itu-r-bt1702 --no-html`
 - **THEN** the failure ends with "+1 more failure", and the value labelled "Report" is "not
   written, as --no-html asked; run again with --json - to list every failure"
 
@@ -1437,14 +1464,14 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 
 #### Scenario: A GIF at its size on a page
 
-- **WHEN** a user runs `seizurecheck --standard wcag-2-3-1 --shown-at 300x200px` on a 300 by 200
+- **WHEN** a user runs `seizurecheck --rule-set wcag-2-3-1 --shown-at 300x200px` on a 300 by 200
   animation whose 150 by 120 patch flashes
 - **THEN** WCAG passes
 - **AND** with a 200 by 150 patch WCAG fails
 
 #### Scenario: The summary names the size
 
-- **WHEN** a user runs `seizurecheck --standard itu-r-bt1702-3 --shown-at 300x200px video.mp4`
+- **WHEN** a user runs `seizurecheck --rule-set itu-r-bt1702 --shown-at 300x200px video.mp4`
 - **THEN** the value labelled "Screen" is "shown at 300×200 CSS pixels, as you stated, patterns
   seen from 3,240–9,720 CSS pixels away" and no line suggests stating a screen
 
@@ -1901,3 +1928,17 @@ size whose bytes do not fit in 64 bits. See ADR 0522
 - **WHEN** a user gives `--memory 4,000MB`
 - **THEN** the exit code is 3
 - **AND** standard error asks for a number without commas and does not suggest 4.000MB
+
+### Requirement: An identifier names the document and the rule
+
+The identifier of a rule set SHALL name the document, or its publisher where seizurecheck checks one
+document of that publisher, and the rule or part where the document holds several. It SHALL NOT name
+the edition as long as the rule set is of the current edition. The edition is in a field of its own
+in the JSON report. See ADR 0523
+(`docs/adr/0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md`).
+
+#### Scenario: The identifiers
+
+- **WHEN** a user runs `seizurecheck --help`
+- **THEN** the rule sets have the identifiers `wcag-2-3-1`, `trace`, `iso-9241-391`, `itu-r-bt1702`,
+  `ofcom` and `nhk-jba`, each with its edition beside it
