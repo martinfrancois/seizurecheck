@@ -12,6 +12,7 @@ use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::extended::ExtendedFlashingState;
 use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
+use crate::flash::moving_count::{MovingFlashes, MovingRule};
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternRuleState, Staging};
@@ -29,8 +30,8 @@ use super::counting::{AdmissionRule, other_windows_of, window_of};
 use super::red_cohorts::{self, CohortAdmission};
 use super::result::{AnalysisError, Stages};
 use super::rule_state::{
-    DecidingLevel, KindState, RuleState, SceneState, frame_pixels, luminance_limits_asked,
-    runs_over,
+    DecidingLevel, KindState, MovingCountState, RuleState, SceneState, frame_pixels,
+    luminance_limits_asked, runs_over,
 };
 use super::spans::{Counts, Gate, Spans};
 use super::stages::{CriticalStandIn, Detection, GradualRed};
@@ -517,6 +518,9 @@ impl Analyzer {
                     numbers,
                 )
             });
+        // The second red test adds no luminance transitions to link.
+        let moving_count =
+            (reading.red_test == RedTest::Own).then(|| self.moving_count_state(rule_set, window));
         let evaluated: Vec<LenientReading> =
             rule_set.evaluated().map(|(_, reading)| reading).collect();
         let pattern = rule_set.pattern.filter(|_| !reading.joins).map(|pattern| {
@@ -546,6 +550,7 @@ impl Analyzer {
             kinds,
             tier: None,
             scene,
+            moving_count,
             pattern,
             extended: rule_set
                 .extended_flashing
@@ -754,6 +759,29 @@ impl Analyzer {
                 );
                 stage.activate(grey);
             }
+        }
+    }
+
+    /// The state that links the changes of the whole frame, for the flashes
+    /// that move, under the numbers of `rule_set`.
+    fn moving_count_state(&self, rule_set: &RuleSet, window: Option<Window>) -> MovingCountState {
+        let rule = &rule_set.luminance_flash;
+        let side = |pixels: u32| usize::try_from(pixels).expect("a frame side fits in usize");
+        let limit = rule_set
+            .relaxed_tier
+            .map_or(rule.transition_limit(), |tier| tier.transition_limit());
+        let numbers = MovingRule {
+            transition_limit: usize::try_from(limit).expect("a limit of a few flashes"),
+            area: rule.area,
+            region_pixels: window.map_or(frame_pixels(self.frame), Window::field_pixels),
+            window: window.map(|window| (side(window.width), side(window.height))),
+        };
+        MovingCountState {
+            clause: rule.clause,
+            merge_interval: rule.merge_interval,
+            flashes: MovingFlashes::new(numbers, self.frame.width, self.frame.height),
+            found: None,
+            spans: Spans::default(),
         }
     }
 

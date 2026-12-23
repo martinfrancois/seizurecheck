@@ -67,6 +67,7 @@ fn rank(failure: &Failure) -> u8 {
         (Limit::RelaxedDuration { .. }, _) => 3,
         (Limit::Flashes, FlashKind::Red) => 4,
         (Limit::SceneChanges, _) => 5,
+        (Limit::MovingFlashes, _) => 6,
     }
 }
 

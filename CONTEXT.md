@@ -46,8 +46,14 @@ asked, such as for a damaged file, a video whose layout is not read, a still ima
 that can't be written. The command exits with code 2 and leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
 
+**Flash that moves**:
+Flashing on an object that moves across the picture, so that no single pixel need see enough of it to fail. seizurecheck
+counts it over the whole frame: each change must overlap the one before by more than half, in place or where the object has
+moved to (ADR 0465). A failure for it says that it breaks the limit of flashes that move.
+_Avoid_: Motion, which counts as flashing in the count per pixel; moving picture
+
 **Not checked**:
-Said of a kind of flashing that seizurecheck does not look for yet, such as flashes on an object
+Said of a kind of flashing that seizurecheck does not look for yet, such as some flashes on an object
 that moves across the picture. Every report names what is not checked in the video, and a pass says nothing about it.
 It is one group of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md`
 lists in full.
@@ -217,7 +223,8 @@ _Avoid_: Transition, which is a change of one pixel
 A stretch of frames whose lit area has more swings in a second than the transition limit, while the
 pixels that see as many transitions themselves are within the area limit. It is an object that
 flashes while it moves, or lights in different places that flash in turn. seizurecheck can't judge
-which, so it draws a warning and never changes a verdict.
+which, so it draws a warning and never changes a verdict. Where the count of a flash that moves finds
+it, the rule set fails and the warning is left out.
 _Avoid_: Moving flash as the name of a finding, motion flash
 
 **Regular pattern**:

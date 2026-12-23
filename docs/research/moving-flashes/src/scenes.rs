@@ -659,5 +659,89 @@ pub fn all() -> Vec<Scene> {
     s.push(obj("E moving, 15 cd/m2", Obj { on: [77; 3], ..O }));
     s.push(obj("E moving, 20% of the frame", Obj { w: 384, ..O }));
     s.push(obj("E moving, 24.8% of the frame", Obj { w: 476, ..O }));
+    // Second round: harder objects, and lights that step instead of moving.
+    let n = |name: &str, o: Obj| obj(&format!("N {name}"), o);
+    for (w, v) in [(576, 80), (576, 100), (576, 140), (400, 58), (400, 90), (240, 58)] {
+        s.push(n(&format!("moves {v} px while lit, {w} wide, vanishes"), Obj { w, v, ..O }));
+        s.push(n(&format!("moves {v} px while lit, {w} wide, stays"), Obj { w, v, off: G, ..O }));
+    }
+    s.push(n("behind bars, 900 wide", Obj { w: 900, bars: true, ..O }));
+    s.push(n("behind bars, 900 wide, stays", Obj { w: 900, bars: true, off: G, ..O }));
+    s.push(n("behind bars, 900 wide, 80 px, textured", Obj { w: 900, v: 80, bars: true, tex: true, off: G, ..O }));
+    s.push(n("dark on white, 58 px", Obj { on: K, off: WH, bg: WH, ..O }));
+    s.push(n("dark on white, 100 px", Obj { on: K, off: WH, bg: WH, v: 100, ..O }));
+    s.push(n("small 300x300, 58 px", Obj { w: 300, h: 300, ..O }));
+    s.push(n("small 300x300, 100 px", Obj { w: 300, h: 300, v: 100, ..O }));
+    // Lights that step across the picture once: lit for two or three frames in one place.
+    for (w, step) in [(500, 500), (500, 400), (500, 350), (500, 300), (500, 230), (300, 300), (300, 240), (300, 180), (200, 120)] {
+        for (lit, dark) in [(2, 2), (3, 1), (1, 1)] {
+            let h = if w < 500 { 300 } else { H };
+            let shared = 100 - 100 * step / w;
+            s.push(plain(format!("S step {w}x{h}, {shared}% shared, lit {lit} of {}", lit + dark), move |f, x, y| {
+                let at = f / (lit + dark) * step;
+                if f % (lit + dark) < lit && at + w <= W && (at..at + w).contains(&x) && y < h { WH } else { K }
+            }));
+        }
+    }
+    s.push(plain("S marquee, every third of 64 px bulbs, stepping".into(), |f, x, y| {
+        if (y / 64) % 4 == 0 && (x / 64 + f / 3) % 3 == 0 { WH } else { K }
+    }));
+    for v in [6, 20, 45] {
+        s.push(plain(format!("S text rows of 24 px scrolling {v} px"), move |f, x, y| {
+            let y = y + v * f;
+            if (y / 24) % 2 == 0 && tex((x / 9) as i64, (y / 24) as i64, 1) > 110 { WH } else { K }
+        }));
+    }
+    s.push(plain("S many steady white discs at different speeds".into(), |f, x, y| {
+        for k in 0..12usize {
+            let (v, r) = (12 + 9 * k, 60 + 8 * k);
+            let (cx, cy) = ((k * 613 + v * f) % (W + 300), 60 + k * 85);
+            if (x as i64 + 150 - cx as i64).pow(2) + (y as i64 - cy as i64).pow(2) < (r * r) as i64 { return WH; }
+        }
+        [40; 3]
+    }));
+    s.push(plain("S steady fence of 200 px posts passing, 70 px".into(), |f, x, _| {
+        if (x + 70 * f) % 560 < 200 { K } else { [(tex((x + 5 * f) as i64, 3, 90) / 2 + 100) as u8; 3] }
+    }));
+    // Third round: a moving flash that is not alone in the picture, X, and the same company without it, Y.
+    type Company = (&'static str, fn(usize, usize, usize) -> Option<Rgb>);
+    let company: [Company; 8] = [
+        ("a steady light", |_, x, y| (x > 1700 && y < 200).then_some(WH)),
+        ("a small light at 5 Hz", |f, x, y| (x > 1600 && y < 300).then_some(if f / 3 % 2 == 0 { WH } else { K })),
+        ("a small light at 7.5 Hz out of step", |f, x, y| (x > 1600 && y < 300).then_some(if (f + 1) / 2 % 2 == 0 { WH } else { K })),
+        ("steady discs that move", |f, x, y| {
+            (0..6usize).any(|k| {
+                let (cx, cy) = ((k * 413 + (20 + 7 * k) * f) % (W + 200), 700 + k * 60);
+                (x as i64 + 100 - cx as i64).pow(2) + (y as i64 - cy as i64).pow(2) < 70 * 70
+            })
+            .then_some([200; 3])
+        }),
+        ("a pan of texture at 20 px", |f, x, y| Some([(tex((x + 20 * f) as i64, y as i64, 40) / 2) as u8; 3])),
+        ("a pan of texture at 60 px", |f, x, y| Some([(tex((x + 60 * f) as i64, y as i64, 40) / 2) as u8; 3])),
+        ("a pan of strong texture at 60 px", |f, x, y| Some([tex((x + 60 * f) as i64, y as i64, 40) as u8; 3])),
+        ("noise", |f, x, y| Some([(tex((x / 3 + 7919 * f) as i64, (y / 3) as i64, 1) / 6) as u8; 3])),
+    ];
+    for (name, behind) in company {
+        s.push(plain(format!("X with {name}"), move |f, x, y| {
+            let ox = 30 * f;
+            if f / 2 % 2 == 0 && x >= ox && x < ox + 576 { WH } else { behind(f, x, y).unwrap_or(K) }
+        }));
+        s.push(plain(format!("X fast with {name}"), move |f, x, y| {
+            let ox = 58 * f;
+            if f < 24 && f / 2 % 2 == 0 && x >= ox && x < ox + 576 { WH } else { behind(f, x, y).unwrap_or(K) }
+        }));
+        s.push(plain(format!("Y without: {name}"), move |f, x, y| behind(f, x, y).unwrap_or(K)));
+    }
+    s.push(plain("X two patches out of step".into(), |f, x, y| {
+        let ox = 58 * f;
+        let on = x >= ox && x < ox + 1100 && f < 15;
+        if on && ((f / 2 % 2 == 0) == (y < 540)) { WH } else { K }
+    }));
+    s.push(plain("X flash and dark twin side by side".into(), |f, x, _| {
+        let ox = 40 * f;
+        if x >= ox && x < ox + 560 { return if f / 2 % 2 == 0 { WH } else { K }; }
+        if x >= ox + 560 && x < ox + 1120 { return if f / 2 % 2 == 0 { K } else { WH }; }
+        [128; 3]
+    }));
     s
 }

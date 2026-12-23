@@ -8,12 +8,13 @@ use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::moving::MovingFlashState;
+use crate::flash::moving_count::{Moment, MovingFlashes, Part};
 use crate::flash::scene::SceneChanges;
 use crate::pattern::PatternRuleState;
 use crate::photometry::{PhotometricModel, RedTest};
 use crate::rule_set::{
-    AreaTest, COUNTING_WINDOW, ExtendedFlashing, FlashKind, LenientReading, Numbers, Readings,
-    RuleSet, RuleSetId, SceneChangeRule,
+    AreaTest, COUNTING_WINDOW, ExtendedFlashing, FlashKind, Interval, LenientReading, Numbers,
+    Readings, RuleSet, RuleSetId, SceneChangeRule,
 };
 use crate::viewing_condition::Window;
 
@@ -97,6 +98,17 @@ impl SceneState {
     }
 }
 
+/// The flashes that move of one rule set, with the failures found so far.
+#[derive(Debug)]
+pub(super) struct MovingCountState {
+    pub(super) clause: &'static str,
+    pub(super) merge_interval: Option<Interval>,
+    pub(super) flashes: MovingFlashes,
+    /// The parts of a frame that a batch found, with the number of the frame.
+    pub(super) found: Option<(FrameNumber, Vec<Part>)>,
+    pub(super) spans: Spans,
+}
+
 /// One rule set with what was found so far.
 #[derive(Debug)]
 pub(super) struct RuleState {
@@ -141,6 +153,8 @@ pub(super) struct RuleState {
     /// Takes the place of the flash limit for luminance flashes.
     pub(super) tier: Option<TierState>,
     pub(super) scene: Option<SceneState>,
+    /// Its luminance flashes that move across the picture.
+    pub(super) moving_count: Option<MovingCountState>,
     /// Its pattern rule with what was found, when the text has one.
     pub(super) pattern: Option<PatternRuleState>,
     /// Its warning for extended flashing, when the text names it.
@@ -1160,6 +1174,65 @@ pub(super) fn frame_pixels(frame: FrameSize) -> u64 {
 }
 
 impl Analyzer {
+    /// Takes the newest frame into the counts that look at the frame as a
+    /// whole: the scene changes and the flashes that move.
+    pub(super) fn track_whole_frame(&mut self, number: FrameNumber, at: FrameTime) {
+        self.track_scene_changes(number, at);
+        self.count_moving_flashes(number, at);
+    }
+
+    /// Links the luminance changes of the newest frame to those before them,
+    /// for every rule set, see [`crate::flash::moving_count`].
+    fn count_moving_flashes(&mut self, number: FrameNumber, at: FrameTime) {
+        let frame_pixels = frame_pixels(self.frame);
+        let FrameSize { width, height } = self.frame;
+        for rule in &mut self.rules {
+            let Some(moving) = &mut rule.moving_count else {
+                continue;
+            };
+            let index = detection_for(&self.detections, rule.detection);
+            let detection = &mut self.detections[index];
+            let now = Moment {
+                number,
+                pts: at.timestamp.pts,
+                window_from: self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside),
+                merge_from: moving
+                    .merge_interval
+                    .map_or(number, |span| self.clock.oldest_within(span, Edge::Inside)),
+            };
+            let parts = match moving.found.take() {
+                Some((of, parts)) if of == number => parts,
+                _ => detection
+                    .cells(number, width, height)
+                    .map_or_else(Vec::new, |cells| moving.flashes.finder().find(cells)),
+            };
+            let found = moving.flashes.record(parts, now);
+            let failure = found.map(|area| {
+                Found {
+                    kind: FlashKind::Luminance,
+                    clause: moving.clause,
+                    limit: Limit::MovingFlashes,
+                    transitions: moving.flashes.transitions_that_break_it(),
+                }
+                .failure(
+                    at,
+                    OverTheLimit {
+                        area_pixels: area.pixels,
+                        bounds: area.bounds,
+                        window: area.window,
+                    },
+                    rule.window.map_or(frame_pixels, Window::field_pixels),
+                    None,
+                    LenientOutcome {
+                        rests_on: Readings::NONE.with(LenientReading::EachPixelAlone),
+                        removed_together: true,
+                    },
+                )
+            });
+            moving.spans.track(self.gate.pass(failure));
+        }
+    }
+
     /// Counts the scene changes of frame `number`, shown at `at`, and opens,
     /// extends or closes the failures for them, for every rule set that
     /// limits scene changes.

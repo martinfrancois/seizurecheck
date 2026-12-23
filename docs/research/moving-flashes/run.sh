@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs every measurement of docs/research/a-flash-that-moves.md, inside the CI container:
 #   SEIZURECHECK_FOOTAGE=<footage directory> ci/run bash docs/research/moving-flashes/run.sh <part> <output directory>
-# A part is scenes, trace, harmless or flashing. The container has no Python, so before flashing write
+# A part is scenes, trace, harmless, flashing, built or sweep. `built` writes the verdicts of seizurecheck itself on the
+# scenes, on Trace's videos and on every file of the footage, see src/bin/verdicts.rs. The container has no Python, so before flashing write
 # <output directory>/ranges.txt with `tally.py --ranges`. `tally.py <output directory>` prints the tables.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -43,5 +44,18 @@ case "$part" in
 X
       LAB_NAME="$name" LAB_FROM=$from LAB_TO=$to "$lab" file "/footage/$file" > "$out/flashing-$name-$number.json"'
     ;;
-  *) echo "scenes, trace, harmless or flashing" >&2; exit 2 ;;
+  built)
+    lab="${CARGO_TARGET_DIR:-$here/target}/release/verdicts"
+    for of in scenes trace; do
+      seq 0 23 | of=$of xargs -P 6 -I{} sh -c '"$lab" $of {} 24 > "$out/built-$of-{}.txt"'
+    done
+    find /footage -maxdepth 1 -type f ! -name '*manifest*' -printf '%f\n' |
+      xargs -d '\n' -P 6 -I{} sh -c '"$lab" file "/footage/{}" > "$out/built-file-{}.txt"'
+    ;;
+  sweep)
+    # Steady pictures that slide, and flashes over them. `tally.py --sweep <output directory>` counts the verdicts.
+    lab="${CARGO_TARGET_DIR:-$here/target}/release/verdicts"
+    seq 0 23 | LAB_THREADS=1 xargs -P 12 -I{} sh -c '"$lab" sweep {} 24 > "$out/sweep-{}.txt"'
+    ;;
+  *) echo "scenes, trace, harmless, flashing, built or sweep" >&2; exit 2 ;;
 esac

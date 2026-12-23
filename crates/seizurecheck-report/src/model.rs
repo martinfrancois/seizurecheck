@@ -962,6 +962,9 @@ impl RuleSetResult {
                 .map(|listed| listed.lenient_reading)
         };
         for failure in &self.failures {
+            // The readings seizurecheck evaluates read the counts of single pixels, which found
+            // no flash that moves, so all but one stay open for such a failure.
+            let moving = failure.limit == Limit::MovingFlashes;
             let named = failure
                 .lenient_readings_evaluated
                 .iter()
@@ -973,7 +976,8 @@ impl RuleSetResult {
                         .map(|id| (id, LenientReading::NotEvaluated)),
                 );
             for (id, expected) in named {
-                if class(id) != Some(expected) {
+                let open = moving && class(id) == Some(LenientReading::Evaluated);
+                if class(id) != Some(expected) && !open {
                     return Err(ReportError::LenientReadingContradictsClass {
                         rule_set: self.id.clone(),
                         interpretation: id.clone(),
@@ -1431,8 +1435,9 @@ pub struct Failure {
     /// failure and whose lenient reading seizurecheck evaluates.
     pub lenient_readings_evaluated: Vec<String>,
     /// Identifiers of the interpretations the verdict relied on that can decide this kind of
-    /// failure and whose lenient reading seizurecheck does not evaluate, because it needs another
-    /// pass of a stage of the analysis. The failure can rest on one of them.
+    /// failure and whose lenient reading seizurecheck does not evaluate for it, because it needs
+    /// another pass of a stage of the analysis, or because it reads the counts of single pixels
+    /// and the failure is for a flash that moves. The failure can rest on one of them.
     pub lenient_readings_not_evaluated: Vec<String>,
     /// What the pattern check found in the largest failing pattern, so a reader can see what was
     /// found. Present on a pattern failure and null on any other.
@@ -1561,6 +1566,10 @@ pub enum Limit {
     /// The limit on scene changes within one second. The area is the most pixels that took part
     /// in one scene change of the failure, against the share a scene change needs.
     SceneChanges,
+    /// The flash limit, broken by a flash that moves across the picture: too few pixels see
+    /// too many transitions, but as many changes in a row each cover more than the area limit.
+    /// The area is that of the smallest of these changes.
+    MovingFlashes,
     /// The area limit of a pattern rule. The measurements give the stripe pairs.
     PatternArea,
 }
@@ -1577,9 +1586,10 @@ impl Limit {
     fn fits(&self, kind: FailureKind) -> bool {
         match self {
             Self::FlashLimit => matches!(kind, FailureKind::LuminanceFlash | FailureKind::RedFlash),
-            Self::RelaxedFlashes | Self::RelaxedStrength { .. } | Self::RelaxedDuration { .. } => {
-                kind == FailureKind::LuminanceFlash
-            }
+            Self::RelaxedFlashes
+            | Self::RelaxedStrength { .. }
+            | Self::RelaxedDuration { .. }
+            | Self::MovingFlashes => kind == FailureKind::LuminanceFlash,
             Self::SceneChanges => kind == FailureKind::SceneChange,
             Self::PatternArea => kind.is_pattern(),
         }
@@ -1593,6 +1603,7 @@ impl Limit {
             | Self::RelaxedFlashes
             | Self::RelaxedStrength { .. }
             | Self::SceneChanges
+            | Self::MovingFlashes
             | Self::PatternArea => None,
         }
     }
@@ -1869,8 +1880,8 @@ pub enum WarningKind {
     ExtendedFlashing,
     /// A possible flash on an object that moves across the picture. The lit area of the frame goes
     /// up and down by more than `limit` of `area`, more often within a second than the rule set's
-    /// flash limit allows, and too few pixels see enough of it for the verdict. seizurecheck
-    /// follows no object, so it cannot judge the case. A video without this warning can still hold
+    /// flash limit allows, too few pixels see enough of it for the verdict, and the places that change
+    /// overlap too little to count as one flash that moves. So seizurecheck cannot judge the case. A video without this warning can still hold
     /// such a flash.
     MovingFlash,
     /// The flashing of the warning's time span stays within the limits only under the relaxed

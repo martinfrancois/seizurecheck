@@ -19,6 +19,9 @@ admit.
 Narrowed by [ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): a video in which a moving object
 may flash also draws a warning. The case stays named as not checked in every report.
 
+Narrowed by [ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): most flashes on an object that
+moves fail now, so the case reads "some flashes on an object that moves across the picture".
+
 ## Context and Problem Statement
 
 `docs/reading-the-output.md` promised that the summary and both reports name each kind of hazard

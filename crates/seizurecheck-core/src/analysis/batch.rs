@@ -14,7 +14,7 @@ use super::oldest_frame_compared;
 use super::pattern_async::PreScanJob;
 use super::red_cohorts::{CohortAdmission, SparseRedEvent};
 use super::rule_state::runs_over;
-use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
+use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, detection_for};
 use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_pixels};
 use crate::bands::BAND_ROWS;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
@@ -22,6 +22,7 @@ use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, pack_flags_64,
 };
+use crate::flash::moving_count::{CellCounts, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::RedTest;
@@ -86,6 +87,8 @@ struct BatchBandFrameOut {
     red_counts: Vec<[usize; 2]>,
     count_recorded: Vec<Option<Recorded>>,
     near_areas: Vec<Option<FlashArea>>,
+    /// The transitions of each detection stage in cells, where it has any.
+    cells: [Option<CellCounts>; 2],
     sparse_red: Vec<Vec<SparseRedEvent>>,
 }
 
@@ -896,6 +899,14 @@ impl Analyzer {
             .map(|buf| self.bands.of_mut(buf))
             .collect();
 
+        for detection in &mut self.detections {
+            detection.reads_its_own_transitions();
+        }
+        let links_moving: [bool; 2] = core::array::from_fn(|di| {
+            self.rules.iter().any(|rule| {
+                rule.moving_count.is_some() && detection_for(&self.detections, rule.detection) == di
+            })
+        });
         let [long_stage, short_stage] = self
             .detections
             .get_disjoint_mut([plan.long_det, plan.short_det])
@@ -1633,6 +1644,22 @@ impl Analyzer {
                         count_recorded.push(rec);
                     }
 
+                    let in_cells = |di: usize, transitions: &[Option<Direction>], masks: &[u64]| {
+                        links_moving[di].then(|| {
+                            let mut cells = CellCounts::empty(width, rows, cell_side(width, height));
+                            cells.add_changed(width, transitions, &masks[..band_blocks]);
+                            cells
+                        })
+                    };
+                    let mut cells = [None, None];
+                    if long_any {
+                        cells[long_det_id] =
+                            in_cells(long_det_id, &*long_tr_out, &scratch.tr_masks_long);
+                    }
+                    if short_any {
+                        cells[short_det_id] =
+                            in_cells(short_det_id, &*short_tr_out, &scratch.tr_masks_short);
+                    }
                     let mut det_any = [false; 2];
                     det_any[long_det_id] = long_any;
                     det_any[short_det_id] = short_any;
@@ -1651,6 +1678,7 @@ impl Analyzer {
                         red_counts,
                         count_recorded,
                         near_areas,
+                        cells,
                         sparse_red,
                     });
                 }
@@ -1747,7 +1775,11 @@ impl Analyzer {
             let mut sparse_reds: Vec<Vec<SparseRedEvent>> =
                 (0..num_reds).map(|_| Vec::new()).collect();
 
+            let mut in_cells = [Vec::with_capacity(num_bands), Vec::with_capacity(num_bands)];
             for (band_idx, mut bo) in bands_out.into_iter().enumerate() {
+                for (all, cells) in in_cells.iter_mut().zip(bo.cells.iter_mut()) {
+                    all.push(cells.take());
+                }
                 all_same_code &= bo.same_code;
                 min_lum = min_lum.min(bo.min_lum);
                 max_lum = max_lum.max(bo.max_lum);
@@ -1810,6 +1842,13 @@ impl Analyzer {
             }
 
             // Update detection summaries.
+            for rule in &mut self.rules {
+                if let Some(moving) = &mut rule.moving_count {
+                    let bands = &in_cells[detection_for(&self.detections, rule.detection)];
+                    let parts = moving.flashes.finder().find_in_bands(BAND_ROWS, bands);
+                    moving.found = Some((number, parts));
+                }
+            }
             for (di, band_any) in det_band_any.into_iter().enumerate() {
                 let stage = &mut self.detections[di];
                 stage.any_transition = band_any.contains(&true);
@@ -1900,6 +1939,8 @@ impl Analyzer {
                     }
                 }
             }
+
+            self.track_whole_frame(number, at);
 
             // Advance RedCohorts and RuleStates for frame `f`.
             if is_last {

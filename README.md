@@ -44,7 +44,7 @@ $ seizurecheck intro.mp4
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
-Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+Not checked  some flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
 Report       intro.mp4.seizurecheck.html
 Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
@@ -77,7 +77,7 @@ $ seizurecheck teaser.mp4
 Video        125 frames over 0:05.00, 128×72, 25 fps, progressive, h264 in mov,mp4,m4a,3gp,3g2,mj2
 Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away
              set yours (example): --screen 23in --distance 71cm
-Not checked  flashes on an object that moves across the picture; a pass says nothing about them
+Not checked  some flashes on an object that moves across the picture; a pass says nothing about them
              https://github.com/martinfrancois/seizurecheck/blob/main/docs/what-a-pass-does-not-cover.md
 Report       teaser.mp4.seizurecheck.html
 Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/reading-the-output.md
@@ -328,9 +328,10 @@ red flashes, SDR and HDR.
 pass can be wrong. For now, seizurecheck leaves out
 ([ADR 0026](docs/adr/0026-version-1-scope-files-in-verdicts-out.md)):
 
-- Flashes on an object that moves across the picture: it compares each pixel with itself and
-  follows no object. Every report names this case ([ADR 0159](docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)),
-  and a large one draws a warning ([ADR 0463](docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)).
+- Some flashes on an object that moves across the picture: one that moves half its width or more between two
+  flashes can pass, and so can one that changes only its colour. Every report names this case
+  ([ADR 0465](docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)), and a large one that passes
+  can draw a warning ([ADR 0463](docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)).
 - Live sources: screen capture, streams and cameras.
 - Games and apps while they run.
 - Still images and audio.

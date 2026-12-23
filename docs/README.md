@@ -348,7 +348,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md): a flash measured on the luminance of a region, in place of the pixel, as a gate or added to it, passes small lights lit in turn or fails areas lit in turn, and is not adopted
 - [ADR 0461](adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md): a review that clears a whole failure by its averaged picture, its motion and the light along the motion is not adopted, because one form passes moving detail that flickers and the other clears none of the harmless clips of the reference set that were run
-- [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict
+- [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict; superseded by ADR 0465
+- [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166 and ADR 0355
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
@@ -356,7 +357,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on an object that moves across the picture, and on interlaced files
-  flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364 and ADR 0463
+  flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364, ADR 0463 and ADR 0465
 - [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425 and ADR 0426
 - [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
   times give the fields of a program stream their times in display order
@@ -682,7 +683,7 @@ Platform, language and decoding:
   sequence description; narrowed by ADR 0265
 - [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence
 - [ADR 0460](adr/0460-refuse-conflicting-h264-crops.md) explains why a slice with two possible crops gets no verdict.
-- [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): how a possible flash on a moving object is found, and from which area on it draws a warning
+- [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): how a possible flash on a moving object is found, and from which area on it draws a warning, narrowed by ADR 0465
 - [ADR 0168](adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md):
   the frame after a placed repeated time takes its decoding time too when it stores the repeat's
   place and its decoding time is one frame on, and the frame after it confirms the place

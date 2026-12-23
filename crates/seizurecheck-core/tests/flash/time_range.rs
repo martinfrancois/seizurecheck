@@ -34,8 +34,8 @@ use seizurecheck_core::pattern::{
     PatternFailure, PatternResult, PatternWarning, PatternWarningKind,
 };
 use seizurecheck_core::rule_set::{
-    ISO_9241_391, ITU_R_BT1702_3, Interval, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, RuleSet,
-    TRACE_2024, WCAG_2_3_1,
+    ISO_9241_391, ITU_R_BT1702_3, Interval, NHK_JBA_2020, OFCOM_ANNEX_1, RULE_SETS, Region,
+    RuleSet, TRACE_2024, WCAG_2_3_1,
 };
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange, TimeRangeError};
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -636,6 +636,51 @@ fn a_range_of_long_flashing_gets_what_its_frames_get_as_a_video_of_their_own() {
         &[
             0, 500, 1_000, 2_000, 3_000, 3_200, 5_000, 8_000, 11_000, 11_900, 12_500,
         ],
+    );
+}
+
+#[test]
+fn a_range_of_a_moving_flash_gets_what_its_frames_get_as_a_video_of_their_own() {
+    // A patch over 26% of the frame flashes from 2 s to 4 s and moves its
+    // width in 0.38 s in 30 steps a second, from left to right once a second.
+    let moving_patch = |frame_rate: (u32, u32)| {
+        let frames = 6 * frame_rate.0.div_ceil(frame_rate.1);
+        crate::moving_flashes::video((1000, 4), frame_rate, frames, |frame, column, _| {
+            let time = microseconds_of(
+                usize::try_from(frame).expect("a small frame number"),
+                frame_rate,
+            );
+            let left = time % 1_000_000 / 33_350 * 23;
+            let inside = (left..left + 260).contains(&u64::from(column));
+            let flashing = (2_000_000..4_000_000).contains(&time);
+            if inside && flashing && (time / 66_700).is_multiple_of(2) {
+                WHITE
+            } else {
+                BLACK
+            }
+        })
+    };
+    let whole = analyse_whole(&frames(&moving_patch((30, 1))), &RULE_SETS);
+    assert!(
+        // A frame of four rows can't fill a quarter of a window of WCAG and
+        // of the Trace proposal.
+        whole
+            .results
+            .iter()
+            .filter(|result| result.rule_set.luminance_flash.area.region == Region::WholeFrame)
+            .all(|result| {
+                result
+                    .failures
+                    .iter()
+                    .any(|failure| failure.limit == Limit::MovingFlashes)
+            }),
+        "{:#?}",
+        whole.results
+    );
+    check_every_range(
+        "a moving flash",
+        moving_patch,
+        &[0, 1_900, 2_000, 2_500, 2_900, 3_500, 3_990, 4_100, 4_900],
     );
 }
 

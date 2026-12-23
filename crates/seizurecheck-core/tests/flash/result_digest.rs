@@ -35,32 +35,32 @@ use crate::trace::results;
 const PINNED: [(RuleSetId, u32, &str); 6] = [
     (
         RuleSetId::ItuRBt1702,
-        3,
+        4,
         "628c49449eed809f07c1d1cfe05b6c631dfa981cfd971f3c178d25f9acd2bfbf",
     ),
     (
         RuleSetId::OfcomAnnex1,
-        3,
+        4,
         "878728406561f542179c734b0784ca30bceb7345072721a789a4c5091bfdc4ba",
     ),
     (
         RuleSetId::Wcag2_3_1,
-        4,
+        5,
         "001354e956cd6c972e288e113a1d963cb94e15367f2bfc64af6dd2827e3e2067",
     ),
     (
         RuleSetId::Iso9241_391,
-        3,
+        4,
         "7afcd7782f52fc34961fac704147654c6c3c77da05257eb16e3c756f03971d3e",
     ),
     (
         RuleSetId::Trace2024,
-        3,
+        4,
         "64bca9264cc2d658a68faeaa315dffaca0b19d269f36b3c7f206e70106ec6949",
     ),
     (
         RuleSetId::NhkJba,
-        4,
+        5,
         "59800d3ed1bbaa3ddc3a1798e41293c8b0c795a7b86847842386ae14ed0df357",
     ),
 ];
@@ -78,6 +78,7 @@ fn limit_text(limit: Limit) -> String {
             since.frame, since.timestamp.pts, until.frame, until.timestamp.pts
         ),
         Limit::SceneChanges => "; scene changes".to_owned(),
+        Limit::MovingFlashes => "; moving flashes".to_owned(),
     }
 }
 
@@ -365,6 +366,7 @@ fn per_video_results() -> String {
                     Limit::RelaxedStrength => "relaxed tier, strength".to_owned(),
                     Limit::RelaxedDuration { .. } => "relaxed tier, duration".to_owned(),
                     Limit::SceneChanges => "scene changes".to_owned(),
+                    Limit::MovingFlashes => "moving flashes".to_owned(),
                 };
                 format!("{limit} ({})", failure.clause)
             });

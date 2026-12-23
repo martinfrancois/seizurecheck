@@ -34,6 +34,12 @@ relaxed tier for 7 to 10 transitions, with limits of 40 cd/m2 per run and 2 s. A
 [red transition](#red-flashes) in that second on any pixel in the luminance flash area
 rules out the tier.
 
+A failure for flashes that move across the picture counts the changes of an object instead of a
+pixel: more than 6 in one second, or more than 10 under NHK/JBA, each over the area limit and each
+overlapping the last one by more than half, in place or where the object has moved to. No single pixel has to see them
+all. The place is read on squares of 8 by 8 pixels, so rows or dots finer than that which light in turn count as one
+area.
+
 **What to change.**
 
 - Fewer changes a second: remove flashes, or hold each state longer, so no pixel sees more than 6
@@ -183,8 +189,8 @@ promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 **What the limit measures.** This is a warning, and it changes no verdict. The lit area of the
 picture went up and down more than six times within a second, each time by more than a quarter of
 the frame, or a tenth under WCAG 2.3.1 and the Trace Center 2024 proposal. The places that flashed
-that often themselves are too few to count, so the flash limit isn't broken where seizurecheck
-measures it. An object can flash while it moves, or lights in different places can flash in turn.
+that often themselves are too few to count, and the flashes overlap too little to be counted as one
+object, so no flash limit is broken where seizurecheck measures it. An object can flash while it moves, or lights in different places can flash in turn.
 
 **What to change.**
 

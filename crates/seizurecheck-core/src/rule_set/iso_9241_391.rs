@@ -8,8 +8,9 @@
 //! `docs/adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md`.
 
 use super::interpretation::{
-    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP,
-    A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN, A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
+    A_CHECKERBOARD_HAS_CROSSING_CHAINS, A_FLASH_THAT_MOVES_COUNTS,
+    A_FLIP_THAT_KEEPS_BOTH_STRIPE_ENDS_IS_DEEP, A_SHORT_ABSENCE_MAKES_A_FLASHING_PATTERN,
+    A_STRIPE_THE_FRAME_EDGE_CUTS_COUNTS,
     A_TILE_IS_CHANGING_WHEN_THE_EDGES_OF_ITS_NEIGHBOURHOOD_TURN,
     A_TILE_WHOSE_STRIPES_MOVE_TO_AND_FRO_IS_CHANGING,
     AN_EDGE_TILE_COUNTS_TOWARD_THE_PATTERN_NEXT_TO_IT, AN_END_TILE_IS_JUDGED_WITH_THE_TILE_AHEAD,
@@ -109,7 +110,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391:2016",
     short_name: "ISO 9241-391",
     edition: "first edition of 1 February 2016",
-    analysis_version: 3,
+    analysis_version: 4,
     // Annex F, informative, gives the relation between signal voltage and
     // screen luminance as the same 31-row table as Ofcom's voltage table.
     sdr_video_display: SdrVideoDisplay::OfcomTable,
@@ -214,6 +215,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
         FAST_FLASHES_MERGE,
         FLASH_AREA_IS_COUNTED_PER_PIXEL,
         MOTION_COUNTS_AS_FLASHING,
+        A_FLASH_THAT_MOVES_COUNTS,
         THE_WHOLE_FRAME_IS_ANALYSED,
         RED_ON_LINEAR_LIGHT_COUNTED_APART,
         RED_SHARE_IN_BT709_PRIMARIES,

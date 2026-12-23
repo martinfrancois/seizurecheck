@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by [ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)
 date: 2026-12-23
 decision-makers: ["implementing coding agent proposes; martinfrancois accepts by merging, and approves the change of verdicts on its own"]
 consulted: []
@@ -7,6 +7,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ---
 
 # A moving flash is counted by linking changes that overlap
+
+Superseded by [ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md), which builds the count and also links
+the changes of the whole frame, so that an object in pieces is found.
 
 ## Context and Problem Statement
 

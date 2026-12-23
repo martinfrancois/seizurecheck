@@ -329,6 +329,7 @@ fn by_limit(result: &RuleSetResult) -> Vec<(&'static str, Vec<&'static str>, boo
             Limit::RelaxedStrength => "relaxed strength",
             Limit::RelaxedDuration { .. } => "relaxed duration",
             Limit::SceneChanges => "scene changes",
+            Limit::MovingFlashes => "moving flashes",
         };
         let rests_on = result
             .rests_on(failure.lenient)

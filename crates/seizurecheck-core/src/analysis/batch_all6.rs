@@ -215,6 +215,7 @@ use crate::flash::detection::{
     detect_turns_and_joint_bits, pack_flags_64,
 };
 use crate::flash::moving::Levels;
+use crate::flash::moving_count::{CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
@@ -395,6 +396,9 @@ struct All6BandFrameOut {
     near_areas: Vec<(u8, FlashArea)>,
     over_snaps: Vec<(u8, BatchOverSnap)>,
     scene_counts: [(u64, u64); 4],
+    /// The transitions of each detection stage in cells, where a rule set
+    /// links the flashes that move.
+    cells: [Option<CellCounts>; 7],
 }
 
 struct All6BandFusedOut {
@@ -1537,6 +1541,15 @@ fn run_all6_p1_parts(
     let tail_start = k - tail_keep_count;
     let num_reds = red_detections.len();
     let num_batch_counts = plan.batch_counts.len();
+    for detection in detections.iter_mut() {
+        detection.reads_its_own_transitions();
+    }
+    let links_moving: [bool; 7] = core::array::from_fn(|di| {
+        rules.iter().any(|rule| {
+            rule.moving_count.is_some()
+                && super::stages::detection_for(detections, rule.detection) == di
+        })
+    });
 
     // Check whether batch `N`'s `fused_snaps` can execute band-locally at the top of batch
     // `N+1`'s `bands.run_scratch_fine` (before `begin_batch_frames_with_undo` mutates band `b`).
@@ -2146,6 +2159,7 @@ fn run_all6_p1_parts(
                                 near_areas: Vec::new(),
                                 over_snaps: Vec::new(),
                                 scene_counts: [(0, 0); 4],
+                                cells: [const { None }; 7],
                             })
                         })
                         .collect();
@@ -4120,6 +4134,18 @@ fn run_all6_p1_parts(
                                 fo.det_gradual[di] |= det_gradual[di];
                                 fo.det_counts[di][0] += det_counts[di][0];
                                 fo.det_counts[di][1] += det_counts[di][1];
+                                if det_any[di] && links_moving[di] {
+                                    fo.cells[di]
+                                        .get_or_insert_with(|| {
+                                            CellCounts::empty(width, rows, cell_side(width, height))
+                                        })
+                                        .add_bits(
+                                            width,
+                                            row_off..row_off + t_rows,
+                                            &scratch.tr_rise[di][..t_blocks],
+                                            &scratch.tr_fall[di][..t_blocks],
+                                        );
+                                }
                             }
 
                             // Copy compact 2-bit bitsets for WCAG (`d_tcut`) & Trace (`d_trace`).
@@ -5310,6 +5336,16 @@ fn run_all6_p1_parts(
     let num_scenes = scene_metas.len();
     let box_cols = boxes_val.columns();
     let total_box_rows = height.div_ceil(boxes_val.side());
+    let finders: Vec<Option<(usize, Finder)>> = rules
+        .iter()
+        .map(|rule| {
+            let finder = rule.moving_count.as_ref()?.flashes.finder();
+            Some((
+                super::stages::detection_for(detections, rule.detection),
+                finder,
+            ))
+        })
+        .collect();
     let wcag_di = plan.turns[0];
     let trace_di = plan.joint[0];
     let mut band_results = band_results;
@@ -5341,6 +5377,7 @@ fn run_all6_p1_parts(
                             total_box_rows,
                             wcag_di,
                             trace_di,
+                            &finders,
                         )
                     },
                     || {
@@ -5368,6 +5405,7 @@ fn run_all6_p1_parts(
                     total_box_rows,
                     wcag_di,
                     trace_di,
+                    &finders,
                 );
                 let f_out = fold_fused_band_outs(
                     fused_band_outs,
@@ -5392,6 +5430,7 @@ fn run_all6_p1_parts(
                 total_box_rows,
                 wcag_di,
                 trace_di,
+                &finders,
             );
             (red_out, standalone_fused_out)
         };
@@ -11089,6 +11128,7 @@ impl Analyzer {
                 red_against_black,
                 sparse_reds_dirs,
                 scene_totals,
+                moving,
                 packed_last_lum_all,
                 ..
             } = rf;
@@ -11132,6 +11172,11 @@ impl Analyzer {
 
             // Update detection summaries.
             let det_any_frame: [bool; 7] = core::array::from_fn(|di| det_band_any[di].any());
+            for (rule, parts) in self.rules.iter_mut().zip(moving) {
+                if let Some(moving) = &mut rule.moving_count {
+                    moving.found = Some((number, parts));
+                }
+            }
             for (di, stage) in self.detections.iter_mut().enumerate() {
                 stage.any_transition = det_any_frame[di];
                 det_band_any[di].write_into(&mut stage.band_any);
@@ -11301,8 +11346,8 @@ impl Analyzer {
                 }
             }
 
-            // Track scene changes (uses `scene.fused_counts`).
-            self.track_scene_changes(number, at);
+            // Track scene changes and moving flashes (uses `scene.fused_counts` and `moving_count.found`).
+            self.track_whole_frame(number, at);
 
             // Apply precomputed parallel RedCohorts results for frame `f`.
             for (c_idx, cohort) in self.red_cohorts.iter_mut().enumerate() {
@@ -11613,6 +11658,8 @@ struct ReducedBatchFrame {
     near_present: Vec<bool>,
     over_totals: Vec<Option<BatchOverSnap>>,
     scene_totals: Vec<(u64, u64)>,
+    /// For each rule set, the parts of the frame that its count of flashes that move takes.
+    moving: Vec<Vec<Part>>,
     wcag_packed: Vec<Option<PackedBandBits>>,
     wcag_gradual: Vec<Option<Vec<u64>>>,
     wcag_both_dirs: bool,
@@ -11671,6 +11718,7 @@ fn reduce_single_frame_bands_ref(
     total_box_rows: usize,
     wcag_di: usize,
     trace_di: usize,
+    finders: &[Option<(usize, Finder)>],
 ) -> SingleFrameReduction {
     let mut frame_bpos: Vec<Vec<(usize, Recorded)>> =
         (0..num_batch_counts).map(|_| Vec::new()).collect();
@@ -11703,6 +11751,7 @@ fn reduce_single_frame_bands_ref(
         near_present: vec![false; num_batch_counts],
         over_totals: (0..num_batch_counts).map(|_| None).collect(),
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
+        moving: Vec::new(),
         wcag_packed: Vec::with_capacity(num_bands),
         wcag_gradual: Vec::with_capacity(num_bands),
         wcag_both_dirs: false,
@@ -11816,6 +11865,26 @@ fn reduce_single_frame_bands_ref(
         }
     }
 
+    let cells: [Vec<Option<CellCounts>>; 7] = core::array::from_fn(|di| {
+        band_results
+            .iter()
+            .map(|bo| bo.frames[frame_idx].lock().expect("unpoisoned").cells[di].take())
+            .collect()
+    });
+    for (index, finder) in finders.iter().enumerate() {
+        let parts = finder.map_or_else(Vec::new, |(di, finder)| {
+            // Most rule sets ask for the same area of the same transitions.
+            let same = finders[..index].iter().position(|earlier| {
+                earlier.is_some_and(|(of, earlier)| of == di && earlier.finds_as(finder))
+            });
+            same.map_or_else(
+                || finder.find_in_bands(BAND_ROWS, &cells[di]),
+                |same| rf.moving[same].clone(),
+            )
+        });
+        rf.moving.push(parts);
+    }
+
     rf.wcag_both_dirs = rf.det_total_counts[wcag_di][0] > 0 && rf.det_total_counts[wcag_di][1] > 0;
     rf.trace_counts = rf.det_total_counts[trace_di];
     (rf, frame_bpos)
@@ -11841,6 +11910,7 @@ fn reduce_band_results_direct(
     total_box_rows: usize,
     wcag_di: usize,
     trace_di: usize,
+    finders: &[Option<(usize, Finder)>],
 ) -> DirectBandReduction {
     let mut sc_detached: Vec<[bool; 8]> = Vec::with_capacity(num_bands);
     let mut any_tier_undo = false;
@@ -11877,6 +11947,7 @@ fn reduce_band_results_direct(
             total_box_rows,
             wcag_di,
             trace_di,
+            finders,
         )
     };
     let per_frame: Vec<SingleFrameReduction> = if k >= 2 && !bands.is_single_threaded() {
@@ -13083,6 +13154,7 @@ mod tests {
                                     (0, 0),
                                     (0, 0),
                                 ],
+                                cells: [const { None }; 7],
                             })
                         })
                         .collect();
@@ -13114,6 +13186,7 @@ mod tests {
             total_box_rows,
             wcag_di,
             trace_di,
+            &[],
         );
         let (p_sc, p_undo, p_red, p_recs) = reduce_band_results_direct(
             &par_bands,
@@ -13128,6 +13201,7 @@ mod tests {
             total_box_rows,
             wcag_di,
             trace_di,
+            &[],
         );
 
         assert_eq!(p_sc, s_sc);

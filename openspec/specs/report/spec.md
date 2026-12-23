@@ -144,7 +144,8 @@ screen stated by width and height.
 ### Requirement: The limit a failure broke
 
 Each failure SHALL name the limit it broke: the flash limit, the flashes, strength or duration of
-a relaxed tier, the limit on scene changes, or the area limit of a pattern rule. A failure of a
+a relaxed tier, the limit on scene changes, the limit of flashes that move across the picture, or the area
+limit of a pattern rule. A failure of a
 tier's strength SHALL give the strength limit, and one of its duration the times of the two
 transitions the duration runs between.
 
@@ -154,6 +155,11 @@ transitions the duration runs between.
   0.5 s to one at 2.75 s
 - **THEN** the failure names the tier's duration limit with those two times and a measured 2.25 s
   against a limit of more than 2 s
+
+#### Scenario: A flash that moves
+
+- **WHEN** a failure was found by the count over the whole frame alone
+- **THEN** the JSON report names its limit `moving_flashes`, with the transitions in one second and the area
 
 ### Requirement: End before start is refused
 
@@ -714,6 +720,11 @@ in the chart.
 - **WHEN** a stationary pattern fails ISO 9241-391:2016 5.3
 - **THEN** the report says that the clause is a recommendation
 
+#### Scenario: A flash on an object that moves
+
+- **WHEN** a failure breaks the limit of flashes that move
+- **THEN** the report says "Limit: flashes that move across the picture"
+
 ### Requirement: A failure for luminance flashes says how many of its transitions are balanced
 
 A failure for luminance flashes with balanced transitions SHALL give, in `balanced_transitions`,
@@ -773,10 +784,10 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 ### Requirement: The report names what seizurecheck does not check
 
 The report SHALL list what seizurecheck does not check yet in the video, and the HTML report SHALL say
-so next to the verdicts. Every report SHALL name flashes on an object that moves across the picture. A report whose
-fields were not measured to the end, of a video with a frame that holds two interlaced fields or
-whose stream says it does, SHALL also name flashes between the two fields. Refer to ADR 0159
-(`docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`).
+so next to the verdicts. Every report SHALL name some flashes on an object that moves across the
+picture. A report whose fields were not measured to the end, of a video with a frame that holds two
+interlaced fields or whose stream says it does, SHALL also name flashes between the two fields.
+Refer to ADR 0159 and ADR 0465.
 
 #### Scenario: Patterns not checked
 
@@ -787,13 +798,13 @@ whose stream says it does, SHALL also name flashes between the two fields. Refer
 #### Scenario: A progressive video
 
 - **WHEN** the command writes a report of a video whose frames are all progressive
-- **THEN** its list of what seizurecheck does not check yet is `flashes on an object that moves across the picture`
+- **THEN** its list of what seizurecheck does not check yet is `some flashes on an object that moves across the picture`
 
 #### Scenario: An interlaced video
 
 - **WHEN** the command writes a report of a video whose first frame holds two fields, and the field
   model does not admit it
-- **THEN** its list is `flashes on an object that moves across the picture` and `flashes between the two fields of an
+- **THEN** its list is `some flashes on an object that moves across the picture` and `flashes between the two fields of an
   interlaced frame`
 
 #### Scenario: A progressive video with interlaced frames later
@@ -1605,7 +1616,7 @@ list of what is not checked.
 
 #### Scenario: A flash on a moving object in every report
 
-- **WHEN** a video with a patch over 30% of the frame that flashes while it moves is checked
+- **WHEN** a video with a patch over 30% of the frame that flashes and jumps past its own width before each flash is checked
 - **THEN** the exit code is 0, each rule set has a warning of kind `moving_flash`, the HTML report
   says "Possible flash on a moving object" with its time span, and the summary says "possible flash
   on a moving object" with the area

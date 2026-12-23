@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A moving flash is warned of from the lit area of the frame
 
+Narrowed by [ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md), under which a moving flash whose
+changes overlap fails. Such a failure drops this warning as any luminance flash failure does, so the warning is left
+for the moving flashes that the count does not find.
+
 ## Context and Problem Statement
 
 The verdict counts how often each pixel changes where it is on the screen

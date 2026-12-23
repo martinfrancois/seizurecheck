@@ -621,7 +621,7 @@ fn the_summary_names_what_is_not_checked_and_links_what_a_pass_does_not_cover() 
         let name = video.file_name().expect("a name").to_string_lossy();
         assert!(
             stdout(&output).ends_with(&format!(
-                "\nNot checked  flashes on an object that moves across the picture; a pass says \
+                "\nNot checked  some flashes on an object that moves across the picture; a pass says \
                  nothing about them\n             {WHAT_A_PASS_DOES_NOT_COVER}\nReport       \
                  {name}.seizurecheck.html\nHelp         {READING_THE_OUTPUT}\n"
             )),
@@ -1994,7 +1994,7 @@ fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
     assert!(report.get("fields_not_measured").is_none(), "{report}");
     assert_eq!(
         report["not_checked"],
-        serde_json::json!(["flashes on an object that moves across the picture"])
+        serde_json::json!(["some flashes on an object that moves across the picture"])
     );
 }
 
@@ -2046,7 +2046,7 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
             assert!(report.get("fields_not_measured").is_none(), "{name}");
             assert_eq!(
                 report["not_checked"],
-                serde_json::json!(["flashes on an object that moves across the picture"]),
+                serde_json::json!(["some flashes on an object that moves across the picture"]),
                 "{name}"
             );
             reports.push(report);
@@ -2951,7 +2951,7 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(
         .map(|failure| &failure["found_in"])
         .collect();
     assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
-    let mut unchecked = vec!["flashes on an object that moves across the picture"];
+    let mut unchecked = vec!["some flashes on an object that moves across the picture"];
     match name {
         "prores-field-patch-tff.mov" => unchecked.push(BOTTOM_FIRST),
         "prores-field-patch-bff.mov" => unchecked.push(TOP_FIRST),
@@ -3075,7 +3075,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
             report["presentation"]["source_field_order"], measured,
             "{name}"
         );
-        let expected: Vec<&str> = ["flashes on an object that moves across the picture"]
+        let expected: Vec<&str> = ["some flashes on an object that moves across the picture"]
             .into_iter()
             .chain(other)
             .collect();
@@ -3476,7 +3476,7 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
         assert_eq!(
             report["not_checked"],
             serde_json::json!([
-                "flashes on an object that moves across the picture",
+                "some flashes on an object that moves across the picture",
                 "flashes between the two fields of an interlaced frame"
             ]),
             "{name}"
@@ -3703,7 +3703,7 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
     assert_eq!(
         report["not_checked"],
         serde_json::json!([
-            "flashes on an object that moves across the picture",
+            "some flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ])
     );
@@ -3734,7 +3734,7 @@ fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     assert_eq!(
         report["not_checked"],
         serde_json::json!([
-            "flashes on an object that moves across the picture",
+            "some flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"
         ])
     );

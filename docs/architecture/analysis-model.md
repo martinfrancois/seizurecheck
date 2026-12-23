@@ -540,6 +540,24 @@ the field. Exactly 25% passes under all five. No Trace video sits
 on the boundary: the smallest failing area is 25.19% of the frame and the largest passing one
 24.81%.
 
+### Flashes that move
+
+Decision record: [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md).
+
+An object that flashes while it moves can give every pixel too few transitions. So each rule set also counts over the
+whole frame, on the same luminance transitions:
+
+- The transitions of a frame in one direction are one change, and so is each connected part of them, on cells of 8 by 8
+  pixels that hold how many of their pixels change. A small frame gets smaller cells. A change counts when it is over the area limit on its own and at most
+  half as many pixels change the other way at the same time.
+- A change goes on from an opposite one within the last second when more than half of each lies in the other, in the same
+  place or shifted by the way the object moved while it was last shown.
+- The edge of something that moves under steady light does not count. It is the last change in its direction moved on to
+  the place right beside it, with nothing changing back in the last one's place since.
+- More changes in a row than the transition limit break the rule. The area is the smallest in the row.
+
+A failure is left out where a failure of the count per pixel for luminance covers it from its start to its end.
+
 ### Synchronised transitions (Trace 2024)
 
 Decision record: [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md).
@@ -958,8 +976,8 @@ warning.
 
 Decision record: [ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md).
 
-The run count follows no object, so an object that flashes while it moves can leave every pixel
-within the limit. Beside the count, seizurecheck measures the lit area `L(f)`: the pixels that turned
+An object that flashes while it moves can leave every pixel within the limit, and one that jumps can
+escape the [count of flashes that move](#flashes-that-move) too. Beside both counts, seizurecheck measures the lit area `L(f)`: the pixels that turned
 up less those that turned down, since the first frame. A pixel turns when its luminance is the
 critical difference away from its lowest or highest since it last turned. Movement lights as many
 pixels as it darkens, so it leaves `L` as it is, and a flash changes it wherever the object is.
@@ -1288,7 +1306,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | the code has no such stage; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a fourth one, a flash measured on the luminance of a region, passes lights of 4 pixels that are lit in turn at every region size that passes the credits crawl and was not adopted ([ADR 0288](../adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), [motion, fourth attempt](../research/motion-fourth-attempt.md)); a review that clears a whole failure passes moving detail that flickers in one form, clears no harmless clip of the reference set that was run in the other, and was not adopted ([ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md), [motion, eighth attempt](../research/motion-eighth-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on an object that moves across the picture as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)); a large one draws a warning ([ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)) |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | the code has no such stage; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a fourth one, a flash measured on the luminance of a region, passes lights of 4 pixels that are lit in turn at every region size that passes the credits crawl and was not adopted ([ADR 0288](../adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), [motion, fourth attempt](../research/motion-fourth-attempt.md)); a review that clears a whole failure passes moving detail that flickers in one form, clears no harmless clip of the reference set that was run in the other, and was not adopted ([ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md), [motion, eighth attempt](../research/motion-eighth-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a flash on an object that moves is counted over the whole frame ([ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)), and every report names some flashes on an object that moves across the picture as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)); a large one that this count does not find can draw a warning ([ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded, both fields woven into one picture; a file the field model admits is also analysed as fields, each shown on its own, and fails when either fails ([ADR 0364](../adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md)); the report of any other interlaced file names flashes between the fields as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
@@ -1349,6 +1367,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | A run ends when the pixel's last transition has left the counting window | step 2 | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | Pacing allowances need no test of their own; Ofcom's 9 frames are 360 ms | follows from the count; step 1a | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
+| A flash that moves is counted over the whole frame, by changes that overlap by more than half | step 1 for the limits and for areas lit in turn; stricter reading | [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md) |
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
 | ISO's upper limit of 65 is a merge of fast flashes | step 1a (the Trace proposal), stricter than counting | [ADR 0047](../adr/0047-fast-flashes-merge-under-iso-and-the-trace-proposal.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |

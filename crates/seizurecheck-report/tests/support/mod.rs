@@ -64,7 +64,7 @@ pub fn video() -> Video {
 /// `the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields` compares
 /// the examples written from it with the reports the command writes.
 pub fn not_checked() -> Vec<String> {
-    vec!["flashes on an object that moves across the picture".to_owned()]
+    vec!["some flashes on an object that moves across the picture".to_owned()]
 }
 
 /// Nine slots of 25 frames per second without a frame, from 0.36 s to 0.68 s.
