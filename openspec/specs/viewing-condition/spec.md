@@ -186,7 +186,7 @@ of technique G176, which is 0.1745 times the viewing distance. The fine pattern 
 
 When a window is wider or higher than the frame, the flash area SHALL be measured on the part of
 the window that the frame fills, and the area limit SHALL stay a share of the whole 10 degree
-field. This is recorded in ADR 0049 and ADR 0444.
+field. This is recorded in ADR 0070 and ADR 0444.
 
 #### Scenario: A strip of 100 by 1080 pixels under the default viewing condition
 

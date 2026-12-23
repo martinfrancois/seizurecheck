@@ -5,11 +5,11 @@
 seizurecheck counts the transitions of every pixel, so a fast pan or a credits crawl can fail a rule
 set without flashing, and two attempts to take motion out of the count were measured and not
 adopted
-([ADR 0140](../../../docs/adr/0140-motion-stays-in-the-flash-count.md),
-[ADR 0156](../../../docs/adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)).
+([ADR 0140](../../../../docs/adr/0140-motion-stays-in-the-flash-count.md),
+[ADR 0156](../../../../docs/adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md)).
 A reader of a report can't tell such a failure from a flash without looking at the still frames,
 and nothing in the report says to look. Step 4 of the
-[four-step procedure](../../../docs/adr/0015-four-step-procedure-for-interpretations.md) asks
+[four-step procedure](../../../../docs/adr/0015-four-step-procedure-for-interpretations.md) asks
 that a report says where an open reading affects a verdict.
 
 seizurecheck can't tell which failures come from motion. It can measure a cheap sign: where the
@@ -58,4 +58,4 @@ None.
 - Readers of schema 2.1 keep working: the change adds one field and one interpretation.
 - Time: one more pass over the transitions of a frame for each counting stage of luminance
   flashes, measured in
-  [ADR 0158](../../../docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md).
+  [ADR 0158](../../../../docs/adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md).

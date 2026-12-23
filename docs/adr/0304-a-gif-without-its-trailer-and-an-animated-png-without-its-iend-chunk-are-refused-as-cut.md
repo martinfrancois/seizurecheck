@@ -10,6 +10,8 @@ informed: [martinfrancois]
 
 Narrowed by [ADR 0312](0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md): the blocks of a GIF are read from its first signature, where FFmpeg reads the frames, also after an ID3 tag or other bytes.
 
+Narrowed by [ADR 0540](0540-an-iend-chunk-counts-only-without-data-and-with-its-crc.md): an `IEND` chunk counts as the mark only when it states no data and holds the CRC of an `IEND` chunk.
+
 ## Context and Problem Statement
 
 A file cut at a frame boundary decodes without an error
@@ -73,8 +75,7 @@ mark is required by both formats and written by every writer found, also to a pi
 shows a cut, and it is the only option that also catches a cut between two data chunks of a frame.
 
 seizurecheck reads the blocks of a GIF, and the chunks of an animated PNG, from the start of the file.
-Where they reach the trailer, or an `IEND` chunk that states no data, as the PNG specification
-requires, and holds the CRC of an `IEND` chunk, the file is whole, and bytes after the mark are left to
+Where they reach the trailer or `IEND`, the file is whole, and bytes after the mark are left to
 FFmpeg's reading, as before: they do not make the file count as cut, and a GIF with bytes after
 its trailer keeps FFmpeg's time for an image without a graphic control extension
 ([ADR 0227](0227-a-gif-frame-without-a-graphic-control-extension-lasts-100-ms.md)). Where they

@@ -8,7 +8,7 @@ object and does not de-interlace, and a pass says nothing about flashes that nee
 report also leaves out two readings that a verdict rests on: Ofcom's "9 frames" read as 360 ms
 (ADR 0044, superseded by ADR 0157, which keeps the reading), which fails at 30 frames per second what the frame count alone would pass, and ITU-R
 Guideline 1's "more than 1/17" against the "1/17 or more" of the note under Figure 3 of Annex 2
-(ADR 0052). Step 4 of the [four-step procedure](../../../docs/adr/0015-four-step-procedure-for-interpretations.md)
+(ADR 0052). Step 4 of the [four-step procedure](../../../../docs/adr/0015-four-step-procedure-for-interpretations.md)
 asks that a report shows such readings.
 
 ## What Changes

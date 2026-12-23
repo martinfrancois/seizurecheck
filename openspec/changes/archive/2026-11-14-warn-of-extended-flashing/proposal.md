@@ -4,8 +4,8 @@
 
 ITU-R BT.1702-3, Ofcom and ISO 9241-391 say that flashing for more than five seconds may be a risk
 even when it meets the limits. seizurecheck decided to warn of it
-([ADR 0035](../../../docs/adr/0035-extended-flashing-is-a-warning.md)) and at which level
-([ADR 0051](../../../docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)),
+([ADR 0035](../../../../docs/adr/0035-extended-flashing-is-a-warning.md)) and at which level
+([ADR 0051](../../../../docs/adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md)),
 and the report already has a kind for the warning, but the analysis never gave it.
 
 Issue:

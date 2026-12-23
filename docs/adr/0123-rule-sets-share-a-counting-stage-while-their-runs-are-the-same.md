@@ -63,8 +63,8 @@ because both parts follow from what a ring holds and change no result, as the di
 ### Consequences
 
 * Good, because sRGB content under all six rule sets at 30 frames per second counts luminance in
-  four stages instead of five and red in three instead of four, and PQ and HLG content holds no
-  rings of eleven places next to the rings of seven.
+  six stages instead of eight and red in nine instead of ten, and ITU-R, Ofcom and NHK/JBA share
+  one ring under each reading on PQ and HLG content once a pixel went above 200 cd/m2.
 * Good, because a stage still counts on its own as soon as its results could differ, so a video
   at 144 frames per second or one whose frames come closer together in places gets the results it
   got before.

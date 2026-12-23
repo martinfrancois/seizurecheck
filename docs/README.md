@@ -967,7 +967,9 @@ Platform, language and decoding:
   narrowed by ADR 0251 and ADR 0304
 - [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md):
   a GIF without its trailer and an animated PNG without its `IEND` chunk are refused as cut,
-  narrowed by ADR 0312
+  narrowed by ADR 0312 and ADR 0540
+- [ADR 0540](adr/0540-an-iend-chunk-counts-only-without-data-and-with-its-crc.md): an `IEND` chunk
+  ends an animated PNG only without data and with its CRC
 - [ADR 0312](adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md):
   a GIF behind other bytes, such as an ID3 tag, is checked for its trailer from its first
   signature, where FFmpeg reads it; superseded by ADR 0320
