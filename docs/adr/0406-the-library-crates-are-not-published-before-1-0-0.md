@@ -8,6 +8,10 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The library crates are not published before 1.0.0
 
+Narrowed by [ADR 0583](0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): the crates stay
+unpublished at 1.0.0 too, and from then on the check of a file and reading its report are the only promised
+Rust interface.
+
 ## Context and Problem Statement
 
 [Issue 464](https://github.com/martinfrancois/seizurecheck/issues/464) asked whether

@@ -45,7 +45,7 @@ impl Cause {
     }
 }
 
-/// Why there is no verdict, in words for standard error.
+/// Why there is no verdict, in words for standard error, and whether the file is to blame.
 #[derive(Debug)]
 pub struct NoVerdict {
     cause: Cause,
@@ -69,22 +69,22 @@ pub fn with_causes(error: &dyn Error) -> String {
 impl NoVerdict {
     /// The file `path` is refused: `reason`, an error or words of the command's own, is about its
     /// content.
-    pub fn refused<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
+    pub(crate) fn refused<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
         Self::about(path, Cause::Refused, &*reason.into())
     }
 
     /// The run could not finish checking the file `path`, for a `reason` that is not its content.
-    pub fn unfinished<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
+    pub(crate) fn unfinished<'a>(path: &Path, reason: impl Into<Box<dyn Error + 'a>>) -> Self {
         Self::about(path, Cause::Unfinished, &*reason.into())
     }
 
     /// The analysis of the file `path` ended with `error`.
-    pub fn analysis(path: &Path, error: &AnalysisError) -> Self {
+    pub(crate) fn analysis(path: &Path, error: &AnalysisError) -> Self {
         Self::about(path, Cause::of(error.is_about_the_content()), error)
     }
 
     /// Decoding the file `path` ended with `error`.
-    pub fn decoding(path: &Path, error: &PresentationDecodeError) -> Self {
+    pub(crate) fn decoding(path: &Path, error: &PresentationDecodeError) -> Self {
         let is_about_the_content = match error {
             PresentationDecodeError::Decode(error) => error.is_about_the_content(),
             PresentationDecodeError::UnprovedSource(_) => true,
@@ -105,7 +105,7 @@ impl NoVerdict {
     }
 
     /// The file `path` has fewer than two frames.
-    pub fn still(path: &Path) -> Self {
+    pub(crate) fn still(path: &Path) -> Self {
         Self {
             cause: Cause::Refused,
             message: format!(
@@ -117,6 +117,7 @@ impl NoVerdict {
     }
 
     /// The run failed for `reason`, which is about no single file.
+    #[doc(hidden)]
     pub fn run<'a>(reason: impl Into<Box<dyn Error + 'a>>) -> Self {
         let reason = with_causes(&*reason.into());
         Self {
@@ -126,6 +127,7 @@ impl NoVerdict {
     }
 
     /// The run ended for `reason` before the file to check was read.
+    #[doc(hidden)]
     pub fn before_checking(reason: impl fmt::Display) -> Self {
         Self {
             cause: Cause::Unfinished,
@@ -133,12 +135,18 @@ impl NoVerdict {
         }
     }
 
-    /// Whether the run refuses the file for its content.
+    /// Whether the file is refused for its content: every machine gives the same answer, so
+    /// somebody has to supply another file. When this is `false`, the check could not finish for
+    /// another reason, such as too little memory or a file that changed while it was read, and the
+    /// file may well be fine.
+    #[must_use]
     pub fn refuses_the_file(&self) -> bool {
         self.cause == Cause::Refused
     }
 
-    /// The exit code the run ends with.
+    /// The exit code of a run that ends with this: [`EXIT_REFUSED`] when it
+    /// [refuses the file](Self::refuses_the_file), else [`EXIT_UNFINISHED`].
+    #[must_use]
     pub fn exit_code(&self) -> u8 {
         match self.cause {
             Cause::Refused => EXIT_REFUSED,
@@ -146,6 +154,8 @@ impl NoVerdict {
         }
     }
 }
+
+impl Error for NoVerdict {}
 
 impl fmt::Display for NoVerdict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

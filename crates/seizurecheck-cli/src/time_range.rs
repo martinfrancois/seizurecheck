@@ -16,7 +16,10 @@ use seizurecheck_decode::{Notes, VideoInfo};
 use seizurecheck_report as report;
 
 use crate::mapping::Clock;
-use crate::timecode::{self, Counting, Label};
+use crate::no_verdict::NoVerdict;
+use crate::timecode::{self, Counting};
+
+pub use crate::timecode::Label;
 
 /// The most digits a fraction of a second may have. Nanoseconds are finer than any frame
 /// interval, and 10^9 keeps every time of a few days within 64 bits.
@@ -41,6 +44,10 @@ pub enum Position {
 /// as `10:00:03:19`, or `00:01:00;02` in drop frame; or a frame number with `f` after it, such as
 /// `94f`. The value parser of `--from` and `--to`. Why timecodes and frames:
 /// `docs/adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md`.
+///
+/// # Errors
+///
+/// Why `text` is not one, in words for the user, with an example of the right form.
 pub fn position(text: &str) -> Result<Position, String> {
     // A time comes before a timecode, so that `00:00:01.25` stays 1.25 s: drop frame takes `;`
     // in a timecode given here.
@@ -77,7 +84,7 @@ impl Positions {
     /// Why the positions name no time of the file: it states no frame rate, or no timecode for a
     /// timecode, or one that does not count in its rate, or a timecode lies before the first
     /// frame's, or `--to` before `--from`.
-    pub fn resolve(self, info: &VideoInfo) -> Result<TimeRange, String> {
+    pub(crate) fn resolve(self, info: &VideoInfo) -> Result<TimeRange, String> {
         let from = self
             .from
             .map(|position| Self::time(position, info, Edge::First))
@@ -97,13 +104,13 @@ impl Positions {
     }
 
     /// Whether `--from` names a frame, by its number or its timecode, rather than a time.
-    pub fn starts_at_a_frame(self) -> bool {
+    pub(crate) fn starts_at_a_frame(self) -> bool {
         counts_frames(self.from)
     }
 
     /// Why the run gives no verdict when the frames do not keep the rate `info` states, which
     /// the positions were counted in, as `notes` found them.
-    pub fn rate_not_kept(info: &VideoInfo, notes: &Notes) -> Option<String> {
+    pub(crate) fn rate_not_kept(info: &VideoInfo, notes: &Notes) -> Option<String> {
         (notes.frame_rate_held != info.frame_rate).then(|| {
             "--from and --to count frames at the frame rate the file states, but its frames do \
              not keep that rate: give the range in seconds"
@@ -241,25 +248,54 @@ fn digits(field: &str) -> Option<u64> {
 /// What `--from` and `--to` ask for: a range in time, the positions of one that only the file can
 /// turn into times, or the whole file. `--from` alone runs to the end of the file, `--to` alone
 /// from its first frame.
-pub fn range(from: Option<Position>, to: Option<Position>) -> Result<Asked, String> {
+///
+/// # Errors
+///
+/// Why the two make no range, in words for the user: `--to` does not come after `--from`.
+pub fn range(from: Option<Position>, to: Option<Position>) -> Result<RequestedRange, String> {
     let time = |position: Option<Position>| match position {
         None => Some(None),
         Some(Position::Time(seconds)) => Some(Some(seconds)),
         Some(Position::Timecode(_) | Position::Frame(_)) => None,
     };
-    match (time(from), time(to)) {
-        (Some(None), Some(None)) => Ok(Asked::WholeFile),
+    let asked = match (time(from), time(to)) {
+        (Some(None), Some(None)) => Asked::WholeFile,
         (Some(from), Some(to)) => TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
             .map(Asked::Range)
-            .map_err(|error| format!("--from and --to: {error}")),
-        _ => Ok(Asked::Positions(Positions { from, to })),
+            .map_err(|error| format!("--from and --to: {error}"))?,
+        _ => Asked::Positions(Positions { from, to }),
+    };
+    Ok(RequestedRange(asked))
+}
+
+/// The time range of a file to check, or the whole file, which is the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RequestedRange(pub(crate) Asked);
+
+impl RequestedRange {
+    /// The time range between two positions, both included. Without `from` it starts at the first
+    /// frame, and without `to` it runs to the end of the file. A position is a time from the first
+    /// frame, such as `90.5`, `1:30.5` or `1:01:30`, a timecode, such as `10:00:03:19`, or a frame
+    /// counted from 0, such as `94f`.
+    ///
+    /// # Errors
+    ///
+    /// A [`NoVerdict`] for a text that is no position, and for a range that does not end after it
+    /// starts. A range of timecodes or frames is only known once the file is open, so the check
+    /// refuses that one.
+    pub fn between(from: Option<&str>, to: Option<&str>) -> Result<Self, NoVerdict> {
+        let read = |text: Option<&str>| text.map(position).transpose();
+        read(from)
+            .and_then(|from| range(from, read(to)?))
+            .map_err(NoVerdict::before_checking)
     }
 }
 
 /// What `--from` and `--to` ask for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Asked {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Asked {
     /// The whole file.
+    #[default]
     WholeFile,
     /// A range in time from the first frame.
     Range(TimeRange),
@@ -268,7 +304,7 @@ pub enum Asked {
 }
 
 /// `range` with the margins an analysis under `rule_sets` reads around it.
-pub fn with_margins(
+pub(crate) fn with_margins(
     range: Option<TimeRange>,
     rule_sets: &[RuleSet],
 ) -> Option<(TimeRange, Margins)> {
@@ -279,7 +315,7 @@ pub fn with_margins(
 /// range starts at or after that. A range that ends after the file ends checks to the end
 /// instead: `docs/adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md`. An animated
 /// image is analysed as a loop, which `loops` says and which ends after the file does.
-pub fn starts_after_the_file(range: TimeRange, end: Seconds, loops: bool) -> Option<String> {
+pub(crate) fn starts_after_the_file(range: TimeRange, end: Seconds, loops: bool) -> Option<String> {
     (range.from() >= end).then(|| {
         format!(
             "the time range starts at {}, but the {} ends at {}",
@@ -299,7 +335,7 @@ pub fn starts_after_the_file(range: TimeRange, end: Seconds, loops: bool) -> Opt
 /// `read_from`: up to a frame longer than the margin the rule sets need, or shorter near the
 /// start of the file. The start is at the frame `--from` names when `from_counts_frames`, else,
 /// as the end, at the frame shown at the time.
-pub fn stated(
+pub(crate) fn stated(
     range: TimeRange,
     margins: Margins,
     read_from: Seconds,
@@ -352,7 +388,7 @@ mod tests {
 
     /// The range of `--from` and `--to` in seconds, `None` for the whole file.
     fn range(from: Option<Seconds>, to: Option<Seconds>) -> Result<Option<TimeRange>, String> {
-        match super::range(from.map(Position::Time), to.map(Position::Time))? {
+        match super::range(from.map(Position::Time), to.map(Position::Time))?.0 {
             Asked::WholeFile => Ok(None),
             Asked::Range(range) => Ok(Some(range)),
             Asked::Positions(positions) => Err(format!("{positions:?}")),
@@ -382,7 +418,7 @@ mod tests {
         // A frame or a timecode needs the file, so the range waits for it.
         assert!(matches!(
             super::range(Some(Position::Frame(94)), None),
-            Ok(Asked::Positions(_))
+            Ok(super::RequestedRange(Asked::Positions(_)))
         ));
     }
 

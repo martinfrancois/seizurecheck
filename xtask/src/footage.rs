@@ -93,7 +93,7 @@ pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroU
 const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 
 /// The exit codes of `seizurecheck`, as `docs/reading-the-output.md` defines them. They repeat the
-/// constants of `crates/seizurecheck-cli/src/no_verdict.rs`, a binary crate this task can't import.
+/// constants of `crates/seizurecheck-cli/src/no_verdict.rs`, as that crate links FFmpeg and this task does not.
 const EXIT_PASS: i32 = 0;
 const EXIT_FAIL: i32 = 1;
 const EXIT_REFUSED: i32 = 2;

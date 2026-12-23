@@ -242,6 +242,7 @@ fn ratio(numerator: u64, denominator: u64) -> f64 {
 
 /// The rule sets the command offers, in seizurecheck's order: every rule set of the core, see
 /// `docs/adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md`.
+#[must_use]
 pub fn offered_rule_sets() -> Vec<RuleSet> {
     RULE_SETS.to_vec()
 }

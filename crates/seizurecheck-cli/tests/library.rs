@@ -1,0 +1,229 @@
+//! Checks files through the library, as a front end does, and compares the results with the command's.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use seizurecheck_cli::report::Failure;
+use seizurecheck_cli::{
+    CheckOptions, NoVerdict, Progress, RequestedRange, RuleSetId, Verdict, check, check_with,
+};
+use support::{
+    BLACK, GREY, Picture, WHITE, alternating, fixture, scratch, seizurecheck_as_given, stderr,
+    stdout, write_apng,
+};
+
+/// The reason `file` gets no verdict, which must be the one the command prints.
+fn refusal(file: &Path) -> String {
+    let error = check(file, &CheckOptions::default()).expect_err("no verdict");
+    assert!(error.refuses_the_file(), "{error}");
+    let output = seizurecheck_as_given(["--no-html".as_ref(), file.as_os_str()]);
+    assert_eq!(error.exit_code(), 2);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(stderr(&output), format!("{error}\n"));
+    error.to_string()
+}
+
+/// The words of an error that says nothing about the file.
+fn unfinished(error: &NoVerdict) -> String {
+    assert!(!error.refuses_the_file(), "{error}");
+    assert_eq!(error.exit_code(), 3);
+    error.to_string()
+}
+
+fn flashing(directory: &Path) -> std::path::PathBuf {
+    let path = directory.join("flashing.apng");
+    let black = Picture::filled(64, 36, BLACK);
+    let white = Picture::filled(64, 36, WHITE);
+    write_apng(&path, 20, alternating(&black, &white, 20).iter());
+    path
+}
+
+#[test]
+fn a_container_crop_gets_the_refusal_of_the_command() {
+    let refusal = refusal(&fixture("container-crop-around-a-flash.mkv"));
+
+    assert!(
+        refusal.contains("the container asks a player to crop the picture"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_still_image_gets_the_refusal_of_the_command() {
+    let path = scratch("library-still-image").join("still.apng");
+    write_apng(&path, 20, [Picture::filled(64, 36, GREY)].iter());
+
+    let refusal = refusal(&path);
+
+    assert!(
+        refusal.contains("a still image gets no verdict"),
+        "{refusal}"
+    );
+}
+
+#[test]
+fn a_check_gives_the_report_of_the_command() {
+    let path = flashing(&scratch("library-report"));
+
+    let checked = check(&path, &CheckOptions::default()).expect("a verdict");
+
+    let output = seizurecheck_as_given([path.as_os_str(), "--json".as_ref(), "-".as_ref()]);
+    assert_eq!(output.status.code(), Some(i32::from(checked.exit_code())));
+    assert_eq!(checked.report.to_json(), stdout(&output));
+    assert_eq!(checked.exit_code(), 1);
+    assert_eq!(checked.report.rule_sets().len(), 6);
+    assert!(
+        checked
+            .report
+            .rule_sets()
+            .iter()
+            .all(|rule_set| rule_set.verdict == Verdict::Fail)
+    );
+    let mut html = Vec::new();
+    checked.html().expect("a consistent report")(&mut html).expect("written to memory");
+    let html = String::from_utf8(html).expect("UTF-8");
+    assert!(html.contains("data:image/png;base64,"), "no still frame");
+}
+
+/// A front end shows times and measured numbers without reading the JSON report.
+#[test]
+fn a_caller_reads_the_numbers_of_the_json_report() {
+    let path = fixture("timecode-10h-flash.mov");
+
+    let report = check(&path, &CheckOptions::default())
+        .expect("a verdict")
+        .report;
+
+    let json: serde_json::Value = serde_json::from_str(&report.to_json()).expect("valid JSON");
+    let rate = report.video().frame_rate.expect("a frame rate");
+    let rate_of_json = &json["video"]["frame_rate"];
+    assert_eq!(
+        rate_of_json["frames_per_second"].as_f64(),
+        Some(rate.frames_per_second())
+    );
+    assert_eq!(rate_of_json["numerator"], rate.numerator());
+    assert_eq!(rate_of_json["denominator"], rate.denominator());
+    let failure: &Failure = &report.rule_sets()[0].failures[0];
+    let failure_of_json = &json["rule_sets"][0]["failures"][0];
+    assert_eq!(
+        failure_of_json["start"]["seconds"].as_f64(),
+        Some(failure.start.seconds())
+    );
+    let measurement = &failure.measurements[0];
+    let measurement_of_json = &failure_of_json["measurements"][0];
+    assert_eq!(
+        measurement_of_json["measured"].as_f64(),
+        Some(measurement.measured.value())
+    );
+    assert_eq!(
+        measurement_of_json["limit"].as_f64(),
+        Some(measurement.limit.value())
+    );
+}
+
+#[test]
+fn a_selection_without_a_rule_set_or_with_one_twice_gets_no_verdict() {
+    let path = flashing(&scratch("library-selection"));
+    let reason = |rule_sets| {
+        let mut options = CheckOptions::default();
+        options.rule_sets = rule_sets;
+        unfinished(&check(&path, &options).expect_err("no verdict"))
+    };
+
+    assert_eq!(
+        reason(Vec::new()),
+        "seizurecheck: no rule set is selected. Nothing was checked. There is no verdict."
+    );
+    assert_eq!(
+        reason(vec![RuleSetId::Wcag2_3_1; 2]),
+        "seizurecheck: the rule set WCAG 2.3.1 is selected more than once. Nothing was checked. \
+         There is no verdict."
+    );
+}
+
+#[test]
+fn a_time_range_gives_the_report_of_the_command() {
+    let path = flashing(&scratch("library-time-range"));
+    let mut options = CheckOptions::default();
+    options.time_range = RequestedRange::between(Some("0.1"), Some("0:00.8")).expect("a range");
+
+    let checked = check(&path, &options).expect("a verdict");
+
+    let output = seizurecheck_as_given([
+        path.as_os_str(),
+        "--from".as_ref(),
+        "0.1".as_ref(),
+        "--to".as_ref(),
+        "0:00.8".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(checked.report.to_json(), stdout(&output));
+    let refused = |from, to| unfinished(&RequestedRange::between(from, to).expect_err("no range"));
+    assert!(refused(Some("noon"), None).contains("noon is not a time"));
+    assert!(refused(Some("2"), Some("1")).contains("--from and --to"));
+}
+
+/// Writes other bytes into the file at one step of the check.
+struct Meddler<'a> {
+    file: &'a Path,
+    at: &'static str,
+    done: AtomicBool,
+}
+
+impl Progress for Meddler<'_> {
+    fn step(&self, stage: &str, _: u64) {
+        if stage == self.at {
+            fs::write(self.file, b"another video").expect("written");
+            self.done.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+/// Checks a file that gets other bytes at the step `at`, which must blame the change alone.
+fn assert_changed(path: &Path, at: &'static str) {
+    let mut options = CheckOptions::default();
+    options.pictures = false;
+    let meddler = Meddler {
+        file: path,
+        at,
+        done: AtomicBool::new(false),
+    };
+
+    let result = check_with(path, &options, &meddler, |checked| checked.exit_code());
+
+    assert!(meddler.done.load(Ordering::Relaxed), "no step \"{at}\"");
+    let error = unfinished(&result.expect_err("the file changed"));
+    assert!(
+        error.contains("the file changed while seizurecheck read it"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_file_that_changes_during_the_check_gets_no_verdict() {
+    let path = flashing(&scratch("library-changed-file"));
+
+    assert_changed(&path, "finishing analysis");
+}
+
+#[test]
+fn a_file_that_changes_before_it_is_refused_is_not_refused() {
+    let path = scratch("library-changed-still").join("still.apng");
+    write_apng(&path, 20, [Picture::filled(64, 36, GREY)].iter());
+
+    assert_changed(&path, "checking that the file did not change");
+}
+
+#[test]
+fn a_missing_file_is_not_refused() {
+    let path = scratch("library-missing-file").join("missing.mp4");
+
+    let error = check(&path, &CheckOptions::default()).expect_err("no file");
+
+    let error = unfinished(&error);
+    assert!(error.contains("the file does not exist"), "{error}");
+}

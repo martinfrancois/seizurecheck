@@ -226,6 +226,36 @@ impl Report {
         Ok(self)
     }
 
+    /// The entry of each analysed rule set, with its verdict, in the order they were given.
+    #[must_use]
+    pub fn rule_sets(&self) -> &[RuleSetResult] {
+        &self.rule_sets
+    }
+
+    /// The video the rule sets were checked on.
+    #[must_use]
+    pub const fn video(&self) -> &Video {
+        &self.video
+    }
+
+    /// How the verdicts assume the video is seen.
+    #[must_use]
+    pub const fn viewing_condition(&self) -> &ViewingCondition {
+        &self.viewing_condition
+    }
+
+    /// What seizurecheck does not check yet in this file. A pass says nothing about these.
+    #[must_use]
+    pub fn not_checked(&self) -> &[String] {
+        &self.not_checked
+    }
+
+    /// The part of the file the verdicts cover, or `None` for the whole file.
+    #[must_use]
+    pub const fn time_range(&self) -> Option<TimeRange> {
+        self.time_range
+    }
+
     /// The report as a JSON document: keys in a fixed order, indented by two spaces, ending in a
     /// line feed. Equal reports give equal bytes on every platform.
     #[must_use]
@@ -538,17 +568,20 @@ impl FrameRate {
     }
 
     /// The frames per second, for reading.
-    pub(crate) fn frames_per_second(self) -> f64 {
+    #[must_use]
+    pub const fn frames_per_second(self) -> f64 {
         self.frames_per_second.0
     }
 
     /// Numerator of the exact frames per second.
-    pub(crate) const fn numerator(self) -> u64 {
+    #[must_use]
+    pub const fn numerator(self) -> u64 {
         self.numerator
     }
 
     /// Denominator of the exact frames per second.
-    pub(crate) const fn denominator(self) -> u64 {
+    #[must_use]
+    pub const fn denominator(self) -> u64 {
         self.denominator.get()
     }
 }
@@ -2234,8 +2267,10 @@ impl Time {
         u64::try_from(thousandths).unwrap_or(u64::MAX)
     }
 
-    /// The time in seconds, for drawing.
-    pub(crate) fn seconds(self) -> f64 {
+    /// The time in seconds, for reading and drawing. [`Report::to_json`] also gives the exact
+    /// fraction.
+    #[must_use]
+    pub const fn seconds(self) -> f64 {
         self.seconds.0
     }
 
@@ -2308,8 +2343,9 @@ impl Number {
 }
 
 impl Number {
-    /// The value, for formatting it to read.
-    pub(crate) fn value(self) -> f64 {
+    /// The value. It is never infinite or NaN.
+    #[must_use]
+    pub const fn value(self) -> f64 {
         self.0
     }
 

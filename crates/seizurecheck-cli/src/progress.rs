@@ -6,13 +6,13 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::terminal;
+use seizurecheck_cli::{Progress, terminal};
 
 const CLEAR_LINE: &str = "\r\x1b[2K";
 const INTERVAL: Duration = Duration::from_millis(250);
 
 /// One counter per pass, shared by all its workers.
-pub struct Progress<W: Write = io::Stderr>(Option<Mutex<Line<W>>>);
+pub struct ProgressLine<W: Write = io::Stderr>(Option<Mutex<Line<W>>>);
 
 struct Line<W: Write> {
     out: W,
@@ -25,12 +25,7 @@ struct Line<W: Write> {
     counted: bool,
 }
 
-impl Progress {
-    #[cfg(test)]
-    pub fn silent() -> Self {
-        Self(None)
-    }
-
+impl ProgressLine {
     /// Keep showing elapsed time during a slow read, render or write.
     pub fn during<T>(check: impl FnOnce(&Self) -> T) -> T {
         let out = io::stderr();
@@ -54,7 +49,7 @@ impl Progress {
     }
 }
 
-impl<W: Write> Progress<W> {
+impl<W: Write> ProgressLine<W> {
     fn on(out: W) -> Self {
         Self(Some(Mutex::new(Line {
             out,
@@ -78,8 +73,15 @@ impl<W: Write> Progress<W> {
         }
     }
 
-    /// Start a pass. Retries take part of the remaining estimate.
-    pub fn pass(&self, stage: &str, total: Option<u64>, end: u64) {
+    /// Stop redrawing before a diagnostic or standard output.
+    pub fn clear(&self) {
+        self.update(Line::clear);
+    }
+}
+
+impl<W: Write + Send> Progress for ProgressLine<W> {
+    /// Retries take part of the remaining estimate.
+    fn pass(&self, stage: &str, total: Option<u64>, end: u64) {
         self.update(|line| {
             let start = line.estimate();
             // A retry must leave room for output. See docs/adr/0418-estimate-progress-across-passes.md.
@@ -92,16 +94,15 @@ impl<W: Write> Progress<W> {
         });
     }
 
-    /// Start a step without a frame counter.
-    pub fn step(&self, stage: &str, percent: u64) {
+    fn step(&self, stage: &str, percent: u64) {
         self.update(|line| {
             let start = line.estimate().max(percent);
             line.begin(stage, start, start, false, None);
         });
     }
 
-    /// Count one more frame in this pass, even when workers finish out of order.
-    pub fn frame(&self) {
+    /// Workers can finish out of order.
+    fn frame(&self) {
         self.update(|line| {
             line.frames = line.frames.saturating_add(1);
             if line.frames == 1 {
@@ -110,9 +111,14 @@ impl<W: Write> Progress<W> {
         });
     }
 
-    /// Stop redrawing before a diagnostic or standard output.
-    pub fn clear(&self) {
-        self.update(Line::clear);
+    /// Written with or without a progress line, as standard error can go to a file.
+    fn warn(&self, message: &str) {
+        self.clear();
+        let _ = writeln!(
+            io::stderr(),
+            "{}",
+            terminal::line(&format!("seizurecheck: warning: {message}"))
+        );
     }
 }
 
@@ -178,11 +184,13 @@ impl<W: Write> Drop for Line<W> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Line, Progress};
+    use seizurecheck_cli::Progress as _;
 
-    fn output(run: impl FnOnce(&Progress<&mut Vec<u8>>)) -> String {
+    use super::{Line, ProgressLine};
+
+    fn output(run: impl FnOnce(&ProgressLine<&mut Vec<u8>>)) -> String {
         let mut terminal = Vec::new();
-        run(&Progress::on(&mut terminal));
+        run(&ProgressLine::on(&mut terminal));
         String::from_utf8(terminal).expect("UTF-8")
     }
 

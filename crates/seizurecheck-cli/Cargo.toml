@@ -1,6 +1,6 @@
 [package]
 name = "seizurecheck-cli"
-description = "seizurecheck: find flashes in videos that can trigger seizures. The command-line program."
+description = "seizurecheck: find flashes in videos that can trigger seizures. The command-line program and the library that checks a file."
 version.workspace = true
 edition.workspace = true
 # The crate's code is Apache-2.0. The clips under self-test made from the Trace Center's test media

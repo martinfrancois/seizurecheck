@@ -1,6 +1,6 @@
 //! The `seizurecheck` command: find flashes in videos that can trigger seizures.
 //!
-//! `seizurecheck <file>` decodes the file, analyses it under the selected rule sets, prints one
+//! `seizurecheck <file>` has the library check the file under the selected rule sets, prints one
 //! verdict per rule set and writes the reports asked for. It exits with 0 when every selected
 //! rule set passes, 1 when at least one fails, 2 when it refuses the file, and 3 when the run
 //! could not finish: a file that was not analysed in full must never exit with 0 or 1. The codes
@@ -8,32 +8,20 @@
 //! `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
 
 mod arguments;
-mod decoder;
-mod displays;
-mod mapping;
-mod marks;
-mod memory;
-mod no_verdict;
-mod presentation;
+mod command;
 mod progress;
-mod quantity;
-mod run;
 mod self_test;
-mod stills;
 mod summary;
-mod terminal;
-mod time_range;
-mod timecode;
 
 use std::io::Write as _;
 use std::panic::{self, UnwindSafe};
 use std::process::ExitCode;
 
-use no_verdict::EXIT_UNFINISHED;
+use seizurecheck_cli::EXIT_UNFINISHED;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    guarded(|| run::main(&arguments))
+    guarded(|| command::main(&arguments))
 }
 
 /// Runs `command` and gives its exit code. A panic is a mistake in seizurecheck, and it ends the

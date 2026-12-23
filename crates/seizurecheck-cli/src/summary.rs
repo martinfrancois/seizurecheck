@@ -21,10 +21,8 @@
 use std::fmt::Write as _;
 
 use anstyle::{AnsiColor, Style};
-use seizurecheck_report::{RuleSetResult, TimeRange, Verdict, ViewingCondition};
-
-use crate::mapping::Entry;
-use crate::terminal;
+use seizurecheck_cli::{Checked, terminal};
+use seizurecheck_report::{RuleSetResult, Verdict, ViewingCondition};
 
 /// The width the summary fits where its words allow: lines wrap before it, each continuation
 /// under the start of its column. A web address or a long file name is not broken.
@@ -80,65 +78,47 @@ impl FullReport {
     }
 }
 
-/// What the summary says besides the entries.
-#[derive(Debug)]
-pub struct Context<'a> {
-    /// The exit code of the run.
-    pub exit_code: u8,
-    /// The frames measured and the format of the video, as
-    /// [`seizurecheck_report::Video::in_brief_words`] gives them.
-    pub video: &'a str,
-    /// The viewing condition the verdicts assume.
-    pub viewing_condition: &'a ViewingCondition,
-    /// Things about the file a reader must know, such as other video streams.
-    pub notices: Vec<String>,
-    /// What seizurecheck does not check yet.
-    pub not_checked: &'a [String],
-    /// The part of the file the verdicts cover, or `None` for the whole file.
-    pub time_range: Option<TimeRange>,
-    /// The start of the video that was left out, as [`seizurecheck_report::StartLeftOut::in_words`]
-    /// gives it.
-    pub start_left_out: Option<&'a str>,
-    /// The pictures FFmpeg dropped inside the video, as
-    /// [`seizurecheck_report::DroppedPictures::in_words`] gives them.
-    pub dropped_pictures: Option<&'a str>,
-    /// Where the HTML report went.
-    pub full_report: FullReport,
-}
-
 /// The summary, with its styles. The caller strips them where colour is off.
-pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
-    let results: Vec<&RuleSetResult> = entries.iter().map(|entry| &entry.result).collect();
-    let rows = rule_set_rows(&results, context.full_report.written());
-    let mut text = verdict_line(&results, context.exit_code, &rows);
+pub fn text(checked: &Checked, full_report: &FullReport) -> String {
+    let report = &checked.report;
+    let results = report.rule_sets();
+    let video = report.video();
+    let time_range = report.time_range();
+    let rows = rule_set_rows(results, full_report.written());
+    let mut text = verdict_line(results, checked.exit_code(), &rows);
     // A verdict for a time range says nothing about the rest of the file, so this comes next.
-    if let Some(range) = context.time_range {
+    if let Some(range) = time_range {
         labelled(&mut text, "Checked", &range.in_brief_words());
     }
     // Nor does one for a recording whose start predicts from pictures the file does not hold.
-    if let Some(start) = context.start_left_out {
-        labelled(&mut text, "Left out", start);
+    if let Some(start) = video.start_left_out {
+        labelled(&mut text, "Left out", &start.in_words());
     }
-    if let Some(dropped) = context.dropped_pictures {
-        labelled(&mut text, "Left out", dropped);
+    if let Some(dropped) = video.dropped_pictures {
+        let words = dropped.in_words(time_range.is_some());
+        labelled(&mut text, "Left out", &words);
     }
     text.push('\n');
     for row in &rows.lines {
         let _ = writeln!(text, "{row}");
     }
     text.push('\n');
-    labelled(&mut text, "Video", context.video);
-    for notice in &context.notices {
+    labelled(
+        &mut text,
+        "Video",
+        &video.in_brief_words(time_range.is_some()),
+    );
+    for notice in &checked.notices {
         labelled(&mut text, "Note", notice);
     }
-    screen(&mut text, &results, context.viewing_condition);
-    if !context.not_checked.is_empty() {
+    screen(&mut text, results, report.viewing_condition());
+    if !report.not_checked().is_empty() {
         labelled(
             &mut text,
             "Not checked",
             &format!(
                 "{}; a pass says nothing about them",
-                context.not_checked.join(" or ")
+                report.not_checked().join(" or ")
             ),
         );
         continued(
@@ -146,7 +126,7 @@ pub fn text(entries: &[Entry], context: &Context<'_>) -> String {
             &seizurecheck_report::what_a_pass_does_not_cover_url(),
         );
     }
-    match &context.full_report {
+    match full_report {
         // A path can hold control characters, which a terminal would act on, and spaces, at its
         // start or in a row, that name another file once collapsed, so it stands as it is.
         FullReport::At(path) => {
@@ -189,7 +169,7 @@ fn every_failure(left_out: bool) -> &'static str {
 
 /// The first line: the answer, in bold, and the exit code at the right edge of the rule sets'
 /// lines.
-fn verdict_line(results: &[&RuleSetResult], exit_code: u8, rows: &Rows) -> String {
+fn verdict_line(results: &[RuleSetResult], exit_code: u8, rows: &Rows) -> String {
     let checked = results.len();
     let failing = results
         .iter()
@@ -260,7 +240,7 @@ fn failure_paragraphs(
 /// span of its first failure and what failed, and under that each warning, the spans and the
 /// words each in a column of their own. `html_report` says whether a report was written to hold
 /// the stills the motion note points at.
-fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
+fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
     let names: Vec<&str> = results
         .iter()
         .map(|result| result.short_name.as_str())
@@ -380,7 +360,7 @@ fn span(start: seizurecheck_report::Time, end: seizurecheck_report::Time) -> Str
 /// relied on the default, what was assumed and how to state another. A rule set with a window
 /// measured its area limit in a part of the field of view, and a pattern rule turns stripes into
 /// cycles per degree, so both depend on the screen and the distance.
-fn screen(text: &mut String, results: &[&RuleSetResult], condition: &ViewingCondition) {
+fn screen(text: &mut String, results: &[RuleSetResult], condition: &ViewingCondition) {
     let patterns = results.iter().any(|result| result.pattern_rule);
     let stated = !matches!(condition, ViewingCondition::Default { .. });
     if !stated && !patterns && results.iter().all(|result| result.window.is_none()) {
