@@ -90,8 +90,11 @@ Every transition counts.
 
 ### Blur the luminance over 0.1 degree before detection
 
-A box filter averages each pixel with its neighbours, so a fine balanced pattern cancels. The Luma
-paper publishes this method.
+A box filter averages each pixel with its neighbours, so a fine balanced pattern cancels. The
+[Luma paper](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf#page=4)
+applies a uniform filter for this exception, but does not state its size. It takes a square of
+16 x 12 pixels on a frame of 480 x 360 for 0.1 degree, which is 1 degree by its own 10 degree window
+of 160 x 120 pixels (pages 6 and 7).
 
 * Good, because it models how the eye merges fine detail.
 * Bad, because it also dims the edge of every flashing area, so a flash near the critical
@@ -121,3 +124,7 @@ its transitions are dropped. The prototype's numbers come from frames of 120 x 1
 every pixel has a transition, with the 12 pixels at each edge left out of the share. The model is
 in the
 [analysis model](../architecture/analysis-model.md#fine-balanced-patterns-under-wcag).
+
+Correction of 2026-12-23: this record first said that the Luma paper publishes a blur over
+0.1 degree ([issue 434](https://github.com/martinfrancois/seizurecheck/issues/434)). That option lost
+because it dims the edge of every flashing area, whoever publishes it, so the decision stands.

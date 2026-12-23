@@ -84,10 +84,14 @@ qualifying under Harding.
 |---|---|---|
 | [FFmpeg vf_photosensitivity](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c), [Apple VideoFlashingReduction](https://github.com/apple-aiml-research/VideoFlashingReduction) | None. FFmpeg sums RGB differences; Apple uses luminance only. | VERIFIED |
 | [iris-pse-detection](https://github.com/tokoroten/iris-pse-detection/blob/main/src/iris_pse_detection/flash.py), [PEAT_V2](https://github.com/rakeeb-hossain/PEAT_V2/blob/master/rkbcore.cpp) | `red_ratio >= 0.8`, `(r - g - b) * 320` (the WCAG 2.0 formula) | VERIFIED |
-| Luma (Includia) | Nothing found | UNVERIFIED |
+| Luma (Includia), [paper, "Features of Flashing Content", equations 4 to 7](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf#page=2) | The WCAG 2.0 formula: one state has a share R/(R + G + B) of at least 0.8, and 320 x max(0, R − G − B) changes by more than 20. Table 2 lists three red test videos | VERIFIED, read 2026-12-23 |
 
-No open-source tool found implements the ISO u′v′ rule. PEAT and EA IRIS use the WCAG 2.0 formula
-(see [existing tools](existing-tools.md)).
+No open-source tool found implements the ISO u′v′ rule. EA IRIS and Luma use the WCAG 2.0 formula
+(see [existing tools](existing-tools.md)). PEAT's [user
+guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/), section 8,
+prints the same formula as the current working definition, but PEAT 1.6 does not count every red flash
+that the formula counts: it passed one whose red end has a linear share of 0.80 ([runs of
+2026-12-06](https://github.com/martinfrancois/seizurecheck/issues/432#issuecomment-7484167779)).
 
 ## 8. Origin of the numbers and why WCAG changed them
 
