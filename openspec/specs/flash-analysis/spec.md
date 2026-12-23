@@ -1026,6 +1026,13 @@ and ADR 0125.
 - **WHEN** the same frames are analysed on 1, 2, 3 and 16 threads
 - **THEN** the four analyses are equal
 
+#### Scenario: Red areas that reach their extreme on different frames
+
+- **WHEN** two areas of 20% of the frame each flash red in step under Ofcom Annex 1, one of them
+  reaches its extreme colour two frames after the other, only the count between turning points
+  finds more than three flashes in a second, and the video ends during the flashing
+- **THEN** the analysis on 1, 4 and 8 threads fails
+
 #### Scenario: No number of threads
 
 - **WHEN** an analysis is set up without a number of threads
