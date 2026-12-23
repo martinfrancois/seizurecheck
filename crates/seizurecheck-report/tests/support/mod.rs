@@ -224,7 +224,7 @@ fn itu_interpretations() -> Vec<Interpretation> {
 
 pub fn itu() -> RuleSetResult {
     RuleSetResult {
-        id: "itu-r-bt1702-3".to_owned(),
+        id: "itu-r-bt1702".to_owned(),
         name: "ITU-R BT.1702-3".to_owned(),
         short_name: "ITU-R BT.1702-3".to_owned(),
         edition: "11/2023".to_owned(),
@@ -400,7 +400,7 @@ pub fn wcag() -> RuleSetResult {
 
 pub fn nhk() -> RuleSetResult {
     RuleSetResult {
-        id: "nhk-jba-2020".to_owned(),
+        id: "nhk-jba".to_owned(),
         name: "NHK/JBA guideline, revision of 1 April 2020".to_owned(),
         short_name: "NHK/JBA".to_owned(),
         edition: "revision of 1 April 2020".to_owned(),

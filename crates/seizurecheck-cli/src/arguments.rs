@@ -109,10 +109,10 @@ struct Arguments {
     #[arg(value_name = "FILE")]
     file: PathBuf,
 
-    /// Check only these rule sets, by the identifiers listed below. Separate several with
-    /// commas, or give the option more than once.
+    /// Check only these rule sets, by the identifiers listed below, in upper or lower case.
+    /// Separate several with commas, or give the option more than once.
     #[arg(long, value_name = "ID", value_delimiter = ',')]
-    standard: Vec<String>,
+    rule_set: Vec<String>,
 
     /// The screen: its diagonal, such as 27in, or the width and height of its picture, such as
     /// 509x286mm or 50.9x28.6cm. Units: mm, cm, m or in, written right after the number. A
@@ -224,7 +224,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
         Ok(parsed) => parsed,
         Err(error) => return Request::Refused(clap_refusal(arguments, error)),
     };
-    let rule_sets = match selected(&parsed.standard) {
+    let rule_sets = match selected(&parsed.rule_set) {
         Ok(rule_sets) => rule_sets,
         Err(message) => return refused(&message),
     };
@@ -306,6 +306,10 @@ fn clap_refusal(arguments: &[OsString], mut error: clap::Error) -> String {
         };
         error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
     }
+    // For an unknown option clap advises passing it after "--", which would name it as the file.
+    if error.kind() == clap::error::ErrorKind::UnknownArgument {
+        error.remove(ContextKind::Suggested);
+    }
     let text = error.render().to_string();
     let message = text.strip_prefix("error: ").unwrap_or(&text);
     let message = message.strip_suffix('\n').unwrap_or(message);
@@ -326,26 +330,57 @@ fn selected(identifiers: &[String]) -> Result<Vec<RuleSet>, String> {
     if identifiers.is_empty() {
         return Ok(offered);
     }
+    let known: Vec<&str> = offered
+        .iter()
+        .map(|rule_set| rule_set.id.as_str())
+        .collect();
     for identifier in identifiers {
-        if !offered
-            .iter()
-            .any(|rule_set| rule_set.id.as_str() == identifier)
-        {
-            let known: Vec<&str> = offered
-                .iter()
-                .map(|rule_set| rule_set.id.as_str())
-                .collect();
+        if known.iter().any(|id| id.eq_ignore_ascii_case(identifier)) {
+            continue;
+        }
+        let listed = format!("The identifiers are: {}", known.join(", "));
+        if identifier.is_empty() {
             return Err(format!(
-                "--standard {identifier}: the command offers no rule set with this identifier. \
-                 The identifiers are: {}",
-                known.join(", ")
+                "--rule-set: an identifier is empty, for example because a comma has nothing \
+                 before or after it. {listed}"
             ));
         }
+        let hint =
+            meant(identifier, &known).map_or_else(String::new, |id| format!("Did you mean {id}? "));
+        return Err(format!(
+            "--rule-set {identifier}: no rule set has this identifier. {hint}{listed}"
+        ));
     }
     Ok(offered
         .into_iter()
-        .filter(|rule_set| identifiers.iter().any(|id| id == rule_set.id.as_str()))
+        .filter(|rule_set| {
+            identifiers
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(rule_set.id.as_str()))
+        })
         .collect())
+}
+
+/// The one identifier that holds `typed` or that `typed` holds, by their letters and digits, such as
+/// `wcag-2-3-1` for `wcag` and `itu-r-bt1702` for `ITU-R BT.1702-3`, or `None` when none or several
+/// do. A message suggests it, and no run selects by it: `wcag` would mean two rule sets once a second
+/// criterion is checked.
+fn meant<'a>(typed: &str, known: &[&'a str]) -> Option<&'a str> {
+    let plain = |text: &str| {
+        text.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect::<String>()
+    };
+    let typed = plain(typed);
+    let mut close = known.iter().filter(|id| {
+        let id = plain(id);
+        id.contains(&typed) || typed.contains(&id)
+    });
+    match (close.next(), close.next()) {
+        (Some(id), None) => Some(id),
+        _ => None,
+    }
 }
 
 /// The viewing condition `--screen` and `--distance` state, which come together, the size
@@ -401,7 +436,7 @@ pub fn help(ffmpeg_version: &str) -> String {
 }
 
 fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
-    let mut after = String::from("Rule sets, each checked unless --standard selects some:\n");
+    let mut after = String::from("Rule sets, each checked unless --rule-set selects some:\n");
     let offered = mapping::offered_rule_sets();
     let width = offered
         .iter()

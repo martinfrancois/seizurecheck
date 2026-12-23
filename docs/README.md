@@ -553,7 +553,9 @@ The program:
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356,
-  ADR 0369, ADR 0370 and ADR 0521
+  ADR 0369, ADR 0370, ADR 0521 and ADR 0523
+- [ADR 0523](adr/0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): an identifier
+  of a rule set names the document and the rule and stands for the current edition, and `--rule-set` selects by it
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
   ADR 0356, ADR 0413, ADR 0520 and ADR 0521

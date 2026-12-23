@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "3.0";
+pub const SCHEMA_VERSION: &str = "4.0";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -664,7 +664,7 @@ impl ViewingCondition {
 /// The result of one rule set.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct RuleSetResult {
-    /// Stable identifier of the rule set, for example `itu-r-bt1702-3`.
+    /// Stable identifier of the rule set, for example `itu-r-bt1702`.
     pub id: String,
     /// The standard, or the proposal, as a reader knows it.
     pub name: String,
