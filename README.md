@@ -24,7 +24,7 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/demo/fail-dark-still.gif">
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/demo/fail-light-still.gif">
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo/fail-dark.gif">
-  <img src="docs/demo/fail-light.gif" alt="Terminal recording. seizurecheck checks teaser.mp4, a clip that changes 12.5 times a second. It fails 6 of 6 rule sets with exit code 1. Each rule set, marked with a red cross and the word fail, gives the time span of its first failure, what failed, and each measured value with its limit, such as 7+ transitions a second where the maximum is 6. Three of them say how many more failures the report holds. Then it names its HTML report. The text of both recordings is below the images.">
+  <img src="docs/demo/fail-light.gif" alt="Terminal recording. seizurecheck checks teaser.mp4, a clip that changes 12.5 times a second. It fails 6 of 6 rule sets with exit code 1. Each rule set, marked with a red cross and the word fail, gives the time span of its first failure, what failed, and each measured value with its limit, such as 13 transitions a second where the maximum is 6. Three of them say how many more failures the report holds. Then it names its HTML report. The text of both recordings is below the images.">
 </picture>
 
 <details>
@@ -54,22 +54,22 @@ Help         https://github.com/martinfrancois/seizurecheck/blob/main/docs/readi
 $ seizurecheck teaser.mp4
 ✘ Fails 6 of 6 rule sets                                                              exit code 1
 
-✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+✘ WCAG 2.3.1           fail  0:01.44–0:04.96  luminance flashes: 13 transitions a second (max 6),
                                               100% of a 23×18 px window (max 23.369565%)
                                               frames 36–124 (89 frames)  +1 more failure
-✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 7+ transitions a second (max 6),
+✘ Trace 2024 proposal  fail  0:01.44–0:04.96  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (any pixel over the count fails)
                                               frames 36–124 (89 frames)  +1 more failure
-✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+✘ ISO 9241-391         fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
-✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
-✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+✘ Ofcom                fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
-✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 7+ transitions a
+✘ NHK/JBA              fail  0:01.44–0:03.52  luminance flashes (relaxed tier): 13 transitions a
                                               second (more than 6), runs of more than 40 cd/m2 on
                                               55.4% of the frame (max 25%)
                                               frames 36–88 (53 frames)  +3 more failures

@@ -6,6 +6,7 @@ use crate::flash::admission::FrameSize;
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::SmallBursts;
+use crate::flash::counting::tally::{CountFound, PixelsPerCount};
 use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, RunReadings};
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::moving::MovingFlashState;
@@ -20,7 +21,7 @@ use crate::rule_set::{
 use crate::viewing_condition::Window;
 
 use super::Analyzer;
-use super::counting::{Counted, CountedFrame};
+use super::counting::{Counted, CountedFrame, largest_in_frame};
 use super::result::{
     CountKind, CountStretch, Failure, FrameTime, LargestFlashArea, LenientOutcome, Limit,
 };
@@ -61,6 +62,19 @@ impl KindState {
             largest: None,
             last_red_failure: None,
         }
+    }
+
+    /// The count that was `found` with those of the synchronized readings.
+    fn with_cohorts(
+        &self,
+        found: CountFound,
+        red_cohorts: &[super::red_cohorts::Cohorts],
+    ) -> CountFound {
+        self.cohorts.iter().fold(found, |found, &index| {
+            let cohort = &red_cohorts[index];
+            let cap = u32::try_from(cohort.settings.cap).expect("a rule count fits in u32");
+            found.or_reading(cohort.count, cap)
+        })
     }
 
     /// Whether `pixels` over the flash limit's count are more than any
@@ -482,8 +496,71 @@ impl RuleState {
             red_overlap,
             red_cohorts,
             clock,
+            None,
             gate,
         );
+    }
+
+    /// Whether a kind of flash that reads the counting stage `counting_idx`
+    /// has at least one transition less than its rings can tell on enough
+    /// pixels, whose number at each count is in `hist_totals`. The tally
+    /// begins there, where no ring is full yet.
+    pub(super) fn needs_tally(
+        &self,
+        counting_idx: usize,
+        counting_for: &[usize],
+        hist_totals: &[u64; 12],
+        frame_pixels: u64,
+    ) -> bool {
+        let area = &self.rule_set.luminance_flash.area;
+        self.kinds.iter().any(|state| {
+            counting_for[state.counting] == counting_idx
+                && self.judges(state.kind)
+                && area.is_exceeded(
+                    hist_totals[self.count_and_cap(state.kind).1 as usize - 2],
+                    frame_pixels,
+                )
+        })
+    }
+
+    /// The first of the next frames, counted from 1, that can need a tally of
+    /// the counting stage `counting_idx`, where `total_at` gives the pixels
+    /// with more runs than each place. A pixel starts at most one run a frame.
+    pub(super) fn frames_to_a_tally(
+        &self,
+        counting_idx: usize,
+        counting_for: &[usize],
+        total_at: impl Fn(usize) -> u64,
+        frame_pixels: u64,
+    ) -> usize {
+        let area = &self.rule_set.luminance_flash.area;
+        self.kinds
+            .iter()
+            .filter(|state| counting_for[state.counting] == counting_idx)
+            .filter(|state| self.judges(state.kind))
+            .map(|state| {
+                let place = self.count_and_cap(state.kind).1 as usize - 2;
+                (1..=place)
+                    .find(|&frames| area.is_exceeded(total_at(place - frames), frame_pixels))
+                    .unwrap_or(place + 1)
+            })
+            .min()
+            .unwrap_or(usize::MAX)
+    }
+
+    /// The kind of count of the flashes of `kind`, and the largest count its
+    /// rings tell.
+    fn count_and_cap(&self, kind: FlashKind) -> (CountKind, u32) {
+        match kind {
+            FlashKind::Luminance => (
+                CountKind::Luminance,
+                luminance_limits_asked(&self.rule_set)[0] + 1,
+            ),
+            FlashKind::Red => (
+                CountKind::Red,
+                self.rule_set.luminance_flash.transition_limit() + 1,
+            ),
+        }
     }
 
     #[expect(
@@ -506,6 +583,7 @@ impl RuleState {
         red_overlap: RedOverlap,
         red_cohorts: &[super::red_cohorts::Cohorts],
         clock: Option<&Clock>,
+        tallied: Option<&PixelsPerCount>,
         gate: super::Gate,
     ) {
         let reported = gate.reports(at);
@@ -549,17 +627,8 @@ impl RuleState {
                 continue;
             }
             let kind_state = &self.kinds[kind_index];
-            let (count_kind, cap) = match kind_state.kind {
-                FlashKind::Luminance => (
-                    CountKind::Luminance,
-                    luminance_limits_asked(&self.rule_set)[0] + 1,
-                ),
-                FlashKind::Red => (
-                    CountKind::Red,
-                    self.rule_set.luminance_flash.transition_limit() + 1,
-                ),
-            };
-            let count = if reported {
+            let (count_kind, cap) = self.count_and_cap(kind_state.kind);
+            let found = if reported {
                 let mut low = 0_u32;
                 let mut high = cap;
                 while low < high {
@@ -572,17 +641,17 @@ impl RuleState {
                         high = middle - 1;
                     }
                 }
-                kind_state
-                    .cohorts
-                    .iter()
-                    .map(|&index| red_cohorts[index].count)
-                    .fold(low, u32::max)
+                let found = match tallied {
+                    Some(pixels) if low == cap => largest_in_frame(pixels, flash, frame_pixels),
+                    _ => stopped_at(low, cap),
+                };
+                kind_state.with_cohorts(found, red_cohorts)
             } else {
-                0
+                CountFound::default()
             };
             self.kinds[kind_index]
                 .counts
-                .track(count_kind, at.timestamp, count, cap);
+                .take(count_kind, at.timestamp, found);
 
             let kind = self.kinds[kind_index].kind;
             let active_fail = hist_totals[fail_runs - 1];
@@ -695,7 +764,7 @@ impl RuleState {
         counting_idx: usize,
         counting_for: &[usize],
         at: FrameTime,
-        count: u32,
+        count: CountFound,
         failure: Option<(OverTheLimit, bool, Option<BalancedTransitions>)>,
         red_cohorts: &[super::red_cohorts::Cohorts],
         gate: super::Gate,
@@ -715,28 +784,19 @@ impl RuleState {
             let kind = kind_state.kind;
             let clause = kind_state.clause;
             let is_red = kind == FlashKind::Red;
-            let cap = if is_red {
-                self.rule_set.luminance_flash.transition_limit() + 1
-            } else {
-                luminance_limits_asked(&self.rule_set)[0] + 1
-            };
             let count_kind = if is_red {
                 CountKind::Red
             } else {
                 CountKind::Luminance
             };
-            let c = if reported {
-                kind_state
-                    .cohorts
-                    .iter()
-                    .map(|&index| red_cohorts[index].count)
-                    .fold(count, u32::max)
+            let found = if reported {
+                kind_state.with_cohorts(count, red_cohorts)
             } else {
-                0
+                CountFound::default()
             };
             self.kinds[kind_index]
                 .counts
-                .track(count_kind, at.timestamp, c, cap);
+                .take(count_kind, at.timestamp, found);
             let found = Found {
                 kind,
                 clause,
@@ -799,7 +859,7 @@ impl RuleState {
         counting_idx: usize,
         counting_for: &[usize],
         at: FrameTime,
-        count: u32,
+        count: CountFound,
         failure: Option<TraceBatchFailure>,
         frame_pixels: u64,
         gate: super::Gate,
@@ -820,20 +880,19 @@ impl RuleState {
             let kind = kind_state.kind;
             let clause = kind_state.clause;
             let is_red = kind == FlashKind::Red;
-            let cap = if is_red {
-                self.rule_set.luminance_flash.transition_limit() + 1
-            } else {
-                luminance_limits_asked(&self.rule_set)[0] + 1
-            };
             let count_kind = if is_red {
                 CountKind::Red
             } else {
                 CountKind::Luminance
             };
-            let c = if reported { count } else { 0 };
+            let count = if reported {
+                count
+            } else {
+                CountFound::default()
+            };
             self.kinds[kind_index]
                 .counts
-                .track(count_kind, at.timestamp, c, cap);
+                .take(count_kind, at.timestamp, count);
             let mut focus_pixels = None;
             let fail = failure.and_then(|(over, without_paused_exceeds, balanced, focus)| {
                 let found = Found {
@@ -986,8 +1045,9 @@ impl RuleState {
 
     /// Takes the reported transition count of `frame` into the count
     /// timeline of the kind of flash at `kinds[kind_index]`: the largest run
-    /// count that enough pixels support, up to the cap the rings can tell,
-    /// and 0 at a frame the result does not report. `over_the_flash_limit`
+    /// count that enough pixels support, and 0 at a frame the result does not
+    /// report. The rings tell it up to their cap, the stage's tally above
+    /// that, see `docs/adr/0532-a-failure-reports-its-highest-count.md`. `over_the_flash_limit`
     /// says whether the frame's flash area breaks the flash limit, where
     /// the flash limit decides for the kind and [`Self::measure`] has said
     /// so. See `docs/adr/0248-whole-video-counts-require-the-rules-area.md`.
@@ -998,39 +1058,30 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
     ) {
         let state = &self.kinds[kind_index];
-        let (count_kind, cap) = match state.kind {
-            FlashKind::Luminance => (
-                CountKind::Luminance,
-                luminance_limits_asked(&self.rule_set)[0] + 1,
-            ),
-            FlashKind::Red => (
-                CountKind::Red,
-                self.rule_set.luminance_flash.transition_limit() + 1,
-            ),
-        };
-        let count = if frame.is_reported() {
-            // This qualification belongs to this rule, kind and arrival,
-            // including its area limit and window. Reuse it only at the run
-            // count the stage measured. NHK's luminance cap is eleven, not
-            // the ordinary seven.
-            let supported_at_cap =
-                over_the_flash_limit.filter(|_| cap == frame.stage.transition_limit + 1);
-            let count = self.largest_count(state.kind, cap, supported_at_cap, frame);
-            // The largest count of the synchronized readings stands.
-            state
-                .cohorts
-                .iter()
-                .map(|&index| frame.red_cohorts[index].count)
-                .fold(count, u32::max)
+        let (count_kind, cap) = self.count_and_cap(state.kind);
+        // This qualification belongs to this rule, kind and arrival,
+        // including its area limit and window. Reuse it only at the run
+        // count the stage measured. NHK's luminance cap is eleven, not
+        // the ordinary seven.
+        let supported_at_cap =
+            over_the_flash_limit.filter(|_| cap == frame.stage.transition_limit + 1);
+        let count = self.largest_count(state.kind, cap, supported_at_cap, frame);
+        // The tally begins one count early, where no ring is full yet, and
+        // before a time range, so that its first frames are counted in full.
+        if count > 0 && count + 1 >= cap {
+            frame.tally_runs();
+        }
+        let found = if !frame.is_reported() {
+            CountFound::default()
+        } else if count == cap {
+            let found = frame.largest_tallied(&self.rule_set.luminance_flash, self.window);
+            state.with_cohorts(found, frame.red_cohorts)
         } else {
-            0
+            state.with_cohorts(stopped_at(count, cap), frame.red_cohorts)
         };
-        self.kinds[kind_index].counts.track(
-            count_kind,
-            frame.counted.arrival.at.timestamp,
-            count,
-            cap,
-        );
+        self.kinds[kind_index]
+            .counts
+            .take(count_kind, frame.counted.arrival.at.timestamp, found);
     }
 
     /// When two small bursts cease to cover the changes, a count from
@@ -1312,6 +1363,20 @@ fn run_readings(readings: Readings) -> RunReadings {
         direction_never_expires: readings.contains(LenientReading::DirectionNeverExpires),
         leading_edges_apart: readings
             .contains(LenientReading::LeadingEdgesFramesApart { frames: 0 }),
+    }
+}
+
+/// How many runs within the counting window bring a pixel up to
+/// `transition_limit`, at least one.
+pub(super) fn runs_at(transition_limit: u32) -> usize {
+    runs_over(transition_limit).saturating_sub(1).max(1)
+}
+
+/// The count of a search that went up to `cap`.
+fn stopped_at(count: u32, cap: u32) -> CountFound {
+    CountFound {
+        count,
+        lower_bound: count == cap,
     }
 }
 

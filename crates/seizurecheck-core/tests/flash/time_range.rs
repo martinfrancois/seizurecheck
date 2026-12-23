@@ -468,10 +468,11 @@ fn assert_reports_what_reaches_in(
                 whole.end.frame.min(last),
                 "{what}, {rule_set}"
             );
-            assert_eq!(
-                (cut.transitions, cut.region_pixels),
-                (whole.transitions, whole.region_pixels),
-                "{what}, {rule_set}"
+            assert_eq!(cut.region_pixels, whole.region_pixels, "{what}, {rule_set}");
+            // The highest count can come at a frame outside the range.
+            assert!(
+                cut.transitions <= whole.transitions,
+                "{what}, {rule_set}: {cut:#?} counts more than {whole:#?}"
             );
             assert!(cut.area_pixels <= whole.area_pixels, "{what}, {rule_set}");
             if whole.start.frame >= first && whole.end.frame <= last && starts_inside(whole, first)

@@ -13,6 +13,7 @@
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
 mod iso;
+pub(crate) mod tally;
 
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::{Direction, transitions_mask};

@@ -498,7 +498,7 @@ fn a_flashing_video_fails_and_the_summary_names_the_failure() {
     // more than 25% of the frame fail.
     assert!(
         summary.contains(
-            "\n✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a \
+            "\n✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 20 transitions a \
              second (max 6),\n                                          100% of the frame (max \
              25%)\n"
         ),

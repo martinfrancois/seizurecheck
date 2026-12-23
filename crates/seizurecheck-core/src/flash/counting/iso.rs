@@ -10,7 +10,7 @@ use crate::rule_set::ISO_UNCOUNTED_RUNS;
 #[derive(Clone, Debug, Default)]
 pub(super) struct Plain {
     starts: VecDeque<(FrameNumber, Vec<u64>)>,
-    counts: Vec<u32>,
+    pub(super) counts: Vec<u32>,
     /// At most one run in a second can have started after a gap of a second.
     pause: Vec<FrameNumber>,
     areas: Vec<FlashArea>,

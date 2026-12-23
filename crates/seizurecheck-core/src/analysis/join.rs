@@ -285,23 +285,24 @@ fn larger_count(timelines: [(&[CountStretch], bool); 2]) -> Vec<CountStretch> {
     for (index, &at) in moments.iter().enumerate() {
         // Up to the next moment, or at the last moment alone.
         let next = moments.get(index + 1).copied();
-        let covering =
-            timelines
-                .iter()
-                .zip(&mut next_of)
-                .filter_map(|(&(timeline, held), first)| {
-                    covering_stretch(timeline, held, first, at.pts, next.is_none())
-                });
-        let Some(largest) = covering.max_by_key(|stretch| (stretch.count, stretch.lower_bound))
-        else {
+        let covering: Vec<_> = timelines
+            .iter()
+            .zip(&mut next_of)
+            .filter_map(|(&(timeline, held), first)| {
+                covering_stretch(timeline, held, first, at.pts, next.is_none())
+            })
+            .collect();
+        let Some(largest) = covering.iter().max_by_key(|stretch| stretch.count) else {
             continue;
         };
+        // A count that can be higher than it says can be the highest too.
+        let lower_bound = covering.iter().any(|stretch| stretch.lower_bound);
         let end = next.unwrap_or(at);
         match joined.last_mut() {
             Some(last)
                 if last.end == at
                     && last.count == largest.count
-                    && last.lower_bound == largest.lower_bound =>
+                    && last.lower_bound == lower_bound =>
             {
                 last.end = end;
             }
@@ -310,7 +311,7 @@ fn larger_count(timelines: [(&[CountStretch], bool); 2]) -> Vec<CountStretch> {
                 start: at,
                 end,
                 count: largest.count,
-                lower_bound: largest.lower_bound,
+                lower_bound,
             }),
         }
     }
@@ -389,6 +390,7 @@ mod tests {
             start: frame_time(start),
             end: frame_time(end),
             transitions: 4,
+            transitions_lower_bound: true,
             area_pixels: 4,
             region_pixels: 4,
             bounds,

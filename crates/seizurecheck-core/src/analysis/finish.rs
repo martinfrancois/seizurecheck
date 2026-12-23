@@ -436,6 +436,9 @@ impl Found {
             ..
         } = self;
         let mut failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
+        for failure in &mut failures {
+            failure.take_highest_count(&self.transition_counts, &self.held_at_the_last_frame);
+        }
         // A flash that stands still breaks its limit pixel by pixel too, and is reported once. One
         // that goes on when the pixels no longer see enough of it is reported to its end.
         let counted_by_pixel: Vec<_> = failures
@@ -659,6 +662,7 @@ mod tests {
             start: at(100),
             end: at(110),
             transitions: 7,
+            transitions_lower_bound: false,
             area_pixels: 4,
             region_pixels: 4,
             bounds: BOUNDS,

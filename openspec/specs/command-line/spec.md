@@ -251,7 +251,7 @@ call a video safe.
 - **THEN** the first line of standard output starts with "✘ Fails 1 of 1 rule set" and ends with
   "exit code 1"
 - **AND** a row starts with "✘ ITU-R BT.1702-3  fail" and gives the luminance flash with its time
-  span, "7+ transitions a second (max 6)" and "100% of the frame (max 25%)"
+  span, "20 transitions a second (max 6)" and "100% of the frame (max 25%)"
 
 #### Scenario: A video that passes fits one screen
 
@@ -300,7 +300,7 @@ the limit it is over. The values come from the report crate, formatted as in the
 - **WHEN** a video at 8 frames per second flashes 4 times per second over the whole frame with a
   change within the relaxed tier, and later 4 times per second over half of the frame with a
   change above 40 cd/m2, and is checked with `--standard nhk-jba-2020`
-- **THEN** the NHK/JBA row says "fail" and gives "luminance flashes (relaxed tier)" with "7+
+- **THEN** the NHK/JBA row says "fail" and gives "luminance flashes (relaxed tier)" with "8
   transitions a second (more than 6)" and "runs of more than 40 cd/m2 on 50% of the frame (max
   25%)"
 - **AND** the warning of the relaxed tier speaks of the flashing of its time span and not of the

@@ -196,7 +196,7 @@ impl All6StaticTables {
 }
 use super::pattern_async::PreScanJob;
 use super::red_cohorts::SparseRedEvent;
-use super::rule_state::runs_over;
+use super::rule_state::{runs_at, runs_over};
 use super::spans::OverTheLimit;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
 use super::tier::{RedBand, RedHistory, RedOverlap};
@@ -205,6 +205,7 @@ use crate::bands::BAND_ROWS;
 use crate::flash::admission::PackedBandBits;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
 use crate::flash::concurrent::{changed_bounds_from_mask_64, changed_bounds_masked_8_soa};
+use crate::flash::counting::tally::{CountFound, PixelsPerCount};
 use crate::flash::counting::{
     BandRecordPlan, BandRing, BatchOverSnap, Bounds, FlashArea, Recorded, RunReadings,
     SnapBlockCache, TwinBandBits, TwinDepScratch,
@@ -584,6 +585,9 @@ struct PrecomputedAll6Count {
     over_snap: Option<BatchOverSnap>,
     balanced: Option<crate::flash::balance::BalancedTransitions>,
     red_overlap: RedOverlap,
+    /// How many pixels have each count, or `None` where the count of every
+    /// rule set is so low that its rings tell it.
+    tallied: Option<PixelsPerCount>,
 }
 
 struct FusedSnapTask {
@@ -682,7 +686,7 @@ pub(super) struct All6PreparedP1b {
 type WcagP1bOut = (
     Vec<bool>,
     Vec<bool>,
-    Vec<u32>,
+    Vec<CountFound>,
     Vec<
         Option<(
             OverTheLimit,
@@ -1206,6 +1210,39 @@ impl Analyzer {
         if k_safe == 0 {
             return None;
         }
+        // Bit-sliced 64-slot ring (`width % 64 == 0`) has no `SPILL_BASE = 24` gap and handles
+        // up to `max_spill_span = 48` losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
+        let spill_ok = all_spill_eligible
+            && (self.frame.width.is_multiple_of(64)
+                || frame_plans
+                    .iter()
+                    .all(|fp| fp.window_from == 1 || fp.hist_span >= 24))
+            && frame_plans[k_safe - 1]
+                .number
+                .saturating_sub(frame_plans[0].window_from)
+                <= max_spill_span;
+        // Without the spill, a pixel's newest start keeps only the starts of its own window, so an
+        // earlier frame of the batch cannot read its whole window any more. A tally reads it, so
+        // the batch ends with the first frame that can need one. Where that is the next frame, the
+        // frames are analysed one by one.
+        if !spill_ok {
+            for &ci in &batch_counts {
+                let counter = &self.countings[ci].counter;
+                let total_at = |place| counter.hist_total_at(place).unwrap_or(u64::MAX);
+                for rule in &self.rules {
+                    k_safe = k_safe.min(rule.frames_to_a_tally(
+                        ci,
+                        &counting_for,
+                        total_at,
+                        frame_pixels(self.frame),
+                    ));
+                }
+            }
+            if k_safe <= 1 {
+                return None;
+            }
+            frame_plans.truncate(k_safe);
+        }
         let mut need_over_area = vec![[false; ALL6_MAX_BATCH_FRAMES]; batch_counts.len()];
         let mut currently_exceeding = vec![false; batch_counts.len()];
         for (bpos, &ci) in batch_counts.iter().enumerate() {
@@ -1236,17 +1273,6 @@ impl Analyzer {
             need_over_area[bpos][(first_risk_step - 1)..(k_safe - 1)].fill(true);
         }
 
-        // Bit-sliced 64-slot ring (`width % 64 == 0`) has no `SPILL_BASE = 24` gap and handles
-        // up to `max_spill_span = 48` losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
-        let spill_ok = all_spill_eligible
-            && (self.frame.width.is_multiple_of(64)
-                || frame_plans
-                    .iter()
-                    .all(|fp| fp.window_from == 1 || fp.hist_span >= 24))
-            && frame_plans[k_safe - 1]
-                .number
-                .saturating_sub(frame_plans[0].window_from)
-                <= max_spill_span;
         let mut has_tier_bpos = vec![false; batch_counts.len()];
         for rule in &self.rules {
             if rule.tier.is_some()
@@ -6778,12 +6804,39 @@ impl Analyzer {
                     balanced = self.boxes.finalize(&snap.box_counts);
                 }
                 let over_snap = lazy_snap.or_else(|| over_from_p1.take());
+                let needs_tally = self
+                    .rules
+                    .iter()
+                    .any(|rule| rule.needs_tally(ci, &counting_for, &hist_totals, frame_px));
+                // The plan ends a batch before its counters can lose a start
+                // that a tally needs, and `p1(N+1)` may overwrite the oldest
+                // ones.
+                let tallied = needs_tally.then(|| {
+                    let mut tally = core::mem::take(&mut self.countings[ci].tally);
+                    tally.drop_before(number);
+                    let stage = &self.countings[ci];
+                    let parent = raw_parent_ci
+                        .map(|pi| (&self.countings[pi].counter, stage.twin_detached.as_slice()));
+                    tally.advance(
+                        &stage.counter,
+                        parent,
+                        number,
+                        fp.window_from,
+                        None,
+                        runs_at(stage.transition_limit),
+                        &self.bands,
+                    );
+                    let tallied = tally.pixels_per_count();
+                    self.countings[ci].tally = tally;
+                    tallied
+                });
                 frame_pre.push(PrecomputedAll6Count {
                     hist_totals,
                     near_area,
                     over_snap,
                     balanced,
                     red_overlap,
+                    tallied,
                 });
             }
 
@@ -8805,7 +8858,25 @@ fn run_wcag_stage_p1b(
             }
         }
     }
-    let counts: Vec<u32> = resolved_f.iter().map(|&(c, _)| c).collect();
+    let counts: Vec<CountFound> = resolved_f
+        .iter()
+        .zip(plan_frames)
+        .map(|(&(count, _), fp)| {
+            // The tally begins one count early, where no ring is full yet.
+            if count >= 6 {
+                w_st.tally.drop_before(fp.number);
+                w_st.tally_runs(None, fp.number, fp.window_from, None, bands);
+            }
+            if count < 7 {
+                return CountFound {
+                    count,
+                    lower_bound: false,
+                };
+            }
+            w_st.tally
+                .largest_in_window(wcag_win, wcag_area, height, bands)
+        })
+        .collect();
     let failures: Vec<_> = resolved_f.into_iter().map(|(_, fl)| fl).collect();
     (adm_any, adm_grad, counts, failures)
 }
@@ -9227,10 +9298,28 @@ fn run_trace_stage_p1b(
             }
         }
     }
+    let counts: Vec<CountFound> = decided_list
+        .iter()
+        .zip(count_d)
+        .map(|((_, dec), count)| {
+            // The tally begins one count early, where no ring is full yet.
+            if count >= 6 {
+                t_st.tally.drop_before(dec.number);
+                t_st.tally_runs(None, dec.number, dec.payload.window_from, None, bands);
+            }
+            if count < 7 {
+                return CountFound {
+                    count,
+                    lower_bound: false,
+                };
+            }
+            t_st.tally.pixels_per_count().largest(|pixels| pixels > 0)
+        })
+        .collect();
     let mut by_f: Vec<Vec<TracePhase1bDecided>> = (0..k).map(|_| Vec::new()).collect();
     for ((trig_f, dec), (count, failure)) in decided_list
         .into_iter()
-        .zip(count_d.into_iter().zip(failures_by_d))
+        .zip(counts.into_iter().zip(failures_by_d))
     {
         by_f[trig_f].push(TracePhase1bDecided {
             at: dec.payload.at,
@@ -11467,6 +11556,7 @@ impl Analyzer {
                         pre.red_overlap,
                         &self.red_cohorts,
                         Some(&self.clock),
+                        pre.tallied.as_ref(),
                         self.gate,
                     );
                 }
@@ -12555,7 +12645,13 @@ mod tests {
                     .expect("feed");
                 if range.start == 23 {
                     let primary = parallel.primary_mut();
-                    assert_eq!(primary.max_committed_all6_batch, 20);
+                    // Without the longer history, no batch goes on past the frame at which a
+                    // tally can begin.
+                    let batch = primary.max_committed_all6_batch;
+                    assert!(
+                        if width == 128 { batch == 20 } else { batch < 7 },
+                        "{batch}"
+                    );
                     assert_eq!(
                         primary
                             .countings
@@ -14518,6 +14614,187 @@ mod tests {
                 .expect("parallel finish")
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
+
+    /// The counts above the limit, which the counters no longer hold in
+    /// their rings, are the same in batches and in single frames.
+    #[test]
+    fn all6_batches_count_past_the_limit_like_single_frames() {
+        for (width, height, fps) in [(128_usize, 64_usize, 25), (100, 50, 25), (160, 90, 24)] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, fps).expect("a time base");
+            let frames: Vec<Frame> = (0..160_usize)
+                .map(|idx| {
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            let left = col < width / 2;
+                            // Two rates side by side, and a red flash that
+                            // starts later and goes on longer.
+                            if row < height / 2 && (10..70).contains(&idx) {
+                                if (if left { idx } else { idx / 2 }) % 2 == 0 {
+                                    (235, 128, 128)
+                                } else {
+                                    (16, 128, 128)
+                                }
+                            } else if row >= height / 2 && (40..140).contains(&idx) && idx % 3 == 0
+                            {
+                                (63, 102, 240)
+                            } else {
+                                (16, 128, 128)
+                            }
+                        },
+                    )
+                })
+                .collect();
+
+            let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                .expect("direct analyzer");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+            }
+            let expected = direct.finish().expect("direct finish");
+            for result in &expected.results {
+                let highest = result
+                    .transition_counts
+                    .iter()
+                    .filter(|stretch| stretch.kind == crate::analysis::CountKind::Luminance)
+                    .max_by_key(|stretch| stretch.count)
+                    .expect("a count");
+                assert!(
+                    highest.count > 12 && !highest.lower_bound,
+                    "{highest:?} {}",
+                    result.rule_set.standard
+                );
+            }
+
+            let mut parallel = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel analyzer");
+            parallel.set_queue_capacity(64);
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            assert!(
+                parallel.primary_mut().max_committed_all6_batch > 1,
+                "{width}x{height} must take the batch path"
+            );
+            for (first, last) in parallel.replay_stretches(None) {
+                for position in first..=last {
+                    let index = usize::try_from(position).expect("small position");
+                    parallel.replay(position, &frames[index]);
+                }
+            }
+            let got = parallel
+                .finish(None)
+                .expect("parallel finish")
+                .expect("parallel resolved");
+            for (got, expected) in got.results.iter().zip(&expected.results) {
+                assert_eq!(
+                    got.transition_counts, expected.transition_counts,
+                    "{width}x{height} {}",
+                    expected.rule_set.standard
+                );
+            }
+            assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
+
+    /// Below 24 frames a second, packed starts hold no more than one counting
+    /// window, so a batch can overwrite starts that its earlier frames need.
+    #[test]
+    fn all6_batches_count_past_the_limit_below_24_frames_a_second() {
+        for (width, height, fps) in [(160_usize, 64_usize, 15), (100, 50, 20)] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, fps).expect("a time base");
+            for from in 24..32_usize {
+                // A change every second frame, and a burst with a change that comes later.
+                let steady: Vec<usize> = (0..10).map(|change| from + 2 * change).collect();
+                let burst: Vec<usize> = (from..from + 8).chain([from + 16]).collect();
+                for changes in [steady, burst] {
+                    let frames: Vec<Frame> = (0..80_usize)
+                        .map(|idx| {
+                            let lit = changes.iter().filter(|&&at| at <= idx).count() % 2 == 1;
+                            make_ycbcr_frame(
+                                format,
+                                i64::try_from(idx).expect("pts fits"),
+                                time_base,
+                                |row, _| {
+                                    // A patch with colour, and the rest flashes.
+                                    if row < 4 {
+                                        (110, 120, 136)
+                                    } else if lit {
+                                        (235, 128, 128)
+                                    } else {
+                                        (16, 128, 128)
+                                    }
+                                },
+                            )
+                        })
+                        .collect();
+                    let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                        .expect("direct analyzer");
+                    for frame in &frames {
+                        direct.push(frame).expect("direct push");
+                    }
+                    let expected = direct.finish().expect("direct finish");
+
+                    let mut parallel = ParallelAnalyzer::new(
+                        &RULE_SETS,
+                        ViewingCondition::Default,
+                        format,
+                        NonZeroUsize::new(4).expect("4 threads"),
+                        true,
+                        1 << 22,
+                    )
+                    .expect("parallel analyzer");
+                    parallel.set_queue_capacity(64);
+                    parallel
+                        .feed(|offer| {
+                            for (index, frame) in frames.iter().enumerate() {
+                                let next = frames.get(index + 1).map(Frame::timestamp);
+                                offer(frame.clone(), next).expect("frame accepted");
+                            }
+                        })
+                        .expect("feed");
+                    assert!(
+                        parallel.primary_mut().max_committed_all6_batch > 1,
+                        "{width}x{height} must take the batch path"
+                    );
+                    for (first, last) in parallel.replay_stretches(None) {
+                        for position in first..=last {
+                            let index = usize::try_from(position).expect("small position");
+                            parallel.replay(position, &frames[index]);
+                        }
+                    }
+                    let got = parallel
+                        .finish(None)
+                        .expect("parallel finish")
+                        .expect("parallel resolved");
+                    for (got, expected) in got.results.iter().zip(&expected.results) {
+                        assert_eq!(
+                            got.transition_counts, expected.transition_counts,
+                            "{width}x{height} at {fps}, {changes:?}, {}",
+                            expected.rule_set.standard
+                        );
+                    }
+                    assert_eq!(got, expected, "{width}x{height} at {fps}, {changes:?}");
+                }
+            }
         }
     }
 }

@@ -404,7 +404,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0065](adr/0065-run-rings-hold-frame-numbers-in-one-plane-per-ring-place.md): how the counting stage stores its runs, with the measured memory and speed, narrowed by ADR 0165
 - [ADR 0375](adr/0375-reuse-flash-measurements-while-their-inputs-agree.md) records when flash measurements share planes or run ring updates.
 - [ADR 0381](adr/0381-count-mixed-flash-blocks-in-32-bits.md) records the measurements behind the 32-bit count of pixels in a flash-area block.
-- [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds
+- [ADR 0066](adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md): what one failure is and which numbers it holds, narrowed by ADR 0532
+- [ADR 0532](adr/0532-a-failure-reports-its-highest-count.md): a failure reports its highest count, tallied only near the limit
 - [ADR 0086](adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md): how the NHK/JBA relaxed tier measures strength and duration, with the measured memory and speed, narrowed
   by ADR 0165
 - [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
@@ -563,9 +564,10 @@ The program:
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
-  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147 and ADR 0149
+  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147, ADR 0149 and
+  ADR 0532
 - [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
-  the rule's area and disclose saturated history
+  the rule's area and disclose saturated history, narrowed by ADR 0532
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
   matches the core's enums without a wildcard arm
 - [ADR 0111](adr/0111-what-the-decoder-decided-is-an-interpretation-of-every-verdict.md): what

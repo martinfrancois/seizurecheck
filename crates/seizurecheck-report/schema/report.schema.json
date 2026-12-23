@@ -267,7 +267,7 @@
           "$ref": "#/$defs/FailureKind"
         },
         "lower_bound": {
-          "description": "Whether the actual count is at least this value because retained history\nsaturated.",
+          "description": "Whether the real count can be higher than this value.",
           "type": "boolean"
         },
         "start": {

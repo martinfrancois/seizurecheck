@@ -10,6 +10,7 @@ use crate::flash::admission::{
 };
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
+use crate::flash::counting::tally::{CountFound, Parent, PixelsPerCount, RunTally};
 use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings, WindowBandCheck};
 use crate::flash::detection::Direction;
 use crate::flash::window::CoarseTiles;
@@ -23,7 +24,7 @@ use crate::viewing_condition::{ViewingCondition, Window};
 use super::Analyzer;
 use super::red_cohorts;
 use super::result::FrameTime;
-use super::rule_state::{frame_pixels, runs_over};
+use super::rule_state::{frame_pixels, runs_at, runs_over};
 use super::spans::Gate;
 use super::stages::{
     Detection, DetectionStage, FrameTransitions, PhotometryStage, RedDetectionStage, detection_for,
@@ -222,6 +223,8 @@ pub(super) struct CountingStage {
     /// admitted transitions.
     offered_transitions: bool,
     pub(super) counter: Counter,
+    /// The real run counts, kept while a rule set's count is near its limit.
+    pub(super) tally: RunTally,
     /// Frame number already recorded into `counter` during `measure_and_detect_fused`.
     pub(super) fused_recorded_frame: Option<FrameNumber>,
     measurements: Measurements,
@@ -283,6 +286,7 @@ impl CountingStage {
         self.scratch = Scratch::default();
         self.twin_detached = Vec::new();
         self.twin_band_synced = Vec::new();
+        self.tally = RunTally::default();
         self.counter.release_pass1_buffers();
     }
 
@@ -433,6 +437,7 @@ impl CountingStage {
         red_detections: &[RedDetectionStage],
         bands: &Bands,
     ) -> Counted {
+        self.tally.drop_before(number);
         // A frame without a transition changes no run.
         if has_transitions && self.fused_recorded_frame != Some(number) {
             let (admitted, band_any) = match &self.admitter {
@@ -524,6 +529,40 @@ impl CountingStage {
                 .counter
                 .with_iso_area(over_the_limit, self.measurements.over_limit),
         }
+    }
+
+    /// The first place of the rings that the tally reads at the window that
+    /// starts at `window_from`, where it runs. It begins one transition below
+    /// the limit it tells.
+    fn place_the_tally_reads(&mut self, window_from: FrameNumber) -> Option<usize> {
+        let near_runs = runs_at(self.transition_limit);
+        let pixels = self.counter.active_pixels(near_runs, window_from)?;
+        self.area_checks
+            .iter()
+            .any(|&(limit, region)| limit.is_exceeded(pixels, region))
+            .then(|| near_runs - 1)
+    }
+
+    /// Takes the runs up to frame `number`, whose counting window starts at
+    /// `window_from`, into the tally. `parent` has the runs of the blocks a
+    /// twin counter shares, where they were not copied into this counter.
+    pub(super) fn tally_runs(
+        &mut self,
+        parent: Parent<'_>,
+        number: FrameNumber,
+        window_from: FrameNumber,
+        merge_from: Option<FrameNumber>,
+        bands: &Bands,
+    ) {
+        self.tally.advance(
+            &self.counter,
+            parent,
+            number,
+            window_from,
+            merge_from,
+            runs_at(self.transition_limit),
+            bands,
+        );
     }
 
     /// Counts the admitted transitions of the next frame whose admission is
@@ -647,7 +686,23 @@ type WcagResolvedFailure = (
 );
 
 /// Pre-resolved WCAG Phase 1b stage result `(counting_idx, count, failure)`.
-type WcagResolvedSlot = Option<(usize, u32, Option<WcagResolvedFailure>)>;
+type WcagResolvedSlot = Option<(usize, CountFound, Option<WcagResolvedFailure>)>;
+
+/// The largest count that enough of the frame's pixels have for `flash`:
+/// more than its area limit, or any where the limit is spent on admitting
+/// each transition.
+pub(super) fn largest_in_frame(
+    pixels: &PixelsPerCount,
+    flash: &FlashRule,
+    frame_pixels: u64,
+) -> CountFound {
+    match flash.area_test() {
+        AreaTest::EachTransition => pixels.largest(|pixels| pixels > 0),
+        AreaTest::FlashArea => {
+            pixels.largest(|pixels| flash.area.is_exceeded(pixels, frame_pixels))
+        }
+    }
+}
 
 /// A frame a counting stage has counted, as the rule sets that read the stage
 /// see it. It holds the stage, whose rings are as the frame left them, and
@@ -750,6 +805,43 @@ impl CountedFrame<'_> {
                     )
                     .pixels
             })
+    }
+
+    /// Takes the runs of the frame into the stage's tally.
+    pub(super) fn tally_runs(&mut self) {
+        let Counted {
+            number, arrival, ..
+        } = self.counted;
+        self.stage.tally_runs(
+            None,
+            number,
+            arrival.window_from,
+            arrival.merge_from,
+            self.bands,
+        );
+    }
+
+    /// The largest transition count that enough pixels have for the limits
+    /// of `flash`, measured in `window` where the rule set has one. The
+    /// frame must be the last one the tally took in.
+    pub(super) fn largest_tallied(
+        &mut self,
+        flash: &FlashRule,
+        window: Option<Window>,
+    ) -> CountFound {
+        let frame_pixels = self.pixels();
+        let CountingStage { counter, tally, .. } = &mut *self.stage;
+        let mut found = match (flash.area_test(), window) {
+            (AreaTest::FlashArea, Some(window)) => {
+                tally.largest_in_window(window, flash.area, self.size.height, self.bands)
+            }
+            _ => largest_in_frame(&tally.pixels_per_count(), flash, frame_pixels),
+        };
+        if let Some(plain) = counter.pixels_per_plain_count() {
+            let plain = largest_in_frame(&plain, flash, frame_pixels);
+            found.count = found.count.max(plain.count);
+        }
+        found
     }
 
     /// The pixels with at least `runs` runs within the counting window that
@@ -1182,6 +1274,7 @@ impl Analyzer {
             waiting: None,
             offered_transitions: false,
             counter,
+            tally: RunTally::default(),
             fused_recorded_frame: None,
             measurements: Measurements::default(),
             area_checks: rule_check.into_iter().collect(),
@@ -1430,15 +1523,13 @@ impl Analyzer {
                 self.materialize_twin(ci);
                 continue;
             }
-            let mut sync_from_place: Option<usize> = None;
-            let mut sync_all_bands = false;
+            let mut sync_from_place = self.countings[ci].place_the_tally_reads(window_from);
             let over_runs = runs_over(self.countings[ci].transition_limit);
             let over_active = self.countings[ci]
                 .counter
                 .active_pixels(over_runs, window_from);
-            if over_active.is_none() {
-                sync_all_bands = true;
-            } else if let Some(px) = over_active
+            let mut sync_all_bands = over_active.is_none();
+            if let Some(px) = over_active
                 && px > 0
                 && (self.countings[ci].needs_any_nonzero_bounds
                     || self.countings[ci].area_checks.is_empty()
@@ -1447,7 +1538,8 @@ impl Analyzer {
                         .iter()
                         .any(|&(limit, region)| limit.is_exceeded(px, region)))
             {
-                sync_from_place = Some(over_runs - 1);
+                let place = over_runs - 1;
+                sync_from_place = Some(sync_from_place.map_or(place, |cur| cur.min(place)));
             }
             for rule in &self.rules {
                 if self.counting_for(rule.kinds[0].counting) == ci
@@ -1987,8 +2079,10 @@ impl Analyzer {
                     == crate::rule_set::ISO_9241_391.luminance_flash.merge_interval,
             );
             let admitter = stand_in.admitter.clone();
+            let tally = stand_in.tally.clone();
             let stage = &mut self.countings[index];
             stage.counter = counter;
+            stage.tally = tally;
             stage.admitter = admitter;
             stage.stand_in = None;
             any_detached = true;
@@ -2025,7 +2119,7 @@ pub(super) enum WcagPhase1bFrame {
         ci: usize,
         admitted_any: bool,
         admitted_gradual: bool,
-        count: u32,
+        count: CountFound,
         failure: Option<(
             super::spans::OverTheLimit,
             bool,
@@ -2038,7 +2132,7 @@ pub(super) enum WcagPhase1bFrame {
 #[derive(Clone, Copy)]
 pub(super) struct TracePhase1bDecided {
     pub(super) at: FrameTime,
-    pub(super) count: u32,
+    pub(super) count: CountFound,
     pub(super) failure: Option<super::rule_state::TraceBatchFailure>,
 }
 
@@ -2539,7 +2633,11 @@ impl Analyzer {
                         .small_bursts
                         .as_ref()
                         .is_some_and(|bursts| bursts[slot].covers(window_from));
-                    let c = if only_small { 0 } else { resolved_count };
+                    let c = if only_small {
+                        CountFound::default()
+                    } else {
+                        resolved_count
+                    };
                     let f_opt = if only_small { None } else { resolved_failure };
                     rule.take_counted_wcag_batch_resolved(
                         wci,

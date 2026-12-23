@@ -53,6 +53,7 @@ use crate::colour::{
 };
 use crate::flash::admission::{FrameSize, Scratch as AdmissionScratch, solid_block_cover_sparse};
 use crate::flash::clock::FrameNumber;
+use crate::flash::counting::tally::CountFound;
 use crate::flash::detection::Direction;
 use crate::flash::red::{self, BeyondCache, Excursion, ShareExtrema, SharePairTables, ShareStates};
 use crate::flash::window::{COARSE_TILE, CoarseTiles, Integral};
@@ -5378,9 +5379,12 @@ impl LazyRedShare {
                     } else {
                         0
                     };
-                    let c_p1 = old_counts.count_at_pts(ts.pts);
-                    let c = if gate.reports(at) { c_p1.max(c_p2) } else { 0 };
-                    new_counts.track(CountKind::Red, ts, c, cap);
+                    let found = if gate.reports(at) {
+                        old_counts.found_at_pts(ts.pts).or_reading(c_p2, cap)
+                    } else {
+                        CountFound::default()
+                    };
+                    new_counts.take(CountKind::Red, ts, found);
                 }
                 rule.kinds[1].counts = new_counts;
             }

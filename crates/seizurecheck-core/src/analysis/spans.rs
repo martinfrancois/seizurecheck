@@ -3,6 +3,7 @@
 
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::FrameNumber;
+use crate::flash::counting::tally::CountFound;
 use crate::flash::counting::{Bounds, FlashArea};
 use crate::frame::Timestamp;
 use crate::pattern::PatternResult;
@@ -20,10 +21,18 @@ pub(super) struct Counts {
 }
 
 impl Counts {
+    /// Takes in a count that stops at `cap`.
     pub(super) fn track(&mut self, kind: CountKind, at: Timestamp, count: u32, cap: u32) {
+        let lower_bound = count >= cap;
+        self.take(kind, at, CountFound { count, lower_bound });
+    }
+
+    /// Takes in the count found at the frame at `at`.
+    pub(super) fn take(&mut self, kind: CountKind, at: Timestamp, found: CountFound) {
+        let CountFound { count, lower_bound } = found;
         if let Some(open) = &mut self.open {
             open.end = at;
-            if open.count == count {
+            if open.count == count && open.lower_bound == lower_bound {
                 return;
             }
         }
@@ -34,26 +43,34 @@ impl Counts {
                 start: at,
                 end: at,
                 count,
-                lower_bound: count == cap,
+                lower_bound,
             });
         }
     }
 
+    /// The count recorded at the frame with timestamp `pts`, or none.
+    pub(super) fn found_at_pts(&self, pts: i64) -> CountFound {
+        let open = self
+            .open
+            .as_ref()
+            .filter(|stretch| stretch.start.pts <= pts);
+        let closed = || {
+            let index = self
+                .closed
+                .partition_point(|stretch| stretch.end.pts <= pts);
+            let stretch = self.closed.get(index)?;
+            (stretch.start.pts <= pts).then_some(stretch)
+        };
+        open.or_else(closed)
+            .map_or(CountFound::default(), |stretch| CountFound {
+                count: stretch.count,
+                lower_bound: stretch.lower_bound,
+            })
+    }
+
     /// The count recorded at the frame with timestamp `pts`, or `0` if none.
     pub(super) fn count_at_pts(&self, pts: i64) -> u32 {
-        if let Some(open) = &self.open
-            && open.start.pts <= pts
-        {
-            return open.count;
-        }
-        let idx = self.closed.partition_point(|s| s.end.pts <= pts);
-        if let Some(s) = self.closed.get(idx)
-            && s.start.pts <= pts
-            && pts < s.end.pts
-        {
-            return s.count;
-        }
-        0
+        self.found_at_pts(pts).count
     }
 
     /// The stretches, and the kind of count when the final stretch holds
@@ -159,6 +176,7 @@ impl Found {
             start: at,
             end: at,
             transitions: self.transitions,
+            transitions_lower_bound: true,
             area_pixels: over.area_pixels,
             region_pixels,
             bounds: over.bounds,

@@ -146,7 +146,8 @@ fn a_failure_for_more_than_two_seconds_says_how_long_the_flashing_lasted() {
     );
     assert_eq!(failure.start, frame_at(64));
     assert_eq!(failure.end, frame_at(74));
-    assert_eq!(failure.transitions, 7);
+    // At frame 64, those from frame 36 to frame 60 and the one there.
+    assert_eq!(failure.transitions, 10);
     assert_eq!(failure.area_pixels, 16);
     assert_eq!(failure.region_pixels, 16);
 }
@@ -328,7 +329,7 @@ fn two_limits_of_the_relaxed_tier_each_have_a_failure_of_their_own() {
     assert_eq!(strength.limit, Limit::RelaxedStrength);
     // The seventh newest run, at frame 6, is one second old at frame 36.
     assert_eq!((strength.start, strength.end), (frame_at(8), frame_at(35)));
-    assert_eq!(strength.transitions, 7);
+    assert_eq!(strength.transitions, 11);
     assert_eq!(flashes.limit, Limit::RelaxedFlashes);
     // The eleventh newest run, at frame 2, is one second old at frame 32.
     assert_eq!((flashes.start, flashes.end), (frame_at(12), frame_at(31)));

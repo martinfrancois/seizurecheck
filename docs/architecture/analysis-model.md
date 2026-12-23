@@ -1202,7 +1202,8 @@ What the code has of this today, and where it differs:
   ([ADR 0068](../adr/0068-a-red-flash-rule-holds-what-differs-from-the-luminance-rule.md)).
 - A failure is one unbroken span of frames at which the flash area is over the area limit
   ([ADR 0066](../adr/0066-a-failure-is-an-unbroken-span-of-frames-over-the-area-limit.md)). Its
-  count is the limit plus one, because the run rings hold no more. Where the limit is measured
+  count is the highest of its frames
+  ([ADR 0532](../adr/0532-a-failure-reports-its-highest-count.md)). Where the limit is measured
   in a window, the failure's area is the most a single window holds, and the failure names the
   first such window in row order. Under the Trace proposal the area is every pixel over the
   count, and no window is named.
@@ -1252,6 +1253,10 @@ What the code has of this today, and where it differs:
   The totals and the measured figures below come from builds before that change and before
   [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md),
   which keeps one frame more: 6 bytes per pixel for the code values and 5 per photometric model.
+- While a count is one below its cap or at it, a tally counts on past the rings, for the bands of rows
+  with a pixel that near the limit. It keeps 8 bits per pixel for the count and one bit per pixel for
+  each frame of the counting window with a start. Below that it takes no memory, and time only through
+  the shorter batches that [ADR 0532](../adr/0532-a-failure-reports-its-highest-count.md) names.
 - Admission and windows add to that: 1 byte per pixel and counting stage for the admitted
   transitions of a frame, 1 byte per pixel for each frame a synchrony gate holds, two at 30
   frames per second for each of the two kinds, and 12 bytes per pixel for three integral images

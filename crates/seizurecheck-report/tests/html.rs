@@ -441,7 +441,6 @@ fn a_saturated_chart_highest_count_says_at_least() {
     .to_html(&[])
     .expect("no stills");
     assert!(html.contains("Highest count: at least 8 transitions"));
-    assert!(html.contains("Counts at the retained-history limit are lower bounds"));
 }
 
 #[test]

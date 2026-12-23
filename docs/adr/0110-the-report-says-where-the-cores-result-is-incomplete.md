@@ -20,6 +20,9 @@ fills `warnings` and splits overlapping count stretches, and by
 [ADR 0149](0149-extended-flashing-is-timed-on-whole-frames.md), under which the core gives the
 warning for extended flashing.
 
+Narrowed by [ADR 0532](0532-a-failure-reports-its-highest-count.md): a failure's count is a lower
+bound only where the core says so.
+
 ## Context and Problem Statement
 
 The report's model ([ADR 0061](0061-report-crate-has-its-own-input-model.md)) asks for more than

@@ -88,7 +88,7 @@ spans, after their timecodes when the file states a timecode for its first frame
 `teaser.mp4`:
 
 ```text
-✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 7+ transitions a second (max 6),
+✘ ITU-R BT.1702-3      fail  0:01.44–0:03.52  luminance flashes: 13 transitions a second (max 6),
                                               56.2% of the frame (max 25%)
                                               frames 36–88 (53 frames)
 ```
@@ -106,7 +106,7 @@ full:
   seizurecheck turns each stored colour value into cd/m2 on the screen the rule set assumes, its
   [photometric model](#what-a-verdict-means).
 - A flash is a pair of opposite transitions: brighter, then darker, or darker, then brighter.
-  "7+ transitions a second (max 6)" is more than three flashes in one second.
+  "13 transitions a second (max 6)" is more than six flashes in one second where three are allowed.
 - The time span runs from the first frame checked at which the video breaks the limit to the last
   frame that still breaks it. The flashing counted towards that first frame began up to one
   second before it, as [Failures, limits and warnings](#failures-limits-and-warnings) says.
@@ -115,9 +115,10 @@ full:
   [window](#the-viewing-condition).
 
 The parentheses give what the rule set allows: "max 6" means 6 passes and more than 6 fails, and
-"below 6", as for the stripe pairs of a pattern, means 6 or more fails. "7+" means at least 7;
-the count can be higher. The Trace Center proposal tests the area of each transition before it
-counts it, so its failures read "any pixel over the count fails" in place of an area limit. A
+"below 6", as for the stripe pairs of a pattern, means 6 or more fails. A failure gives the
+highest count it reached. "7+" means at least 7; the count can be higher
+([why](#the-transition-count-chart)). The Trace Center proposal tests the area of each transition before
+it counts it, so its failures read "any pixel over the count fails" in place of an area limit. A
 failure under the relaxed tier of the NHK/JBA guideline says "(relaxed tier)" and names the limit
 of that tier it breaks, such as "runs of more than 40 cd/m2". Under its strength or duration
 limit the count reads "(more than 6)": above 6 the tier applies, and the strength or the
@@ -264,12 +265,17 @@ The chart takes each count at the start of its frame and holds it until the next
 Stretches where the count is 0 are left out of the JSON report and drawn at 0. Where the file
 states no end, the chart stops at the start of the last frame.
 
-seizurecheck keeps no more transitions for a pixel than one above the highest count limit it
-checks: 7 where 6 are allowed, and 11 for luminance flashes under the NHK/JBA guideline, whose
-relaxed tier allows up to 10. Scene changes are counted up to 4, one above the 3 a second the
-guideline allows. A count at that value means that many or more. The JSON report marks
-such a count with `lower_bound`, and the HTML report says "at least" before the highest count and
-calls this value the retained-history limit. Lower counts are exact.
+A count can go on above the limit, so twelve flashes a second read 24 where 6 are allowed. Some
+counts are lower bounds, and the real number can be higher:
+
+- Scene changes are counted up to 4, one above the 3 a second the guideline allows, and flashes on an
+  object that moves across the picture up to one above their limit.
+- Slow red flashes, whose changes build up over many frames, are counted up to one above their
+  limit.
+- Flashing that comes close to the limit in a small area first can start with a lower bound.
+
+The JSON report marks such a count with `lower_bound`, and the HTML report says "at least" before the
+highest count.
 
 A count alone does not predict a failure: the relaxed tier, its strength and duration limits and
 the pacing rules decide the verdict too. Lines across the chart mark the count limits, and the

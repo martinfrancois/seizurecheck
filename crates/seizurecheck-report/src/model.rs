@@ -1285,9 +1285,8 @@ fn higher_counts(
             let Some(count) = holding.iter().map(|stretch| stretch.count).max() else {
                 continue;
             };
-            let lower_bound = holding
-                .iter()
-                .any(|stretch| stretch.count == count && stretch.lower_bound);
+            // A count that can be higher than it says can be the highest too.
+            let lower_bound = holding.iter().any(|stretch| stretch.lower_bound);
             match merged.last_mut() {
                 Some(last)
                     if last.end.cmp_exact(start) == Ordering::Equal
@@ -2086,8 +2085,7 @@ pub struct CountStretch {
     pub end: Time,
     /// The count during the stretch.
     pub count: u32,
-    /// Whether the actual count is at least this value because retained history
-    /// saturated.
+    /// Whether the real count can be higher than this value.
     pub lower_bound: bool,
 }
 

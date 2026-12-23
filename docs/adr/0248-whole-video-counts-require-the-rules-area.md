@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Whole-video counts require the rule's area
 
+Narrowed by [ADR 0532](0532-a-failure-reports-its-highest-count.md): a count at capacity is tallied
+on, and is a lower bound only where the tally can miss runs.
+
 ## Context and Problem Statement
 
 [Issue 33](https://github.com/martinfrancois/seizurecheck/issues/33) asks for transition counts
