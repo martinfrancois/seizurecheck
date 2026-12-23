@@ -3,9 +3,9 @@
 # ci/Containerfile installs from this file too, so every machine runs the same
 # ones.
 [tools]
-# OpenSpec is a Node program.
+# OpenSpec is a Node program. ci/npm/package-lock.json has its version and that of every package it
+# needs: `npm ci --ignore-scripts --prefix ci/npm` installs them after `mise install`.
 node = "26.15.1"
-"npm:@fission-ai/openspec" = "2.4.1"
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 # Writes release/THIRD-PARTY.txt, the licences of every crate the program contains.
 "github:EmbarkStudios/cargo-about" = "0.9.3"
@@ -23,5 +23,6 @@ node = "26.15.1"
 "github:asciinema/agg" = "1.9.0"
 
 [env]
+_.path = ["ci/npm/node_modules/.bin"]
 # OpenSpec sends anonymous usage statistics unless this is set.
 OPENSPEC_TELEMETRY = "0"

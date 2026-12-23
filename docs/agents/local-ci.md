@@ -176,8 +176,9 @@ has no prebuilt binary for that host.
 
 rustup installs the Rust version from `rust-toolchain.toml`; make it the default with
 `rustup default`. Then `mise trust && mise install` in the repository root installs the tools
-from `mise.toml`, and builds cargo-fuzz with that Rust. Then `ci/check.sh` runs the same checks
-directly. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
+from `mise.toml`, and builds cargo-fuzz with that Rust. `npm ci --ignore-scripts --prefix ci/npm`
+installs OpenSpec. Then `ci/check.sh` runs the same checks directly, in a shell where mise is
+active, or with `ci/npm/node_modules/.bin` on `PATH`. This needs a C compiler for linking and libclang for the FFmpeg bindings, which
 the image has and some machines lack, and `curl` and `tar` with xz support for
 `cargo xtask fetch-ffmpeg`. See [Dependencies](dependencies.md#the-ffmpeg-libraries).
 The container run is the reference: when a change needs the complete check locally before a
@@ -189,10 +190,12 @@ checkout.
 
 ## What changes the image
 
-`ci/run` rebuilds the image whenever `ci/Containerfile`, `rust-toolchain.toml` or `mise.toml`
-changed, and reuses the cached layers otherwise. The image installs Rust from `rust-toolchain.toml`
-and the other tools from `mise.toml`; see [Dependencies](dependencies.md) for where each version is
-set.
+`ci/run` rebuilds the image whenever `ci/Containerfile`, `rust-toolchain.toml`, `mise.toml` or a file
+of `ci/npm/` changed, and reuses the cached layers otherwise. The image installs Rust from
+`rust-toolchain.toml`, OpenSpec from `ci/npm/` and the other tools from `mise.toml`; see
+[Dependencies](dependencies.md) for where each version is set. `SEIZURECHECK_CONTAINER_TARGET` picks
+a stage: `core-checks` for the parts that only test the core, `release` for the release archives,
+`full` for everything else.
 
 ## Hosted CI and the three platforms
 

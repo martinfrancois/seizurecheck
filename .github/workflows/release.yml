@@ -66,12 +66,13 @@ jobs:
         shell: bash
         run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
 
-      # Linux builds in the CI container, the same image as the checks.
+      # Linux builds in the CI container, in the stage without the tools that only the checks use.
       - name: Build and check the archive in the CI container
         if: runner.os == 'Linux'
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_TARGET: release
           TARGET: ${{ matrix.target }}
         run: |
           ci/run cargo xtask dist --target "$TARGET"
@@ -157,6 +158,7 @@ jobs:
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_TARGET: release
         run: |
           previous=()
           if [ -f previous/reference-results.json ]; then
@@ -171,6 +173,7 @@ jobs:
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_CONTAINER_TARGET: release
         run: |
           mkdir notes
           ci/run cargo xtask release-notes notes/ffmpeg.md

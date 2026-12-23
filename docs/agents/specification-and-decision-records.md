@@ -20,9 +20,10 @@ The project uses its own workflow schema, `seizurecheck`, set in `openspec/confi
 
 ### Commands
 
-`openspec` comes from `mise install`. Without mise, `ci/run openspec <arguments>` runs it in the CI
-container. `pnpm dlx @fission-ai/openspec@<version> <arguments>` works too: take the version from
-`mise.toml` and set `OPENSPEC_TELEMETRY=0` by hand.
+`ci/run openspec <arguments>` runs it in the CI container. To run it directly, install it with
+`mise install` for Node and then `npm ci --ignore-scripts --prefix ci/npm`. With mise active in your
+shell, `openspec` is then on `PATH`. Without mise, set `OPENSPEC_TELEMETRY=0` and call
+`ci/npm/node_modules/.bin/openspec`.
 
 ```sh
 openspec new change <name>                        # start a change; <name> is kebab-case

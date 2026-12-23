@@ -17,3 +17,6 @@
 
 # Release archives that `cargo xtask dist` writes.
 /dist/
+
+# OpenSpec, installed from ci/npm/package-lock.json.
+/ci/npm/node_modules/

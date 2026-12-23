@@ -272,6 +272,9 @@ SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) ci/run cargo xtask dist --target x8
 ci/run cargo xtask smoke-test --archive dist/seizurecheck-<version>-x86_64-unknown-linux-musl.tar.gz
 ```
 
+The workflow sets `SEIZURECHECK_CONTAINER_TARGET=release`, which builds only the stage of the image
+that these commands need, without Node and the tools of the checks.
+
 On ARM64 Linux, use `aarch64-unknown-linux-musl`. On macOS and Windows, install Rust with
 rustup and run `cargo xtask dist --target <target>` directly, with the target of the machine:
 `aarch64-apple-darwin`, `x86_64-apple-darwin` or `x86_64-pc-windows-msvc`. Each archive is built

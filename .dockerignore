@@ -1,5 +1,7 @@
-# ci/Containerfile copies only the two files that pin tool versions, so nothing
+# ci/Containerfile copies only the files that pin tool versions, so nothing
 # else needs to travel to the container engine when the image is built.
 *
 !rust-toolchain.toml
 !mise.toml
+!ci/npm/package.json
+!ci/npm/package-lock.json
