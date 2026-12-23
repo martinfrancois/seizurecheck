@@ -617,7 +617,8 @@ the flashing half is visible in the second sequence of that file.
 - `digests.txt` has one line per file: the SHA3-256 digest of all its decoded frames, or
   `refused` for a file that must not decode to its end. The test
   `every_fixture_decodes_to_its_pinned_digest` compares them on every platform, which is how a
-  decoder that rounds differently on one platform is found.
+  decoder that rounds differently on one platform is found. The test itself holds the digests of
+  the two files that differ on ARM64, with the reason.
 - The tests under `tests/decode/` state for single files what the decoder must report or refuse.
 
 ## Regenerating
@@ -655,6 +656,22 @@ at 256 by 120, the smallest size DNxHR takes. `mpeg4.3gp`
 holds MPEG-4 Part 2 in a 3GP file, and `h264.m2ts` H.264 in a transport stream of 192-byte
 packets, as Blu-ray and AVCHD write. `every_format_and_codec_under_what_it_reads_is_read` decodes them
 with one fixture for each format and codec the README names.
+
+`dnxhd-1080-8` and `dnxhd-1080-10` are DNxHD at 1920 by 1080 with 8 and 10 bits, two frames and
+one. `dnxhr-sq`, `dnxhr-hqx` and `dnxhr-444` hold three frames each of DNxHR at 256 by 120, with 8
+bits and 4:2:2, 10 bits and 4:2:2, and 10 bits and 4:4:4. Each comes in MOV and MXF.
+`dnxhd-1080-8-op-atom.mxf` is DNxHD in OP-Atom, the MXF form with one track in a file that Avid's
+editing systems write. A DNxHD frame has a fixed size in bytes for its profile, so those files are
+378 to 925 kB, padding included. All state BT.709. No file has 12 bits: FFmpeg's encoder writes
+none. The two `dnxhr-444` files are refused, as every DNxHD or DNxHR file with 4:4:4 chroma is. So is
+`dnxhr-444-rgb.mov`, whose macroblocks and frame headers all say R'G'B'. FFmpeg logs an error for its
+first picture while it opens the file.
+
+In `dnxhr-lb-flash.mxf` and `dnxhr-hqx-flash-bt2020-pq.mov` the whole picture changes between two
+levels seven times within 0.96 s, for the verdicts of the command. The header of each frame in the
+second names the BT.2020 matrix, as its container does. Up to version 9.1 FFmpeg's encoder always
+writes BT.709 there, so the generator changes the bits.
+`dnxhr-hqx-bt2020-pq-with-a-bt709-header.mov` keeps them as FFmpeg writes them and is refused.
 
 ## Same-length FLV damage
 

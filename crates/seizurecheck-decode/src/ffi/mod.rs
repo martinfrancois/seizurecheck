@@ -508,6 +508,23 @@ fn carries_a_coded_alpha_picture(codec: codec::Id, packet: &Packet) -> bool {
         })
 }
 
+/// What `DNxHD` and `DNxHR` video with whole chroma has.
+const DNX_WITH_WHOLE_CHROMA: &str = "DNxHD or DNxHR video with 4:4:4 chroma, whose Y'CbCr the \
+     decoder can take for R'G'B' and the reverse, so a verdict could be about other colours. \
+     Export the video from the program that made it in another format, such as ProRes 4444";
+
+/// Whether a packet holds a `DNxHD` or `DNxHR` picture with whole chroma. `FFmpeg` 9.0.3 reads the
+/// sampling from the same bit (`dnxhd_decode_header` in `libavcodec/dnxhddec.c`). Why:
+/// `docs/adr/0485-dnxhd-and-dnxhr-with-whole-chroma-are-refused.md`.
+fn holds_dnx_with_whole_chroma(codec: codec::Id, packet: &Packet) -> bool {
+    const COLOUR_FORMAT: usize = 0x2C;
+    codec == codec::Id::DNXHD
+        && packet
+            .data()
+            .and_then(|data| data.get(COLOUR_FORMAT))
+            .is_some_and(|format| format & 0x40 != 0)
+}
+
 /// Why a PNG whose `gAMA` chunks before its picture data are not read gets no frames.
 fn one_gamma(stated: StatedGamma) -> Result<(), String> {
     stated.map(drop).map_err(|unread| unread.to_string())
@@ -1582,6 +1599,10 @@ impl Source {
         {
             return read.map(drop);
         }
+        // The errors of reading ahead can come from the same thing that seizurecheck does not read.
+        if from_reading_ahead && read.as_ref().is_err_and(|fault| fault.not_read) {
+            return read.map(drop);
+        }
         // The file is refused either way, so an error of this read changes nothing.
         self.sink.take();
         let outside = self.held.first_outside();
@@ -2520,6 +2541,9 @@ impl Source {
                         Some(stream_start::Packet::Send) | None => {}
                     }
                     self.compare_with_the_edit_list(&packet);
+                    if holds_dnx_with_whole_chroma(self.decoder.id(), &packet) {
+                        return Err(self.not_read(DNX_WITH_WHOLE_CHROMA.to_owned()));
+                    }
                     Self::check_packet_rule(&mut self.packet_rule, &packet, self.multi_threaded)
                         .map_err(|fault| match fault {
                             PacketFault::MissingFrame(gap) => self.fault(gap.to_string()),

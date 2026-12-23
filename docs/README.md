@@ -777,6 +777,8 @@ Platform, language and decoding:
 - [ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
   a file whose container states another colour property than the frames are measured with gets
   no verdict, because players differ in which of the two they show
+- [ADR 0485](adr/0485-dnxhd-and-dnxhr-with-whole-chroma-are-refused.md): DNxHD and DNxHR
+  video with 4:4:4 chroma is refused, because FFmpeg can take its Y'CbCr for R'G'B' and the reverse
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
