@@ -24,6 +24,8 @@ the specifications are under [openspec/](../openspec/).
   [pattern model](architecture/pattern-model.md).
 - To check a rule against its source, read the digest of that standard under [Standards
   digests](#standards-digests).
+- To see which questions the standards leave open and how seizurecheck reads each, read
+  [open questions in the standards](open-questions-in-the-standards.md).
 - To see where seizurecheck works differently from the tools before it, with the sources, read
   [what makes seizurecheck different](what-makes-seizurecheck-different.md).
 - To learn why seizurecheck is built the way it is, read the [design

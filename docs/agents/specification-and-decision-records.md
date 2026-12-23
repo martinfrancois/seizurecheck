@@ -87,7 +87,9 @@ Write a record, in the same pull request, when:
   nothing pins, such as the musl that the Rust toolchain bundles, counts: the record says where the
   copy comes from and what keeps it current;
 - a gap in a standard is filled by an interpretation. The record gives the source or the
-  measurements that settled it;
+  measurements that settled it, and [the page of open
+  questions](../open-questions-in-the-standards.md) gets the question or names the interpretation in
+  the row that has it. A test in `crates/seizurecheck-core/tests/rule_set.rs` fails otherwise;
 - the code deviates from the issue or the spec that asked for it;
 - a setting outside the repository is kept on purpose, or an issue is closed because something
   "doesn't matter";

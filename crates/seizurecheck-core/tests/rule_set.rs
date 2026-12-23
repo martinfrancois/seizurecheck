@@ -1352,3 +1352,67 @@ fn the_page_of_what_a_pass_does_not_cover_names_only_interpretations_the_code_ha
         }
     }
 }
+
+const OPEN_QUESTIONS_PAGE: &str = "docs/open-questions-in-the-standards.md";
+
+/// The rows of the page of open questions that name an interpretation: the identifiers and the
+/// rule sets of each.
+fn open_question_rows() -> Vec<(Vec<String>, Vec<String>)> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(OPEN_QUESTIONS_PAGE);
+    let page = std::fs::read_to_string(path).expect("the page is readable");
+    let mut rows = Vec::new();
+    for line in page.lines().filter(|line| line.starts_with("| ")) {
+        let cells: Vec<&str> = line.trim_matches('|').split(" | ").map(str::trim).collect();
+        // The table of the six texts has three columns and names no interpretation.
+        let [_, sets, _, reading, _, _] = cells[..] else {
+            continue;
+        };
+        let ids = identifiers_in(reading);
+        if !ids.is_empty() {
+            rows.push((
+                ids.into_iter().map(str::to_owned).collect(),
+                sets.split(", ").map(str::to_owned).collect(),
+            ));
+        }
+    }
+    rows
+}
+
+#[test]
+fn the_page_of_open_questions_has_every_interpretation_once_with_its_rule_sets() {
+    let rows = open_question_rows();
+    let mut on_page: Vec<&str> = rows
+        .iter()
+        .flat_map(|(ids, _)| ids.iter().map(String::as_str))
+        .collect();
+    on_page.sort_unstable();
+    let mut in_code: Vec<&str> = RULE_SETS
+        .iter()
+        .flat_map(RuleSet::all_interpretations)
+        .map(|interpretation| interpretation.id)
+        .collect();
+    in_code.sort_unstable();
+    in_code.dedup();
+    assert_eq!(
+        on_page, in_code,
+        "{OPEN_QUESTIONS_PAGE} names every interpretation of the code once, and no other"
+    );
+
+    for (ids, sets) in rows {
+        let in_code: Vec<&str> = RULE_SETS
+            .iter()
+            .filter(|rule_set| {
+                rule_set
+                    .all_interpretations()
+                    .any(|interpretation| ids.iter().any(|id| id == interpretation.id))
+            })
+            .map(|rule_set| short_name(rule_set.id))
+            .collect();
+        assert_eq!(
+            sets, in_code,
+            "the row with {ids:?} on {OPEN_QUESTIONS_PAGE} names other rule sets than the code"
+        );
+    }
+}
