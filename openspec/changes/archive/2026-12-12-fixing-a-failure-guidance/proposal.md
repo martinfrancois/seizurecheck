@@ -14,7 +14,7 @@ flash, a red flash, a pattern or a scene change under its limit
 - The HTML report links each failure and each warning to the section of its kind, at the same Git
   reference as the other links into the repository.
 - `docs/reading-the-output.md` and the README link the page. The summary gains nothing:
-  [ADR 0355](../../../docs/adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
+  [ADR 0355](../../../../docs/adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
   keeps it to the answer.
 
 ## Capabilities
