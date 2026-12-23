@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.2";
+pub const SCHEMA_VERSION: &str = "3.0";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -326,11 +326,23 @@ pub struct TimeRange {
     /// only once the frames after it are known. Nothing found there is reported.
     pub margin_after: Time,
     /// Whether `to` is where the file ends rather than a time the user stated, so that the
-    /// summary and the HTML report can say "where the file ends". The JSON report leaves it
-    /// out: its `to` already is the end of the file.
+    /// summary and the HTML report can say "where the file ends". For an animated image it is
+    /// where the loop ends that the image was analysed as. The JSON report leaves it out: its
+    /// `to` already is that end.
     #[serde(skip)]
     #[schemars(skip)]
     pub ends_at_the_file_end: bool,
+}
+
+impl TimeRange {
+    /// What follows the range in words: where the file ends, or the loop, if the range ends there.
+    pub(crate) fn end_in_words(&self) -> &'static str {
+        match (self.ends_at_the_file_end, self.to.pass()) {
+            (false, _) => "",
+            (true, None) => ", where the file ends",
+            (true, Some(_)) => ", where the loop ends",
+        }
+    }
 }
 
 /// What was decoded from the file: the size, the number of frames and the format of the video
@@ -348,9 +360,16 @@ pub struct Video {
     /// after, and for a looping animated image every pass the analysis measured. Under
     /// `presentation`, the number of source pictures.
     pub frames: u64,
-    /// From the start of the first frame to the end of the last, or null when decoding stopped
-    /// after a time range that ended before the file did.
+    /// The length of the file, from the start of the first frame to the end of the last. For an
+    /// animated image it is the length of one pass, with each frame shown as long as browsers
+    /// show it; before schema version 3.0 it was the length now in `loop_duration`. Null when
+    /// decoding stopped after a time range that ended before the file, or its first pass, did.
     pub duration: Option<Time>,
+    /// How long a looping animated image was analysed: every pass, to the end of the last frame
+    /// measured. Null for a file that does not loop, and when decoding stopped after a time
+    /// range. In the report since schema version 3.0. Why:
+    /// `docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.
+    pub loop_duration: Option<Time>,
     /// The frame rate on whose grid every frame sits, as FFmpeg gives it for the stream or as
     /// the file states it. A frame lost from the grid leaves a slot empty and keeps the rate, as
     /// `empty_frame_slots` says. Null for an animated image, whose frames last as long as each
@@ -2031,6 +2050,39 @@ pub struct Time {
     /// frame, as `video.timecode` gives it. Null when the file states none, or when the video has
     /// no frame rate a timecode counts in.
     timecode: Option<Timecode>,
+    /// The pass of a looping animated image that holds this time, and the time in the file. Null
+    /// for a file that does not loop, for lengths and margins, and when decoding stopped before
+    /// the first pass ended. In the report since schema version 3.0.
+    pass: Option<Pass>,
+}
+
+/// One showing of the frames of a looping animated image, and a time in it as the file counts
+/// it. Why:
+/// `docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct Pass {
+    /// Which pass, counted from 1.
+    number: u64,
+    /// The time from the start of the pass in seconds, `numerator / denominator`, for reading.
+    seconds: Number,
+    /// Numerator of the exact time in seconds.
+    numerator: u64,
+    /// Denominator of the exact time in seconds.
+    denominator: NonZeroU64,
+}
+
+impl Pass {
+    /// Which pass, counted from 1.
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.number
+    }
+
+    /// The time from the start of the pass, which is the time in the file.
+    #[must_use]
+    pub fn in_the_file(self) -> Time {
+        Time::new(self.numerator, self.denominator)
+    }
 }
 
 impl Time {
@@ -2044,7 +2096,49 @@ impl Time {
             denominator,
             frame: None,
             timecode: None,
+            pass: None,
         }
+    }
+
+    /// The same time in a loop whose passes last `length` each, with the pass that holds it. A
+    /// time at which one pass ends and the next starts lies in the next. A loop of length 0 has
+    /// no passes.
+    #[must_use]
+    pub fn in_a_loop_of(self, length: Self) -> Self {
+        let (own, of_length) = (
+            u128::from(self.denominator.get()),
+            u128::from(length.denominator.get()),
+        );
+        let at = u128::from(self.numerator) * of_length;
+        let pass = u128::from(length.numerator) * own;
+        if pass == 0 {
+            return self;
+        }
+        let number = u64::try_from(at / pass)
+            .unwrap_or(u64::MAX)
+            .saturating_add(1);
+        // Of one denominator, the usual case, the rest keeps it.
+        let (rest, whole) = if own == of_length {
+            (at % pass / own, own)
+        } else {
+            (at % pass, own * of_length)
+        };
+        let in_the_file = Self::fraction(rest, whole);
+        Self {
+            pass: Some(Pass {
+                number,
+                seconds: in_the_file.seconds,
+                numerator: in_the_file.numerator,
+                denominator: in_the_file.denominator,
+            }),
+            ..self
+        }
+    }
+
+    /// The pass of a looping animated image that holds this time.
+    #[must_use]
+    pub const fn pass(self) -> Option<Pass> {
+        self.pass
     }
 
     /// The same time at frame `frame`, whose timecode is `timecode`, if the file has one.
@@ -2104,8 +2198,15 @@ impl Time {
             u128::from(self.denominator.get()),
             u128::from(other.denominator.get()),
         );
-        let numerator = u128::from(self.numerator) * two - u128::from(other.numerator) * one;
-        let denominator = one * two;
+        Self::fraction(
+            u128::from(self.numerator) * two - u128::from(other.numerator) * one,
+            one * two,
+        )
+    }
+
+    /// The time `numerator / denominator`, exact where both fit in 64 bits, and rounded down to
+    /// whole nanoseconds where they do not. `denominator` is not 0.
+    fn fraction(numerator: u128, denominator: u128) -> Self {
         match (u64::try_from(numerator), u64::try_from(denominator)) {
             (Ok(numerator), Ok(denominator)) => Self::new(
                 numerator,

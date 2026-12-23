@@ -739,7 +739,8 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
         assert!(span.starts_with("0:00.45–"), "{name}: {summary}");
         assert_eq!(
             words,
-            "stationary pattern: 64 light-dark stripe pairs (below 6), 100% of the frame (max 40%)",
+            "stationary pattern: 64 light-dark stripe pairs (below 6), 100% of the frame (max 40%) \
+             from 0:00.45 of the file in the first pass to 0:00.95 in the sixth pass",
             "{name}: {summary}"
         );
     }

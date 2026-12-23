@@ -70,6 +70,8 @@ pub struct Clock {
     /// The frame rate the frames hold and the timecode of the first frame, which give each time
     /// its frame and timecode.
     pub grid: Option<Grid>,
+    /// How long one pass of a looping animated image lasts, which gives each time its pass.
+    pub pass: Option<Seconds>,
 }
 
 impl Clock {
@@ -94,7 +96,10 @@ impl Clock {
     }
 
     fn framed(self, seconds: Seconds, frame: Option<u64>) -> report::Time {
-        let time = report::Time::new(seconds.numerator(), seconds.denominator());
+        let time = length(seconds);
+        let time = self
+            .pass
+            .map_or(time, |pass| time.in_a_loop_of(length(pass)));
         match (self.grid, frame) {
             (Some(grid), Some(frame)) => time.at_frame(frame, grid.timecode(frame)),
             _ => time,
@@ -138,6 +143,11 @@ impl Clock {
             u64::from(self.first.time_base.denominator()),
         ))
     }
+}
+
+/// A length of `seconds`, which lies at no frame and in no pass.
+fn length(seconds: Seconds) -> report::Time {
+    report::Time::new(seconds.numerator(), seconds.denominator())
 }
 
 /// The frame rate the frames hold, which the report counts frames in, and how the file's
@@ -1250,7 +1260,8 @@ pub struct Stream<'a> {
     pub start_timecode: Option<&'a StartTimecode>,
 }
 
-/// What the report says about the decoded video.
+/// What the report says about the decoded video, whose frames end `end` after the first one
+/// starts, or `None` when decoding stopped after a time range.
 ///
 /// # Errors
 ///
@@ -1258,7 +1269,7 @@ pub struct Stream<'a> {
 /// frame, or a rate has a denominator of 0, which the decoder never gives.
 pub fn video(
     format: &FrameFormat,
-    duration: Option<report::Time>,
+    end: Option<Seconds>,
     notes: &Notes,
     clock: Clock,
     stream: Stream<'_>,
@@ -1267,7 +1278,11 @@ pub fn video(
         width: format.width,
         height: format.height,
         frames: stream.frames,
-        duration,
+        duration: clock
+            .pass
+            .map(length)
+            .or_else(|| end.map(|end| clock.at(end))),
+        loop_duration: clock.pass.and(end).map(length),
         frame_rate: notes
             .frame_rate_held
             .map(|rate| frame_rate(rate.numerator, rate.denominator))
@@ -2403,6 +2418,7 @@ pub(crate) mod tests {
                 denominator: NonZeroU64::MIN,
                 timecode: None,
             }),
+            pass: None,
         }
     }
 
@@ -2410,6 +2426,7 @@ pub(crate) mod tests {
         Clock {
             first: timestamp(0),
             grid: None,
+            pass: None,
         }
     }
 

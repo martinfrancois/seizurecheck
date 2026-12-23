@@ -257,8 +257,8 @@ call a video safe.
 
 - **WHEN** a grey video that never changes is checked under every rule set without a stated
   viewing condition
-- **THEN** the summary takes 16 lines, each but the address lines at most 100 columns wide, and
-  starts with "✔ Passes 6 of 6 rule sets"
+- **THEN** the summary takes 16 lines, or 17 for an animated image, each but the address lines at
+  most 100 columns wide, and starts with "✔ Passes 6 of 6 rule sets"
 
 ### Requirement: The Video line of the summary
 
@@ -278,6 +278,25 @@ report.
 
 - **WHEN** a user checks an 11 s file with `--from 4.7 --to 20`
 - **THEN** the line labelled "Video" gives the frames measured and "file 0:11.00 long"
+
+### Requirement: An animated image in the summary
+
+The summary's line labelled "Video" SHALL give the length of an animated image that was repeated as a
+loop, the length of the loop and the frames measured. A failure or a warning that ends after the first
+pass SHALL say in which pass it lies and from when to when in the file. Why:
+`docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.
+
+#### Scenario: A looping GIF that fails in its second pass
+
+- **WHEN** a looping GIF of 3 s fails from 3.3 s to 3.4 s
+- **THEN** the line labelled "Video" starts with "0:03.00 long, analysed as a loop over 0:08.60"
+- **AND** the failure says "in the second pass, 0:00.30 to 0:00.40 of the file"
+
+#### Scenario: A time range that starts after the loop
+
+- **WHEN** a user checks the same GIF with `--from 10`
+- **THEN** the run gives no verdict and says that the loop the animated image is analysed as ends at
+  0:08.60
 
 ### Requirement: Each finding in the summary
 
@@ -554,8 +573,9 @@ delays. Why:
 #### Scenario: An APNG whose frames state a delay of 0
 
 - **WHEN** a user checks an APNG of two frames that each state a delay of 0
-- **THEN** the video lasts 5.2 s, two frames of 100 ms and the loop tail, and every verdict lists
-  the interpretation that 2 frame delays were 0 or so short that browsers show them for 100 ms
+- **THEN** the file lasts 0.2 s, two frames of 100 ms, and the loop it is analysed as 5.2 s
+- **AND** every verdict lists the interpretation that 2 frame delays were 0 or so short that browsers
+  show them for 100 ms
 
 ### Requirement: Progress only on a terminal
 
@@ -600,9 +620,9 @@ SHALL clear the line before a diagnostic or summary and on exit.
 
 The command SHALL take `--from TIME` and `--to TIME` and then check only the frames whose time,
 counted from the first frame of the file, is at least `--from` and at most `--to`. Without
-`--from` the range SHALL start at the first frame, without `--to` it SHALL run to the end of the
-file, and without either the command SHALL check the whole file. A `--to` after the end of the
-file SHALL check to the end of the file.
+`--from` the range SHALL start at the first frame, without `--to` or with one after the end it SHALL
+run to the end of the file, and without either the command SHALL check the whole file. For an
+animated image the end is that of the loop it is analysed as.
 
 #### Scenario: A range without an end
 
@@ -711,7 +731,7 @@ When the command checks a time range, the summary SHALL follow its first line wi
 labelled "Checked" that names the range, says where the check began to read, and says that the
 verdicts say nothing about the rest of the file and that a check of the whole file can differ in
 the range. When the range ends after the end of the file, the value SHALL say that the range ends
-where the file ends.
+where the file ends, or for an animated image where the loop ends.
 
 #### Scenario: The first line of the summary
 
@@ -725,11 +745,17 @@ where the file ends.
 - **WHEN** a user checks a video with `--to` after its end
 - **THEN** the value labelled "Checked" says that the range ends where the file ends
 
+#### Scenario: A range that ends after the loop of an animated image
+
+- **WHEN** a user checks an animated image of 6 s with `--from 4.7 --to 20`
+- **THEN** the value labelled "Checked" starts with "0:04.70–0:11.00 only, where the loop ends"
+
 ### Requirement: A time range the file does not have gets no verdict
 
 The command SHALL exit with code 2, print nothing to standard output, write no report and say
 why on standard error when a TIME can't be read, when the range ends where it starts or before,
-when it starts at or after the end of the file, or when no frame starts in it.
+when it starts at or after the end of the file (for an animated image, the end of its loop), or
+when no frame starts in it.
 
 #### Scenario: An empty or reversed range
 
