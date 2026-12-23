@@ -2034,7 +2034,7 @@ log while they read ahead SHALL end the decoding.
 After an H.264 recovery point, on one thread, the decoder SHALL NOT end the decoding for FFmpeg's
 messages that a reference picture from before the start is unused or discarded, or that a slice
 lists a reference the decoder has no picture for. It SHALL forgive none once the encoder can hold no
-picture from before the start, at a gap in the frame numbers, or for a frame with one field missing.
+picture from before the start or at a gap in the frame numbers.
 Every other error SHALL end the decoding.
 
 #### Scenario: A reference picture from before the start
@@ -2059,11 +2059,9 @@ Every other error SHALL end the decoding.
 
 #### Scenario: A field lost after the start
 
-- **WHEN** the top or the bottom field of a later frame is missing from such a stream, which leaves
-  no gap in the frame numbers, and FFmpeg logs that a later reference list lacks a picture
-- **THEN** decoding ends with FFmpeg's message about the missing reference as damage, both where the
-  stream can still hold pictures from before the start and where it cannot, also where the field left
-  alone comes right before an IDR field or carries the operation that marks every picture unused
+- **WHEN** the top or the bottom field of a later frame is missing from such a stream, and FFmpeg logs
+  that a later reference list lacks a picture
+- **THEN** decoding ends with an error that names the field left alone
 
 ### Requirement: The container of an H.264 or HEVC recording that starts inside a stream
 
@@ -4418,3 +4416,33 @@ that names it and says what to check instead, and SHALL NOT open the files the p
 - **WHEN** an XML file is opened whose first element is a composition playlist of SMPTE ST 429-7
 - **THEN** opening fails, and the error says that the pictures of the package are in CIE XYZ and to
   export a video file
+
+### Requirement: An H.264 field picture without the other field of its frame
+
+The decoder SHALL end the decoding with a damage error at an H.264 field picture that is followed by
+the end of the stream or by a picture that is not the other field of its frame. The error SHALL name the
+parity and the frame number of the field and SHALL say that at least one field is missing, there or
+before it. Why: `docs/adr/0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md`.
+
+#### Scenario: Whole streams
+
+- **WHEN** an H.264 stream codes some frames as two field pictures and others as one picture, bare, in a
+  transport stream or in MP4
+- **THEN** every frame is yielded with the levels it was coded with
+
+#### Scenario: A second field that is missing
+
+- **WHEN** the bottom field of a frame is missing from such a stream, whether or not other frames depend
+  on that frame
+- **THEN** decoding ends with an error that names the top field left alone
+
+#### Scenario: A first field that is missing
+
+- **WHEN** the top field of a frame is missing from such a stream, whether or not other frames depend on
+  that frame
+- **THEN** decoding ends with an error that names a bottom field left alone
+
+#### Scenario: The last field of the stream is missing
+
+- **WHEN** the stream ends after the first field of a frame
+- **THEN** decoding ends with an error that names that field

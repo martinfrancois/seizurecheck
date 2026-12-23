@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An H.264 or HEVC recording that starts inside a stream is analysed from its first random access picture
 
+Narrowed by [ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md): a
+field without the other field of its frame is refused wherever it stands, so no message about a missing
+reference waits for a second field.
+
 ## Context and Problem Statement
 
 A capture of a broadcast starts where the recorder did, which is almost never at the start of a
@@ -184,7 +188,7 @@ alone, it is not joined to a field of the next frame.
 
 A field lost after the start where no later list lacks a picture gives no message at all, and FFmpeg
 drops its frame. That holds for whole streams of field pictures too, and
-[issue 893](https://github.com/martinfrancois/seizurecheck/issues/893) covers it.
+[ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md) covers it.
 
 The forgiving stops for good where one of the three does not hold, at the next IDR picture, at an
 operation that marks every picture unused, and once the frame number has changed more often than the
