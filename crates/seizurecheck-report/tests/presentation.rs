@@ -8,10 +8,11 @@ mod support;
 use std::num::NonZeroU32;
 
 use seizurecheck_report::{
-    CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FlashMap,
-    FoundIn, NotCovered, NotCoveredId, PhotometricModel, PresentationFailure, PresentationField,
-    PresentationIntervalOrigin, PresentationModel, PresentationOrder, PresentationReport, Report,
-    ReportError, RuleSetResult, SourceSample, Verdict,
+    Area, Comparison, CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin,
+    FieldsStopped, FlashMap, FoundIn, LargestFlashArea, NotCovered, NotCoveredId, Number,
+    PhotometricModel, PresentationFailure, PresentationField, PresentationIntervalOrigin,
+    PresentationModel, PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult,
+    SourceSample, Verdict,
 };
 
 /// `result` as a pass: no failure, no warning and no count.
@@ -295,6 +296,51 @@ fn fields_measured_on_a_display_the_frames_do_not_list_do_not_combine() {
     };
 
     assert!(RuleSetResult::measured_both_ways(frames, support::wcag()).is_err());
+}
+
+/// The larger flash area of two measurements stands, at the earlier time where they are equal, and
+/// none stands beside a failure of its kind.
+#[test]
+fn the_larger_flash_area_of_both_measurements_stands_without_a_failure() {
+    let frame = NonZeroU32::new(1_000).unwrap();
+    let area = |pixels, seconds| LargestFlashArea {
+        kind: FailureKind::LuminanceFlash,
+        at: support::time(seconds, 1),
+        area: Area::whole_frame(
+            pixels,
+            frame,
+            Number::new(0.25).unwrap(),
+            Comparison::MoreThan,
+        ),
+    };
+    let with = |areas: Option<Vec<LargestFlashArea>>| RuleSetResult {
+        largest_flash_areas: areas,
+        ..passing(support::iso())
+    };
+    for (frames, fields, expected) in [
+        (vec![area(200, 1)], vec![area(240, 3)], vec![area(240, 3)]),
+        (vec![area(200, 3)], vec![area(200, 1)], vec![area(200, 1)]),
+        (vec![], vec![area(200, 1)], vec![area(200, 1)]),
+        (vec![area(200, 1)], vec![], vec![area(200, 1)]),
+    ] {
+        let combined =
+            RuleSetResult::measured_both_ways(with(Some(frames)), with(Some(fields))).unwrap();
+        assert_eq!(combined.largest_flash_areas, Some(expected));
+    }
+    let combined = RuleSetResult::measured_both_ways(with(None), with(None)).unwrap();
+    assert_eq!(combined.largest_flash_areas, None);
+
+    let fields = RuleSetResult {
+        largest_flash_areas: Some(vec![]),
+        ..support::wcag()
+    };
+    assert_eq!(fields.failures[0].kind, FailureKind::LuminanceFlash);
+    let frames = RuleSetResult {
+        largest_flash_areas: Some(vec![area(200, 1)]),
+        ..passing(support::wcag())
+    };
+    let combined = RuleSetResult::measured_both_ways(frames, fields).unwrap();
+    assert_eq!(combined.largest_flash_areas, Some(vec![]));
 }
 
 #[test]

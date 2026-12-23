@@ -15,8 +15,9 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_core::analysis::{
-    Analysis, BalancedTransitions, Bounds, CountKind, Failure, FlashMap, FrameTime, LenientOutcome,
-    Limit, NotChecked, RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
+    Analysis, BalancedTransitions, Bounds, CountKind, Failure, FlashMap, FrameTime,
+    LargestFlashArea, LenientOutcome, Limit, NotChecked, RedTransition, RuleSetResult, Verdict,
+    Warning, WarningKind, Window,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
@@ -323,6 +324,11 @@ fn entry(
         });
     }
     let transition_counts = transition_counts(result, clock, range_end)?;
+    let largest_flash_areas = result
+        .largest_flash_areas
+        .as_deref()
+        .map(|areas| mapping.largest_flash_areas(areas))
+        .transpose()?;
     let mut warnings = result
         .warnings
         .iter()
@@ -366,6 +372,7 @@ fn entry(
         warnings,
         interpretations,
         transition_counts,
+        largest_flash_areas,
         count_limits: count_limits(rule_set),
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
@@ -868,6 +875,30 @@ impl Mapping<'_> {
                     && window.width.min(self.format.width) == width
                     && window.height.min(self.format.height) == height
             })
+    }
+
+    /// The largest flash areas within the area limit, one per kind of flash.
+    fn largest_flash_areas(
+        &self,
+        areas: &[LargestFlashArea],
+    ) -> Result<Vec<report::LargestFlashArea>, MappingError> {
+        areas
+            .iter()
+            .map(|largest| {
+                Ok(report::LargestFlashArea {
+                    kind: match largest.kind {
+                        FlashKind::Luminance => report::FailureKind::LuminanceFlash,
+                        FlashKind::Red => report::FailureKind::RedFlash,
+                    },
+                    at: self.clock.time(largest.at.timestamp)?,
+                    area: self.whole_frame_area(
+                        &self.rule_set.luminance_flash.area,
+                        largest.area_pixels,
+                        largest.region_pixels,
+                    )?,
+                })
+            })
+            .collect()
     }
 
     /// An area on the whole frame against `limit`, whose region must be the whole frame.
@@ -1608,6 +1639,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "transition_counts",
             "the measured count timeline",
+        ),
+        (
+            "RuleSetResult",
+            "largest_flash_areas",
+            "the largest flash areas within the area limit",
         ),
         ("RuleSetResult", "warnings", "the warnings"),
         (

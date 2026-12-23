@@ -208,7 +208,8 @@ dl.about dd { margin: 0; }
 {% for warning in rule_set.warnings %}<li><span class="warning-text">Warning.</span> {{ warning.text }} <a href="{{ warning.fixing.url }}">How to fix it: {{ warning.fixing.label }}</a></li>{% endfor %}
 </ul>
 {% endif %}
-{% if let Some(map) = rule_set.flash_map %}
+{% for largest in rule_set.largest_flash_areas %}<p class="largest-flash-area">{{ largest }}</p>
+{% endfor %}{% if let Some(map) = rule_set.flash_map %}
 <div class="drawing">
 <h3>Flash map</h3>
 <figure class="map">

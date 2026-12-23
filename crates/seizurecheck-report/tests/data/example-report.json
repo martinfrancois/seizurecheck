@@ -157,6 +157,7 @@
           "lower_bound": false
         }
       ],
+      "largest_flash_areas": null,
       "count_limits": [
         {
           "kind": "luminance_flash",
@@ -1015,6 +1016,7 @@
           "lower_bound": false
         }
       ],
+      "largest_flash_areas": [],
       "count_limits": [
         {
           "kind": "luminance_flash",
@@ -2276,6 +2278,7 @@
           "lower_bound": false
         }
       ],
+      "largest_flash_areas": [],
       "count_limits": [
         {
           "kind": "luminance_flash",

@@ -22,7 +22,9 @@ use crate::viewing_condition::Window;
 use super::Analyzer;
 use super::counting::{Counted, CountedFrame};
 use super::marking::Marking;
-use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
+use super::result::{
+    CountKind, CountStretch, Failure, FrameTime, LargestFlashArea, LenientOutcome, Limit,
+};
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans, union};
 use super::stages::{DetectionStage, PhotometryStage, detection_for};
 use super::tier::{RedOverlap, TierState};
@@ -37,6 +39,9 @@ pub(super) struct KindState {
     pub(super) counting: usize,
     pub(super) spans: Spans,
     pub(super) counts: Counts,
+    /// The most pixels over the flash limit's count at a reported frame, and
+    /// the first frame that had them. `None` while there were none.
+    pub(super) largest: Option<(u64, FrameTime)>,
     /// Indexes of the independent synchronized red readings selected.
     pub(super) cohorts: Vec<usize>,
     /// For `FlashKind::Red`, the single-frame failure recorded on the newest frame (before
@@ -54,8 +59,15 @@ impl KindState {
             cohorts: Vec::new(),
             spans: Spans::default(),
             counts: Counts::default(),
+            largest: None,
             last_red_failure: None,
         }
+    }
+
+    /// Whether `pixels` over the flash limit's count are more than any
+    /// reported frame before had.
+    fn is_larger(&self, pixels: u64) -> bool {
+        pixels > self.largest.map_or(0, |(largest, _)| largest)
     }
 }
 
@@ -590,6 +602,9 @@ impl RuleState {
 
             let kind = self.kinds[kind_index].kind;
             let active_fail = hist_totals[fail_runs - 1];
+            if reported && self.kinds[kind_index].is_larger(active_fail) {
+                self.kinds[kind_index].largest = Some((active_fail, at));
+            }
             let over_limit = flash.area.is_exceeded(active_fail, frame_pixels);
 
             if kind == FlashKind::Luminance
@@ -937,6 +952,7 @@ impl RuleState {
     /// tier decides for luminance flashes in place of the flash limit.
     fn judge_kind(&mut self, kind_index: usize, frame: &mut CountedFrame<'_>) {
         let kind = self.kinds[kind_index].kind;
+        self.track_largest_area(kind_index, frame);
         let tiered = kind == FlashKind::Luminance && self.tier.is_some();
         let over = if tiered {
             None
@@ -955,6 +971,48 @@ impl RuleState {
             return;
         }
         self.track_flash_failure(kind_index, over, frame);
+    }
+
+    /// Takes the pixels of `frame` over the flash limit's count into the
+    /// largest flash area of the kind of flash at `kinds[kind_index]`.
+    fn track_largest_area(&mut self, kind_index: usize, frame: &CountedFrame<'_>) {
+        let pixels = frame.counted.area.pixels;
+        let state = &self.kinds[kind_index];
+        if state.is_larger(pixels)
+            && frame.is_reported()
+            && self.measures_the_largest_area()
+            && !self.only_small_bursts(state.kind, frame)
+        {
+            self.kinds[kind_index].largest = Some((pixels, frame.counted.arrival.at));
+        }
+    }
+
+    /// Whether the rule set has a largest flash area. Only an area limit that
+    /// is a share of the whole frame has one: the pixels are counted for every
+    /// frame already, and the most in a window are not.
+    fn measures_the_largest_area(&self) -> bool {
+        self.window.is_none() && self.rule_set.luminance_flash.area_test() == AreaTest::FlashArea
+    }
+
+    /// The largest flash area of each kind, of `frame_pixels`, or `None` where
+    /// the rule set does not measure it.
+    pub(super) fn largest_flash_areas(&self, frame_pixels: u64) -> Option<Vec<LargestFlashArea>> {
+        if !self.measures_the_largest_area() {
+            return None;
+        }
+        let areas = self
+            .kinds
+            .iter()
+            .filter_map(|state| {
+                state.largest.map(|(area_pixels, at)| LargestFlashArea {
+                    kind: state.kind,
+                    at,
+                    area_pixels,
+                    region_pixels: frame_pixels,
+                })
+            })
+            .collect();
+        Some(areas)
     }
 
     /// Takes the reported transition count of `frame` into the count
