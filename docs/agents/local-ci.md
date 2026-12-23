@@ -92,7 +92,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
 | Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the decoder fixture generator, the Trace vendoring script, the release installer and the three scripts of the README's demo |
-| CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
+| CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone, releases that change only the version and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all check` |
@@ -159,7 +159,7 @@ artifacts and check scripts because the merge ruleset requires those names.
 The repository is public, so GitHub runs these jobs at no cost:
 
 - All three platforms run on every pull request and on every push to `main` that no earlier run
-  covers, with the exceptions in the next two items. Each platform runs five parts. The jobs are
+  covers, with the exceptions in the next four items. Each platform runs five parts. The jobs are
   `Part <part> on <os>`. On Linux a
   part runs `ci/run ci/check.sh all <part> ubuntu-24.04`. On macOS and Windows it runs
   `ci/check.sh platform <part> <os>`, which fetches the FFmpeg libraries of the platform and runs Clippy
@@ -176,6 +176,17 @@ The repository is public, so GitHub runs these jobs at no cost:
   lookup, a pull request onto another branch or a run by hand gets all three platforms. Don't
   cancel jobs by hand for this: a cancelled part fails its check.
   [ADR 0464](../adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md)
+- On a draft pull request only the Linux parts run (martinfrancois's request of 2026-12-23).
+  `Check on macos-15` and `Check on windows-2025` fail and say so. Mark the pull request ready to
+  run every platform. Open a pull request that will land through an integration pull request as a
+  draft, and leave it one.
+  [ADR 0470](../adr/0470-a-draft-pull-request-is-checked-on-linux-only.md)
+- A release that changes only the version of seizurecheck's own packages and the changelog runs no
+  part, neither when you start the workflow on the release branch nor on the push to `main`
+  (martinfrancois's request of 2026-12-23). `ci/version-only.sh` compares every changed line and
+  asks for a run that passed the commit of `main` below. Anything else runs every part, and so does
+  a run with `footage` set to `harmless` or `all`.
+  [ADR 0471](../adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)
 - A push to `main` first looks for a run of a pull request, or a run by hand, that passed all
   three platforms on the same tree. `ci/passed-run.sh` finds it through the artifact
   `passed-<os>-<tree>` that each passing `Check on <os>` job saves. When one exists, the push

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A push to main reuses the run that passed on the same tree
 
+Narrowed by [ADR 0471](0471-a-release-that-changes-only-the-version-runs-no-part.md): the push of a
+release that changes only the version and the changelog runs no part, though `Cargo.lock` changes.
+
 ## Context and Problem Statement
 
 The ruleset on `main` merges a pull request only once `Check on ubuntu-24.04`, `Check on macos-15`

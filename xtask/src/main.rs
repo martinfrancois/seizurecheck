@@ -966,7 +966,10 @@ mod tests {
             .iter()
             .filter_map(Yaml::as_str)
             .collect();
-        assert_eq!(waits_for, ["passed-run", "docs-only", "part"]);
+        assert_eq!(
+            waits_for,
+            ["passed-run", "docs-only", "version-only", "part"]
+        );
         assert_eq!(
             macos["strategy"]["matrix"]["part"],
             part["strategy"]["matrix"]["part"]
@@ -1129,6 +1132,98 @@ mod tests {
             assert!(
                 step["if"].as_str().is_some_and(|condition| condition
                     .contains("(matrix.os == 'ubuntu-24.04' || needs.docs-only.outputs.docs_only != 'true')")),
+                "{name}: {:?}",
+                step["if"]
+            );
+        }
+    }
+
+    #[test]
+    fn a_draft_runs_its_parts_on_linux_only() {
+        // The two other required checks fail, so that nobody takes a draft for checked, and marking
+        // it ready starts the run on every platform. See
+        // docs/adr/0470-a-draft-pull-request-is-checked-on-linux-only.md
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let types = workflow["on"]["pull_request"]["types"]
+            .as_vec()
+            .expect("the workflow names the events of a pull request");
+        for event in ["opened", "synchronize", "reopened", "ready_for_review"] {
+            assert!(
+                types.iter().any(|kind| kind.as_str() == Some(event)),
+                "{event}"
+            );
+        }
+        let jobs = &workflow["jobs"];
+        let exclude = jobs["part"]["strategy"]["matrix"]["exclude"]
+            .as_str()
+            .expect("the matrix excludes by an expression");
+        assert!(
+            exclude.contains(
+                r#"github.event.pull_request.draft && '[{"os":"macos-15"},{"os":"windows-2025"}]'"#
+            ),
+            "{exclude}"
+        );
+        let step = jobs["check"]["steps"]
+            .as_vec()
+            .expect("the check has steps")
+            .iter()
+            .find(|step| step["name"].as_str() == Some("Say that a draft runs on Linux only"))
+            .expect("the check has a step for a draft");
+        assert_eq!(
+            step["if"].as_str(),
+            Some(
+                "${{ matrix.os != 'ubuntu-24.04' && github.event.pull_request.draft && needs.docs-only.outputs.docs_only != 'true' }}"
+            )
+        );
+        assert!(
+            step["run"]
+                .as_str()
+                .is_some_and(|run| run.trim_end().ends_with("exit 1"))
+        );
+    }
+
+    #[test]
+    fn a_release_that_changes_only_the_version_runs_no_part() {
+        // The required checks pass without a part and record no tree, so such a run never counts as
+        // one that checked the tree. See
+        // docs/adr/0471-a-release-that-changes-only-the-version-runs-no-part.md
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let jobs = &workflow["jobs"];
+        assert_eq!(
+            jobs["version-only"]["if"].as_str(),
+            Some(
+                "github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') && inputs.footage == 'none'"
+            )
+        );
+        let skipped = "needs.version-only.outputs.version_only != 'true'";
+        for job in ["part", "main-macos"] {
+            let condition = jobs[job]["if"].as_str().expect("the job has a condition");
+            assert!(condition.contains(skipped), "{job}: {condition}");
+        }
+        let steps = jobs["check"]["steps"]
+            .as_vec()
+            .expect("the check has steps");
+        for name in [
+            "Check that every part passed",
+            "Name the tree that passed",
+            "Record that the tree passed",
+        ] {
+            let step = steps
+                .iter()
+                .find(|step| {
+                    step["name"]
+                        .as_str()
+                        .is_some_and(|step| step.starts_with(name))
+                })
+                .unwrap_or_else(|| panic!("no step {name}"));
+            assert!(
+                step["if"]
+                    .as_str()
+                    .is_some_and(|condition| condition.contains(skipped)),
                 "{name}: {:?}",
                 step["if"]
             );

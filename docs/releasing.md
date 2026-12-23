@@ -97,18 +97,30 @@ numbers, which a release never changes.
    BREAKING CHANGE: --foo is now --bar; change scripts that pass --foo.
    END_COMMIT_OVERRIDE
    ```
-2. Run CI on it. GitHub starts no workflow for a pull request that a workflow opened, so start it
-   yourself on the pull request's branch:
+2. Get the whole-file comparison on Linux, macOS and Windows for the code that will be released.
+   A milestone gets it on its integration pull request, beside the other checks
+   (martinfrancois's request of 2026-12-23):
 
    ```sh
-   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck -f footage=all
+   gh workflow run ci.yml --ref <branch of the integration pull request> -f footage=all
    ```
 
-   The run requests every whole-file comparison on Linux, macOS and Windows. The 0.1.0
+   When that run passed and the integration was the last change of code on `main`, the release pull
+   request adds nothing to check. GitHub starts no workflow for a pull request that a workflow
+   opened, so start CI there yourself. It passes in about a minute when only the version and the
+   changelog changed and a run passed the commit of `main` below on every platform. Otherwise it
+   runs every part, for example after a merge that changed only Markdown
+   ([ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)):
+
+   ```sh
+   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck
+   ```
+
+   When other code reached `main` after the integration, add `-f footage=all` to that command. The 0.1.0
    macOS ARM64 job needed a [second run for two 4K files](first-release-checklist.md#gate-4-the-platform-evidence).
    The [current workflow](agents/local-ci.md#real-footage-on-every-platform) sets their memory
    budget in the same run. Check that each platform compared every file and that the release PR
-   has three green platform checks.
+   has three green platform checks. Do the checks of steps 3 and 4 on that same code.
 3. Check the real broadcasts the maintainer holds, as [the reference set](reference-set/README.md)
    says: `SEIZURECHECK_BROADCASTS=/path/to/directory ci/run`.
 4. Check the real footage, every file whole, as
