@@ -110,7 +110,7 @@ and, for content that states a display gamma of 2.2,
 
 | Content | ITU-R BT.1702-3 | Ofcom | ISO 9241-391 | WCAG 2.2 | Trace 2024 | NHK/JBA |
 | --- | --- | --- | --- | --- | --- | --- |
-| sRGB, and RGB without a tag | sRGB, white at 200 cd/m2 | sRGB, 200 | sRGB, 200 | sRGB relative luminance | sRGB relative luminance | sRGB, 200 |
+| sRGB, and RGB or an animated image without a tag | sRGB, white at 200 cd/m2 | sRGB, 200 | sRGB, 200 | sRGB relative luminance | sRGB relative luminance | sRGB, 200 |
 | SDR video (BT.709, BT.601, BT.2020 SDR) | BT.1886, gamma 2.4, white 200, black 0 | Ofcom table model | Ofcom table model | BT.1886 as ITU-R | BT.1886 as ITU-R | BT.1886 as ITU-R |
 | Content that states a display gamma of 2.2 (H.273 transfer code 4) | 2.2 power, white 200, black 0 | Ofcom table model | Ofcom table model | 2.2 power as ITU-R | 2.2 power as ITU-R | 2.2 power as ITU-R |
 | PQ (SMPTE ST 2084) | absolute, up to 10,000 cd/m2 | as ITU-R, with its HDR limits | as ITU-R, with its HDR limits | as ITU-R | as ITU-R, reference white 200 | as ITU-R, HDR reading |
@@ -123,8 +123,8 @@ its tags. [ADR 0278](../adr/0278-cinema-white-p3-keeps-independent-colour-tags.m
 Primaries do not imply 48 cd/m2, gamma 2.6, XYZ storage or full range.
 
 sRGB content is a file whose transfer function is tagged as sRGB (IEC 61966-2-1), or RGB without
-a tag. SDR video is a file tagged with the BT.709, BT.601 or BT.2020 SDR transfer function, with
-SMPTE 240M, or Y'CbCr without a tag. Content that states a display gamma of 2.2 or 2.8 is a file
+a tag, or an animated image without one. SDR video is a file tagged with the BT.709, BT.601 or
+BT.2020 SDR transfer function, with SMPTE 240M, or a video of Y'CbCr without a tag. Content that states a display gamma of 2.2 or 2.8 is a file
 with transfer code 4 or 5 of ITU-T H.273. A PNG whose `gAMA` chunk states a gamma, such as 1 / 1.8
 or 1 / 2.2, with no `iCCP` chunk before its picture data and no transfer tag from an `sRGB` or
 `cICP` chunk, is a PNG that states a gamma: it is measured with a power of 1 / gamma under every
@@ -175,8 +175,10 @@ Where the numbers come from:
   report says that the limit comes from ITU-R.
 - A file without colour tags is read as sRGB when it stores RGB, and as SDR video when it
   stores Y'CbCr: BT.709 matrix above 576 lines, BT.601 otherwise, narrow range. This is what
-  FFmpeg-based players do with such files (step 1c). The report lists this as an interpretation
-  whenever it applied.
+  FFmpeg-based players do with such files (step 1c). An animated image without colour tags is read as
+  sRGB whatever it stores, with the BT.601 matrix for Y'CbCr, as its formats and the browsers have it
+  ([ADR 0562](../adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md)). The
+  report lists this as an interpretation whenever it applied.
 - Bit depth and range. `V` comes from the code value at the file's bit depth `n`. Narrow
   range: `V = (D - 64 * 2^(n-10)) / (876 * 2^(n-10))`, clamped to at least 0 and allowed to exceed
   1 up to the highest code. Full range: `V = D / (2^n - 1)`. PQ and HLG take a level above 1 as

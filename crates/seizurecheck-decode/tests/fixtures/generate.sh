@@ -935,6 +935,27 @@ RATE=10 encode webp-rgba.webp rgba 16x8 3 -c:v libwebp_anim -lossless 1 -loop 0
 # stream of its own.
 RATE=10 encode avif-444-8.avif yuv444p 64x32 3 -vf "$bt709" \
   -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+# Images without colour information that change between black and a grey at 0.361 of the range, 10
+# times a second. The change is 21.4 cd/m2 on the sRGB curve and 17.3 cd/m2 on a BT.1886 display, on
+# both sides of the limit of 20 cd/m2. A lossy WebP and an AVIF store Y'CbCr, a lossless WebP R'G'B'.
+# The grey of the darker AVIF, at 0.345, changes by 19.5 cd/m2 on the sRGB curve and by 21.4 cd/m2 in the
+# table that Ofcom gives for television.
+untagged_flash() {
+  local file=$1 format=$2 level=$3
+  shift 3
+  log "$file"
+  ff -f lavfi -i color=s=64x64:r=10 -frames:v 20 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "format=$format,geq=$level,setparams=color_primaries=unknown:color_trc=unknown" \
+    "$@" "$media/$file"
+}
+untagged_flash untagged-flash-lossy.webp yuv420p "lum='if(mod(N\\,2)\\,95\\,16)':cb=128:cr=128" \
+  -c:v libwebp_anim -quality 90 -loop 0
+untagged_flash untagged-flash-lossless.webp rgba "r='if(mod(N\\,2)\\,92\\,0)':g='r(X\\,Y)':b='r(X\\,Y)':a=255" \
+  -c:v libwebp_anim -lossless 1 -loop 0
+untagged_flash untagged-flash.avif yuv444p "lum='if(mod(N\\,2)\\,92\\,0)':cb=128:cr=128,setparams=range=pc:colorspace=unknown" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
+untagged_flash untagged-darker-flash.avif yuv444p "lum='if(mod(N\\,2)\\,88\\,0)':cb=128:cr=128,setparams=range=pc:colorspace=unknown" \
+  -c:v libaom-av1 -cpu-used 8 -aom-params lossless=1 -f avif
 # Delays of 10 ms, which browsers show for 100 ms, and of 20 ms, which they keep. Why:
 # docs/adr/0224-a-looping-image-shows-a-short-frame-delay-for-100-ms-as-browsers-do.md.
 for rate in 100 50; do

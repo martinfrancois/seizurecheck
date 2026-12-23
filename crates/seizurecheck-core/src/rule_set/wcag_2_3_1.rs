@@ -123,7 +123,7 @@ pub const WCAG_2_3_1: RuleSet = RuleSet {
     standard: "WCAG 2.0, 2.1 and 2.2, Success Criterion 2.3.1",
     short_name: "WCAG 2.3.1",
     edition: "text and red flash definition of WCAG 2.2, not the WCAG 2.0 red formula",
-    analysis_version: 5,
+    analysis_version: 6,
     // The Understanding page for 2.3.1 sends content outside sRGB to the
     // limits of ITU-R BT.1702, whose Annex 2 Table 1 uses BT.1886.
     sdr_video_display: SdrVideoDisplay::Bt1886,

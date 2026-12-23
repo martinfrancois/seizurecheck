@@ -45,7 +45,7 @@ pub enum Primaries {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transfer {
     /// IEC 61966-2-1 sRGB: computer graphics, screen recordings, and R'G'B'
-    /// files without a colour tag.
+    /// files and animated images without a colour tag.
     Srgb,
     /// SDR television: BT.709, BT.601 and BT.2020 at standard dynamic range.
     /// All three are made for the same reference display, and the display is
