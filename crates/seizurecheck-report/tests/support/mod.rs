@@ -278,6 +278,7 @@ pub fn itu() -> RuleSetResult {
         ],
         warnings: vec![],
         interpretations: itu_interpretations(),
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![
             CountStretch {
                 kind: FailureKind::LuminanceFlash,
@@ -354,6 +355,7 @@ pub fn wcag() -> RuleSetResult {
         }],
         warnings: vec![],
         interpretations: vec![],
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(37, 30),
@@ -403,6 +405,7 @@ pub fn nhk() -> RuleSetResult {
             measured_with: None,
         }],
         interpretations: vec![],
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(37, 30),
@@ -539,6 +542,7 @@ pub fn nhk_failing() -> RuleSetResult {
             scene_change,
         ],
         warnings: vec![],
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![],
         transition_counts_scope: CountScope::FailuresOnly,
         ..nhk()
@@ -569,6 +573,7 @@ pub fn iso() -> RuleSetResult {
             measured_with: None,
         }],
         interpretations: vec![],
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(0, 1),
@@ -686,6 +691,7 @@ pub fn itu_pattern() -> RuleSetResult {
             warning(WarningKind::FlowingPattern, 99, 111),
             warning(WarningKind::ShortPattern, 114, 123),
         ],
+        largest_flash_areas: Vec::new(),
         transition_counts: vec![],
         ..itu()
     }

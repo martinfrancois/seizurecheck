@@ -7,9 +7,9 @@
 use super::format;
 use super::view::kind_label;
 use crate::model::{
-    Area, Comparison, Curve, Failure, FoundIn, Limit, Measurement, Number, PhotometricModel,
-    Quantity, Region, Scan, StartTimecode, Time, TimeRange, TimecodeSource, Video,
-    ViewingCondition, Warning, WarningKind,
+    Area, Comparison, Curve, Failure, FailureKind, FoundIn, LargestFlashArea, Limit, Measurement,
+    Number, PhotometricModel, Quantity, Region, Scan, StartTimecode, Time, TimeRange,
+    TimecodeSource, Video, ViewingCondition, Warning, WarningKind,
 };
 
 /// The video, for example "25 frames over 0:01.00, 100×64, 25 fps, top field first, mpeg2video
@@ -189,6 +189,22 @@ pub(crate) fn warning(warning: &Warning) -> String {
         None if display.is_empty() => words,
         None => format!("{words}; measured{display}"),
     }
+}
+
+/// The largest flash area of one kind that stayed within the area limit, for example "largest
+/// luminance flash area: 24% of the frame (limit 25%)".
+pub(crate) fn largest_flash_area(largest: &LargestFlashArea) -> String {
+    format!(
+        "largest {} area: {}",
+        match largest.kind {
+            FailureKind::RedFlash => "red flash",
+            FailureKind::LuminanceFlash
+            | FailureKind::SceneChange
+            | FailureKind::StationaryPattern
+            | FailureKind::ChangingPattern => "luminance flash",
+        },
+        area_against(&largest.area, |limit| format!("limit {limit}"))
+    )
 }
 
 /// The viewing condition, for example "assumed 1920×1080 full screen, patterns seen from 3–9

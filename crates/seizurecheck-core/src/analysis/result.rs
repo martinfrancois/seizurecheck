@@ -452,6 +452,24 @@ pub struct CountStretch {
     pub lower_bound: bool,
 }
 
+/// How close the flash area of one kind of flash came to the area limit
+/// while it stayed within it: the most pixels of one frame with more
+/// transitions in the trailing second than the flash limit allows, see
+/// `docs/adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LargestFlashArea {
+    /// The kind of flash.
+    pub kind: FlashKind,
+    /// The first frame that reached the area.
+    pub at: FrameTime,
+    /// The pixels over the transition limit at that frame.
+    pub area_pixels: u64,
+    /// The pixels of the region the area limit is a share of: the whole
+    /// frame.
+    pub region_pixels: u64,
+}
+
 /// The result of one rule set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -475,6 +493,13 @@ pub struct RuleSetResult {
     /// Nonzero, area-qualified transition and scene-change counts throughout
     /// the reported frames, including passing frames.
     pub transition_counts: Vec<CountStretch>,
+    /// The largest flash area of luminance flashes, then of red flashes, of
+    /// each kind that has one and whose area stayed within the area limit
+    /// throughout. A kind with a failure has none here, because its failures
+    /// give their areas. A scene change failure gives no flash area, so the
+    /// area of luminance flashes stays beside it. Empty for a rule set that measures its area limit
+    /// in a window or spends it on each transition.
+    pub largest_flash_areas: Vec<LargestFlashArea>,
     /// The warnings of the flash check in the order they began. A warning
     /// never changes the verdict.
     pub warnings: Vec<Warning>,

@@ -24,9 +24,9 @@ use base64::Engine as _;
 
 use crate::ReportError;
 use crate::model::{
-    Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, Measurement, PhotometricModel,
-    Report, RuleSetResult, Time, TimeRange, UnstatedLength, Video, ViewingCondition, Warning,
-    Window,
+    Area, EmptyFrameSlots, Failure, FailureKind, Interpretation, LargestFlashArea, Measurement,
+    PhotometricModel, Report, RuleSetResult, Time, TimeRange, UnstatedLength, Video,
+    ViewingCondition, Warning, Window,
 };
 
 /// A still frame from a failure, decoded by the caller. The report never decodes video.
@@ -750,6 +750,21 @@ impl Warning {
     }
 }
 
+impl LargestFlashArea {
+    /// The area in the brief words of the terminal summary, for example "largest luminance flash
+    /// area: 24% of the frame (limit 25%)".
+    #[must_use]
+    pub fn in_brief_words(&self) -> String {
+        brief::largest_flash_area(self)
+    }
+
+    /// The area in the words of the HTML report, with the time of the frame that reached it.
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        view::largest_flash_area(self)
+    }
+}
+
 impl FailureKind {
     /// The kind as the HTML report heads its failures, for example "Luminance flashes".
     #[must_use]
@@ -1004,6 +1019,7 @@ mod tests {
                 count: 7,
                 lower_bound: false,
             }],
+            largest_flash_areas: Vec::new(),
             interpretations: Vec::new(),
             evidence_notes: Vec::new(),
         }

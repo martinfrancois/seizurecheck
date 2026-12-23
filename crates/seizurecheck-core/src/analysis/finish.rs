@@ -15,8 +15,8 @@ use crate::viewing_condition::{Screen, ViewingCondition, Window};
 use super::counting::CountingStage;
 use super::join::{self, Joining};
 use super::result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, Limit, RuleSetResult, Verdict,
-    Warning, WarningKind,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, LargestFlashArea, Limit,
+    RuleSetResult, Verdict, Warning, WarningKind,
 };
 use super::rule_state::frame_pixels;
 use super::spans::{Gate, Span};
@@ -237,6 +237,7 @@ impl Analyzer {
                 many_transitions_balanced: false,
                 moving_flash_found: false,
             };
+            let largest_flash_areas = rule.largest_flash_areas(frame_pixels);
             // A pattern rule has a detector, so the frames pushed made the timeline.
             let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
                 let band = patterns[state.detector].band();
@@ -279,6 +280,7 @@ impl Analyzer {
                 failures,
                 transition_counts,
                 held_at_the_last_frame,
+                largest_flash_areas,
                 warnings,
                 broken_tier_uses,
                 pattern,
@@ -375,6 +377,8 @@ struct Found {
     transition_counts: Vec<CountStretch>,
     /// The kinds of count whose final stretch holds the moment it ends at.
     held_at_the_last_frame: Vec<CountKind>,
+    /// The largest flash area of each kind, over the area limit or not.
+    largest_flash_areas: Vec<LargestFlashArea>,
     warnings: Vec<Warning>,
     /// The frames of each use of the relaxed tier that broke one of its
     /// limits.
@@ -412,6 +416,10 @@ impl Found {
                 self.held_at_the_last_frame.push(kind);
             }
         }
+        self.largest_flash_areas = join::largest_flash_areas(
+            core::mem::take(&mut self.largest_flash_areas),
+            other.largest_flash_areas,
+        );
         self.seen.join(&other.seen);
     }
 
@@ -421,6 +429,7 @@ impl Found {
         let Self {
             rule_set,
             failures,
+            mut largest_flash_areas,
             mut warnings,
             pattern,
             mut seen,
@@ -470,6 +479,16 @@ impl Found {
         {
             interpretations.push(crate::rule_set::SYNCHRONIZED_RED_PACING);
         }
+        // An area over the limit is in a failure or in the warning of the relaxed tier.
+        largest_flash_areas.retain(|largest| {
+            !rule_set
+                .luminance_flash
+                .area
+                .is_exceeded(largest.area_pixels, largest.region_pixels)
+                && failures.iter().all(|failure| {
+                    failure.kind != largest.kind || failure.limit == Limit::SceneChanges
+                })
+        });
         RuleSetResult {
             rule_set,
             verdict: verdict(&failures, pattern.as_ref()),
@@ -479,6 +498,7 @@ impl Found {
             ),
             failures,
             transition_counts: self.transition_counts,
+            largest_flash_areas,
             warnings,
             pattern,
             photometric_model: self.photometric_model,

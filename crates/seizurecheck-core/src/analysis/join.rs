@@ -5,11 +5,15 @@
 //! and
 //! `docs/adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md`.
 
+use std::cmp::Reverse;
+
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::counting::Bounds;
 use crate::rule_set::FlashKind;
 
-use super::result::{CountKind, CountStretch, Failure, Limit, Warning, WarningKind};
+use super::result::{
+    CountKind, CountStretch, Failure, LargestFlashArea, Limit, Warning, WarningKind,
+};
 use super::spans::Span;
 
 /// What the two states differ in whose findings become one.
@@ -142,6 +146,24 @@ fn most_balanced_without_a_shared_frame(members: &mut [Member]) -> Option<Balanc
         });
     }
     best.last().copied().flatten()
+}
+
+/// The larger flash area of both states per kind, luminance first, and the
+/// one of the earlier frame where two are equally large.
+pub(super) fn largest_flash_areas(
+    mut areas: Vec<LargestFlashArea>,
+    other: Vec<LargestFlashArea>,
+) -> Vec<LargestFlashArea> {
+    let order = |area: &LargestFlashArea| (area.area_pixels, Reverse(area.at.frame));
+    for new in other {
+        match areas.iter_mut().find(|area| area.kind == new.kind) {
+            Some(area) if order(&new) > order(area) => *area = new,
+            Some(_) => {}
+            None => areas.push(new),
+        }
+    }
+    areas.sort_by_key(|area| area.kind == FlashKind::Red);
+    areas
 }
 
 /// The warnings of both states in the order they begin, given the uses of

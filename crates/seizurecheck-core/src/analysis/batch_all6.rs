@@ -14430,4 +14430,94 @@ mod tests {
             .expect("finish")
             .expect("resolved without replay");
     }
+
+    /// A white block over 15% of the frame and a red one over 6% flash within the area limit, the
+    /// red one longer. The batches give the same areas and times as single frames.
+    #[test]
+    fn all6_batches_give_the_largest_flash_area_like_single_frames() {
+        for (width, height) in [(128_usize, 64_usize), (100, 50), (640, 40)] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, 25).expect("25 fps");
+            let frames: Vec<Frame> = (0..64_usize)
+                .map(|idx| {
+                    let lit = |last: usize| (12..last).contains(&idx) && (idx / 2) % 2 == 0;
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            if row < height / 2 && col < width * 3 / 10 && lit(30) {
+                                (235, 128, 128)
+                            } else if row >= height / 2 && col < width / 8 && lit(50) {
+                                (63, 102, 240)
+                            } else {
+                                (16, 128, 128)
+                            }
+                        },
+                    )
+                })
+                .collect();
+
+            let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                .expect("direct analyzer");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+            }
+            let expected = direct.finish().expect("direct finish");
+            for result in &expected.results {
+                let kinds: Vec<_> = result
+                    .largest_flash_areas
+                    .iter()
+                    .map(|largest| largest.kind)
+                    .collect();
+                if result.window.is_some()
+                    || result.rule_set.id == crate::rule_set::RuleSetId::Trace2024
+                {
+                    assert_eq!(kinds, []);
+                } else {
+                    assert_eq!(
+                        kinds,
+                        [
+                            crate::rule_set::FlashKind::Luminance,
+                            crate::rule_set::FlashKind::Red
+                        ]
+                    );
+                }
+            }
+
+            let mut parallel = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel analyzer");
+            parallel.set_queue_capacity(64);
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            assert!(
+                parallel.primary_mut().max_committed_all6_batch > 1,
+                "{width}x{height} must take the batch path"
+            );
+            for (first, last) in parallel.replay_stretches(None) {
+                for position in first..=last {
+                    let index = usize::try_from(position).expect("small position");
+                    parallel.replay(position, &frames[index]);
+                }
+            }
+            let got = parallel
+                .finish(None)
+                .expect("parallel finish")
+                .expect("parallel resolved");
+            assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
 }

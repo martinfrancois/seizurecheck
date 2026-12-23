@@ -264,6 +264,7 @@ fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
                         .iter()
                         .map(|warning| span(warning.start, warning.end)),
                 )
+                .chain(shown_areas(result).map(|largest| largest.at.in_words()))
         })
         .map(|span| width(&span))
         .max()
@@ -331,6 +332,12 @@ fn rule_set_rows(results: &[&RuleSetResult], html_report: bool) -> Rows {
             );
             row(span(warning.start, warning.end), paragraphs);
         }
+        for largest in shown_areas(result) {
+            row(
+                largest.at.in_words(),
+                vec![atoms(&largest.in_brief_words())],
+            );
+        }
         if let Some(head) = head {
             rows.lines.push(head);
         }
@@ -350,6 +357,17 @@ fn shown_failures(result: &RuleSetResult) -> impl Iterator<Item = &seizurecheck_
         .failures_in_time_order()
         .into_iter()
         .take(SHOWN_FAILURES)
+}
+
+/// The largest flash areas of a pass, which say how close it came to the area limit. Beside a
+/// failure they would read as a part of it, so a fail leaves them to the reports.
+fn shown_areas(
+    result: &RuleSetResult,
+) -> impl Iterator<Item = &seizurecheck_report::LargestFlashArea> {
+    result
+        .largest_flash_areas
+        .iter()
+        .filter(|_| result.verdict == Verdict::Pass)
 }
 
 /// A time span, such as `0:01.44–0:04.96`.

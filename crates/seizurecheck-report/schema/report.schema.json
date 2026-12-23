@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.2"
+      "const": "2.3"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -727,6 +727,29 @@
         "lenient_reading"
       ]
     },
+    "LargestFlashArea": {
+      "description": "The largest flash area of one kind that stayed within the area limit, and when. Why:\n`docs/adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md`.",
+      "type": "object",
+      "properties": {
+        "area": {
+          "description": "The pixels with more transitions within the last second than the flash limit allows,\nagainst the area limit they stayed within.",
+          "$ref": "#/$defs/Area"
+        },
+        "at": {
+          "description": "The first frame that reached the area.",
+          "$ref": "#/$defs/Time"
+        },
+        "kind": {
+          "description": "Luminance flashes or red flashes.",
+          "$ref": "#/$defs/FailureKind"
+        }
+      },
+      "required": [
+        "kind",
+        "at",
+        "area"
+      ]
+    },
     "LenientReading": {
       "description": "What seizurecheck does with the lenient reading of an interpretation: the reading of the text\nunder which the fewest videos fail. The reasons are in\n`docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.",
       "oneOf": [
@@ -1376,6 +1399,13 @@
           "description": "Whether the rule set is a published standard or a proposal.",
           "$ref": "#/$defs/RuleSetKind"
         },
+        "largest_flash_areas": {
+          "description": "Per kind of flash without a failure, the largest flash area that stayed within the area\nlimit, and when: the most pixels of one frame with more transitions within the last second\nthan the flash limit allows. Empty when no pixel had that many. Always empty for a rule set\nthat measures its flash area in a window, as WCAG 2.3.1, or tests the area of each\ntransition, as the Trace Center 2024 proposal. In the report since schema version 2.3.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LargestFlashArea"
+          }
+        },
         "name": {
           "description": "The standard, or the proposal, as a reader knows it.",
           "type": "string"
@@ -1450,6 +1480,7 @@
         "warnings",
         "interpretations",
         "transition_counts",
+        "largest_flash_areas",
         "count_limits",
         "transition_counts_scope",
         "photometric_model",

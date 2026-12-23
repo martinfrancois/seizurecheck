@@ -104,7 +104,8 @@ pub enum ReportError {
     /// A failure or a warning carries the findings of another kind: the pattern details on a
     /// flash, none on a pattern, an onset after the failure's start, more even or uncounted pixels
     /// than its area, uncounted pixels on another warning than an uncounted pattern, or balanced
-    /// transitions on another failure than one for luminance flashes.
+    /// transitions on another failure than one for luminance flashes. Or a largest flash area is
+    /// over its limit, is of a kind that has a failure, or shares its kind with another.
     FindingsContradictKind {
         /// The rule set's identifier.
         rule_set: String,
@@ -211,7 +212,8 @@ impl fmt::Display for ReportError {
             Self::FindingsContradictKind { rule_set } => write!(
                 formatter,
                 "rule set {rule_set} has a failure or a warning whose findings do not fit its kind \
-                 or its area"
+                 or its area, or a largest flash area that is over its limit, beside a failure of \
+                 its kind or given twice"
             ),
             Self::StripePeriodContradictsViewingCondition { rule_set } => write!(
                 formatter,

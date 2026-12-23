@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.2";
+pub const SCHEMA_VERSION: &str = "2.3";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -73,7 +73,8 @@ impl Report {
     /// alone without naming one or names one without saying so, a failure rests on or lists a
     /// lenient reading that its interpretation's `lenient_reading` contradicts, the verdict under
     /// the lenient readings contradicts the failures, a failure's limit or findings do not fit its
-    /// kind, a stripe period lacks the figure where the coarse end of the band is taken under
+    /// kind, a largest flash area is over its limit, beside a failure of its kind or given twice,
+    /// a stripe period lacks the figure where the coarse end of the band is taken under
     /// the default viewing condition, a size shown at or a screen stated by its diagonal, or
     /// gives one for a screen stated by its width and height, two stretches of
     /// one kind overlap, a rule set gives two count limits with one kind and effect, a rule
@@ -639,6 +640,12 @@ pub struct RuleSetResult {
     /// was above zero. The count is the number of transitions within the last second that the
     /// rule set's flash area reached. Stretches where it was zero are left out.
     pub transition_counts: Vec<CountStretch>,
+    /// Per kind of flash without a failure, the largest flash area that stayed within the area
+    /// limit, and when: the most pixels of one frame with more transitions within the last second
+    /// than the flash limit allows. Empty when no pixel had that many. Always empty for a rule set
+    /// that measures its flash area in a window, as WCAG 2.3.1, or tests the area of each
+    /// transition, as the Trace Center 2024 proposal. In the report since schema version 2.3.
+    pub largest_flash_areas: Vec<LargestFlashArea>,
     /// Per kind the rule set counts, the count above which it fails when the flash area is large
     /// enough and, for a kind with a relaxed tier, the count above which the tier applies. At
     /// most one per kind and effect.
@@ -759,10 +766,13 @@ impl RuleSetResult {
                     combined.evidence_notes.push(note.clone());
                 }
             }
+            let largest = std::mem::take(&mut combined.largest_flash_areas);
+            combined.largest_flash_areas = larger_flash_areas(largest, &other.largest_flash_areas);
             let (failures, warnings) = with_display(other);
             combined.failures.extend(failures);
             combined.warnings.extend(warnings);
         }
+        combined.leave_out_areas_of_failing_kinds();
         Ok(combined)
     }
 
@@ -903,7 +913,9 @@ impl RuleSetResult {
                 evidence_notes.push(note);
             }
         }
-        Ok(Self {
+        let largest_flash_areas =
+            larger_flash_areas(frames.largest_flash_areas, &fields.largest_flash_areas);
+        let mut combined = Self {
             verdict: either(frames.verdict, fields.verdict),
             verdict_under_lenient_readings: either(
                 frames.verdict_under_lenient_readings,
@@ -921,9 +933,51 @@ impl RuleSetResult {
                 .collect(),
             interpretations,
             transition_counts,
+            largest_flash_areas,
             evidence_notes,
             ..frames
-        })
+        };
+        combined.leave_out_areas_of_failing_kinds();
+        Ok(combined)
+    }
+
+    /// Leaves out the largest flash area of each kind that has a failure, or whose flashing passed
+    /// only under the relaxed tier: that failure or warning gives a larger area.
+    fn leave_out_areas_of_failing_kinds(&mut self) {
+        let Self {
+            failures,
+            warnings,
+            largest_flash_areas,
+            ..
+        } = self;
+        largest_flash_areas.retain(|largest| {
+            failures.iter().all(|failure| failure.kind != largest.kind)
+                && (largest.kind != FailureKind::LuminanceFlash
+                    || warnings
+                        .iter()
+                        .all(|warning| warning.kind != WarningKind::RelaxedTier))
+        });
+    }
+
+    /// Whether each largest flash area is of a kind of flash without a failure, one per kind, and
+    /// within its area limit.
+    fn largest_flash_areas_fit(&self) -> bool {
+        self.largest_flash_areas
+            .iter()
+            .enumerate()
+            .all(|(index, largest)| {
+                matches!(
+                    largest.kind,
+                    FailureKind::LuminanceFlash | FailureKind::RedFlash
+                ) && !largest.area.is_over_its_limit()
+                    && self
+                        .failures
+                        .iter()
+                        .all(|failure| failure.kind != largest.kind)
+                    && self.largest_flash_areas[..index]
+                        .iter()
+                        .all(|earlier| earlier.kind != largest.kind)
+            })
     }
 
     /// For each failure and warning, whether it names the measurement that found it.
@@ -1013,6 +1067,11 @@ impl RuleSetResult {
                     .iter()
                     .map(|stretch| (stretch.start, stretch.end)),
             )
+            .chain(
+                self.largest_flash_areas
+                    .iter()
+                    .map(|largest| (largest.at, largest.at)),
+            )
     }
 
     /// Checks the rules [`Report::new`] documents for one entry.
@@ -1044,6 +1103,7 @@ impl RuleSetResult {
         }
         if !self.failures.iter().all(Failure::findings_fit)
             || !self.warnings.iter().all(Warning::uncounted_fits)
+            || !self.largest_flash_areas_fit()
         {
             return Err(ReportError::FindingsContradictKind {
                 rule_set: self.id.clone(),
@@ -1141,10 +1201,6 @@ impl RuleSetResult {
     }
 }
 
-/// Per kind, the higher of the two counts at each time, as stretches in which it is constant.
-/// Where the counts are equal, the stretch is a lower bound when either is. Each measurement's
-/// stretches of one kind do not overlap, so one pass over the times where a stretch starts or
-/// ends finds the stretch of each measurement that holds each piece.
 /// A fail when either verdict is a fail.
 fn either(one: Verdict, other: Verdict) -> Verdict {
     if one == Verdict::Fail || other == Verdict::Fail {
@@ -1154,6 +1210,30 @@ fn either(one: Verdict, other: Verdict) -> Verdict {
     }
 }
 
+/// Per kind, the larger flash area of two results, at the earlier time where two are equal.
+fn larger_flash_areas(
+    mut one: Vec<LargestFlashArea>,
+    other: &[LargestFlashArea],
+) -> Vec<LargestFlashArea> {
+    for new in other {
+        match one.iter_mut().find(|area| area.kind == new.kind) {
+            Some(area) => {
+                let larger = new.area.pixels.cmp(&area.area.pixels);
+                if larger.then_with(|| area.at.cmp_exact(new.at)).is_gt() {
+                    *area = new.clone();
+                }
+            }
+            None => one.push(new.clone()),
+        }
+    }
+    one.sort_by_key(|area| area.kind == FailureKind::RedFlash);
+    one
+}
+
+/// Per kind, the higher of the two counts at each time, as stretches in which it is constant.
+/// Where the counts are equal, the stretch is a lower bound when either is. Each measurement's
+/// stretches of one kind do not overlap, so one pass over the times where a stretch starts or
+/// ends finds the stretch of each measurement that holds each piece.
 fn higher_counts(
     one: &[CountStretch],
     other: &[CountStretch],
@@ -1738,6 +1818,19 @@ pub enum Quantity {
     StripePairs,
 }
 
+/// The largest flash area of one kind that stayed within the area limit, and when. Why:
+/// `docs/adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md`.
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
+pub struct LargestFlashArea {
+    /// Luminance flashes or red flashes.
+    pub kind: FailureKind,
+    /// The first frame that reached the area.
+    pub at: Time,
+    /// The pixels with more transitions within the last second than the flash limit allows,
+    /// against the area limit they stayed within.
+    pub area: Area,
+}
+
 /// How a measured value breaks its limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -1769,6 +1862,14 @@ pub struct Area {
 }
 
 impl Area {
+    /// Whether the area breaks its limit.
+    fn is_over_its_limit(&self) -> bool {
+        match self.comparison {
+            Comparison::MoreThan => self.share.value() > self.limit.value(),
+            Comparison::AtLeast => self.share.value() >= self.limit.value(),
+        }
+    }
+
     /// An area measured against the whole frame.
     #[must_use]
     pub fn whole_frame(

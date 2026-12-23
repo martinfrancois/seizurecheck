@@ -310,6 +310,24 @@ fn entry(
         });
     }
     let transition_counts = transition_counts(result, clock, range_end)?;
+    let largest_flash_areas = result
+        .largest_flash_areas
+        .iter()
+        .map(|largest| {
+            Ok(report::LargestFlashArea {
+                kind: match largest.kind {
+                    FlashKind::Luminance => report::FailureKind::LuminanceFlash,
+                    FlashKind::Red => report::FailureKind::RedFlash,
+                },
+                at: clock.time(largest.at.timestamp)?,
+                area: mapping.whole_frame_area(
+                    &rule_set.luminance_flash.area,
+                    largest.area_pixels,
+                    largest.region_pixels,
+                )?,
+            })
+        })
+        .collect::<Result<_, MappingError>>()?;
     let mut warnings = result
         .warnings
         .iter()
@@ -351,6 +369,7 @@ fn entry(
         warnings,
         interpretations,
         transition_counts,
+        largest_flash_areas,
         count_limits: count_limits(rule_set),
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
@@ -1505,6 +1524,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "transition_counts",
             "the measured count timeline",
+        ),
+        (
+            "RuleSetResult",
+            "largest_flash_areas",
+            "the largest flash areas within the area limit",
         ),
         ("RuleSetResult", "warnings", "the warnings"),
         (

@@ -5,9 +5,9 @@ mod support;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
-    BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Number, Report,
-    ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
-    WindowSize,
+    Area, BalancedTransitions, Comparison, CountEffect, CountLimit, CountStretch, FailureKind,
+    LargestFlashArea, Limit, Number, Report, ReportError, RuleSetKind, UnstatedLength, Verdict,
+    ViewingCondition, Warning, WarningKind, WindowSize,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
@@ -993,7 +993,7 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.2");
+    assert_eq!(value["schema_version"], "2.3");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
 }
@@ -1466,6 +1466,20 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
     );
 }
 
+/// `pixels` of a frame of a thousand, against a limit of a quarter of it.
+fn largest_area(kind: FailureKind, pixels: u32) -> LargestFlashArea {
+    LargestFlashArea {
+        kind,
+        at: time(1, 1),
+        area: Area::whole_frame(
+            pixels,
+            NonZeroU32::new(1_000).expect("a frame has pixels"),
+            number(0.25),
+            Comparison::MoreThan,
+        ),
+    }
+}
+
 #[test]
 fn refuses_findings_that_do_not_fit_the_kind() {
     let mut red_without_evidence = itu();
@@ -1500,6 +1514,21 @@ fn refuses_findings_that_do_not_fit_the_kind() {
     if let Some(uncounted) = &mut too_many_uncounted.warnings[1].uncounted {
         uncounted.checkerboard_pixels = 622_081;
     }
+    let with_largest = |areas| {
+        let mut passing = itu();
+        passing.verdict = Verdict::Pass;
+        passing.verdict_under_lenient_readings = Verdict::Pass;
+        passing.failures.clear();
+        passing.largest_flash_areas = areas;
+        passing
+    };
+    let over_its_limit = with_largest(vec![largest_area(FailureKind::LuminanceFlash, 251)]);
+    let twice = with_largest(vec![
+        largest_area(FailureKind::RedFlash, 200),
+        largest_area(FailureKind::RedFlash, 100),
+    ]);
+    let mut beside_a_failure = itu();
+    beside_a_failure.largest_flash_areas = vec![largest_area(FailureKind::RedFlash, 200)];
 
     for (case, rule_set) in [
         (
@@ -1516,6 +1545,9 @@ fn refuses_findings_that_do_not_fit_the_kind() {
         ("uncounted pixels on another warning", uncounted_elsewhere),
         ("an uncounted pattern without them", uncounted_missing),
         ("more uncounted pixels than the area", too_many_uncounted),
+        ("a largest flash area over its limit", over_its_limit),
+        ("two largest flash areas of one kind", twice),
+        ("a largest flash area beside a failure", beside_a_failure),
     ] {
         let error = Report::new(
             "0.1.0",
