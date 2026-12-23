@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "3.0"
+      "const": "4.0"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -1428,7 +1428,7 @@
           }
         },
         "id": {
-          "description": "Stable identifier of the rule set, for example `itu-r-bt1702-3`.",
+          "description": "Stable identifier of the rule set, for example `itu-r-bt1702`.",
           "type": "string"
         },
         "interpretations": {
