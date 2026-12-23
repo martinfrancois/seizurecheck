@@ -57,6 +57,10 @@ code 2, also when it is about the audio, because seizurecheck cannot tell which 
 
 A rule set you did not select with `--rule-set` never changes the exit code.
 
+A service that acts on the result without a person needs more than the code:
+[Use seizurecheck in an automatic pipeline](automatic-pipeline.md) has a program that reads the
+code and the report.
+
 A pass with [warnings](#failures-limits-and-warnings) still exits 0. To check for warnings in a
 shell script, use `&&` so [jq](https://jqlang.org/manual/#invoking-jq) reads the new report only
 when seizurecheck exits 0.
@@ -72,7 +76,8 @@ exits with another code, the shell skips `jq` and keeps that exit code.
 ## Check a folder of files
 
 seizurecheck checks one file per run. To check a folder, save one of the two scripts below in the
-folder with your videos and run it there. Each script
+folder with your videos and run it there. For uploads that a service handles without a person, use
+[the program for a pipeline](automatic-pipeline.md) instead. Each script
 
 - checks one video after the other. One run already uses every processor;
 - takes the files with the endings named in it, from this folder and not from the folders inside it.
