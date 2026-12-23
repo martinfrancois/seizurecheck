@@ -32,9 +32,9 @@ so a platform that computes any of them differently fails its tests. The digest 
 rule set's analysis version: a change that could alter a verdict raises that version and pins the
 new digest in the same change, as
 [ADR 0032](../adr/0032-tool-version-and-analysis-version-per-standard.md) asks. A change that only
-adds an interpretation that results list, and can alter no verdict, pins the new digest and keeps
-the version. Its pull request shows that every old digest still holds with that interpretation
-left out of the digested text.
+adds an interpretation that results list, or a kind of warning, and can alter no verdict, pins the
+new digest and keeps the version. Its pull request shows that every old digest still holds with
+that addition left out of the digested text.
 [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
 the reason.
 

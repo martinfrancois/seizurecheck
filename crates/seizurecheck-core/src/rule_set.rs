@@ -672,6 +672,18 @@ impl AreaLimit {
     }
 }
 
+/// What a change of the lit area has to exceed under a rule set whose area
+/// limit is a share of a window. That limit is about a hundredth of the frame
+/// under the default viewing condition, no more than ordinary movement leaves
+/// in the lit area, see
+/// `docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md`.
+pub const WINDOWED_MOVING_FLASH_AREA: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 10,
+    comparison: Comparison::MoreThan,
+};
+
 /// How far a saturated red and another colour must be apart on the CIE 1976
 /// u'v' diagram for a change between them to be a red transition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -860,6 +872,17 @@ impl FlashRule {
     #[must_use]
     pub const fn transition_limit(&self) -> u32 {
         self.flash_limit * TRANSITIONS_PER_FLASH
+    }
+
+    /// The share of the whole frame that the lit area has to go up or down by
+    /// for the warning for a possible flash on a moving object: the area limit
+    /// of a rule that measures the whole frame, else [`WINDOWED_MOVING_FLASH_AREA`].
+    #[must_use]
+    pub fn moving_flash_area(&self) -> AreaLimit {
+        match self.area.region {
+            Region::WholeFrame => self.area,
+            Region::Window { .. } => WINDOWED_MOVING_FLASH_AREA,
+        }
     }
 
     pub(crate) fn bounds_concurrent_area(&self) -> bool {

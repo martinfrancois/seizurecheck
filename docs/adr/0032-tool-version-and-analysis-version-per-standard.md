@@ -12,6 +12,8 @@ Narrowed by [ADR 0158](0158-a-luminance-flash-failure-says-how-many-of-its-trans
 a change that only adds an interpretation that results list, and can alter no verdict, pins the new
 fingerprint and keeps the analysis version. Its pull request shows that every old fingerprint
 still holds with that interpretation left out of the fingerprinted text.
+[ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) applies the same to a
+change that only adds a kind of warning.
 
 Narrowed by [ADR 0329](0329-the-version-numbers-restart-at-the-first-release.md): each analysis
 version is 1 at the first release and goes up from there. Until that release it stays 1, and a

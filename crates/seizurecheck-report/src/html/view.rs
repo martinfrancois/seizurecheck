@@ -547,6 +547,10 @@ fn failure_fixing(kind: FailureKind) -> FixingLink {
 fn warning_fixing(kind: WarningKind) -> FixingLink {
     let (anchor, label) = match kind {
         WarningKind::ExtendedFlashing => ("extended-flashing", "extended flashing"),
+        WarningKind::MovingFlash => (
+            "possible-flash-on-a-moving-object",
+            "a possible flash on a moving object",
+        ),
         WarningKind::RelaxedTier => ("relaxed-tier", "the relaxed tier"),
         WarningKind::PatternsAddUp => ("patterns-that-add-up", "patterns that add up"),
         WarningKind::UncountedPattern => ("uncounted-pattern", "an uncounted pattern"),
@@ -969,6 +973,7 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
     let clause = &warning.clause;
     let label = match warning.kind {
         WarningKind::ExtendedFlashing => "Area near the limit",
+        WarningKind::MovingFlash => "Lit area that comes and goes",
         WarningKind::RelaxedTier
         | WarningKind::PatternsAddUp
         | WarningKind::UncountedPattern
@@ -981,6 +986,14 @@ pub(crate) fn warning_text(warning: &Warning) -> String {
             "Extended flashing, {start} to {end}: flashing near the limits over a long stretch. \
              The text names it without a limit, so it doesn't change the verdict. Clause: \
              {clause}."
+        ),
+        WarningKind::MovingFlash => format!(
+            "Possible flash on a moving object, {start} to {end}: the lit area of the picture comes \
+             and goes more often than the flash limit allows, but the places that flash that often \
+             themselves are too few to count. An object can flash while it moves, or lights in \
+             different places can flash in turn. seizurecheck follows no object and can't judge \
+             this, so it doesn't change the verdict. A video without this warning can still hold \
+             such a flash. Clause: {clause}."
         ),
         WarningKind::RelaxedTier => format!(
             "Relaxed tier, {start} to {end}: the flashing in this time span stays within the \
@@ -1370,6 +1383,7 @@ fn timeline(rule_set: &RuleSetResult, drawn: Drawn) -> Timeline {
     entries.extend(rule_set.warnings.iter().map(|warning| {
         let kind = match warning.kind {
             WarningKind::ExtendedFlashing => "extended flashing warning",
+            WarningKind::MovingFlash => "possible flash on a moving object warning",
             WarningKind::RelaxedTier => "relaxed tier warning",
             WarningKind::PatternsAddUp => "patterns that add up warning",
             WarningKind::UncountedPattern => "uncounted pattern warning",
@@ -1737,8 +1751,9 @@ mod tests {
         FailureKind::ChangingPattern,
     ];
 
-    const WARNING_KINDS: [WarningKind; 6] = [
+    const WARNING_KINDS: [WarningKind; 7] = [
         WarningKind::ExtendedFlashing,
+        WarningKind::MovingFlash,
         WarningKind::RelaxedTier,
         WarningKind::PatternsAddUp,
         WarningKind::UncountedPattern,

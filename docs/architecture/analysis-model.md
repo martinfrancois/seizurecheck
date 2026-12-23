@@ -954,6 +954,28 @@ them. A time range reads the span before it, so that every span that ends in the
 span that ends after the range is not, so a range that ends inside such flashing can miss its
 warning.
 
+## Possible flashes on moving objects
+
+Decision record: [ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md).
+
+The run count follows no object, so an object that flashes while it moves can leave every pixel
+within the limit. Beside the count, seizurecheck measures the lit area `L(f)`: the pixels that turned
+up less those that turned down, since the first frame. A pixel turns when its luminance is the
+critical difference away from its lowest or highest since it last turned. Movement lights as many
+pixels as it darkens, so it leaves `L` as it is, and a flash changes it wherever the object is.
+
+A swing is a rise or a fall of `L` by more than an area `A`, up and down in turn. `A` is the area
+limit of a rule set that measures the whole frame. Under WCAG and the Trace proposal it is a tenth
+of the frame, or their own limit where that is larger. At a frame with more swings in the last
+second than the transition limit, seizurecheck warns of a possible flash on a moving object, unless
+the pixels with as many turns of their own are over `A`: then the run count has seen the flashes. A
+warning that begins and ends within a second of a luminance flash failure of the rule set, or of its
+warning of the relaxed tier, is dropped. The warning never changes a verdict.
+
+`L` is measured on one pixel in each cell of a grid, at least 2,048 for a frame that has as many,
+straight from the decoded frame. The stage keeps for each sample its lowest and highest luminance,
+its direction and the frames of its last seven turns. `flash/moving.rs` holds it.
+
 ## Fine balanced patterns under WCAG
 
 Decision record: [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md).
@@ -1147,8 +1169,9 @@ What the code has of this today, and where it differs:
   measured as its tags say: PQ content without tags is read as SDR video.
 - A failure names the limit it breaks: the flash limit, one of the three limits of the relaxed
   tier, or the limit on scene changes. A result lists warnings: a pass through the relaxed tier
-  ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md))
-  and [extended flashing](#extended-flashing).
+  ([ADR 0087](../adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md)),
+  [extended flashing](#extended-flashing) and
+  [possible flashes on moving objects](#possible-flashes-on-moving-objects).
 - A result lists the interpretations it relied on: those of the content's kind, the merge of fast
   flashes only when a run merged, the rule for red against black only when a red transition against
   black was found
@@ -1265,7 +1288,7 @@ one stage or one number.
 
 | Open point | Where it lives | State until measured |
 | --- | --- | --- |
-| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | the code has no such stage; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a fourth one, a flash measured on the luminance of a region, passes lights of 4 pixels that are lit in turn at every region size that passes the credits crawl and was not adopted ([ADR 0288](../adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), [motion, fourth attempt](../research/motion-fourth-attempt.md)); a review that clears a whole failure passes moving detail that flickers in one form, clears no harmless clip of the reference set that was run in the other, and was not adopted ([ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md), [motion, eighth attempt](../research/motion-eighth-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on an object that moves across the picture as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
+| Camera motion: a pan across a high-contrast edge makes per-pixel transitions | motion compensation stage before photometry | the code has no such stage; a candidate that drops transitions which balance inside a box was measured and not adopted, because it passes lights that are lit in turn and coarse noise ([ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [motion prototype](../research/motion-prototype.md)); a second one, a shift test with a return test, keeps what flashes failing and was not adopted, because it changes one harmless clip under the broadcast rule sets for eleven chosen values without a source ([ADR 0156](../adr/0156-a-shift-test-with-a-return-test-is-not-adopted-either.md), [motion, second attempt](../research/motion-second-attempt.md)); a third one, one shift for the whole picture, passes flashes that the tests pin in every form it took and was not adopted ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md), [motion, third attempt](../research/motion-third-attempt.md)); a fourth one, a flash measured on the luminance of a region, passes lights of 4 pixels that are lit in turn at every region size that passes the credits crawl and was not adopted ([ADR 0288](../adr/0288-a-flash-measured-on-a-region-is-not-adopted.md), [motion, fourth attempt](../research/motion-fourth-attempt.md)); a review that clears a whole failure passes moving detail that flickers in one form, clears no harmless clip of the reference set that was run in the other, and was not adopted ([ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md), [motion, eighth attempt](../research/motion-eighth-attempt.md)); a failure says how many of its transitions balance and, from an eighth on, names that motion counts as flashing ([ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md)); a patch that flashes while it moves fast enough passes, and every report names flashes on an object that moves across the picture as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)); a large one draws a warning ([ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)) |
 | Film grain and compression noise | spatial pre-filter stage; a tolerance in the new-extreme test of the detector | no filter, tolerance 0 |
 | Interlaced video | de-interlacing stage; ITU-R Annex 3 says to de-interlace first | frames are analysed as decoded, both fields woven into one picture; a file the field model admits is also analysed as fields, each shown on its own, and fails when either fails ([ADR 0364](../adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md)); the report of any other interlaced file names flashes between the fields as not checked ([ADR 0159](../adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md)) |
 | Spatial pre-filtering in general | spatial pre-filter stage | none; a blur would move Trace's WCAG area results across the limit |
@@ -1307,7 +1330,9 @@ The test generator needs definitions for each, on both sides of the limit:
     areas.
 11. WCAG: checkerboards of 1, 2, 3, 4 and 5 pixel squares, bars 2, 3 and 4 pixels wide that
     alternate in direction, and white noise.
-12. Extended flashing: two flashes a second for 4 s and for 6 s.
+12. Extended flashing: two flashes a second for 4 s and for 6 s. Possible flashes on moving objects:
+    a patch that flashes while it moves, on both sides of the area and of the count, and movement
+    without a flash.
 13. Corrected copies of the Trace definitions that contradict their own lists, see
     [Trace test media](../research/trace-test-media.md).
 
@@ -1338,6 +1363,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |
 | The duration of the NHK/JBA relaxed tier starts with the second where a pixel had more runs than its ring keeps | step 2: no verdict of the reference set changes, so the stricter reading | [ADR 0086](../adr/0086-a-relaxed-tier-measures-strength-and-duration-from-the-run-rings.md) |
 | The extended-flashing warning needs 4 runs a second for 80% of five seconds | step 1c (IRIS for the level; Harding FPA and PEAT for the span); step 2 pending | [ADR 0051](../adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) |
+| A possible flash on a moving object: more than 6 swings of the lit area in a second, by more than a tenth of the frame where the rule set measures a window | step 1a for the count and the whole-frame areas; measured on the reference footage for the tenth | [ADR 0463](../adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) |
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |
 | Ofcom and ISO take that boundary for bright images of HDR content | step 1a (ITU-R BT.1702-3) | [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |

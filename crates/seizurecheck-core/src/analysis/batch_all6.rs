@@ -214,6 +214,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_flags_64,
 };
+use crate::flash::moving::Levels;
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
@@ -7488,7 +7489,8 @@ impl Analyzer {
         let raw = self.run_all6_p1(batch, plan);
         let mut prep = self.prepare_all6_p1b(raw);
         let (p1b_out, _, _) = self.run_all6_p1b_and_next_p1(&mut prep, None, None);
-        self.commit_all6_p2(prep, p1b_out, batch_offset, on_frame);
+        let levels = self.levels_of(batch.iter().map(|(frame, _)| &**frame));
+        self.commit_all6_p2(prep, p1b_out, &levels, batch_offset, on_frame);
     }
 }
 
@@ -10975,6 +10977,7 @@ impl Analyzer {
         &mut self,
         prep: All6PreparedP1b,
         p1b_out: All6P1bOut,
+        levels: &[Levels],
         batch_offset: usize,
         on_frame: &mut dyn FnMut(usize, &mut Self),
     ) {
@@ -11428,6 +11431,7 @@ impl Analyzer {
             if !self.unresolved && self.ledger.is_none() {
                 self.drain_async_pattern_bounds(false);
             }
+            self.track_moving_flashes(&levels[f], number, at);
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {
@@ -13791,7 +13795,8 @@ mod tests {
         assert_eq!(prep1.counting_for.len(), analyzer.countings.len());
         // Run Phase 1b + Phase 2 commit and verify single-record clean-group drain.
         let (p1b_out, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep1, None, None);
-        analyzer.commit_all6_p2(prep1, p1b_out, 3, &mut |_, _| {});
+        let levels = analyzer.levels_of(batch1.iter().map(|(frame, _)| &**frame));
+        analyzer.commit_all6_p2(prep1, p1b_out, &levels, 3, &mut |_, _| {});
         analyzer.drain_completed_pattern_clean_groups();
         while let Some(mut done) = analyzer
             .async_pattern
@@ -14090,7 +14095,8 @@ mod tests {
         let mut prep1 = analyzer.prepare_all6_p1b(raw1);
         assert_eq!(prep1.early_pattern_submitted, 4);
         let (p1b_1, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep1, None, None);
-        analyzer.commit_all6_p2(prep1, p1b_1, 3, &mut |_, _| {});
+        let levels = analyzer.levels_of(batch1.iter().map(|(frame, _)| &**frame));
+        analyzer.commit_all6_p2(prep1, p1b_1, &levels, 3, &mut |_, _| {});
 
         // Wait deterministically for batch 1's async pattern workers to finish and send their
         // `PreScanOut`s, WITHOUT calling `drain_completed_pattern_clean_groups()` manually.
@@ -14131,7 +14137,8 @@ mod tests {
             "top/bottom letterbox row groups must be refreshed as full-clean before batch 2 submit_batch"
         );
         let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
-        analyzer.commit_all6_p2(prep2, p1b_2, 7, &mut |_, _| {});
+        let levels = analyzer.levels_of(batch2.iter().map(|(frame, _)| &**frame));
+        analyzer.commit_all6_p2(prep2, p1b_2, &levels, 7, &mut |_, _| {});
     }
 
     /// Guards ADR 0401, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 all-six fast path:

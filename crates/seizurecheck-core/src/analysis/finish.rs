@@ -3,34 +3,67 @@
 
 use crate::colour::Transfer;
 use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::moving::MovingFlashState;
 use crate::frame::Timestamp;
 use crate::pattern::{Band, PatternResult, PatternRuleState, Timeline};
 use crate::photometry::{PhotometricModel, RedTest, reads_the_red_share_in_bt709};
-use crate::rule_set::{Interpretation, Lenient, LenientReading, Numbers, ReliedOn, RuleSet};
+use crate::rule_set::{
+    COUNTING_WINDOW, FlashKind, Interpretation, Lenient, LenientReading, Numbers, ReliedOn, RuleSet,
+};
 use crate::viewing_condition::{Screen, ViewingCondition, Window};
 
 use super::counting::CountingStage;
 use super::join::{self, Joining};
 use super::result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, RuleSetResult, Verdict, Warning,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, Limit, RuleSetResult, Verdict,
+    Warning, WarningKind,
 };
 use super::rule_state::frame_pixels;
 use super::spans::{Gate, Span};
 use super::tier::TierState;
 use super::{Analyzer, measure_patterns};
 
-/// The warnings of a rule set in the order they begin: `tier_warnings`
-/// and those of `extended`, whose last frame ends at `end` where the
-/// analysis gives one. Where two begin at the same frame, the warning of the tier comes
-/// first.
+/// The warnings of a rule set in the order they begin: `tier_warnings`,
+/// those of `extended`, whose last frame ends at `end` where the analysis
+/// gives one, and those of `moving`. Where two begin at the same frame, they
+/// keep this order.
 fn in_order(
     mut tier_warnings: Vec<Warning>,
     extended: Option<ExtendedFlashingState>,
+    moving: Option<MovingFlashState>,
     end: Option<i64>,
 ) -> Vec<Warning> {
     tier_warnings.extend(extended.into_iter().flat_map(|state| state.finish(end)));
+    tier_warnings.extend(moving.into_iter().flat_map(MovingFlashState::finish));
     tier_warnings.sort_by_key(|warning| warning.start.frame);
     tier_warnings
+}
+
+/// The span of the flashes that `failure` reports, where it is for luminance flashes.
+fn flashes_of_the_failure(failure: &Failure) -> Option<[Timestamp; 2]> {
+    (failure.kind == FlashKind::Luminance && failure.limit != Limit::SceneChanges)
+        .then_some([failure.start.timestamp, failure.end.timestamp])
+}
+
+/// The span of the flashes that `warning` reports, where they passed through the relaxed tier.
+fn flashes_of_the_tier(warning: &Warning) -> Option<[Timestamp; 2]> {
+    (warning.kind == WarningKind::RelaxedTier)
+        .then_some([warning.start.timestamp, warning.end.timestamp])
+}
+
+/// Whether `warning` of a possible flash on a moving object is about flashes that the count found
+/// from `start` to `end`: it begins and ends within a counting window of them. A window that ends
+/// that close holds some of them too, see
+/// `docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md`.
+fn is_about_the_flashes(warning: &Warning, [start, end]: [Timestamp; 2]) -> bool {
+    let within_a_window = |earlier: Timestamp, later: Timestamp| {
+        let ticks = i128::from(later.pts) - i128::from(earlier.pts);
+        let units =
+            i128::from(COUNTING_WINDOW.numerator()) * i128::from(later.time_base.denominator());
+        ticks * i128::from(later.time_base.numerator()) * i128::from(COUNTING_WINDOW.denominator())
+            <= units
+    };
+    within_a_window(warning.start.timestamp, start) && within_a_window(end, warning.end.timestamp)
 }
 
 impl Analyzer {
@@ -179,7 +212,7 @@ impl Analyzer {
             }
             let (tier_spans, tier_warnings, broken_tier_uses) =
                 tier.map_or_else(Default::default, TierState::into_spans);
-            let warnings = in_order(tier_warnings, rule.extended, end);
+            let warnings = in_order(tier_warnings, rule.extended, rule.moving, end);
             let scene = rule.scene.map(|scene| scene.spans);
             let mut failures: Vec<Span> = core::iter::once(luminance)
                 .chain(tier_spans)
@@ -341,11 +374,23 @@ impl Found {
         let Self {
             rule_set,
             failures,
+            mut warnings,
             pattern,
             mut seen,
             ..
         } = self;
         let failures: Vec<Failure> = failures.into_iter().map(|span| span.failure).collect();
+        let judged: Vec<[Timestamp; 2]> = failures
+            .iter()
+            .filter_map(flashes_of_the_failure)
+            .chain(warnings.iter().filter_map(flashes_of_the_tier))
+            .collect();
+        warnings.retain(|warning| {
+            warning.kind != WarningKind::MovingFlash
+                || !judged
+                    .iter()
+                    .any(|&flashes| is_about_the_flashes(warning, flashes))
+        });
         seen.many_transitions_balanced = failures
             .iter()
             .any(|failure| failure.interpretations().next().is_some());
@@ -369,7 +414,7 @@ impl Found {
             ),
             failures,
             transition_counts: self.transition_counts,
-            warnings: self.warnings,
+            warnings,
             pattern,
             photometric_model: self.photometric_model,
             numbers: self.numbers,
@@ -471,5 +516,92 @@ impl ReliedOn {
             Self::RelaxedDurationFromTheStartOfTheSecond => seen.relaxed_duration_from_a_full_ring,
             Self::ManyTransitionsBalanced => seen.many_transitions_balanced,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{flashes_of_the_failure, flashes_of_the_tier, is_about_the_flashes};
+    use crate::analysis::result::{
+        Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
+    };
+    use crate::flash::counting::Bounds;
+    use crate::frame::{TimeBase, Timestamp};
+    use crate::rule_set::FlashKind;
+
+    const BOUNDS: Bounds = Bounds {
+        left: 0,
+        top: 0,
+        right: 2,
+        bottom: 2,
+    };
+
+    /// Frame `frame` at 30 frames per second.
+    fn at(frame: u32) -> FrameTime {
+        FrameTime {
+            frame: frame.into(),
+            timestamp: Timestamp {
+                pts: frame.into(),
+                time_base: TimeBase::new(1, 30).expect("a time base above 0"),
+            },
+        }
+    }
+
+    /// A warning over the frames `start` to `end`.
+    fn warning(kind: WarningKind, start: u32, end: u32) -> Warning {
+        Warning {
+            kind,
+            clause: "2.1",
+            start: at(start),
+            end: at(end),
+            area_pixels: 4,
+            region_pixels: 4,
+            bounds: BOUNDS,
+        }
+    }
+
+    /// Whether a warning over the frames `start` to `end` is about a failure of `limit` over the
+    /// frames 100 to 110.
+    fn is_dropped(start: u32, end: u32, limit: Limit) -> bool {
+        let failure = Failure {
+            synchronized_red: false,
+            kind: FlashKind::Luminance,
+            clause: "2.1",
+            limit,
+            start: at(100),
+            end: at(110),
+            transitions: 7,
+            area_pixels: 4,
+            region_pixels: 4,
+            bounds: BOUNDS,
+            window: None,
+            focus: None,
+            balanced_transitions: None,
+            lenient: LenientOutcome::REMAINS,
+        };
+        flashes_of_the_failure(&failure).is_some_and(|flashes| {
+            is_about_the_flashes(&warning(WarningKind::MovingFlash, start, end), flashes)
+        })
+    }
+
+    #[test]
+    fn a_warning_within_a_second_of_a_flash_failure_is_about_it() {
+        assert!(is_dropped(70, 140, Limit::Flashes));
+        assert!(!is_dropped(69, 140, Limit::Flashes));
+        assert!(!is_dropped(70, 141, Limit::Flashes));
+        assert!(!is_dropped(70, 140, Limit::SceneChanges));
+    }
+
+    #[test]
+    fn a_warning_within_a_second_of_flashes_in_the_relaxed_tier_is_about_them() {
+        let is_dropped = |start, end, kind| {
+            flashes_of_the_tier(&warning(kind, 100, 110)).is_some_and(|flashes| {
+                is_about_the_flashes(&warning(WarningKind::MovingFlash, start, end), flashes)
+            })
+        };
+        assert!(is_dropped(70, 140, WarningKind::RelaxedTier));
+        assert!(!is_dropped(69, 140, WarningKind::RelaxedTier));
+        assert!(!is_dropped(70, 141, WarningKind::RelaxedTier));
+        assert!(!is_dropped(70, 140, WarningKind::ExtendedFlashing));
     }
 }

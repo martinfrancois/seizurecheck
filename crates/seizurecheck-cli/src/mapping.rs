@@ -881,6 +881,14 @@ impl Mapping<'_> {
                     )?,
                 )
             }
+            WarningKind::MovingFlash => (
+                report::WarningKind::MovingFlash,
+                self.whole_frame_area(
+                    &self.rule_set.luminance_flash.moving_flash_area(),
+                    warning.area_pixels,
+                    warning.region_pixels,
+                )?,
+            ),
         };
         Ok(report::Warning {
             kind,
@@ -2594,7 +2602,10 @@ pub(crate) mod tests {
                 "SceneChanges",
             ],
         ),
-        ("WarningKind", &["RelaxedTier", "ExtendedFlashing"]),
+        (
+            "WarningKind",
+            &["RelaxedTier", "ExtendedFlashing", "MovingFlash"],
+        ),
         ("PatternKind", &["Stationary", "Changing"]),
         (
             "PatternWarningKind",

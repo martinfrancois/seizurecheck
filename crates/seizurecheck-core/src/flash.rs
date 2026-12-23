@@ -19,6 +19,7 @@ pub(crate) mod counting_bs;
 pub(crate) mod detection;
 pub(crate) mod extended;
 pub(crate) mod history;
+pub(crate) mod moving;
 pub(crate) mod red;
 pub(crate) mod scene;
 pub(crate) mod tier;

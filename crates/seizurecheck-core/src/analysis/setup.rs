@@ -11,6 +11,7 @@ use crate::flash::balance::Boxes;
 use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternRuleState, Staging};
@@ -18,7 +19,7 @@ use crate::photometry::{
     LUMINANCE_UNITS_PER_CD_M2, PhotometricModel, RedTest, reads_the_red_share_in_bt709,
 };
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, Interval, LenientReading,
+    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval, LenientReading,
     LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
@@ -62,6 +63,7 @@ pub(super) struct Lengths {
     pub(super) tier_red: usize,
     pub(super) countings: usize,
     pub(super) patterns: usize,
+    pub(super) lit_areas: usize,
 }
 
 impl Analyzer {
@@ -127,6 +129,8 @@ impl Analyzer {
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
+            lit_areas: Vec::new(),
+            samples: None,
             pass: super::MeasurementPass::Both,
             unresolved: false,
             offered_end: None,
@@ -232,6 +236,8 @@ impl Analyzer {
             countings: Vec::new(),
             countings_for_cache: Arc::from([]),
             rules: Vec::new(),
+            lit_areas: Vec::new(),
+            samples: None,
             pass: super::MeasurementPass::Both,
             unresolved: false,
             offered_end: None,
@@ -522,6 +528,8 @@ impl Analyzer {
         // The state of another field warns of extended flashing no more than
         // a second reading does.
         let judges_luminance = reading.red_test == RedTest::Own && !reading.other_field;
+        let moving = (!reading.joins)
+            .then(|| self.moving_flash_state(rule, photometry, critical_difference, window));
         self.rules.push(RuleState {
             rule_set: *rule_set,
             joins_the_state_before: reading.joins,
@@ -543,8 +551,51 @@ impl Analyzer {
                 .extended_flashing
                 .filter(|_| judges_luminance)
                 .map(|rule| ExtendedFlashingState::new(rule, region)),
+            moving,
             evaluated,
         });
+    }
+
+    /// The state that warns of a possible flash on a moving object under
+    /// `rule`, whose area is a share of `window` or of the frame.
+    fn moving_flash_state(
+        &mut self,
+        rule: &FlashRule,
+        photometry: usize,
+        critical_difference: CriticalDifference,
+        window: Option<Window>,
+    ) -> MovingFlashState {
+        let limits = SwingLimits {
+            clause: rule.clause,
+            frame: rule.moving_flash_area(),
+            window: window.map(|window| (rule.area, window)),
+            transitions: runs_over(rule.transition_limit()) - 1,
+        };
+        MovingFlashState::new(self.lit_area(photometry, critical_difference, rule), limits)
+    }
+
+    /// The index of the lit area under `critical_difference`, which keeps as
+    /// many turns of each sample as put it over the limit of `rule`. It is
+    /// added when no rule set before asked for it.
+    fn lit_area(
+        &mut self,
+        photometry: usize,
+        critical_difference: CriticalDifference,
+        rule: &FlashRule,
+    ) -> usize {
+        self.samples
+            .get_or_insert_with(|| Arc::new(Samples::of(self.frame)));
+        let kept = runs_over(rule.transition_limit());
+        if let Some(index) = self.lit_areas.iter().position(|area| {
+            area.photometry == photometry
+                && area.critical_difference == critical_difference
+                && area.kept == kept
+        }) {
+            return index;
+        }
+        self.lit_areas
+            .push(LitArea::new(photometry, critical_difference, kept));
+        self.lit_areas.len() - 1
     }
 
     /// The states of the two kinds of flash of one state of `rule_set`,
@@ -620,6 +671,7 @@ impl Analyzer {
             tier_red: self.tier_red.len(),
             countings: self.countings.len(),
             patterns: self.patterns.len(),
+            lit_areas: self.lit_areas.len(),
         }
     }
 

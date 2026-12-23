@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A warning is a risk the text names without a limit, or a finding the check can't judge
 
+Narrowed by [ADR 0463](0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): a possible flash on a moving
+object is a seventh kind, a finding the check does not count.
+
 ## Context and Problem Statement
 
 The report lists warnings per rule set, apart from the failures, and a warning never changes a

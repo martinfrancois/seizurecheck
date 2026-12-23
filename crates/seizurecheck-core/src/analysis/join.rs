@@ -155,7 +155,13 @@ pub(super) fn warnings(
 ) -> Vec<Warning> {
     warnings.extend(other);
     let of_the_tier = |warning: &Warning| warning.kind == WarningKind::RelaxedTier;
-    warnings.sort_by_key(|warning| (!of_the_tier(warning), warning.start.frame));
+    // Those of one kind follow each other, so that each meets the one before.
+    let order = |warning: &Warning| match warning.kind {
+        WarningKind::RelaxedTier => 0,
+        WarningKind::ExtendedFlashing => 1,
+        WarningKind::MovingFlash => 2,
+    };
+    warnings.sort_by_key(|warning| (order(warning), warning.start.frame));
     let mut joined: Vec<Warning> = Vec::with_capacity(warnings.len());
     for warning in warnings {
         match joined.last_mut() {

@@ -339,7 +339,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning
 - [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
-- [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't
+- [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463
 - [ADR 0052](adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md): the ITU-R boundary for flashes between bright images
 - [ADR 0333](adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md): Ofcom and ISO 9241-391 take ITU-R's limit for flashes and stripes between bright images of HDR content, narrowed by ADR 0351
 - [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md): WCAG's exemption for fine balanced patterns
@@ -356,7 +356,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on an object that moves across the picture, and on interlaced files
-  flashes between the two fields, as not checked, narrowed by ADR 0362 and ADR 0364
+  flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364 and ADR 0463
 - [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425 and ADR 0426
 - [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
   times give the fields of a program stream their times in display order
@@ -580,7 +580,7 @@ The program:
   time in the reports gives its frame number on the grid of the frame rate and the timecode the
   file's start timecode counts to, and `--from` and `--to` take a timecode or a frame number
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
-  standard, narrowed by ADR 0158 and ADR 0329
+  standard, narrowed by ADR 0158, ADR 0329 and ADR 0463
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
   narrowed by ADR 0355, ADR 0362, ADR 0409 and ADR 0437
@@ -682,6 +682,7 @@ Platform, language and decoding:
   sequence description; narrowed by ADR 0265
 - [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence
 - [ADR 0460](adr/0460-refuse-conflicting-h264-crops.md) explains why a slice with two possible crops gets no verdict.
+- [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): how a possible flash on a moving object is found, and from which area on it draws a warning
 - [ADR 0168](adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md):
   the frame after a placed repeated time takes its decoding time too when it stores the repeat's
   place and its decoding time is one frame on, and the frame after it confirms the place

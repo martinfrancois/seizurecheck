@@ -1718,6 +1718,29 @@ ISO 9241-391, 10.7 GB for Ofcom, 12.0 GB for NHK/JBA and 31.7 GB for all six. Un
 command refused the HEVC clip on this machine with exit code 2 before the analysis: "needs about
 31.7 GB of memory under the selected rule sets, and 28.4 GB are available".
 
+### The lit area of the frame
+
+The warning for a possible flash on a moving object
+([ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)) reads 2,170
+pixels of a 1920 by 1080 frame and follows how often each of them turns. The table gives the median
+time of the stage per frame inside `film_speed`, on 240 frames and 4 threads, measured on 2026-12-23
+on the computer of the tables above while other programs ran. The stage was timed in a separate
+build, because the difference between two whole runs was smaller than the noise.
+
+| Rule sets | Reading the samples | Following their turns | Share of a frame's time |
+| --- | ---: | ---: | ---: |
+| all six | 0.03 ms | 0.02 ms | 0.4% |
+| Ofcom | 0.05 ms | 0.01 ms | 0.6% |
+
+Two changes to the first version made it this cheap. It read 18,711 samples. Each sample stands for a
+cell of the grid, only cells that an edge crosses can be wrong, and an eighth as many give the same
+warnings on all test videos and all real footage. It also converted each sample before it read the
+next one. Reading all code values first and converting them after that takes a third of the time,
+because the reads wait for memory together.
+
+The stage keeps 45 bytes per sample and critical difference, which is less than 0.5 MB at 1920 by 1080
+under all six rule sets.
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps

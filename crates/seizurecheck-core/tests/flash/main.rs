@@ -23,6 +23,7 @@ mod hdr;
 mod lenient_readings;
 mod luminance;
 mod motion_acceptance;
+mod moving_flash_warning;
 mod moving_flashes;
 mod nhk_jba;
 mod pacing;

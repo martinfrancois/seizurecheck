@@ -13,7 +13,7 @@ use crate::ReportError;
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
 /// `docs/adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md`.
-pub const SCHEMA_VERSION: &str = "2.0";
+pub const SCHEMA_VERSION: &str = "2.1";
 
 /// The page that lists every known case a pass does not cover, as a path from the repository
 /// root. Every report points to it next to what seizurecheck does not check. Why:
@@ -1833,7 +1833,9 @@ pub struct Warning {
     /// When it ends.
     pub end: Time,
     /// The largest area the warning is about within its span, against the limit that area is
-    /// over: the flash area for a relaxed tier, or the pixels of a pattern warning.
+    /// over: the flash area for a relaxed tier, the largest change of the lit area for a possible
+    /// flash on a moving object, estimated from a sample of the pixels, or the pixels of a pattern
+    /// warning.
     pub area: Area,
     /// Identifiers of the interpretations it relied on.
     pub interpretations: Vec<String>,
@@ -1865,6 +1867,12 @@ pub enum WarningKind {
     /// Extended flashing: flashing near the rule set's limits that fills at least 80% of a
     /// five-second span. The texts mention it and set no limit, so it never changes a verdict.
     ExtendedFlashing,
+    /// A possible flash on an object that moves across the picture. The lit area of the frame goes
+    /// up and down by more than `limit` of `area`, more often within a second than the rule set's
+    /// flash limit allows, and too few pixels see enough of it for the verdict. seizurecheck
+    /// follows no object, so it cannot judge the case. A video without this warning can still hold
+    /// such a flash.
+    MovingFlash,
     /// The flashing of the warning's time span stays within the limits only under the relaxed
     /// tier of rule 1 (3) of the NHK/JBA guideline, revision of 1 April 2020. Other flashing can
     /// still fail the video.

@@ -25,12 +25,14 @@ use crate::bands::Bands;
 use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, ClockError, Edge, FIRST_FRAME_NUMBER, FrameNumber};
+use crate::flash::moving::{Levels, LitArea, Samples};
 use crate::frame::{Frame, FrameFormat, Timestamp};
 use crate::pattern::{
     Band, DetectorKey, GreyCodes, MapBufferPool, MotionPeerDiverge, PatternDetector, SharedPeer,
     Staging, Timeline,
 };
-use crate::rule_set::Interval;
+use crate::photometry::Photometer;
+use crate::rule_set::{COUNTING_WINDOW, Interval};
 use crate::time_range::{Limits, Margins, Place, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
@@ -357,6 +359,11 @@ pub struct Analyzer {
     /// `countings` changes length or a stand-in detaches.
     countings_for_cache: Arc<[usize]>,
     rules: Vec<RuleState>,
+    /// The lit areas the warnings for a possible flash on a moving object
+    /// read, each once.
+    lit_areas: Vec<LitArea>,
+    /// The pixels the lit areas are measured on, when there are any.
+    samples: Option<Arc<Samples>>,
     /// The bands that conversion, photometry, detection and counting split
     /// the frame into, and the threads that work on them.
     bands: Arc<Bands>,
@@ -1782,6 +1789,7 @@ impl Analyzer {
         self.countings.truncate(before.countings);
         self.refresh_countings_for_cache();
         self.patterns.truncate(before.patterns);
+        self.lit_areas.truncate(before.lit_areas);
         self.before_sdr_numbers = None;
     }
 
@@ -1935,12 +1943,17 @@ impl Analyzer {
             self.measure(frame, number, keep_from);
         }
         self.drop_the_sdr_numbers_once_exceeded();
+        let levels = self
+            .levels_of(core::iter::once(frame))
+            .pop()
+            .unwrap_or_default();
         if self.pass == MeasurementPass::FlashAndBounds && !self.patterns.is_empty() {
             let at = FrameTime {
                 frame: position,
                 timestamp: frame.timestamp(),
             };
             self.analyse_flash_and_bounds(number, at, !fused_detected);
+            self.track_moving_flashes(&levels, number, at);
             self.frames += 1;
             return Ok(());
         }
@@ -1961,8 +1974,55 @@ impl Analyzer {
         } else {
             self.check_patterns(frame.timestamp());
         }
+        self.track_moving_flashes(&levels, number, at);
         self.frames += 1;
         Ok(())
+    }
+
+    /// For each of `frames`, the luminance of the samples the lit areas read.
+    fn levels_of<'a>(&self, frames: impl Iterator<Item = &'a Frame>) -> Vec<Levels> {
+        let Some(samples) = &self.samples else {
+            return frames.map(|_| Levels::default()).collect();
+        };
+        let photometers: Vec<Option<&Photometer>> = self
+            .photometries
+            .iter()
+            .enumerate()
+            .map(|(index, stage)| {
+                let is_read = self.lit_areas.iter().any(|area| area.photometry == index);
+                is_read.then_some(&*stage.photometer)
+            })
+            .collect();
+        self.bands.run(frames.collect(), |frame| {
+            samples.measure(frame, &photometers)
+        })
+    }
+
+    /// Takes the newest frame, whose samples have the luminance `levels`,
+    /// into the warnings for a possible flash on a moving object.
+    fn track_moving_flashes(&mut self, levels: &Levels, number: FrameNumber, at: FrameTime) {
+        let Some(samples) = &self.samples else {
+            return;
+        };
+        for lit_area in &mut self.lit_areas {
+            lit_area.advance(samples, levels, number);
+        }
+        let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
+        let gate = self.gate;
+        for state in self
+            .rules
+            .iter_mut()
+            .filter_map(|rule| rule.moving.as_mut())
+        {
+            state.track(
+                &self.lit_areas[state.lit_area],
+                samples,
+                (number, at),
+                window_from,
+                gate.reports(at),
+                |at| gate.clip(at),
+            );
+        }
     }
 
     /// The oldest frame the newest frame is compared with by any detection
