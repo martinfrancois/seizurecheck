@@ -1161,3 +1161,9 @@ its fourth frame. Each field has one level of its own.
 frame, and are refused: FFmpeg drops that frame, and the frame numbers show no gap.
 `damaged-h264-field-pictures-top-field-lost-at-the-start.h264` lost a top field instead, the first of
 its frame.
+
+`h264-field-and-frame-pictures.h264` starts at an IDR picture and repeats a round of four frames: two of
+two field pictures each, one of field pictures that no other frame depends on, and one coded as a single
+picture. Its copies in `.ts` and `.mp4` have a packet for each picture. The files whose names start with
+`damaged-h264-field-and-frame-pictures-` lost one field each. FFmpeg drops the frame and logs nothing,
+or a message about a reference picture in the copy that lost the first field of a reference frame.

@@ -52,6 +52,22 @@ impl fmt::Display for Gap {
     }
 }
 
+/// A field picture whose frame has no other field picture beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LoneField(Field);
+
+impl fmt::Display for LoneField {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self(Field { bottom, frame, .. }) = self;
+        let parity = if *bottom { "bottom" } else { "top" };
+        write!(
+            formatter,
+            "the H.264 stream has a {parity} field with frame number {frame} and no other field of \
+             its frame after it, so at least one field is missing, there or before it"
+        )
+    }
+}
+
 /// What the active sequence declares for one frame coded as a single picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Presentation {
@@ -239,6 +255,8 @@ pub(crate) struct FrameNumbers {
     leading: Leading,
     /// The field picture read last, when the other field of its frame has not come.
     first_field: Option<Field>,
+    /// The first field picture whose frame turned out to have no other field.
+    lone_field: Option<LoneField>,
     /// What the set of the slice read last says about reference pictures.
     window: Option<Window>,
     #[cfg(test)]
@@ -284,6 +302,7 @@ impl Default for FrameNumbers {
             transfers: Transfers::new("H.264"),
             leading: Leading::Unstarted,
             first_field: None,
+            lone_field: None,
             window: None,
             #[cfg(test)]
             read: Vec::new(),
@@ -569,6 +588,7 @@ impl FrameNumbers {
             // The count starts again at the next picture others depend on.
             self.previous = None;
             if starts_picture(head) {
+                self.first_field = None;
                 self.display_order.take_unknown();
                 self.follow_leading(is_idr, None);
             }
@@ -600,6 +620,15 @@ impl FrameNumbers {
         self.display_order.missing_at_the_end()
     }
 
+    /// The first field picture read so far whose frame has no other field, and at the end of the
+    /// stream also the last picture, when it is the first field of a frame. FFmpeg leaves the frame
+    /// of such a field out without a message. Why:
+    /// `docs/adr/0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md`.
+    pub(crate) fn lone_field(&self, at_the_end: bool) -> Option<LoneField> {
+        self.lone_field
+            .or_else(|| self.first_field.filter(|_| at_the_end).map(LoneField))
+    }
+
     /// Takes where the picture that a slice starts is shown, from its picture order count as
     /// 8.2.1.1 of H.264 derives it for a set of `pic_order_cnt_type` 0. An IDR picture starts
     /// the count again, and only a picture others depend on is the one the next count is held
@@ -613,21 +642,25 @@ impl FrameNumbers {
             self.display_order.start_sequence(None);
             self.decoded = 0;
         }
-        let shown = shown_at(head, sequence, is_idr);
-        let place = shown.map(|(_, shown)| match shown {
+        let read = shown_at(head, sequence, is_idr, reference);
+        let shown = read.and_then(|(_, shown)| shown);
+        let place = shown.map(|shown| match shown {
             ShownAt::OrderCount { low, .. } if is_idr => self.order_count.start_at(low),
             ShownAt::OrderCount { low, bits } => self.order_count.value(low, bits, reference),
             ShownAt::DecodingOrder => self.decoded,
         });
         self.decoded += 1;
-        let field = shown.and_then(|(field, _)| field);
+        let field = read.and_then(|(field, _)| field);
         match place {
             Some(place) if field.is_none() => self.display_order.take(place),
             _ => self.display_order.take_unknown(),
         }
         let completes_a_frame = field
             .zip(self.first_field)
-            .is_some_and(|(second, first)| second == first.other());
+            .is_some_and(|(second, first)| second.completes(first));
+        if read.is_some() && !completes_a_frame && self.lone_field.is_none() {
+            self.lone_field = self.first_field.map(LoneField);
+        }
         self.first_field = field.filter(|_| !completes_a_frame);
         if !completes_a_frame {
             self.follow_leading(is_idr, place);
@@ -1157,21 +1190,35 @@ struct Field {
     bottom: bool,
     /// The frame number of its frame.
     frame: u32,
+    /// Whether it is an IDR picture.
+    idr: bool,
+    /// Whether other pictures can depend on it.
+    reference: bool,
 }
 
 impl Field {
-    fn other(self) -> Self {
-        Self {
-            bottom: !self.bottom,
-            ..self
-        }
+    /// Whether this field, which comes right after `first`, is the other field of its frame: of
+    /// the other parity and with the same frame number (ITU-T H.264 clause 3, complementary field
+    /// pairs). Where `first` marks every earlier picture as unused, deep in a slice header where
+    /// this module does not read, its own number becomes 0 and this field has that one (7.4.3).
+    /// Only a picture others depend on can do so. An IDR picture never follows a field that is
+    /// none as the second field of its frame.
+    fn completes(self, first: Self) -> bool {
+        self.bottom != first.bottom
+            && (self.frame == first.frame || (first.reference && self.frame == 0))
+            && (first.idr || !self.idr)
     }
 }
 
-/// Where a slice header that starts a picture says it is shown, from the fields after its frame
-/// number, and which field of its frame the picture is, `None` for a frame. `None` for a set whose
-/// count seizurecheck does not follow, or a header cut short.
-fn shown_at(head: &[u8], sequence: Sequence, is_idr: bool) -> Option<(Option<Field>, ShownAt)> {
+/// Which field of its frame the picture is that a slice header starts, `None` for a frame, and
+/// where the header says the picture is shown, `None` for a set whose count seizurecheck does not
+/// follow. `None` for both where the header or the set is cut short.
+fn shown_at(
+    head: &[u8],
+    sequence: Sequence,
+    is_idr: bool,
+    reference: bool,
+) -> Option<(Option<Field>, Option<ShownAt>)> {
     let mut bits = Bits::new(head);
     let _first_macroblock = bits.unsigned()?;
     let _slice_type = bits.small()?;
@@ -1181,6 +1228,8 @@ fn shown_at(head: &[u8], sequence: Sequence, is_idr: bool) -> Option<(Option<Fie
         Some(Field {
             bottom: bits.take(1)? == 1,
             frame,
+            idr: is_idr,
+            reference,
         })
     } else {
         None
@@ -1189,12 +1238,12 @@ fn shown_at(head: &[u8], sequence: Sequence, is_idr: bool) -> Option<(Option<Fie
         let _idr_picture = bits.unsigned()?;
     }
     let shown = match sequence.order {
-        OrderCount::LowBits(count) => ShownAt::OrderCount {
+        OrderCount::LowBits(count) => Some(ShownAt::OrderCount {
             low: bits.take(count)?,
             bits: count,
-        },
-        OrderCount::Cycle => return None,
-        OrderCount::DecodingOrder => ShownAt::DecodingOrder,
+        }),
+        OrderCount::Cycle => None,
+        OrderCount::DecodingOrder => Some(ShownAt::DecodingOrder),
     };
     Some((field, shown))
 }
@@ -2814,9 +2863,9 @@ mod tests {
         assert_eq!(leading(&long), None);
     }
 
-    #[test]
-    fn the_leading_pictures_of_a_stream_of_fields_are_counted_as_frames() {
-        // Frame numbers of 4 bits, order counts of 8 bits, and pictures that can be fields.
+    /// The parameter sets of a stream whose pictures can be fields, with frame numbers of 4 bits
+    /// and order counts of 8 bits.
+    fn sets_with_fields() -> Vec<u8> {
         let set = Writer::default()
             .put(77, 8)
             .put(0, 8)
@@ -2832,18 +2881,171 @@ mod tests {
             .put(0, 2)
             .put(1, 1)
             .put(0, 2);
-        let sets = with_start_codes(&[[vec![0x67], set.bytes()].concat(), picture_set()]);
-        let field = |header: u8, frame: u32, bottom: u32, count: u32| {
-            let head = Writer::default()
-                .unsigned(0)
-                .unsigned(5)
-                .unsigned(0)
-                .put(frame, 4)
-                .put(1, 1)
-                .put(bottom, 1)
-                .put(count, 8);
-            [vec![header], head.bytes()].concat()
+        with_start_codes(&[[vec![0x67], set.bytes()].concat(), picture_set()])
+    }
+
+    /// The head of a slice of a field picture, or of a frame where `bottom` is `None`.
+    fn picture(header: u8, frame: u32, bottom: Option<u32>, count: u32) -> Vec<u8> {
+        let mut head = Writer::default()
+            .unsigned(0)
+            .unsigned(5)
+            .unsigned(0)
+            .put(frame, 4);
+        head = match bottom {
+            Some(bottom) => head.put(1, 1).put(bottom, 1),
+            None => head.put(0, 1),
         };
+        if header & TYPE_BITS == unit_type::IDR_SLICE {
+            head = head.unsigned(0);
+        }
+        [vec![header], head.put(count, 8).bytes()].concat()
+    }
+
+    /// The field without the other field of its frame that a stream of pictures has, each picture
+    /// given by its unit header, its frame number and its parity: before the end, and with it.
+    fn lone_fields(pictures: &[(u8, u32, Option<u32>)]) -> [Option<(u32, bool)>; 2] {
+        let units: Vec<Vec<u8>> = pictures
+            .iter()
+            .map(|&(header, frame, bottom)| picture(header, frame, bottom, 0))
+            .collect();
+        // A packet for each picture, and one for all of them, find the same.
+        let mut apart = FrameNumbers::new(&sets_with_fields());
+        for unit in units.chunks(1) {
+            assert_eq!(apart.packet(&with_start_codes(unit)), Ok(()));
+        }
+        let mut together = FrameNumbers::new(&sets_with_fields());
+        assert_eq!(together.packet(&with_start_codes(&units)), Ok(()));
+        [false, true].map(|at_the_end| {
+            let lone = apart.lone_field(at_the_end);
+            assert_eq!(lone, together.lone_field(at_the_end));
+            lone.map(|LoneField(field)| (field.frame, field.bottom))
+        })
+    }
+
+    #[test]
+    fn a_field_without_the_other_field_of_its_frame_is_found() {
+        const TOP: Option<u32> = Some(0);
+        const BOTTOM: Option<u32> = Some(1);
+        const FRAME: Option<u32> = None;
+        const IDR: u8 = 0x65;
+        for (pictures, before_the_end, with_the_end) in [
+            // Whole frames: the first field can be the bottom one, and both can be IDR pictures.
+            (
+                &[
+                    (IDR, 0, TOP),
+                    (REFERENCE, 0, BOTTOM),
+                    (REFERENCE, 1, BOTTOM),
+                    (REFERENCE, 1, TOP),
+                    (REFERENCE, 2, FRAME),
+                    (IDR, 0, TOP),
+                    (IDR, 0, BOTTOM),
+                ][..],
+                None,
+                None,
+            ),
+            // The first field marks every earlier picture as unused, so the second has number 0.
+            (
+                &[
+                    (REFERENCE, 5, TOP),
+                    (REFERENCE, 0, BOTTOM),
+                    (REFERENCE, 1, FRAME),
+                ],
+                None,
+                None,
+            ),
+            // A field no other picture depends on marks none, so the next one with number 0 belongs
+            // to another frame. A field on each side of that border is missing.
+            (
+                &[(NOT_A_REFERENCE, 5, TOP), (REFERENCE, 0, BOTTOM)],
+                Some((5, false)),
+                Some((5, false)),
+            ),
+            // The second field is missing: before a field of its own parity, a frame, and the end.
+            (
+                &[
+                    (REFERENCE, 5, TOP),
+                    (REFERENCE, 6, TOP),
+                    (REFERENCE, 6, BOTTOM),
+                ],
+                Some((5, false)),
+                Some((5, false)),
+            ),
+            (
+                &[(NOT_A_REFERENCE, 5, TOP), (REFERENCE, 5, FRAME)],
+                Some((5, false)),
+                Some((5, false)),
+            ),
+            (&[(REFERENCE, 5, TOP)], None, Some((5, false))),
+            // The first field is missing. The second can look like the first field of the next
+            // frame, and then the field after that one is alone.
+            (
+                &[
+                    (NOT_A_REFERENCE, 5, BOTTOM),
+                    (REFERENCE, 5, TOP),
+                    (REFERENCE, 5, BOTTOM),
+                    (REFERENCE, 6, TOP),
+                    (REFERENCE, 6, BOTTOM),
+                ],
+                Some((5, true)),
+                Some((5, true)),
+            ),
+            (
+                &[
+                    (REFERENCE, 15, BOTTOM),
+                    (REFERENCE, 0, TOP),
+                    (REFERENCE, 0, BOTTOM),
+                    (REFERENCE, 1, TOP),
+                    (REFERENCE, 1, BOTTOM),
+                ],
+                Some((0, true)),
+                Some((0, true)),
+            ),
+            // An IDR picture never is the second field after another picture.
+            (
+                &[
+                    (REFERENCE, 0, BOTTOM),
+                    (IDR, 0, TOP),
+                    (REFERENCE, 0, BOTTOM),
+                ],
+                Some((0, true)),
+                Some((0, true)),
+            ),
+        ] {
+            assert_eq!(
+                lone_fields(pictures),
+                [before_the_end, with_the_end],
+                "{pictures:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_field_is_followed_in_a_stream_whose_order_count_is_a_cycle() {
+        let sequence = Sequence {
+            frame_number_bits: 4,
+            reference_frames: 1,
+            gaps_allowed: false,
+            order: OrderCount::Cycle,
+            frames_only: Some(false),
+            visible: None,
+            presentation: None,
+            made_up: None,
+        };
+        let unit = picture(REFERENCE, 3, Some(1), 0);
+        let (field, shown) = shown_at(&unit[1..], sequence, false, true).expect("a whole header");
+        let expected = Field {
+            bottom: true,
+            frame: 3,
+            idr: false,
+            reference: true,
+        };
+        assert_eq!(field, Some(expected));
+        assert!(shown.is_none());
+    }
+
+    #[test]
+    fn the_leading_pictures_of_a_stream_of_fields_are_counted_as_frames() {
+        let sets = sets_with_fields();
         // The first frame is shown at 24, then two pairs of B fields before it and a P pair after.
         // The field coded first can be the bottom one.
         for first in [0, 1] {
@@ -2856,7 +3058,7 @@ mod tests {
                 (REFERENCE, 6, 32),
             ] {
                 for (parity, count) in [(first, count), (1 - first, count + 1)] {
-                    let unit = field(header, frame, parity, count);
+                    let unit = picture(header, frame, Some(parity), count);
                     assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
                 }
             }

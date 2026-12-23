@@ -8,9 +8,9 @@
 //! 11, 9, 10, 12, and the frames 16 to 23 after them. Each copy whose name ends in `cut-inside`
 //! starts with the second packet. `tests/fixtures/generate.sh` says how each file is made.
 
-use crate::support::h264_field_pictures;
+use crate::h264_field_pictures::{assert_levels, stream};
 use crate::{decoded, error_of, fixture, frames, not_read, once, open};
-use seizurecheck_core::frame::{Frame, Pixels};
+use seizurecheck_core::frame::Frame;
 use seizurecheck_decode::{
     DecodeError, LeadingPictures, Presentation, PresentedVideo, StartTimecode, TimecodeSource,
 };
@@ -115,15 +115,6 @@ fn an_h264_recording_that_starts_at_a_low_frame_number_is_analysed_too() {
     );
 }
 
-/// The stream of field pictures a fixture holds.
-fn field_pictures(name: &str) -> h264_field_pictures::Stream {
-    h264_field_pictures::fixtures()
-        .into_iter()
-        .find(|(known, _)| *known == name)
-        .unwrap_or_else(|| panic!("{name} is no stream of field pictures"))
-        .1
-}
-
 #[test]
 fn an_h264_recording_in_field_pictures_is_analysed_from_its_first_recovery_point() {
     // Each P field lists 7 or 8 fields, more than the file holds up to the fourth frame.
@@ -131,43 +122,27 @@ fn an_h264_recording_in_field_pictures_is_analysed_from_its_first_recovery_point
     let (decoded, notes) = decoded(&format!("{name}.h264"));
     // No picture is shown before the first.
     assert!(!notes.start_left_out() && !notes.start_possibly_left_out());
-    let levels = field_pictures(name).levels();
-    assert_eq!(decoded.len(), levels.len());
-    let (width, height) = h264_field_pictures::SIZE;
-    for (index, (frame, (top, bottom))) in decoded.iter().zip(levels).enumerate() {
-        let Pixels::PlanarYCbCr8 { y, .. } = frame.pixels() else {
-            panic!("{name} gives samples of more than 8 bits");
-        };
-        assert_eq!(y.len(), width * height);
-        for (line, samples) in y.chunks(width).enumerate() {
-            let level = if line % 2 == 0 { top } else { bottom };
-            assert!(
-                samples.iter().all(|&sample| sample == level),
-                "{name}, frame {index}, line {line}"
-            );
-        }
-    }
+    assert_levels(name, &decoded, &stream(name).levels());
 }
 
 #[test]
 fn a_field_lost_after_a_recovery_point_ends_the_decoding() {
-    // Both fields of a frame have one frame number, so the numbers show no gap. FFmpeg drops the
-    // frame and logs that the next field lists a picture it does not hold. In the first two files the
-    // stream can still hold pictures from before the start then, and in the last it keeps one frame.
-    // In the second the message is about the bottom field of the frame that lost its top field.
-    for name in [
-        "damaged-h264-field-pictures-field-lost-at-the-start",
-        "damaged-h264-field-pictures-top-field-lost-at-the-start",
-        "damaged-h264-field-pictures-field-lost-later",
+    // Both fields of a frame have one frame number, so the numbers show no gap. Frame 1 has the
+    // number 2 and frame 5 the number 6. In the second file the bottom field of the frame that lost
+    // its top field is left alone.
+    for (name, field) in [
+        ("field-lost-at-the-start", "top field with frame number 2"),
+        (
+            "top-field-lost-at-the-start",
+            "bottom field with frame number 2",
+        ),
+        ("field-lost-later", "top field with frame number 6"),
     ] {
-        let (_, error) = error_of(&format!("{name}.h264"));
+        let (_, error) = error_of(&format!("damaged-h264-field-pictures-{name}.h264"));
         let DecodeError::Damaged { message, .. } = error else {
             panic!("{name} gives {error:?}");
         };
-        assert!(
-            message.contains("Missing reference picture"),
-            "{name}: {message}"
-        );
+        assert!(message.contains(field), "{name}: {message}");
     }
 }
 

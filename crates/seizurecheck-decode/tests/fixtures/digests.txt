@@ -165,6 +165,13 @@ refused  damaged-gif-behind-an-id3-tag.gif
 refused  damaged-gif-cut-before-its-last-frame.gif
 refused  damaged-gif-cut-inside-its-last-frame.gif
 refused  damaged-gif-without-its-trailer.gif
+refused  damaged-h264-field-and-frame-pictures-without-a-first-field-nothing-depends-on.h264
+refused  damaged-h264-field-and-frame-pictures-without-a-first-field.h264
+refused  damaged-h264-field-and-frame-pictures-without-a-second-field-nothing-depends-on.h264
+refused  damaged-h264-field-and-frame-pictures-without-a-second-field.h264
+refused  damaged-h264-field-and-frame-pictures-without-a-second-field.mp4
+refused  damaged-h264-field-and-frame-pictures-without-a-second-field.ts
+refused  damaged-h264-field-and-frame-pictures-without-the-last-field.h264
 refused  damaged-h264-field-pictures-field-lost-at-the-start.h264
 refused  damaged-h264-field-pictures-field-lost-later.h264
 refused  damaged-h264-field-pictures-top-field-lost-at-the-start.h264
@@ -366,6 +373,9 @@ d92a5edea7e47e159839ff7bebe49a625f726118fc7f8c5f884c6250d456d3da  h264-bursts-at
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
+1410fa87f84ea8024f69247fe81fbbc89f1611243f67b0113c2494b08184198c  h264-field-and-frame-pictures.h264
+f5021711af8be4e5724ae2621cbc6fe43f169e9cc4d63e123197f78869b0cc5b  h264-field-and-frame-pictures.mp4
+4cfdd1c5776593e1fda84749c06f114114ba3d07ab54b1744d56a03ff6156e83  h264-field-and-frame-pictures.ts
 0bd51dd42fdf9970bb2ad5f5f3f1803c883981a509d0bb8fdba8a0a5cc3a3703  h264-field-colours-tff.mp4
 7944b2f48c45626c0fce8300367cce1f625799c75ff58c9dac1ee8dd40de7251  h264-field-gamma-4.mp4
 451702009b30d0a5910fb305f97ff50ba7e3bbf56d094a2b3de525e415b4b916  h264-field-gamma-5.mp4
