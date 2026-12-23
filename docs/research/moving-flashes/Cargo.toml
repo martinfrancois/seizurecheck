@@ -1,0 +1,13 @@
+# Not part of the repository's workspace: CI neither builds nor tests it.
+[package]
+name = "moving-flashes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+seizurecheck-core = { path = "../../../crates/seizurecheck-core" }
+seizurecheck-decode = { path = "../../../crates/seizurecheck-decode" }
+seizurecheck-testgen = { path = "../../../crates/seizurecheck-testgen" }
+
+[workspace]
