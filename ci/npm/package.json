@@ -1,0 +1,13 @@
+{
+  "name": "seizurecheck-ci-tools",
+  "description": "The npm packages of the CI image. docs/agents/dependencies.md says how they are updated.",
+  "private": true,
+  "dependencies": {
+    "@fission-ai/openspec": "2.4.1"
+  },
+  "overrides": {
+    "skills": {
+      "tar": "8.1.9"
+    }
+  }
+}

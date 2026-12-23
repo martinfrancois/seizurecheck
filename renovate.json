@@ -102,7 +102,6 @@
     {
       "description": "An OpenSpec update may change the schema the project's own schema was forked from. The version bump does not rewrite it, so a person compares.",
       "matchDepNames": [
-        "npm:@fission-ai/openspec",
         "@fission-ai/openspec"
       ],
       "automerge": false,

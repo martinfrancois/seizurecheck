@@ -58,31 +58,54 @@ ENV CARGO_HOME=/var/cache/seizurecheck/cargo \
 WORKDIR /work
 CMD ["ci/check.sh"]
 
-# Full CI image used by local `ci/run` and Linux Part 0.
+# What `cargo xtask` needs to build the Linux release archives and to write the other release files.
+# .github/workflows/release.yml builds this stage, so no tool that only the checks use runs there:
+# docs/adr/0542-the-npm-packages-of-the-ci-image-are-locked-and-the-release-build-has-none.md
 # libclang-dev and pkg-config are what a build against the FFmpeg libraries needs: bindgen loads
 # libclang to read the C headers, and pkg-config finds the libraries. xz-utils is what
-# `cargo xtask fetch-ffmpeg` unpacks those libraries with. cargo-deny calls git to fetch the
-# advisory database. minisign checks the mise download below. agg draws the README's demo in
-# DejaVu Sans Mono (docs/demo/record.sh).
-FROM rust-toolchain AS full
+# `cargo xtask fetch-ffmpeg` unpacks those libraries with. `cargo xtask dist` reads the commit time
+# with git.
+FROM rust-toolchain AS release
 
 RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
-      fonts-dejavu-core \
       git \
       libclang-dev \
-      minisign \
       pkg-config \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
-
-ENV PATH=/usr/local/share/mise/shims:/usr/local/cargo/bin:$PATH
 
 # The release archive for Linux is built for musl, so that one file runs on any distribution
 # (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md). Only the
 # target of the image's own architecture is added: each release archive is built on a machine of
 # its architecture.
 RUN cd /opt/seizurecheck && rustup target add "$(uname -m)-unknown-linux-musl"
+
+# Cargo's download cache and build output live outside the mounted checkout, in
+# the two named volumes ci/run attaches, so a run leaves no files behind in the
+# repository and the next run starts warm. rustup's own files stay in
+# /usr/local/cargo, which is on PATH. The FFmpeg libraries that
+# `cargo xtask fetch-ffmpeg` unpacks go into the build volume for the same
+# reason, and stay there for the next run, which then needs no network for them.
+ENV CARGO_HOME=/var/cache/seizurecheck/cargo \
+    CARGO_TARGET_DIR=/var/cache/seizurecheck/target \
+    FFMPEG_DIR=/var/cache/seizurecheck/target/ffmpeg
+
+WORKDIR /work
+CMD ["ci/check.sh"]
+
+# Full CI image used by local `ci/run` and Linux Part 0.
+# cargo-deny calls git to fetch the advisory database. minisign checks the mise download below. agg
+# draws the README's demo in DejaVu Sans Mono (docs/demo/record.sh).
+FROM release AS full
+
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends \
+      fonts-dejavu-core \
+      minisign \
+ && rm -rf /var/lib/apt/lists/*
+
+ENV PATH=/usr/local/share/mise/shims:/opt/seizurecheck/ci/npm/node_modules/.bin:$PATH
 
 # mise signs the checksum list of every release with minisign. The key below is
 # minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:
@@ -107,25 +130,19 @@ RUN set -eu; \
     install -m 755 mise /usr/local/bin/mise; \
     rm mise SHASUMS256.txt SHASUMS256.txt.minisig
 
-# Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema and agg
+# Node, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg and the rest
 # come from mise.toml, the one place their versions are set. /work is where ci/run mounts the
-# repository.
+# repository. CARGO_HOME: what mise compiles stays in the image, not in the volume.
 ENV MISE_DATA_DIR=/usr/local/share/mise \
     MISE_TRUSTED_CONFIG_PATHS=/opt/seizurecheck:/work \
     MISE_YES=1 \
     OPENSPEC_TELEMETRY=0
 COPY mise.toml /opt/seizurecheck/mise.toml
-RUN cd /opt/seizurecheck && mise install && mise reshim
+RUN cd /opt/seizurecheck && CARGO_HOME=/usr/local/cargo mise install && mise reshim
 
-# Cargo's download cache and build output live outside the mounted checkout, in
-# the two named volumes ci/run attaches, so a run leaves no files behind in the
-# repository and the next run starts warm. rustup's own files stay in
-# /usr/local/cargo, which is on PATH. The FFmpeg libraries that
-# `cargo xtask fetch-ffmpeg` unpacks go into the build volume for the same
-# reason, and stay there for the next run, which then needs no network for them.
-ENV CARGO_HOME=/var/cache/seizurecheck/cargo \
-    CARGO_TARGET_DIR=/var/cache/seizurecheck/target \
-    FFMPEG_DIR=/var/cache/seizurecheck/target/ffmpeg
-
-WORKDIR /work
-CMD ["ci/check.sh"]
+# OpenSpec and every package it needs, at the versions and digests of the lockfile. npm runs no
+# script of a package.
+COPY ci/npm/package.json ci/npm/package-lock.json /opt/seizurecheck/ci/npm/
+RUN cd /opt/seizurecheck/ci/npm \
+ && npm ci --ignore-scripts --no-audit --no-fund --cache /tmp/npm \
+ && rm -rf /tmp/npm
