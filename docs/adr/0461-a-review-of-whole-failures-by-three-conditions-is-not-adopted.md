@@ -11,8 +11,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 Harmless motion can fail a rule set
-([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). Ten of the 24 harmless clips
-fail at least one. Seven attempts were not adopted. The last two passed every harmless clip and also
+([issue 37](https://github.com/martinfrancois/seizurecheck/issues/37)). Nine of the 24 harmless clips
+fail at least one. Seven attempts were not adopted. The last two passed scrolling credits and also
 the laser grid of Tears of Steel, which flashes.
 [Issue 397](https://github.com/martinfrancois/seizurecheck/issues/397) asks for a method that loses no
 flash.
@@ -39,7 +39,8 @@ built on `0af6333f`. Does seizurecheck adopt one?
 ## Decision Outcome
 
 Chosen option: "Keep every failure", because the form with two conditions passes two scenes that flash,
-and the form with three clears no harmless clip of the reference set.
+and the form with three clears none of the eight failing harmless clips of the reference set that were
+run. The ninth, a 4K clip, was not run.
 
 | Measured | Two conditions | Three conditions |
 | --- | --- | --- |
@@ -50,10 +51,11 @@ and the form with three clears no harmless clip of the reference set.
 | The other harmless clips that were run | fail as today | fail as today |
 | Nine failing cuts of films not used to build it | five pass | five pass |
 
-That the credits crawl has to clear was written down before the form with three conditions ran. The form
-is the closest so far, and its result on unseen films is a reason to look at it again. It is no reason
-to adopt it. The forms were changed after results were seen, and the hole in the second
-form was found only by a scene made for it, after every existing test had passed.
+That the credits crawl has to clear was written down before the form with three conditions ran. That
+form lost no flash it was tested on, so for hazards alone it is a candidate. It is not adopted because it
+does not clear the credits, because the hole in the second form was found only by a scene made for it
+after every existing test had passed, and because the third form has met few such scenes. The forms were
+changed after results were seen. martinfrancois can decide to take the third form further.
 
 ### Consequences
 
@@ -77,7 +79,7 @@ seizurecheck counts the transitions of each pixel, as today, and the report says
 balance.
 
 * Good, because every result stays.
-* Bad, because ten of the 24 harmless clips fail at least one rule set.
+* Bad, because nine of the 24 harmless clips fail at least one rule set.
 
 ### Clear a failure on the averaged picture and the motion
 

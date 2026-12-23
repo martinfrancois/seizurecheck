@@ -5,10 +5,10 @@ Measured on 2026-12-23 for [issue 397](https://github.com/martinfrancois/seizure
 Harmless motion can fail a rule set. The aim was a method that stops this and still fails
 everything that flashes.
 
-**No method is adopted, and no verdict changes.** The last form tried kept every flashing scene and
-clip it met, and cleared five of nine harmless cuts that were not used to build it. It clears none of
-the 24 harmless clips of the reference set. The form before it did clear the credits clip, and also
-passed two flashing scenes. [ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md)
+**No method is adopted, and no verdict changes.** The last form tried, form C, lost no flash that it
+was tested on, and cleared five of nine harmless cuts that were not used to build it. In the reference
+set it clears none of the eight failing harmless clips that were run. The form before it, form B,
+cleared the credits clip and also passed two flashing scenes. [ADR 0461](../adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md)
 records the decision.
 
 "Clears" on this page means that a failure of today is removed. It says nothing about a video beyond
@@ -19,8 +19,10 @@ that failure.
 - The [fourth attempt](motion-fourth-attempt.md) measured light over a region. It passes lights of 4
   pixels that are lit in turn.
 - The fifth to seventh attempts are in the comments of issue 37. The fifth used optical flow. The
-  sixth and seventh matched blocks of the picture. They passed every harmless clip, and also the
-  blurred laser grid of Tears of Steel at 210 s, whose beams look like lines of scrolling text.
+  sixth matched blocks of the picture. It cleared the credits under every rule set and the street pan
+  under all but WCAG, and left five other harmless clips failing. It lost the blurred laser grid of
+  Tears of Steel at 210 s under ITU-R and Trace, because the beams look like lines of scrolling text.
+  No form of the seventh kept the grid under both while the credits passed.
 - A sketch of the motion compensation in patent
   [JP2007193192A](https://patents.google.com/patent/JP2007193192A/en) cleared the credits and the
   street pan. Used alone it passes lights lit in turn.
@@ -53,7 +55,9 @@ the whole failure goes.
 1. **Averaged picture.** The mean over a box of 24 pixels breaks no luminance flash limit of any rule
    set, not only of the one that failed.
 2. **Motion.** In every frame at least 90% of the transitions at failing pixels lie in tiles of 48
-   pixels that a motion explains, forward and backward, within 16 code values. The picture must not
+   pixels that a motion explains. A motion explains a transition when the frame before, moved by it,
+   is within 16 code values and the one before that within 32. It explains a tile when two thirds of
+   the tile's transitions match, and then all of them count. The picture must not
    repeat along the motion within a third of a second, the period of three flashes a second, and must
    not have been in the same place within the last second. What is left must fit in a quarter of a
    WCAG field.
@@ -74,9 +78,12 @@ count, so a kept failure looks exactly as today.
 The method was not fixed before the data was seen. A reader should weigh the results with that in
 mind.
 
+Before form B, the notes said that no further form would follow. Form C did, because it can only keep
+more failures. A condition written down for it was that the credits clip still clears. It does not.
+
 | Form | Change | Why | Result |
 |---|---|---|---|
-| A | Conditions 1 and 2. The rest is added up over the whole failure. | Found in the table of the first idea, so the film cuts can't confirm it. | Clears nothing in the reference set. The credits clip is kept: its rest reaches 32.1% of a field over 7 s. |
+| A | Conditions 1 and 2. The rest is added up over the whole failure. | Found in the table of the first idea, so the film cuts can't confirm it. | Clears nothing in the reference set. The credits clip is kept: its rest reaches 32.1% of a field over 7 s. That run was stopped after three of its five failing rule sets. |
 | B | The rest is added up over each second. | A pixel fails through the second before it, not through the whole failure. Made after seeing the 32.1%. | Clears the credits clip under all five rule sets it fails. **Passes two scenes that flash.** Ruled out. |
 | C | Condition 3 is added. | Closes the hole of form B. It can only keep more. | Keeps all scenes. The credits clip is kept again. |
 
@@ -85,11 +92,14 @@ judge every frame.
 
 ## Results
 
-Form A to C ran inside seizurecheck, on a
-[prototype, kept as a tag,](https://github.com/martinfrancois/seizurecheck/tree/research/motion-eighth-attempt) with
-the scripts that made the scenes. It is off unless an environment variable turns it on, and it is not
-for merge. Form C only adds a condition to form B, so a failure that B keeps, C keeps too. Rows that
-name only form B follow for C from this, and were not run for C.
+Forms A to C ran inside a prototype, kept under the tag
+[`research/motion-eighth-attempt`](https://github.com/martinfrancois/seizurecheck/tree/research/motion-eighth-attempt)
+with the scripts that made the scenes. The tag holds form C. Form B is the same without condition 3.
+The prototype is off unless an environment variable turns it on, and it is not for merge.
+
+Condition 3 is tested only once the other two hold, so a failure that B keeps, C keeps too. Rows that
+name only form B follow for C in this direction alone. Whether C also clears what B clears in those
+rows was not measured.
 
 ### What has to keep failing
 
@@ -102,7 +112,7 @@ name only form B follow for C from this, and were not run for C.
 | Tears of Steel, 17,620 frames | B | 202 of 206 failures kept. The laser grid between 204 and 216 s keeps every failure under all six rule sets. |
 | Fine dots that pan and flicker between code values 240 and 224, or between 255 and 213 in steps of 14 | B | **Both pass all six rule sets. Both fail them today.** |
 | The same two, and four variants: half the dots steady, a slower pan, smaller steps, a third of the frame | C | Every failure kept |
-| Two flashes in one WCAG field, each made to be seen by another condition, in a crawl | C | Kept in all five sizes tried, by 27 to 32% against a limit of 25%. The attack failed, but not by much. |
+| Two flashes in one WCAG field, each made to be seen by another condition, in a crawl | C | Kept in all five tries. Condition 1 kept the first. The other four were kept by 27 to 32% against a limit of 25%, so not by much. |
 
 The four failures of Tears of Steel that form B clears are at 162.0 to 163.3 s (Trace) and at 450.7,
 711.6 and 712.0 to 713.8 s (WCAG). Their frames show a moving camera over a scene with steady light,
@@ -115,7 +125,7 @@ to frame. Near white it is 26 cd/m2, and small steps add up.
 
 ### Harmless clips of the reference set
 
-Ten of the 24 clips fail at least one rule set today. No form makes another clip fail.
+Nine of the 24 clips fail at least one rule set today. No form makes another clip fail.
 
 | Clip | Form B | Form C |
 |---|---|---|
@@ -128,12 +138,11 @@ Ten of the 24 clips fail at least one rule set today. No form makes another clip
 | Dog cart, 1947 | Kept by 1 | Kept |
 | Sea waves at a pier | Kept by 2 | Kept |
 | Big Buck Bunny, forest, 2160p | Not run | Not run |
-| Cosmos Laundromat, 4K, 10 bit | Not run | Not run |
 
 ### Films not used to build the method
 
-Cuts of 7 to 12 s, mostly of end credits. Fourteen were made and nine fail today. The Sintel and
-Elephants Dream credits had been read with form A before, but no value was set from them.
+Cuts of 7 to 12 s, mostly of end credits. Fourteen were made and nine fail today. Credits of Sintel,
+Elephants Dream and Big Buck Bunny had been read with form A before, but no value was set from them.
 
 | Cut | Fails today | Form B and form C |
 |---|---|---|
@@ -146,11 +155,12 @@ Elephants Dream credits had been read with form A before, but no value was set f
 ### Cost
 
 The review is a prototype and nothing in it was tuned for speed. On a shared machine, form B took the
-credits clip from 1.7 s to 84 s and Tears of Steel from 140 s to 1,452 s. Form C adds to that.
+credits clip from 1.7 s to 84 s and Tears of Steel from 140 s to 1,452 s. Form C took 203 s for the
+credits clip, next to other work on the machine.
 
 ## What blocks a method
 
-1. **Fine text shimmers.** The credits move 3.75 pixels a frame. Their thin strokes meet the pixel grid
+1. **Fine text shimmers.** The credits move 3.75 pixels a frame in a picture 1,280 pixels wide. Their thin strokes meet the pixel grid
    at another place each frame, so followed along the motion their light really changes. That covers up
    to 31.8% of a WCAG field and 15% of the frame. Condition 3 can't tell it from fine detail that
    flickers. Without condition 3, detail that flickers passes.
@@ -159,6 +169,19 @@ credits clip from 1.7 s to 84 s and Tears of Steel from 140 s to 1,452 s. Form C
    condition 1 keeps most pans.
 3. **No text decides the hard cases.** Lights lit in turn and a repeating picture that moves can give
    the same frames ([ADR 0178](../adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md)).
+
+## Why form C is not adopted
+
+Form C broke no condition on flashes, so on that ground alone it is a candidate. The notes say so too.
+It is still not adopted here, for four reasons:
+
+- It clears no failing harmless clip of the reference set that was run.
+- The credits crawl, the clearest case of issue 37, had to clear and does not.
+- The hole in form B passed every test of the repository. Form C met only the flicker scenes made for
+  that hole and one more kind of attack, and kept that one by small margins.
+- It did not run itself on the flashing files or on a whole film.
+
+Whether to take it further is a choice for martinfrancois.
 
 ## What would settle it
 
@@ -173,10 +196,10 @@ credits clip from 1.7 s to 84 s and Tears of Steel from 140 s to 1,452 s. Form C
 
 ## What was not measured
 
-- The two 4K clips, HDR content and content with a stated display gamma. The prototype never clears
+- The two 4K clips, of which one fails today, HDR content and content with a stated display gamma. The prototype never clears
   the last two.
-- Form C on the four flashing files, on the whole of Tears of Steel and on the 27 scenes. See above why
-  form B covers them.
+- Form C on the four flashing files, on the whole of Tears of Steel, on the 27 scenes and on seven of
+  the harmless clips. What it keeps there follows from form B. What it clears there is not known.
 - Footage of real screens or signs whose moving text flickers. Only generated scenes hold that case.
 - The Ofcom curve is worked out from the light of an equal grey, which is an approximation for
   coloured pixels.
