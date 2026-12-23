@@ -1,8 +1,8 @@
 //! The command line: what the user asked for, or why the request can't be run.
 //!
 //! clap parses the options. Its own `--help` and `--version` are switched off, because each of
-//! them must end the run with code 3 when another argument comes with it: `seizurecheck --help
-//! video.mp4` must never look like a check that printed nothing. Why:
+//! them, like `--self-test`, must end the run with code 3 when another argument comes with it:
+//! `seizurecheck --help video.mp4` must never look like a check that printed nothing. Why:
 //! `docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md`.
 
 use std::ffi::OsString;
@@ -28,6 +28,8 @@ pub enum Request {
     Help,
     /// Print the name and version.
     Version,
+    /// Check the reference clips built into the program.
+    SelfTest,
     /// Check a file. Boxed, because on Windows a path is larger and the variant would make every
     /// `Request` over 200 bytes.
     Check(Box<Check>),
@@ -103,6 +105,10 @@ pub enum Destination {
     name = "seizurecheck",
     disable_help_flag = true,
     disable_version_flag = true
+)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag of the command line is a field of its own"
 )]
 struct Arguments {
     /// The video file or animated image to check.
@@ -197,6 +203,13 @@ struct Arguments {
     /// Print the name and version. Takes no other argument.
     #[arg(short = 'V', long, exclusive = true)]
     version: bool,
+
+    /// Check the short reference clips built into this program and say whether it gives the
+    /// expected verdicts on this machine. Exits with 0 when all match, 1 when one does not and 3
+    /// when the self-test could not finish. It says nothing about any other video. Takes no other
+    /// argument.
+    #[arg(long, exclusive = true)]
+    self_test: bool,
 }
 
 /// Reads the arguments that follow the program name.
@@ -211,11 +224,18 @@ pub fn parse(arguments: &[OsString]) -> Request {
             refused("--version takes no other argument, so nothing was checked")
         };
     }
-    if options.any(|arg| arg == "--help" || arg == "-h") {
+    if options.clone().any(|arg| arg == "--help" || arg == "-h") {
         return if arguments.len() == 1 {
             Request::Help
         } else {
             refused("--help takes no other argument, so nothing was checked")
+        };
+    }
+    if options.any(|arg| arg == "--self-test") {
+        return if arguments.len() == 1 {
+            Request::SelfTest
+        } else {
+            refused("--self-test takes no other argument, so nothing was checked")
         };
     }
     let parsed = match Arguments::try_parse_from(
@@ -301,7 +321,7 @@ fn clap_refusal(arguments: &[OsString], mut error: clap::Error) -> String {
     // with the suggestion or omit a required companion such as --distance.
     if let Some(ContextValue::String(flag)) = error.get(ContextKind::SuggestedArg) {
         let usage = match flag.as_str() {
-            "--help" | "--version" => format!("Usage: seizurecheck {flag}").into(),
+            "--help" | "--version" | "--self-test" => format!("Usage: seizurecheck {flag}").into(),
             _ => Arguments::command().render_usage(),
         };
         error.insert(ContextKind::Usage, ContextValue::StyledStr(usage));
