@@ -17,6 +17,8 @@ updates the setting's row here in the same pull request.
 | General, Pull Requests | "Always suggest updating pull request branches" on | The ruleset requires a branch that is up to date with `main`, and this shows the button that updates it |
 | General, Pull Requests | "Allow auto-merge" on | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) allows auto-merge, because the ruleset holds it until the checks pass. An agent arms it only when it may merge ([ADR 0416](../adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)) |
 | Rules, Rulesets | "Required merge checks" on the default branch | [ADR 0295](../adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md) has every rule. Its three required checks are the names the job `check` of `ci.yml` gets from its matrix, so renaming the job or a matrix entry needs the same change in the ruleset. The jobs `Part <n> on <os>` are not required: `Check on <os>` passes only when each of them passed ([ADR 0373](../adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md)). When only Markdown changed, `Check on macos-15` and `Check on windows-2025` pass without a part ([ADR 0464](../adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md)). On a draft the same two fail ([ADR 0470](../adr/0470-a-draft-pull-request-is-checked-on-linux-only.md)). When a release changes only the version and the changelog, all three pass without a part ([ADR 0471](../adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)) |
+| Rules, Rulesets | "Protect version tags" on `refs/tags/v*`: no update, no deletion, nobody exempt, creation allowed | release-please creates the tag with the draft release. The tag of a published release never moves ([ADR 0541](../adr/0541-a-published-release-and-its-tag-never-change.md)), and the HTML report links the decision records at it |
+| General, Releases | Release immutability on | `release.yml` fills a draft, publishes it once and fails when the published release is not immutable ([ADR 0541](../adr/0541-a-published-release-and-its-tag-never-change.md)). GitHub does not report v0.2.0 and v0.2.1 as immutable, so their files are not locked |
 | Advanced Security | Private vulnerability reporting on | `SECURITY.md` and the issue forms link the form at `/security/advisories/new` |
 | Advanced Security | Dependency graph and Dependabot alerts on | `vulnerabilityAlerts` in `renovate.json`: Renovate reads the alerts to open security pull requests, and it needs both settings for that |
 | Advanced Security | Dependabot security updates off | Renovate opens the security pull requests, so they follow `renovate.json` |
@@ -34,9 +36,6 @@ Wiki and projects are off. Nothing in the repository uses them.
 The ruleset has no merge queue. GitHub offers one only to repositories that an organization owns,
 and martinfrancois's personal account owns this one
 ([ADR 0417](../adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md)).
-
-Whether a published release and its tag can still be changed is open in
-[issue 438](https://github.com/martinfrancois/seizurecheck/issues/438).
 
 ## Read them
 
@@ -62,6 +61,12 @@ gh api graphql -f query='{repository(owner: "martinfrancois", name: "seizurechec
 gh api "repos/$repo/rulesets/$(gh api "repos/$repo/rulesets" \
   --jq '.[] | select(.name == "Required merge checks") | .id')"
 # the ruleset of ADR 0295
+gh api "repos/$repo/rulesets/$(gh api "repos/$repo/rulesets" \
+  --jq '.[] | select(.name == "Protect version tags") | .id')" \
+  --jq '{enforcement, include: .conditions.ref_name.include, rules: [.rules[].type], bypass_actors}'
+# "active", ["refs/tags/v*"], ["update","deletion"] in either order, and no bypass actors
+gh api "repos/$repo/immutable-releases" --jq .enabled
+# true
 gh api "repos/$repo/private-vulnerability-reporting"
 # {"enabled":true}
 gh api "repos/$repo/dependency-graph/sbom" --jq .sbom.name
