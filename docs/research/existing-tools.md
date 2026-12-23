@@ -233,7 +233,7 @@ should be.
     How seizurecheck uses it is described in [Trace test media](trace-test-media.md).
   - [pseGuidelines](https://github.com/traceRERC/pseGuidelines): the 2024 proposal
     (`pseGuidelines.md`, CC BY 4.0) and the original text from the paper (`guidelinesFromPaper.md`,
-    CC BY-ND 4.0), created 2024-01-24, last commit 48d0c20 on 2024-12-17. Digest: [Trace 2024
+    CC BY-ND 4.0), created 2024-01-24, read at commit 48d0c20 of 2024-12-17. Digest: [Trace 2024
     proposal](../standards/trace-2024-proposal.md).
 - Papers: Jordan and Vanderheiden 2024, the gap analysis behind the proposal
   ([ACM](https://doi.org/10.1145/3694790),
