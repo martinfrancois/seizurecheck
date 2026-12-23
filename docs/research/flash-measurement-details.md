@@ -78,13 +78,15 @@ Short names used in the tables:
 | WCAG glossary | "adding up the contiguous area that is flashing simultaneously within any 10 degree angle of view" | VERIFIED |
 | Trace proposal | Areas are added when they transition "in the same direction within 20 ms" | VERIFIED |
 | IRIS | Gate on `countNonZero(diff) >= 25%` of the frame, then a whole-frame mean. An optional resize is off by default (proportion 0.2 when enabled) | VERIFIED |
-| Luma paper | A box filter before analysis so fine checkerboards are ignored; a 10° sliding window (160 x 120 at 480 x 360). A test checkerboard of 15 x 11 px squares passed | VERIFIED |
+| Luma paper | A box filter before analysis so fine checkerboards are ignored; a 10° sliding window (160 x 120 at 480 x 360). A test checkerboard of 15 x 11 px squares passed. By the paper's own window these are about 0.9 degree. The paper takes 16 x 12 px for 0.1 degree and does not state the size of the filter | VERIFIED |
 | [FFmpeg `vf_photosensitivity.c`](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/vf_photosensitivity.c) | `GRID_SIZE 8` cell averages | VERIFIED |
 | [Vidcheck patent US10911797B2](https://patents.google.com/patent/US10911797B2/en) | Averages over a grid of sub-areas; "the actual number of sub-areas is not particularly significant" | VERIFIED |
 
-- Best-supported reading: per-pixel transition counts after a low-pass filter sized to 0.1° (Luma's
-  approach to the WCAG fine-pattern exception).
-- No published value for: Harding's analysis resolution or filter kernel.
+- Best-supported reading: per-pixel transition counts after a low-pass filter sized to 0.1°, the size
+  the WCAG fine-pattern exception names. Luma filters for the same exception, but its paper sizes the
+  exempted squares at about 1° by its own 10° window (page 7).
+- No published value for: Harding's analysis resolution or filter kernel, and the size of Luma's
+  filter.
 
 ## 4. Motion, noise and grain
 
