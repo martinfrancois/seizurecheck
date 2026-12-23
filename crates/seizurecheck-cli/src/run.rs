@@ -64,10 +64,20 @@ pub fn main(arguments: &[OsString]) -> u8 {
     }
 }
 
-/// Prints help or the version: exit code 0 once all of it is out, else 2.
-fn print(text: &str) -> u8 {
-    let mut out = io::stdout().lock();
+/// Writes `text` to `out`, standard output, all of it unless the reader stops early. A reader
+/// that has gone, as `head` has once it printed its lines, took all it wanted, so that is no
+/// failure. Windows reports it as the same kind of error. Why:
+/// `docs/adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md`.
+fn write_out(out: &mut impl io::Write, text: &str) -> io::Result<()> {
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        written => written,
+    }
+}
+
+/// Prints help or the version: exit code 0 once all of it is out or its reader has gone, else 2.
+fn print(text: &str) -> u8 {
+    match write_out(&mut io::stdout().lock(), text) {
         Ok(()) => EXIT_PASS,
         Err(error) => {
             let _ = writeln!(
@@ -2514,8 +2524,7 @@ fn write_everything(
             colour
         };
         let mut out = anstream::AutoStream::new(stdout, colour);
-        out.write_all(text.as_bytes())
-            .and_then(|()| out.flush())
+        write_out(&mut out, &text)
             .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
     })();
     if result.is_err() {
