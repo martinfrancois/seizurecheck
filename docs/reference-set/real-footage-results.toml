@@ -139,12 +139,12 @@ trace = { verdict = "pass", analysis_version = 4 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
 
 [clips."bouncing-beach-ball.png"]
-iso-9241-391 = { verdict = "pass", analysis_version = 6 }
-itu-r-bt1702 = { verdict = "pass", analysis_version = 6 }
-nhk-jba = { verdict = "pass", analysis_version = 6 }
-ofcom = { verdict = "pass", analysis_version = 6 }
-trace = { verdict = "pass", analysis_version = 4 }
-wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
+iso-9241-391 = { verdict = "pass", analysis_version = 7 }
+itu-r-bt1702 = { verdict = "pass", analysis_version = 7 }
+nhk-jba = { verdict = "pass", analysis_version = 7 }
+ofcom = { verdict = "pass", analysis_version = 7 }
+trace = { verdict = "pass", analysis_version = 5 }
+wcag-2-3-1 = { verdict = "pass", analysis_version = 6 }
 
 [clips."car-park-portrait-25fps.mpg"]
 iso-9241-391 = { verdict = "pass", analysis_version = 6 }
@@ -187,12 +187,12 @@ trace = { verdict = "pass", analysis_version = 4 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
 
 [clips."jwst-structure.gif"]
-iso-9241-391 = { verdict = "pass", analysis_version = 6 }
-itu-r-bt1702 = { verdict = "pass", analysis_version = 6 }
-nhk-jba = { verdict = "pass", analysis_version = 6 }
-ofcom = { verdict = "pass", analysis_version = 6 }
-trace = { verdict = "pass", analysis_version = 4 }
-wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
+iso-9241-391 = { verdict = "pass", analysis_version = 7 }
+itu-r-bt1702 = { verdict = "pass", analysis_version = 7 }
+nhk-jba = { verdict = "pass", analysis_version = 7 }
+ofcom = { verdict = "pass", analysis_version = 7 }
+trace = { verdict = "pass", analysis_version = 5 }
+wcag-2-3-1 = { verdict = "pass", analysis_version = 6 }
 
 [clips."lucy-dinkinesh-approach-10fps.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 6 }
@@ -203,12 +203,12 @@ trace = { verdict = "pass", analysis_version = 4 }
 wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
 
 [clips."lucy-dinkinesh-approach.avif"]
-iso-9241-391 = { verdict = "pass", analysis_version = 6 }
-itu-r-bt1702 = { verdict = "pass", analysis_version = 6 }
-nhk-jba = { verdict = "pass", analysis_version = 6 }
-ofcom = { verdict = "pass", analysis_version = 6 }
-trace = { verdict = "pass", analysis_version = 4 }
-wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
+iso-9241-391 = { verdict = "pass", analysis_version = 7 }
+itu-r-bt1702 = { verdict = "pass", analysis_version = 7 }
+nhk-jba = { verdict = "pass", analysis_version = 7 }
+ofcom = { verdict = "pass", analysis_version = 7 }
+trace = { verdict = "pass", analysis_version = 5 }
+wcag-2-3-1 = { verdict = "pass", analysis_version = 6 }
 
 [clips."lucy-spacecraft-portrait.mp4"]
 iso-9241-391 = { verdict = "pass", analysis_version = 6 }
@@ -339,12 +339,12 @@ trace = { verdict = "pass", analysis_version = 4 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 5 }
 
 [clips."simple-animated-clock.webp"]
-iso-9241-391 = { verdict = "pass", analysis_version = 6 }
-itu-r-bt1702 = { verdict = "pass", analysis_version = 6 }
-nhk-jba = { verdict = "pass", analysis_version = 6 }
-ofcom = { verdict = "pass", analysis_version = 6 }
-trace = { verdict = "pass", analysis_version = 4 }
-wcag-2-3-1 = { verdict = "pass", analysis_version = 5 }
+iso-9241-391 = { verdict = "pass", analysis_version = 7 }
+itu-r-bt1702 = { verdict = "pass", analysis_version = 7 }
+nhk-jba = { verdict = "pass", analysis_version = 7 }
+ofcom = { verdict = "pass", analysis_version = 7 }
+trace = { verdict = "pass", analysis_version = 5 }
+wcag-2-3-1 = { verdict = "pass", analysis_version = 6 }
 
 [clips."sintel-cave-dark.mkv"]
 iso-9241-391 = { verdict = "pass", analysis_version = 6 }
@@ -565,15 +565,15 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 5 }
 "big-buck-bunny-forest-2160p60.mp4" = "802d508601433cde28a7b5979d34bb531caab9a82d15dad6fc68398f09acbb07"
 "big-buck-bunny-meadow-1080p60.mp4" = "4966e8334093706f5b5b41d8d6c45e2ea1fad258e44c1be12f449bfb0ebdcc49"
 "bird-720p.webm" = "cce9389077e373c875524f1bd270972e64ad919b4c3dd333bff7ae9289eeaf3f"
-"bouncing-beach-ball.png" = "0774531bd100ada1dacf2191703c24dcb6f00fb2dacffc262a287314a59fa4a5"
+"bouncing-beach-ball.png" = "363cd59e37a74dab6020b38c1bec70a7b3156b98af6d99ff2a37a15ed3bc293b"
 "car-park-portrait-25fps.mpg" = "f66eddd626089a1618fa792f7ab7aa7d70c8cf258149f23569e6dc9ff92b9627"
 "cosmos-laundromat-4k-10bit.mp4" = "a4e12d9481bafc4d66e7a431dfad9e1afaa6880503dec60c410fb89ed52cc207"
 "dog-cart-1947-4x3.mpg" = "30d84f9a9ba09ccbf8488200b767c66e97309a08550542f198dee63ad415c627"
 "fence-line-prairie.webm" = "af09f067bd7d5be7f828279dda528c3ab69d0d46a29f54ec4706f963d7aefc8d"
 "iss-lab-interlaced-sd.mpg" = "78eaf37b68f8c8263c2813c2fc602b7d84d46a235136900fd50d01699ead76b8"
-"jwst-structure.gif" = "9ccb4d743581a043ed6d562c59a231f59bf44f4625db9b18039570d044253367"
+"jwst-structure.gif" = "9453279956b0af0923ee7257a8fc41bfab290efd8c011578ec193c5809bfe556"
 "lucy-dinkinesh-approach-10fps.mp4" = "5a82840adc8db762f17c4d60b262d9618728ff696b4e145a486b05209c3727a0"
-"lucy-dinkinesh-approach.avif" = "c8ee9b1dd9b09f9a55b2a3810f054de949c94682315a27aede4b7c95102a327a"
+"lucy-dinkinesh-approach.avif" = "60abb4bf8c6a05864032d0f435b59b39addad86a75b065e8eff6c1642a6b0836"
 "lucy-spacecraft-portrait.mp4" = "bc3a473cc96c7448977ab0c355ac364b38599806e4f631f7b35947b85c95b295"
 "luma-test_case_1.mp4" = "a45825f5f71b76d48602a6417a91cf029b73f3738f51537bb7715d023fdc65d4"
 "luma-test_case_10.mp4" = "8a08f283125607f5ec4202ecfde5430acb229f7882270b291f1e2008281ee807"
@@ -590,7 +590,7 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 5 }
 "luma-test_case_8.mp4" = "5ac203c36d6a56472e4728c3817e71e470c7a84ea1c6530bcdf74bdba6380f54"
 "luma-test_case_9.mp4" = "ded1e9fcab8e8aa47d06d2c73a2269272f2d54c8d4dcfdf323b211ba540d24f0"
 "sea-waves-pier.webm" = "d90a675f64c9e678f40366fbe69aae3894c036256608766c43dae18706c26df6"
-"simple-animated-clock.webp" = "c77038f6a3844909416fa081b9de08f359a5632840fc40a2d11b7d2999ee2c5a"
+"simple-animated-clock.webp" = "bfec64493f29692fe886d493bc5cc6c328c51d24fdd9eadb6f016d5eb6c96785"
 "sintel-cave-dark.mkv" = "0ee23e99bd4a53ca3208f7cae3dfe7bbbb5fe8ad8a7877cfb4577bfa99f44ead"
 "sintel-credits-slow-fade.mkv" = "713eeea48acdedf0c2964bb2f6d0ad820146bc448debbebd43ea6808eb4df5e3"
 "tears-of-steel-bridge-daylight.mov" = "3ff42833c0d93150b3bc4d244110cc9191cb311492ccb8e0864adba4b3239df0"
