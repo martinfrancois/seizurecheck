@@ -40,7 +40,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::OfcomAnnex1,
-        5,
+        6,
         "878728406561f542179c734b0784ca30bceb7345072721a789a4c5091bfdc4ba",
     ),
     (
@@ -50,7 +50,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::Iso9241_391,
-        5,
+        6,
         "7afcd7782f52fc34961fac704147654c6c3c77da05257eb16e3c756f03971d3e",
     ),
     (
