@@ -52,17 +52,20 @@ The class is a property of the lenient reading in
 a match without a wildcard, so a new lenient reading has to be placed in it:
 
 * The stricter side: the leading-edge allowance read for either direction
-  (`pacing-follows-from-the-count`, `ofcom-pacing-follows-from-the-count`), Ofcom's 9 frames read
-  as 360 ms (`nine-frames-are-360-ms`), a flash that counts wherever its object moves
+  (`pacing-follows-from-the-count`, `ofcom-pacing-follows-from-the-count`), Ofcom's 9 frames read as
+  360 ms (`nine-frames-are-360-ms`), a flash that counts wherever its object moves
   (`a-flash-that-moves-counts`), since no text says whether each change must be in the same place
-  ([ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)), ITU-R's pattern areas
-  read into the NHK/JBA text (`nhk-jba-pattern-numbers-from-itu-r`), a pattern over a
-  recommendation as a failure (`pattern-recommendation-is-a-failure`), changing tiles counted
-  toward the stationary limit (`changing-tiles-count-toward-the-stationary-limit`), the
-  relaxed duration from the start of the second (`relaxed-duration-from-the-start-of-the-second`),
-  and a pixel's last direction that expires after the counting window
-  (`runs-in-a-half-open-second`), the stricter of two limits no text gives, as
-  [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md) decided.
+  ([ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)), an inversion of the
+  NHK/JBA guideline that counts however long it takes (`an-inversion-counts-however-long-it-takes`),
+  since the guideline gives no time for one ([ADR
+  0530](0530-an-inversion-counts-however-long-it-takes.md)), ITU-R's pattern areas read into the
+  NHK/JBA text (`nhk-jba-pattern-numbers-from-itu-r`), a pattern over a recommendation as a failure
+  (`pattern-recommendation-is-a-failure`), changing tiles counted toward the stationary limit
+  (`changing-tiles-count-toward-the-stationary-limit`), the relaxed duration from the start of the
+  second (`relaxed-duration-from-the-start-of-the-second`), and a pixel's last direction that
+  expires after the counting window (`runs-in-a-half-open-second`), the stricter of two limits no
+  text gives, as [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md)
+  decided.
 * No stricter side: the red share in BT.709 primaries, and the three pattern-scan readings
   (`held-textured-stripes`, `held-dot-rectangle`, `bounded-flat-stripe-turns`), which are choices
   of how to measure; and the

@@ -1,6 +1,7 @@
 //! The state of one rule set: the failures and warnings it has found so far, the steps it
 //! takes for each frame a counting stage has counted, and the scene changes it tracks.
 
+use crate::bands::Bands;
 use crate::flash::admission::FrameSize;
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, Edge, FrameNumber};
@@ -9,7 +10,7 @@ use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, PACING_FRAMES, Ru
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::moving::MovingFlashState;
 use crate::flash::moving_count::{Moment, MovingFlashes, Part};
-use crate::flash::scene::SceneChanges;
+use crate::flash::scene::{SceneChanges, StrongTurns};
 use crate::pattern::PatternRuleState;
 use crate::photometry::{PhotometricModel, RedTest};
 use crate::rule_set::{
@@ -23,7 +24,7 @@ use super::counting::{Counted, CountedFrame};
 use super::marking::Marking;
 use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans, union};
-use super::stages::{PhotometryStage, detection_for};
+use super::stages::{DetectionStage, PhotometryStage, detection_for};
 use super::tier::{RedOverlap, TierState};
 
 /// One kind of flash under one rule set, with the failures found so far.
@@ -64,6 +65,9 @@ pub(super) struct SceneState {
     pub(super) rule: SceneChangeRule,
     /// The index of the detection stage of the transitions it counts.
     pub(super) detection: usize,
+    /// The index of the stage of the transitions between turning points,
+    /// when the rule counts slow inversions.
+    pub(super) turns: Option<usize>,
     pub(super) changes: SceneChanges,
     pub(super) spans: Spans,
     pub(super) counts: Counts,
@@ -72,9 +76,49 @@ pub(super) struct SceneState {
     pub(super) largest: u64,
     /// Pre-accumulated `(frame, rising, falling)` counts computed inside `measure_and_detect_fused`.
     pub(super) fused_counts: Option<(FrameNumber, u64, u64)>,
+    /// The strong transitions between turning points that a batch found,
+    /// with the number of the frame. They are `None` where they are no
+    /// scene change.
+    pub(super) fused_turns: Option<(FrameNumber, Option<StrongTurns>)>,
 }
 
 impl SceneState {
+    /// The strong transitions between turning points of frame `number`, or
+    /// `None` when they are known to be too few for a scene change or the
+    /// rule does not ask.
+    fn strong_turns(
+        &mut self,
+        number: FrameNumber,
+        frame_pixels: u64,
+        detections: &[DetectionStage],
+        photometries: &[PhotometryStage],
+        bands: &Bands,
+    ) -> Option<StrongTurns> {
+        let turns = self.turns?;
+        if let Some((of, turns)) = self.fused_turns.take()
+            && of == number
+        {
+            return turns;
+        }
+        let detection = &detections[detection_for(detections, turns)];
+        if !detection.any_transition {
+            return None;
+        }
+        if let Some([rising, falling]) = detection.dir_counts {
+            let pixels = u64::try_from(rising + falling).expect("a pixel count fits in 64 bits");
+            if !self.changes.is_most_of_the_frame(pixels, frame_pixels) {
+                return None;
+            }
+        }
+        let luminance = photometries[detection.photometry].luminance.now();
+        let band_any = detection.band_any_slice();
+        let (transitions, origins) = (&detection.transitions, &detection.origins);
+        Some(
+            self.changes
+                .turns_of_frame(transitions, band_any, origins, luminance, bands),
+        )
+    }
+
     /// Takes the newest frame into `largest` and returns the area of its
     /// failure, or `None` while the count is not over the limit.
     /// `scene_change_pixels` is the frame's own scene change.
@@ -1375,47 +1419,54 @@ impl Analyzer {
             let Some(scene) = &mut rule.scene else {
                 continue;
             };
+            let turns = scene.strong_turns(
+                number,
+                newest.frame_pixels,
+                &self.detections,
+                &self.photometries,
+                &self.bands,
+            );
             let detection = &self.detections[detection_for(&self.detections, scene.detection)];
-            let luminance = self.photometries[detection.photometry].luminance.now();
             // A frame without a transition is no scene change.
-            let taking_part = if let Some((fused_frame, rising, falling)) = scene.fused_counts
+            let counts = if !detection.any_transition {
+                (0, 0)
+            } else if let Some((fused_frame, rising, falling)) = scene.fused_counts
                 && fused_frame == number
             {
-                detection.any_transition.then(|| {
-                    scene.changes.record_counts(
-                        rising,
-                        falling,
-                        newest.frame_pixels,
-                        number,
-                        newest.window_from,
-                    )
-                })
+                (rising, falling)
             } else {
-                detection.any_transition.then(|| {
-                    scene.changes.record(
-                        &detection.transitions,
-                        detection.band_any_slice(),
-                        &detection.origins,
-                        luminance,
-                        newest.frame_pixels,
-                        number,
-                        newest.window_from,
-                        &self.bands,
-                    )
-                })
+                scene.changes.count_frame(
+                    &detection.transitions,
+                    detection.band_any_slice(),
+                    &detection.origins,
+                    self.photometries[detection.photometry].luminance.now(),
+                    &self.bands,
+                )
             };
+            let taking_part = scene.changes.record(
+                counts,
+                turns,
+                newest.frame_pixels,
+                number,
+                [
+                    self.clock.oldest_within(detection.lookback, Edge::Inside),
+                    newest.window_from,
+                ],
+            );
             let found = Found {
                 kind: FlashKind::Luminance,
                 clause: scene.rule.clause,
                 limit: Limit::SceneChanges,
                 transitions: scene.rule.run_limit + 1,
             };
-            let area = scene.track_area(newest.window_from, taking_part.flatten());
+            let area = scene.track_area(newest.window_from, taking_part);
             let lenient = |pixels| {
                 let lenient = LenientOutcome::of_frame(&rule.evaluated, |readings| {
-                    scene
-                        .changes
-                        .are_over_the_limit_under(newest.window_from, run_readings(readings))
+                    scene.changes.are_over_the_limit_under(
+                        newest.window_from,
+                        run_readings(readings),
+                        readings.contains(LenientReading::SlowInversionsLeftOut),
+                    )
                 });
                 newest.failure(found, pixels, whole_frame, lenient)
             };
