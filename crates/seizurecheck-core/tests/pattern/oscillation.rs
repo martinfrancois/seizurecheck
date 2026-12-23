@@ -15,8 +15,8 @@ use seizurecheck_core::viewing_condition::{Length, Screen, ViewingCondition};
 use seizurecheck_testgen::pattern::{Motion, Pattern, PatternLayer, Shape};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames_ending,
-    drawn_by_key, drawn_by_key_analysis, drawn_by_key_frames, drawn_columns,
+    ALL_FAIL, ALL_PASS, Ending, Layered, Verdicts, WITH_A_PATTERN_RULE, analyse_frames,
+    analyse_frames_ending, drawn_by_key, drawn_by_key_analysis, drawn_by_key_frames, drawn_columns,
     drawn_columns_analysis, fill_row_from, found, from_3_2_picture_heights, largest, layer,
     on_four_threads, rect, repeat_first_row, warning_kinds,
 };
@@ -486,13 +486,28 @@ fn bands_that_move_an_eighth_of_a_pixel_opposite_ways_are_not_seen() {
     assert_eq!(found, ALL_PASS);
 }
 
-/// What the rule sets find in upright stripes with a period of 20 pixels over columns 112 to
-/// 651, 28.1% of the frame, on a grey of 128, for 60 frames. Every `half` frames the stripes of
+/// What the rule sets find in upright stripes with a period of `period` pixels over the 540
+/// columns from 112 on, or more to end on a whole period, 28.1% of the frame, on a grey of 128,
+/// for 60 frames. Every `half` frames the stripes of
 /// every other band of `rows` rows go a pixel one way and those of the bands between them a pixel
 /// the other way, in `steps` frames, and `half` frames later back. Summed over a tile the two
 /// cancel in the grey code values, and the window of each edge alone shows how far it went.
-fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
+fn opposite_ways(period: u32, rows: u32, steps: u32, half: u32) -> Verdicts {
+    bands_that_move(period, rows, steps, half, [(0, period - 1), (0, 1)])
+}
+
+/// [`opposite_ways`] with the stripes of the even bands `along[0].0` pixels further along at the
+/// start and `along[0].1` pixels further along once they moved, and those of the odd bands as
+/// `along[1]` says, both modulo the period.
+fn bands_that_move(
+    period: u32,
+    rows: u32,
+    steps: u32,
+    half: u32,
+    along: [(u32, u32); 2],
+) -> Verdicts {
     let row_len = 1_920 * 3;
+    let striped = 112..112 + 540_u32.next_multiple_of(period);
     drawn_by_key(
         1_920,
         1_080,
@@ -509,21 +524,23 @@ fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
             }
         },
         move |&gone, samples| {
-            let stripe = |along: u32| if along % 20 < 10 { 255 } else { 0 };
-            let build_row = |delta: u32| {
+            let stripe = |along: u32| {
+                if along % period < period / 2 { 255 } else { 0 }
+            };
+            let build_row = |(start, delta): (u32, u32)| {
                 let mut row = vec![0_u16; row_len];
                 fill_row_from(&mut row, |x| {
-                    if !(112..652).contains(&x) {
+                    if !striped.contains(&x) {
                         return 128;
                     }
-                    let along = x - 112;
+                    let along = x - 112 + start;
                     let (here, there) = (stripe(along), stripe(along + delta));
                     u16::try_from(((steps - gone) * here + gone * there) / steps).expect("a grey")
                 });
                 row
             };
-            let even_row = build_row(19);
-            let odd_row = build_row(1);
+            let even_row = build_row(along[0]);
+            let odd_row = build_row(along[1]);
             for (y, row) in samples.chunks_exact_mut(row_len).enumerate() {
                 let y = u32::try_from(y).expect("row fits in u32");
                 if (y / rows) % 2 == 1 {
@@ -539,16 +556,25 @@ fn opposite_ways(rows: u32, steps: u32, half: u32) -> Verdicts {
 
 #[test]
 fn lines_that_go_a_pixel_opposite_ways_are_changing() {
+    // Single rows lie a pixel or two apart once they moved. At each edge the pixels between the
+    // two places alternate light and dark down the column, a period of 2 pixels that is finer
+    // than the band. Those pixels stay in the stripes along the row all the same, so single rows
+    // fail as bands of 8 rows do, at every timing (issue 312).
     let cases = [
-        (8, 1, 15),
-        (1, 1, 15),
+        (20, 8, 1, 15),
+        (20, 1, 1, 15),
         // A pixel in four frames: no edge goes half a sample in one frame.
-        (8, 4, 15),
+        (20, 8, 4, 15),
+        (20, 1, 4, 15),
         // One jump, at the frame at which the reference frame has left the turn memory.
-        (8, 1, 30),
+        (20, 8, 1, 30),
+        (20, 1, 1, 30),
+        // Stripes that each fill a column of tiles, so that no tile shows both kinds.
+        (32, 1, 4, 15),
+        (32, 1, 1, 30),
     ];
-    let results = on_four_threads(&cases, |&(rows, steps, half)| {
-        opposite_ways(rows, steps, half)
+    let results = on_four_threads(&cases, |&(period, rows, steps, half)| {
+        opposite_ways(period, rows, steps, half)
     });
     for (case, found) in cases.into_iter().zip(results) {
         assert_eq!(found, ALL_FAIL, "{case:?}");
@@ -556,18 +582,99 @@ fn lines_that_go_a_pixel_opposite_ways_are_changing() {
 }
 
 #[test]
-fn single_lines_that_go_a_pixel_opposite_ways_in_four_frames_or_in_one_late_jump_pass() {
-    // A known limit, not a wanted verdict: issue 312 and `docs/what-a-pass-does-not-cover.md`.
-    // Bands of 8 rows fail at both timings in the test above, and single rows pass. Which
-    // verdict is right is open: one pixel of a stripe 10 pixels wide moves, and no stripe swaps
-    // light for dark. A reading that fails these lines fails this test. Its cases then move to
-    // the test above, and the rows of the limits page and the pattern model go.
-    let cases = [(1, 4, 15), (1, 1, 30)];
-    let results = on_four_threads(&cases, |&(rows, steps, half)| {
-        opposite_ways(rows, steps, half)
+fn single_rows_half_a_period_apart_that_go_a_pixel_together_are_not_seen() {
+    // Every other row lies 10 pixels, half the period, further along, and all go a pixel the
+    // same way and back. Down every column light and dark alternate, a period of 2 pixels finer
+    // than the band, so no pixel of a stripe stays in the pattern (issue 312).
+    let cases = [(1, 15), (4, 15), (1, 30)];
+    let results = on_four_threads(&cases, |&(steps, half)| {
+        bands_that_move(20, 1, steps, half, [(0, 1), (10, 1)])
     });
     for (case, found) in cases.into_iter().zip(results) {
         assert_eq!(found, ALL_PASS, "{case:?}");
+    }
+}
+
+/// What the rule sets find in 60 frames of 960 by 540 pixels shown at `shown_at` CSS pixels. The
+/// left third is white where `light` says so for the column, the row and what `moved` says of the
+/// frame, and black elsewhere. The rest is a grey of 128.
+fn left_third(
+    shown_at: (u32, u32),
+    moved: fn(u32) -> bool,
+    light: impl Fn(u32, u32, bool) -> bool,
+) -> Verdicts {
+    let times: Vec<i64> = (0..60).collect();
+    let frames = drawn_by_key_frames(960, 540, [1, 30], &times, moved, |&later, samples| {
+        for (y, row) in (0_u32..).zip(samples.as_chunks_mut::<{ 960 * 3 }>().0) {
+            fill_row_from(row, |x| match x {
+                320.. => 128,
+                _ if light(x, y, later) => 255,
+                _ => 0,
+            });
+        }
+    });
+    let (width, height) = shown_at;
+    let shown_at = ViewingCondition::shown_at(width, height).expect("a size above 0");
+    found(&analyse_frames(shown_at, frames, &WITH_A_PATTERN_RULE)).verdicts
+}
+
+/// Whether `frame` is one of the last 15 of every 30.
+fn every_half_second(frame: u32) -> bool {
+    frame / 15 % 2 == 1
+}
+
+#[test]
+fn a_slanted_grating_finer_than_the_band_that_jumps_is_not_seen() {
+    // Stripes 40 pixels apart along the rows, each row 5 pixels further along than the one
+    // above. Across the stripes they lie about 7.8 pixels apart, finer than the band, which
+    // starts at 9.2, and down the columns 8 pixels, finer too. Every pixel is masked, so the
+    // rows' period of 40 makes no pattern of them (issue 312).
+    let found = left_third((320, 180), every_half_second, |x, y, later| {
+        (x + 5 * y + u32::from(later)) % 40 < 20
+    });
+    assert_eq!(found, ALL_PASS);
+}
+
+#[test]
+fn dots_half_a_pitch_apart_that_jump_are_not_seen() {
+    // White dots of `wide` pixels every 8 or 10 along the rows, every other row half a pitch
+    // further along. Seven of ten pixels and more agree with the row below, all of them dark.
+    // Every pixel of a dot is masked, so the dark ground stays without the pixels between two
+    // dots and the third of the frame stays under the limit of 25% (issue 312).
+    let cases = [(8, 1), (10, 1)];
+    let results = on_four_threads(&cases, |&(pitch, wide)| {
+        left_third((480, 270), every_half_second, |x, y, later| {
+            (x + pitch / 2 * (y % 2) + pitch - u32::from(later)) % pitch < wide
+        })
+    });
+    for (case, found) in cases.into_iter().zip(results) {
+        assert_eq!(found, ALL_PASS, "{case:?}");
+    }
+}
+
+#[test]
+fn single_rows_and_columns_of_thin_stripes_that_go_a_pixel_opposite_ways_are_changing() {
+    // Light stripes `wide` pixels wide every `period`, single lines a pixel either side of where
+    // they began from frame 30 on. At 4 pixels half of each light stripe is masked, at 3 pixels
+    // two thirds. The columns of level stripes read as the rows of upright ones (issue 312).
+    let cases = [(12, 4, false), (12, 4, true), (12, 3, false), (12, 3, true)];
+    let results = on_four_threads(&cases, |&(period, wide, level)| {
+        left_third(
+            (960, 540),
+            |frame| frame >= 30,
+            |x, y, later| {
+                let (along, line) = if level { (y, x) } else { (x, y) };
+                let gone = match (later, line % 2) {
+                    (false, _) => 0,
+                    (true, 0) => 1,
+                    (true, _) => period - 1,
+                };
+                (along + gone) % period < wide
+            },
+        )
+    });
+    for (case, found) in cases.into_iter().zip(results) {
+        assert_eq!(found, ALL_FAIL, "{case:?}");
     }
 }
 

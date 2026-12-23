@@ -188,6 +188,16 @@ impl Tiles {
         (row / self.side) * self.columns + column / self.side
     }
 
+    /// The rows and the columns of `tile` inside a frame of `width` by `height` pixels.
+    fn pixels(self, tile: usize, width: usize, height: usize) -> (Range<usize>, Range<usize>) {
+        let row = tile / self.columns * self.side;
+        let column = tile % self.columns * self.side;
+        (
+            row..height.min(row + self.side),
+            column..width.min(column + self.side),
+        )
+    }
+
     /// The tiles that hold the `rows` rows from row `first_row` on, in order. `rows` is at least
     /// one.
     pub(crate) fn of_rows(self, first_row: usize, rows: usize) -> Range<usize> {
@@ -321,6 +331,449 @@ fn close(a: u32, b: u32) -> bool {
     difference <= CHAIN_PERIOD_UNITS.max(numerator * a.max(b) / denominator)
 }
 
+/// Whether a chain of mean period `period`, in 1/16 pixel, is no finer than the band whose
+/// shortest period is `finest`, in 1/256 pixel. The mean is rounded down, so the test adds the
+/// 1/16 back.
+fn reaches_band(period: u32, finest: u64) -> bool {
+    (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS)) * (u64::from(period) + 1) > finest
+}
+
+/// The shortest period of the band whose shortest is `finest`, in 1/256 pixel, as the compact
+/// samples hold it, in 1/16 pixel: [`reaches_band`] holds from it on.
+fn compact_min_period(finest: u64) -> u16 {
+    let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
+    u16::try_from((finest / fine_unit).min(1 << 14)).expect("at most 16,384")
+}
+
+/// The least share of the light pixels, and of the dark ones, that must stay in the pattern on
+/// their own around a tile whose masked pixels count, see [`masked_count`].
+const SHOWN_SHARE: (u32, u32) = (1, 4);
+
+/// A masked pixel: it has a strong chain along rows and one along columns, one of them in the
+/// band and the other finer than it. The finer one is the shorter, so the pixel is too fine to
+/// count by itself. Where single rows of upright stripes lie a pixel or two apart, the pixels
+/// between the places of an edge are masked: they alternate down the column, and they belong to
+/// the stripes along the row all the same, see
+/// `docs/adr/0451-pixels-between-shifted-rows-stay-in-their-stripes.md`.
+#[derive(Clone, Copy, Debug)]
+struct Masked {
+    row: usize,
+    column: usize,
+    /// The map pixel of the chain in the band, with that chain's own pairs.
+    stripe: MapPixel,
+}
+
+/// The pixels of a tile per direction, rows then columns, and per kind of stripe, dark then
+/// light: those that stay in the pattern on their own, and the masked ones.
+#[derive(Clone, Copy, Debug, Default)]
+struct Shown {
+    alone: [[u32; 2]; 2],
+    masked: [[u32; 2]; 2],
+}
+
+/// Whether the masked pixels of `tile` count, for those of the stripes along rows and along
+/// columns: `tile` and the tile on each side of it along the stripes' chain show the light and the
+/// dark stripes without them. In rows of dots half a pitch apart every pixel of a dot is masked,
+/// and the ground between dots alone makes no stripes. A tile can lie inside one stripe, so the
+/// tile alone would miss the other kind.
+///
+/// `of` counts the pixels of a tile, whether the tile tests keep it or not, and `seen` holds the
+/// counts so far.
+fn masked_count(
+    tile: usize,
+    tiles: Tiles,
+    seen: &mut Vec<Option<Shown>>,
+    of: impl Fn(usize) -> Shown,
+) -> [bool; 2] {
+    seen.resize(tiles.count(), None);
+    let mut shown = |tile: usize| *seen[tile].get_or_insert_with(|| of(tile));
+    let own = shown(tile);
+    [(1, 0), (0, 1)].map(|(across, down)| {
+        let direction = usize::from(down != 0);
+        if own.masked[direction] == [0; 2] {
+            return false;
+        }
+        let around = [
+            Some(own),
+            tiles.beside(tile, (-across, -down)).map(&mut shown),
+            tiles.beside(tile, (across, down)).map(&mut shown),
+        ];
+        let (numerator, denominator) = SHOWN_SHARE;
+        (0..2).all(|kind| {
+            let sum = |of: fn(&Shown) -> &[[u32; 2]; 2]| -> u32 {
+                around
+                    .iter()
+                    .flatten()
+                    .map(|shown| of(shown)[direction][kind])
+                    .sum()
+            };
+            let (alone, masked) = (sum(|shown| &shown.alone), sum(|shown| &shown.masked));
+            denominator * alone >= numerator * (alone + masked)
+        })
+    })
+}
+
+/// The map pixel of the chain in the band where one of the strong chains along rows, whose map
+/// pixel is `rows`, and along columns, `columns`, lies in it and the other is finer.
+fn masked_stripe(rows: MapPixel, columns: ChainSample, finest: u64) -> Option<MapPixel> {
+    match (
+        reaches_band(rows.period(), finest),
+        reaches_band(columns.period(), finest),
+    ) {
+        (true, false) => Some(rows),
+        (false, true) => Some(stripe_of(Direction::Columns, columns)),
+        _ => None,
+    }
+}
+
+/// The map pixel of `chain`, a sample of `direction`, alone.
+fn stripe_of(direction: Direction, chain: ChainSample) -> MapPixel {
+    let direction = u8::try_from(direction.index()).expect("four directions");
+    let light = if chain.light() { LIGHT } else { 0 };
+    let even = if chain.even() { EVEN } else { 0 };
+    MapPixel::new(
+        chain.pairs,
+        direction | light | even,
+        chain.to_start,
+        chain.to_end,
+        chain.period(),
+    )
+}
+
+/// The masked pixels of a frame, read before the columns that `chains` holds join the map `out`,
+/// which holds the rows alone.
+fn masked_by_columns(
+    chains: &Chains,
+    rule: MapRule,
+    bands: &Bands,
+    out: &[MapPixel],
+) -> Vec<Masked> {
+    let width = bands.width();
+    let jobs = bands
+        .of(out)
+        .zip(bands.of(chains.samples()))
+        .enumerate()
+        .collect();
+    bands
+        .run(jobs, |(band, (map, columns))| {
+            let first = Bands::first_row(band) * width;
+            let mut masked = Vec::new();
+            for (offset, (map, column)) in map.iter().zip(columns).enumerate() {
+                if map.pairs.min(column.pairs) >= rule.strong_pairs.max(1)
+                    && let Some(stripe) = masked_stripe(*map, *column, rule.finest)
+                {
+                    let pixel = first + offset;
+                    masked.push(Masked {
+                        row: pixel / width,
+                        column: pixel % width,
+                        stripe,
+                    });
+                }
+            }
+            masked
+        })
+        .concat()
+}
+
+/// Leaves in `masked` the pixels that count, as [`masked_count`] says, for the map `out` of a
+/// frame `width` pixels wide whose other pixels are settled.
+fn retain_masked_that_count(
+    masked: &mut Vec<Masked>,
+    tiles: Tiles,
+    width: usize,
+    out: &[MapPixel],
+) {
+    if masked.is_empty() {
+        return;
+    }
+    let tile_of = |masked: &Masked| tiles.of(masked.column, masked.row);
+    masked.sort_unstable_by_key(tile_of);
+    let shown = |tile: usize| {
+        let mut shown = Shown::default();
+        let first = masked.partition_point(|masked| tile_of(masked) < tile);
+        for Masked { stripe, .. } in masked[first..]
+            .iter()
+            .take_while(|masked| tile_of(masked) == tile)
+        {
+            shown.masked[stripe.primary()][usize::from(stripe.light())] += 1;
+        }
+        let (rows, columns) = tiles.pixels(tile, width, out.len() / width);
+        for row in rows {
+            for pixel in &out[row * width..][columns.clone()] {
+                if pixel.pairs != 0 && pixel.primary() < 2 {
+                    shown.alone[pixel.primary()][usize::from(pixel.light())] += 1;
+                }
+            }
+        }
+        shown
+    };
+    let mut seen = Vec::new();
+    let mut counts = Vec::with_capacity(masked.len());
+    for of_tile in masked.chunk_by(|one, other| tile_of(one) == tile_of(other)) {
+        let count = masked_count(tile_of(&of_tile[0]), tiles, &mut seen, shown);
+        counts.extend(of_tile.iter().map(|masked| count[masked.stripe.primary()]));
+    }
+    let mut counts = counts.into_iter();
+    masked.retain(|_| counts.next() == Some(true));
+}
+
+/// Calls `each` with the pixel and the direction in the band, 0 for rows or 1 for columns, of
+/// every masked pixel of `tile` in the compact samples `planes`.
+fn for_each_compact_masked(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    tile: usize,
+    min_period: u16,
+    mut each: impl FnMut(usize, usize),
+) {
+    let strong = 1_u16 << 15;
+    let (rows, columns) = tiles.pixels(tile, width, planes[0].len() / width);
+    for row in rows {
+        let pixels = row * width + columns.start..row * width + columns.end;
+        let (along, down) = (&planes[0][pixels.clone()], &planes[1][pixels.clone()]);
+        let is_masked = |along: u16, down: u16| {
+            along & down & strong != 0
+                && (along & 0x3fff >= min_period) != (down & 0x3fff >= min_period)
+        };
+        // Few tiles hold any, so a row is asked as a whole first.
+        if !along
+            .iter()
+            .zip(down)
+            .fold(false, |any, (&along, &down)| any | is_masked(along, down))
+        {
+            continue;
+        }
+        for ((pixel, &along), &down) in pixels.zip(along).zip(down) {
+            if is_masked(along, down) {
+                each(pixel, usize::from(along & 0x3fff < min_period));
+            }
+        }
+    }
+}
+
+/// The pixels of `tile` in the compact samples `planes`.
+fn compact_shown(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    tile: usize,
+    min_period: u16,
+) -> Shown {
+    let light = |direction: usize, pixel: usize| usize::from(planes[direction][pixel] >> 14 & 1);
+    let mut shown = Shown::default();
+    for_each_compact_masked(
+        planes,
+        tiles,
+        width,
+        tile,
+        min_period,
+        |pixel, direction| {
+            shown.masked[direction][light(direction, pixel)] += 1;
+        },
+    );
+    let (rows, columns) = tiles.pixels(tile, width, planes[0].len() / width);
+    for row in rows {
+        for pixel in row * width + columns.start..row * width + columns.end {
+            // The pixel's direction with the shortest strong period, the first on a tie.
+            let primary = (0..4)
+                .filter(|&direction| planes[direction][pixel] >= 1 << 15)
+                .map(|direction| (planes[direction][pixel] & 0x3fff, direction))
+                .min();
+            if let Some((period, direction @ 0..2)) = primary
+                && period >= min_period
+            {
+                shown.alone[direction][light(direction, pixel)] += 1;
+            }
+        }
+    }
+    shown
+}
+
+/// [`masked_count`] for a tile of the compact samples `planes`, or `None` for one without masked
+/// pixels.
+fn compact_masked_count(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    tile: usize,
+    min_period: u16,
+    seen: &mut Vec<Option<Shown>>,
+) -> Option<[bool; 2]> {
+    let mut any = false;
+    for_each_compact_masked(planes, tiles, width, tile, min_period, |_, _| any = true);
+    any.then(|| {
+        masked_count(tile, tiles, seen, |tile| {
+            compact_shown(planes, tiles, width, tile, min_period)
+        })
+    })
+}
+
+/// Marks the masked pixels of `tile` that count in `presence`, a bit per pixel, from the compact
+/// samples `planes`, and returns how many they are. The tile tests kept the tile.
+fn mark_masked_presence(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    tile: usize,
+    min_period: u16,
+    seen: &mut Vec<Option<Shown>>,
+    presence: &mut [u32],
+) -> u64 {
+    let Some(count) = compact_masked_count(planes, tiles, width, tile, min_period, seen) else {
+        return 0;
+    };
+    let mut marked = 0;
+    for_each_compact_masked(
+        planes,
+        tiles,
+        width,
+        tile,
+        min_period,
+        |pixel, direction| {
+            if count[direction] {
+                presence[pixel / 32] |= 1 << (pixel % 32);
+                marked += 1;
+            }
+        },
+    );
+    marked
+}
+
+/// The tiles whose bits are set in `words`, of `count` tiles.
+fn tiles_in(words: &[u64], count: usize) -> impl Iterator<Item = usize> {
+    words
+        .iter()
+        .enumerate()
+        .flat_map(|(index, &word)| {
+            (0..64)
+                .filter(move |bit| word >> bit & 1 != 0)
+                .map(move |bit| index * 64 + bit)
+        })
+        .take_while(move |&tile| tile < count)
+}
+
+/// Adds to `diff_tiles` the tiles of `surviving_tiles` whose masked pixels count in the compact
+/// samples `planes` and not in the map `leader`, or the other way round, and returns how many it
+/// added. The stripes of a tile outside `diff_tiles` are the leader's, but whether its masked
+/// pixels count depends on the tiles beside it too.
+pub(super) fn add_tiles_whose_masked_pixels_differ(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    finest: u64,
+    surviving_tiles: &[u64],
+    leader: LeaderMapRef<'_>,
+    diff_tiles: &mut [u64],
+) -> usize {
+    let min_period = compact_min_period(finest);
+    let height = planes[0].len() / width;
+    let starts = match leader {
+        LeaderMapRef::Full { .. } => None,
+        LeaderMapRef::Bands { band_mask, .. } => {
+            Some(band_starts_for_mask(band_mask, width, height).0)
+        }
+    };
+    let in_leader = |pixel: usize| {
+        let map = match (leader, &starts) {
+            (LeaderMapRef::Bands { active_bands, .. }, Some(starts)) => {
+                let band = pixel / width / BAND_ROWS;
+                active_bands[starts[band] + pixel - Bands::first_row(band) * width]
+            }
+            (
+                LeaderMapRef::Full { map, .. }
+                | LeaderMapRef::Bands {
+                    active_bands: map, ..
+                },
+                _,
+            ) => map[pixel],
+        };
+        map.pairs != 0
+    };
+    let mut seen = Vec::new();
+    let mut added = 0;
+    for tile in tiles_in(surviving_tiles, tiles.count()) {
+        if diff_tiles[tile / 64] >> (tile % 64) & 1 != 0 {
+            continue;
+        }
+        let Some(count) = compact_masked_count(planes, tiles, width, tile, min_period, &mut seen)
+        else {
+            continue;
+        };
+        let mut differs = false;
+        for_each_compact_masked(
+            planes,
+            tiles,
+            width,
+            tile,
+            min_period,
+            |pixel, direction| {
+                differs |= count[direction] != in_leader(pixel);
+            },
+        );
+        if differs {
+            diff_tiles[tile / 64] |= 1 << (tile % 64);
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Takes the masked pixels that count in the tiles of `surviving_tiles` out of the map `out`,
+/// which holds the rows alone. A pixel whose columns lie in the band is left empty, so that
+/// [`take_masked_columns`] finds the columns' stripe in it.
+fn take_masked_rows(
+    planes: &[Vec<u16>; 4],
+    tiles: Tiles,
+    width: usize,
+    surviving_tiles: &[u64],
+    min_period: u16,
+    out: &mut MapOutput<'_>,
+    masked: &mut Vec<Masked>,
+) {
+    masked.clear();
+    let mut seen = Vec::new();
+    for tile in tiles_in(surviving_tiles, tiles.count()) {
+        let Some(count) = compact_masked_count(planes, tiles, width, tile, min_period, &mut seen)
+        else {
+            continue;
+        };
+        for_each_compact_masked(
+            planes,
+            tiles,
+            width,
+            tile,
+            min_period,
+            |pixel, direction| {
+                if !count[direction] {
+                    return;
+                }
+                let (row, column) = (pixel / width, pixel % width);
+                let of_rows = out.pixel_mut(row, column, width);
+                masked.push(Masked {
+                    row,
+                    column,
+                    stripe: *of_rows,
+                });
+                if direction == 1 {
+                    of_rows.pairs = 0;
+                }
+            },
+        );
+    }
+}
+
+/// Follows [`take_masked_rows`] once the columns are in the map: where they lie in the band, the
+/// masked pixel takes their stripe and the map gets back that of the rows, which is shorter.
+fn take_masked_columns(width: usize, finest: u64, out: &mut MapOutput<'_>, masked: &mut [Masked]) {
+    for masked in masked {
+        if !reaches_band(masked.stripe.period(), finest) {
+            let of_columns = out.pixel_mut(masked.row, masked.column, width);
+            core::mem::swap(of_columns, &mut masked.stripe);
+        }
+    }
+}
+
 /// The neighbour across the stripes of a direction, as `(columns, rows)`: the next row for rows,
 /// the next column for columns, and for a diagonal the nearest pixel straight across it, two
 /// lines over.
@@ -417,6 +870,7 @@ pub(crate) fn build_with_scratch(
     let mut partial = core::mem::take(&mut chains.partial);
     partial.resize(out.len(), Partial::default());
     let mut any_non_empty = false;
+    let mut masked = Vec::new();
     let can_skip_empty = rule.strong_pairs > 0;
     let band_pixels = width * crate::bands::BAND_ROWS;
     for (index, direction) in DIRECTIONS.into_iter().enumerate() {
@@ -479,6 +933,9 @@ pub(crate) fn build_with_scratch(
                 );
             });
         } else {
+            if direction == Direction::Columns {
+                masked = masked_by_columns(chains, rule, bands, out);
+            }
             bands.map_two(out, &mut partial, |first, of_band, partial| {
                 let read = match index {
                     0 => read_direction::<0>,
@@ -498,7 +955,7 @@ pub(crate) fn build_with_scratch(
         }
     }
     chains.partial = partial;
-    finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
+    finish_tile_roles(band_tests, tiles, rule, &mut masked, bands, out, roles)
 }
 
 pub(super) fn build_detailed(
@@ -525,7 +982,7 @@ pub(super) fn build_detailed(
         .zip(band_tests.iter_mut())
         .enumerate()
         .collect();
-    bands.run_scratch(
+    let masked = bands.run_scratch(
         jobs,
         <[Vec<ChainSample>; 3]>::default,
         |temp, (b, (chunk, tests))| {
@@ -538,6 +995,7 @@ pub(super) fn build_detailed(
             let start = first_row.saturating_sub(halo);
             let end = (first_row + rows + halo).min(height);
             let (planes, wrote) = detailed.read(width, b, halo, start, end, temp);
+            let mut masked = Vec::new();
             if wrote[0] || wrote[1] || wrote[2] || wrote[3] {
                 read_all(
                     planes,
@@ -547,19 +1005,22 @@ pub(super) fn build_detailed(
                     tiles,
                     rule,
                     chunk,
-                    tests,
+                    (tests, &mut masked),
                 );
             } else {
                 chunk.fill(MapPixel::default());
             }
+            masked
         },
     );
-    finish_tile_roles(band_tests, tiles, rule, width, bands, out, roles)
+    let mut masked = masked.concat();
+    finish_tile_roles(band_tests, tiles, rule, &mut masked, bands, out, roles)
 }
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "planes, active-plane flags, row bounds, tile geometry, map rule, output chunk and tile tests"
+    clippy::too_many_lines,
+    reason = "planes, active-plane flags, row bounds, tile geometry, map rule, output chunk, tile tests and masked pixels"
 )]
 fn read_all(
     planes: [&[ChainSample]; 4],
@@ -569,7 +1030,7 @@ fn read_all(
     tiles: Tiles,
     rule: MapRule,
     chunk: &mut [MapPixel],
-    tests: &mut BandTiles<TileTests>,
+    (tests, masked): (&mut BandTiles<TileTests>, &mut Vec<Masked>),
 ) {
     let height = planes[0].len() / width;
     chunk.fill(MapPixel::default());
@@ -628,6 +1089,16 @@ fn read_all(
                 let pairs = s0.pairs.max(s1.pairs).max(s2.pairs).max(s3.pairs);
                 if pairs < rule.strong_pairs {
                     continue;
+                }
+                if s0.pairs.min(s1.pairs) >= rule.strong_pairs.max(1)
+                    && let Some(stripe) =
+                        masked_stripe(stripe_of(Direction::Rows, s0), s1, rule.finest)
+                {
+                    masked.push(Masked {
+                        row,
+                        column: x,
+                        stripe,
+                    });
                 }
                 let mut winner = 0;
                 let mut best = u32::MAX;
@@ -1179,7 +1650,7 @@ pub(super) fn compact_tile_is_coherent(
 ) -> bool {
     let height = planes[0].len() / width;
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let min_period = compact_min_period(rule.finest);
     let tile_row = tile_index / tiles.columns;
     let tile_col = tile_index % tiles.columns;
     let mut test = TileTests::default();
@@ -1219,7 +1690,7 @@ pub(super) fn compact_has_any_pattern(
 ) -> bool {
     let height = planes[0].len() / width;
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let min_period = compact_min_period(rule.finest);
     let tile_count = tiles.count();
     for (wi, &word) in fine_mask.iter().enumerate() {
         let mut m = word;
@@ -1281,7 +1752,7 @@ pub(super) fn compact_presence(
         )
     });
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let min_period = compact_min_period(rule.finest);
     let height = n / width;
     let tile_count = tiles.count();
     if !dirty.is_empty() {
@@ -1368,6 +1839,7 @@ pub(super) fn compact_presence(
     let aligned_16 = tiles.side == 16 && width.is_multiple_of(16);
     let mut dropped = Dropped::default();
     let mut mapped = 0;
+    let mut seen = Vec::new();
     for (i, (test, &(coherent, two))) in tests.iter().zip(&kept).enumerate() {
         if test.fine == 0 {
             continue;
@@ -1393,6 +1865,17 @@ pub(super) fn compact_presence(
             }
         } else {
             mapped += test.fine;
+            if test.fine < test.strong {
+                mapped += mark_masked_presence(
+                    planes,
+                    tiles,
+                    width,
+                    i,
+                    min_period,
+                    &mut seen,
+                    &mut presence,
+                );
+            }
         }
         if !coherent && !matches!(tile_role, TileRole::Edge(_)) {
             dropped.incoherent += test.fine;
@@ -1414,6 +1897,7 @@ pub(super) struct CompactMapScratch {
     recheck_bits: Vec<u64>,
     recheck_tiles: Vec<usize>,
     too_fine_tiles: Vec<u64>,
+    masked: Vec<Masked>,
     active_lines: [Vec<u64>; 4],
     edges_buf: Vec<Edge>,
     exact_scratch: Vec<FastEdge>,
@@ -1575,7 +2059,7 @@ pub(super) fn compact_roles_and_dropped(
     let tile_count = tiles.count();
     let tile_words = tile_count.div_ceil(64);
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let min_period = compact_min_period(rule.finest);
     if scratch.tile_tests.len() != tile_count {
         scratch.tile_tests.clear();
         scratch.tile_tests.resize(tile_count, TileTests::default());
@@ -1701,7 +2185,7 @@ pub(super) fn compact_roles_and_dropped_incremental(
             && surviving_tiles.len() >= tile_words
     );
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
-    let min_period = (rule.finest / fine_unit).min(16384) as u16;
+    let min_period = compact_min_period(rule.finest);
 
     scratch.recheck_bits.resize(tile_words, 0);
     scratch.recheck_bits.fill(0);
@@ -2922,6 +3406,7 @@ fn emit_surviving_map_into(
     {
         emit_surviving_map_from_recorded_runs(
             lines,
+            compact,
             view,
             luminance,
             width,
@@ -2960,6 +3445,7 @@ fn emit_surviving_map_into(
 )]
 fn emit_surviving_map_from_recorded_runs(
     lines: &mut BoundLines,
+    compact: &[Vec<u16>; 4],
     view: PlaneView<'_>,
     luminance: &[u32],
     width: usize,
@@ -2983,6 +3469,21 @@ fn emit_surviving_map_from_recorded_runs(
     let min_strong_edges = 2 * usize::from(rule.strong_pairs);
 
     for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+        match dir {
+            Direction::Rows | Direction::DownLeft => {}
+            Direction::Columns => take_masked_rows(
+                compact,
+                tiles,
+                width,
+                surviving_tiles,
+                compact_min_period(rule.finest),
+                out,
+                &mut scratch.masked,
+            ),
+            Direction::DownRight => {
+                take_masked_columns(width, rule.finest, out, &mut scratch.masked);
+            }
+        }
         let limits = ChainLimits::new(dir, band);
         let stride = dir.stride(width);
         let active_len = lines.active_strong_lines[di].len();
@@ -3224,6 +3725,9 @@ fn emit_surviving_map_from_recorded_runs(
             }
         }
     }
+    for masked in &scratch.masked {
+        *out.pixel_mut(masked.row, masked.column, width) = masked.stripe;
+    }
 }
 
 #[expect(
@@ -3306,6 +3810,21 @@ fn emit_surviving_map_legacy_into(
 
     let min_strong_edges = 2 * usize::from(rule.strong_pairs);
     for (di, dir) in DIRECTIONS.into_iter().enumerate() {
+        match dir {
+            Direction::Rows | Direction::DownLeft => {}
+            Direction::Columns => take_masked_rows(
+                compact,
+                tiles,
+                width,
+                surviving_tiles,
+                compact_min_period(rule.finest),
+                out,
+                &mut scratch.masked,
+            ),
+            Direction::DownRight => {
+                take_masked_columns(width, rule.finest, out, &mut scratch.masked);
+            }
+        }
         let limits = ChainLimits::new(dir, band);
         let stride = dir.stride(width);
         let line_count = lines.all[di].len();
@@ -3527,18 +4046,24 @@ fn emit_surviving_map_legacy_into(
             }
         }
     }
+    for masked in &scratch.masked {
+        *out.pixel_mut(masked.row, masked.column, width) = masked.stripe;
+    }
 }
 
-/// Combines per-band tile counts into tile roles and clears pixels in dropped tiles.
+/// Combines per-band tile counts into tile roles, clears pixels in dropped tiles and puts the
+/// masked pixels that count into the others.
 fn finish_tile_roles(
     of_bands: &[BandTiles<TileTests>],
     tiles: Tiles,
     rule: MapRule,
-    width: usize,
+    masked: &mut Vec<Masked>,
     bands: &Bands,
     out: &mut [MapPixel],
     roles: &mut Vec<TileRole>,
 ) -> Dropped {
+    let width = bands.width();
+    retain_masked_that_count(masked, tiles, width, out);
     let mut tests = vec![TileTests::default(); tiles.count()];
     for of_band in of_bands {
         of_band.add_into(&mut tests, TileTests::add);
@@ -3561,23 +4086,28 @@ fn finish_tile_roles(
             dropped.two_directional += tile.fine;
         }
     }
-    if dropped.either == 0 {
-        return dropped;
-    }
-    let side = tiles.side;
-    bands.map(out, |first, of_band| {
-        let first_row = first / width;
-        for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
-            let row_roles = &roles[(row / side) * tiles.columns..];
-            for (tile_col, chunk) in of_row.chunks_mut(side).enumerate() {
-                if row_roles[tile_col] == TileRole::Dropped {
-                    for map in chunk {
-                        map.pairs = 0;
+    if dropped.either != 0 {
+        let side = tiles.side;
+        bands.map(out, |first, of_band| {
+            let first_row = first / width;
+            for (row, of_row) in (first_row..).zip(of_band.chunks_exact_mut(width)) {
+                let row_roles = &roles[(row / side) * tiles.columns..];
+                for (tile_col, chunk) in of_row.chunks_mut(side).enumerate() {
+                    if row_roles[tile_col] == TileRole::Dropped {
+                        for map in chunk {
+                            map.pairs = 0;
+                        }
                     }
                 }
             }
+        });
+    }
+    for masked in masked {
+        let tile = tiles.of(masked.column, masked.row);
+        if tests[tile].fine != 0 && roles[tile] != TileRole::Dropped {
+            out[masked.row * width + masked.column] = masked.stripe;
         }
-    });
+    }
     dropped
 }
 
@@ -4072,7 +4602,7 @@ pub(super) fn keeps_middle_tile(
         tiles,
         rule,
         &mut pixels,
-        &mut tests,
+        (&mut tests, &mut Vec::new()),
     );
     let tile = tests.of_tile(4);
     tile.fine > 0 && coherent(tile) && !two_directional(tile, rule)
@@ -4851,12 +5381,12 @@ mod tests {
             bright_state_contrast: None,
         };
 
-        let make_band = |side: u32| Band {
+        let make_band = |side: u32, finest: u64, coarsest: u64| Band {
             pixels_per_degree: 60.0,
             pixels_per_degree_at_coarse_end: None,
-            finest: 64,
-            coarsest: 16 * PERIOD_UNITS,
-            coarsest_along_a_line: 16 * PERIOD_UNITS,
+            finest,
+            coarsest: coarsest * PERIOD_UNITS,
+            coarsest_along_a_line: coarsest * PERIOD_UNITS,
             tile: side,
         };
 
@@ -4977,10 +5507,48 @@ mod tests {
             frames.push((w, h, 16, lum));
         }
 
+        // 3. Stripes whose single lines lie `apart` pixels apart, upright and level, and dots,
+        // which are lines half a period apart: their edges hold masked pixels. The band starts
+        // above the 2 pixels at which single lines alternate, as it does at 1920 x 1080.
+        let first_masked = frames.len();
+        for (period, wide, apart) in [
+            (20, 10, 2),
+            (12, 4, 2),
+            (12, 3, 2),
+            (16, 8, 1),
+            (16, 8, 3),
+            (8, 1, 4),
+            // Each stripe fills a column of tiles.
+            (32, 16, 2),
+            // Every other column of tiles holds masked pixels alone, beside tiles that hold none.
+            (64, 32, 16),
+        ] {
+            for level in [false, true] {
+                // Room for five pairs of stripes, which make a chain strong here.
+                let w = std::cmp::max(160, 16 + 7 * period);
+                let h = w - 16;
+                let mut lum = vec![90 * u; w * h];
+                for r in 8..h - 8 {
+                    for c in 8..w - 8 {
+                        let (along, line) = if level { (r, c) } else { (c, r) };
+                        let light = (along + line % 2 * apart) % period < wide;
+                        lum[r * w + c] = if light { 150 * u } else { 20 * u };
+                    }
+                }
+                frames.push((w, h, 16, lum.clone()));
+                frames.push((w, h, 24, lum));
+            }
+        }
+
         let mut total_recorded_runs = 0_usize;
+        let (mut put, mut left_out) = (0_usize, 0_usize);
         for (idx, (width, height, side, lum)) in frames.iter().enumerate() {
             let (width, height, side) = (*width, *height, *side);
-            let band = make_band(side);
+            let band = if idx < first_masked {
+                make_band(side, 64, 16)
+            } else {
+                make_band(side, 783, 80)
+            };
             let tiles = Tiles::new(side, width, height);
             let rule = MapRule {
                 strong_pairs: 5,
@@ -5098,6 +5666,7 @@ mod tests {
                 let mut out_rec = MapOutput::Full(&mut rec_map0);
                 emit_surviving_map_from_recorded_runs(
                     &mut lines,
+                    &compact,
                     view,
                     lum,
                     width,
@@ -5131,6 +5700,67 @@ mod tests {
                 rec_map0, leg_map0,
                 "Stage 0 recorded-run emit vs legacy mismatch on frame {idx} ({width}x{height} side={side})"
             );
+            // The map built one direction at a time and the presence bits hold the same pixels.
+            let mut built = vec![MapPixel::default(); lum.len()];
+            super::build(
+                &mut Chains::new(width, height),
+                |chains, direction| {
+                    let bands = Bands::new(width);
+                    chains.scan(direction, lum, crit_itu, &band, &bands, &mut Vec::new());
+                },
+                tiles,
+                rule,
+                &Bands::new(width),
+                &mut built,
+                &mut Vec::new(),
+            );
+            let mut detailed = vec![MapPixel::default(); lum.len()];
+            super::build_detailed(
+                &Chains::new(width, height).detailed(
+                    lum,
+                    crit_itu,
+                    &band,
+                    &Bands::new(width),
+                    &mut Vec::new(),
+                    None,
+                ),
+                tiles,
+                rule,
+                &Bands::new(width),
+                &mut detailed,
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+            assert_eq!(detailed, built, "frame {idx}");
+            let (_, mapped, presence) = super::compact_presence(
+                &compact,
+                tiles,
+                width,
+                rule,
+                &mut None,
+                &[],
+                Some(&fine_mask),
+                false,
+            );
+            assert_eq!(mapped, built.iter().filter(|p| p.pairs != 0).count() as u64);
+            for (at, (emitted, built)) in rec_map0.iter().zip(&built).enumerate() {
+                let present = presence[at / 32] >> (at % 32) & 1 != 0;
+                assert_eq!(present, built.pairs != 0, "frame {idx}, pixel {at}");
+                assert_eq!(emitted.pairs, built.pairs, "frame {idx}, pixel {at}");
+                if present {
+                    assert_eq!(emitted, built, "frame {idx}, pixel {at}");
+                }
+            }
+            for tile in super::tiles_in(&surviving, tiles.count()) {
+                let period = super::compact_min_period(rule.finest);
+                super::for_each_compact_masked(&compact, tiles, width, tile, period, |at, _| {
+                    if built[at].pairs == 0 {
+                        left_out += 1;
+                    } else {
+                        put += 1;
+                    }
+                });
+            }
 
             // Stage 1: NHK (`use_peer = false`, peer reuse over Stage 0).
             let mut dirty = vec![false; tiles.count()];
@@ -5183,6 +5813,7 @@ mod tests {
                 let mut out_rec = MapOutput::Full(&mut rec_map1);
                 emit_surviving_map_from_recorded_runs(
                     &mut lines,
+                    &compact,
                     view,
                     lum,
                     width,
@@ -5220,6 +5851,10 @@ mod tests {
         assert!(
             total_recorded_runs > 0,
             "must have exercised recorded strong runs"
+        );
+        assert!(
+            put > 0 && left_out > 0,
+            "{put} masked pixels put, {left_out} not"
         );
     }
 }
