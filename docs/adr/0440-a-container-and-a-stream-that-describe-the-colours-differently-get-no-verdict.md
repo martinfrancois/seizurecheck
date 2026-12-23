@@ -124,6 +124,19 @@ footage keep their results.
   gives its frames the BT.601 matrix of JPEG (`ff_mjpeg_decode_init` in
   `libavcodec/mjpegdec.c`). Players that follow the container and
   players that follow FFmpeg's frames show other colours, so it is refused like the others.
+* Bad, because FFmpeg's DNxHD and DNxHR encoder writes another. A frame of both names its colour
+  matrix in its header, and up to version 9.1 the encoder leaves those bits at 0, BT.709, whatever
+  the tags say (`dnxhd_write_header` in `libavcodec/dnxhdenc.c`). A file it makes from BT.2020 or
+  BT.601 frames is refused. FFmpeg's decoder puts the header's matrix on the frames, so players that
+  follow the frames and players that follow the container show other colours here too, and nothing in
+  the file tells a 0 the encoder meant from one it left. No option of these versions changes the
+  bits, so the way round is another codec, such as ProRes, or another encoder. This is an exception to
+  [ADR 0317](0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md),
+  which wants a verdict for every finished file a common tool writes
+  ([issue 588](https://github.com/martinfrancois/seizurecheck/issues/588)). FFmpeg's
+  [commit 6aa7951220](https://github.com/FFmpeg/FFmpeg/commit/6aa7951220fe62d7d119d15c2f855384615856e6)
+  of 2026-12-02, in no release yet, writes the matrix or that the header does not state it. Look at
+  this point again once files of that encoder are common.
 * Neutral, because FFmpeg's MP4 and MOV reader replaces a primaries, transfer or matrix code it
   has no name for with "unspecified" (`mov_read_colr` in `libavformat/mov.c`), so such a code in
   a `colr` box is not compared. FFmpeg writes one when given the number, as with
@@ -176,8 +189,9 @@ does for fields shown in the container's order.
 * Bad, because a pass could rest on the light levels of one player only, which ADR 0204 rules out.
   The field order of issue 618 is named rather than refused because FFmpeg's own MOV writer states
   the other order in every interlaced ProRes and MPEG-2 file it writes, and that order is wrong.
-  Here FFmpeg writes a disagreement for Motion JPEG only, where its own decoder and the container
-  really describe other colours, so no such reason holds.
+  Here FFmpeg writes two. For Motion JPEG its own decoder and the container really describe other
+  colours. For DNxHD and DNxHR the header is wrong in the files its encoder made up to version 9.1,
+  but another encoder can mean the same bits, and a matrix taken wrongly can turn a fail into a pass.
 
 ### Measure with both descriptions and fail a rule set when either fails
 
