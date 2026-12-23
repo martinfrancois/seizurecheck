@@ -51,9 +51,11 @@ Two consequences:
   Harding FPA publishes ([ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md)), not
   on a rule text.
 
-Harding FPA does not settle a moving flash. It counts the transitions of each pixel after it has compensated for
-motion and noise ([flash measurement details](flash-measurement-details.md)). How it compensates is not
-published. So its count may follow an object that flashes, or may drop it as motion.
+Harding FPA does not settle a moving flash. It counts the transitions of each pixel after it has
+compensated for motion and noise ([flash measurement details](flash-measurement-details.md)). How it
+finds the motion is not published. In 2004 its maker gave a limit of 1/8 of the screen per frame
+([ninth attempt](motion-ninth-attempt.md)). So its count may follow an object that flashes, or may
+drop it as motion.
 
 ## What Trace's lists settle
 

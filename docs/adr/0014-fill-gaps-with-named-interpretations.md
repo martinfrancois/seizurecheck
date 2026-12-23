@@ -24,7 +24,9 @@ A machine needs a number to return pass or fail. What does seizurecheck do where
 
 * The verdict stays definite ([ADR 0007](0007-definite-verdict-per-standard-and-version.md)).
 * A reader of a report must be able to see when a verdict depends on seizurecheck's own reading.
-* Harding FPA also fills these gaps, but with unpublished readings.
+* Harding FPA also fills these gaps, but most of its current readings are unpublished. Its maker
+  published some in 2004, among them a red rule
+  ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)).
 
 ## Considered Options
 
@@ -35,8 +37,8 @@ A machine needs a number to return pass or fail. What does seizurecheck do where
 ## Decision Outcome
 
 Chosen option: "Named, written-down interpretation per gap", because it is the only option that
-keeps the definite verdict, and unlike Harding's readings, seizurecheck's are public, versioned with the
-analysis and visible in every report.
+keeps the definite verdict, and unlike most of Harding's current readings, seizurecheck's are public,
+versioned with the analysis and visible in every report.
 
 Each interpretation has an identifier and a decision record saying what was chosen and why. The
 report lists the interpretations a verdict relied on and marks a fail that exists only because of

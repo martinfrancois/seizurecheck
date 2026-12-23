@@ -16,12 +16,14 @@ The decision this evidence supports is [ADR 0016](../adr/0016-iso-red-flash-defi
 
 ## Summary
 
-One vendor manual states a red share. The PSE section of Tektronix's Cerify manual, whose
-analysis uses the Harding engine that Cerify licenses, defines a saturated red as red exceeding
-80% of the total colour content, and gives no colour-difference threshold (section 2). No other
-tool or authority found publishes the red-flash definition it uses for ITU-R BT.1702, Ofcom or the
-Japanese guideline. The other public numbers come from the WCAG lineage, plus one TV Tokyo paper
-for Japan.
+One vendor manual states a red share. The PSE section of Tektronix's Cerify manual, whose analysis
+uses the Harding engine that Cerify licenses, defines a saturated red as red exceeding 80% of the
+total colour content, and gives no colour-difference threshold (section 2). The maker of the Harding
+FPA published its own rule in 2004: a red share of at least 0.8 and a change of at least 20 in (R −
+G − B) x 1.6 (section 1, found on 2026-12-23). Its current documents don't repeat it. No other tool
+or authority found publishes the red-flash definition it uses for ITU-R BT.1702, Ofcom or the
+Japanese guideline. The other public numbers come from the WCAG lineage, plus one TV Tokyo paper for
+Japan.
 
 ## 1. Harding FPA and Cambridge Research Systems (CRS)
 
@@ -29,9 +31,10 @@ for Japan.
 |---|---|---|---|
 | [HD User's Manual 3.6.0](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf) (archived copy of 2026-11-01) | "# Valid Analysis Standards / # Ofcom (ITU), Japan NAB 2006" | Ofcom and ITU are one mode | VERIFIED |
 | HardingFPA-X manual 4.0. Its address on hardingfpa.com answered HTTP 404 on 2026-12-07, and web.archive.org had no capture of it under hardingfpa.com that day | "number of transitions to or from a saturated red", and for Japan "80% of the image has seen a significant luminance transition of 20 IRE units". No red threshold anywhere. | all modes | VERIFIED on 2026-11-13, when it was online |
+| CRS, [explanatory notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf) to the ITC and Ofcom guidance, 2004, section 3 on saturated red | A saturated red has R/(R+G+B) ≥ 0.8 in the gamma-corrected signal. The size of a red change is measured as (R − G − B) x 1.6 on a scale of 0 to 200, with negative values set to 0, and counts from 20 on. The factor was fitted to manual analysis. The notes say that the results are close to the independent ratings of Harding and Binnie | ITC and Ofcom, the analyser of 2004 | VERIFIED, read 2026-12-23 |
 | [hardingtest.com FAQ](https://www.hardingtest.com/) | Three modes: "Ofcom/ITC", "Japan/NAB 2006 (Japan Only)", "ITU-R BT.1702-3 (Netflix, Amazon Prime, HDR10, HLG & non-UK)" | all three | VERIFIED |
 | Hodgetts (CRS), IBC 2014, [doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021), as cited by [Jordan and Vanderheiden 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11872230/) section 6.5.4 | CRS reports R/(R+G+B) ≥ 0.8 as its own definition "in the absence of a specific definition", and its red analysis excludes colours "which may be perceived as orange or purple" | Harding analysis | Quoted second-hand from the 2024 paper. The IBC paper itself (paywalled, HTTP 403) is UNVERIFIED |
-| Harding and Harding 2010 | Only abstracts and metadata were reachable | n/a | UNVERIFIED |
+| Harding and Harding 2010, [doi 10.1016/j.apergo.2008.08.005](https://doi.org/10.1016/j.apergo.2008.08.005) | No number for a saturated red. The authors saw no significant difference between colours at a similar luminance, call long-wavelength red more provocative, and say that guidelines usually allow no more than three such flashes a second (p. 505 and 506) | n/a | VERIFIED (full text read 2026-12-23) |
 | Binnie et al. 2002, [doi 10.5594/J15330](https://doi.org/10.5594/J15330) | The 2001 ITC text it prints counts a transition to or from a saturated red whatever the luminance (p. 327). The paper gives no number for red: earlier studies conflict, and it calls for more work (p. 326) | ITC 2001 | VERIFIED (full text read 2026-12-07) |
 
 The 2024 paper contradicts itself on Harding's red analysis: its text says Harding excludes colours
@@ -119,6 +122,7 @@ the other colour.
 | Source | What it says | Status |
 |---|---|---|
 | [Vanderheiden, WAI working group list, 2007-10-28](https://lists.w3.org/Archives/Public/w3c-wai-gl/2007OctDec/0040.html) | First appearance found of "R/(R+ G + B) >= 0.8, and the change in the value of (R-G-B)x320 is > 20" | VERIFIED |
+| CRS, [explanatory notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf), 2004 | Older than that message. Its factor of 1.6 on a scale of 0 to 200 matches the factor of 320 on a scale of 0 to 1. The notes count from 20 on, WCAG 2.0 above 20. The notes apply it to the "gamma corrected" signal and don't make clear whether that means encoded or linear values. WCAG uses linear values. On encoded values the two can give different results. The matching factor fits the guess of the Trace paper in this table, that the numbers began with the Harding FPA | VERIFIED, read 2026-12-23. That one came from the other is our inference |
 | [WCAG 2.0](https://www.w3.org/TR/WCAG20/) | Cites "[HARDING-BINNIE]", an unpublished 2002 ITC calibration-tape analysis | VERIFIED |
 | [WCAG 2.1 of 5 June 2018](https://www.w3.org/TR/2018/REC-WCAG21-20180605/#dfn-general-flash-and-red-flash-thresholds) | The same note as WCAG 2.0: a share of 0.8 or more and a change of more than 20 in (R − G − B) x 320 | VERIFIED, read 2026-12-20 |
 | WCAG 2.1 of [21 September 2023](https://www.w3.org/TR/2023/REC-WCAG21-20230921/#dfn-general-flash-and-red-flash-thresholds) and of [6 May 2025](https://www.w3.org/TR/2025/REC-WCAG21-20250506/#dfn-general-flash-and-red-flash-thresholds), and [WCAG 2.2](https://www.w3.org/TR/WCAG22/#dfn-general-flash-and-red-flash-thresholds) | Note 3: a share of 0.8 or more and a distance of more than 0.2 on the CIE 1976 UCS diagram, citing ISO 9241-391. The change log of the 2023 edition of 2.1 does not list the change | VERIFIED, read 2026-12-20 |
@@ -131,7 +135,7 @@ the other colour.
 |---|---|---|
 | [Trace pseGuidelines](https://github.com/traceRERC/pseGuidelines/blob/main/pseGuidelines.md) | Proposes a u′v′ difference of "0.2 units or greater" for BT.709, BT.2020 and BT.2100. It says "≥" where ISO 9241-391 and WCAG 2.2 say "more than 0.2". | VERIFIED |
 | [Epilepsy Action](https://www.epilepsy.org.uk/press/photosensitive-epilepsy-and-online-content) | "Avoids fully saturated reds". No number. | VERIFIED |
-| EBU, CRS public guidance | Nothing found | UNVERIFIED |
+| EBU | Nothing found | UNVERIFIED |
 
 ## 10. Clinical studies of red and colour flicker
 
@@ -154,21 +158,23 @@ though none sets a number for them.
 
 ## What this adds up to
 
-Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against
-BT.1702, Ofcom or the Japanese guideline, and none of their documents read states the rule they
-apply. Harding's own
-documents give no red threshold either. Among the vendor documents read, Cerify's manual is the
-one first-hand statement: a saturated red is red exceeding 80% of the total colour content, and
-the manual gives no colour-difference threshold. The DPP certifies product and algorithm versions
-and has no red criterion or test material. So a broadcast-standard pass on red rests on the
-definition each tool applies, and of the vendor documents read, only Cerify's states one.
+Vidcheck and Telestream, Interra, Venera, Hybrik and Hitachi all report red flashes against BT.1702,
+Ofcom or the Japanese guideline, and none of their documents read states the rule they apply.
+Harding's current documents give no red threshold either. Its maker's notes of 2004 do (section 1):
+a share of at least 0.8 and a change of at least 20 in (R − G − B) x 1.6. Among the current vendor
+documents read, Cerify's manual is the one first-hand statement: a saturated red is red exceeding
+80% of the total colour content, and the manual gives no colour-difference threshold. The DPP
+certifies product and algorithm versions and has no red criterion or test material. So a
+broadcast-standard pass on red rests on the definition each tool applies, and of the current vendor
+documents read, only Cerify's states one.
 
 For the Harding engine, Cerify's manual states an 80% share first-hand, where the red failures are
 described against the UK limits. Its word "exceeding" excludes a share of exactly 80%. Jordan and
-Vanderheiden quote a CRS paper (Hodgetts, IBC 2014) as saying Harding uses R/(R+G+B) ≥ 0.8 "in
-the absence of a specific definition", which includes exactly 80%. Whether Harding's own product uses the same share in
-each of its modes could not be confirmed. Cerify's manual covers its own two modes only, and the
-paper is paywalled.
+Vanderheiden quote a CRS paper (Hodgetts, IBC 2014) as saying Harding uses R/(R+G+B) ≥ 0.8 "in the
+absence of a specific definition", which includes exactly 80%, as the notes of 2004 do. Whether
+Harding's current product still uses the rule of 2004, and whether Harding's own product uses the
+same share in each of its modes could not be confirmed. Cerify's manual covers its own two modes
+only, and the paper is paywalled.
 
 The clinical studies of section 10 support counting red apart from luminance and counting red
 against black. They give no direct test of 0.2 or 0.8: the closest colours of the replotted study were 0.33

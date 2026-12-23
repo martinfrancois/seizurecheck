@@ -112,6 +112,9 @@ UNVERIFIED marks.
   measured, and the scenes each fails
 - [Motion, eighth attempt](research/motion-eighth-attempt.md): three conditions that review a whole
   failure, the flicker that two of them pass, what each form clears, and what blocks a method
+- [Motion, ninth attempt](research/motion-ninth-attempt.md): the limit for motion that the maker of the
+  Harding FPA published, what clinical work says about moving patterns and text, a count without the shimmer of
+  fine text, and why a share of motion can't mark a false alarm
 - [A flash that moves](research/a-flash-that-moves.md): what each rule text says about a flash that
   moves, and counting along the motion, on regions, both, and by linking changes that overlap, each
   measured on scenes, Trace's verdicts and the footage
@@ -348,6 +351,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0178](adr/0178-one-shift-for-the-whole-picture-is-not-adopted-either.md): one shift for the whole picture passes flashes in every form and is not adopted, the pairs of a flash and a motion that give the same frames, and what a fourth attempt would need
 - [ADR 0288](adr/0288-a-flash-measured-on-a-region-is-not-adopted.md): a flash measured on the luminance of a region, in place of the pixel, as a gate or added to it, passes small lights lit in turn or fails areas lit in turn, and is not adopted
 - [ADR 0461](adr/0461-a-review-of-whole-failures-by-three-conditions-is-not-adopted.md): a review that clears a whole failure by its averaged picture, its motion and the light along the motion is not adopted, because one form passes moving detail that flickers and the other clears none of the harmless clips of the reference set that were run
+- [ADR 0495](adr/0495-fine-balanced-changes-stay-in-the-count-along-the-motion.md): leaving fine balanced changes out of the count along the motion is not adopted, and neither is the motion limit that the maker of the Harding FPA published in 2004
+- [ADR 0496](adr/0496-no-note-gives-the-share-of-a-failure-that-looks-like-motion.md): a failure doesn't name the share that looks like motion, because a laser grid reads higher than a harmless pan
 - [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict; superseded by ADR 0465
 - [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289

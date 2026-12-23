@@ -43,7 +43,8 @@ Frame `k` holds a rising transition when an earlier sample at most 66 ms old is 
 critical difference and no sample between the two is brighter than frame `k`. Falling is the
 mirror image. The pseudocode is in
 [Analysis model](../architecture/analysis-model.md#transition-detection). The rule applies under
-every rule set; 66 ms is the Trace proposal's number and the only published one.
+every rule set; 66 ms is the Trace proposal's number and the only published time
+limit.
 
 Deciding steps of the [four-step procedure](0015-four-step-procedure-for-interpretations.md): step
 1a for the 66 ms, which only the Trace proposal states, confirmed by step 1b on Trace's lists for
