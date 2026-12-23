@@ -132,13 +132,16 @@ RUN set -eu; \
 
 # Node, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg and the rest
 # come from mise.toml, the one place their versions are set. /work is where ci/run mounts the
-# repository. CARGO_HOME: what mise compiles stays in the image, not in the volume.
+# repository. The two cargo folders keep what mise compiles out of the volumes' folders.
 ENV MISE_DATA_DIR=/usr/local/share/mise \
     MISE_TRUSTED_CONFIG_PATHS=/opt/seizurecheck:/work \
     MISE_YES=1 \
     OPENSPEC_TELEMETRY=0
 COPY mise.toml /opt/seizurecheck/mise.toml
-RUN cd /opt/seizurecheck && CARGO_HOME=/usr/local/cargo mise install && mise reshim
+RUN cd /opt/seizurecheck \
+ && CARGO_HOME=/usr/local/cargo CARGO_TARGET_DIR=/tmp/mise-target mise install \
+ && mise reshim \
+ && rm -rf /tmp/mise-target
 
 # OpenSpec and every package it needs, at the versions and digests of the lockfile. npm runs no
 # script of a package.
