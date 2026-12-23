@@ -22,7 +22,7 @@ Six published texts set photosensitive epilepsy limits for video:
 | WCAG Success Criterion 2.3.1 | Web content; free; its area rule uses a 10° field |
 | ISO 9241-391:2016 | Paid; flash rules close to Ofcom's, plus an allowance above 65 flashes per second |
 | NHK/JBA guideline, 2020 revision | Japanese broadcast; free, Japanese only; its own luminance units and a two-tier rule; no Trace test videos |
-| Trace Center 2024 proposal | Not a standard; extends the others to phones, large screens and high frame rates; three working values |
+| Trace Center 2024 proposal | Not a standard; extends the others to phones, large screens and high frame rates; two working values, 66 ms and 20 ms |
 
 Trace has test videos with expected results for ITU-R, Ofcom, ISO, WCAG and its own proposal, not
 for NHK/JBA. ITU-R and Ofcom say red flashes are harmful without defining one; ISO and WCAG 2.2

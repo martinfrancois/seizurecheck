@@ -3,13 +3,18 @@
 "Proposed Photosensitive Epilepsy Hazard guidance" by J. Bern Jordan and Gregg C. Vanderheiden,
 Trace Center, University of Maryland, 2024. It is a research proposal, not a standard; seizurecheck
 labels its verdict as a verdict against a proposal ([ADR 0009](../adr/0009-six-rule-sets-in-version-1.md)). The text
-extends the existing guidelines to phones, large screens, HDR and high frame rates, and marks three
-of its values as working values.
+extends the existing guidelines to phones, large screens, HDR and high frame rates, and marks two
+of its values as working values: the 66 ms of the qualifying duration and the 20 ms of sufficiently
+synchronized.
 
 - Where to get it: [traceRERC/pseGuidelines](https://github.com/traceRERC/pseGuidelines).
   `pseGuidelines.md` is the proposal (CC BY 4.0). `guidelinesFromPaper.md` is the original text from
-  the paper (CC BY-ND 4.0). The repository was created on 2024-12-17; its last commit is 48d0c20 of
-  that day.
+  the paper (CC BY-ND 4.0). The repository was created on 2024-01-24.
+- Version: read at commit 48d0c20 of 2024-12-17, the text that the repository's
+  [changelog](https://github.com/traceRERC/pseGuidelines/blob/4e22e40e8602c8081dc21796eff5dba5d0748fc5/CHANGELOG.md)
+  calls 1.0.0. Version 1.0.1 of 2026-12-17, at commit 4e22e40, changes wording only. It states no
+  other number or condition, and says in plainer words that the red share is taken from linear
+  channel values, as seizurecheck does (compared on 2026-12-23).
 - Basis: Jordan and Vanderheiden, "International Guidelines for Photosensitive Epilepsy: Gap
   Analysis and Recommendations", ACM Transactions on Accessible Computing 17 (2024), [doi
   10.1145/3694790](https://doi.org/10.1145/3694790), author manuscript
@@ -86,7 +91,7 @@ seizurecheck applies each rule set's own boundaries ([ADR 0017](../adr/0017-each
 | Gap | Where seizurecheck settles it |
 | --- | --- |
 | Which of the three area cases applies to a file of unknown destination | [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame.md): the 416 x 416 window, which Trace's own lists expect; a stated viewing condition ([ADR 0021](../adr/0021-viewing-condition-default-with-override.md)) selects the known-screen case; the television case is not applied |
-| "after gamma correction" next to "linear values" for saturated red | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): linear values, which Trace's own lists require. The equation's own wording says the same, as WCAG does; the Trace paper has the same conflict ([sources](../research/sources.md)) |
+| "after gamma correction" next to "linear values" for saturated red | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): linear values, which Trace's own lists require. The equation's own wording says the same, as WCAG does, and version 1.0.1 words it as linear, gamma-decoded values; the Trace paper has the same conflict ([sources](../research/sources.md)) |
 | How near "adjoining or nearby" areas must be in space (only the 20 ms time window is defined) | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md): areas add up when they lie inside one 416 x 416 window |
 | How a transition's 66 ms is measured across frames | [ADR 0194](../adr/0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md): from the first frame that shows the change, as section 6.4.1 and Figure 8 of the paper behind the proposal measure it. The earlier samples are the frames at most 66 ms old, on exact timestamps, and the frame before the oldest of them. Twelve of Trace's own videos that pass a change over two frames are listed as not met |
 | Which reference luminance applies to SDR files that may play on a computer or a television | [ADR 0042](../adr/0042-photometric-model-per-standard-and-content-type.md): the file's transfer function decides, sRGB as relative luminance and BT.709 video through BT.1886 at 200 cd/m2; not discussed in the interview |
