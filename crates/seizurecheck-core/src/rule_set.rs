@@ -185,11 +185,15 @@ pub struct MichelsonContrast {
 
 impl MichelsonContrast {
     /// Whether the contrast between two luminances reaches this one.
-    /// `brighter` must not be below `darker`.
+    /// `brighter` must not be below `darker`. Two equal luminances have no
+    /// contrast, so they reach none, black against black included.
     #[must_use]
     #[inline]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
-        let difference = u128::from(brighter.saturating_sub(darker));
+        if brighter <= darker {
+            return false;
+        }
+        let difference = u128::from(brighter - darker);
         let sum = u128::from(brighter) + u128::from(darker);
         self.comparison.is_broken(
             difference * u128::from(self.denominator),
@@ -199,8 +203,7 @@ impl MichelsonContrast {
 
     /// Whether any pair of luminances in this range reaches the contrast.
     fn possible_between(self, minimum: u32, maximum: u32) -> bool {
-        // An inclusive comparison accepts black against black even when the ratio exceeds one.
-        (minimum == 0 && self.comparison == Comparison::OrMore) || self.is_reached(minimum, maximum)
+        self.is_reached(minimum, maximum)
     }
 }
 
@@ -224,7 +227,7 @@ pub struct CriticalDifference {
 impl CriticalDifference {
     /// Whether the change between two luminances, both in units of 1/65,536
     /// cd/m2, reaches the critical difference. `brighter` must not be below
-    /// `darker`.
+    /// `darker`. Two equal luminances are no change, so they never reach it.
     #[must_use]
     #[inline]
     pub fn is_reached(self, darker: u32, brighter: u32) -> bool {
@@ -233,7 +236,8 @@ impl CriticalDifference {
             .darker_state_below_cd_m2
             .is_none_or(|level| u64::from(darker) < u64::from(level) * units);
         if below_the_level {
-            u64::from(brighter.saturating_sub(darker)) >= u64::from(self.least_change_cd_m2) * units
+            brighter > darker
+                && u64::from(brighter - darker) >= u64::from(self.least_change_cd_m2) * units
         } else {
             self.bright_state_contrast
                 .is_some_and(|contrast| contrast.is_reached(darker, brighter))
@@ -321,7 +325,8 @@ impl CriticalDifference {
             .darker_state_below_cd_m2
             .is_none_or(|level| u64::from(darker) < u64::from(level) * units);
         if below {
-            let needed = u64::from(darker) + u64::from(self.least_change_cd_m2) * units;
+            let least = (u64::from(self.least_change_cd_m2) * units).max(1);
+            let needed = u64::from(darker) + least;
             return u32::try_from(needed).map_or(ScanBound::Never, ScanBound::Inclusive);
         }
         let Some(contrast) = self.bright_state_contrast else {
@@ -340,7 +345,8 @@ impl CriticalDifference {
             Comparison::OrMore => rhs.div_ceil(factor),
             Comparison::MoreThan => rhs / factor + 1,
         };
-        u32::try_from(min_b.max(u128::from(darker))).map_or(ScanBound::Never, ScanBound::Inclusive)
+        u32::try_from(min_b.max(u128::from(darker) + 1))
+            .map_or(ScanBound::Never, ScanBound::Inclusive)
     }
 
     /// Upper bound on darker luminances that reach `self` against `brighter`.
@@ -350,7 +356,7 @@ impl CriticalDifference {
         let cutoff = self
             .darker_state_below_cd_m2
             .map_or(u64::MAX, |level| u64::from(level) * units);
-        let least = u64::from(self.least_change_cd_m2) * units;
+        let least = (u64::from(self.least_change_cd_m2) * units).max(1);
         let cand_below = if cutoff > 0 && u64::from(brighter) >= least {
             let bound = (u64::from(brighter) - least).min(cutoff - 1);
             Some(u32::try_from(bound).expect("bounded by brighter"))
@@ -378,9 +384,9 @@ impl CriticalDifference {
                 Comparison::OrMore => rhs / factor,
                 Comparison::MoreThan => rhs.checked_sub(1)? / factor,
             };
-            (max_d >= u128::from(cutoff)).then(|| {
-                u32::try_from(max_d.min(u128::from(brighter))).expect("bounded by brighter")
-            })
+            let max_d = max_d.min(u128::from(brighter).checked_sub(1)?);
+            (max_d >= u128::from(cutoff))
+                .then(|| u32::try_from(max_d).expect("bounded by brighter"))
         });
         match (cand_below, cand_above) {
             (Some(b), None) => ScanBound::Inclusive(b),
@@ -1273,15 +1279,20 @@ impl RuleSet {
 #[cfg(test)]
 mod critical_difference_tests {
     use super::{Comparison, CriticalDifference, MichelsonContrast};
+    use crate::flash::detection::FastCritical;
 
     #[test]
     fn scan_thresholds_match_the_critical_difference_on_both_sides_of_the_cutoff() {
         let levels = [0, 1, 2, 3, 65_535, 65_536, 65_537, 131_072, u32::MAX];
-        for (numerator, denominator) in [(1, 1), (2, 1), (0, 0), (1, 0), (0, 1), (1, 2)] {
+        let contrasts = [(1, 1), (2, 1), (0, 0), (1, 0), (0, 1), (1, 2)];
+        for (least_change_cd_m2, (numerator, denominator)) in [0, 1]
+            .into_iter()
+            .flat_map(|least| contrasts.map(|contrast| (least, contrast)))
+        {
             for comparison in [Comparison::OrMore, Comparison::MoreThan] {
                 for cutoff in [None, Some(0), Some(1), Some(u32::MAX)] {
                     let critical = CriticalDifference {
-                        least_change_cd_m2: 1,
+                        least_change_cd_m2,
                         darker_state_below_cd_m2: cutoff,
                         bright_state_contrast: Some(MichelsonContrast {
                             numerator,
@@ -1292,6 +1303,15 @@ mod critical_difference_tests {
                     for &darker in &levels {
                         for &brighter in levels.iter().filter(|&&level| level >= darker) {
                             let expected = critical.is_reached(darker, brighter);
+                            assert!(
+                                darker != brighter || !expected,
+                                "equal luminances reached {critical:?} at {darker}"
+                            );
+                            assert_eq!(
+                                FastCritical::new(critical).is_reached(darker, brighter),
+                                expected,
+                                "detection {critical:?} {darker} {brighter}"
+                            );
                             if expected {
                                 assert!(
                                     critical.has_possible_edge(darker, brighter),
