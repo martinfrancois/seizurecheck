@@ -15,8 +15,8 @@ use crate::viewing_condition::{Screen, ViewingCondition, Window};
 use super::counting::CountingStage;
 use super::join::{self, Joining};
 use super::result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, Limit, RuleSetResult,
-    Verdict, Warning, WarningKind,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, LargestFlashArea, Limit,
+    RuleSetResult, Verdict, Warning, WarningKind,
 };
 use super::rule_state::{RuleState, frame_pixels};
 use super::spans::{Gate, Span};
@@ -67,6 +67,27 @@ fn is_about_the_flashes(warning: &Warning, [start, end]: [Timestamp; 2]) -> bool
             <= units
     };
     within_a_window(warning.start.timestamp, start) && within_a_window(end, warning.end.timestamp)
+}
+
+/// Those of the largest flash `areas` that stayed within the area limit, of the
+/// kinds of flash without one of the `failures`. An area over the limit is in a
+/// failure, in the warning of the relaxed tier, or in a use of the tier that
+/// broke one of its limits only outside the time range.
+fn within_the_area_limit(
+    mut areas: Vec<LargestFlashArea>,
+    rule_set: &RuleSet,
+    failures: &[Failure],
+) -> Vec<LargestFlashArea> {
+    areas.retain(|largest| {
+        !rule_set
+            .luminance_flash
+            .area
+            .is_exceeded(largest.area_pixels, largest.region_pixels)
+            && failures
+                .iter()
+                .all(|failure| failure.kind != largest.kind || failure.limit == Limit::SceneChanges)
+    });
+    areas
 }
 
 impl RedDetectionStage {
@@ -238,6 +259,7 @@ impl Analyzer {
                 moving_flash_found: false,
             };
             let flash_map = flash_map(&rule, countings);
+            let largest_flash_areas = rule.largest_flash_areas(frame_pixels);
             // A pattern rule has a detector, so the frames pushed made the timeline.
             let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
                 let band = patterns[state.detector].band();
@@ -280,6 +302,7 @@ impl Analyzer {
                 failures,
                 transition_counts,
                 held_at_the_last_frame,
+                largest_flash_areas,
                 warnings,
                 broken_tier_uses,
                 pattern,
@@ -399,6 +422,9 @@ struct Found {
     transition_counts: Vec<CountStretch>,
     /// The kinds of count whose final stretch holds the moment it ends at.
     held_at_the_last_frame: Vec<CountKind>,
+    /// The largest flash area of each kind, over the area limit or not, or
+    /// `None` where the rule set does not measure it.
+    largest_flash_areas: Option<Vec<LargestFlashArea>>,
     warnings: Vec<Warning>,
     /// The frames of each use of the relaxed tier that broke one of its
     /// limits.
@@ -437,6 +463,11 @@ impl Found {
                 self.held_at_the_last_frame.push(kind);
             }
         }
+        self.largest_flash_areas = self
+            .largest_flash_areas
+            .take()
+            .zip(other.largest_flash_areas)
+            .map(|(areas, other)| join::largest_flash_areas(areas, other));
         self.seen.join(&other.seen);
         if let (Some(map), Some(other)) = (&mut self.flash_map, &other.flash_map) {
             map.join(other);
@@ -449,6 +480,7 @@ impl Found {
         let Self {
             rule_set,
             failures,
+            largest_flash_areas,
             mut warnings,
             pattern,
             mut seen,
@@ -516,6 +548,8 @@ impl Found {
         {
             interpretations.push(crate::rule_set::SYNCHRONIZED_RED_PACING);
         }
+        let largest_flash_areas =
+            largest_flash_areas.map(|areas| within_the_area_limit(areas, &rule_set, &failures));
         RuleSetResult {
             rule_set,
             verdict: verdict(&failures, pattern.as_ref()),
@@ -526,6 +560,7 @@ impl Found {
             failures,
             moving_flashes_elsewhere,
             transition_counts: self.transition_counts,
+            largest_flash_areas,
             warnings,
             pattern,
             photometric_model: self.photometric_model,

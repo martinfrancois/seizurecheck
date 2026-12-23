@@ -218,7 +218,7 @@ of that tier it breaks, such as "runs of more than 40 cd/m2". Under its strength
 limit the count reads "(more than 6)": above 6 the tier applies, and the strength or the
 duration decides. A duration failure says when the flashing began, since it starts only once the
 flashing has lasted too long. A warning has a row of its own that starts with "warning:" and
-changes no verdict.
+changes no verdict. So does [the largest flash area of a pass](#the-largest-flash-area-of-a-pass).
 
 A film can fail hundreds of times, so the summary shows the first failure of each rule set and
 "+N more" for the rest. The HTML and the JSON report list every failure. When there is no HTML
@@ -466,6 +466,30 @@ calls this value the retained-history limit. Lower counts are exact.
 A count alone does not predict a failure: the relaxed tier, its strength and duration limits and
 the pacing rules decide the verdict too. Lines across the chart mark the count limits, and the
 NHK/JBA chart has one more for the count above which the relaxed tier applies.
+
+### The largest flash area of a pass
+
+A flash that breaks the count limit on less than a quarter of the frame passes the rule sets that
+measure the whole frame: ITU-R BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline. The count
+chart leaves it out, because it counts only where the area limit is met. So the reports also give the
+largest flash area that stayed within the limit, with the time of the first frame that reached it,
+such as "Largest area of luminance flashes within the area limit: 24% of the frame (the area limit
+is 25%) at 0:00.56 (frame 14)". The JSON report has it in `largest_flash_areas`, and the summary
+gives it for a rule set that passes.
+
+It tells you how close the pass came. A crop, a new encode or a tone mapping can make the flash
+larger, and a flash over 24% of the frame leaves less room for that than one over 2%. seizurecheck
+draws no line between close and far, because no standard gives one.
+
+A kind of flash that fails has no such line, since its failures give their areas. Neither have
+luminance flashes under the relaxed tier, whose warning gives the area. WCAG 2.3.1 and the Trace
+Center proposal have no such line at all: WCAG measures the area in a window, and the proposal fails
+for any pixel over the count. Their `largest_flash_areas` is null in the JSON report. An empty list
+beside a pass without a warning means that no pixel flashed more often than the limit allows. With
+`--from` or `--to` there is one exception: luminance flashes over a quarter of the frame can break a
+limit of the relaxed tier only before or after the range. Then the range passes, and nothing in the
+report gives their area. A red flash that builds up over several frames is not included, so the area
+of red flashes can be larger than given, or missing.
 
 ### Trace display focus
 

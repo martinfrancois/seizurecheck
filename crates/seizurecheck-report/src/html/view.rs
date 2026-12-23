@@ -16,10 +16,10 @@ use super::marks::{self, Mark};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
     Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
-    EmptyFrameSlots, Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number,
-    PatternFound, PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult,
-    SCHEMA_VERSION, StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength,
-    Verdict, Video, ViewingCondition, Warning, WarningKind, WindowSize,
+    EmptyFrameSlots, Failure, FailureKind, FoundIn, Interpretation, LargestFlashArea, Limit,
+    Measurement, Number, PatternFound, PhotometricModel, Quantity, Region, Report, RuleSetKind,
+    RuleSetResult, SCHEMA_VERSION, StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels,
+    UnstatedLength, Verdict, Video, ViewingCondition, Warning, WarningKind, WindowSize,
 };
 use crate::not_covered::{NotCovered, NotCoveredId};
 
@@ -140,6 +140,8 @@ struct RuleSetView {
     /// Where the counted transitions lie, when the rule set counted some.
     flash_map: Option<MapView>,
     timeline: Timeline,
+    /// How large the flash areas came that stayed within the area limit.
+    largest_flash_areas: Vec<String>,
     chart: Chart,
 }
 
@@ -1058,6 +1060,12 @@ fn rule_set_view(
         photometric_model: displays_in_words(rule_set),
         flash_map: None,
         timeline: timeline(rule_set, drawn),
+        largest_flash_areas: rule_set
+            .largest_flash_areas
+            .iter()
+            .flatten()
+            .map(largest_flash_area)
+            .collect(),
         chart: chart(rule_set, drawn),
     }
 }
@@ -1103,6 +1111,18 @@ fn uncounted_shares(uncounted: UncountedPixels, warning_area: &Area) -> String {
 fn percent_of_region(pixels: u32, area: &Area) -> String {
     let share = Number::ratio(u64::from(pixels) * 100, area.region_pixels.max(1));
     format::against(share.value(), 0.0, format::PERCENT_PLACES).0
+}
+
+/// The largest flash area of one kind, when, and what its pixels had, without a word that reads as
+/// a failure.
+pub(crate) fn largest_flash_area(largest: &LargestFlashArea) -> String {
+    format!(
+        "Largest area of {} within the area limit: {} at {}. These pixels had more transitions in \
+         one second than the flash limit allows.",
+        kind_label(largest.kind).to_lowercase(),
+        warning_area(&largest.area),
+        format::moment(largest.at)
+    )
 }
 
 pub(crate) fn warning_text(warning: &Warning) -> String {

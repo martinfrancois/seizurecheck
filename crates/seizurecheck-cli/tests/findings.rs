@@ -1462,6 +1462,72 @@ fn a_flash_of_the_whole_frame_gives_the_numbers_and_no_words_about_them() {
     }
 }
 
+/// The example of issue 448: a flash just under a quarter of the frame passes the rule sets that
+/// measure the whole frame, and every report says how large it was and when. The seventh change of
+/// the box comes on the eighth of 12 frames a second, 7/12 s after the first.
+#[test]
+fn a_pass_says_how_large_a_flash_came_within_the_area_limit() {
+    let directory = scratch("a_pass_says_how_large_a_flash_came");
+    let broadcast = ["itu-r-bt1702", "ofcom", "iso-9241-391", "nhk-jba"];
+    let selected = broadcast.join(",");
+    let options = ["--rule-set", &selected];
+    // 32 x 17 of 64 x 36 pixels are 23.61% of the frame.
+    let boxed = whole(BLACK).with_rectangle((0, 0, 32, 17), WHITE);
+    let video = flashes(&directory, "box.apng", (&whole(BLACK), &boxed), 12, 13, 24);
+
+    let (code, report, html, summary) = run(&directory, &video, &options);
+
+    assert_eq!(code, Some(0), "{summary}");
+    for id in broadcast {
+        let entry = rule_set(&report, id);
+        assert_eq!(entry["warnings"], serde_json::json!([]), "{id}");
+        let areas = entry["largest_flash_areas"].as_array().expect("a list");
+        assert_eq!(areas.len(), 1, "{id}: {areas:?}");
+        assert_eq!(areas[0]["kind"], "luminance_flash");
+        let (numerator, denominator) = (
+            areas[0]["at"]["numerator"].as_u64().expect("a number"),
+            areas[0]["at"]["denominator"].as_u64().expect("a number"),
+        );
+        assert_eq!(12 * numerator, 7 * denominator, "{id}: {areas:?}");
+        assert_eq!(areas[0]["area"]["pixels"], 544);
+        assert_eq!(areas[0]["area"]["limit"], 0.25);
+    }
+    let sentence = "Largest area of luminance flashes within the area limit: 23.6% of the frame \
+                    (the area limit is 25%) at 0:00.58.";
+    assert_eq!(html.matches(sentence).count(), broadcast.len(), "{html}");
+    let line = "0:00.58  largest luminance flash area: 23.6% of the frame (limit 25%)";
+    assert_eq!(summary.matches(line).count(), broadcast.len(), "{summary}");
+
+    let still = flashes(
+        &directory,
+        "still.apng",
+        (&whole(BLACK), &whole(BLACK)),
+        12,
+        13,
+        24,
+    );
+    let (code, report, html, summary) = run(&directory, &still, &[]);
+    assert_eq!(code, Some(0), "{summary}");
+    for id in broadcast {
+        assert_eq!(
+            rule_set(&report, id)["largest_flash_areas"],
+            serde_json::json!([])
+        );
+    }
+    // These two do not measure it, so an empty list would claim too much.
+    for id in ["wcag-2-3-1", "trace"] {
+        assert_eq!(
+            rule_set(&report, id).get("largest_flash_areas"),
+            Some(&serde_json::Value::Null),
+            "{id}"
+        );
+    }
+    for text in [&html, &summary] {
+        assert!(!text.to_lowercase().contains("largest area of"), "{text}");
+        assert!(!text.contains("flash area:"), "{text}");
+    }
+}
+
 /// The verdict of ITU-R BT.1702-3 on `video` under `options`, its stationary pattern, if any,
 /// and whether the verdict names the picture as stretched to square pixels.
 fn itu_pattern(directory: &Path, video: &Path, options: &[&str]) -> (String, Option<Value>, bool) {

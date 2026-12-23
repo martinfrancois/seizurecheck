@@ -21,6 +21,7 @@ mod focus;
 mod frame_rates;
 mod generated_digest;
 mod hdr;
+mod largest_area;
 mod lenient_readings;
 mod luminance;
 mod marking;
