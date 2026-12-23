@@ -35,6 +35,7 @@ use crate::marks;
 use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_UNFINISHED, NoVerdict};
 use crate::progress::Progress;
+use crate::self_test;
 use crate::stills::{self, Wanted};
 use crate::summary;
 use crate::terminal;
@@ -50,6 +51,7 @@ pub fn main(arguments: &[OsString]) -> u8 {
             env!("CARGO_BIN_NAME"),
             env!("CARGO_PKG_VERSION")
         )),
+        Request::SelfTest => self_test(),
         Request::Refused(message) => {
             let _ = io::stderr().write_all(message.as_bytes());
             EXIT_UNFINISHED
@@ -64,6 +66,29 @@ pub fn main(arguments: &[OsString]) -> u8 {
     }
 }
 
+/// Runs the self-test, prints what it found and gives its exit code.
+fn self_test() -> u8 {
+    let outcome = Progress::during(|progress| {
+        let outcome = self_test::run(progress);
+        progress.clear();
+        outcome
+    });
+    match outcome {
+        Ok(outcome) => match print(&outcome.text) {
+            EXIT_PASS => outcome.exit_code,
+            unfinished => unfinished,
+        },
+        Err(reason) => {
+            let _ = writeln!(
+                io::stderr(),
+                "seizurecheck: the self-test could not run: {}.",
+                terminal::line(&reason)
+            );
+            EXIT_UNFINISHED
+        }
+    }
+}
+
 /// Writes `text` to `out`, standard output, all of it unless the reader stops early. A reader
 /// that has gone, as `head` has once it printed its lines, took all it wanted, so that is no
 /// failure. Windows reports it as the same kind of error. Why:
@@ -75,7 +100,8 @@ fn write_out(out: &mut impl io::Write, text: &str) -> io::Result<()> {
     }
 }
 
-/// Prints help or the version: exit code 0 once all of it is out or its reader has gone, else 3.
+/// Prints help, the version or the result of the self-test: exit code 0 once all of it is out or
+/// its reader has gone, else 3.
 fn print(text: &str) -> u8 {
     match write_out(&mut io::stdout().lock(), text) {
         Ok(()) => EXIT_PASS,
