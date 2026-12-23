@@ -74,8 +74,12 @@ at 45 degrees along the row and the column.
 Deciding steps. ISO: the text's own note. ITU-R, Ofcom and NHK/JBA: step 1a, ISO's statement on
 the same thing, and the Harding FPA manual (step 1c) and Wilkins (step 1d) point the same way.
 
-No source says what makes a picture a checkerboard (steps 1a to 1d), so the two shares of one
-half and the period tolerance of 1/4 are seizurecheck's own. Step 2 ran the 90 generated tests
+No source says how to tell a checkerboard from dots that count (steps 1a to 1d), so the two shares
+of one half and the period tolerance of 1/4 are seizurecheck's own. The [explanatory notes of
+2004](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf)
+by the maker of the Harding FPA, found on 2026-12-23, accept any repeated elements on a square grid
+(section 5). That would also pass small dots on such a grid, which Ofcom and ITU-R count, and the
+text decides ([ADR 0008](0008-standards-text-decides-over-harding.md)). Step 2 ran the 90 generated tests
 without motion with a smaller and a larger value of each. With shares of 1/4, two arrangements of dots pass that Ofcom and ITU-R count: round dots 10
 pixels wide every 20 pixels, and the same arrangement at 45 degrees. With shares of 3/4, three
 verdicts change to a failure: dots 16 pixels wide every 20 pixels, a grid of lines 3 pixels wide
