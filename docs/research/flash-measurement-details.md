@@ -118,10 +118,12 @@ Short names used in the tables:
 
 | Source | Says | Status |
 |---|---|---|
-| Harding manual | Warnings of 0.3 or 0.4 "for at least 80% of the most recent 5 seconds" | VERIFIED |
-| Harding FAQ | "persists for more than 4 seconds … deactivated during a full failure" | VERIFIED |
+| [Harding HD manual 3.6.0](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf#page=86), page 86 | An "extended failure" occurs when warnings of 0.3 or 0.4 last "for at least 80% of the most recent 5 seconds" | VERIFIED |
+| Harding FAQ, question 19 | An "extended failure" may occur when activity close to failure "persists for more than 4 seconds"; it is "deactivated during a full failure" | VERIFIED |
+| [Cerify manual 7.7](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122), page 110 | Runs Harding's engine. "Extended" is one of its four kinds of failure: flashing close to failure for more than 80% of the frames in the most recent 5 s | VERIFIED, read 2026-12-23 |
+| [ASA adjudication, Dolce & Gabbana, 1 August 2007](https://web.archive.org/web/20081122223606/http://www.asa.org.uk/asa/adjudications/Public/TF_ADJ_42945.htm) | Ofcom: the Harding test includes an "Extended Failure test" by its own definition, and there are no agreed limits for extended flashing | VERIFIED, read 2026-12-23 |
 | [PEAT user guide, section 8](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/) | "at least one third of that required for ITC/Ofcom failure in at least 80% of the images" over any 5 s | VERIFIED |
-| IRIS config and README | Frames with 4 to 6 transitions per second must fill at least 4 s of a 5 s window | VERIFIED |
+| IRIS config and README | An "extended flash failure": frames with 4 to 6 transitions per second fill at least 4 s of a 5 s window | VERIFIED |
 | Trace paper | The three standards "mention extended flashing … but none give any thresholds" | VERIFIED |
 | Takahashi and Tsukahara 1976, [doi 10.1016/0013-4694(76)90040-7](https://doi.org/10.1016/0013-4694(76)90040-7), Tables I to III | Responses to red flicker of 15 c/s began 0.4 to 4.2 s after the flicker started, on average 1.4 to 1.6 s | VERIFIED (read 2026-12-07) |
 | Harding and Jeavons 1994, ISBN 1 898683 02 6, pp. 86, 91, 94 | At 58 flashes a second one response began in the second second. Long stimulation was one of three causes of tonic-clonic seizures during testing. In 36 patients every response longer than 3 s came with clinical signs | VERIFIED (read 2026-12-07) |
