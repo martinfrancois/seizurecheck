@@ -25,7 +25,8 @@ impl FastCritical {
             .map_or(u64::MAX, |c| u64::from(c) * units)
             .checked_sub(1)
             .map(|limit| u32::try_from(limit).unwrap_or(u32::MAX));
-        let change = u32::try_from(u64::from(critical.least_change_cd_m2) * units).ok();
+        // Two equal luminances are no change, so the least change is one unit at least.
+        let change = u32::try_from((u64::from(critical.least_change_cd_m2) * units).max(1)).ok();
         Self {
             change,
             max_dark,
@@ -88,7 +89,11 @@ impl FastCritical {
                 return Some(u32::from(c.comparison == Comparison::MoreThan));
             }
             if c.numerator >= c.denominator {
-                return None;
+                // Only black against light has a contrast of 1.
+                let black_reaches = c.numerator == c.denominator
+                    && c.comparison == Comparison::OrMore
+                    && self.max_dark.is_none();
+                return black_reaches.then_some(1);
             }
             let d_min = u128::from(self.max_dark.map_or(0, |m| m.saturating_add(1)));
             let num = u128::from(c.numerator);
@@ -120,6 +125,9 @@ impl FastCritical {
         let Some(contrast) = self.bright else {
             return false;
         };
+        if brighter <= darker {
+            return false;
+        }
         if contrast.numerator == 1
             && contrast.denominator == 17
             && contrast.comparison == Comparison::OrMore
@@ -6935,6 +6943,11 @@ mod short_lookback_tests {
                 comparison: Comparison::MoreThan,
             }),
             Some(MichelsonContrast {
+                numerator: 1,
+                denominator: 1,
+                comparison: Comparison::OrMore,
+            }),
+            Some(MichelsonContrast {
                 numerator: (1 << 31) + 1,
                 denominator: u32::MAX,
                 comparison: Comparison::OrMore,
@@ -9245,6 +9258,22 @@ mod mask_tests {
                     denominator: 17,
                     comparison: Comparison::OrMore,
                 }),
+            },
+            // The two extreme limits: only black against light reaches the first, and any change
+            // the second.
+            CriticalDifference {
+                least_change_cd_m2: 1,
+                darker_state_below_cd_m2: Some(0),
+                bright_state_contrast: Some(MichelsonContrast {
+                    numerator: 1,
+                    denominator: 1,
+                    comparison: Comparison::OrMore,
+                }),
+            },
+            CriticalDifference {
+                least_change_cd_m2: 0,
+                darker_state_below_cd_m2: None,
+                bright_state_contrast: None,
             },
         ];
         assert!(FastCritical::new(rules[0]).is_monotonic_dark());
