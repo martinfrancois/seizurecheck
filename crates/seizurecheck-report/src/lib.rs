@@ -24,7 +24,8 @@ mod model;
 
 pub use error::ReportError;
 pub use html::{
-    Still, StillImage, TRANSITIONS_MAKE_FLASHES, ValidatedPngDataUri, verdict_counts_in_words,
+    Mark, MarkedPicture, NotMarked, Still, StillImage, TRANSITIONS_MAKE_FLASHES,
+    ValidatedPngDataUri, verdict_counts_in_words,
 };
 pub use model::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,

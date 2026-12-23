@@ -11,7 +11,7 @@ use std::sync::{
 use std::thread;
 
 use super::replay::WindowEnd;
-use super::{Analysis, AnalysisError, Analyzer, MeasurementPass, Offered};
+use super::{Analysis, AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered};
 use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
 use crate::time_range::{Margins, TimeRange};
@@ -299,32 +299,48 @@ impl Captures {
         {
             recycle_frame(evicted, pool);
         }
-        for start in analyzer.flash_starts() {
-            if let Some(sink) = sink {
-                if self.seen_sink.insert(start.frame)
-                    && let Some(frame) = self
-                        .recent
-                        .iter()
-                        .rev()
-                        .find(|frame| frame.timestamp() == start.timestamp)
-                {
-                    sink(start.frame, Arc::clone(frame));
-                }
-            } else {
-                if self.saved.len() >= limit {
-                    break;
-                }
-                if let std::collections::btree_map::Entry::Vacant(entry) =
-                    self.saved.entry(start.frame)
-                    && let Some(frame) = self
-                        .recent
-                        .iter()
-                        .rev()
-                        .find(|frame| frame.timestamp() == start.timestamp)
-                {
-                    entry.insert(Arc::clone(frame));
-                }
+        for edge in analyzer
+            .flash_spans()
+            .flat_map(super::spans::Spans::recent_edges)
+        {
+            self.keep(edge, limit, sink);
+        }
+    }
+
+    /// Keeps the last frame of each failure still open when the last frame was offered.
+    fn end(&mut self, analyzer: &Analyzer, limit: usize, sink: &mut Option<&mut PictureSink<'_>>) {
+        for end in analyzer
+            .flash_spans()
+            .filter_map(super::spans::Spans::open_end)
+        {
+            self.keep(end, limit, sink);
+        }
+    }
+
+    /// Keeps the frame `at`, the first or the last of a failure, when it is among the recent
+    /// frames and was not kept before.
+    fn keep(&mut self, at: FrameTime, limit: usize, sink: &mut Option<&mut PictureSink<'_>>) {
+        let kept = if sink.is_some() {
+            self.seen_sink.contains(&at.frame)
+        } else {
+            self.saved.len() >= limit || self.saved.contains_key(&at.frame)
+        };
+        if kept {
+            return;
+        }
+        let picture = self
+            .recent
+            .iter()
+            .rev()
+            .find(|frame| frame.timestamp() == at.timestamp)
+            .map(Arc::clone);
+        if let Some(sink) = sink {
+            self.seen_sink.insert(at.frame);
+            if let Some(picture) = picture {
+                sink(at.frame, picture);
             }
+        } else if let Some(picture) = picture {
+            self.saved.insert(at.frame, picture);
         }
     }
 
@@ -816,6 +832,7 @@ impl ParallelAnalyzer {
                                 },
                             )?;
                             first.flush_async_pattern_bounds();
+                            captures.end(first, limit, &mut sink);
                             captures.drain_recent(worker_pool.as_ref());
                             if !first.pattern_bounds_resolved() {
                                 incomplete.store(true, Ordering::Relaxed);
@@ -910,6 +927,7 @@ impl ParallelAnalyzer {
                                 }
                                 captures.observe(frame, analyzer, limit, None, &mut None);
                             }
+                            captures.end(analyzer, limit, &mut None);
                             Ok::<_, AnalysisError>(captures.saved)
                         })
                         .map_err(|_| AnalysisError::ThreadsNotStarted)?,
@@ -937,6 +955,7 @@ impl ParallelAnalyzer {
                 Ok(offered)
             });
             drop(senders);
+            captures.end(first, limit, &mut None);
             self.captures.extend(captures.saved);
             for worker in workers {
                 self.captures.extend(
@@ -1197,6 +1216,8 @@ impl ParallelAnalyzer {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, FieldOrder, Pixels, TimeBase};
@@ -2120,6 +2141,76 @@ mod tests {
             unique.len(),
             "each flash start position must be dispatched to sink at most once: {dispatched:?}"
         );
+    }
+
+    #[test]
+    fn feed_with_arc_pictures_hands_out_the_first_and_the_last_frame_of_each_flash_failure() {
+        // Flashes, a still stretch that closes their failure, and flashes up to the last frame.
+        let flashing = pictures(false);
+        let frames: Vec<Frame> = (0..110_i64)
+            .map(|pts| {
+                let shown = if (30..70).contains(&pts) { 0 } else { pts % 2 };
+                let picture = &flashing[usize::try_from(shown).unwrap()];
+                let mut at = picture.timestamp();
+                at.pts = pts;
+                Frame::new(*picture.format(), at, picture.pixels().clone()).unwrap()
+            })
+            .collect();
+        let mut direct =
+            Analyzer::new(&RULES, ViewingCondition::Default, *frames[0].format()).unwrap();
+        for frame in &frames {
+            direct.push(frame).unwrap();
+        }
+        let edges: BTreeSet<u64> = direct
+            .finish()
+            .unwrap()
+            .results
+            .iter()
+            .flat_map(|result| &result.failures)
+            .flat_map(|failure| [failure.start.frame, failure.end.frame])
+            .collect();
+        assert!(
+            edges.contains(&109),
+            "a failure lasts to the end: {edges:?}"
+        );
+        assert!(
+            edges.len() >= 4,
+            "two failures of several frames: {edges:?}"
+        );
+        for threads in [4, 24] {
+            let mut analysis = ParallelAnalyzer::new(
+                &RULES,
+                ViewingCondition::Default,
+                *frames[0].format(),
+                NonZeroUsize::new(threads).unwrap(),
+                true,
+                1 << 24,
+            )
+            .unwrap();
+            let mut handed_out = BTreeSet::new();
+            analysis
+                .feed_with_arc_pictures(
+                    |offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                        }
+                    },
+                    |position, frame| {
+                        assert_eq!(*frame, frames[usize::try_from(position).unwrap()]);
+                        handed_out.insert(position);
+                    },
+                )
+                .unwrap();
+            assert!(
+                handed_out.is_superset(&edges),
+                "{threads} threads: failures at {edges:?}, frames handed out {handed_out:?}"
+            );
+            assert!(
+                handed_out.len() < 12,
+                "only frames at an edge of a failure are handed out: {handed_out:?}"
+            );
+        }
     }
 
     #[test]

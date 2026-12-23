@@ -17,7 +17,9 @@ Narrowed by [ADR 0393](0393-keep-thumbnails-for-the-html-report.md). The paralle
 
 Narrowed by [ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md). Missing stills seek backward to keyframes with verification and sequential fallback when gaps exceed 250 frames.
 
-Narrowed by [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) on 2026-12-20: a failure of more than one frame also shows its last frame, which no kept thumbnail holds, so with `--html` the file is read again up to the end of its last failure.
+Narrowed by [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) on 2026-12-23: a failure of more than one frame also shows its last frame. The analysis keeps the last frame of a flash failure as it keeps the first; the second pass gives the last frame of a pattern.
+
+Narrowed by [ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md) on 2026-12-23: with an HTML report, up to three short stretches of the file per rule set are decoded and counted again to mark the pixels over the limit.
 
 ## Context and Problem Statement
 

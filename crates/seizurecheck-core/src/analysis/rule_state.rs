@@ -20,6 +20,7 @@ use crate::viewing_condition::Window;
 
 use super::Analyzer;
 use super::counting::{Counted, CountedFrame};
+use super::marking::Marking;
 use super::result::{CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit};
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans};
 use super::stages::{PhotometryStage, detection_for};
@@ -168,6 +169,9 @@ pub(super) struct RuleState {
     /// The lenient readings it evaluates, each once, see
     /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
     pub(super) evaluated: Vec<LenientReading>,
+    /// The frames whose pixels over a limit it hands out, when a
+    /// [`Marker`](super::Marker) asked for some.
+    pub(super) marking: Option<Marking>,
 }
 
 /// A level of light that decides which numbers a rule set's verdict is
@@ -886,7 +890,12 @@ impl RuleState {
         };
         self.track_count(kind_index, (!tiered).then_some(over.is_some()), frame);
         if let (FlashKind::Luminance, Some(tier)) = (kind, &mut self.tier) {
-            tier.take_counted(&self.rule_set.luminance_flash, self.detection, frame);
+            tier.take_counted(
+                &self.rule_set.luminance_flash,
+                self.detection,
+                frame,
+                self.marking.as_mut(),
+            );
             return;
         }
         self.track_flash_failure(kind_index, over, frame);
@@ -968,6 +977,14 @@ impl RuleState {
         frame: &mut CountedFrame<'_>,
     ) {
         let (raw_failure, had_sync) = self.flash_failure_with_sync(kind_index, over, frame);
+        if let (Some(marking), Some(failure)) = (&mut self.marking, &raw_failure)
+            && marking.wants(failure.start)
+        {
+            let over = frame.over_the_limit();
+            // A synchronized area has pixels of its own, which no ring holds.
+            let is_over = (!had_sync).then_some(|pixel| over.is_some_and(|over| over.has(pixel)));
+            marking.mark(failure, frame.counted.area.pixels, is_over);
+        }
         let mut failure = frame.gate.pass(raw_failure);
         self.check_red_onset(&mut failure);
         let mut focus_pixels = None;

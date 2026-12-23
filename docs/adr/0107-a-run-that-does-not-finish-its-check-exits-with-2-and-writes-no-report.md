@@ -75,7 +75,8 @@ last", because it makes 0 and 1 reachable from one place only, after the last wr
 * Bad, because a report that existed at the path before is gone when a later step of the run
   fails after it was replaced.
 * Neutral, because the reports are held in memory until the end; the HTML page of a long video
-  with many failures holds up to two still frames of at most 960 pixels per failure.
+  with many failures holds up to two still frames of at most 960 pixels per failure, and a marked picture of that
+  size for up to three failures of each rule set.
 
 ### Confirmation
 

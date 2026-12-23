@@ -42,6 +42,8 @@ mod counting;
 mod finish;
 mod join;
 mod lazy_red_share;
+mod marking;
+pub use marking::{MarkedPixels, Marker, ToMark};
 mod parallel;
 pub use parallel::ParallelAnalyzer;
 mod pattern_async;
@@ -70,9 +72,9 @@ pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 pub use result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit,
-    RedTransition, RuleSetResult, Stages, Verdict, Warning, WarningKind, not_checked,
-    unchecked_field_order,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, FrameArea, FrameTime,
+    LenientOutcome, Limit, RedTransition, RuleSetResult, Stages, Verdict, Warning, WarningKind,
+    not_checked, unchecked_field_order,
 };
 
 /// Borrowed or owned frame input for batched pattern replay.
@@ -463,18 +465,15 @@ pub enum Offered {
 type ReplayFrameVerifyFn<'a> = dyn Fn(u64, &Frame) -> bool + Sync + 'a;
 
 impl Analyzer {
-    /// The first pictures of open and recently closed flash spans.
-    fn flash_starts(&self) -> impl Iterator<Item = FrameTime> + '_ {
+    /// The failures of every limit on flashes and scene changes.
+    fn flash_spans(&self) -> impl Iterator<Item = &spans::Spans> + '_ {
         self.rules.iter().flat_map(|rule| {
             rule.kinds
                 .iter()
-                .flat_map(|kind| kind.spans.recent_starts())
-                .chain(
-                    rule.scene
-                        .iter()
-                        .flat_map(|scene| scene.spans.recent_starts()),
-                )
-                .chain(rule.tier.iter().flat_map(tier::TierState::recent_starts))
+                .map(|kind| &kind.spans)
+                .chain(rule.scene.iter().map(|scene| &scene.spans))
+                .chain(rule.tier.iter().flat_map(tier::TierState::failures))
+                .chain(rule.moving_count.iter().map(|moving| &moving.spans))
         })
     }
 

@@ -59,6 +59,13 @@ pub(crate) const OUTLINE_OUTER: &str = "#ffffff";
 /// The inner stroke of the outline; see [`OUTLINE_OUTER`].
 pub(crate) const OUTLINE_INNER: &str = "#000000";
 
+/// The pixels over the limit in a marked picture.
+pub(crate) const MARKED: [u8; 3] = [255; 3];
+/// The brightest grey of the darkened frame around them, in each channel: the brightest from
+/// which [`MARKED`] stands out by 7:1. Why the marks are no colour:
+/// `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md`.
+pub(crate) const MARKED_GROUND: u8 = 0x59;
+
 pub(crate) const LIGHT: Theme = Theme {
     background: "#ffffff",
     surface: "#f2f3f5",
@@ -85,7 +92,7 @@ pub(crate) const DARK: Theme = Theme {
 
 #[cfg(test)]
 mod tests {
-    use super::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER};
+    use super::{DARK, LIGHT, MARKED, MARKED_GROUND, OUTLINE_INNER, OUTLINE_OUTER};
 
     /// WCAG 2.2, Success Criterion 1.4.6 (Contrast, enhanced): 7:1 for normal text.
     const AAA_RATIO: f64 = 7.0;
@@ -135,6 +142,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn marked_pixels_reach_aaa_against_the_brightest_ground() {
+        let hex = |[red, green, blue]: [u8; 3]| format!("#{red:02x}{green:02x}{blue:02x}");
+        let ratio = |ground| contrast(&hex(MARKED), &hex([ground; 3]));
+        assert!(
+            ratio(MARKED_GROUND) >= AAA_RATIO,
+            "{:.2}:1",
+            ratio(MARKED_GROUND)
+        );
+        assert!(
+            ratio(MARKED_GROUND + 1) < AAA_RATIO,
+            "a brighter ground would do"
+        );
     }
 
     #[test]

@@ -340,6 +340,19 @@ impl PresentedVideo {
             .map(|frame| self.shown(frame))
     }
 
+    /// Seeks like [`Self::seek_replay_to`] and returns the frame on screen at `target`, for a
+    /// stretch of stored pictures that starts at a time no frame has to have. The next frames
+    /// follow it. Returns `None` where seeking is unavailable or fails, or where `target` lies
+    /// further than 1,000 frames behind the keyframe before it.
+    pub fn seek_replay_from(&mut self, target: Timestamp) -> Option<Frame> {
+        if self.presentation != Presentation::StoredPictures {
+            return None;
+        }
+        self.video
+            .seek_replay_from(target)
+            .map(|frame| self.shown(frame))
+    }
+
     /// `frame` as a player shows it: stretched to square pixels and then turned and mirrored.
     /// Without either, the windows and the pattern band of a phone video stored on its side or
     /// of a picture of wide pixels would be those of another shape. Why:

@@ -141,6 +141,26 @@ pub enum RedTransition {
     RangeStart,
 }
 
+/// The flash area at one frame of a failure, measured as the failure's own
+/// area is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameArea {
+    /// The pixels of the flash area, as [`Failure::area_pixels`] counts them.
+    pub area_pixels: u64,
+    /// The smallest rectangle around the flash area.
+    pub bounds: Bounds,
+}
+
+impl FrameArea {
+    /// The area at the frame when two findings of one limit break it there.
+    pub(super) fn and(self, other: Self) -> Self {
+        Self {
+            area_pixels: self.area_pixels.max(other.area_pixels),
+            bounds: self.bounds.union(other.bounds),
+        }
+    }
+}
+
 /// One unbroken span of frames in which a limit of a rule set is broken.
 ///
 /// What a failure reports is decided in
@@ -181,6 +201,9 @@ pub struct Failure {
     /// The smallest rectangle around the flash area of every frame of the
     /// span. For scene changes, the whole frame.
     pub bounds: Bounds,
+    /// The flash area at the first frame, `start`. The pixels
+    /// [`Marker`](super::Marker) marks there are checked against it.
+    pub at_start: FrameArea,
     /// The window that held the most pixels of the flash area, at the frame
     /// with the largest `area_pixels`: the first such window in row order,
     /// clipped to the frame. `None` where the flash area is measured on the
@@ -264,6 +287,10 @@ impl LenientOutcome {
 }
 
 impl Failure {
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "its parts move into the failure it returns"
+    )]
     pub(super) fn with_synchronized_area(mut self, sampled: Option<Self>) -> Self {
         self.synchronized_red = true;
         if let Some(other) = sampled {
@@ -277,6 +304,7 @@ impl Failure {
             self.area_pixels = both.area_pixels;
             self.bounds = both.bounds;
             self.window = both.window;
+            self.at_start = self.at_start.and(other.at_start);
             self.lenient = self.lenient.and(other.lenient);
         } else {
             self.red_transition = Some(RedTransition::GradualOnly);
@@ -345,6 +373,9 @@ impl Failure {
             self.red_transition = other.red_transition;
         }
         let end = later(self.end, other.end);
+        if other.start.frame == self.start.frame {
+            self.at_start = self.at_start.and(other.at_start);
+        }
         self.extend_by(other);
         self.end = end;
         self.limit = limit;

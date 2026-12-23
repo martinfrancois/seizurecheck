@@ -1571,6 +1571,11 @@ pub(crate) mod tests {
         ("Failure", "bounds", "the outline of the still frame"),
         (
             "Failure",
+            "at_start",
+            "checked against the second count of the marked picture",
+        ),
+        (
+            "Failure",
             "window",
             "the window's place and the outline of the still frame",
         ),
