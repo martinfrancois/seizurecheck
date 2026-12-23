@@ -11276,6 +11276,9 @@ impl Counter {
         self.bs.get(band_idx)
     }
 
+    /// `ring` is how many runs per pixel the counter keeps that the snapshot is
+    /// for. A batch can read them from the counter it was split from, which
+    /// keeps fewer in its own ring.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -11287,6 +11290,7 @@ impl Counter {
         self_cnt: Option<&[[u64; 6]]>,
         parent_cnt: Option<&[[u64; 6]]>,
         band_idx: usize,
+        ring: usize,
         place: usize,
         edge_frames: Option<u32>,
         tier: Option<(usize, super::tier::TierStrongRef<'_>, bool)>,
@@ -11310,7 +11314,7 @@ impl Counter {
                 p_arg,
                 self_cnt,
                 parent_cnt,
-                self.ring,
+                ring,
                 width,
                 first_row,
                 rows,
@@ -11331,7 +11335,6 @@ impl Counter {
         let width = usize::try_from(self.width).expect("width fits usize");
         let height = self.pixels / width;
         let band_pixels = width * crate::bands::BAND_ROWS;
-        let ring = self.ring;
         let place_u32 = u32::try_from(place).expect("place fits u32");
         let min_bits: u32 = if place < 31 {
             (1_u32 << (place + 1)) - 1

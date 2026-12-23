@@ -9843,6 +9843,7 @@ fn run_all6_fused_snaps(
                                 self_cnt,
                                 parent_cnt,
                                 band_idx,
+                                task.ring,
                                 task.place,
                                 None,
                                 None,
@@ -9921,6 +9922,7 @@ fn run_all6_fused_snaps(
                                 self_cnt,
                                 parent_cnt,
                                 band_idx,
+                                task.ring,
                                 task.place,
                                 task.ef,
                                 tier_arg,
@@ -12613,11 +12615,11 @@ fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::ParallelAnalyzer;
+    use crate::analysis::{ParallelAnalyzer, Verdict};
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::RULE_SETS;
+    use crate::rule_set::{RULE_SETS, RuleSetId};
     use crate::viewing_condition::ViewingCondition;
     use std::num::NonZeroUsize;
 
@@ -12766,7 +12768,7 @@ mod tests {
 
     fn red_denied_spans(analysis: &crate::analysis::Analysis) -> Vec<(u64, u64)> {
         use crate::analysis::Limit;
-        use crate::rule_set::{FlashKind, RuleSetId};
+        use crate::rule_set::FlashKind;
 
         analysis
             .result(RuleSetId::NhkJba)
@@ -12841,14 +12843,91 @@ mod tests {
                 }
             }
             let actual = parallel.finish(None).expect("finish").expect("resolved");
-            assert_eq!(red_denied_spans(&actual), spans, "width = {width}");
-            for (actual, expected) in actual.results.iter().zip(&expected.results) {
-                // Issue 897: on rows of partial blocks a batch can list a reading of the relaxed
-                // tier that decided nothing.
-                if width == 128 || expected.rule_set.relaxed_tier.is_none() {
-                    assert_eq!(actual, expected, "width = {width}, inside = {inside}");
-                }
+            assert_eq!(actual, expected, "width = {width}, inside = {inside}");
+        }
+    }
+
+    /// The analysis of `frames` one at a time, and in batches when they come in `ranges`, with
+    /// the frames of the longest batch in each range.
+    fn run_direct_and_in_ranges(
+        format: FrameFormat,
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+    ) -> (super::super::Analysis, super::super::Analysis, Vec<usize>) {
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
+        for frame in frames {
+            direct.push(frame).expect("direct push");
+        }
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel");
+        parallel.set_queue_capacity(64);
+        let mut longest = Vec::new();
+        for range in ranges {
+            parallel.primary_mut().max_committed_all6_batch = 0;
+            parallel
+                .feed(|offer| {
+                    for i in range.clone() {
+                        let next = frames.get(i + 1).map(Frame::timestamp);
+                        offer(frames[i].clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            longest.push(parallel.primary_mut().max_committed_all6_batch);
+        }
+        parallel.replay_recent(None, |_, _| {});
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
             }
+        }
+        (
+            direct.finish().expect("direct finish"),
+            parallel.finish(None).expect("finish").expect("resolved"),
+            longest,
+        )
+    }
+
+    #[test]
+    fn gentle_flashing_starts_at_its_first_change_at_every_width() {
+        // Half of the frame changes gently at every third frame, 48 frames from the first
+        // change to the last. That is 1.92 seconds, so NHK/JBA allows it. The limit breaks at
+        // the seventh change, which fills the counter of ITU-R but not that of NHK/JBA. The
+        // frames are not quite grey, because grey ones are not analysed in batches.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        for width in [128, 160, 640, 720, 854, 1280] {
+            let format = test_format(width, 64);
+            let frames: Vec<Frame> = (0..90)
+                .map(|pts: i64| {
+                    let changes = (pts.clamp(9, 60) - 9) / 3;
+                    make_ycbcr_frame(format, pts, time_base, |_, col| {
+                        let bright = col < width / 2 && changes % 2 == 1;
+                        (if bright { 146 } else { 110 }, 128, 130)
+                    })
+                })
+                .collect();
+            // The seventh change is at 30, inside the second range.
+            let ranges = [0..25, 25..45, 45..65, 65..85, 85..90];
+            let (direct, batched, longest) = run_direct_and_in_ranges(format, &frames, &ranges);
+            let nhk_jba = direct.result(RuleSetId::NhkJba).expect("NHK/JBA");
+            assert_eq!(nhk_jba.verdict, Verdict::Pass, "width = {width}");
+            assert!(!nhk_jba.warnings.is_empty(), "width = {width}");
+            assert!(
+                nhk_jba
+                    .interpretations
+                    .iter()
+                    .all(|reading| reading.id != "relaxed-duration-from-the-start-of-the-second"),
+                "width = {width}"
+            );
+            assert!(longest[1] > 1, "width = {width}");
+            assert_eq!(batched, direct, "width = {width}");
         }
     }
 
@@ -13886,9 +13965,6 @@ mod tests {
 
     #[test]
     fn all6_wcag_counts_three_pixel_stripes_at_the_size_shown() {
-        use crate::analysis::Verdict;
-        use crate::rule_set::RuleSetId;
-
         // The same scale as 1280 by 720 on the default display gives a three-pixel
         // block and a four-pixel balance box. Every stripe contains a full block.
         let format = test_format(256, 176);
