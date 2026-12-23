@@ -304,3 +304,5 @@ The [first-release checklist](../first-release-checklist.md#the-evidence) record
 comparison on those platforms and the separate macOS run for the two 4K files. macOS x86-64 and
 Linux ARM64 have release smoke tests. The pull-request workflow runs the workspace tests on
 Linux x86-64, macOS ARM64 and Windows x86-64.
+
+Temporary line to try the Markdown-only run. Not for merge.
