@@ -16,9 +16,10 @@
 
 use std::collections::VecDeque;
 
+use super::admission::PackedBandBits;
 use super::clock::FrameNumber;
 use super::counting::Bounds;
-use super::detection::{Direction, pack_flags_64};
+use super::detection::Direction;
 use crate::rule_set::AreaLimit;
 
 /// The side of a cell in pixels on a frame of [`CELLS_ACROSS`] of them or more
@@ -60,6 +61,105 @@ pub(crate) struct CellCounts {
     falling: Vec<u8>,
 }
 
+/// Per-band cell counts together with precomputed rising/falling pixel totals so frame reduction
+/// can check area limits without scanning every band's cell buffers.
+#[derive(Clone, Debug)]
+pub(crate) struct BandCells {
+    pub(crate) cells: CellCounts,
+    pub(crate) rising: u64,
+    pub(crate) falling: u64,
+}
+
+impl BandCells {
+    pub(crate) fn empty(width: usize, rows: usize, side: usize) -> Self {
+        Self {
+            cells: CellCounts::empty(width, rows, side),
+            rising: 0,
+            falling: 0,
+        }
+    }
+
+    /// Adds a tile's packed rising/falling bitsets, using `nz_blocks` when present to skip all-zero
+    /// 64-pixel blocks and accumulating `(rising, falling)` totals simultaneously.
+    pub(crate) fn add_bits_nz(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        rising: &[u64],
+        falling: &[u64],
+        nz_blocks: Option<u64>,
+    ) {
+        if self.cells.side == CELL
+            && width.is_multiple_of(64)
+            && rising.len() <= 64
+            && let Some(mut nz) = nz_blocks
+        {
+            let words_per_row = width / 64;
+            while nz != 0 {
+                let blk = nz.trailing_zeros() as usize;
+                nz &= nz - 1;
+                let line = blk / words_per_row;
+                let w_col = blk % words_per_row;
+                let cell_row = (rows.start + line) / CELL;
+                let cell_off = cell_row * self.cells.columns + w_col * 8;
+                let rw = rising[blk];
+                if rw != 0 {
+                    let bytes = ones_of_each_byte(rw);
+                    self.rising += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                    let dst: &mut [u8; 8] = (&mut self.cells.rising[cell_off..cell_off + 8])
+                        .try_into()
+                        .expect("8 whole cells");
+                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
+                }
+                let fw = falling[blk];
+                if fw != 0 {
+                    let bytes = ones_of_each_byte(fw);
+                    self.falling += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                    let dst: &mut [u8; 8] = (&mut self.cells.falling[cell_off..cell_off + 8])
+                        .try_into()
+                        .expect("8 whole cells");
+                    *dst = (u64::from_le_bytes(*dst) + bytes).to_le_bytes();
+                }
+            }
+            return;
+        }
+        let (r_add, f_add) = self.cells.add_bits_counted(width, rows, rising, falling);
+        self.rising += r_add;
+        self.falling += f_add;
+    }
+
+    /// Adds row-strided packed bitsets (`words_per_row` words per row) for `rows` and updates
+    /// `(rising, falling)` totals (used to backfill earlier tiles of a band when a detection
+    /// diverges from its paired packed detection mid-band).
+    pub(crate) fn add_bits_strided(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        words_per_row: usize,
+        rising: &[u64],
+        falling: &[u64],
+    ) {
+        let (r_add, f_add) =
+            self.cells
+                .add_bits_strided_counted(width, rows, words_per_row, rising, falling);
+        self.rising += r_add;
+        self.falling += f_add;
+    }
+
+    /// Adds transitions of the band's rows in 64-pixel blocks where `changed[blk] != 0`, without
+    /// allocating intermediate bitset vectors.
+    pub(crate) fn add_changed(
+        &mut self,
+        width: usize,
+        transitions: &[Option<Direction>],
+        changed: &[u64],
+    ) {
+        let (r_add, f_add) = self.cells.add_changed_counted(width, transitions, changed);
+        self.rising += r_add;
+        self.falling += f_add;
+    }
+}
+
 impl CellCounts {
     /// No change in `rows` rows of a frame `width` pixels wide whose cells
     /// have the side `side`.
@@ -74,56 +174,201 @@ impl CellCounts {
         }
     }
 
-    /// The changes of a frame from those of its bands of `band_rows` rows, a
-    /// whole number of cells. `None` when what changes one way asks for no
-    /// look in either direction, as `matters` says for a number of pixels.
-    pub(crate) fn of_bands(
+    /// Adds one packed band (`words_per_row` words per row) into `self`, using 8-row-in-register
+    /// accumulation when `side == CELL && width % 64 == 0 && first_row % CELL == 0`.
+    fn add_packed_band(
+        &mut self,
+        width: usize,
+        first_row: usize,
+        rows: usize,
+        words_per_row: usize,
+        rise_b: &[u64],
+        fall_b: &[u64],
+    ) {
+        if self.side == CELL && width.is_multiple_of(64) && first_row.is_multiple_of(CELL) {
+            for (bits, counts) in [(rise_b, &mut self.rising), (fall_b, &mut self.falling)] {
+                let mut r0 = 0;
+                while r0 < rows {
+                    let r_end = (r0 + CELL).min(rows);
+                    let cell_row = (first_row + r0) / CELL;
+                    let dst = &mut counts[cell_row * self.columns..][..self.columns];
+                    let (chunks, _) = dst.as_chunks_mut::<8>();
+                    for (w_col, cell_chunk) in chunks.iter_mut().enumerate() {
+                        let mut acc = 0_u64;
+                        for r in r0..r_end {
+                            let w = bits[r * words_per_row + w_col];
+                            if w != 0 {
+                                acc += ones_of_each_byte(w);
+                            }
+                        }
+                        if acc != 0 {
+                            *cell_chunk = acc.to_le_bytes();
+                        }
+                    }
+                    r0 = r_end;
+                }
+            }
+        } else {
+            self.add_bits_strided(
+                width,
+                first_row..first_row + rows,
+                words_per_row,
+                rise_b,
+                fall_b,
+            );
+        }
+    }
+
+    /// Builds whole-frame cell counts directly from per-band 1-bit packed `(rise, fall)` planes,
+    /// accumulating all 8 rows of each cell row in registers when `side == 8 && width % 64 == 0`.
+    pub(crate) fn from_packed_bands(
         width: usize,
         height: usize,
         band_rows: usize,
-        bands: &[Option<Self>],
-        matters: impl Fn(u64) -> bool,
-    ) -> Option<Self> {
-        let bands = || {
-            (0..)
-                .zip(bands)
-                .filter_map(|(band, cells)| Some((band, cells.as_ref()?)))
-        };
-        let rising = bands().map(|(_, cells)| pixels_of(&cells.rising)).sum();
-        let falling = bands().map(|(_, cells)| pixels_of(&cells.falling)).sum();
-        if !matters(rising) && !matters(falling) {
-            return None;
-        }
+        packed: &[Option<PackedBandBits>],
+    ) -> Self {
         let side = cell_side(width, height);
         let mut all = Self::empty(width, height, side);
-        for (band, cells) in bands() {
-            let from = band * (band_rows / side) * all.columns;
-            all.rising[from..][..cells.rising.len()].copy_from_slice(&cells.rising);
-            all.falling[from..][..cells.falling.len()].copy_from_slice(&cells.falling);
+        let words_per_row = width.div_ceil(64);
+        for (band, opt) in packed.iter().enumerate() {
+            let Some((rise_b, fall_b)) = opt.as_ref() else {
+                continue;
+            };
+            let first_row = band * band_rows;
+            let rows = band_rows.min(height - first_row);
+            all.add_packed_band(width, first_row, rows, words_per_row, rise_b, fall_b);
         }
-        Some(all)
+        all
     }
 
-    /// Adds the transitions of `rows`, given as one bit for each pixel in row
-    /// order, without a gap between two rows.
-    pub(crate) fn add_bits(
+    /// Assembles whole-frame cell counts from pre-totaled [`BandCells`], using `fallback_packed`
+    /// only for bands where `band_uses_fallback[band]` is `true`.
+    pub(crate) fn from_band_cells(
+        width: usize,
+        height: usize,
+        band_rows: usize,
+        band_cells: &[Option<BandCells>],
+        fallback_packed: Option<(&[Option<PackedBandBits>], &[bool])>,
+    ) -> Self {
+        let side = cell_side(width, height);
+        let mut all = Self::empty(width, height, side);
+        let words_per_row = width.div_ceil(64);
+        for (band, slot) in band_cells.iter().enumerate() {
+            if let Some(bc) = slot.as_ref() {
+                let from = band * (band_rows / side) * all.columns;
+                all.rising[from..][..bc.cells.rising.len()].copy_from_slice(&bc.cells.rising);
+                all.falling[from..][..bc.cells.falling.len()].copy_from_slice(&bc.cells.falling);
+            } else if let Some((packed, uses_fallback)) = fallback_packed
+                && uses_fallback.get(band).copied().unwrap_or(false)
+                && let Some((rise_b, fall_b)) = packed.get(band).and_then(Option::as_ref)
+            {
+                let first_row = band * band_rows;
+                let rows = band_rows.min(height - first_row);
+                all.add_packed_band(width, first_row, rows, words_per_row, rise_b, fall_b);
+            }
+        }
+        all
+    }
+
+    /// Adds row-strided packed bitsets (`words_per_row` words per row, padded per row) for `rows`.
+    pub(crate) fn add_bits_strided(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        words_per_row: usize,
+        rising: &[u64],
+        falling: &[u64],
+    ) {
+        let _ = self.add_bits_strided_counted(width, rows, words_per_row, rising, falling);
+    }
+
+    fn add_bits_strided_counted(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        words_per_row: usize,
+        rising: &[u64],
+        falling: &[u64],
+    ) -> (u64, u64) {
+        let mut totals = [0_u64; 2];
+        let whole_words = self.side == CELL && width.is_multiple_of(64);
+        for (dir_idx, (bits, counts)) in [(rising, &mut self.rising), (falling, &mut self.falling)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut dir_total = 0_u64;
+            for (line, row) in rows.clone().enumerate() {
+                let cells = &mut counts[row / self.side * self.columns..][..self.columns];
+                let row_words = &bits[line * words_per_row..][..words_per_row];
+                if whole_words {
+                    for (cells, &word) in cells.as_chunks_mut::<8>().0.iter_mut().zip(row_words) {
+                        if word != 0 {
+                            let bytes = ones_of_each_byte(word);
+                            dir_total += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                            let sum = u64::from_le_bytes(*cells) + bytes;
+                            *cells = sum.to_le_bytes();
+                        }
+                    }
+                    continue;
+                }
+                for (w_idx, &word) in row_words.iter().enumerate() {
+                    let mut seen = word;
+                    if seen == 0 {
+                        continue;
+                    }
+                    let base = w_idx * 64;
+                    let taken = (width - base).min(64);
+                    if taken < 64 {
+                        seen &= (1_u64 << taken) - 1;
+                    }
+                    if self.side == CELL {
+                        let bytes = ones_of_each_byte(seen);
+                        dir_total += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                        for (cell, ones) in cells[base / CELL..].iter_mut().zip(bytes.to_le_bytes())
+                        {
+                            *cell += ones;
+                        }
+                    } else {
+                        while seen != 0 {
+                            cells[(base + seen.trailing_zeros() as usize) / self.side] += 1;
+                            dir_total += 1;
+                            seen &= seen - 1;
+                        }
+                    }
+                }
+            }
+            totals[dir_idx] = dir_total;
+        }
+        (totals[0], totals[1])
+    }
+
+    /// Adds contiguous 64-pixel packed `(rising, falling)` blocks for `rows` and returns
+    /// `(rising_added, falling_added)`.
+    fn add_bits_counted(
         &mut self,
         width: usize,
         rows: core::ops::Range<usize>,
         rising: &[u64],
         falling: &[u64],
-    ) {
-        // Whole words fill whole cells, which is so for most sizes of video.
+    ) -> (u64, u64) {
+        let mut totals = [0_u64; 2];
         let whole_words = self.side == CELL && width.is_multiple_of(64);
-        for (bits, counts) in [(rising, &mut self.rising), (falling, &mut self.falling)] {
+        for (dir_idx, (bits, counts)) in [(rising, &mut self.rising), (falling, &mut self.falling)]
+            .into_iter()
+            .enumerate()
+        {
+            let mut dir_total = 0_u64;
             for (line, row) in rows.clone().enumerate() {
                 let cells = &mut counts[row / self.side * self.columns..][..self.columns];
                 if whole_words {
                     let words = &bits[line * width / 64..][..width / 64];
                     for (cells, &word) in cells.as_chunks_mut::<8>().0.iter_mut().zip(words) {
-                        // A cell holds at most 64, so no byte carries into the next.
-                        let sum = u64::from_le_bytes(*cells) + ones_of_each_byte(word);
-                        *cells = sum.to_le_bytes();
+                        if word != 0 {
+                            let bytes = ones_of_each_byte(word);
+                            dir_total += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                            let sum = u64::from_le_bytes(*cells) + bytes;
+                            *cells = sum.to_le_bytes();
+                        }
                     }
                     continue;
                 }
@@ -139,46 +384,87 @@ impl CellCounts {
                     if taken < 64 {
                         seen &= (1 << taken) - 1;
                     }
-                    if seen != 0 && self.side == CELL {
-                        let in_bytes = ones_of_each_byte(seen).to_le_bytes();
-                        for (cell, ones) in cells[pixel / CELL..].iter_mut().zip(in_bytes) {
-                            *cell += ones;
-                        }
-                    } else {
-                        while seen != 0 {
-                            cells[(pixel + seen.trailing_zeros() as usize) / self.side] += 1;
-                            seen &= seen - 1;
+                    if seen != 0 {
+                        if self.side == CELL {
+                            let bytes = ones_of_each_byte(seen);
+                            dir_total += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                            for (cell, ones) in
+                                cells[pixel / CELL..].iter_mut().zip(bytes.to_le_bytes())
+                            {
+                                *cell += ones;
+                            }
+                        } else {
+                            while seen != 0 {
+                                cells[(pixel + seen.trailing_zeros() as usize) / self.side] += 1;
+                                dir_total += 1;
+                                seen &= seen - 1;
+                            }
                         }
                     }
                     pixel += taken;
                 }
             }
+            totals[dir_idx] = dir_total;
         }
+        (totals[0], totals[1])
     }
 
-    /// Adds the transitions of the first rows, in blocks of 64 pixels in row
-    /// order. A block whose number in `changed` is 0 has none.
-    pub(crate) fn add_changed(
+    /// Direct zero-allocation counting of non-zero `changed` 64-pixel blocks, returning
+    /// `(rising_added, falling_added)`.
+    fn add_changed_counted(
         &mut self,
         width: usize,
         transitions: &[Option<Direction>],
         changed: &[u64],
-    ) {
-        let mut bits = [vec![0_u64; changed.len()], vec![0_u64; changed.len()]];
+    ) -> (u64, u64) {
+        let mut r_total = 0_u64;
+        let mut f_total = 0_u64;
+        let fast_8 = self.side == CELL && width.is_multiple_of(64);
         for (index, block) in transitions.chunks(64).enumerate() {
             if changed[index] == 0 {
                 continue;
             }
-            for (bits, direction) in bits.iter_mut().zip([Direction::Rising, Direction::Falling]) {
-                let mut flags = [0_u8; 64];
-                for (flag, &transition) in flags.iter_mut().zip(block) {
-                    *flag = u8::from(transition == Some(direction));
+            let base = index * 64;
+            if fast_8 {
+                let row = base / width;
+                let col = base - row * width;
+                let cell_off = (row / CELL) * self.columns + (col / CELL);
+                let (chunks, _) = block.as_chunks::<CELL>();
+                for (c_off, pixels) in chunks.iter().enumerate() {
+                    let mut r = 0_u8;
+                    let mut f = 0_u8;
+                    for &tr in pixels {
+                        r += u8::from(tr == Some(Direction::Rising));
+                        f += u8::from(tr == Some(Direction::Falling));
+                    }
+                    self.rising[cell_off + c_off] += r;
+                    self.falling[cell_off + c_off] += f;
+                    r_total += u64::from(r);
+                    f_total += u64::from(f);
                 }
-                bits[index] = pack_flags_64(&flags, block.len());
+            } else {
+                for (off, &tr) in block.iter().enumerate() {
+                    let Some(dir) = tr else {
+                        continue;
+                    };
+                    let px = base + off;
+                    let row = px / width;
+                    let col = px - row * width;
+                    let cell = (row / self.side) * self.columns + (col / self.side);
+                    match dir {
+                        Direction::Rising => {
+                            self.rising[cell] += 1;
+                            r_total += 1;
+                        }
+                        Direction::Falling => {
+                            self.falling[cell] += 1;
+                            f_total += 1;
+                        }
+                    }
+                }
             }
         }
-        let [rising, falling] = bits;
-        self.add_bits(width, 0..transitions.len() / width, &rising, &falling);
+        (r_total, f_total)
     }
 
     /// Adds the transitions of the rows from `first_row` on.
@@ -341,11 +627,22 @@ impl Finder {
         self.rule.area.is_exceeded(pixels, self.rule.region_pixels)
     }
 
-    /// The parts of a frame from the changes of its bands of `band_rows` rows.
-    pub(crate) fn find_in_bands(self, band_rows: usize, bands: &[Option<CellCounts>]) -> Vec<Part> {
-        let matters = |pixels| self.can_break(pixels);
-        CellCounts::of_bands(self.width, self.height, band_rows, bands, matters)
-            .map_or_else(Vec::new, |cells| self.find(&cells))
+    /// The parts of a frame from pre-totaled [`BandCells`] of its bands of `band_rows` rows.
+    pub(crate) fn find_in_band_cells(
+        self,
+        band_rows: usize,
+        bands: &[Option<BandCells>],
+    ) -> Vec<Part> {
+        let (mut rising, mut falling) = (0_u64, 0_u64);
+        for bc in bands.iter().flatten() {
+            rising += bc.rising;
+            falling += bc.falling;
+        }
+        if !self.can_break(rising) && !self.can_break(falling) {
+            return Vec::new();
+        }
+        let cells = CellCounts::from_band_cells(self.width, self.height, band_rows, bands, None);
+        self.find(&cells)
     }
 
     /// The parts of a frame whose changes are `cells`.
@@ -1031,17 +1328,30 @@ struct Pieces {
 impl Pieces {
     /// The pieces of the cells that are not 0.
     fn of(frame: &[u8], columns: usize) -> Self {
-        let mut runs: Vec<Run> = Vec::new();
+        let mut runs: Vec<Run> = Vec::with_capacity(64);
         // The runs of the row above.
         let mut above = 0..0;
         for (row, cells) in frame.chunks_exact(columns).enumerate() {
             let first = runs.len();
+            // Fast 8-byte skip for empty rows (common on non-flashing regions).
+            let (chunks8, rem) = cells.as_chunks::<8>();
+            let mut any_in_row = false;
+            for chunk in chunks8 {
+                if u64::from_ne_bytes(*chunk) != 0 {
+                    any_in_row = true;
+                    break;
+                }
+            }
+            if !any_in_row && rem.iter().all(|&c| c == 0) {
+                above = first..first;
+                continue;
+            }
             let mut touching = above.start;
             let mut from = 0;
-            while let Some(gap) = cells[from..].iter().position(|&count| count > 0) {
+            while let Some(gap) = first_nonzero(&cells[from..]) {
                 from += gap;
                 let rest = &cells[from..];
-                let long = rest.iter().position(|&count| count == 0);
+                let long = first_zero(rest);
                 let to = from + long.unwrap_or(rest.len());
                 let index = runs.len();
                 runs.push(Run {
@@ -1105,6 +1415,37 @@ impl Pieces {
             cells,
         }
     }
+}
+
+/// Index of the first non-zero byte in `bytes`, scanning 8 bytes at a time.
+#[inline]
+fn first_nonzero(bytes: &[u8]) -> Option<usize> {
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let w = u64::from_le_bytes(*chunk);
+        if w != 0 {
+            return Some(i * 8 + (w.trailing_zeros() as usize / 8));
+        }
+    }
+    rem.iter()
+        .position(|&b| b != 0)
+        .map(|pos| chunks.len() * 8 + pos)
+}
+
+/// Index of the first zero byte in `bytes`, scanning 8 bytes at a time via SWAR zero-byte test.
+#[inline]
+fn first_zero(bytes: &[u8]) -> Option<usize> {
+    let (chunks, rem) = bytes.as_chunks::<8>();
+    for (i, chunk) in chunks.iter().enumerate() {
+        let w = u64::from_le_bytes(*chunk);
+        let has_zero = w.wrapping_sub(0x0101_0101_0101_0101) & !w & 0x8080_8080_8080_8080;
+        if has_zero != 0 {
+            return Some(i * 8 + (has_zero.trailing_zeros() as usize / 8));
+        }
+    }
+    rem.iter()
+        .position(|&b| b == 0)
+        .map(|pos| chunks.len() * 8 + pos)
 }
 
 /// The first run of the piece that the run at `index` is of, as far as known.
@@ -1490,5 +1831,108 @@ mod tests {
         // One frame earlier, the first change lies inside the second.
         let earlier = [2, 3, 8, 13, 18, 23, 28, 31];
         assert_eq!(found(&earlier).map(|area| area.pixels), Some(160 * 160));
+    }
+
+    #[test]
+    fn band_cells_and_packed_bands_match_direct_cell_counts() {
+        for (width, height) in [(128_usize, 32_usize), (100_usize, 30_usize)] {
+            let side = cell_side(width, height);
+            let band_rows = 16_usize;
+            let num_bands = height.div_ceil(band_rows);
+            let words_per_row = width.div_ceil(64);
+            let mut seed = 0x1357_9BDF_2468_ACE0_u64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let mut direct = CellCounts::empty(width, height, side);
+            let mut packed_bands: Vec<Option<(Vec<u64>, Vec<u64>)>> = Vec::with_capacity(num_bands);
+            let mut band_cells: Vec<Option<super::BandCells>> = Vec::with_capacity(num_bands);
+            let mut changed_cells: Vec<Option<super::BandCells>> = Vec::with_capacity(num_bands);
+            let mut uses_fallback = vec![false; num_bands];
+
+            for (band, fallback_slot) in uses_fallback.iter_mut().enumerate() {
+                let first_row = band * band_rows;
+                let rows = band_rows.min(height - first_row);
+                let mut tr = vec![None; rows * width];
+                let mut r_words = vec![0_u64; rows * words_per_row];
+                let mut f_words = vec![0_u64; rows * words_per_row];
+                let mut masks = vec![0_u64; (rows * width).div_ceil(64)];
+                for r in 0..rows {
+                    for c in 0..width {
+                        let v = next() % 7;
+                        let px = r * width + c;
+                        let w_idx = r * words_per_row + c / 64;
+                        let bit = 1_u64 << (c % 64);
+                        if v == 0 {
+                            tr[px] = Some(Direction::Rising);
+                            r_words[w_idx] |= bit;
+                            masks[px / 64] |= 1_u64 << (px % 64);
+                        } else if v == 1 {
+                            tr[px] = Some(Direction::Falling);
+                            f_words[w_idx] |= bit;
+                            masks[px / 64] |= 1_u64 << (px % 64);
+                        }
+                    }
+                }
+                direct.add(width, first_row, &tr);
+
+                let mut bc_changed = super::BandCells::empty(width, rows, side);
+                bc_changed.add_changed(width, &tr, &masks);
+                changed_cells.push(Some(bc_changed));
+
+                if band % 2 == 0 {
+                    // Use packed fallback for even bands.
+                    *fallback_slot = true;
+                    band_cells.push(None);
+                } else {
+                    let mut bc = super::BandCells::empty(width, rows, side);
+                    let mut r_tile = vec![0_u64; (rows * width).div_ceil(64)];
+                    let mut f_tile = vec![0_u64; (rows * width).div_ceil(64)];
+                    let mut nz = 0_u64;
+                    for (px, &t) in tr.iter().enumerate() {
+                        match t {
+                            Some(Direction::Rising) => {
+                                r_tile[px / 64] |= 1_u64 << (px % 64);
+                                if px / 64 < 64 {
+                                    nz |= 1_u64 << (px / 64);
+                                }
+                            }
+                            Some(Direction::Falling) => {
+                                f_tile[px / 64] |= 1_u64 << (px % 64);
+                                if px / 64 < 64 {
+                                    nz |= 1_u64 << (px / 64);
+                                }
+                            }
+                            None => {}
+                        }
+                    }
+                    let nz_opt = (r_tile.len() <= 64).then_some(nz);
+                    bc.add_bits_nz(width, 0..rows, &r_tile, &f_tile, nz_opt);
+                    band_cells.push(Some(bc));
+                }
+                packed_bands.push(Some((r_words, f_words)));
+            }
+
+            let from_packed =
+                CellCounts::from_packed_bands(width, height, band_rows, &packed_bands);
+            let from_mixed = CellCounts::from_band_cells(
+                width,
+                height,
+                band_rows,
+                &band_cells,
+                Some((&packed_bands, &uses_fallback)),
+            );
+            let from_changed =
+                CellCounts::from_band_cells(width, height, band_rows, &changed_cells, None);
+            assert_eq!(from_packed.rising, direct.rising);
+            assert_eq!(from_packed.falling, direct.falling);
+            assert_eq!(from_mixed.rising, direct.rising);
+            assert_eq!(from_mixed.falling, direct.falling);
+            assert_eq!(from_changed.rising, direct.rising);
+            assert_eq!(from_changed.falling, direct.falling);
+        }
     }
 }

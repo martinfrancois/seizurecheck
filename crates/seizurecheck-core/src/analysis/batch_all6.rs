@@ -214,8 +214,8 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_flags_64,
 };
-use crate::flash::moving::Levels;
-use crate::flash::moving_count::{CellCounts, Finder, Part, cell_side};
+use crate::flash::moving::{Levels, Samples};
+use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
@@ -397,8 +397,12 @@ struct All6BandFrameOut {
     over_snaps: Vec<(u8, BatchOverSnap)>,
     scene_counts: [(u64, u64); 4],
     /// The transitions of each detection stage in cells, where a rule set
-    /// links the flashes that move.
-    cells: [Option<CellCounts>; 7],
+    /// links the flashes that move (skipped for `d_tcut`/`d_trace` and non-split
+    /// `d_tall`/`d_jcut`/`d_jall`, which derive from `packed_wcag`/`packed_trace`).
+    cells: [Option<BandCells>; 7],
+    tall_differs_from_tcut: bool,
+    joint_differs_from_trace: bool,
+    sample_lum: [Vec<u32>; 2],
 }
 
 struct All6BandFusedOut {
@@ -1441,6 +1445,9 @@ impl Analyzer {
             .zip(plan.frames.last())
             .map(|((f, _), fp)| (fp.number, Arc::clone(f)));
         let bands = &*self.bands;
+        let samples = self.samples.as_deref();
+        let sample_photo_read: [bool; 2] =
+            core::array::from_fn(|pi| self.lit_areas.iter().any(|area| area.photometry == pi));
         let (raw, _) = run_all6_p1_parts(
             bands,
             self.frame,
@@ -1454,6 +1461,8 @@ impl Analyzer {
             &mut p1_countings,
             &mut self.rules,
             &mut self.packed_u64_pool,
+            samples,
+            sample_photo_read,
             &counting_for,
             &ci_to_batch,
             prev_num,
@@ -1516,6 +1525,8 @@ fn run_all6_p1_parts(
     p1_countings: &mut [&mut super::counting::CountingStage],
     rules: &mut [super::rule_state::RuleState],
     packed_u64_pool: &mut Vec<Vec<Vec<u64>>>,
+    samples: Option<&Samples>,
+    sample_photo_read: [bool; 2],
     counting_for: &[usize],
     ci_to_batch: &[Option<usize>],
     prev_num: FrameNumber,
@@ -2128,6 +2139,7 @@ fn run_all6_p1_parts(
                         }
                     }
 
+                    let band_samples = samples.map_or(&[][..], |s| s.band_samples(band));
                     let mut frames_out: Vec<std::sync::Mutex<All6BandFrameOut>> = (0..k)
                         .map(|_| {
                             std::sync::Mutex::new(All6BandFrameOut {
@@ -2160,6 +2172,20 @@ fn run_all6_p1_parts(
                                 over_snaps: Vec::new(),
                                 scene_counts: [(0, 0); 4],
                                 cells: [const { None }; 7],
+                                tall_differs_from_tcut: false,
+                                joint_differs_from_trace: false,
+                                sample_lum: [
+                                    if sample_photo_read[0] {
+                                        vec![0_u32; band_samples.len()]
+                                    } else {
+                                        Vec::new()
+                                    },
+                                    if sample_photo_read[1] {
+                                        vec![0_u32; band_samples.len()]
+                                    } else {
+                                        Vec::new()
+                                    },
+                                ],
                             })
                         })
                         .collect();
@@ -2301,6 +2327,9 @@ fn run_all6_p1_parts(
                         let t_blk0 = t_px0 / 64;
                         let t_blocks = t_len.div_ceil(64);
                         let t_blk1 = t_blk0 + t_blocks;
+                        let tile_sample_start = band_samples.partition_point(|&(px, _)| px < t_px0);
+                        let tile_sample_end = band_samples.partition_point(|&(px, _)| px < t_px1);
+                        let tile_samples = &band_samples[tile_sample_start..tile_sample_end];
 
                         for slot in &mut scratch.code_r_ring {
                             slot.resize(t_len, 0);
@@ -2914,6 +2943,20 @@ fn run_all6_p1_parts(
                             }
 
                             let fo = frames_out[f].get_mut().expect("unpoisoned");
+                            if !tile_samples.is_empty() {
+                                if sample_photo_read[0] {
+                                    let dst = &mut fo.sample_lum[0][tile_sample_start..tile_sample_end];
+                                    for (out, &(px, _)) in dst.iter_mut().zip(tile_samples) {
+                                        *out = now_lum_0[px - t_px0];
+                                    }
+                                }
+                                if sample_photo_read[1] {
+                                    let dst = &mut fo.sample_lum[1][tile_sample_start..tile_sample_end];
+                                    for (out, &(px, _)) in dst.iter_mut().zip(tile_samples) {
+                                        *out = now_lum_1[px - t_px0];
+                                    }
+                                }
+                            }
                             fo.same_code &= same_code;
                             // When both photometries share the same low black clamp (`sc_clamp_low`),
                             // bit `p == 0` in `light_changed_mask` proves clamped `(r,g,b)` — and
@@ -3848,6 +3891,7 @@ fn run_all6_p1_parts(
                             let mut det_gradual = [false; 7];
                             let mut det_counts = [[0_usize; 2]; 7];
                             let mut det_nz_blocks = [0_u64; 7];
+                            let mut tall_diff_tile = false;
 
                             let now_lum_q_0: &[i16] = &job.lum_q_outs[0][f][t_px0..t_px1];
                             let now_lum_q_1: &[i16] = &job.lum_q_outs[1][f][t_px0..t_px1];
@@ -4046,6 +4090,7 @@ fn run_all6_p1_parts(
                                 det_counts[d_tcut] = res.tcut_counts;
                                 det_any[d_tall] = res.found_tall.0;
                                 det_gradual[d_tall] = res.found_tall.1;
+                                tall_diff_tile = res.tall_differs_from_tcut;
                                 det_any[d_jall] = res.any_jall;
                                 det_any[d_jcut] = res.any_jcut;
                                 det_any[d_trace] = res.any_trace;
@@ -4129,21 +4174,127 @@ fn run_all6_p1_parts(
                                 det_any[d_pshort] = ashort;
                             }
 
+                            let has_nz64 = t_blocks <= 64;
+                            if has_nz64 {
+                                for di in 0..7 {
+                                    if det_any[di] {
+                                        let mut nz = 0_u64;
+                                        let r = &scratch.tr_rise[di][..t_blocks];
+                                        let fl = &scratch.tr_fall[di][..t_blocks];
+                                        for blk in 0..t_blocks {
+                                            if (r[blk] | fl[blk]) != 0 {
+                                                nz |= 1_u64 << blk;
+                                            }
+                                        }
+                                        det_nz_blocks[di] = nz;
+                                    }
+                                }
+                            }
+
                             for di in 0..7 {
                                 fo.det_any[di] |= det_any[di];
                                 fo.det_gradual[di] |= det_gradual[di];
                                 fo.det_counts[di][0] += det_counts[di][0];
                                 fo.det_counts[di][1] += det_counts[di][1];
-                                if det_any[di] && links_moving[di] {
+                            }
+
+                            // Track moving-count band cells only for detections not already held
+                            // in `packed_wcag` (`d_tcut`) or `packed_trace` (`d_trace`), and lazily
+                            // split `d_tall`/`d_jcut`/`d_jall` only when they diverge above 160 cd/m2.
+                            let moving_cell_side = cell_side(width, height);
+                            if links_moving[d_tall] {
+                                if tall_diff_tile && !fo.tall_differs_from_tcut {
+                                    fo.tall_differs_from_tcut = true;
+                                    if row_off > 0
+                                        && let Some((rw, fw)) = fo.packed_wcag.as_ref()
+                                    {
+                                        fo.cells[d_tall]
+                                            .get_or_insert_with(|| {
+                                                BandCells::empty(width, rows, moving_cell_side)
+                                            })
+                                            .add_bits_strided(
+                                                width,
+                                                0..row_off,
+                                                words_per_row,
+                                                rw,
+                                                fw,
+                                            );
+                                    }
+                                }
+                                if fo.tall_differs_from_tcut && det_any[d_tall] {
+                                    fo.cells[d_tall]
+                                        .get_or_insert_with(|| {
+                                            BandCells::empty(width, rows, moving_cell_side)
+                                        })
+                                        .add_bits_nz(
+                                            width,
+                                            row_off..row_off + t_rows,
+                                            &scratch.tr_rise[d_tall][..t_blocks],
+                                            &scratch.tr_fall[d_tall][..t_blocks],
+                                            has_nz64.then_some(det_nz_blocks[d_tall]),
+                                        );
+                                }
+                            }
+                            let joint_diff_tile = !turns_same
+                                && !turns_below_cutoff
+                                && (det_any[d_jall] || det_any[d_jcut] || det_any[d_trace]);
+                            if links_moving[d_jall] || links_moving[d_jcut] {
+                                if joint_diff_tile && !fo.joint_differs_from_trace {
+                                    fo.joint_differs_from_trace = true;
+                                    if row_off > 0
+                                        && let Some((rt, ft)) = fo.packed_trace.as_ref()
+                                    {
+                                        for di in [d_jcut, d_jall] {
+                                            if links_moving[di] {
+                                                fo.cells[di]
+                                                    .get_or_insert_with(|| {
+                                                        BandCells::empty(
+                                                            width,
+                                                            rows,
+                                                            moving_cell_side,
+                                                        )
+                                                    })
+                                                    .add_bits_strided(
+                                                        width,
+                                                        0..row_off,
+                                                        words_per_row,
+                                                        rt,
+                                                        ft,
+                                                    );
+                                            }
+                                        }
+                                    }
+                                }
+                                if fo.joint_differs_from_trace {
+                                    for di in [d_jcut, d_jall] {
+                                        if links_moving[di] && det_any[di] {
+                                            fo.cells[di]
+                                                .get_or_insert_with(|| {
+                                                    BandCells::empty(width, rows, moving_cell_side)
+                                                })
+                                                .add_bits_nz(
+                                                    width,
+                                                    row_off..row_off + t_rows,
+                                                    &scratch.tr_rise[di][..t_blocks],
+                                                    &scratch.tr_fall[di][..t_blocks],
+                                                    has_nz64.then_some(det_nz_blocks[di]),
+                                                );
+                                        }
+                                    }
+                                }
+                            }
+                            for di in [d_plong, d_pshort] {
+                                if links_moving[di] && det_any[di] {
                                     fo.cells[di]
                                         .get_or_insert_with(|| {
-                                            CellCounts::empty(width, rows, cell_side(width, height))
+                                            BandCells::empty(width, rows, moving_cell_side)
                                         })
-                                        .add_bits(
+                                        .add_bits_nz(
                                             width,
                                             row_off..row_off + t_rows,
                                             &scratch.tr_rise[di][..t_blocks],
                                             &scratch.tr_fall[di][..t_blocks],
+                                            has_nz64.then_some(det_nz_blocks[di]),
                                         );
                                 }
                             }
@@ -4195,23 +4346,6 @@ fn run_all6_p1_parts(
                             let rec_plan =
                                 BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
                             let mut tier_ns_pn_valid = [false; 2];
-
-                            let has_nz64 = t_blocks <= 64;
-                            if has_nz64 {
-                                for di in 0..7 {
-                                    if det_any[di] {
-                                        let mut nz = 0_u64;
-                                        let r = &scratch.tr_rise[di][..t_blocks];
-                                        let fl = &scratch.tr_fall[di][..t_blocks];
-                                        for blk in 0..t_blocks {
-                                            if (r[blk] | fl[blk]) != 0 {
-                                                nz |= 1_u64 << blk;
-                                            }
-                                        }
-                                        det_nz_blocks[di] = nz;
-                                    }
-                                }
-                            }
                             let same_lum_pair = |a: usize, b: usize| -> bool {
                                 if a == b {
                                     return true;
@@ -5347,7 +5481,10 @@ fn run_all6_p1_parts(
         })
         .collect();
     let wcag_di = plan.turns[0];
+    let tall_di = plan.turns[1];
     let trace_di = plan.joint[0];
+    let jcut_di = plan.joint[1];
+    let jall_di = plan.joint[2];
     let mut band_results = band_results;
     let fused_band_outs: Vec<All6BandFusedOut> = if fused_band_plan.is_some() {
         band_results
@@ -5368,6 +5505,8 @@ fn run_all6_p1_parts(
                             bands,
                             &band_results,
                             k,
+                            width,
+                            height,
                             num_bands,
                             cutoff_lens,
                             num_reds,
@@ -5375,9 +5514,10 @@ fn run_all6_p1_parts(
                             num_scenes,
                             box_cols,
                             total_box_rows,
-                            wcag_di,
-                            trace_di,
+                            [wcag_di, tall_di, trace_di, jcut_di, jall_di],
                             &finders,
+                            samples,
+                            sample_photo_read,
                         )
                     },
                     || {
@@ -5396,6 +5536,8 @@ fn run_all6_p1_parts(
                     bands,
                     &band_results,
                     k,
+                    width,
+                    height,
                     num_bands,
                     cutoff_lens,
                     num_reds,
@@ -5403,9 +5545,10 @@ fn run_all6_p1_parts(
                     num_scenes,
                     box_cols,
                     total_box_rows,
-                    wcag_di,
-                    trace_di,
+                    [wcag_di, tall_di, trace_di, jcut_di, jall_di],
                     &finders,
+                    samples,
+                    sample_photo_read,
                 );
                 let f_out = fold_fused_band_outs(
                     fused_band_outs,
@@ -5421,6 +5564,8 @@ fn run_all6_p1_parts(
                 bands,
                 &band_results,
                 k,
+                width,
+                height,
                 num_bands,
                 cutoff_lens,
                 num_reds,
@@ -5428,9 +5573,10 @@ fn run_all6_p1_parts(
                 num_scenes,
                 box_cols,
                 total_box_rows,
-                wcag_di,
-                trace_di,
+                [wcag_di, tall_di, trace_di, jcut_di, jall_di],
                 &finders,
+                samples,
+                sample_photo_read,
             );
             (red_out, standalone_fused_out)
         };
@@ -7055,6 +7201,10 @@ impl Analyzer {
                 let tier_red = &mut self.tier_red;
                 let rules = &mut self.rules;
                 let packed_u64_pool = &mut self.packed_u64_pool;
+                let samples_ref = self.samples.as_deref();
+                let sample_photo_read: [bool; 2] = core::array::from_fn(|pi| {
+                    self.lit_areas.iter().any(|area| area.photometry == pi)
+                });
                 let patterns_mut = &mut self.patterns;
                 let pattern_staging_mut = &mut self.pattern_staging;
                 let need_clean_mut = &mut self.pattern_need_clean_checkpoint;
@@ -7108,6 +7258,8 @@ impl Analyzer {
                             &mut p1_countings,
                             rules,
                             packed_u64_pool,
+                            samples_ref,
+                            sample_photo_read,
                             &counting_for_next,
                             &ci_to_batch_next,
                             prev_num_next,
@@ -7528,8 +7680,7 @@ impl Analyzer {
         let raw = self.run_all6_p1(batch, plan);
         let mut prep = self.prepare_all6_p1b(raw);
         let (p1b_out, _, _) = self.run_all6_p1b_and_next_p1(&mut prep, None, None);
-        let levels = self.levels_of(batch.iter().map(|(frame, _)| &**frame));
-        self.commit_all6_p2(prep, p1b_out, &levels, batch_offset, on_frame);
+        self.commit_all6_p2(prep, p1b_out, batch_offset, on_frame);
     }
 }
 
@@ -11016,7 +11167,6 @@ impl Analyzer {
         &mut self,
         prep: All6PreparedP1b,
         p1b_out: All6P1bOut,
-        levels: &[Levels],
         batch_offset: usize,
         on_frame: &mut dyn FnMut(usize, &mut Self),
     ) {
@@ -11129,6 +11279,7 @@ impl Analyzer {
                 sparse_reds_dirs,
                 scene_totals,
                 moving,
+                levels,
                 packed_last_lum_all,
                 ..
             } = rf;
@@ -11476,7 +11627,7 @@ impl Analyzer {
             if !self.unresolved && self.ledger.is_none() {
                 self.drain_async_pattern_bounds(false);
             }
-            self.track_moving_flashes(&levels[f], number, at);
+            self.track_moving_flashes(&levels, number, at);
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {
@@ -11660,6 +11811,8 @@ struct ReducedBatchFrame {
     scene_totals: Vec<(u64, u64)>,
     /// For each rule set, the parts of the frame that its count of flashes that move takes.
     moving: Vec<Vec<Part>>,
+    /// Sample luminances extracted L1D-hot during Phase 1 for `LitArea::advance`.
+    levels: Levels,
     wcag_packed: Vec<Option<PackedBandBits>>,
     wcag_gradual: Vec<Option<Vec<u64>>>,
     wcag_both_dirs: bool,
@@ -11709,6 +11862,8 @@ fn collect_prescan_block_ranges(
 fn reduce_single_frame_bands_ref(
     band_results: &[All6BandOut],
     frame_idx: usize,
+    width: usize,
+    height: usize,
     num_bands: usize,
     cutoff_lens: [usize; 2],
     num_reds: usize,
@@ -11716,12 +11871,37 @@ fn reduce_single_frame_bands_ref(
     num_scenes: usize,
     box_cols: usize,
     total_box_rows: usize,
-    wcag_di: usize,
-    trace_di: usize,
+    det_ids: [usize; 5],
     finders: &[Option<(usize, Finder)>],
+    samples: Option<&Samples>,
+    sample_photo_read: [bool; 2],
 ) -> SingleFrameReduction {
+    let [wcag_di, tall_di, trace_di, jcut_di, jall_di] = det_ids;
     let mut frame_bpos: Vec<Vec<(usize, Recorded)>> =
         (0..num_batch_counts).map(|_| Vec::new()).collect();
+    let sample_count = samples.map_or(0, Samples::count);
+    let mut level_planes: Vec<Vec<u32>> = if samples.is_some() {
+        vec![
+            if sample_photo_read[0] {
+                vec![0_u32; sample_count]
+            } else {
+                Vec::new()
+            },
+            if sample_photo_read[1] {
+                vec![0_u32; sample_count]
+            } else {
+                Vec::new()
+            },
+        ]
+    } else {
+        Vec::new()
+    };
+    let mut band_cells: [Vec<Option<BandCells>>; 7] = core::array::from_fn(|_| Vec::new());
+    let mut cell_totals: [[u64; 2]; 7] = [[0; 2]; 7];
+    let mut tall_band_matched = Vec::new();
+    let mut joint_band_matched = Vec::new();
+    let mut any_tall_diff = false;
+    let mut any_joint_diff = false;
     let mut rf = ReducedBatchFrame {
         all_same_code: true,
         block_changed: Vec::with_capacity(num_bands),
@@ -11752,6 +11932,7 @@ fn reduce_single_frame_bands_ref(
         over_totals: (0..num_batch_counts).map(|_| None).collect(),
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
         moving: Vec::new(),
+        levels: Levels::default(),
         wcag_packed: Vec::with_capacity(num_bands),
         wcag_gradual: Vec::with_capacity(num_bands),
         wcag_both_dirs: false,
@@ -11766,6 +11947,20 @@ fn reduce_single_frame_bands_ref(
 
     for (band_idx, bo) in band_results.iter().enumerate() {
         let mut f_out = bo.frames[frame_idx].lock().expect("unpoisoned");
+        if let Some(samples) = samples {
+            let band_samples = samples.band_samples(band_idx);
+            if !band_samples.is_empty() {
+                for pi in 0..2 {
+                    if sample_photo_read[pi] {
+                        for (&(_, sample_idx), &lum) in
+                            band_samples.iter().zip(&f_out.sample_lum[pi])
+                        {
+                            level_planes[pi][sample_idx] = lum;
+                        }
+                    }
+                }
+            }
+        }
         rf.all_same_code &= f_out.same_code;
         rf.block_changed.push(f_out.block_changed);
         rf.wcag_packed.push(f_out.packed_wcag.take());
@@ -11801,6 +11996,63 @@ fn reduce_single_frame_bands_ref(
             rf.det_band_gradual[di].set(band_idx, f_out.det_gradual[di]);
             rf.det_total_counts[di][0] += f_out.det_counts[di][0];
             rf.det_total_counts[di][1] += f_out.det_counts[di][1];
+        }
+        if !finders.is_empty() {
+            if f_out.tall_differs_from_tcut {
+                if !any_tall_diff {
+                    any_tall_diff = true;
+                    tall_band_matched.resize(num_bands, true);
+                    band_cells[tall_di].resize_with(num_bands, || None);
+                }
+                tall_band_matched[band_idx] = false;
+                if let Some(bc) = f_out.cells[tall_di].take() {
+                    cell_totals[tall_di][0] += bc.rising;
+                    cell_totals[tall_di][1] += bc.falling;
+                    band_cells[tall_di][band_idx] = Some(bc);
+                }
+            } else {
+                cell_totals[tall_di][0] += f_out.det_counts[wcag_di][0] as u64;
+                cell_totals[tall_di][1] += f_out.det_counts[wcag_di][1] as u64;
+            }
+            if f_out.joint_differs_from_trace {
+                if !any_joint_diff {
+                    any_joint_diff = true;
+                    joint_band_matched.resize(num_bands, true);
+                    band_cells[jcut_di].resize_with(num_bands, || None);
+                    band_cells[jall_di].resize_with(num_bands, || None);
+                }
+                joint_band_matched[band_idx] = false;
+                for di in [jcut_di, jall_di] {
+                    if let Some(bc) = f_out.cells[di].take() {
+                        cell_totals[di][0] += bc.rising;
+                        cell_totals[di][1] += bc.falling;
+                        band_cells[di][band_idx] = Some(bc);
+                    }
+                }
+            } else {
+                for di in [jcut_di, jall_di] {
+                    cell_totals[di][0] += f_out.det_counts[trace_di][0] as u64;
+                    cell_totals[di][1] += f_out.det_counts[trace_di][1] as u64;
+                }
+            }
+            for di in 0..7 {
+                if di == wcag_di
+                    || di == trace_di
+                    || di == tall_di
+                    || di == jcut_di
+                    || di == jall_di
+                {
+                    continue;
+                }
+                if let Some(bc) = f_out.cells[di].take() {
+                    if band_cells[di].is_empty() {
+                        band_cells[di].resize_with(num_bands, || None);
+                    }
+                    cell_totals[di][0] += bc.rising;
+                    cell_totals[di][1] += bc.falling;
+                    band_cells[di][band_idx] = Some(bc);
+                }
+            }
         }
         if !f_out.packed_last_lum.is_empty() {
             for (di_u8, pair) in core::mem::take(&mut f_out.packed_last_lum) {
@@ -11865,24 +12117,79 @@ fn reduce_single_frame_bands_ref(
         }
     }
 
-    let cells: [Vec<Option<CellCounts>>; 7] = core::array::from_fn(|di| {
-        band_results
-            .iter()
-            .map(|bo| bo.frames[frame_idx].lock().expect("unpoisoned").cells[di].take())
-            .collect()
-    });
-    for (index, finder) in finders.iter().enumerate() {
-        let parts = finder.map_or_else(Vec::new, |(di, finder)| {
-            // Most rule sets ask for the same area of the same transitions.
-            let same = finders[..index].iter().position(|earlier| {
-                earlier.is_some_and(|(of, earlier)| of == di && earlier.finds_as(finder))
+    if samples.is_some() {
+        rf.levels = Levels::from_luminance(level_planes);
+    }
+    if !finders.is_empty() {
+        cell_totals[wcag_di] = [
+            rf.det_total_counts[wcag_di][0] as u64,
+            rf.det_total_counts[wcag_di][1] as u64,
+        ];
+        cell_totals[trace_di] = [
+            rf.det_total_counts[trace_di][0] as u64,
+            rf.det_total_counts[trace_di][1] as u64,
+        ];
+        let eff_di = |di: usize| {
+            if di == tall_di && !any_tall_diff {
+                wcag_di
+            } else if (di == jcut_di || di == jall_di) && !any_joint_diff {
+                trace_di
+            } else {
+                di
+            }
+        };
+        let mut built_cells: [Option<CellCounts>; 7] = [const { None }; 7];
+        for (index, finder) in finders.iter().enumerate() {
+            let parts = finder.map_or_else(Vec::new, |(di, finder)| {
+                let target_di = eff_di(di);
+                // Most rule sets ask for the same area of the same transitions.
+                let same = finders[..index].iter().position(|earlier| {
+                    earlier.is_some_and(|(of, earlier)| {
+                        eff_di(of) == target_di && earlier.finds_as(finder)
+                    })
+                });
+                if let Some(same) = same {
+                    return rf.moving[same].clone();
+                }
+                let [r_tot, f_tot] = cell_totals[target_di];
+                if !finder.can_break(r_tot) && !finder.can_break(f_tot) {
+                    return Vec::new();
+                }
+                let cells = built_cells[target_di].get_or_insert_with(|| {
+                    if target_di == wcag_di {
+                        CellCounts::from_packed_bands(width, height, BAND_ROWS, &rf.wcag_packed)
+                    } else if target_di == trace_di {
+                        CellCounts::from_packed_bands(width, height, BAND_ROWS, &rf.trace_packed)
+                    } else if target_di == tall_di {
+                        CellCounts::from_band_cells(
+                            width,
+                            height,
+                            BAND_ROWS,
+                            &band_cells[tall_di],
+                            Some((&rf.wcag_packed, &tall_band_matched)),
+                        )
+                    } else if target_di == jcut_di || target_di == jall_di {
+                        CellCounts::from_band_cells(
+                            width,
+                            height,
+                            BAND_ROWS,
+                            &band_cells[target_di],
+                            Some((&rf.trace_packed, &joint_band_matched)),
+                        )
+                    } else {
+                        CellCounts::from_band_cells(
+                            width,
+                            height,
+                            BAND_ROWS,
+                            &band_cells[target_di],
+                            None,
+                        )
+                    }
+                });
+                finder.find(cells)
             });
-            same.map_or_else(
-                || finder.find_in_bands(BAND_ROWS, &cells[di]),
-                |same| rf.moving[same].clone(),
-            )
-        });
-        rf.moving.push(parts);
+            rf.moving.push(parts);
+        }
     }
 
     rf.wcag_both_dirs = rf.det_total_counts[wcag_di][0] > 0 && rf.det_total_counts[wcag_di][1] > 0;
@@ -11901,6 +12208,8 @@ fn reduce_band_results_direct(
     bands: &crate::bands::Bands,
     band_results: &[All6BandOut],
     k: usize,
+    width: usize,
+    height: usize,
     num_bands: usize,
     cutoff_lens: [usize; 2],
     num_reds: usize,
@@ -11908,9 +12217,10 @@ fn reduce_band_results_direct(
     num_scenes: usize,
     box_cols: usize,
     total_box_rows: usize,
-    wcag_di: usize,
-    trace_di: usize,
+    det_ids: [usize; 5],
     finders: &[Option<(usize, Finder)>],
+    samples: Option<&Samples>,
+    sample_photo_read: [bool; 2],
 ) -> DirectBandReduction {
     let mut sc_detached: Vec<[bool; 8]> = Vec::with_capacity(num_bands);
     let mut any_tier_undo = false;
@@ -11938,6 +12248,8 @@ fn reduce_band_results_direct(
         reduce_single_frame_bands_ref(
             band_results,
             f,
+            width,
+            height,
             num_bands,
             cutoff_lens,
             num_reds,
@@ -11945,9 +12257,10 @@ fn reduce_band_results_direct(
             num_scenes,
             box_cols,
             total_box_rows,
-            wcag_di,
-            trace_di,
+            det_ids,
             finders,
+            samples,
+            sample_photo_read,
         )
     };
     let per_frame: Vec<SingleFrameReduction> = if k >= 2 && !bands.is_single_threaded() {
@@ -12852,6 +13165,8 @@ mod tests {
             &mut p1_countings,
             &mut analyzer.rules,
             &mut analyzer.packed_u64_pool,
+            None,
+            [false; 2],
             &counting_for_next,
             &ci_to_batch_next,
             prev_num_next,
@@ -13155,6 +13470,9 @@ mod tests {
                                     (0, 0),
                                 ],
                                 cells: [const { None }; 7],
+                                tall_differs_from_tcut: false,
+                                joint_differs_from_trace: false,
+                                sample_lum: [Vec::new(), Vec::new()],
                             })
                         })
                         .collect();
@@ -13177,6 +13495,8 @@ mod tests {
             &serial_bands,
             &build_band_results(),
             k,
+            128,
+            num_bands * BAND_ROWS,
             num_bands,
             cutoff_lens,
             num_reds,
@@ -13184,14 +13504,17 @@ mod tests {
             num_scenes,
             box_cols,
             total_box_rows,
-            wcag_di,
-            trace_di,
+            [wcag_di, 1, trace_di, 3, 4],
             &[],
+            None,
+            [false, false],
         );
         let (p_sc, p_undo, p_red, p_recs) = reduce_band_results_direct(
             &par_bands,
             &build_band_results(),
             k,
+            128,
+            num_bands * BAND_ROWS,
             num_bands,
             cutoff_lens,
             num_reds,
@@ -13199,9 +13522,10 @@ mod tests {
             num_scenes,
             box_cols,
             total_box_rows,
-            wcag_di,
-            trace_di,
+            [wcag_di, 1, trace_di, 3, 4],
             &[],
+            None,
+            [false, false],
         );
 
         assert_eq!(p_sc, s_sc);
@@ -13869,8 +14193,7 @@ mod tests {
         assert_eq!(prep1.counting_for.len(), analyzer.countings.len());
         // Run Phase 1b + Phase 2 commit and verify single-record clean-group drain.
         let (p1b_out, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep1, None, None);
-        let levels = analyzer.levels_of(batch1.iter().map(|(frame, _)| &**frame));
-        analyzer.commit_all6_p2(prep1, p1b_out, &levels, 3, &mut |_, _| {});
+        analyzer.commit_all6_p2(prep1, p1b_out, 3, &mut |_, _| {});
         analyzer.drain_completed_pattern_clean_groups();
         while let Some(mut done) = analyzer
             .async_pattern
@@ -14169,8 +14492,7 @@ mod tests {
         let mut prep1 = analyzer.prepare_all6_p1b(raw1);
         assert_eq!(prep1.early_pattern_submitted, 4);
         let (p1b_1, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep1, None, None);
-        let levels = analyzer.levels_of(batch1.iter().map(|(frame, _)| &**frame));
-        analyzer.commit_all6_p2(prep1, p1b_1, &levels, 3, &mut |_, _| {});
+        analyzer.commit_all6_p2(prep1, p1b_1, 3, &mut |_, _| {});
 
         // Wait deterministically for batch 1's async pattern workers to finish and send their
         // `PreScanOut`s, WITHOUT calling `drain_completed_pattern_clean_groups()` manually.
@@ -14211,8 +14533,7 @@ mod tests {
             "top/bottom letterbox row groups must be refreshed as full-clean before batch 2 submit_batch"
         );
         let (p1b_2, _, _) = analyzer.run_all6_p1b_and_next_p1(&mut prep2, None, None);
-        let levels = analyzer.levels_of(batch2.iter().map(|(frame, _)| &**frame));
-        analyzer.commit_all6_p2(prep2, p1b_2, &levels, 7, &mut |_, _| {});
+        analyzer.commit_all6_p2(prep2, p1b_2, 7, &mut |_, _| {});
     }
 
     /// Guards ADR 0401, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 all-six fast path:

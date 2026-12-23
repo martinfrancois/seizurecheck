@@ -39,6 +39,9 @@ pub(crate) struct Samples {
     rows: usize,
     /// The column and row of each sample, in row order of the cells.
     places: Vec<(usize, usize)>,
+    /// Per 16-row band, `(pixel_offset_in_band, sample_index)` sorted by `pixel_offset_in_band`,
+    /// so batch paths can read sample luminances directly from L1D-hot tile planes.
+    by_band: Vec<Vec<(usize, usize)>>,
 }
 
 impl Samples {
@@ -46,7 +49,7 @@ impl Samples {
         let pixels = frame.width * frame.height;
         let side = (pixels / LEAST_SAMPLES).isqrt().max(1);
         let (columns, rows) = (frame.width.div_ceil(side), frame.height.div_ceil(side));
-        let places = (0..rows)
+        let places: Vec<(usize, usize)> = (0..rows)
             .flat_map(|row| (0..columns).map(move |column| (column, row)))
             .map(|(column, row)| {
                 let mixed = mix((row * columns + column) as u64);
@@ -63,12 +66,34 @@ impl Samples {
                 )
             })
             .collect();
+        let num_bands = frame.height.div_ceil(crate::bands::BAND_ROWS);
+        let mut by_band = vec![Vec::new(); num_bands];
+        for (sample_idx, &(col, row)) in places.iter().enumerate() {
+            let band = row / crate::bands::BAND_ROWS;
+            let row_in_band = row - band * crate::bands::BAND_ROWS;
+            by_band[band].push((row_in_band * frame.width + col, sample_idx));
+        }
+        for band_list in &mut by_band {
+            band_list.sort_unstable_by_key(|&(px, _)| px);
+        }
         Self {
             frame,
             columns,
             rows,
             places,
+            by_band,
         }
+    }
+
+    /// Number of samples across the frame.
+    pub(crate) fn count(&self) -> usize {
+        self.places.len()
+    }
+
+    /// The `(pixel_offset_in_band, sample_index)` pairs belonging to 16-row `band`,
+    /// sorted by `pixel_offset_in_band`.
+    pub(crate) fn band_samples(&self, band: usize) -> &[(usize, usize)] {
+        self.by_band.get(band).map_or(&[], Vec::as_slice)
     }
 
     /// The luminance of every sample of `frame` under each of `photometers`. One that no lit area
@@ -132,6 +157,12 @@ fn mix(value: u64) -> u64 {
 pub(crate) struct Levels {
     /// The samples under each photometric model.
     luminance: Vec<Vec<u32>>,
+}
+
+impl Levels {
+    pub(crate) const fn from_luminance(luminance: Vec<Vec<u32>>) -> Self {
+        Self { luminance }
+    }
 }
 
 /// A rectangle of cells, its last column and row included.
@@ -473,5 +504,41 @@ impl MovingFlashState {
     pub(crate) fn finish(mut self) -> Vec<Warning> {
         self.closed.extend(self.open);
         self.closed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bands::BAND_ROWS;
+
+    #[test]
+    fn band_samples_cover_every_grid_point_at_exact_band_offset() {
+        let width = 320_usize;
+        let height = 180_usize;
+        let samples = Samples::of(FrameSize { width, height });
+        let plane: Vec<u32> = (0..width * height)
+            .map(|i| u32::try_from(i * 17 + 5).expect("fits u32"))
+            .collect();
+        let mut gathered = vec![0_u32; samples.count()];
+        let mut seen = vec![false; samples.count()];
+        let num_bands = height.div_ceil(BAND_ROWS);
+        for band in 0..num_bands {
+            let first = band * BAND_ROWS * width;
+            for &(px_in_band, sample_idx) in samples.band_samples(band) {
+                assert!(!seen[sample_idx], "duplicate sample index {sample_idx}");
+                seen[sample_idx] = true;
+                gathered[sample_idx] = plane[first + px_in_band];
+            }
+        }
+        assert!(seen.iter().all(|&s| s), "all samples must be covered");
+        let expected: Vec<u32> = samples
+            .places
+            .iter()
+            .map(|&(col, row)| plane[row * width + col])
+            .collect();
+        assert_eq!(gathered, expected);
+        let levels = Levels::from_luminance(vec![gathered]);
+        assert_eq!(levels.luminance[0], expected);
     }
 }
