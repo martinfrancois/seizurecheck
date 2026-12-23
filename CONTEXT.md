@@ -509,8 +509,8 @@ _Avoid_: Background colour, matte
 
 **Reference set**:
 The videos with a known expected result that the project tests against and uses to decide
-interpretations: synthetic threshold tests, real broadcasts with a documented outcome, and
-ordinary footage known to be harmless.
+interpretations: synthetic threshold tests, real broadcasts with a documented outcome, ordinary
+footage known to be harmless, and test clips published with the result their makers expect.
 _Avoid_: Corpus, test data, golden set
 
 **Footage finding**:
@@ -590,7 +590,7 @@ _Avoid_: Certificate, result file
 **Report digest**:
 The SHA3-256 digest of a JSON report without its `tool_version` field, so that it changes with
 any result but not with the tool version. The smoke test pins one for its generated video, and the
-real-footage results pin one for each whole file.
+real-footage results pin one for each whole file and one for each run on a stated screen.
 _Avoid_: Fingerprint, which identifies the input file
 
 **Time range**:

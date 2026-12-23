@@ -2,13 +2,14 @@
 
 The reference set is the videos with a known expected result that seizurecheck is tested against and
 uses to decide interpretations ([ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md)).
-It has three kinds of video, and each lives where its licence allows
+It has four kinds of video, and each lives where its licence allows
 ([ADR 0031](../adr/0031-reference-set-storage.md)).
 
 | Kind | Where it lives | What the repository holds |
 | --- | --- | --- |
 | Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/seizurecheck-testgen`, with a digest per video |
 | Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts seizurecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
+| Test clips that the makers of another analyser published | Zenodo, [record 7049057](https://zenodo.org/records/7049057), CC BY 4.0 | The digest and the makers' expected result of each clip in [real-footage.toml](real-footage.toml), and seizurecheck's in [real-footage-results.toml](real-footage-results.toml) |
 | Real broadcasts with a documented outcome, most of them failures | The maintainer's storage | The list [broadcasts.toml](broadcasts.toml) |
 
 Openly licensed footage that flashes stays at its original sources. [real-footage.toml](real-footage.toml)
@@ -28,6 +29,39 @@ verdicts match 611 of 642 published expectations and all applicable rules on 317
 Accepting a source conflict does not increase those counts. Two of the 317 videos fail overall for
 a regular pattern, which no list tests, and the ledger names them with their record,
 [ADR 0339](../adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md).
+
+## Luma's test clips
+
+"Luma Test Cases" by Evan Levesque, 2022,
+[doi 10.5281/zenodo.7049057](https://doi.org/10.5281/zenodo.7049057), licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The clips are used unchanged. The
+expected results are those of Tables 1 and 2 of the
+[paper on Luma](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf)
+(Topaloglu, 2022), kept as published. The paper describes eleven videos. Its video 8, a checkerboard
+of fine squares, is not in the record, so clips 8 to 10 are its videos 9 to 11.
+
+Each clip is 480 by 360 pixels at 30 frames per second and lasts 2 s. The WCAG verdicts:
+
+| Clip | What it varies | The paper and Luma | seizurecheck, default | seizurecheck, 480 by 360 mm at 914 mm | Difference |
+| --- | --- | --- | --- | --- | --- |
+| `test_case_1` | 3 flashes a second | pass | pass | not run | none |
+| `test_case_2` | luminance change under 10% | pass | pass | not run | none |
+| `test_case_3` | darker state above 0.8 | pass | pass | not run | none |
+| `test_case_4` | area of 65 by 45 pixels | pass | **fail** | pass | the default window |
+| `test_case_5` | area of 110 by 90 pixels | fail | fail | fail | none |
+| `test_case_6` | strip of 440 by 22 pixels | pass | **fail** | pass | the default window |
+| `test_case_7` | two squares in opposite step | fail | fail | fail | none |
+| `test_case_8` | red share under 0.8 | pass | pass | not run | none |
+| `test_case_9` | red change under 20 | pass | pass | not run | none |
+| `test_case_10` | red flash | fail | **pass** | not run | the edition of WCAG |
+
+[ADR 0490](../adr/0490-published-test-clips-keep-the-result-their-makers-expect.md) says what the text
+supports on the three clips that differ. On clips 4 and 6 it allows both results. The default window
+fits a video that fills a 1920 by 1080 display, which is the stricter reading, and the paper's a
+smaller screen. On clip 10 it supports the pass: seizurecheck measures the red 0.197 from its grey in
+the CIE 1976 UCS diagram, under the 0.2 of the current WCAG 2.1 and 2.2. The paper uses the formula
+of WCAG 2.0 and the 2018 edition of WCAG 2.1. `cargo xtask real-footage published` checks the table
+([Real footage](real-footage.md#running-it)).
 
 ## Synthetic threshold tests
 
