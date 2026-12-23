@@ -6,8 +6,8 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, Number, PhotometricModel, Report, ReportError, Still,
-    UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
+    CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotMarked, Number, PhotometricModel,
+    Report, ReportError, Still, UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, input, iso, itu, itu_pattern,
@@ -27,14 +27,59 @@ fn example() -> Report {
     .expect("the example report is consistent")
 }
 
+/// The first and the last frame of the first failure of two rule sets.
 fn stills() -> Vec<Still> {
-    vec![still("itu-r-bt1702-3", 0), still("wcag-2-3-1", 0)]
+    [itu_with_a_pattern_warning(), wcag()]
+        .iter()
+        .flat_map(|result| {
+            let failure = &result.failures[0];
+            [failure.start, failure.end].map(|time| Still {
+                time,
+                ..still(&result.id, 0)
+            })
+        })
+        .collect()
+}
+
+/// What the example says of the pixels over the limit of each of its failures.
+fn marks() -> Vec<Mark> {
+    let mark = |rule_set: &str, failure, picture| Mark {
+        rule_set: rule_set.to_owned(),
+        failure,
+        picture,
+    };
+    vec![
+        mark("wcag-2-3-1", 0, Ok(marked_picture())),
+        mark("itu-r-bt1702-3", 0, Err(NotMarked::NotCountedAgain)),
+    ]
+}
+
+/// A disc of pixels over the limit on the picture of [`still`].
+fn marked_picture() -> MarkedPicture {
+    let still = still("wcag-2-3-1", 0);
+    let over: Vec<bool> = (0..36_i32)
+        .flat_map(|row| {
+            (0..64_i32).map(move |column| (column - 24).pow(2) + (row - 14).pow(2) < 80)
+        })
+        .collect();
+    MarkedPicture {
+        width: still.image.width,
+        height: still.image.height,
+        data_uri: still
+            .image
+            .with_marked_pixels(&over)
+            .encode_validated_png_data_uri(),
+        outline: still.outline,
+        pixels: 226_000,
+        frame_pixels: NonZeroU64::new(1920 * 1080).expect("not 0"),
+        transitions: 7,
+    }
 }
 
 fn html() -> String {
     example()
-        .to_html(&stills())
-        .expect("the stills match failures")
+        .to_html_with_marks(stills(), &marks(), NonZeroUsize::MIN)
+        .expect("the stills and the marks match failures")
 }
 
 /// The text of every attribute `name="..."` in `html`.
@@ -109,7 +154,7 @@ fn never_animates() {
         .into_iter()
         .filter_map(|source| source.strip_prefix("data:image/png;base64,"))
         .collect();
-    assert_eq!(images.len(), 2);
+    assert_eq!(images.len(), 5);
     for image in images {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(image)
@@ -357,9 +402,108 @@ fn shows_still_frames_with_the_area_outlined() {
     let next_failure = html[failure..].find("Red flashes, 0:05.00").expect("next");
 
     assert!(still < next_failure);
-    assert!(html.contains("Frame at 0:02.33, flash area outlined"));
+    assert!(html.contains("First frame at 0:02.23, flash area outlined"));
     assert!(
         html.contains("<rect class=\"outline-outer\" x=\"8\" y=\"4\" width=\"32\" height=\"20\"")
+    );
+}
+
+#[test]
+fn a_marked_picture_says_what_it_counts_beside_the_first_frame() {
+    let html = html();
+    let caption = "The first frame, 0:02.23, darkened, with the pixels over the limit in white: \
+                   226,000 pixels, 10.8% of the frame, each with at least 7 luminance transitions \
+                   in the second up to this frame";
+    let place = |words| html.find(words).expect("each picture has its caption");
+    assert!(place("First frame at 0:02.23") < place(caption));
+    assert!(place(caption) < place("Last frame at 0:03.50"));
+    assert!(html.contains(&format!("role=\"img\" aria-label=\"{caption}\"")));
+    assert!(html.contains(&format!("<figcaption>{caption}</figcaption>")));
+    // The same outline as on the still frames: two of each failure, and the marked picture.
+    assert_eq!(html.matches("<rect class=\"outline-outer\"").count(), 5);
+}
+
+#[test]
+fn a_failure_without_a_marked_picture_says_why() {
+    let reasons = [
+        (
+            NotMarked::CountedOverTheWholePicture,
+            "scene changes are counted over the whole picture",
+        ),
+        (
+            NotMarked::MovesAcrossThePicture,
+            "this flash moves across the picture",
+        ),
+        (
+            NotMarked::Pattern,
+            "seizurecheck keeps the rectangle around a pattern",
+        ),
+        (
+            NotMarked::ChangesTogether,
+            "this red flash is an area that changes together",
+        ),
+        (
+            NotMarked::FoundInFields,
+            "not for those found in the fields",
+        ),
+        (
+            NotMarked::SeveralDisplays,
+            "only when it measures the file on one display",
+        ),
+        (
+            NotMarked::AfterTheFirst(NonZeroU32::new(3).expect("not 0")),
+            "seizurecheck marks them for the first 3 failures of each rule set",
+        ),
+        (
+            NotMarked::NotCountedAgain,
+            "a second time with the same result",
+        ),
+    ];
+    for (reason, words) in reasons {
+        let mark = Mark {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 0,
+            picture: Err(reason),
+        };
+        let html = example()
+            .to_html_with_marks(&[], &[mark], NonZeroUsize::MIN)
+            .expect("the mark matches a failure");
+        assert_eq!(
+            html.matches("No pixels are marked: ").count(),
+            1,
+            "{reason:?}"
+        );
+        assert!(html.contains(words), "{reason:?}");
+        assert!(!html.contains("data:image/png"), "{reason:?}");
+    }
+}
+
+#[test]
+fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_it() {
+    let refused = |mark: Mark| {
+        example()
+            .to_html_with_marks(&[], &[mark], NonZeroUsize::MIN)
+            .expect_err("no report")
+    };
+    let mut unknown = marks().remove(0);
+    unknown.failure = 9;
+    assert_eq!(
+        refused(unknown),
+        ReportError::StillForUnknownFailure {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 9,
+        }
+    );
+    let mut outside = marks().remove(0);
+    if let Ok(marked) = &mut outside.picture {
+        marked.outline.as_mut().expect("an outline").x = 40;
+    }
+    assert_eq!(
+        refused(outside),
+        ReportError::OutlineOutsideStill {
+            rule_set: "wcag-2-3-1".to_owned(),
+            failure: 0,
+        }
     );
 }
 
@@ -398,9 +542,14 @@ fn calls_the_still_of_a_failure_of_one_frame_a_frame() {
     let mut still = still("wcag-2-3-1", 0);
     still.time = time(67, 30);
 
-    let html = report.to_html(&[still]).expect("the still matches a failure");
+    let html = report
+        .to_html(&[still])
+        .expect("the still matches a failure");
 
-    assert!(html.contains("Frame at 0:02.23, flash area outlined"), "{html}");
+    assert!(
+        html.contains("Frame at 0:02.23, flash area outlined"),
+        "{html}"
+    );
     assert!(!html.contains("First frame at"));
 }
 

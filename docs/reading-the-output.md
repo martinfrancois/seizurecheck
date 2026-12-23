@@ -229,6 +229,27 @@ pattern outlined, the same rectangle on each, and a caption that says which fram
 it is shown, such as "Last frame at 0:02.65, flash area outlined". The last frame shows where to
 cut and what is on screen by then.
 
+Between the two stands the marked picture: the first frame in dark grey, with the pixels over the
+limit in white. The outline is the smallest rectangle around the flash area of the whole failure,
+so it can hold pixels that never flashed. The marked picture shows which ones were counted at the
+first frame, and its caption says how many they are, what share of the frame they cover and how many
+transitions each had at least. In a picture scaled down from a larger video, a pixel is white when
+any pixel of the video it stands for was counted. The pixels come from a second count of the frames
+before the failure, which must find the same flash area as the check. Under WCAG, which measures
+the area limit in a window, that compares the window with the most pixels and the rectangle around
+all of them, not every pixel outside the window. seizurecheck marks the first three failures of each rule set whose
+pixels it can mark. Every other failure says why it has no marked picture:
+
+- scene changes are counted over the whole picture
+- a flash that moves is on other pixels at each change
+- a pattern is kept as a rectangle, not as pixels
+- a red flash whose whole area changes together is not counted for each pixel
+- a failure found in the fields of an interlaced file, or in a file measured on several displays,
+  gets no marks
+- the frames before the failure could not be counted a second time with the same result
+
+Why: [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md).
+
 A run writes the HTML report without being asked, as `<file name>.seizurecheck.html`, such as
 `intro.mp4.seizurecheck.html`, in the folder you run seizurecheck from. A report of an earlier run
 of the same name there is replaced. When that folder takes no file, the run writes it to the

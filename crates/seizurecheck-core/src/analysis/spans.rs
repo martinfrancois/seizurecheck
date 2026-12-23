@@ -9,7 +9,7 @@ use crate::pattern::PatternResult;
 use crate::rule_set::{AreaLimit, FlashKind};
 
 use super::result::{
-    AnalysisError, CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit,
+    AnalysisError, CountKind, CountStretch, Failure, FrameArea, FrameTime, LenientOutcome, Limit,
 };
 
 /// Consecutive counts of one kind, with zero stretches omitted.
@@ -162,6 +162,10 @@ impl Found {
             area_pixels: over.area_pixels,
             region_pixels,
             bounds: over.bounds,
+            at_start: FrameArea {
+                area_pixels: over.area_pixels,
+                bounds: over.bounds,
+            },
             window: over.window,
             focus: None,
             balanced_transitions: balanced,
@@ -190,15 +194,28 @@ pub(super) struct Spans {
 }
 
 impl Spans {
-    pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
+    /// The first frame of the open failure, and the first and the last frame
+    /// of the failure closed last: the frames near the newest one that a
+    /// still shows. The last frame of an open failure is not known yet.
+    pub(super) fn recent_edges(&self) -> impl Iterator<Item = FrameTime> + '_ {
+        let closed = self.closed.last().map(|span| &span.failure);
         self.open
             .iter()
-            .chain(self.closed.last())
             .map(|span| span.failure.start)
+            .chain(closed.into_iter().flat_map(|last| [last.start, last.end]))
+    }
+
+    /// The last frame of the open failure so far.
+    pub(super) fn open_end(&self) -> Option<FrameTime> {
+        self.open.as_ref().map(|span| span.failure.end)
     }
 
     /// Takes the failure of the next frame, or `None` when the limit holds
     /// there, and opens, extends or closes a span.
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "the span keeps the failure"
+    )]
     pub(super) fn track(&mut self, newest: Option<Failure>) {
         match (&mut self.open, newest) {
             (Some(open), Some(newest)) => open.failure.extend_by(newest),
@@ -263,6 +280,10 @@ impl Gate {
     }
 
     /// `failure`, when its frame is reported.
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "it hands the same failure back"
+    )]
     pub(super) fn pass(self, failure: Option<Failure>) -> Option<Failure> {
         failure.filter(|failure| self.reports(failure.start))
     }

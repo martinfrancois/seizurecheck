@@ -1762,6 +1762,42 @@ The first version took 7.5% more for all six. What made it cheap:
 
 The two-hour film of the table above was not measured again.
 
+### Pictures of the HTML report
+
+The HTML report shows the first and the last frame of each failure
+([ADR 0454](adr/0454-a-failure-shows-its-first-and-its-last-frame.md)) and marks the pixels over the
+limit of the first three failures of each rule set
+([ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)). On
+2026-12-23 builds of fd028f0e and of the change checked a generated file on 8 threads of a machine
+with 24. It has 5,350 frames and 87 failures. The load average was 30 to 40, so elapsed times say
+little and work was counted instead, in builds that print a line for each picture decoded, each PNG
+encoded and each frame counted again.
+
+| | First frame only | First and last frame, and marks |
+| --- | ---: | ---: |
+| Pictures decoded | 5,349 | 6,139 |
+| Frames counted again | 0 | 238 |
+| PNG images encoded | 32 | 72 |
+| Size of the HTML report | 23.2 MB | 48.4 MB |
+| Processor time, mean of 4 | 91.8 s | 99.4 s |
+| Most memory held | 1,440 to 1,512 MiB | 1,459 to 1,488 MiB |
+
+All eight runs exited with 1 and wrote the same JSON report. With `--no-html` both builds decoded
+5,349 pictures and counted none again. A file of 1,000 frames without a failure decoded 999 pictures
+and gave the same HTML report size with both. No feature film was measured. The second count has
+since started one frame earlier in each of its three stretches and leaves out flashes that move. That
+was not measured.
+
+```sh
+ffmpeg -f lavfi -i "color=c=0x808080:s=1280x720:r=25:d=214" \
+  -vf "noise=alls=6:allf=t,drawbox=x=240:y=135:w=800:h=450:color=0x202020:t=fill,drawbox=x=240:y=135:w=800:h=450:color=0xe0e0e0:t=fill:enable='gte(t\,10)*lt(mod(t-10\,20)\,2)*mod(n\,2)'" \
+  -c:v libx264 -preset veryfast -b:v 4M -g 250 -pix_fmt yuv420p -color_range tv \
+  -colorspace bt709 -color_primaries bt709 -color_trc bt709 long-bursts.mp4
+seizurecheck --threads 8 --json report.json --html report.html long-bursts.mp4
+```
+
+The file flashes. Check it without playing it.
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps

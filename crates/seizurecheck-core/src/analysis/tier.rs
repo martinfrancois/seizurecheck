@@ -10,6 +10,7 @@ use crate::frame::Timestamp;
 use crate::rule_set::{FlashKind, FlashRule, LenientReading, Readings, RelaxedTier, StrengthLimit};
 
 use super::counting::{Counted, CountedFrame};
+use super::marking::Marking;
 use super::result::{Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind};
 use super::rule_state::runs_over;
 use super::spans::{Found, Gate, Judged, Spans};
@@ -345,15 +346,14 @@ impl TierState {
         self.tier.transition_limit()
     }
 
-    pub(super) fn recent_starts(&self) -> impl Iterator<Item = super::FrameTime> + '_ {
+    /// The failures of each limit of the tier.
+    pub(super) fn failures(&self) -> [&Spans; 4] {
         [
             &self.flashes,
             &self.strength,
             &self.duration,
             &self.denied_by_red,
         ]
-        .into_iter()
-        .flat_map(Spans::recent_starts)
     }
 
     pub(super) fn new(
@@ -591,6 +591,7 @@ impl TierState {
         rule: &FlashRule,
         detection: usize,
         frame: &mut CountedFrame<'_>,
+        marking: Option<&mut Marking>,
     ) {
         let Counted {
             number,
@@ -686,6 +687,7 @@ impl TierState {
             newest,
             frame.gate,
             frame.bands,
+            marking,
         );
     }
 
@@ -716,6 +718,7 @@ impl TierState {
         newest: Judged,
         gate: Gate,
         bands: &Bands,
+        marking: Option<&mut Marking>,
     ) {
         let entry_runs = runs_over(rule.transition_limit());
         let Some(bounds) = newest.over(area, rule.area) else {
@@ -831,6 +834,26 @@ impl TierState {
         let too_strong = self.with_lenient(too_strong, &breaks, |breaks| breaks.strength);
         let too_long = self.with_lenient(too_long, &breaks, |breaks| breaks.duration);
         let denied = self.with_lenient_denied(denied, &breaks, red_overlap);
+        if let Some(marking) = marking
+            && marking.wants(newest.at)
+        {
+            self.strengths.ensure_dense_synced();
+            let strong = &self.strengths.strong;
+            let fast_runs = runs_over(self.tier.transition_limit());
+            let entry = counter.has_runs(entry_runs, window_from, RunReadings::default());
+            let rapid = counter.has_runs(fast_runs, window_from, RunReadings::default());
+            if let Some(failure) = &too_fast {
+                marking.mark(failure, fast.pixels, Some(rapid));
+            }
+            if let Some(failure) = &too_strong {
+                let is_strong =
+                    |pixel: usize| entry(pixel) && strong[pixel].strong_frame() >= window_from;
+                marking.mark(failure, flashing.strong.pixels, Some(is_strong));
+            }
+            for failure in [&too_long, &denied].into_iter().flatten() {
+                marking.mark(failure, area.pixels, Some(&entry));
+            }
+        }
         self.flashes.track(gate.pass(too_fast));
         self.strength.track(gate.pass(too_strong));
         self.duration.track(gate.pass(too_long));
@@ -941,6 +964,10 @@ impl TierState {
     /// it. `limit` picks, from what [`TierState::track_lenient`] found under
     /// each combination of [`TierReadings::LENIENT`], whether the frame
     /// breaks the limit of the failure.
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "it hands the same failure back"
+    )]
     fn with_lenient(
         &self,
         failure: Option<Failure>,
@@ -964,6 +991,10 @@ impl TierState {
         })
     }
 
+    #[expect(
+        clippy::large_types_passed_by_value,
+        reason = "it hands the same failure back"
+    )]
     fn with_lenient_denied(
         &self,
         failure: Option<Failure>,

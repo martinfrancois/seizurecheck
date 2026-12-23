@@ -10,7 +10,9 @@ use crate::flash::admission::{
 };
 use crate::flash::balance::{BalancedTransitions, Boxes};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
-use crate::flash::counting::{Bounds, Counter, FlashArea, RunReadings, WindowBandCheck};
+use crate::flash::counting::{
+    Bounds, Counter, FlashArea, RunReadings, WindowBandCheck, WithRuns,
+};
 use crate::flash::detection::Direction;
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
@@ -698,6 +700,17 @@ impl CountedFrame<'_> {
     /// The pixels of the frame.
     pub(super) fn pixels(&self) -> u64 {
         frame_pixels(self.size)
+    }
+
+    /// The pixels that [`Counted::area`] counts, which under ISO come from the
+    /// count before merging where that one is the larger. `None` when no pixel
+    /// is over the flash limit.
+    pub(super) fn over_the_limit(&self) -> Option<WithRuns<'_>> {
+        self.stage.counter.with_runs(
+            runs_over(self.stage.transition_limit),
+            self.counted.arrival.window_from,
+            self.measurements.over_limit.pixels,
+        )
     }
 
     /// How many of the frame's transitions at the pixels over the flash limit

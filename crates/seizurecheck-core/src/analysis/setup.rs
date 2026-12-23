@@ -20,7 +20,7 @@ use crate::photometry::{
     LUMINANCE_UNITS_PER_CD_M2, PhotometricModel, RedTest, reads_the_red_share_in_bt709,
 };
 use crate::rule_set::{
-    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval, LenientReading,
+    Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval,
     LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
@@ -529,8 +529,7 @@ impl Analyzer {
         // The second red test adds no luminance transitions to link.
         let moving_count =
             (reading.red_test == RedTest::Own).then(|| self.moving_count_state(rule_set, window));
-        let evaluated: Vec<LenientReading> =
-            rule_set.evaluated().map(|(_, reading)| reading).collect();
+        let evaluated: Vec<_> = rule_set.evaluated().map(|(_, reading)| reading).collect();
         let pattern = rule_set.pattern.filter(|_| !reading.joins).map(|pattern| {
             let detector =
                 self.pattern_detector_for(pattern, photometry, critical_difference, band, pixels);
@@ -560,6 +559,7 @@ impl Analyzer {
             extended: extended_states(rule_set, reading, reads_gradual_red, region),
             moving,
             evaluated,
+            marking: None,
         });
     }
 

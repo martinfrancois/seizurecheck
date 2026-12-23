@@ -31,6 +31,7 @@ use crate::arguments::{self, Check, Destination, Html, Request};
 use crate::decoder;
 use crate::displays;
 use crate::mapping::{self, Clock, Entry};
+use crate::marks;
 use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
 use crate::progress::Progress;
@@ -679,6 +680,7 @@ fn check_using(
     // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
     let stated_transfer = analysis.format.colour.transfer;
     let other_displays = displays::other_displays(stated_transfer, info.png_gamma_tag);
+    let one_display = other_displays.is_empty();
     let frame_entries = if other_displays.is_empty() {
         stated_entries
     } else {
@@ -707,6 +709,15 @@ fn check_using(
     let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
     let mut pictures = Some(pictures);
     let mut preloaded_stills = None;
+    // What the report says of the pixels over the limit, counted once the analysis has freed its
+    // memory and before the file is checked for changes.
+    let marks_source = marks::Source {
+        path,
+        options: &options,
+        first: file_read.clock.first,
+        threads: check.threads,
+    };
+    let mut marks = Vec::new();
     let mut early_unchanged: Option<PendingUnchanged> = None;
 
     // Why an interlaced file is measured twice:
@@ -732,29 +743,23 @@ fn check_using(
             let wanted =
                 wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
             let mut pics = pictures.take().expect("pictures available once");
-            if pics.finish_and_check_all(&wanted) {
+            let plan = marks::plan(&analysis, &frame_entries, one_display);
+            let no_more_reads = pics.finish_and_check_all(&wanted) && !plan.reads_the_file();
+            if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
-                progress.step("reading still frames", 93);
-                preloaded_stills = Some(stills::read_encoded_with_cache(
-                    path,
-                    &options,
-                    progress,
-                    None,
-                    &wanted,
-                    pics,
-                    check.threads,
-                )?);
-            } else {
-                progress.step("reading still frames", 93);
-                preloaded_stills = Some(stills::read_encoded_with_cache(
-                    path,
-                    &options,
-                    progress,
-                    None,
-                    &wanted,
-                    pics,
-                    check.threads,
-                )?);
+            }
+            progress.step("reading still frames", 93);
+            preloaded_stills = Some(stills::read_encoded_with_cache(
+                path,
+                &options,
+                progress,
+                None,
+                &wanted,
+                pics,
+                check.threads,
+            )?);
+            marks = plan.carry_out(&marks_source, &analysis, progress);
+            if !no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
         } else {
@@ -874,6 +879,16 @@ fn check_using(
                 check.threads,
             )?);
         }
+        if is_interlaced {
+            marks = marks::plan(&analysis, &frame_entries, one_display).carry_out(
+                &marks_source,
+                &analysis,
+                progress,
+            );
+        }
+        if let FieldMeasurement::Measured(fields) = &fields {
+            marks.extend(marks::of_fields(&fields.entries, &frame_entries));
+        }
         progress.step("rendering and writing reports", 96);
         // All reads of the input file are complete; run (1) unchanged-file verification
         // (reusing the early verifier when already started), (2) JSON serialisation + side-file
@@ -897,17 +912,20 @@ fn check_using(
                     }
                 })
             });
-            let built = report.html_writer_with_validated_stills(stills.iter().map(|still| {
-                (
-                    still.rule_set.as_str(),
-                    still.failure,
-                    still.time,
-                    still.width,
-                    still.height,
-                    still.outline,
-                    still.data_uri.clone(),
-                )
-            }));
+            let built = report.html_writer_with_validated_stills(
+                stills.iter().map(|still| {
+                    (
+                        still.rule_set.as_str(),
+                        still.failure,
+                        still.time,
+                        still.width,
+                        still.height,
+                        still.outline,
+                        still.data_uri.clone(),
+                    )
+                }),
+                &marks,
+            );
             drop(stills);
             let html_work = built.map(|writer| {
                 if let Some(html) = html_path {
