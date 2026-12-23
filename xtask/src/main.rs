@@ -966,7 +966,7 @@ mod tests {
             .iter()
             .filter_map(Yaml::as_str)
             .collect();
-        assert_eq!(waits_for, ["passed-run", "part"]);
+        assert_eq!(waits_for, ["passed-run", "docs-only", "part"]);
         assert_eq!(
             macos["strategy"]["matrix"]["part"],
             part["strategy"]["matrix"]["part"]
@@ -1065,9 +1065,12 @@ mod tests {
             Some("${{ needs.passed-run.outputs.run || github.run_id }}")
         );
         let record = named("Record that the tree passed");
-        assert_eq!(
-            record["if"].as_str(),
-            Some("${{ !needs.passed-run.outputs.run }}")
+        assert!(
+            record["if"].as_str().is_some_and(
+                |condition| condition.starts_with("${{ !needs.passed-run.outputs.run && ")
+            ),
+            "{:?}",
+            record["if"]
         );
         assert_eq!(
             record["with"]["name"].as_str(),
@@ -1076,6 +1079,60 @@ mod tests {
         let script = fs::read_to_string(repository().join("ci/passed-run.sh"))
             .expect("the script is readable");
         assert!(script.contains("actions/artifacts?name=passed-$os-$tree&"));
+    }
+
+    #[test]
+    fn a_change_of_markdown_alone_runs_its_parts_on_linux_only() {
+        // The two other required checks pass without a part, and they record no tree, so a run that
+        // skipped a platform never counts as a run of it. See
+        // docs/adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md
+        let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
+            .expect("the CI workflow is readable");
+        let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
+        let jobs = &workflow["jobs"];
+        // A run by hand checks every platform, whatever changed. So does a pull request onto another
+        // branch: pointed at main later, it brings that branch's code and starts no new run.
+        assert_eq!(
+            jobs["docs-only"]["if"].as_str(),
+            Some(
+                "github.event_name == 'push' || github.event.pull_request.base.ref == github.event.repository.default_branch"
+            )
+        );
+        let exclude = jobs["part"]["strategy"]["matrix"]["exclude"]
+            .as_str()
+            .expect("the matrix excludes by an expression");
+        assert!(
+            exclude.contains(
+                r#"needs.docs-only.outputs.docs_only == 'true' && '[{"os":"macos-15"},{"os":"windows-2025"}]'"#
+            ),
+            "{exclude}"
+        );
+        assert!(jobs["main-macos"]["if"].as_str().is_some_and(|condition| {
+            condition.contains("needs.docs-only.outputs.docs_only != 'true'")
+        }));
+        let steps = jobs["check"]["steps"]
+            .as_vec()
+            .expect("the check has steps");
+        for name in [
+            "Check that every part passed",
+            "Name the tree that passed",
+            "Record that the tree passed",
+        ] {
+            let step = steps
+                .iter()
+                .find(|step| {
+                    step["name"]
+                        .as_str()
+                        .is_some_and(|step| step.starts_with(name))
+                })
+                .unwrap_or_else(|| panic!("no step {name}"));
+            assert!(
+                step["if"].as_str().is_some_and(|condition| condition
+                    .contains("(matrix.os == 'ubuntu-24.04' || needs.docs-only.outputs.docs_only != 'true')")),
+                "{name}: {:?}",
+                step["if"]
+            );
+        }
     }
 
     #[test]

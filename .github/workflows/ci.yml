@@ -65,14 +65,48 @@ jobs:
             echo "run=$run" >> "$GITHUB_OUTPUT"
           fi
 
+  docs-only:
+    # A change of Markdown alone gives the same result on every platform, so it runs its Linux
+    # parts only and does not wait for macOS and Windows. A run by hand checks every platform. See
+    # docs/adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md
+    name: Find out whether only Markdown changed
+    # A pull request onto another branch runs every platform. Pointed at main later, it would bring
+    # that branch's code, start no new run and keep these checks.
+    if: github.event_name == 'push' || github.event.pull_request.base.ref == github.event.repository.default_branch
+    permissions:
+      contents: read
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.compare.outputs.docs_only }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # When another file changed, or a call to GitHub fails, the output stays empty and every
+      # platform runs.
+      - name: Compare the changed files
+        id: compare
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ci/docs-only.sh "$BASE" "$HEAD"; then
+            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+          fi
+
   part:
     # ci/check.sh divides the checks into parts, and each part runs on a runner of its own, so a
     # platform's checks take about as long as its longest part. The job `check` below reports
     # whether every part of a platform passed. See
     # docs/adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md
     name: Part ${{ matrix.part }} on ${{ matrix.os }}
-    needs: passed-run
-    # The job above runs only on a push. Skipped, it leaves no run, and every part runs.
+    needs: [passed-run, docs-only]
+    # `passed-run` runs only on a push. Skipped, it leaves no run, and every part runs. A
+    # `docs-only` that was skipped or failed leaves no output, and every platform runs.
     if: ${{ !cancelled() && !needs.passed-run.outputs.run }}
     strategy:
       fail-fast: false
@@ -86,15 +120,15 @@ jobs:
         # The remainder holds the unit tests of the core, the test program slowest to compile. See
         # docs/adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md
         part: &parts [0, 1, 2, 3, remainder]
-        # The condition reads the repository's visibility. On the public
-        # repository it excludes nothing, so all three run on every event. On
-        # a private one every hosted minute counts against a small monthly
-        # allowance, macOS and Windows at a multiple of the Linux rate, so
-        # those two would run only when someone starts the workflow by hand.
-        # See
+        # The first condition reads the repository's visibility. On the public
+        # repository it excludes nothing. On a private one every hosted minute
+        # counts against a small monthly allowance, macOS and Windows at a
+        # multiple of the Linux rate, so those two would run only when someone
+        # starts the workflow by hand. See
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
+        # The second condition leaves the same two out when only Markdown changed.
         # On a push to public main the native macOS matrix below starts after these jobs.
-        exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event_name == 'push' && '[{"os":"macos-15"}]' || '[]') }}
+        exclude: ${{ fromJSON(github.event_name != 'workflow_dispatch' && github.event.repository.visibility != 'public' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || needs.docs-only.outputs.docs_only == 'true' && '[{"os":"macos-15"},{"os":"windows-2025"}]' || github.event_name == 'push' && '[{"os":"macos-15"}]' || '[]') }}
     # The ruleset names checks by their original platform keys. Select the
     # current runner for each key without changing those required job names.
     runs-on: ${{ matrix.os == 'ubuntu-24.04' && 'ubuntu-26.04' || matrix.os == 'macos-15' && 'macos-26' || matrix.os }}
@@ -185,10 +219,11 @@ jobs:
 
   main-macos:
     # A main push that follows a PR leaves the five macOS runners available to the next PR
-    # while its own Linux and Windows parts run. Every push keeps its native checks.
+    # while its own Linux and Windows parts run. Every push that changes more than
+    # Markdown keeps its native checks, here or in the run it reuses.
     name: Part ${{ matrix.part }} on ${{ matrix.os }}
-    needs: [passed-run, part]
-    if: ${{ !cancelled() && !needs.passed-run.outputs.run && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
+    needs: [passed-run, docs-only, part]
+    if: ${{ !cancelled() && !needs.passed-run.outputs.run && needs.docs-only.outputs.docs_only != 'true' && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
     strategy:
       fail-fast: false
       matrix:
@@ -203,7 +238,7 @@ jobs:
     # required check that never reports. See
     # docs/adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md
     name: Check on ${{ matrix.os }}
-    needs: [passed-run, part, main-macos]
+    needs: [passed-run, docs-only, part, main-macos]
     # Also when a part failed or was cancelled, so that the required check reports a failure
     # instead of being skipped, which a ruleset counts as passed.
     if: always()
@@ -226,10 +261,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # The required check passes without a part, so its log says why. The steps below are skipped:
+      # no part ran here, and no artifact may say that this platform passed the tree.
+      - name: Say that ${{ matrix.os }} was skipped
+        if: ${{ matrix.os != 'ubuntu-24.04' && needs.docs-only.outputs.docs_only == 'true' }}
+        run: echo "Only Markdown changed, so this platform needs no part. See ADR 0464."
+
       # Every part that `ci/check.sh parts` names must have passed on this platform, in the
       # latest attempt of each job. A part missing from the matrix above fails here too. On a
       # push that reuses an earlier run of the same tree, the parts of that run must have passed.
       - name: Check that every part passed on ${{ matrix.os }}
+        if: ${{ (matrix.os == 'ubuntu-24.04' || needs.docs-only.outputs.docs_only != 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
           OS: ${{ matrix.os }}
@@ -241,7 +283,7 @@ jobs:
       # holds the tree, so that a run of another tree cannot be taken for this one.
       - name: Name the tree that passed on ${{ matrix.os }}
         id: tree
-        if: ${{ !needs.passed-run.outputs.run }}
+        if: ${{ !needs.passed-run.outputs.run && (matrix.os == 'ubuntu-24.04' || needs.docs-only.outputs.docs_only != 'true') }}
         env:
           OS: ${{ matrix.os }}
         run: |
@@ -251,7 +293,7 @@ jobs:
 
       # A second attempt of the job replaces the artifact of the first instead of failing on it.
       - name: Record that the tree passed on ${{ matrix.os }}
-        if: ${{ !needs.passed-run.outputs.run }}
+        if: ${{ !needs.passed-run.outputs.run && (matrix.os == 'ubuntu-24.04' || needs.docs-only.outputs.docs_only != 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: passed-${{ matrix.os }}-${{ steps.tree.outputs.tree }}

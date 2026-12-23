@@ -111,7 +111,8 @@ names the commit it became on `main`.
 ci/run
 ```
 
-CI runs the same checks on Linux, and builds and tests on macOS and Windows as well.
+CI runs the same checks on Linux, and builds and tests on macOS and Windows as well, unless only
+Markdown files changed.
 [Local CI and platforms](docs/agents/local-ci.md) has the details, including how to run one
 command and how to work without a container.
 

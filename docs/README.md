@@ -963,10 +963,12 @@ How the work is run:
   say to merge
 - [ADR 0295](adr/0295-the-public-repository-requires-the-three-platform-jobs-before-a-merge.md):
   the public repository requires the three platform jobs before a merge, narrowed by ADR 0373,
-  ADR 0416 and ADR 0417
+  ADR 0416, ADR 0417 and ADR 0464
+- [ADR 0464](adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md): a change of Markdown
+  alone is checked on Linux only
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
   run the checks in parts side by side, and `Check on <os>` passes when every part passed,
-  narrowed by ADR 0411
+  narrowed by ADR 0411 and ADR 0464
 - [ADR 0411](adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md):
   the unit tests of the core run in a part of their own on every platform
 - [ADR 0417](adr/0417-main-has-no-merge-queue-because-a-personal-account-owns-the-repository.md):
