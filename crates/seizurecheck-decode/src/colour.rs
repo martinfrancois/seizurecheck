@@ -36,6 +36,16 @@ pub struct ColourTags {
     pub range: Option<Range>,
 }
 
+/// Whose rule fills in the colour properties a file does not state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Medium {
+    /// A video is taken for television where it holds Y'CbCr.
+    Video,
+    /// An animated image is sRGB however its samples are stored. Why:
+    /// `docs/adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md`.
+    Image,
+}
+
 /// What the three components of a pixel format are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Components {
@@ -262,6 +272,7 @@ pub(crate) fn describe(
     components: Components,
     tags: Tags,
     height: u32,
+    medium: Medium,
 ) -> Result<(ColourDescription, ColourTags), DecodeError> {
     let rgb = components == Components::Rgb
         || (components == Components::Grey && tags.space == Tag::Named(color::Space::RGB));
@@ -270,7 +281,8 @@ pub(crate) fn describe(
     } else {
         stated_matrix(tags.space)?
     };
-    let matrix = stated_matrix.unwrap_or(if height > LINES_OF_625_SYSTEMS {
+    let image = medium == Medium::Image;
+    let matrix = stated_matrix.unwrap_or(if height > LINES_OF_625_SYSTEMS && !image {
         Matrix::Bt709
     } else {
         Matrix::Bt601
@@ -285,19 +297,24 @@ pub(crate) fn describe(
         range: stated_range(tags.range)?,
     };
     let description = ColourDescription {
-        primaries: match tagged.primaries {
-            Some(primaries) => primaries,
-            None => primaries_when_unstated(tags.space, matrix, height)?,
+        primaries: if let Some(primaries) = tagged.primaries {
+            primaries
+        } else {
+            // The refusals of FCC and YCgCo without primaries hold for images too.
+            let primaries = primaries_when_unstated(tags.space, matrix, height)?;
+            if image { Primaries::Bt709 } else { primaries }
         },
-        transfer: tagged.transfer.unwrap_or(if rgb {
+        transfer: tagged.transfer.unwrap_or(if rgb || image {
             Transfer::Srgb
         } else {
             Transfer::SdrVideo
         }),
         matrix,
-        range: tagged
-            .range
-            .unwrap_or(if rgb { Range::Full } else { Range::Narrow }),
+        range: tagged.range.unwrap_or(if rgb || image {
+            Range::Full
+        } else {
+            Range::Narrow
+        }),
     };
     Ok((description, tagged))
 }
@@ -486,6 +503,15 @@ mod tests {
     fn disagreement(components: Components, container: Tags, frames: Tags) -> Option<String> {
         let (description, _) = describe(components, frames, 1080).unwrap();
         container_disagreement(container, frames, description, TransferContext::default())
+    }
+
+    /// The description of a video.
+    fn describe(
+        components: Components,
+        tags: Tags,
+        height: u32,
+    ) -> Result<(ColourDescription, ColourTags), DecodeError> {
+        super::describe(components, tags, height, Medium::Video)
     }
 
     #[test]
@@ -698,6 +724,67 @@ mod tests {
                 ..NOTHING_STATED
             }
         );
+    }
+
+    #[test]
+    fn an_untagged_image_is_srgb_at_any_height_and_stated_tags_stay() {
+        for height in [8, 576, 577, 2160] {
+            let (description, tagged) =
+                super::describe(Components::YCbCr, UNTAGGED, height, Medium::Image).unwrap();
+            assert_eq!(
+                description,
+                ColourDescription {
+                    primaries: Primaries::Bt709,
+                    transfer: Transfer::Srgb,
+                    matrix: Matrix::Bt601,
+                    range: Range::Full,
+                },
+                "{height} lines"
+            );
+            assert_eq!(tagged, NOTHING_STATED);
+        }
+        // FFmpeg gives the pictures of a lossy WebP this matrix and range.
+        let webp = Tags {
+            space: Tag::Named(color::Space::BT470BG),
+            range: Tag::Named(color::Range::MPEG),
+            ..UNTAGGED
+        };
+        let (description, _) = super::describe(Components::YCbCr, webp, 8, Medium::Image).unwrap();
+        assert_eq!(
+            description,
+            ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::Srgb,
+                matrix: Matrix::Bt601,
+                range: Range::Narrow,
+            }
+        );
+        let (description, _) = super::describe(Components::YCbCr, BT709, 8, Medium::Image).unwrap();
+        assert_eq!(description.transfer, Transfer::SdrVideo);
+        assert_eq!(description.matrix, Matrix::Bt709);
+        // A stated matrix does not change what the missing primaries are.
+        let bt2020 = Tags {
+            space: Tag::Named(color::Space::BT2020NCL),
+            ..UNTAGGED
+        };
+        let (description, _) =
+            super::describe(Components::YCbCr, bt2020, 8, Medium::Image).unwrap();
+        assert_eq!(description.primaries, Primaries::Bt709);
+        assert_eq!(description.matrix, Matrix::Bt2020NonConstant);
+    }
+
+    #[test]
+    fn an_image_with_a_matrix_that_requires_primaries_is_refused_without_them() {
+        for space in [color::Space::FCC, color::Space::YCGCO] {
+            let tags = Tags {
+                space: Tag::Named(space),
+                ..UNTAGGED
+            };
+            assert!(
+                super::describe(Components::YCbCr, tags, 8, Medium::Image).is_err(),
+                "{space:?}"
+            );
+        }
     }
 
     #[test]

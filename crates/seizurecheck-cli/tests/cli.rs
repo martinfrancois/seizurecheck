@@ -4218,6 +4218,55 @@ fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
 }
 
 #[test]
+fn an_animated_image_without_colour_tags_is_measured_as_srgb() {
+    // Each file changes ten times a second between black and a grey. At 0.361 of the range that is
+    // 21.4 cd/m2 on the sRGB curve and 17.3 cd/m2 on a BT.1886 display, on both sides of the limit
+    // of 20 cd/m2, and 10.7% and 8.7% of white, on both sides of the 10% of WCAG. Ofcom and
+    // ISO 9241-391 take television from a table with 23.5 cd/m2 there. At 0.345 the table has
+    // 21.4 cd/m2 and the sRGB curve 19.5 cd/m2.
+    for (name, matrix, range, verdict) in [
+        ("untagged-flash-lossy.webp", "bt601", "limited", "fail"),
+        ("untagged-flash-lossless.webp", "rgb", "full", "fail"),
+        ("untagged-flash.avif", "bt601", "full", "fail"),
+        ("untagged-darker-flash.avif", "bt601", "full", "pass"),
+    ] {
+        let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+        let code = i32::from(verdict != "pass");
+        assert_eq!(
+            output.status.code(),
+            Some(code),
+            "{name}: {}",
+            stderr(&output)
+        );
+        let report = support::json(&output);
+        assert_eq!(
+            report["video"]["colour"],
+            serde_json::json!({
+                "primaries": "bt709", "transfer": "iec61966-2-1", "matrix": matrix, "range": range,
+            }),
+            "{name}"
+        );
+        let rule_sets = report["rule_sets"].as_array().expect("the rule sets");
+        assert_eq!(rule_sets.len(), 6, "{name}");
+        for rule_set in rule_sets {
+            let id = &rule_set["id"];
+            assert_eq!(rule_set["verdict"], verdict, "{name} {id}");
+            let filled_in = rule_set["interpretations"]
+                .as_array()
+                .expect("the interpretations")
+                .iter()
+                .find(|interpretation| interpretation["id"] == "colour-without-a-tag")
+                .unwrap_or_else(|| panic!("{name} {id} does not name the filled-in colours"));
+            assert_eq!(
+                filled_in["record"],
+                "docs/adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md",
+                "{name} {id}"
+            );
+        }
+    }
+}
+
+#[test]
 fn cinema_white_p3_sdr_and_pq_report_their_independent_tags() {
     let directory = scratch("cinema_white_p3_sdr_and_pq_report_their_independent_tags");
     for (name, transfer, range) in [

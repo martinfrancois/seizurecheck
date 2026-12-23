@@ -49,6 +49,9 @@ Narrowed by [ADR 0440](0440-a-container-and-a-stream-that-describe-the-colours-d
 a file whose container states another value for a colour property than the frames are measured
 with gets no verdict.
 
+Narrowed by [ADR 0562](0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated
+image without colour tags is read as sRGB also where it stores Y'CbCr.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix

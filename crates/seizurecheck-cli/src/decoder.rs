@@ -204,16 +204,27 @@ fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
     .into_iter()
     .filter_map(|(missing, name)| missing.then_some(name))
     .collect();
+    let (files, record) = if info.animated_image {
+        (
+            "animated images without colour tags, which reads them as sRGB",
+            "docs/adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md",
+        )
+    } else {
+        (
+            "files without colour tags",
+            "docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md",
+        )
+    };
     (!untagged.is_empty()).then(|| {
         interpretation(
             "colour-without-a-tag",
             "colour tags the file leaves out taken from seizurecheck's rule for untagged files",
             format!(
                 "The file does not state its colour {}, so seizurecheck took them from its rule for \
-                 files without colour tags.",
+                 {files}.",
                 list(&untagged)
             ),
-            "docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md",
+            record,
         )
     })
 }

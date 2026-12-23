@@ -8,7 +8,7 @@ use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
-use crate::colour::{self, Tags};
+use crate::colour::{self, Medium, Tags};
 use crate::composition_playlist::package_of;
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{
@@ -421,8 +421,13 @@ impl VideoFile {
             usize::try_from(first.width).map_err(too_large)?,
             usize::try_from(first.height).map_err(too_large)?,
         );
+        let medium = if animated.is_some() {
+            Medium::Image
+        } else {
+            Medium::Video
+        };
         let (mut colour, mut tagged) =
-            colour::describe(plan.components(), first.tags, first.height)?;
+            colour::describe(plan.components(), first.tags, first.height, medium)?;
         // A player that follows the container shows other light levels than one that follows
         // the stream. Why:
         // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
