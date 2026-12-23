@@ -750,6 +750,32 @@ pub enum AnalysisError {
     ThreadsNotStarted,
 }
 
+impl AnalysisError {
+    /// Whether the error is about the video, so that the same analysis fails the same way on every
+    /// machine. `false` for an error about what the caller asked for or about the system, which says
+    /// nothing about the video.
+    ///
+    /// The match names every variant, so a new one does not compile until it is sorted here. Why:
+    /// `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
+    #[must_use]
+    pub fn is_about_the_content(self) -> bool {
+        match self {
+            Self::Format(_)
+            | Self::HlgWithCinemaWhite
+            | Self::TooManyPixels
+            | Self::FormatChanged { .. }
+            | Self::TimeBaseChanged { .. }
+            | Self::TimestampNotIncreasing { .. }
+            | Self::TooManyFrames
+            | Self::NoFrames => true,
+            Self::TierOrSceneChangesNotOnTheWholeFrame(_)
+            | Self::TimeRangeAfterTheFirstFrame
+            | Self::NoFrameInTheTimeRange
+            | Self::ThreadsNotStarted => false,
+        }
+    }
+}
+
 impl fmt::Display for AnalysisError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

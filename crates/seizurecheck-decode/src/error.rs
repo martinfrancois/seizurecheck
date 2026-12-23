@@ -238,6 +238,12 @@ pub enum DecodeError {
         /// What the video has that is not read.
         reason: String,
     },
+    /// The system failed to read the file or had no memory left. That says nothing about the file,
+    /// so another run can succeed.
+    Interrupted {
+        /// What failed, in the words of the operating system or of FFmpeg.
+        message: String,
+    },
     /// A property that must hold for the whole video changed between two frames.
     Changed {
         /// Where the change is.
@@ -266,6 +272,34 @@ pub enum DecodeError {
         /// The core's reason.
         error: FrameError,
     },
+}
+
+impl DecodeError {
+    /// Whether the error is about what is in the file, so that decoding it again fails the same way
+    /// on every machine. `false` when the system stopped the run, which says nothing about the file.
+    ///
+    /// The match names every variant, so a new one does not compile until it is sorted here. Why:
+    /// `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
+    #[must_use]
+    pub fn is_about_the_content(&self) -> bool {
+        match self {
+            Self::Open { .. }
+            | Self::CompositionPlaylist { .. }
+            | Self::OpenStep { .. }
+            | Self::NoVideoStream { .. }
+            | Self::UnsupportedCodec { .. }
+            | Self::UnsupportedPixelFormat { .. }
+            | Self::UnsupportedColour { .. }
+            | Self::UnsupportedConstantLuminanceTransfer { .. }
+            | Self::Damaged { .. }
+            | Self::NotRead { .. }
+            | Self::Changed { .. }
+            | Self::Timestamp { .. }
+            | Self::NoFrameRate
+            | Self::Frame { .. } => true,
+            Self::Interrupted { .. } => false,
+        }
+    }
 }
 
 /// What to do with an elementary stream whose headers state no frame rate for some of its frames.
@@ -448,6 +482,7 @@ impl fmt::Display for DecodeError {
                 )
             }
             Self::Damaged { position, message } => explain_damage(formatter, position, message),
+            Self::Interrupted { message } => formatter.write_str(message),
             Self::NotRead { position, reason }
                 if reason == "Not yet implemented in FFmpeg, patches welcome" =>
             {

@@ -290,18 +290,19 @@ seizurecheck --threads 4 video.mp4                       # analyse on 4 threads,
 | `--threads <N>` | Analyse on N threads; one per processor by default ([ADR 0125](docs/adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md)). Same verdicts for every N. |
 | `--memory-mb <MEGABYTES>` | The memory the analysis may take. By default, what the system has available. |
 | `--color <WHEN>` | `auto` colours the summary when standard output is a terminal and `NO_COLOR` is unset or empty; `always` or `never` decide it. A verdict is a symbol and a word either way. |
-| `-h`, `--help` | Print help. With a file, exit with code 2 ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
+| `-h`, `--help` | Print help. With a file, exit with code 3 ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
 | `-V`, `--version` | Print the name and version. Use alone. |
 
 ### Exit codes
 
-The codes of a run that checks a file:
+The codes of a run that checks a file. With 2 and 3, standard error says why:
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Every rule set you checked passes. With `--from` or `--to`: in that range ([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)). |
 | 1 | At least one rule set you checked fails. With `--from` or `--to`: in that range. |
-| 2 | No verdict: a file it could not analyse in full, or a run that could not finish; standard error says why ([every case](docs/reading-the-output.md#exit-codes)). Never read as a pass ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md)). |
+| 2 | No verdict: the file is refused, for example because it is damaged or seizurecheck does not read its format. Use another copy or export the video again ([every case](docs/reading-the-output.md#exit-codes)). |
+| 3 | No verdict: the run could not finish, for example because of a wrong option, a missing file, too little memory or a report that can't be written. Fix that and run it again ([ADR 0521](docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md)). |
 
 ## What it checks
 

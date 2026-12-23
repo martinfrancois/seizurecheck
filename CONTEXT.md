@@ -42,9 +42,19 @@ _Avoid_: Safe, unsafe, risk score, certified
 
 **No verdict**:
 The outcome of a run that could not analyse every frame of the file or could not finish what was
-asked, such as for a damaged file, a video whose layout is not read, a still image or a report
-that can't be written. The command exits with code 2 and leaves no report.
+asked. The command either refuses the file or the run is unfinished, and it leaves no report.
 _Avoid_: Unknown verdict, inconclusive, error verdict
+
+**Refused file**:
+A file that gets no verdict because of what is in it, such as a damaged file, a video whose layout is
+not read or a still image. Checking it again changes nothing. The command exits with code 2.
+_Avoid_: Rejected file, which reads like a fail; invalid file
+
+**Unfinished run**:
+A run that gives no verdict for a reason outside the file's content, such as a mistake in the
+arguments, a missing file, too little memory or a report that can't be written. It says nothing
+about the file. The command exits with code 3.
+_Avoid_: Failed run, which reads like a fail; crash
 
 **Flash that moves**:
 Flashing on an object that moves across the picture, so that no single pixel need see enough of it to fail. seizurecheck

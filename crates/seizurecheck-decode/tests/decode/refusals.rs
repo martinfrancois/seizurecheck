@@ -331,11 +331,7 @@ fn damaged_av1_data_is_found_by_the_bits_after_the_last_symbol_of_a_tile() {
 
 #[test]
 fn a_file_that_is_no_video_does_not_open() {
-    for name in [
-        "damaged-empty.mp4",
-        "damaged-not-a-video.mp4",
-        "no-such-file.mp4",
-    ] {
+    for name in ["damaged-empty.mp4", "damaged-not-a-video.mp4"] {
         match VideoFile::open(fixture(name)) {
             Err(DecodeError::Open { path, message }) => {
                 assert_eq!(path, fixture(name));
@@ -343,6 +339,19 @@ fn a_file_that_is_no_video_does_not_open() {
             }
             other => panic!("{name} gives {:?}", other.err()),
         }
+    }
+}
+
+#[test]
+fn a_file_that_is_not_there_says_nothing_about_a_file() {
+    match VideoFile::open(fixture("no-such-file.mp4")) {
+        Err(DecodeError::Interrupted { message }) => {
+            assert!(
+                message.starts_with("reading the file failed: "),
+                "{message}"
+            );
+        }
+        other => panic!("no-such-file.mp4 gives {:?}", other.err()),
     }
 }
 

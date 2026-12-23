@@ -26,10 +26,10 @@ fn help() -> String {
 
 /// The first cell of each row of the table under `heading`, without its backticks and without a
 /// placeholder such as `<ID>`.
-fn first_column(readme: &str, heading: &str) -> BTreeSet<String> {
-    let section = readme
+fn first_column(page: &str, heading: &str) -> BTreeSet<String> {
+    let section = page
         .split_once(&format!("\n{heading}\n"))
-        .unwrap_or_else(|| panic!("the README has no heading {heading}"))
+        .unwrap_or_else(|| panic!("the page has no heading {heading}"))
         .1;
     section
         .lines()
@@ -97,6 +97,57 @@ fn the_rule_set_table_names_every_identifier_of_the_help_and_no_other() {
         first_column(&repository_file("README.md"), "### Rule sets"),
         identifiers
     );
+}
+
+/// A pipeline acts on the code alone, so the four places that explain the codes list the same.
+/// Why: `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
+#[test]
+fn every_text_about_the_exit_codes_lists_the_same() {
+    let help = help();
+    let words: Vec<&str> = help
+        .split_once("Exit codes: ")
+        .expect("the help lists the exit codes")
+        .1
+        .split_once(". ")
+        .expect("the list ends with a sentence")
+        .0
+        .split_whitespace()
+        .collect();
+    let codes: BTreeSet<String> = words
+        .windows(2)
+        .filter(|pair| pair[1] == "when")
+        .map(|pair| pair[0].to_owned())
+        .collect();
+
+    assert_eq!(codes, ["0", "1", "2", "3"].map(str::to_owned).into());
+    assert_eq!(
+        first_column(&repository_file("README.md"), "### Exit codes"),
+        codes
+    );
+    assert_eq!(
+        first_column(
+            &repository_file("docs/reading-the-output.md"),
+            "## Exit codes"
+        ),
+        codes
+    );
+
+    // The README of the release archives says it in a paragraph: "Exit code 0: ... 1: ...".
+    let archive = repository_file("release/README.txt");
+    let paragraph = archive
+        .split_once("Exit code ")
+        .expect("the README of the archives explains the exit codes")
+        .1
+        .split_once("\n\n")
+        .expect("the paragraph ends")
+        .0;
+    let listed: BTreeSet<String> = paragraph
+        .split_whitespace()
+        .filter_map(|word| word.strip_suffix(':'))
+        .filter(|word| word.parse::<u8>().is_ok())
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(listed, codes);
 }
 
 #[test]
