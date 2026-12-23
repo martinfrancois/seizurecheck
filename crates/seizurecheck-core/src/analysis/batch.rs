@@ -22,7 +22,8 @@ use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, pack_flags_64,
 };
-use crate::flash::moving_count::{CellCounts, cell_side};
+use crate::flash::moving::Levels;
+use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::RedTest;
@@ -88,7 +89,8 @@ struct BatchBandFrameOut {
     count_recorded: Vec<Option<Recorded>>,
     near_areas: Vec<Option<FlashArea>>,
     /// The transitions of each detection stage in cells, where it has any.
-    cells: [Option<CellCounts>; 2],
+    cells: [Option<BandCells>; 2],
+    sample_lum: Vec<u32>,
     sparse_red: Vec<Vec<SparseRedEvent>>,
 }
 
@@ -210,9 +212,8 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
-                        let levels = self.levels_of(cur_frames.iter().map(|(frame, _)| &**frame));
                         let mut cur_iter = cur_frames.into_iter();
-                        self.commit_all6_p2(prep, p1b_out, &levels, 0, &mut |_, analyzer| {
+                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
                             let job = cur_iter.next().expect("frame per batch slot");
                             on_event(
                                 StreamEvent::Frame {
@@ -254,9 +255,8 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
-                        let levels = self.levels_of(cur_frames.iter().map(|(frame, _)| &**frame));
                         let mut cur_iter = cur_frames.into_iter();
-                        self.commit_all6_p2(prep, p1b_out, &levels, 0, &mut |_, analyzer| {
+                        self.commit_all6_p2(prep, p1b_out, 0, &mut |_, analyzer| {
                             let job = cur_iter.next().expect("frame per batch slot");
                             on_event(
                                 StreamEvent::Frame {
@@ -750,7 +750,6 @@ impl Analyzer {
             self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());
         }
 
-        let levels = self.levels_of(batch.iter().map(|(frame, _)| &**frame));
         let k = plan.frames.len();
         let width = self.frame.width;
         let height = self.frame.height;
@@ -1046,12 +1045,15 @@ impl Analyzer {
         let count_detections_ref = &count_detections;
         let lum_count_flags_ref = &lum_count_flags;
         let need_near_area_ref = &plan.need_near_area;
+        let samples_ref = self.samples.as_deref();
+        let sample_photo_read = self.lit_areas.iter().any(|area| area.photometry == 0);
 
         let band_results = self.bands.run_scratch_fine(
             jobs,
             BatchWorkerScratch::default,
             |scratch, mut job| {
                 let band = job.band;
+                let band_samples = samples_ref.map_or(&[][..], |s| s.band_samples(band));
                 let first = band * band_pixels;
                 let first_row = band * BAND_ROWS;
                 let len = job.len;
@@ -1646,7 +1648,7 @@ impl Analyzer {
 
                     let in_cells = |di: usize, transitions: &[Option<Direction>], masks: &[u64]| {
                         links_moving[di].then(|| {
-                            let mut cells = CellCounts::empty(width, rows, cell_side(width, height));
+                            let mut cells = BandCells::empty(width, rows, cell_side(width, height));
                             cells.add_changed(width, transitions, &masks[..band_blocks]);
                             cells
                         })
@@ -1660,6 +1662,14 @@ impl Analyzer {
                         cells[short_det_id] =
                             in_cells(short_det_id, &*short_tr_out, &scratch.tr_masks_short);
                     }
+                    let sample_lum = if sample_photo_read && !band_samples.is_empty() {
+                        band_samples
+                            .iter()
+                            .map(|&(px, _)| lum_now_slice[px])
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
                     let mut det_any = [false; 2];
                     det_any[long_det_id] = long_any;
                     det_any[short_det_id] = short_any;
@@ -1679,6 +1689,7 @@ impl Analyzer {
                         count_recorded,
                         near_areas,
                         cells,
+                        sample_lum,
                         sparse_red,
                     });
                 }
@@ -1776,7 +1787,21 @@ impl Analyzer {
                 (0..num_reds).map(|_| Vec::new()).collect();
 
             let mut in_cells = [Vec::with_capacity(num_bands), Vec::with_capacity(num_bands)];
+            let mut sample_plane = if sample_photo_read {
+                self.samples
+                    .as_ref()
+                    .map_or_else(Vec::new, |s| vec![0_u32; s.count()])
+            } else {
+                Vec::new()
+            };
             for (band_idx, mut bo) in bands_out.into_iter().enumerate() {
+                if sample_photo_read && let Some(samples) = self.samples.as_ref() {
+                    for (&(_, sample_idx), &lum) in
+                        samples.band_samples(band_idx).iter().zip(&bo.sample_lum)
+                    {
+                        sample_plane[sample_idx] = lum;
+                    }
+                }
                 for (all, cells) in in_cells.iter_mut().zip(bo.cells.iter_mut()) {
                     all.push(cells.take());
                 }
@@ -1845,7 +1870,7 @@ impl Analyzer {
             for rule in &mut self.rules {
                 if let Some(moving) = &mut rule.moving_count {
                     let bands = &in_cells[detection_for(&self.detections, rule.detection)];
-                    let parts = moving.flashes.finder().find_in_bands(BAND_ROWS, bands);
+                    let parts = moving.flashes.finder().find_in_band_cells(BAND_ROWS, bands);
                     moving.found = Some((number, parts));
                 }
             }
@@ -2010,7 +2035,12 @@ impl Analyzer {
             if !self.unresolved {
                 self.drain_async_pattern_bounds(false);
             }
-            self.track_moving_flashes(&levels[f], number, at);
+            let frame_levels = if self.samples.is_some() {
+                Levels::from_luminance(vec![sample_plane])
+            } else {
+                Levels::default()
+            };
+            self.track_moving_flashes(&frame_levels, number, at);
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {
