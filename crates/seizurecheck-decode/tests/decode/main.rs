@@ -20,6 +20,7 @@ mod constant_luminance;
 mod contradictions;
 mod cut_recordings;
 mod digests;
+mod dnx;
 mod dolby_vision;
 mod edit_lists;
 mod end_codes;

@@ -93,6 +93,12 @@ encode() {
     -map_metadata -1 -fflags +bitexact -flags:v +bitexact "$@" "$output"
 }
 
+# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
+# for printf's %b.
+written_over() {
+  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
+}
+
 # Colour tags are set on the frames with the setparams filter, which the ffmpeg program reads
 # them from. It changes no sample.
 tags() {
@@ -441,6 +447,69 @@ encode dnxhd-720.mov yuv420p 64x32 1 -vf scale=1280:720:flags=bitexact -pix_fmt 
   -c:v dnxhd -b:v 60M
 encode dnxhr-lb.mov yuv420p 64x32 3 -vf scale=256:120:flags=bitexact -pix_fmt yuv422p \
   -c:v dnxhd -profile:v dnxhr_lb
+
+# --- DNxHD and DNxHR in MOV and MXF ------------------------------------------------------------
+# The bit rate picks the DNxHD profile. Each has a fixed frame size in bytes: 188 kB for the
+# smallest one of 8 bits at 1920 by 1080, and 918 kB for 10 bits, so those files hold one frame.
+# FFmpeg's encoder writes no DNxHR of 12 bits. `mxf_opatom` writes one track in one file, as Avid's
+# editing systems store their media.
+hd="scale=1920:1080:flags=bitexact,$bt709"
+hr="scale=256:120:flags=bitexact,$bt709"
+for container in mov mxf; do
+  encode "dnxhd-1080-8.$container" yuv420p 64x32 2 -vf "$hd" -pix_fmt yuv422p \
+    -c:v dnxhd -b:v 36M
+  encode "dnxhd-1080-10.$container" yuv420p10le 64x32 1 -vf "$hd" -pix_fmt yuv422p10le \
+    -c:v dnxhd -b:v 175M
+  encode "dnxhr-sq.$container" yuv420p 64x32 3 -vf "$hr" -pix_fmt yuv422p \
+    -c:v dnxhd -profile:v dnxhr_sq
+  encode "dnxhr-hqx.$container" yuv420p10le 64x32 3 -vf "$hr" -pix_fmt yuv422p10le \
+    -c:v dnxhd -profile:v dnxhr_hqx
+  encode "dnxhr-444.$container" yuv444p10le 64x32 3 -vf "$hr" -pix_fmt yuv444p10le \
+    -c:v dnxhd -profile:v dnxhr_444
+done
+encode dnxhd-1080-8-op-atom.mxf yuv420p 64x32 2 -vf "$hd" -pix_fmt yuv422p \
+  -c:v dnxhd -b:v 36M -f mxf_opatom
+# The whole picture changes between two levels seven times within 24 frames, 0.96 s at 25 frames a
+# second. The levels of the PQ file are 414 and 502 of 10 bits, 32 and 92 cd/m2. Read with the
+# curve of BT.709 they would lie too close together to count as a flash. Arguments: the file, its
+# pixel format, its level of neutral chroma, the two levels of luma, the tags, then the options of
+# the encoder.
+dnxhr_flash() {
+  local file=$1 format=$2 neutral=$3 dark=$4 light=$5 colours=$6 change state=""
+  shift 6
+  for change in 2 6 10 14 18 22 26; do
+    state+="${state:++}gte(N\\,$change)"
+  done
+  log "$file"
+  ff -f lavfi -i color=s=256x120:r=25 -frames:v 30 -an -threads 1 -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact \
+    -vf "format=$format,geq=lum='if(mod($state\\,2)\\,$light\\,$dark)':cb=$neutral:cr=$neutral,$colours" \
+    -c:v dnxhd "$@" "$media/$file"
+}
+bt2020_pq="$(tags tv bt2020 smpte2084 bt2020nc)"
+dnxhr_flash dnxhr-lb-flash.mxf yuv422p 128 16 235 "$bt709" -profile:v dnxhr_lb
+dnxhr_flash dnxhr-hqx-flash-bt2020-pq.mov yuv422p10le 512 414 502 "$bt2020_pq" -profile:v dnxhr_hqx
+# Writes byte 44 of every DNxHR frame of a file. It holds the bits for a progressive frame (0x80),
+# for 4:4:4 chroma (0x40), for the colour matrix (0x06) and for R'G'B' (0x01). Arguments: the file,
+# the byte.
+dnxhr_colours() {
+  local offset
+  while read -r offset; do
+    written_over "$1" "$((offset + 44))" "$2"
+  done < <(ffprobe -v error -select_streams v:0 -show_entries packet=pos -of csv=p=0 "$media/$1")
+}
+# Up to version 9.1 FFmpeg's encoder leaves the bits for the matrix 0, BT.709, whatever the tags
+# are, so the first file here contradicts its container. In the file that flashes the bits say
+# BT.2020, as an encoder that fills them in writes.
+encode dnxhr-hqx-bt2020-pq-with-a-bt709-header.mov yuv420p10le 64x32 1 \
+  -vf "scale=256:120:flags=bitexact,$bt2020_pq" -pix_fmt yuv422p10le \
+  -c:v dnxhd -profile:v dnxhr_hqx
+dnxhr_colours dnxhr-hqx-flash-bt2020-pq.mov '\0202'
+# FFmpeg's encoder also mixes up the bits of R'G'B'. Here they are as SMPTE ST 2019-1 has them.
+encode dnxhr-444-rgb.mov gbrp10le 16x8 3 \
+  -vf "scale=256:120:flags=bitexact,$(tags pc bt709 bt709 gbr)" -pix_fmt gbrp10le \
+  -c:v dnxhd -profile:v dnxhr_444
+dnxhr_colours dnxhr-444-rgb.mov '\0301'
 
 # --- Transparency as a second coded picture -----------------------------------------------------
 # libvpx codes the opacity of a yuva420p frame as a second picture. The Matroska writer puts it
@@ -905,12 +974,6 @@ bytes_of() {
 truncated() {
   log "$3"
   head -c "$2" "$1" >"$media/$3"
-}
-
-# Writes bytes over a fixture. Arguments: the fixture, the offset and the bytes, with escapes
-# for printf's %b.
-written_over() {
-  printf '%b' "$3" | dd of="$media/$1" bs=1 seek="$2" conv=notrunc status=none
 }
 
 # The last marker bit of the 21st PTS is the only set bit of byte 7672.
