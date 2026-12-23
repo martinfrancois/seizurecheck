@@ -29,6 +29,7 @@ mod facts;
 mod field_pictures;
 mod frame_slots;
 mod images;
+mod imf;
 mod lossless;
 mod macroblock_syntax;
 mod made_up_sets;

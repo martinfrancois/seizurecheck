@@ -1522,6 +1522,25 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
 }
 
 #[test]
+fn a_composition_playlist_says_what_to_check_instead() {
+    let playlist = fixture("composition-playlist-of-an-imf-package.xml");
+    let output = seizurecheck([playlist.as_os_str()]);
+
+    assert_no_verdict(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: no video to analyse: the file is the composition playlist of an IMF \
+             package. It names the files that hold the video, and seizurecheck opens no file that \
+             nobody named. Export the whole composition as one video file and check that, or check \
+             each MXF video track file of the package. A flash across the join of two track files is \
+             only checked in an export. There is no verdict.\n",
+            playlist.display()
+        )
+    );
+}
+
+#[test]
 fn a_cut_h264_picture_explains_the_macroblock_error() {
     let clip = scratch("a_cut_h264_picture").join("cut.h264");
     let video = std::fs::read(fixture("h264-at-30.h264")).expect("read the H.264 stream");

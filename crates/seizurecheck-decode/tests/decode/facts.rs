@@ -745,6 +745,7 @@ fn every_format_and_codec_under_what_it_reads_is_read() {
         ("theora.ogv", "ogg", "theora"),
         ("wmv2.asf", "asf", "wmv2"),
         ("raw-yuv420p.nut", "nut", "rawvideo"),
+        ("jpeg2000-422-10.mxf", "mxf", "jpeg2000"),
     ];
     for (name, container, codec) in cases {
         let mut video = open(name, &once());

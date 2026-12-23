@@ -673,6 +673,35 @@ second names the BT.2020 matrix, as its container does. Up to version 9.1 FFmpeg
 writes BT.709 there, so the generator changes the bits.
 `dnxhr-hqx-bt2020-pq-with-a-bt709-header.mov` keeps them as FFmpeg writes them and is refused.
 
+## JPEG 2000 in MXF and composition playlists
+
+An IMF package holds its video as JPEG 2000 in MXF. `jpeg2000-422-10.mxf` is Y'CbCr 4:2:2 of 10 bits
+in BT.709, and `jpeg2000-444-12.mxf` Y'CbCr 4:4:4 of 12 bits in BT.2020 PQ, whose three components have
+one size, as those of R'G'B' have. `jpeg2000-rgb-12-full.mxf` and `jpeg2000-rgb-12-narrow.mxf` hold
+R'G'B' of 12 bits under an RGBA descriptor, with the reference levels of the two ranges, 0 to 4095 and
+256 to 3760. FFmpeg's writer has only the descriptor of Y'CbCr, so the generator turns its bytes into
+an RGBA one. `jpeg2000-rgb-12-filler.mxf` and `jpeg2000-rgb-12-unnamed.mxf` are the narrow one with the
+component names as bmx writes them, with filler after them, and as asdcplib did up to version 2.13.0,
+without any. `jpeg2000-xyz-12.mxf` has the component names of X'Y'Z' in that descriptor,
+`jpeg2000-bgr-12.mxf` those of B'G'R', and `jpeg2000-rgba-8.mxf` holds a fourth component. All three are
+refused.
+
+FFmpeg gives the descriptor of Y'CbCr to R'G'B' too. `jpeg2000-rgb-8-tagged.mxf` states the matrix of
+R'G'B' beside it. `jpeg2000-rgb-8-copied.mxf`, a copy of the bare code streams, states none and is
+refused. `jpeg2000-444-12-copied.mxf` is a copy that states 16 bits for its 12, and
+`jpeg2000-444-12-copied.mov` is refused, because MOV has only the matrix. `jpeg2000-cinema-12.mxf` has
+the profile of digital cinema in its code stream, so FFmpeg decodes X'Y'Z'. `jpeg2000-422-11.mxf` states
+11 bits, for which FFmpeg has no format. Both are refused.
+
+In `jpeg2000-1080-422-10-flash.mxf` and `jpeg2000-2160-444-12-flash-bt2020-pq.mxf` the whole picture
+changes between two levels in each of 8 frames, for the verdicts of the command. Each packet of
+`jpeg2000-two-fields-in-a-packet.mxf` holds two code streams, a grey one and one that is black and
+white in turn. `jpeg2000-one-field-in-a-packet.mxf` is `jpeg2000-422-10.mxf` with the label of a track
+that holds one field in each packet. Both are refused.
+
+`composition-playlist-of-an-imf-package.xml` and `composition-playlist-of-a-cinema-package.xml` hold no
+more than the first elements of the XML files that name the track files of such a package.
+
 ## Same-length FLV damage
 
 `damaged-flvmux-same-length-final-tag.flv` replaces the final frame tag tail with the

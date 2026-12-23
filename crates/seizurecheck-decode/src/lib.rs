@@ -27,6 +27,7 @@ mod av1;
 mod avi_indexes;
 mod colour;
 mod colour_descriptions;
+mod composition_playlist;
 mod display_order;
 mod dolby_vision;
 mod edit_list;
@@ -38,6 +39,7 @@ mod frame_slots;
 mod h264;
 mod hevc;
 mod info;
+mod jpeg2000;
 mod mjpeg;
 mod mp4;
 mod mpeg4;
@@ -61,6 +63,7 @@ mod timing;
 mod video_file;
 
 pub use colour::ColourTags;
+pub use composition_playlist::Package;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
     Crop, DroppedPictures, EmptyFrameSlots, LeadingPictures, Notes, PlacedFrames, PlayCount,
