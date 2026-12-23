@@ -1967,7 +1967,7 @@ Used by:
   crypto-common 0.2.2, https://github.com/RustCrypto/traits
   digest 0.11.3, https://github.com/RustCrypto/traits
   hybrid-array 0.4.16, https://github.com/RustCrypto/hybrid-array
-  keccak 0.2.3, https://github.com/RustCrypto/sponges
+  keccak 0.2.4, https://github.com/RustCrypto/sponges
   sha3 0.12.0, https://github.com/RustCrypto/hashes
   sponge-cursor 0.1.0, https://github.com/RustCrypto/utils
 
@@ -2398,7 +2398,7 @@ Used by:
   quote 1.0.47, https://github.com/dtolnay/quote
   ref-cast-impl 1.0.27, https://github.com/dtolnay/ref-cast
   ref-cast 1.0.27, https://github.com/dtolnay/ref-cast
-  rustc-hash 2.1.4, https://github.com/rust-lang/rustc-hash
+  rustc-hash 2.1.5, https://github.com/rust-lang/rustc-hash
   serde 1.0.230, https://github.com/serde-rs/serde
   serde_core 1.0.230, https://github.com/serde-rs/serde
   serde_derive 1.0.230, https://github.com/serde-rs/serde
