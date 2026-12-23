@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers]
 
 # Turns and returned pixels do not count where the grey code values show the stripes unchanged
 
+Narrowed by [ADR 0451](0451-pixels-between-shifted-rows-stay-in-their-stripes.md): single lines that
+go a pixel opposite ways over four frames, or jump once late, fail as bands of 8 rows do. The
+consequence below that says they pass gives the state before it.
+
 ## Context and Problem Statement
 
 Four MPEG-2 encodes at 3 Mb/s show upright black and white stripes with a period of 20 pixels over 30.6% of a 1920 by 1080 frame, with noise of strength 2, 4, 8 and 16. The stripes never move. At 7e181e9b all four fail as changing patterns under ITU-R BT.1702-3 and NHK/JBA, and the one with noise 16 also under Ofcom and the provisional ISO rule set. The encode without noise passes. [Issue 205](https://github.com/martinfrancois/seizurecheck/issues/205) holds the commands that make them.
