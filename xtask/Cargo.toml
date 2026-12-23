@@ -25,7 +25,7 @@ sha2 = { version = "=0.11.3", default-features = false }
 sha3 = { version = "=0.12.0", default-features = false }
 # Writes and reads the release archives. Its default feature restores extended attributes on
 # unpacking, which the smoke test does not need, and adds the xattr crate.
-tar = { version = "=0.4.46", default-features = false }
+tar = { version = "=0.4.47", default-features = false }
 # Stages each footage download in its own directory on the cache filesystem.
 tempfile = { version = "=3.27.0", default-features = false }
 # Converts the commit time to the UTC calendar fields of ZIP headers.
