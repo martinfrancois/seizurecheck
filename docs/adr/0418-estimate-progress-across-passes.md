@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers]
 
 # Estimate progress across passes
 
+Narrowed by [ADR 0520](0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): 100% also
+shows when the reader of standard output stops early.
+
 ## Context and Problem Statement
 
 [Issue 704](https://github.com/martinfrancois/seizurecheck/issues/704) recorded over seven

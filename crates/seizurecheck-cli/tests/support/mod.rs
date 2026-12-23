@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::thread;
 
 use serde_json::Value;
@@ -70,6 +70,37 @@ where
         .args(["--threads", &threads_per_test().to_string()])
         .args(arguments);
     in_a_directory_of_its_own(command)
+}
+
+/// Runs `seizurecheck` in `directory` with exactly `arguments` and with its standard output going
+/// to `standard_output`.
+pub fn seizurecheck_to<I, S>(
+    standard_output: impl Into<Stdio>,
+    directory: &Path,
+    arguments: I,
+) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    command()
+        .current_dir(directory)
+        .args(arguments)
+        .stdout(standard_output)
+        .output()
+        .expect("the seizurecheck binary starts")
+}
+
+/// Runs `seizurecheck` with its standard output going to a pipe whose reader is gone before the
+/// command starts, so that its first write already finds nobody reading.
+pub fn seizurecheck_without_a_reader<I, S>(directory: &Path, arguments: I) -> Output
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    let (reader, writer) = std::io::pipe().expect("a pipe opens");
+    drop(reader);
+    seizurecheck_to(writer, directory, arguments)
 }
 
 /// The `seizurecheck` binary of this build, without the variables that switch colour on or off

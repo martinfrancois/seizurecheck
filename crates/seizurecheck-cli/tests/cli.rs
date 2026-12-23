@@ -8,8 +8,8 @@ use std::sync::OnceLock;
 
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, labelled_values, scratch,
-    seizurecheck, seizurecheck_as_given, seizurecheck_in, seizurecheck_with, stderr, stdout,
-    summary_verdicts, write_apng,
+    seizurecheck, seizurecheck_as_given, seizurecheck_in, seizurecheck_to, seizurecheck_with,
+    seizurecheck_without_a_reader, stderr, stdout, summary_verdicts, write_apng,
 };
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
@@ -2607,6 +2607,87 @@ fn both_reports_into_one_file_or_html_to_standard_output_are_refused() {
         "{}",
         stderr(&html_to_standard_output)
     );
+}
+
+/// `head` and a pager that is quit stop reading early. The check is finished by then, so the run
+/// says nothing, keeps the reports and gives the code of the verdict:
+/// `docs/adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md`.
+#[test]
+fn a_reader_that_stops_early_leaves_the_exit_code_and_the_reports() {
+    let directory = scratch("a_reader_that_stops_early_leaves_the_exit_code_and_the_reports");
+
+    for (video, code) in [(still_video(), 0), (flashing_video(), 1)] {
+        let json = directory.join(format!("{code}.json"));
+        let html = directory.join(format!("{code}.html"));
+        let summary = seizurecheck_without_a_reader(
+            &directory,
+            [
+                "--threads=1".as_ref(),
+                "--json".as_ref(),
+                json.as_os_str(),
+                "--html".as_ref(),
+                html.as_os_str(),
+                video.as_os_str(),
+            ],
+        );
+        let json_to_standard_output = seizurecheck_without_a_reader(
+            &directory,
+            [
+                "--threads=1".as_ref(),
+                "--json=-".as_ref(),
+                video.as_os_str(),
+            ],
+        );
+
+        for output in [&summary, &json_to_standard_output] {
+            assert_eq!(stderr(output), "");
+            assert_eq!(output.status.code(), Some(code));
+        }
+        assert!(json.is_file());
+        assert!(html.is_file());
+    }
+}
+
+#[test]
+fn a_reader_that_stops_early_leaves_the_exit_code_of_help_and_version() {
+    let directory = scratch("a_reader_that_stops_early_leaves_the_exit_code_of_help_and_version");
+
+    for option in ["--help", "--version"] {
+        let output = seizurecheck_without_a_reader(&directory, [option]);
+
+        assert_eq!(stderr(&output), "", "{option}");
+        assert_eq!(output.status.code(), Some(0), "{option}");
+    }
+}
+
+/// Every other failure to write still takes the verdict away: `/dev/full` answers each write as a
+/// full disk does.
+#[cfg(target_os = "linux")]
+#[test]
+fn standard_output_on_a_full_disk_takes_the_verdict_and_the_reports_away() {
+    let directory =
+        scratch("standard_output_on_a_full_disk_takes_the_verdict_and_the_reports_away");
+    let json = directory.join("report.json");
+    let full = std::fs::File::create("/dev/full").expect("/dev/full opens");
+
+    let output = seizurecheck_to(
+        full,
+        &directory,
+        [
+            "--threads=1".as_ref(),
+            "--json".as_ref(),
+            json.as_os_str(),
+            still_video().as_os_str(),
+        ],
+    );
+
+    assert_no_verdict(&output);
+    assert!(
+        stderr(&output).contains("cannot write to standard output"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(!json.exists());
 }
 
 /// The names in `directory` that a run writes before it moves a report into place.

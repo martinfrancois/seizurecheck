@@ -15,6 +15,12 @@ disk. Standard output is empty, unless writing to it failed partway. A report an
 earlier run wrote to the same path usually stays, but not when the failure came after the new
 report had replaced it. So read the exit code rather than checking whether the report file exists.
 
+A program that stops reading early changes nothing: `seizurecheck video.mp4 | head -n 1` prints the
+first line, writes the report, and seizurecheck still exits with the code of the verdict. After a
+pipe, though, `$?` is the code of `head`. In bash, read `${PIPESTATUS[0]}` or run `set -o pipefail`
+first. In PowerShell, `Select-Object -First` leaves `$LASTEXITCODE` as an earlier command set it, so
+write `(seizurecheck video.mp4) | Select-Object -First 1`.
+
 Code 2 covers every case without a verdict. The causes, by where they lie:
 
 | Cause | Examples |

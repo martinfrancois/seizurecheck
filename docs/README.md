@@ -532,7 +532,9 @@ The program:
   ADR 0369 and ADR 0370
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
-  ADR 0356 and ADR 0413
+  ADR 0356, ADR 0413 and ADR 0520
+- [ADR 0520](adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader that
+  stops early, as `head` does, changes neither the exit code nor the reports
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
   the report is written to a new temporary file beside its destination
 - [ADR 0413](adr/0413-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
@@ -544,7 +546,7 @@ The program:
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393 and ADR 0397
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI retains for the HTML report.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
-  progress when it discovers more work during analysis.
+  progress when it discovers more work during analysis, narrowed by ADR 0520
 - [ADR 0335](adr/0335-messages-printed-to-a-terminal-replace-control-characters.md): messages
   printed to a terminal replace control characters with their escapes, narrowed by ADR 0356 and
   ADR 0362

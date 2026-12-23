@@ -18,6 +18,9 @@ gives no exit code 2; the run keeps its verdict and the summary says why.
 Narrowed by [ADR 0413](0413-a-report-path-is-checked-before-the-file-is-read.md), which also
 refuses, before reading anything, a report path whose directory takes no side file.
 
+Narrowed by [ADR 0520](0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader
+that stops reading standard output early leaves the verdict and the reports as they are.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".
