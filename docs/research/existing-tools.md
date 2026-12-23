@@ -73,8 +73,9 @@ Maryland ([PEAT page](https://trace.umd.edu/peat/),
   ([issue 484](https://github.com/martinfrancois/seizurecheck/issues/484)).
 - Its analysis engine (PSEe) is copyright Cambridge Research Systems. Its licence bans commercial
   broadcast, film, home entertainment and game use. It was funded by NIDRR grants.
-- It applies the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the WCAG 2.0 red formula (R −
-  G − B) x 320. It reports general flash, red flash and extended-flash warnings (at least one third
+- Its user guide, section 8, gives the WCAG 2.0 rule: a 341 x 256 px area at 1024 x 768, and the
+  WCAG 2.0 red formula (R − G − B) x 320. PEAT 1.6 does not count every red flash that this formula
+  counts ([red flash definitions](red-flash-definitions.md#7-open-source-and-academic-tools)). It reports general flash, red flash and extended-flash warnings (at least one third
   of the Ofcom failure level in at least 80% of the images over any 5 s). It has no pattern
   analysis.
 - Trace's page on its [open-source
@@ -173,13 +174,18 @@ claims conformance with WCAG 2.3.1 and ITU-R BT.1702-2.
 
 - Per-pixel transitions: a transition runs from a stored start state to the next extremum, with no
   time limit.
-- A uniform (box) filter before analysis, so fine checkerboards are ignored; a test checkerboard of
-  15 x 11 px squares passed.
+- A uniform (box) filter before analysis, meant for WCAG's exception for fine balanced patterns. The
+  paper does not state its size. A test checkerboard of 15 x 11 px squares passed at 480 x 360. The
+  paper says that a square of 0.1 degree is 16 x 12 px there ([page 7](https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf#page=7)). By its own
+  10 degree window of 160 x 120 px that is 1 degree, so the squares that passed are about 0.9 degree,
+  over nine times the size WCAG exempts.
 - WCAG area: one third of the frame's width by one third of its height (160 x 120 at 480 x 360) as a
   sliding 10° window. That is about 2.6 times more lenient than WCAG's 341 x 256 px rectangle on a
   1920 x 1080 frame (2.78% of the frame against 1.05%).
 - 11 synthetic test videos on Zenodo, record 7049057.
-- Analyses the whole frame. No published red rule was found (UNVERIFIED).
+- Red: the WCAG 2.0 formula, in equations 4 to 7 of the paper ([red flash
+  definitions](red-flash-definitions.md#7-open-source-and-academic-tools)).
+- Analyses the whole frame.
 
 ## Other commercial QC tools
 
