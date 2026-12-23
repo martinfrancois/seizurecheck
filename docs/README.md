@@ -48,7 +48,7 @@ memory with the expected verdict per standard, and `seizurecheck-cli` is the com
 
 ## Reference set
 
-- [Reference set](reference-set/README.md): the three kinds of video seizurecheck is tested against,
+- [Reference set](reference-set/README.md): the kinds of video seizurecheck is tested against,
   the list of real broadcasts with a documented outcome, how the maintainer checks the recordings,
   and the rebuilds made from the findings
 
@@ -937,6 +937,9 @@ Evidence and publication:
   report, and one short range keeps a run of its own
 - [ADR 0419](adr/0419-require-four-flashing-files-in-the-complete-check.md): require four flashing
   files in the complete check when it names a footage cache
+- [ADR 0490](adr/0490-published-test-clips-keep-the-result-their-makers-expect.md): test clips that the
+  makers of another analyser published are checked with the real footage, against the result those
+  makers expect
 - [ADR 0011](adr/0011-standards-texts-stay-out-of-the-repository.md): standards texts stay out of the repository
 - [ADR 0034](adr/0034-longevity-measures.md): measures against decay
 - [ADR 0420](adr/0420-regenerate-the-decoder-fixtures-every-week.md) checks that a fresh runner

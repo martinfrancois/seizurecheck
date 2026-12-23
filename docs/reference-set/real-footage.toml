@@ -38,11 +38,28 @@
 #                      failures give it. own_run = true also checks the range by a run of its
 #                      own, which must agree with the whole file
 #
+# [[published]]: test clips that the makers of another analyser published with the results they expect
+#   title, credit      what the clips are and who made them, as the source credits them
+#   doi, page          where the clips are published
+#   results            where the makers say what they expect of each clip
+#   licence            as for [[flashing]]
+#   width, height      the frame size of every clip in pixels
+#   [[published.clip]]
+#     file             the name the file gets in the cache and in the results
+#     url              the address of the file itself
+#     size, md5        size in bytes and digest, as the publisher states them
+#     sha3_256         digest of the whole file
+#     shows            the number the makers give the clip and what it varies
+#     expected         the verdict the makers expect, per rule set, kept as published
+#     screens          screens on which the clip is checked again, as seizurecheck --screen and
+#                      --distance take them, with the same expectation. The results name
+#                      such a run "<file> on <screen> at <distance>"
+#
 # [[finding]]: a difference between what a clip is expected to get and what seizurecheck gives it.
-# Every harmless clip is expected to get `expected` under every rule set, and every clip is
-# expected to get a verdict. A run fails on a difference without a finding and on a finding
-# without a difference, so this list stays true.
-#   clip               the clip's name
+# Every harmless clip is expected to get `expected` under every rule set, a published clip what its
+# makers expect, and every clip is expected to get a verdict. A run fails on a difference without a
+# finding and on a finding without a difference, so this list stays true.
+#   clip               the clip's name, with its screen for a run on a stated screen
 #   rule_set           the rule set whose verdict differs; left out when there is no verdict
 #   note               what seizurecheck reports, what is on screen, and the issue that follows it up
 
@@ -173,6 +190,110 @@ time_ranges = [
   { from = "11:49", to = "12:01", what = "a flash at 713.3 s that fails WCAG, while the camera moves over a heap of robot parts; Ofcom and ISO warn of extended flashing from 710.2 to 717.3 s" },
 ]
 
+[[published]]
+title = "Luma Test Cases"
+credit = "Evan Levesque, 5 September 2022"
+doi = "10.5281/zenodo.7049057"
+page = "https://zenodo.org/records/7049057"
+results = "Topaloglu, A Novel Flashing Video Content Detector, 2022, Tables 1 and 2, https://web.archive.org/web/20240218211449/https://www.includia.com/luma-paper.pdf"
+licence = { name = "CC BY 4.0", url = "https://creativecommons.org/licenses/by/4.0/", statement_url = "https://zenodo.org/records/7049057", read_on = "2026-12-23" }
+width = 480
+height = 360
+
+[[published.clip]]
+file = "luma-test_case_1.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_1.mp4/content"
+size = 33463
+md5 = "70f713a4e13bbe0da7c581cc34ba0e54"
+sha3_256 = "46b3fabbfc7dcb47e137ac3df34b40206ac2c183770cb1e934ef5c31ac0dd1f5"
+shows = "the paper's video 1, three flashes a second at most"
+expected = { wcag-2-3-1 = "pass" }
+
+[[published.clip]]
+file = "luma-test_case_2.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_2.mp4/content"
+size = 24488
+md5 = "e927c3a3a5a21d5f3e4cfaffaafc85fd"
+sha3_256 = "e94a885459ad1f9737f65d83c6cfd01ff424079bf2a16bc37a5bf666f4b95199"
+shows = "the paper's video 2, a luminance change under 10%"
+expected = { wcag-2-3-1 = "pass" }
+
+[[published.clip]]
+file = "luma-test_case_3.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_3.mp4/content"
+size = 30378
+md5 = "6e47ec030ce0b9c25008a70526a44c71"
+sha3_256 = "fdbd822e7762303d8a75ef89da7edcf4109b21dd2b16d77916964c351dc5d308"
+shows = "the paper's video 3, the darker state above 0.8"
+expected = { wcag-2-3-1 = "pass" }
+
+[[published.clip]]
+file = "luma-test_case_4.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_4.mp4/content"
+size = 35070
+md5 = "df65e2cdc46a847aac9d88f2c61e9111"
+sha3_256 = "6b14850560e6e894e6abf05e7b919f519a9857a0e053e0290a4afae16fefd237"
+shows = "the paper's video 4, a flashing area of 65 by 45 pixels, under a quarter of the paper's window of 160 by 120"
+expected = { wcag-2-3-1 = "pass" }
+screens = [{ screen = "480x360mm", distance = "914mm" }]
+
+[[published.clip]]
+file = "luma-test_case_5.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_5.mp4/content"
+size = 42758
+md5 = "5cfa3e3ed20cadb80363755e1717a3a8"
+sha3_256 = "2011af948ad0a0e697eb637768ba494f5c225feabe37070406740f5d1f8ee01d"
+shows = "the paper's video 5, a flashing area of 110 by 90 pixels"
+expected = { wcag-2-3-1 = "fail" }
+screens = [{ screen = "480x360mm", distance = "914mm" }]
+
+[[published.clip]]
+file = "luma-test_case_6.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_6.mp4/content"
+size = 95252
+md5 = "e90fa76a419829e2e50989754afc8809"
+sha3_256 = "2f221d4dedea117869fdd43d687175355e802db030d79fda425d64503f4050be"
+shows = "the paper's video 6, a flashing strip of 440 by 22 pixels, under a quarter of the paper's window wherever it lies"
+expected = { wcag-2-3-1 = "pass" }
+screens = [{ screen = "480x360mm", distance = "914mm" }]
+
+[[published.clip]]
+file = "luma-test_case_7.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_7.mp4/content"
+size = 47301
+md5 = "bdc61c0e0c8f834b1915b0484bb44cf8"
+sha3_256 = "ae307a3f4a55269d8ed0a551d0a59b6c05d44e174aadff3b77cff0cd4e87dfc9"
+shows = "the paper's video 7, a checkerboard of two squares, over 110 by 90 pixels"
+expected = { wcag-2-3-1 = "fail" }
+screens = [{ screen = "480x360mm", distance = "914mm" }]
+
+[[published.clip]]
+file = "luma-test_case_8.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_8.mp4/content"
+size = 28980
+md5 = "c7753a274439c9003d7e6fab303dd655"
+sha3_256 = "85bf7506fbd018dc726c8f1ef3553f7bdff3cd5058a4a41ad930e9fc638a4aa8"
+shows = "the paper's video 9, a red flash whose red share stays under 0.8"
+expected = { wcag-2-3-1 = "pass" }
+
+[[published.clip]]
+file = "luma-test_case_9.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_9.mp4/content"
+size = 33200
+md5 = "76629a6a0ce743015c6a0c2eb940617b"
+sha3_256 = "bef9d339cfa8aefca0245b76e5ef626a1f6f8bd152d60b4b4ce4ff9a8674d3b6"
+shows = "the paper's video 10, a red change under 20 by the formula of WCAG 2.0"
+expected = { wcag-2-3-1 = "pass" }
+
+[[published.clip]]
+file = "luma-test_case_10.mp4"
+url = "https://zenodo.org/api/records/7049057/files/test_case_10.mp4/content"
+size = 38271
+md5 = "d8ac505140129fe0be35938f72b7a1b1"
+sha3_256 = "b16ae2b1d451ebe56e868f36f382d9124652ae9ba4212233ee96fab275646290"
+shows = "the paper's video 11, a red flash by the formula of WCAG 2.0"
+expected = { wcag-2-3-1 = "fail" }
+
 # Motion counts as flashing (issue #37). None of these clips flashes; the failing pixels see edges,
 # text or objects move across them. docs/reference-set/real-footage.md, finding 1, has the numbers.
 
@@ -285,3 +406,18 @@ note = "The spoked wheel of the cart turns in the lower left: 72.2% of the windo
 clip = "dog-cart-1947-4x3.mpg"
 rule_set = "trace-2024"
 note = "The same wheel: 0.4% of the frame from 3.23 s. No flash on screen. Issue #37."
+
+[[finding]]
+clip = "luma-test_case_4.mp4"
+rule_set = "wcag-2-3-1"
+note = "Different reading: the default window. The flashes cover 29.8%, above the limit of 24.7%, of the window of 113.7 by 85.3 pixels that WCAG's 341 by 256 CSS pixels make when the video fills a 1920 by 1080 display (ADR 0021). The paper takes a third of the frame each way. On a stated screen that makes its window about as wide, the verdicts agree."
+
+[[finding]]
+clip = "luma-test_case_6.mp4"
+rule_set = "wcag-2-3-1"
+note = "Different reading: the default window. The flashes cover 25.6%, above the limit of 24.7%, of the same window, a strip along its whole width (ADR 0021). On the stated screen the verdicts agree."
+
+[[finding]]
+clip = "luma-test_case_10.mp4"
+rule_set = "wcag-2-3-1"
+note = "Different edition: the red flash. seizurecheck measures the red and the grey it alternates with 0.197 apart in the CIE 1976 UCS diagram, under the 0.2 that the current WCAG 2.1 and 2.2 ask for. The paper uses the formula of WCAG 2.0 and the 2018 edition of WCAG 2.1 (ADR 0010, issue #432). The file states no colours. Read with BT.709 primaries and the same BT.1886 curve, they would lie 0.211 apart and the clip would fail."
