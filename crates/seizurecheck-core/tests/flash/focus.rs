@@ -171,25 +171,24 @@ fn later_cluster() -> seizurecheck_testgen::VideoDefinition {
 #[test]
 fn a_time_range_focus_uses_its_first_reported_frame() {
     use crate::support::{colour_of, rendered};
-    use seizurecheck_core::analysis::Analyzer;
-    use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
+    use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions};
+    use seizurecheck_core::time_range::{Seconds, TimeRange};
     use seizurecheck_core::viewing_condition::ViewingCondition;
     use std::num::NonZeroU64;
 
     let definition = later_cluster();
     let frames: Vec<_> = rendered(&definition, colour_of(definition.colour_encoding)).collect();
-    let mut analyzer = Analyzer::new(
+    let from = Seconds::new(1, NonZeroU64::new(3).unwrap());
+    let mut analyzer = Analyzer::with_options(
         &[TRACE_2024],
         ViewingCondition::Default,
         *frames[0].format(),
+        AnalyzerOptions {
+            time_range: Some(TimeRange::new(from, None).unwrap()),
+            ..Default::default()
+        },
     )
     .unwrap();
-    analyzer
-        .limit_to(
-            TimeRange::new(Seconds::new(1, NonZeroU64::new(3).unwrap()), None).unwrap(),
-            Margins::for_rule_sets(&[TRACE_2024]),
-        )
-        .unwrap();
     for (index, frame) in frames.iter().enumerate() {
         analyzer
             .offer(

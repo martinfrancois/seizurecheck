@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-use seizurecheck_core::analysis::Analyzer;
+use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -97,12 +97,15 @@ fn run(picture: &[u16], rule_set: &RuleSet, frames: u32, threads: NonZeroUsize) 
         field_order: FieldOrder::Progressive,
     };
     let time_base = TimeBase::new(1, 30).expect("a frame rate above zero");
-    let mut analyzer = Analyzer::new(
+    let mut analyzer = Analyzer::with_options(
         std::slice::from_ref(rule_set),
         ViewingCondition::Default,
         format,
+        AnalyzerOptions {
+            threads,
+            ..Default::default()
+        },
     )
-    .and_then(|analyzer| analyzer.with_threads(threads))
     .expect("a supported format and the threads");
     let mut spent = Duration::ZERO;
     for pts in 0..i64::from(frames) {

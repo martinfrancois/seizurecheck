@@ -9,7 +9,9 @@ use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, ParallelAnalyzer, RuleSetResult, Verdict};
+use seizurecheck_core::analysis::{
+    Analysis, Analyzer, AnalyzerOptions, ParallelAnalyzer, ParallelOptions, RuleSetResult, Verdict,
+};
 use seizurecheck_core::frame::{Frame, Timestamp};
 use seizurecheck_core::rule_set::{RULE_SETS, RuleSet};
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -84,28 +86,35 @@ fn threads(count: usize) -> NonZeroUsize {
 }
 
 fn one_at_a_time(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> Analysis {
-    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, *frames[0].format())
-        .expect("content the rule sets measure")
-        .with_threads(threads(count))
-        .expect("threads");
+    let options = AnalyzerOptions {
+        threads: threads(count),
+        ..AnalyzerOptions::default()
+    };
+    let format = *frames[0].format();
+    let mut analyzer =
+        Analyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
+            .expect("content the rule sets measure");
     for frame in frames {
         analyzer.push(frame).expect("frames in order");
     }
     analyzer.finish().expect("frames")
 }
 
-fn parallel(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> ParallelAnalyzer {
-    let mut analyzer = ParallelAnalyzer::new(
-        rule_sets,
-        ViewingCondition::Default,
-        *frames[0].format(),
-        threads(count),
-        true,
-        1 << 22,
-    )
-    .expect("content the rule sets measure");
-    analyzer.set_queue_capacity(64);
-    analyzer
+/// The options of a batched analysis on `count` threads.
+fn options(count: usize) -> ParallelOptions {
+    ParallelOptions {
+        threads: threads(count),
+        pattern_bounds: true,
+        image_bytes: 1 << 22,
+        queue_capacity: 64,
+        ..ParallelOptions::default()
+    }
+}
+
+fn parallel(rule_sets: &[RuleSet], frames: &[Frame], options: ParallelOptions) -> ParallelAnalyzer {
+    let format = *frames[0].format();
+    ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
+        .expect("content the rule sets measure")
 }
 
 /// Feeds the frames of `range`, each with the time of the frame after it.
@@ -143,7 +152,7 @@ fn replay_and_finish(
 }
 
 fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) -> Analysis {
-    let mut analyzer = parallel(rule_sets, frames, 4);
+    let mut analyzer = parallel(rule_sets, frames, options(4));
     for range in ranges {
         feed(&mut analyzer, frames, range.clone());
     }
@@ -154,9 +163,12 @@ fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) 
 /// for the patterns, more pattern workers, buffers given back early and stretches read again
 /// side by side.
 fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
-    let mut analyzer = parallel(rule_sets, frames, 8);
-    analyzer.set_pattern_workers(4);
-    analyzer.keep_recent(16 << 20);
+    let options = ParallelOptions {
+        pattern_workers: Some(4),
+        recent_bytes: 16 << 20,
+        ..options(8)
+    };
+    let mut analyzer = parallel(rule_sets, frames, options);
     feed(&mut analyzer, frames, 0..frames.len());
     analyzer.replay_recent(None, |_, _| {});
     analyzer.allow_retry();

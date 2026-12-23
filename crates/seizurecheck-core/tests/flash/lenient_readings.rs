@@ -8,7 +8,9 @@
 
 use std::num::NonZeroUsize;
 
-use seizurecheck_core::analysis::{Analyzer, Limit, ParallelAnalyzer, RuleSetResult, Verdict};
+use seizurecheck_core::analysis::{
+    Analyzer, Limit, ParallelAnalyzer, ParallelOptions, RuleSetResult, Verdict,
+};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -533,13 +535,17 @@ fn one_frame_at_a_time(rule_sets: &[RuleSet], frames: &[Frame]) -> Vec<RuleSetRe
 }
 
 fn in_batches(rule_sets: &[RuleSet], frames: &[Frame]) -> Vec<RuleSetResult> {
-    let mut analyzer = ParallelAnalyzer::new(
+    let options = ParallelOptions {
+        threads: NonZeroUsize::new(4).expect("threads"),
+        pattern_bounds: true,
+        image_bytes: 1 << 22,
+        ..ParallelOptions::default()
+    };
+    let mut analyzer = ParallelAnalyzer::with_options(
         rule_sets,
         ViewingCondition::Default,
         *frames[0].format(),
-        NonZeroUsize::new(4).expect("threads"),
-        true,
-        1 << 22,
+        options,
     )
     .expect("content the rule sets measure");
     analyzer

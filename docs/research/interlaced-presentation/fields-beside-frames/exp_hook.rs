@@ -38,9 +38,7 @@ impl Lane {
         } else {
             FieldOrder::TopFieldFirst
         };
-        let analyzer = Analyzer::new(rule_sets, viewing, format)
-            .and_then(|analyzer| analyzer.with_threads(std::num::NonZeroUsize::new(1).unwrap()))
-            .ok()?;
+        let analyzer = Analyzer::new(rule_sets, viewing, format).ok()?;
         Some(Self {
             analyzer,
             bob: bob.then(SpatialBobRepeat::default),

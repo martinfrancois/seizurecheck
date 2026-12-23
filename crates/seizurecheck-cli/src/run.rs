@@ -40,7 +40,7 @@ use crate::stills::{self, Wanted};
 use crate::summary;
 use crate::terminal;
 use crate::time_range;
-use seizurecheck_core::analysis::ParallelAnalyzer;
+use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions};
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
 pub fn main(arguments: &[OsString]) -> u8 {
@@ -368,14 +368,7 @@ fn check_using(
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), &info, parallel, available)
             .map_err(|error| NoVerdict::analysis(path, error))?;
-    let limited = check
-        .time_range
-        .map(|range| {
-            time_range::limit(&mut analyzer, range, &check.rule_sets)
-                .map(|margins| (range, margins))
-        })
-        .transpose()
-        .map_err(NoVerdict::run)?;
+    let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let stage = if parallel {
         "analysing"
     } else {
@@ -1273,29 +1266,24 @@ fn analyzer_for_with(
         bytes,
         reserve,
     );
-    ParallelAnalyzer::new(
+    let more_pattern_workers = parallel
+        && has_patterns
+        && schedule.granted_pattern_workers > schedule.default_pattern_workers;
+    ParallelAnalyzer::with_options(
         &check.rule_sets,
         check.viewing_condition,
         format,
-        check.threads,
-        parallel,
-        schedule.image_bytes,
+        ParallelOptions {
+            time_range: check.time_range,
+            threads: check.threads,
+            pattern_bounds: parallel,
+            image_bytes: schedule.image_bytes,
+            queue_capacity: schedule.queue_capacity,
+            pattern_workers: more_pattern_workers.then_some(schedule.granted_pattern_workers),
+            recent_bytes: schedule.recent_budget.unwrap_or(0),
+        },
     )
-    .map(|mut analyzer| {
-        if schedule.queue_capacity != PARALLEL_QUEUE_DEFAULT {
-            analyzer.set_queue_capacity(schedule.queue_capacity);
-        }
-        if parallel
-            && has_patterns
-            && schedule.granted_pattern_workers > schedule.default_pattern_workers
-        {
-            analyzer.set_pattern_workers(schedule.granted_pattern_workers);
-        }
-        if let Some(budget) = schedule.recent_budget
-            && budget > 0
-        {
-            analyzer.keep_recent(budget);
-        }
+    .map(|analyzer| {
         (
             analyzer,
             stills::Pictures::new(schedule.image_bytes),
@@ -1546,14 +1534,7 @@ fn measure_on_another_display(
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(&again, *first.format(), info, false, available_memory)
             .map_err(|error| NoVerdict::analysis(path, error))?;
-    let limited = again
-        .time_range
-        .map(|range| {
-            time_range::limit(&mut analyzer, range, &again.rule_sets)
-                .map(|margins| (range, margins))
-        })
-        .transpose()
-        .map_err(NoVerdict::run)?;
+    let limited = time_range::with_margins(again.time_range, &again.rule_sets);
     progress.pass(
         displays::pass_label(display),
         expected_frames(info, limited),
@@ -1706,14 +1687,7 @@ fn measure_fields_on_display(
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), info, false, available_memory)
             .map_err(|error| NoVerdict::analysis(path, error))?;
-    let limited = check
-        .time_range
-        .map(|range| {
-            time_range::limit(&mut analyzer, range, &check.rule_sets)
-                .map(|margins| (range, margins))
-        })
-        .transpose()
-        .map_err(NoVerdict::run)?;
+    let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
     let container_order = video.container_field_order();
@@ -2926,14 +2900,9 @@ mod tests {
             };
             let range = check.time_range.take().expect("--to limits the check");
             let uses_bounds = |check: &super::Check, format, parallel| {
-                let (mut analyzer, _) =
+                let (analyzer, _) =
                     super::analyzer_for(check, format, &info, parallel).expect("analyzer starts");
-                // Only the whole-picture bounds pass needs a retry when given a range
-                // after construction. This distinguishes the passes before decoding.
-                assert!(analyzer.resolved());
-                crate::time_range::limit(&mut analyzer, range, &check.rule_sets)
-                    .expect("valid range");
-                !analyzer.resolved()
+                analyzer.uses_bounds_pass()
             };
             check.memory = Some(estimate);
             assert_eq!(super::memory_fit(&check, &info, 1), Fit::Enough, "{id}");
@@ -3654,7 +3623,7 @@ mod tests {
                 exact_workers: Some(0),
                 budget: 0,
             },
-            // 24t and 12t Ofcom: set_pattern_workers upgrades from 2 to 8 (24t) and 6 (12t).
+            // 24t and 12t Ofcom: the schedule raises the pattern workers from 2 to 8 and 6.
             ScheduleExpect {
                 args: &["--rule-set", "ofcom", "--threads", "24", "f"],
                 ram_gib: 16,

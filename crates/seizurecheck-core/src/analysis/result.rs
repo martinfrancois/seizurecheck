@@ -741,8 +741,6 @@ pub enum AnalysisError {
     TooManyFrames,
     /// No frame was given. A video without frames gets no verdict.
     NoFrames,
-    /// The analysis was limited to a time range after a frame was given.
-    TimeRangeAfterTheFirstFrame,
     /// No frame of the video starts inside the time range the analysis was
     /// limited to.
     NoFrameInTheTimeRange,
@@ -769,7 +767,6 @@ impl AnalysisError {
             | Self::TooManyFrames
             | Self::NoFrames => true,
             Self::TierOrSceneChangesNotOnTheWholeFrame(_)
-            | Self::TimeRangeAfterTheFirstFrame
             | Self::NoFrameInTheTimeRange
             | Self::ThreadsNotStarted => false,
         }
@@ -812,9 +809,6 @@ impl fmt::Display for AnalysisError {
             ),
             Self::NoFrames => formatter
                 .write_str("the video has no frames, so there is nothing to give a verdict on"),
-            Self::TimeRangeAfterTheFirstFrame => formatter.write_str(
-                "a time range must be set before the first frame of the video is given",
-            ),
             Self::NoFrameInTheTimeRange => formatter.write_str(
                 "no frame of the video starts inside the time range, so there is nothing to give a verdict on",
             ),

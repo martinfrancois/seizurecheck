@@ -17059,10 +17059,16 @@ mod tests {
 
         // Direct 1-thread `Analyzer` with `LazyRedShare` enabled (`bands.thread_count() == 1 < 4`
         // MUST stay strictly synchronous with zero worker thread spawned).
-        let mut a_sync = Analyzer::new(&RULE_SETS, ViewingCondition::Default, *frames[0].format())
-            .expect("analyzer")
-            .with_threads(NonZeroUsize::new(1).expect("1 thread"))
-            .expect("threads");
+        let mut a_sync = Analyzer::with_options(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            *frames[0].format(),
+            crate::analysis::AnalyzerOptions {
+                threads: NonZeroUsize::new(1).expect("1 thread"),
+                ..Default::default()
+            },
+        )
+        .expect("threads");
         a_sync.measure_part(crate::analysis::MeasurementPass::FlashAndBounds);
         a_sync.enable_async_pattern_bounds(1);
         a_sync.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
@@ -17215,13 +17221,15 @@ mod tests {
 
         // Verify 3 threads (`< 4`) with `LazyRedShare` enabled stays strictly synchronous
         // with zero background worker spawned.
-        let mut a3 = Analyzer::new(
+        let mut a3 = Analyzer::with_options(
             &[OFCOM_ANNEX_1, ISO_9241_391],
             ViewingCondition::Default,
             *frames[0].format(),
+            crate::analysis::AnalyzerOptions {
+                threads: NonZeroUsize::new(3).expect("3 threads"),
+                ..Default::default()
+            },
         )
-        .expect("analyzer 3")
-        .with_threads(NonZeroUsize::new(3).expect("3 threads"))
         .expect("threads 3");
         a3.measure_part(crate::analysis::MeasurementPass::FlashAndBounds);
         a3.enable_async_pattern_bounds(1);

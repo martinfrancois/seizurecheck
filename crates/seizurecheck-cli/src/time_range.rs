@@ -10,8 +10,6 @@
 
 use std::num::NonZeroU64;
 
-use seizurecheck_core::analysis::AnalysisError;
-use seizurecheck_core::analysis::ParallelAnalyzer;
 use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{Notes, VideoInfo};
@@ -269,15 +267,12 @@ pub enum Asked {
     Positions(Positions),
 }
 
-/// Limits `analyzer` to `range`, with the margins `rule_sets` need, and gives the margins.
-pub fn limit(
-    analyzer: &mut ParallelAnalyzer,
-    range: TimeRange,
+/// `range` with the margins an analysis under `rule_sets` reads around it.
+pub fn with_margins(
+    range: Option<TimeRange>,
     rule_sets: &[RuleSet],
-) -> Result<Margins, AnalysisError> {
-    let margins = Margins::for_rule_sets(rule_sets);
-    analyzer.limit_to(range, margins)?;
-    Ok(margins)
+) -> Option<(TimeRange, Margins)> {
+    range.map(|range| (range, Margins::for_rule_sets(rule_sets)))
 }
 
 /// Why the run gives no verdict when it decoded the whole file, which ends at `end`, and the

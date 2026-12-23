@@ -14,6 +14,9 @@ one thread more than the analysis.
 
 Narrowed by [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md). Independent groups of rule sets can share the processor budget, with a bounded queue of input pictures for each group.
 
+Narrowed by [ADR 0580](0580-an-analysis-is-set-up-in-one-call.md): the number of threads is an
+option of the call that sets up the analysis.
+
 ## Context and Problem Statement
 
 The work on a frame now splits over threads, with the same result on any number of them
