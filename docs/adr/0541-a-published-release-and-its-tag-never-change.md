@@ -52,6 +52,8 @@ draft is deleted and the tag stays, because the ruleset refuses to delete it.
 * Good, because a downloaded version can be compared with the release at any later time.
 * Good, because release-please finds the tag of a given-up version. Its next pull request lists
   the commits since that tag, and `last-release-sha` is not needed.
+* Bad, because release-please opens that pull request only when a commit it lists, such as a `fix:`,
+  follows the tag. The fix of a failed build needs that type even when it changes CI alone.
 * Bad, because the notes of the release after a given-up version lack that version's changes until
   someone adds them. `docs/releasing.md` has the step.
 * Bad, because a mistake in a published file, however small, costs a new version.

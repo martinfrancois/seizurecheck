@@ -188,15 +188,29 @@ The draft release stays a draft and nobody sees it. Find the cause in the run's 
   (`gh release delete v<version> --yes`). The tag stays, because the ruleset for version tags
   refuses to delete it. That version is never published. `.release-please-manifest.json` already
   names it, so release-please's next pull request proposes the version after it and lists the
-  commits since the tag, with the fix. In the fix's pull request, write under the heading of the
-  skipped version in `CHANGELOG.md` that it was never published. Once the next release is out, put
+  commits since the tag. Give the fix a `fix:` commit, whatever it changes: release-please opens no
+  pull request when only types such as `ci:`, `build:`, `chore:` or `docs:` follow the tag. In the
+  fix's pull request, write under the heading of the skipped version in `CHANGELOG.md` that it was
+  never published. Once the next release is out, put
   the changes of the skipped version into its notes too, with
   `gh release edit v<next version> --notes-file <file>`.
 
-When only the publish job's last step failed, the release is out already. Read which of its two
-checks failed. If release immutability was off, turn it on; the setting covers later releases only,
-so the next version is the first one it protects. If a file differs from the one the run built,
-publish a correction.
+When only the publish job's last step failed, the release is out already, and a rerun stops at the
+job's first step. The log says what failed:
+
+- A file differs from the one the run built: publish a correction.
+- Release immutability was off: turn it on. The setting covers later releases only, so the next
+  version is the first one it protects. The step stopped before it compared the files.
+- The request to GitHub failed: nothing was checked.
+
+In the last two cases compare the files yourself, in an empty directory. The run keeps the files it
+built for 7 days:
+
+```sh
+gh run download <run> --repo martinfrancois/seizurecheck --name release --dir built
+gh release download v<version> --repo martinfrancois/seizurecheck --dir published
+diff -r built published    # only provenance.sigstore.json may be missing from built
+```
 
 ### Correct a published release
 
