@@ -800,6 +800,15 @@ impl VideoFile {
     }
 }
 
+/// Which picture a seek returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Landing {
+    /// The picture with the timestamp asked for.
+    At,
+    /// The picture on screen at that time: the last one with that timestamp or an earlier one.
+    OnScreenAt,
+}
+
 impl VideoFile {
     pub(crate) fn skip_for_replay(&mut self) -> bool {
         if self.first.is_some() || self.info.animated_image {
@@ -819,12 +828,21 @@ impl VideoFile {
     /// Returns `None` if seeking is not supported for this stream, if every attempt overshoots
     /// `target`, or if decoding fails.
     pub(crate) fn seek_replay_to(&mut self, target: Timestamp) -> Option<Frame> {
+        self.seek_replay(target, Landing::At)
+    }
+
+    /// Like [`Self::seek_replay_to`], returning the picture on screen at `target`. No picture
+    /// needs to have the timestamp `target` itself.
+    pub(crate) fn seek_replay_from(&mut self, target: Timestamp) -> Option<Frame> {
+        self.seek_replay(target, Landing::OnScreenAt)
+    }
+
+    fn seek_replay(&mut self, target: Timestamp, landing: Landing) -> Option<Frame> {
         // MP4/MOV indexes store DTS rather than PTS, so seeking to a presentation timestamp
         // near a keyframe with B-frame composition offset (`ctts > 0`) can land on that
         // keyframe whose first decoded presentation timestamp is past `target`. Backing off
         // by a few frames lands on the preceding keyframe.
         const BACKOFF_FRAMES: [i64; 5] = [0, 8, 64, 512, 4_096];
-        const MAX_SKIP_AFTER_SEEK: usize = 4_096;
 
         if self.info.animated_image
             || self.shown.is_some()
@@ -837,6 +855,13 @@ impl VideoFile {
         if stored_tick <= 0 {
             return None;
         }
+        // Two pictures must come before the one a search on a time ends at: a keyframe the seek
+        // lands on can share a timestamp with the picture before it. It then gets the time of the
+        // picture it repeats, which only a search for an exact time notices. That search needs one.
+        let (earlier_needed, most_skipped) = match landing {
+            Landing::At => (1, 4_096),
+            Landing::OnScreenAt => (2, 1_000),
+        };
         let stream_pts = target.pts.div_euclid(stored_tick);
         let frame_ticks = self.clock.frame_stored_ticks();
         for backoff_frames in BACKOFF_FRAMES {
@@ -852,8 +877,9 @@ impl VideoFile {
             // so a seek landing on a keyframe that shares a timestamp with the preceding frame
             // backs off instead of returning the wrong picture.
             let mut overshot = false;
-            let mut landed_before = false;
-            for _ in 0..=MAX_SKIP_AFTER_SEEK {
+            // The picture before the newest one, with the clock before it.
+            let mut on_screen = None;
+            for earlier in 0..=most_skipped {
                 let source = self.source.as_mut()?;
                 let picture = source.next_picture().ok()??;
                 self.check_unchanged(&picture).ok()?;
@@ -861,18 +887,26 @@ impl VideoFile {
                 let stored = self.stored_time(facts).ok()?;
                 let mut clock = self.clock.clone();
                 let pts = clock.stamp(stored).ok()?;
-                if pts > target.pts || (!landed_before && pts == target.pts) {
+                let past = pts > target.pts && landing == Landing::At;
+                if past || (earlier < earlier_needed && pts >= target.pts) {
                     overshot = true;
                     break;
                 }
-                if pts == target.pts {
-                    return match self.frame(&picture, false) {
-                        Ok(Some(decoded)) => Some(decoded.frame),
-                        _ => None,
-                    };
+                if pts > target.pts {
+                    // The next picture was read to tell that `held` is on screen until then.
+                    let (held, clock_before) = on_screen?;
+                    self.clock = clock_before;
+                    self.pass_frames -= 1;
+                    self.decoded_pictures -= 1;
+                    let held = self.frame(&held, false).ok()??;
+                    self.first = Some(self.frame(&picture, false).ok()??);
+                    return Some(held.frame);
                 }
-                landed_before = true;
-                self.clock = clock;
+                if pts == target.pts {
+                    return Some(self.frame(&picture, false).ok()??.frame);
+                }
+                let clock_before = std::mem::replace(&mut self.clock, clock);
+                on_screen = (landing == Landing::OnScreenAt).then_some((picture, clock_before));
                 self.pass_frames += 1;
                 self.decoded_pictures += 1;
             }

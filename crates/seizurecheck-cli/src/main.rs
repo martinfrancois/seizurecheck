@@ -10,6 +10,7 @@ mod arguments;
 mod decoder;
 mod displays;
 mod mapping;
+mod marks;
 mod memory;
 mod no_verdict;
 mod presentation;

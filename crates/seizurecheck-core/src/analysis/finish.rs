@@ -547,7 +547,7 @@ impl ReliedOn {
 mod tests {
     use super::{flashes_of_the_failure, flashes_of_the_tier, is_about_the_flashes};
     use crate::analysis::result::{
-        Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
+        Failure, FrameArea, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
     };
     use crate::flash::counting::Bounds;
     use crate::frame::{TimeBase, Timestamp};
@@ -598,6 +598,10 @@ mod tests {
             area_pixels: 4,
             region_pixels: 4,
             bounds: BOUNDS,
+            at_start: FrameArea {
+                area_pixels: 4,
+                bounds: BOUNDS,
+            },
             window: None,
             focus: None,
             balanced_transitions: None,

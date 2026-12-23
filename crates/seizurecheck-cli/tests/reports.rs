@@ -2720,7 +2720,9 @@ fn assert_picture_stored_on_its_side_matches_upright(
     assert_eq!(code, exit_code, "{upright_file}");
     // Still frames for each failure, so a fail compares stills.
     let failures = stills_of_report(&upright);
-    assert_eq!(upright_stills.len(), failures, "{upright_file}");
+    let page = fs::read_to_string(directory.join(format!("{upright_file}.html")))
+        .expect("the HTML report exists");
+    assert_eq!(stills_in(&page), failures, "{upright_file}");
     assert_eq!(failures == 0, !verdicts_as_shown.contains(&"fail"));
     assert_eq!(
         (&upright["video"]["width"], &upright["video"]["height"]),
@@ -3263,10 +3265,7 @@ fn json_and_html_go_to_files_and_the_summary_to_standard_output() {
             "the HTML report holds {forbidden}"
         );
     }
-    assert_eq!(
-        html.matches("data:image/png;base64,").count(),
-        stills_of_report(&report)
-    );
+    assert_eq!(stills_in(&html), stills_of_report(&report));
 }
 
 #[test]
@@ -3296,8 +3295,9 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
-    // The first and the last frame of the one failure.
-    assert_eq!(html.matches("data:image/png;base64,").count(), 2);
+    // The first and the last frame of the one failure, and its marked picture between them.
+    assert_eq!(stills_in(&html), 2);
+    assert_eq!(html.matches("data:image/png;base64,").count(), 3);
     assert!(
         html.contains(r#"<svg viewBox="0 0 960 540""#),
         "no 960 x 540 still"
@@ -3312,6 +3312,23 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
     let inside = still.pixel(500, 270);
     assert!(inside == BLACK || inside == WHITE, "{inside:?}");
     assert_eq!(still.pixel(100, 50), GREY);
+    // Every pixel of the square flashed, and none around it.
+    let marked = decode_nth_still(&html, 1);
+    assert_eq!((marked.width, marked.height), (960, 540));
+    for (column, row, over) in [
+        (200, 100, true),
+        (699, 399, true),
+        (199, 100, false),
+        (700, 399, false),
+        (500, 99, false),
+    ] {
+        let pixel = marked.pixel(column, row);
+        assert_eq!(pixel == WHITE, over, "{column}, {row}: {pixel:?}");
+    }
+    assert!(
+        html.contains("in white: 600,000 pixels, 28.9% of the frame, each with at least 7"),
+        "the caption does not count the pixels of the video"
+    );
 }
 
 /// The grey of the corner block of frame `index` in
@@ -3360,7 +3377,10 @@ fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
     // An animated image has no frame numbers, so the times give the frames: the failure runs
     // from frame 7 to frame 53, past frame 40, where the square stops flashing.
     assert_eq!(
-        (&failure["start"]["numerator"], &failure["start"]["denominator"]),
+        (
+            &failure["start"]["numerator"],
+            &failure["start"]["denominator"]
+        ),
         (&Value::from(35_000), &Value::from(100_000)),
         "{failure}"
     );
@@ -3375,7 +3395,7 @@ fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
         .nth(1)
         .and_then(|card| card.split("</article>").next())
         .expect("a failure card");
-    assert_eq!(card.matches("data:image/png;base64,").count(), 2, "{card}");
+    assert_eq!(card.matches("data:image/png;base64,").count(), 3, "{card}");
     assert!(
         card.contains("First frame at 0:00.35, flash area outlined"),
         "{card}"
@@ -3385,16 +3405,165 @@ fn a_failure_longer_than_a_second_shows_its_first_and_its_last_frame() {
         "{card}"
     );
     let first = decode_nth_still(card, 0);
-    let last = decode_nth_still(card, 1);
+    let marked = decode_nth_still(card, 1);
+    let last = decode_nth_still(card, 2);
     assert_eq!(first.pixel(4, 4), frame_marker(7));
     assert_eq!(last.pixel(4, 4), frame_marker(53));
-    // Both stills outline the same flash area.
+    // The square flashed and is white. The rest of the first frame is there, darkened.
+    let caption = "The first frame, 0:00.35, darkened, with the pixels over the limit in white: \
+                   6,400 pixels, 41.6% of the frame, each with at least 7 luminance transitions in \
+                   the second up to this frame";
+    assert!(
+        card.contains(&format!("aria-label=\"{caption}\""))
+            && card.contains(&format!("<figcaption>{caption}</figcaption>")),
+        "{card}"
+    );
+    for row in 0..96 {
+        for column in 0..160 {
+            let flashed = (30..130).contains(&column) && (16..80).contains(&row);
+            let pixel = marked.pixel(column, row);
+            assert_eq!(pixel == WHITE, flashed, "{column}, {row}: {pixel:?}");
+            assert!(flashed || pixel[0] <= 0x59, "{column}, {row}: {pixel:?}");
+        }
+    }
+    let darkened = u16::from(frame_marker(7)[0]) * 0x59 / 255;
+    assert_eq!(marked.pixel(4, 4).map(u16::from), [darkened; 3]);
+    // Every picture outlines the same flash area.
     assert_eq!(
         card.matches(r#"<rect class="outline-outer" x="30" y="16" width="100" height="64"/>"#)
             .count(),
-        2,
+        3,
         "{card}"
     );
+}
+
+/// The cards of the failures in `html`, in order.
+fn failure_cards(html: &str) -> Vec<&str> {
+    html.split("<article class=\"card failure\">")
+        .skip(1)
+        .filter_map(|card| card.split("</article>").next())
+        .collect()
+}
+
+#[test]
+fn the_first_three_failures_have_a_marked_picture_and_the_next_one_says_why_not() {
+    let directory = scratch("the_first_three_failures_have_a_marked_picture");
+    let video = directory.join("four-bursts.apng");
+    // Four bursts of half a second, two seconds apart, each on a larger part of the frame. The
+    // animation starts over, so the first two bursts are checked twice.
+    let grey = Picture::filled(160, 96, GREY);
+    let frames: Vec<Picture> = (0u32..200)
+        .map(|index| {
+            let (burst, frame) = (index / 50, index % 50);
+            let square = if frame < 10 && frame % 2 == 1 {
+                WHITE
+            } else {
+                BLACK
+            };
+            grey.clone()
+                .with_rectangle((0, 0, 60 + 20 * burst, 80), square)
+        })
+        .collect();
+    write_apng(&video, 20, frames.iter());
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let cards = failure_cards(&html);
+    assert_eq!(cards.len(), 6, "{html}");
+    let why_not = "No pixels are marked: seizurecheck marks them for the first 3 failures of each \
+                   rule set whose pixels it can mark.";
+    for (card, pixels) in cards.iter().zip(["4,800", "6,400", "8,000"]) {
+        assert!(
+            card.contains(&format!("in white: {pixels} pixels")),
+            "{card}"
+        );
+        assert!(!card.contains("No pixels are marked"), "{card}");
+    }
+    for card in &cards[3..] {
+        assert!(card.contains(why_not), "{card}");
+        assert!(!card.contains("in white:"), "{card}");
+    }
+}
+
+#[test]
+fn a_picture_held_for_long_before_the_flashes_is_part_of_the_second_count() {
+    let directory = scratch("a_picture_held_for_long_before_the_flashes");
+    let video = directory.join("held.apng");
+    // The change from the held picture is the first transition of the failure, and the picture
+    // came on longer ago than the second count looks back.
+    let mut apng = Apng::create(&video, 160, 96, 32, 20);
+    let grey = Picture::filled(160, 96, GREY);
+    let square = |colour| grey.clone().with_rectangle((0, 0, 100, 80), colour);
+    apng.push_for(&square(BLACK), (10, 1));
+    for index in 0..30 {
+        let flashes = index < 8 && index % 2 == 0;
+        apng.push(&square(if flashes { WHITE } else { BLACK }));
+    }
+    apng.push_for(&square(BLACK), (10, 1));
+    apng.finish();
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "itu-r-bt1702-3".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        video.as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let card = failure_cards(&html)[0];
+    assert!(card.contains("First frame at 0:10.30"), "{card}");
+    assert!(card.contains("in white: 8,000 pixels"), "{card}");
+}
+
+#[test]
+fn a_failure_for_scene_changes_says_that_no_pixels_are_marked() {
+    let directory = scratch("a_failure_for_scene_changes_says_that_no_pixels_are_marked");
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--standard".as_ref(),
+        "nhk-jba-2020".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        flashing_video().as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let scene_changes: Vec<&str> = failure_cards(&html)
+        .into_iter()
+        .filter(|card| card.contains("<h3>Scene changes"))
+        .collect();
+    assert_ne!(scene_changes.len(), 0, "{html}");
+    for card in scene_changes {
+        assert!(
+            card.contains(
+                "No pixels are marked: scene changes are counted over the whole picture."
+            ),
+            "{card}"
+        );
+        assert!(!card.contains("in white:"), "{card}");
+    }
+}
+
+/// How many still frames `html` shows. A marked picture has another caption.
+fn stills_in(html: &str) -> usize {
+    ["First frame at ", "Last frame at ", "Frame at "]
+        .iter()
+        .map(|caption| html.matches(&format!("<figcaption>{caption}")).count())
+        .sum()
 }
 
 fn decode_still(html: &str) -> Picture {
@@ -3406,7 +3575,13 @@ fn decode_still(html: &str) -> Picture {
 fn stills_of<'a>(failures: impl IntoIterator<Item = &'a Value>) -> usize {
     failures
         .into_iter()
-        .map(|failure| if failure["start"] == failure["end"] { 1 } else { 2 })
+        .map(|failure| {
+            if failure["start"] == failure["end"] {
+                1
+            } else {
+                2
+            }
+        })
         .sum()
 }
 
@@ -3733,10 +3908,7 @@ fn every_pattern_failure_found_in_the_fields_names_its_source_field() {
         assert_eq!(identity["still"], identity["first"]);
     }
     let html = fs::read_to_string(html_path).unwrap();
-    assert_eq!(
-        html.matches("data:image/png;base64,").count(),
-        stills_of(failures)
-    );
+    assert_eq!(stills_in(&html), stills_of(failures));
     assert!(html.contains("source picture"));
     // The still of a failure found in the fields replays the fields.
     let still = decode_nth_still(&html, first_in_fields);
@@ -3916,10 +4088,7 @@ fn a_run_writes_the_html_report_without_being_asked_and_names_it() {
     let html = fs::read_to_string(working.join("flashing.apng.seizurecheck.html"))
         .expect("the automatic HTML report exists");
     assert!(html.starts_with("<!DOCTYPE html>"), "{}", &html[..40]);
-    assert_eq!(
-        html.matches("data:image/png;base64,").count(),
-        stills_of_report(&json_file(&json_path))
-    );
+    assert_eq!(stills_in(&html), stills_of_report(&json_file(&json_path)));
     assert_eq!(entries(&working), ["flashing.apng.seizurecheck.html"]);
 }
 

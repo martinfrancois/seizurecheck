@@ -326,7 +326,8 @@ fn covering_stretch<'a>(
 mod tests {
     use super::{Joining, Span, larger_count, warnings};
     use crate::analysis::result::{
-        CountKind, CountStretch, Failure, FrameTime, LenientOutcome, Limit, Warning, WarningKind,
+        CountKind, CountStretch, Failure, FrameArea, FrameTime, LenientOutcome, Limit, Warning,
+        WarningKind,
     };
     use crate::flash::balance::BalancedTransitions;
     use crate::flash::counting::Bounds;
@@ -369,6 +370,10 @@ mod tests {
             area_pixels: 4,
             region_pixels: 4,
             bounds,
+            at_start: FrameArea {
+                area_pixels: 4,
+                bounds,
+            },
             window: None,
             focus: None,
             balanced_transitions: Some(BalancedTransitions {

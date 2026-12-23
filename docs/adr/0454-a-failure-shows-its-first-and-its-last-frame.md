@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-12-20
+date: 2026-12-23
 decision-makers: [implementing coding agent]
 consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
@@ -15,30 +15,41 @@ The HTML report showed one still per failure, its first frame
 several seconds, an editor sees where it starts, not where it ends or what the picture looks like
 by then. Harding FPA's certificate shows the first and the last image of each failed sequence, as
 [issue 457](https://github.com/martinfrancois/seizurecheck/issues/457) records. Which frames does
-a failure show, how does the report tell them apart, and what does reading the last frame cost?
+a failure show, how does the report tell them apart, and where does the last frame come from
+without a long file being read twice?
 
 ## Decision Drivers
 
 * A still must show the frame the analysis read at that time, never another (ADR 0108).
 * Memory during the analysis must not grow with the length of the video.
+* A video without a failure, and a run without an HTML report, must cost nothing extra.
 * The report crate's interface for stills should not change for callers that pass one still.
 * The caption must say which frame a still is, in text, since the image alone cannot.
 
 ## Considered Options
 
-* The last frame as a second still, read after the analysis
-* The last frame kept while the analysis runs
+* The last frame kept while the analysis runs, when a failure closes
+* The last frame read after the analysis
 * The first frame only
 
 ## Decision Outcome
 
-Chosen option: "The last frame as a second still, read after the analysis", because it needs no
-memory during the analysis and no change to the core, and its cost is decoding with `--html`
-alone.
+Chosen option: "The last frame kept while the analysis runs, when a failure closes", because the
+analysis already holds its 32 most recent frames for the first stills, and a failure's last frame
+is still among them when the failure closes. No frame is copied, scaled or decoded for it before
+that.
 
 * A failure whose last frame is another frame than its first shows two stills, the first frame
   and then the last frame. A failure of one frame shows that frame once. The last frame is the
   frame at the failure's end time, the `end` of the failure in the JSON report.
+* A flash failure's last frame goes the way of its first
+  ([ADR 0393](0393-keep-thumbnails-for-the-html-report.md)): when the failure closes, or at the
+  end of the frames for one that is still open, the frame is handed to the thumbnail workers.
+  The same limit on the kept thumbnails holds for both.
+* A pattern's last frame, and any other still no thumbnail holds, comes from the second reading,
+  which seeks to it where the gap allows
+  ([ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md)). The pattern check settles the
+  end of a pattern after its frames have left the recent ones.
 * Both stills outline the same rectangle: the display focus, the window, the flash area or the
   pattern of the failure. That rectangle belongs to the failure. The flash area holds the flash
   area of every frame of the span, and the display focus stays where it is while the failure goes
@@ -50,28 +61,24 @@ alone.
 * For a failure found in the fields, the last still's caption names the source picture, field
   and presentation sample of the failure's `last` sample. A still at neither the `still` sample
   nor the `last` sample is refused, as a still at another time was before.
-* The thumbnails the analysis keeps cover flash and pattern starts
-  ([ADR 0393](0393-keep-thumbnails-for-the-html-report.md)), so every last frame comes from the
-  second reading, which seeks to it where the gap allows
-  ([ADR 0397](0397-keyframe-seeking-replay-and-still-capture.md)).
-* The optional tint of the pixels over the count, which issue 457 also proposes, is not part of
-  this decision. It needs a mask from the core at the first frame of every rule set and has its
-  own contrast and caption questions.
 
 ### Consequences
 
 * Good, because the report shows where a failure ends and what is on screen then, without
   opening the video.
-* Good, because no caller of the report crate changes and the JSON report keeps its fields.
-* Bad, because a file whose failures all start at cached thumbnails is now read a second time
-  with `--html`, up to the last frame of its last failure.
-* Bad, because the HTML report holds up to twice as many images, so it is larger.
+* Good, because the last frame of a flash failure needs no second reading of the file.
+* Good, because the JSON report keeps its fields.
+* Bad, because the HTML report holds up to twice as many still frames, and each takes the time to
+  scale and encode it.
+* Bad, because a file with a pattern failure is read again near the pattern's last frame.
 * Neutral, because a caller that passes a still at a failure's end time gets the caption "Last
   frame" whether it meant one or not.
 
 ### Confirmation
 
-`a_failure_longer_than_a_second_shows_its_first_and_its_last_frame` in
+`feed_with_arc_pictures_hands_out_the_first_and_the_last_frame_of_each_flash_failure` in
+`crates/seizurecheck-core/src/analysis/parallel.rs` checks that the analysis hands out both frames
+and few others. `a_failure_longer_than_a_second_shows_its_first_and_its_last_frame` in
 `crates/seizurecheck-cli/tests/reports.rs` checks both stills, their captions and that the last
 one is the frame at the failure's end. `names_the_first_and_the_last_frame_of_a_failure` and
 `calls_the_still_of_a_failure_of_one_frame_a_frame` in `crates/seizurecheck-report/tests/html.rs`
@@ -82,23 +89,23 @@ failure's last still. `a_failure_shows_its_first_frame_and_its_last_when_that_is
 
 ## Pros and Cons of the Options
 
-### The last frame as a second still, read after the analysis
+### The last frame kept while the analysis runs, when a failure closes
 
-`wanted_stills` in `crates/seizurecheck-cli/src/run.rs` asks for the failure's end frame next to
-its first frame, and the existing second reading supplies it.
+The analysis looks at the failures that are open or closed last after each frame, as it did for
+their starts, and hands out the frame at a new end.
 
-* Good, because it reuses the reading that already checks each frame's timestamp.
-* Good, because memory during the analysis stays as it was.
-* Bad, because the second reading now always reaches the end of the last failure.
+* Good, because the frame is already in memory, so it costs a shared reference.
+* Good, because the kept pictures stay within the bound ADR 0393 set.
+* Bad, because the analysis looks for ends as well as starts. That is a comparison of two frame
+  numbers per limit and frame, and only when stills are wanted.
 
-### The last frame kept while the analysis runs
+### The last frame read after the analysis
 
-The analysis scales and keeps a thumbnail of each frame that may turn out to end a failure.
+The CLI asks the second reading of ADR 0108 for every last frame.
 
-* Bad, because a failure's last frame is known only after the frames that follow it, so every
-  frame of an open failure would have to be scaled and kept until the failure closes.
-* Bad, because scaling costs time for every picture, also those later dropped, as ADR 0393 found
-  for the first frames.
+* Good, because the core does not change.
+* Bad, because no thumbnail holds a last frame, so every file with a failure of more than one
+  frame is read again. Measurements of this option are under "More Information".
 
 ### The first frame only
 
@@ -109,4 +116,18 @@ The report stays as ADR 0108 left it.
 
 ## More Information
 
-MEASUREMENT
+Measured on 2026-12-23 with a generated file of 5,350 frames at 1280 by 720 and 87 failures under
+the six rule sets, the last one near the end of the file. The table counts work, since other work
+on the machine moved the times by a third and more.
+
+| Build | Pictures decoded | Still frames in the report | PNG images encoded |
+| --- | ---: | ---: | ---: |
+| First frame only | 5,349 | 87 | 32 |
+| Last frame read after the analysis | 6,307 | 174 | 54 |
+| Last frame kept during the analysis | 5,349 | 174 | 54 |
+
+The third row is the measured build less the marked pictures of
+[ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md), whose 790
+decoded and 18 encoded pictures that record counts. An earlier measurement of the second row, on
+a quieter machine, found 9.9% and 12.2% more elapsed time than the first.
+[Performance](../performance.md#pictures-of-the-html-report) has the commands.

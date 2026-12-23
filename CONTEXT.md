@@ -610,3 +610,8 @@ One decoded frame from a failure, its first or its last, shown in the HTML repor
 with the flash area outlined. A failure of more than one frame has two. The report never shows
 motion.
 _Avoid_: Screenshot, thumbnail, preview
+
+**Marked picture**:
+The first frame of a failure in dark grey, with the pixels over the limit at that frame in white. The
+HTML report shows it between the still frames, or says why the failure has none.
+_Avoid_: Overlay, heat map, mask, tint
