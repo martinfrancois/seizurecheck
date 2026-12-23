@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Succeeds when every file changed between two commits is Markdown, so that the CI run needs its
-# Linux parts only. Fails in every other case, and then every platform runs. See
-# docs/adr/0462-a-change-of-markdown-alone-is-checked-on-linux-only.md
+# Succeeds when every file changed between two commits is Markdown with a plain name, so that the
+# CI run needs its Linux parts only. Fails in every other case, and then every platform runs. See
+# docs/adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md
 #
 # Usage: ci/docs-only.sh <base commit> <head commit>
 # Needs GITHUB_REPOSITORY and a gh that is signed in.
@@ -22,9 +22,12 @@ if [ "$count" -eq 0 ] || [ "$count" -ge 300 ]; then
   exit 1
 fi
 
-other="$(jq -r '.[] | select(endswith(".md") | not)' <<<"$files")"
+# Only the Windows job would notice a name that Windows refuses, such as `a:b.md` or `aux.md`, so
+# a name counts only when it holds plain characters, no reserved word and no folder ending in a dot.
+other="$(jq -r '.[] | select((test("\\A[A-Za-z0-9_./-]+\\.md\\z")
+  and (test("(\\A|/)(aux|con|nul|prn|com[0-9]|lpt[0-9])[./]|\\./"; "i") | not)) | not)' <<<"$files")"
 if [ -n "$other" ]; then
-  printf 'Every platform runs, because these changed files are not Markdown:\n%s\n' "$other" >&2
+  printf 'Every platform runs, because of these changed files:\n%s\n' "$other" >&2
   exit 1
 fi
 

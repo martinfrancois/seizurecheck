@@ -43,6 +43,15 @@ changed() {
   done
 }
 
+@test "a Markdown file whose name Windows may refuse runs every platform" {
+  for other in docs/a:b.md docs/aux.md docs/Com1.notes.md nul/a.md 'docs/a?.md' docs/dir./a.md; do
+    changed README.md "$other"
+    run --separate-stderr bash "$script" base head
+    [ "$status" -ne 0 ]
+    [[ $stderr == *"$other"* ]]
+  done
+}
+
 @test "a source file renamed to a Markdown file runs every platform" {
   COMPARED='{"files": [{"filename": "docs/lib.md", "previous_filename": "xtask/src/lib.rs"}]}'
   run --separate-stderr bash "$script" base head

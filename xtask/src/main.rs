@@ -1085,15 +1085,18 @@ mod tests {
     fn a_change_of_markdown_alone_runs_its_parts_on_linux_only() {
         // The two other required checks pass without a part, and they record no tree, so a run that
         // skipped a platform never counts as a run of it. See
-        // docs/adr/0462-a-change-of-markdown-alone-is-checked-on-linux-only.md
+        // docs/adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md
         let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
             .expect("the CI workflow is readable");
         let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
         let jobs = &workflow["jobs"];
-        // A run by hand checks every platform, whatever changed.
+        // A run by hand checks every platform, whatever changed. So does a pull request onto another
+        // branch: pointed at main later, it brings that branch's code and starts no new run.
         assert_eq!(
             jobs["docs-only"]["if"].as_str(),
-            Some("github.event_name != 'workflow_dispatch'")
+            Some(
+                "github.event_name == 'push' || github.event.pull_request.base.ref == github.event.repository.default_branch"
+            )
         );
         let exclude = jobs["part"]["strategy"]["matrix"]["exclude"]
             .as_str()

@@ -68,9 +68,11 @@ jobs:
   docs-only:
     # A change of Markdown alone gives the same result on every platform, so it runs its Linux
     # parts only and does not wait for macOS and Windows. A run by hand checks every platform. See
-    # docs/adr/0462-a-change-of-markdown-alone-is-checked-on-linux-only.md
+    # docs/adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md
     name: Find out whether only Markdown changed
-    if: github.event_name != 'workflow_dispatch'
+    # A pull request onto another branch runs every platform. Pointed at main later, it would bring
+    # that branch's code, start no new run and keep these checks.
+    if: github.event_name == 'push' || github.event.pull_request.base.ref == github.event.repository.default_branch
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -118,12 +120,11 @@ jobs:
         # The remainder holds the unit tests of the core, the test program slowest to compile. See
         # docs/adr/0411-the-unit-tests-of-the-core-run-in-a-part-of-their-own-on-every-platform.md
         part: &parts [0, 1, 2, 3, remainder]
-        # The condition reads the repository's visibility. On the public
-        # repository it excludes nothing, so all three run on every event. On
-        # a private one every hosted minute counts against a small monthly
-        # allowance, macOS and Windows at a multiple of the Linux rate, so
-        # those two would run only when someone starts the workflow by hand.
-        # See
+        # The first condition reads the repository's visibility. On the public
+        # repository it excludes nothing. On a private one every hosted minute
+        # counts against a small monthly allowance, macOS and Windows at a
+        # multiple of the Linux rate, so those two would run only when someone
+        # starts the workflow by hand. See
         # docs/adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md
         # The second condition leaves the same two out when only Markdown changed.
         # On a push to public main the native macOS matrix below starts after these jobs.
@@ -218,7 +219,8 @@ jobs:
 
   main-macos:
     # A main push that follows a PR leaves the five macOS runners available to the next PR
-    # while its own Linux and Windows parts run. Every push keeps its native checks.
+    # while its own Linux and Windows parts run. Every push that changes more than
+    # Markdown keeps its native checks, here or in the run it reuses.
     name: Part ${{ matrix.part }} on ${{ matrix.os }}
     needs: [passed-run, docs-only, part]
     if: ${{ !cancelled() && !needs.passed-run.outputs.run && needs.docs-only.outputs.docs_only != 'true' && github.event_name == 'push' && github.event.repository.visibility == 'public' }}
@@ -263,7 +265,7 @@ jobs:
       # no part ran here, and no artifact may say that this platform passed the tree.
       - name: Say that ${{ matrix.os }} was skipped
         if: ${{ matrix.os != 'ubuntu-24.04' && needs.docs-only.outputs.docs_only == 'true' }}
-        run: echo "Only Markdown changed, so the parts ran on Linux only. See ADR 0462."
+        run: echo "Only Markdown changed, so this platform needs no part. See ADR 0464."
 
       # Every part that `ci/check.sh parts` names must have passed on this platform, in the
       # latest attempt of each job. A part missing from the matrix above fails here too. On a

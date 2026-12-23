@@ -92,7 +92,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
 | Workflow lint | `actionlint` |
 | Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the decoder fixture generator, the Trace vendoring script, the release installer and the three scripts of the README's demo |
-| CI scripts: issue handling, test parts, platform checks, run reuse and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
+| CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all check` |
@@ -169,11 +169,13 @@ The repository is public, so GitHub runs these jobs at no cost:
   the jobs or omits a part or its conclusion, the script waits ten seconds between reads, up
   to seven reads in all. A failed or cancelled part fails the check immediately. The check
   passes only when one complete response shows that every required part succeeded.
-- When a pull request or a push changes Markdown files alone, only the Linux parts run.
+- When a pull request onto `main` or a push to it changes Markdown files alone, only the Linux
+  parts run.
   `ci/docs-only.sh` decides it, and `Check on macos-15` and `Check on windows-2025` pass without a part
-  (martinfrancois's request of 2026-12-23). Any other file, a fault in the lookup or a run by hand
-  gets all three platforms. Don't cancel jobs by hand for this: a cancelled part fails its check.
-  [ADR 0462](../adr/0462-a-change-of-markdown-alone-is-checked-on-linux-only.md)
+  (martinfrancois's request of 2026-12-23). Any other file, a name Windows may refuse, a fault in the
+  lookup, a pull request onto another branch or a run by hand gets all three platforms. Don't
+  cancel jobs by hand for this: a cancelled part fails its check.
+  [ADR 0464](../adr/0464-a-change-of-markdown-alone-is-checked-on-linux-only.md)
 - A push to `main` first looks for a run of a pull request, or a run by hand, that passed all
   three platforms on the same tree. `ci/passed-run.sh` finds it through the artifact
   `passed-<os>-<tree>` that each passing `Check on <os>` job saves. When one exists, the push
