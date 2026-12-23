@@ -6,11 +6,11 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
-    CountStretch, Curve, DarkerStateShare, EmptyFrameSlots, EvidenceNote, Failure, FailureKind,
-    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
-    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still, StillImage,
-    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning,
-    WarningKind, Window, WindowSize,
+    CountStretch, Curve, DarkerStateShare, DroppedPictures, EmptyFrameSlots, EvidenceNote, Failure,
+    FailureKind, FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number,
+    PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still,
+    StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition,
+    Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -58,6 +58,7 @@ pub fn video() -> Video {
         empty_frame_slots: None,
         unstated_length: None,
         start_left_out: None,
+        dropped_pictures: None,
     }
 }
 
@@ -67,6 +68,17 @@ pub fn video() -> Video {
 /// the examples written from it with the reports the command writes.
 pub fn not_checked() -> Vec<String> {
     vec!["some flashes on an object that moves across the picture".to_owned()]
+}
+
+/// Pictures dropped at 0.36 s, and up to 0.72 s where there are more places than one.
+pub fn dropped_pictures(count: u64, places: u64) -> DroppedPictures {
+    let at = |frame| Time::new(frame, NonZeroU64::new(25).expect("above 0"));
+    DroppedPictures {
+        count,
+        places,
+        first: at(9),
+        last: at(if places == 1 { 9 } else { 18 }),
+    }
 }
 
 /// Nine slots of 25 frames per second without a frame, from 0.36 s to 0.68 s.

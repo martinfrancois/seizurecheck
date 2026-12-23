@@ -401,6 +401,10 @@ pub struct Video {
     /// about it, and every time of the report counts from the first frame after it. Null when
     /// the analysis is known to start at the start of the video.
     pub start_left_out: Option<StartLeftOut>,
+    /// The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after
+    /// the first, as where a file joins two recordings. The verdicts say nothing about them. Null
+    /// when it dropped none there, and for any other codec.
+    pub dropped_pictures: Option<DroppedPictures>,
 }
 
 /// The timecode a file states for its first frame, and how the report counts on from it. Why:
@@ -491,6 +495,23 @@ pub struct EmptyFrameSlots {
     /// Where the first slot that holds no frame starts.
     pub first: Time,
     /// Where the last slot that holds no frame starts, the same as `first` for one slot.
+    pub last: Time,
+}
+
+/// The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after the
+/// first: leading pictures that can predict from pictures before that place, and pictures that still
+/// waited to be shown when it came. Why:
+/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
+pub struct DroppedPictures {
+    /// How many pictures were dropped.
+    pub count: u64,
+    /// At how many places.
+    pub places: u64,
+    /// The time of the first frame after the first of these places, or of the last frame where
+    /// none comes after it.
+    pub first: Time,
+    /// The same for the last of these places, equal to `first` for one place.
     pub last: Time,
 }
 

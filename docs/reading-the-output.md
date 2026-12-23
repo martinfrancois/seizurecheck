@@ -133,7 +133,9 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
 answer, when you check a [time range](#checking-a-time-range). "Left out" is there when
-seizurecheck could not analyse the [start of a recording](#a-recording-that-starts-inside-a-stream).
+seizurecheck could not analyse the [start of a recording](#a-recording-that-starts-inside-a-stream),
+or where FFmpeg dropped pictures inside [a file that joins two
+recordings](#a-file-that-joins-two-recordings).
 "Video" gives how many frames
 seizurecheck measured and how long they last, for an animated image
 [the lengths of the file and of the loop](#times-of-an-animated-image), the frame size, the frame rate, whether the frames
@@ -992,6 +994,17 @@ Why:
 [ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md)
 and
 [ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md).
+
+### A file that joins two recordings
+
+Where an HEVC video goes on with a new sequence in the middle of the file, as where a file joins two
+recordings, FFmpeg can drop pictures without a message: some that predict from pictures before that
+place, and some that still waited to be shown. seizurecheck counts them. The summary says next to "Left
+out" how many there are and the time of the first frame after them, the HTML report says it under the
+counts, and the JSON report has it in `video.dropped_pictures`. The verdicts say nothing about these
+pictures, and a player may show them. With `--from`, the count still starts at the start of the video.
+To cover them, check the recordings one by one. Why:
+[ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md).
 
 ### A recording that stops inside a packet
 

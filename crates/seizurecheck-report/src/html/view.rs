@@ -14,11 +14,11 @@ use super::format;
 use super::marks::{self, Mark};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
-    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, EmptyFrameSlots,
-    Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number, PatternFound,
-    PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION,
-    StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength, Verdict, Video,
-    ViewingCondition, Warning, WarningKind, WindowSize,
+    Area, Comparison, CountEffect, CountLimit, CountScope, CountStretch, Curve, DroppedPictures,
+    EmptyFrameSlots, Failure, FailureKind, FoundIn, Interpretation, Limit, Measurement, Number,
+    PatternFound, PhotometricModel, Quantity, Region, Report, RuleSetKind, RuleSetResult,
+    SCHEMA_VERSION, StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength,
+    Verdict, Video, ViewingCondition, Warning, WarningKind, WindowSize,
 };
 
 /// The Git reference the links into the repository point at, so the report can link each
@@ -72,6 +72,7 @@ pub(crate) struct Page {
     interpretations: String,
     time_range: Option<String>,
     start_left_out: Option<String>,
+    dropped_pictures: Option<String>,
     empty_frame_slots: Option<String>,
     unstated_length: Option<String>,
     not_covered: NotCovered,
@@ -305,6 +306,10 @@ impl Page {
                 .start_left_out
                 .as_ref()
                 .map(|start| format!("Left out: {}", start_left_out_note(start))),
+            dropped_pictures: report.video.dropped_pictures.as_ref().map(|dropped| {
+                let note = dropped_pictures_note(dropped, report.time_range.is_some());
+                format!("Left out: {note}")
+            }),
             empty_frame_slots: report
                 .video
                 .empty_frame_slots
@@ -412,6 +417,57 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
          slot lost its frame, or shows the frame before it for longer. A file can lose a frame \
          and still decode without an error, and a lost frame can be one that flashes, so a pass \
          says nothing about these slots."
+    )
+}
+
+/// The note on the pictures FFmpeg dropped inside a video, to follow "Left out". `in_range` says
+/// whether the verdicts cover a time range of the video alone.
+pub(crate) fn dropped_pictures_note(dropped: &DroppedPictures, in_range: bool) -> String {
+    let one = dropped.count == 1;
+    let pictures = if one {
+        "1 picture".to_owned()
+    } else {
+        format!("{} pictures", format::grouped(dropped.count))
+    };
+    let at = if dropped.places == 1 {
+        format!(
+            "at {}, where the video goes on with a new sequence",
+            format::time(dropped.first)
+        )
+    } else {
+        format!(
+            "at {} places where the video goes on with a new sequence, the first at {} and the last \
+             at {}",
+            format::grouped(dropped.places),
+            format::time(dropped.first),
+            format::time(dropped.last)
+        )
+    };
+    let (them, what) = if one {
+        (
+            "it",
+            "It predicts from a picture before that place or still waited",
+        )
+    } else if dropped.places == 1 {
+        (
+            "them",
+            "They predict from pictures before that place or still waited",
+        )
+    } else {
+        (
+            "them",
+            "They predict from pictures before such a place or still waited",
+        )
+    };
+    let counted = if in_range {
+        " The count starts at the start of the video, not at the start of the time range."
+    } else {
+        ""
+    };
+    format!(
+        "{pictures} that FFmpeg dropped {at}, as a file has where it joins two recordings. {what} \
+         to be shown when it came. A player may show {them}, and the verdicts say nothing about \
+         {them}.{counted}"
     )
 }
 
