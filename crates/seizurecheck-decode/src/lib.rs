@@ -5,7 +5,8 @@
 //! container and the stream say, and iterating gives each frame as a
 //! [`seizurecheck_core::frame::Frame`] with an exact integer timestamp and the colour description
 //! the samples are stored with. The samples are the decoder's own: nothing here converts a
-//! colour or changes a size.
+//! colour. Where the pictures of a video differ in size, the smaller ones are enlarged by repeating
+//! whole columns and rows, and no other size changes.
 //!
 //! Decoding is done by FFmpeg, built without encoders and linked into the program. No type of
 //! FFmpeg appears in this interface, and all the unsafe code that calls it is in one private
@@ -13,9 +14,12 @@
 //!
 //! A file that cannot be decoded in full is an error, never a shorter video: a damaged packet,
 //! a file that ends early, a picture the decoder had to patch, a pixel format or a colour tag
-//! the analysis has no reading for. Every [`DecodeError`] means there is no verdict. The
-//! reverse does not hold: a file that lost frames and is still well formed can decode without
-//! an error, see `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
+//! the analysis has no reading for. Every [`DecodeError`] means there is no verdict, except
+//! [`DecodeError::LargerPicture`]: the frames need another size than the first picture has. The
+//! caller then finds the size with [`VideoFile::largest_picture`] and reads the file again with
+//! [`Options::picture_size`]. The reverse does not hold: a file that lost frames and is still well
+//! formed can decode without an error, see
+//! `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
 //!
 //! Some files decode without an error and still get no verdict. The caller refuses them:
 //!
@@ -29,8 +33,8 @@
 //! - a file with fewer than two frames;
 //! - a file that changes while it is read.
 //!
-//! `seizurecheck_cli::check` applies them all, and is what a program calls that wants the verdicts of
-//! the command. Why: `docs/adr/0582-one-library-function-checks-a-file.md`.
+//! `seizurecheck_cli::check` applies them all, reads a file with a larger picture again, and is what
+//! a program calls that wants the verdicts of the command. Why: `docs/adr/0582-one-library-function-checks-a-file.md`.
 //!
 //! The crate replaces FFmpeg's log callback for the whole process, so nothing is printed to
 //! the standard error stream and an error FFmpeg only logs still ends the decoding.
@@ -82,14 +86,14 @@ pub use colour::ColourTags;
 pub use composition_playlist::Package;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, DroppedPictures, EmptyFrameSlots, LeadingPictures, Notes, PlacedFrames, PlayCount,
-    Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
+    Crop, DroppedPictures, EmptyFrameSlots, EnlargedFrames, LeadingPictures, Notes, PlacedFrames,
+    PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;
 pub use picture_metadata::{DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved};
 pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
-pub use video_file::{DEFAULT_LOOP_TAIL, Options, VideoFile};
+pub use video_file::{DEFAULT_LOOP_TAIL, Options, PictureSize, VideoFile};
 
 /// The containers this crate opens, by FFmpeg's names for their readers. A file in any other
 /// container is refused. Why:

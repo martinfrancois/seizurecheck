@@ -52,6 +52,18 @@ proposal and checks that it gets the verdict and the failures of the same pictur
 2160. HEVC at level 6 in MP4, lossy and lossless, got its verdicts under the Trace proposal and
 WCAG 2.3.1 in a check by hand ([the figures](performance.md#7680-by-4320-pixels)).
 
+A video whose picture size changes partway, as in the recording of a live stream that switches its
+quality, is analysed at the size of its largest picture, and the others are enlarged to it
+([ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md)). It gets
+no verdict where something else changes with the size, or where the size cannot change alone:
+
+- The shape of the picture changes, as when a browser records a window that is resized
+  ([issue 924](https://github.com/martinfrancois/seizurecheck/issues/924)).
+- The pixel format or the colour tags change, or a video without full colour tags goes from SD to HD,
+  whose height decides its colours ([issue 917](https://github.com/martinfrancois/seizurecheck/issues/917)).
+- The video is interlaced, or it is MPEG-1 or MPEG-2 video
+  ([ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md)).
+
 The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.4 GB under the
 Trace proposal, 5.2 GB under WCAG 2.3.1 and 35.5 GB under all six rule sets, and refuses an
 analysis that does not fit

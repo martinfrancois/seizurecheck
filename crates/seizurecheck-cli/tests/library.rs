@@ -125,6 +125,20 @@ fn a_caller_reads_the_numbers_of_the_json_report() {
 }
 
 #[test]
+fn a_video_whose_picture_grows_gets_the_report_of_the_command() {
+    // The decoder ends at each larger picture, and the check starts again at the largest one.
+    let path = fixture("vp8-picture-grows-twice.webm");
+
+    let checked = check(&path, &CheckOptions::default()).expect("a verdict");
+
+    let output = seizurecheck_as_given([path.as_os_str(), "--json".as_ref(), "-".as_ref()]);
+    assert_eq!(output.status.code(), Some(i32::from(checked.exit_code())));
+    let report = checked.report.to_json();
+    assert_eq!(report, stdout(&output));
+    assert!(report.contains("pictures-of-another-size-enlarged"));
+}
+
+#[test]
 fn a_selection_without_a_rule_set_or_with_one_twice_gets_no_verdict() {
     let path = flashing(&scratch("library-selection"));
     let reason = |rule_sets| {

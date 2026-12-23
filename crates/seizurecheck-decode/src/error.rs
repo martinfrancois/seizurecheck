@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use seizurecheck_core::frame::FrameError;
 
 use crate::composition_playlist::Package;
+use crate::video_file::PictureSize;
 
 /// Where in a file decoding stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +169,8 @@ impl fmt::Display for TimestampProblem {
 /// Why a file was not decoded, or why decoding stopped.
 ///
 /// Every variant means the same thing for a caller that gives a verdict: the file was not
-/// analysed in full, so there is no verdict.
+/// analysed in full, so there is no verdict. After [`LargerPicture`](Self::LargerPicture) alone the
+/// caller can read the file again and get one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeError {
@@ -255,6 +257,27 @@ pub enum DecodeError {
         /// Its value in this frame.
         to: String,
     },
+    /// A property that must hold for the whole video differs between two pictures, which need not
+    /// follow each other.
+    Differs {
+        /// Where one of them is.
+        position: Position,
+        /// Which property differs.
+        property: &'static str,
+        /// Its value in that picture.
+        here: String,
+        /// Its value in the other one, which can be the largest picture of the video.
+        elsewhere: String,
+    },
+    /// A picture of the same shape as the frames has another size, and the frames are smaller or their
+    /// pixels are not square. Reading the file again with this size in
+    /// [`Options::picture_size`](crate::Options::picture_size) enlarges each picture to it.
+    LargerPicture {
+        /// Where the picture is.
+        position: Position,
+        /// The size of the larger picture, in square pixels.
+        size: PictureSize,
+    },
     /// A frame could not be given a timestamp.
     Timestamp {
         /// Which frame.
@@ -294,6 +317,8 @@ impl DecodeError {
             | Self::Damaged { .. }
             | Self::NotRead { .. }
             | Self::Changed { .. }
+            | Self::Differs { .. }
+            | Self::LargerPicture { .. }
             | Self::Timestamp { .. }
             | Self::NoFrameRate
             | Self::Frame { .. } => true,
@@ -430,6 +455,29 @@ fn explain_damage(
     explain(formatter, damage_reason(message), message)
 }
 
+/// Writes why a colour property of the video cannot be read, and what to do about it.
+fn explain_colour(
+    formatter: &mut fmt::Formatter<'_>,
+    property: ColourProperty,
+    tag: &str,
+) -> fmt::Result {
+    if property == ColourProperty::Primaries
+        && let Some(matrix) = tag.strip_prefix("not stated for the ")
+    {
+        return write!(
+            formatter,
+            "the {matrix} does not identify the colour primaries. \
+            Export the video with its actual primaries stated"
+        );
+    }
+    write!(
+        formatter,
+        "unsupported {property} {tag}. Export the video with a matching \
+        colour conversion and tag. For this property seizurecheck reads {}",
+        property.choices()
+    )
+}
+
 impl fmt::Display for DecodeError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -464,23 +512,7 @@ impl fmt::Display for DecodeError {
                 formatter,
                 "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
             ),
-            Self::UnsupportedColour { property, tag } => {
-                if *property == ColourProperty::Primaries
-                    && let Some(matrix) = tag.strip_prefix("not stated for the ")
-                {
-                    return write!(
-                        formatter,
-                        "the {matrix} does not identify the colour primaries. \
-                        Export the video with its actual primaries stated"
-                    );
-                }
-                write!(
-                    formatter,
-                    "unsupported {property} {tag}. Export the video with a matching \
-                    colour conversion and tag. For this property seizurecheck reads {}",
-                    property.choices()
-                )
-            }
+            Self::UnsupportedColour { property, tag } => explain_colour(formatter, *property, tag),
             Self::Damaged { position, message } => explain_damage(formatter, position, message),
             Self::Interrupted { message } => formatter.write_str(message),
             Self::NotRead { position, reason }
@@ -495,6 +527,19 @@ impl fmt::Display for DecodeError {
             Self::NotRead { position, reason } => write!(
                 formatter,
                 "seizurecheck does not read the layout of the video {position}: {reason}"
+            ),
+            Self::LargerPicture { position, size } => write!(
+                formatter,
+                "the picture size changes {position}, so the file has to be read again at a size of {size}"
+            ),
+            Self::Differs {
+                position,
+                property,
+                here,
+                elsewhere,
+            } => write!(
+                formatter,
+                "{property} changes within the video: it is {elsewhere} in one picture and {here} {position}"
             ),
             Self::Changed {
                 position,

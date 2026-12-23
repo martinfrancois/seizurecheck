@@ -1,5 +1,6 @@
 //! An open video file as an iterator of frames.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,13 +17,15 @@ use crate::ffi::{
 };
 use crate::frame_slots::FrameSlots;
 use crate::info::{
-    DroppedPictures, Notes, PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource,
-    UnstatedLength, VideoInfo,
+    DroppedPictures, EnlargedFrames, Notes, PlacedFrames, PlayCount, Rational, StartTimecode,
+    TimecodeSource, UnstatedLength, VideoInfo,
 };
+use crate::orientation::Orientation;
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
 use crate::picture_metadata::{
     DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved, matches_decoder_time,
 };
+use crate::pixel_shape::{square_size, within_reach};
 use crate::plays;
 use crate::sequence_starts::Dropped;
 use crate::shown_delays::{self, ShownDelays};
@@ -71,6 +74,12 @@ pub struct Options {
     /// television for a file that states a display gamma of 2.2. [`VideoInfo::tagged`] keeps
     /// what the file states.
     pub transfer: Option<Transfer>,
+    /// The size in square pixels that every frame gets, or `None` for the stored size of the first
+    /// picture. A smaller picture of the same shape is enlarged to it. A larger one of the same shape
+    /// ends the decoding with [`DecodeError::LargerPicture`], and [`VideoFile::largest_picture`] then
+    /// finds the size to read the file at. With a size given, [`VideoInfo::sample_aspect_ratio`] is
+    /// `None`, because the pixels of every frame are square.
+    pub picture_size: Option<PictureSize>,
 }
 
 impl Default for Options {
@@ -81,8 +90,117 @@ impl Default for Options {
             loop_tail: DEFAULT_LOOP_TAIL,
             decode_threads: 1,
             transfer: None,
+            picture_size: None,
         }
     }
+}
+
+/// The size of a picture in square pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureSize {
+    /// The width in pixels.
+    pub width: u32,
+    /// The height in pixels.
+    pub height: u32,
+}
+
+impl PictureSize {
+    /// Whether pictures of both sizes have the same shape: their widths over their heights differ by
+    /// at most 1 in 100. Encoders round a side to a multiple of 2 or more, so 848 by 480 pixels go
+    /// with 1920 by 1080. Why:
+    /// `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+    fn has_the_shape_of(self, other: Self) -> bool {
+        let one = u64::from(self.width) * u64::from(other.height);
+        let two = u64::from(other.width) * u64::from(self.height);
+        one.abs_diff(two) <= one.max(two) / 100
+    }
+
+    /// Whether a picture of the size `other` is no wider and no higher.
+    fn holds(self, other: Self) -> bool {
+        self.width >= other.width && self.height >= other.height
+    }
+}
+
+impl fmt::Display for PictureSize {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} by {}", self.width, self.height)
+    }
+}
+
+/// The size of a picture in stored pixels, and their shape when the file states it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct StoredSize {
+    width: u32,
+    height: u32,
+    pixel_shape: Option<Rational>,
+}
+
+impl StoredSize {
+    fn of(facts: &FrameFacts) -> Self {
+        Self {
+            width: facts.width,
+            height: facts.height,
+            pixel_shape: match facts.pixel_shape {
+                PixelShape::Stated(shape) => shape,
+                PixelShape::InAPictureHeader => None,
+            },
+        }
+    }
+
+    /// The size of the picture once its pixels are square, `None` for a pixel shape further from
+    /// square than seizurecheck stretches a picture.
+    fn square(self) -> Option<PictureSize> {
+        if self.pixel_shape.is_some_and(|shape| !within_reach(shape)) {
+            return None;
+        }
+        let (width, height) = square_size(self.pixel_shape, self.width, self.height);
+        Some(PictureSize { width, height })
+    }
+}
+
+impl From<PictureSize> for StoredSize {
+    fn from(size: PictureSize) -> Self {
+        Self {
+            width: size.width,
+            height: size.height,
+            pixel_shape: None,
+        }
+    }
+}
+
+impl fmt::Display for StoredSize {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} by {}", self.width, self.height)?;
+        match self.pixel_shape {
+            Some(shape) if shape.numerator != shape.denominator => write!(
+                formatter,
+                " with a pixel shape of {}:{}",
+                shape.numerator, shape.denominator
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// What keeps pictures from being enlarged or measured beside enlarged ones.
+#[derive(Clone, Copy)]
+enum Obstacle {
+    /// A picture or the stream is interlaced.
+    Interlaced,
+    /// A picture has another shape than the frames, or a pixel shape too far from square.
+    Shape(StoredSize),
+    /// Only the header of a picture states that its pixels are not square.
+    ShapeInAPictureHeader,
+}
+
+/// What the pictures read so far say about the picture size. An obstacle counts only once the size
+/// changes, before or after it.
+#[derive(Clone, Copy, Default)]
+struct Sizes {
+    /// The first size that is not the size of the frames.
+    other: Option<StoredSize>,
+    /// The first obstacle among the pictures as large as the frames.
+    obstacle: Option<Obstacle>,
 }
 
 /// What must stay the same from the first frame to the last.
@@ -90,6 +208,8 @@ struct Fixed {
     layout: Arc<Layout>,
     plan: Plan,
     tags: Tags,
+    /// The size of the first picture. Its height decides the colours that the tags leave open.
+    first: StoredSize,
     reading: Reading,
 }
 
@@ -195,6 +315,27 @@ pub struct VideoFile {
     last: Option<Timestamp>,
     /// Optional reusable pool for decoded frame planes.
     plane_pool: Option<PlanePool>,
+    /// What the pictures read so far say about the picture size.
+    sizes: Sizes,
+    /// Whether a larger picture makes the frames larger in place of ending the decoding.
+    growing: bool,
+}
+
+/// The width and height of a picture as plane indices.
+fn side_lengths(size: StoredSize, position: Position) -> Result<(usize, usize), DecodeError> {
+    if size.width == 0 || size.height == 0 {
+        return Err(DecodeError::Frame {
+            position,
+            error: FrameError::EmptyFrame,
+        });
+    }
+    let length = |side| {
+        usize::try_from(side).map_err(|_| DecodeError::Frame {
+            position,
+            error: FrameError::TooLarge,
+        })
+    };
+    Ok((length(size.width)?, length(size.height)?))
 }
 
 fn field_order(facts: &FrameFacts) -> FieldOrder {
@@ -407,20 +548,10 @@ impl VideoFile {
         let first = *picture.facts();
         let layout = Arc::clone(picture.layout());
         let plan = Plan::new(&layout)?;
-        if first.width == 0 || first.height == 0 {
-            return Err(DecodeError::Frame {
-                position: start,
-                error: FrameError::EmptyFrame,
-            });
-        }
-        let too_large = |_| DecodeError::Frame {
-            position: start,
-            error: FrameError::TooLarge,
-        };
-        let size = (
-            usize::try_from(first.width).map_err(too_large)?,
-            usize::try_from(first.height).map_err(too_large)?,
-        );
+        let read_at = options
+            .picture_size
+            .map_or_else(|| StoredSize::of(&first), StoredSize::from);
+        let size = side_lengths(read_at, start)?;
         let medium = if animated.is_some() {
             Medium::Image
         } else {
@@ -454,8 +585,8 @@ impl VideoFile {
             colour.transfer = transfer;
         }
         let format = FrameFormat {
-            width: first.width,
-            height: first.height,
+            width: read_at.width,
+            height: read_at.height,
             bit_depth: plan.bit_depth(),
             colour,
             field_order: field_order(&first),
@@ -493,10 +624,7 @@ impl VideoFile {
                 .ok()
                 .filter(|&frames| frames > 0),
             stated_field_order: facts.field_order,
-            sample_aspect_ratio: match first.pixel_shape {
-                PixelShape::Stated(shape) => shape,
-                PixelShape::InAPictureHeader => None,
-            },
+            sample_aspect_ratio: read_at.pixel_shape,
             pixel_shape_in_a_picture_header: first.pixel_shape == PixelShape::InAPictureHeader,
             display_matrix: source.display_matrix(),
             container_crop: facts.container_crop,
@@ -517,6 +645,7 @@ impl VideoFile {
                 layout,
                 plan,
                 tags: first.tags,
+                first: StoredSize::of(&first),
             },
             info,
             clock,
@@ -532,6 +661,8 @@ impl VideoFile {
             stated_grid: None,
             last: None,
             plane_pool: None,
+            sizes: Sizes::default(),
+            growing: false,
         };
         // An animated image states how long each frame lasts, so it has no grid of slots.
         if !file.info.animated_image {
@@ -635,17 +766,9 @@ impl VideoFile {
     }
 
     /// Fails when a picture differs from the first one in something a frame format holds.
-    fn check_unchanged(&self, picture: &Picture) -> Result<(), DecodeError> {
+    fn check_unchanged(&mut self, picture: &Picture) -> Result<(), DecodeError> {
         let facts = picture.facts();
         let fixed = &self.fixed;
-        let format = &self.info.format;
-        if (facts.width, facts.height) != (format.width, format.height) {
-            return Err(self.changed(
-                "the picture size",
-                format!("{} by {}", format.width, format.height),
-                format!("{} by {}", facts.width, facts.height),
-            ));
-        }
         if **picture.layout() != *fixed.layout {
             return Err(self.changed(
                 "the pixel format",
@@ -666,7 +789,164 @@ impl VideoFile {
                 reason: "colour components that are already multiplied by the opacity",
             });
         }
-        Ok(())
+        self.check_size(facts)
+    }
+
+    /// Fails when a picture can't be brought to the size of the frames, or they need another size.
+    fn check_size(&mut self, facts: &FrameFacts) -> Result<(), DecodeError> {
+        let (stored, frames) = (StoredSize::of(facts), self.frame_size());
+        let as_large = (stored.width, stored.height) == (frames.width, frames.height);
+        let obstacle = self.obstacle(facts, stored, frames);
+        // Without a size given, the pixel shape of the first picture holds for all of its size.
+        let given = self.growing || self.options.picture_size.is_some();
+        if as_large && (!given || stored.square() == frames.square()) {
+            let Some(other) = self.sizes.other else {
+                self.sizes.obstacle = self.sizes.obstacle.or(obstacle);
+                return self.check_colours(facts);
+            };
+            return match obstacle {
+                Some(obstacle) => Err(self.refused(obstacle, stored, other.to_string())),
+                None => self.check_colours(facts),
+            };
+        }
+        if !as_large {
+            self.sizes.other.get_or_insert(stored);
+        }
+        let sized = self.options.picture_size.is_some();
+        let of_the_frames = || {
+            if sized {
+                format!("{frames} square pixels")
+            } else {
+                frames.to_string()
+            }
+        };
+        // The message compares this picture with the frames if it differs from them itself.
+        if let Some(obstacle) = obstacle.or(self.sizes.obstacle) {
+            return Err(self.refused(obstacle, stored, of_the_frames()));
+        }
+        self.check_colours(facts)?;
+        let (Some(size), Some(largest)) = (stored.square(), frames.square()) else {
+            return Err(self.refused(Obstacle::Shape(stored), stored, of_the_frames()));
+        };
+        // A picture is enlarged and its pixels are made square in one step. Rounding twice could
+        // break up fine stripes.
+        if largest.holds(size) && (largest.width, largest.height) == (frames.width, frames.height) {
+            return Ok(());
+        }
+        Err(DecodeError::LargerPicture {
+            position: self.here(),
+            size: if largest.holds(size) { largest } else { size },
+        })
+    }
+
+    /// Checks a picture as [`Self::check_unchanged`] does, and makes the frames as large as a larger
+    /// one while the largest is looked for.
+    fn check_or_grow(&mut self, picture: &Picture) -> Result<(), DecodeError> {
+        match self.check_unchanged(picture) {
+            Err(DecodeError::LargerPicture { size, .. }) if self.growing => {
+                self.info.format.width = size.width;
+                self.info.format.height = size.height;
+                self.info.sample_aspect_ratio = None;
+                Ok(())
+            }
+            checked => checked,
+        }
+    }
+
+    /// The size of every frame.
+    fn frame_size(&self) -> StoredSize {
+        StoredSize {
+            width: self.info.format.width,
+            height: self.info.format.height,
+            pixel_shape: self.info.sample_aspect_ratio,
+        }
+    }
+
+    /// What keeps a picture from being measured among pictures of another size as it would be on its
+    /// own. Why:
+    /// `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+    fn obstacle(
+        &self,
+        facts: &FrameFacts,
+        stored: StoredSize,
+        frames: StoredSize,
+    ) -> Option<Obstacle> {
+        // Enlarging a woven picture would mix the lines of its two fields, and with them the light
+        // of two moments.
+        let interlaced = |order| order != FieldOrder::Progressive;
+        if interlaced(self.info.format.field_order)
+            || interlaced(field_order(facts))
+            || self.info.stated_field_order.is_some_and(interlaced)
+        {
+            return Some(Obstacle::Interlaced);
+        }
+        if facts.pixel_shape == PixelShape::InAPictureHeader {
+            return Some(Obstacle::ShapeInAPictureHeader);
+        }
+        // The windows of WCAG and Trace follow from the shape of the frame.
+        let same = stored
+            .square()
+            .zip(frames.square())
+            .is_some_and(|(size, largest)| {
+                size.has_the_shape_of(largest) && (size.holds(largest) || largest.holds(size))
+            });
+        (!same).then_some(Obstacle::Shape(stored))
+    }
+
+    /// The error for a video that has an obstacle and more than one picture size: at a picture that is
+    /// `stored` like this, where another one is as `elsewhere` says.
+    fn refused(&self, obstacle: Obstacle, stored: StoredSize, elsewhere: String) -> DecodeError {
+        let position = self.here();
+        let (property, elsewhere) = match obstacle {
+            Obstacle::Interlaced => ("the picture size of interlaced video", elsewhere),
+            Obstacle::Shape(shape) if shape != stored => {
+                ("the shape of the picture", shape.to_string())
+            }
+            Obstacle::Shape(_) => ("the shape of the picture", elsewhere),
+            Obstacle::ShapeInAPictureHeader => {
+                return DecodeError::NotRead {
+                    position,
+                    reason:
+                        "the picture size changes, and a picture states in its header that its \
+                             pixels are not square. Players disagree on whether they follow that"
+                            .to_owned(),
+                };
+            }
+        };
+        DecodeError::Differs {
+            position,
+            property,
+            here: stored.to_string(),
+            elsewhere,
+        }
+    }
+
+    /// Fails when the height of a picture gives the video, which does not state all its colours,
+    /// others than the first picture did.
+    fn check_colours(&self, facts: &FrameFacts) -> Result<(), DecodeError> {
+        let first = self.fixed.first;
+        if facts.height == first.height {
+            return Ok(());
+        }
+        let colours = |height| {
+            let medium = if self.info.animated_image {
+                Medium::Image
+            } else {
+                Medium::Video
+            };
+            colour::describe(self.fixed.plan.components(), facts.tags, height, medium)
+                .map(|(described, _)| described)
+        };
+        if colours(facts.height)? == colours(first.height)? {
+            return Ok(());
+        }
+        Err(DecodeError::Differs {
+            position: self.here(),
+            property: "the picture size of a video without full colour tags, and with it the \
+                       colours it is read in,",
+            here: StoredSize::of(facts).to_string(),
+            elsewhere: first.to_string(),
+        })
     }
 
     /// The time FFmpeg read for a picture, the exact time the file states for it when FFmpeg
@@ -700,6 +980,64 @@ impl VideoFile {
         })
     }
 
+    /// A picture as a frame of the size all frames have.
+    fn sized(
+        &self,
+        picture: &Picture,
+        position: Position,
+        timestamp: Timestamp,
+    ) -> Result<(Frame, bool), DecodeError> {
+        let facts = picture.facts();
+        let reading = Reading {
+            size: side_lengths(StoredSize::of(facts), position)?,
+            ..self.fixed.reading
+        };
+        let read = self
+            .fixed
+            .plan
+            .read(picture, reading, self.plane_pool.as_ref())?;
+        let format = self.info.format;
+        let stored = FrameFormat {
+            width: facts.width,
+            height: facts.height,
+            ..format
+        };
+        let frame = Frame::new(stored, timestamp, read.pixels)
+            .map_err(|error| DecodeError::Frame { position, error })?;
+        let frame = if stored == format {
+            frame
+        } else {
+            Orientation::AS_STORED.show_square(&frame, (format.width, format.height))
+        };
+        Ok((frame, read.transparent))
+    }
+
+    /// Notes a frame whose picture was stored in another size than the frames: whether its pixels were
+    /// made square, and whether the picture was enlarged.
+    fn note_enlarged(&mut self, facts: &FrameFacts, at: Timestamp) {
+        let stored = StoredSize::of(facts);
+        let frames = (self.info.format.width, self.info.format.height);
+        if (stored.width, stored.height) == frames {
+            return;
+        }
+        if let Some(size) = stored.square() {
+            if (size.width, size.height) != (stored.width, stored.height)
+                && self.notes.pixels_made_square.is_none()
+            {
+                self.notes.pixels_made_square = stored.pixel_shape;
+            }
+            if (size.width, size.height) == frames {
+                return;
+            }
+        }
+        let before = self.notes.enlarged_frames;
+        self.notes.enlarged_frames = Some(EnlargedFrames {
+            count: before.map_or(0, |before| before.count) + 1,
+            first: before.map_or(at, |before| before.first),
+            last: at,
+        });
+    }
+
     /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
     /// the loop tail.
     fn frame(
@@ -707,7 +1045,7 @@ impl VideoFile {
         picture: &Picture,
         discard: bool,
     ) -> Result<Option<DecodedPicture>, DecodeError> {
-        self.check_unchanged(picture)?;
+        self.check_or_grow(picture)?;
         let facts = picture.facts();
         let position = self.here();
         let mut stored = self
@@ -752,13 +1090,9 @@ impl VideoFile {
             self.decoded_pictures += 1;
             return Ok(None);
         }
-        let read = self
-            .fixed
-            .plan
-            .read(picture, self.fixed.reading, self.plane_pool.as_ref())?;
-        let frame = Frame::new(self.info.format, timestamp, read.pixels)
-            .map_err(|error| DecodeError::Frame { position, error })?;
-        self.notes.transparent_frames += u64::from(read.transparent);
+        let (frame, transparent) = self.sized(picture, position, timestamp)?;
+        self.note_enlarged(facts, timestamp);
+        self.notes.transparent_frames += u64::from(transparent);
         self.notes.frames_with_other_field_order +=
             u64::from(field_order(facts) != self.info.format.field_order);
         self.pass_frames += 1;
@@ -863,6 +1197,26 @@ impl VideoFile {
         self.pass_frames = 0;
         self.notes.repeated_passes += 1;
         Ok(true)
+    }
+
+    /// The size of the largest picture, for [`Options::picture_size`], up to and with the first one
+    /// shown at a time that is `past` the pictures of interest. Reads on from where the file is, and
+    /// up to an error, which a second reading at that size meets again.
+    pub fn largest_picture(mut self, past: impl Fn(Timestamp) -> bool) -> PictureSize {
+        self.growing = true;
+        loop {
+            let before = self.decoded_pictures;
+            if self.advance(true).is_err()
+                || self.decoded_pictures == before
+                || self.last.is_some_and(&past)
+            {
+                let frames = self.frame_size();
+                return frames.square().unwrap_or(PictureSize {
+                    width: frames.width,
+                    height: frames.height,
+                });
+            }
+        }
     }
 
     fn advance(&mut self, discard: bool) -> Result<Option<DecodedPicture>, DecodeError> {
@@ -1055,8 +1409,8 @@ impl std::iter::FusedIterator for VideoFile {}
 mod tests {
     use seizurecheck_core::frame::{TimeBase, Timestamp};
 
-    use super::whole_frames;
-    use crate::info::Rational;
+    use super::{PictureSize, StoredSize, whole_frames};
+    use crate::Rational;
 
     #[test]
     fn a_length_is_a_number_of_frames_give_or_take_a_tick() {
@@ -1076,5 +1430,53 @@ mod tests {
         // A tick of a third of a frame says no number of frames unless it is exact.
         assert_eq!(frames(4, (1, 75), (25, 1)), None);
         assert_eq!(frames(3, (1, 75), (25, 1)), Some(1));
+    }
+
+    #[test]
+    fn sizes_have_one_shape_up_to_the_rounding_of_a_side() {
+        let same = |one: (u32, u32), two: (u32, u32)| {
+            let size = |(width, height)| PictureSize { width, height };
+            let (one, two) = (size(one), size(two));
+            assert_eq!(one.has_the_shape_of(two), two.has_the_shape_of(one));
+            one.has_the_shape_of(two)
+        };
+        for size in [
+            (1280, 720),
+            (854, 480),
+            (848, 480),
+            (426, 240),
+            (1920, 1088),
+        ] {
+            assert!(same((1920, 1080), size), "{size:?}");
+        }
+        // Another shape of television, a resized window, a turned phone and a film without its bars.
+        for size in [(1440, 1080), (1152, 720), (1080, 1920), (1920, 1040)] {
+            assert!(!same((1920, 1080), size), "{size:?}");
+        }
+        // Exactly 1 in 100 apart, and just more.
+        assert!(same((10_000, 10_000), (9_900, 10_000)));
+        assert!(!same((10_000, 10_000), (9_899, 10_000)));
+        // The longest sides there are.
+        assert!(same((u32::MAX, u32::MAX), (u32::MAX, u32::MAX)));
+        assert!(!same((u32::MAX, 1), (1, u32::MAX)));
+    }
+
+    #[test]
+    fn a_stored_size_counts_in_square_pixels() {
+        let square = |width, height, numerator, denominator| {
+            let size = StoredSize {
+                width,
+                height,
+                pixel_shape: Some(Rational {
+                    numerator,
+                    denominator,
+                }),
+            };
+            size.square().map(|size| (size.width, size.height))
+        };
+        assert_eq!(square(1440, 1080, 4, 3), Some((1920, 1080)));
+        assert_eq!(square(1280, 720, 1, 1), Some((1280, 720)));
+        assert_eq!(square(100, 100, 4, 1), Some((400, 100)));
+        assert_eq!(square(100, 100, 5, 1), None);
     }
 }
