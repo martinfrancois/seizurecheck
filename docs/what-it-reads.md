@@ -81,7 +81,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
 | MPEG-1 | MPEG-PS, AVI, bare |
-| JPEG 2000 | MXF, as the video track file of an IMF package |
+| JPEG 2000 | MXF, as the video track file of an IMF package, MOV and Motion JPEG 2000 (`.mj2`), Matroska |
 | MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |
 | Motion JPEG | AVI, JPEG still |
 | FFV1 | Matroska, AVI |
@@ -101,7 +101,9 @@ the top of the code range
 
 The JPEG 2000 files hold Y'CbCr 4:2:2 of 10 bits, and Y'CbCr 4:4:4 and R'G'B' of 12 bits, up to 3840
 by 2160 and in BT.2020 PQ. The MXF track says whether the pictures are Y'CbCr or R'G'B'
-([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md)).
+([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md)). In MOV, MP4,
+Matroska and AVI a JP2 header says it, as FFmpeg and GStreamer write it by default
+([ADR 0561](adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md)).
 
 **Checked by hand.** Clips made with FFmpeg 8.1.2 from its test pattern, each given a verdict:
 
@@ -155,7 +157,7 @@ the light model you expect.
 | An image sequence, such as numbered PNG, DPX or OpenEXR files | Reads one file at a time and never a sequence. DPX and OpenEXR files are refused as formats; a single PNG or JPEG opens as a still image and gets no verdict | Put the pictures into one video file at the sequence's frame rate, for PNG at 25 frames a second: `ffmpeg -framerate 25 -i frame%03d.png -c:v ffv1 sequence.mkv` |
 | A digital cinema package (DCP) | Its composition playlist is XML, not video. Its picture track opens, but its JPEG 2000 pictures are in CIE XYZ, which seizurecheck does not measure | Export a video file from the mastering tool |
 | An IMF package | Its composition playlist is XML that names other files, and seizurecheck opens none of them ([ADR 0481](adr/0481-a-composition-playlist-is-refused-by-name.md)). Its MXF video track files are read one by one | Export the whole composition as one video file, or check each video track file. A flash across the join of two track files is only checked in an export |
-| JPEG 2000 with whole chroma, 4:4:4 or R'G'B', whose file does not say which of the two it is, such as a copy of code streams to MXF by FFmpeg, or in MXF with a component beside its colours | Refuses it: read the wrong way, a flash can pass ([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md)) | Export the video in another format, such as ProRes in MOV, from the program that made it |
+| JPEG 2000 with whole chroma, 4:4:4 or R'G'B', whose file does not say which of the two it is, such as bare code streams in MOV or AVI or a copy of them to MXF by FFmpeg, or in MXF with a component beside its colours. Also JPEG 2000 with a palette, with another order of the channels in its JP2 header, or in a MOV or MP4 track with two sample descriptions | Refuses it: read the wrong way, a flash can pass ([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md), [ADR 0561](adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md)) | Export the video in another format, such as ProRes in MOV, from the program that made it |
 | JPEG 2000 with a picture for each field, as an interlaced MXF or MOV file can hold it | Refuses it where a packet holds two pictures or the MXF track says that each holds one field: FFmpeg decodes only the first of two, or shows the fields at half their rate ([ADR 0483](adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md)) | Export the video as a progressive file, or as interlaced video in another codec, such as ProRes |
 | A QuickTime reference movie | seizurecheck does not set FFmpeg's option to open the files a reference movie points to, so it reads none of their tracks. Not tested with a real reference movie | Export a self-contained movie |
 | RealMedia, GXF | Refuses the format: neither is on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Convert it to a listed container |

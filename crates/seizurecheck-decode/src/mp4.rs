@@ -450,6 +450,60 @@ pub(crate) enum SampleDurations {
     Unstated,
 }
 
+/// The media timescale and the sample table (`stbl`) of a `trak` box whose `tkhd` box holds
+/// `track_id`, or `None` for another track.
+fn sample_table<R: Read + Seek>(
+    file: &mut R,
+    track: &BoxHeader,
+    length: u64,
+    track_id: u32,
+) -> io::Result<Option<(u32, BoxHeader)>> {
+    let header = find_box(file, &mut track.body(), length, *b"tkhd")?
+        .ok_or_else(|| missing_in_track("tkhd"))?;
+    let id_at = after_two_times(file, &header)?;
+    if u32::from_be_bytes(read_at(file, &header, id_at)?) != track_id {
+        return Ok(None);
+    }
+    let media = find_box(file, &mut track.body(), length, *b"mdia")?
+        .ok_or_else(|| missing_in_track("mdia"))?;
+    let media_header = find_box(file, &mut media.body(), length, *b"mdhd")?
+        .ok_or_else(|| missing_in_track("mdhd"))?;
+    let timescale = timescale(file, &media_header)?;
+    let information = find_box(file, &mut media.body(), length, *b"minf")?
+        .ok_or_else(|| missing_in_track("minf"))?;
+    let samples = find_box(file, &mut information.body(), length, *b"stbl")?
+        .ok_or_else(|| missing_in_track("stbl"))?;
+    Ok(Some((timescale, samples)))
+}
+
+fn missing_in_track(kind: &str) -> io::Error {
+    invalid(format!("an MP4 trak box has no {kind} box"))
+}
+
+/// Whether the track whose `tkhd` box holds `track_id` has one sample description (`stsd`,
+/// ISO/IEC 14496-12:2015, 8.5.2). With more, its samples can differ in what describes them.
+pub(crate) fn has_one_sample_description<R: Read + Seek>(
+    file: &mut R,
+    length: u64,
+    track_id: u32,
+) -> io::Result<bool> {
+    let mut top = 0..length;
+    let Some(movie) = find_box(file, &mut top, length, *b"moov")? else {
+        return Ok(false);
+    };
+    let mut boxes = movie.body();
+    while let Some(trak) = find_box(file, &mut boxes, length, *b"trak")? {
+        let Some((_, samples)) = sample_table(file, &trak, length, track_id)? else {
+            continue;
+        };
+        let descriptions =
+            only_box(file, &samples, length, *b"stsd")?.ok_or_else(|| missing_in_track("stsd"))?;
+        // The count follows the version and the flags.
+        return Ok(u32::from_be_bytes(read_at(file, &descriptions, 4)?) == 1);
+    }
+    Ok(false)
+}
+
 /// How long the samples of the track whose `tkhd` box holds `track_id` last, as its time-to-sample
 /// box states (`stts`, ISO/IEC 14496-12:2015, 8.6.1.2).
 pub(crate) fn sample_durations<R: Read + Seek>(
@@ -467,29 +521,17 @@ pub(crate) fn sample_durations<R: Read + Seek>(
     let mut boxes = movie.body();
     let mut found = None;
     while let Some(trak) = find_box(file, &mut boxes, length, *b"trak")? {
-        let missing = |kind: &str| invalid(format!("an MP4 trak box has no {kind} box"));
-        let header =
-            find_box(file, &mut trak.body(), length, *b"tkhd")?.ok_or_else(|| missing("tkhd"))?;
-        let id_at = after_two_times(file, &header)?;
-        if u32::from_be_bytes(read_at(file, &header, id_at)?) != track_id {
+        let Some((timescale, samples)) = sample_table(file, &trak, length, track_id)? else {
             continue;
-        }
-        let media =
-            find_box(file, &mut trak.body(), length, *b"mdia")?.ok_or_else(|| missing("mdia"))?;
-        let media_header =
-            find_box(file, &mut media.body(), length, *b"mdhd")?.ok_or_else(|| missing("mdhd"))?;
-        let timescale = timescale(file, &media_header)?;
-        let information =
-            find_box(file, &mut media.body(), length, *b"minf")?.ok_or_else(|| missing("minf"))?;
-        let samples = find_box(file, &mut information.body(), length, *b"stbl")?
-            .ok_or_else(|| missing("stbl"))?;
-        let table = only_box(file, &samples, length, *b"stts")?.ok_or_else(|| missing("stts"))?;
+        };
+        let table =
+            only_box(file, &samples, length, *b"stts")?.ok_or_else(|| missing_in_track("stts"))?;
         let sizes = match (
             only_box(file, &samples, length, *b"stsz")?,
             only_box(file, &samples, length, *b"stz2")?,
         ) {
             (Some(sizes), None) | (None, Some(sizes)) => sizes,
-            (None, None) => return Err(missing("stsz")),
+            (None, None) => return Err(missing_in_track("stsz")),
             (Some(_), Some(_)) => {
                 return Err(invalid(
                     "an MP4 stbl box holds both an stsz and an stz2 box".to_owned(),
@@ -904,6 +946,31 @@ mod tests {
             *b"stsz",
             &[&[0; 8][..], &count.to_be_bytes(), &vec![0; held]].concat(),
         )
+    }
+
+    #[test]
+    fn a_track_with_two_sample_descriptions_is_told_from_one_with_one() {
+        let descriptions = |count: u32| {
+            boxed(
+                *b"stsd",
+                &[
+                    &[0; 4][..],
+                    &count.to_be_bytes(),
+                    &boxed(*b"mjp2", &[0; 78]),
+                ]
+                .concat(),
+            )
+        };
+        let one = |file: &[u8], track| {
+            has_one_sample_description(&mut Cursor::new(file), file.len() as u64, track)
+        };
+        for (count, expected) in [(0, false), (1, true), (2, false)] {
+            let file = sampled(24, &[descriptions(count)]);
+            assert_eq!(one(&file, 1).unwrap(), expected, "{count}");
+            assert!(!one(&file, 2).unwrap(), "another track");
+        }
+        assert!(one(&sampled(24, &[]), 1).is_err());
+        assert!(!one(&[], 1).unwrap());
     }
 
     fn durations(file: &[u8]) -> io::Result<SampleDurations> {

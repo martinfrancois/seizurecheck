@@ -673,7 +673,7 @@ second names the BT.2020 matrix, as its container does. Up to version 9.1 FFmpeg
 writes BT.709 there, so the generator changes the bits.
 `dnxhr-hqx-bt2020-pq-with-a-bt709-header.mov` keeps them as FFmpeg writes them and is refused.
 
-## JPEG 2000 in MXF and composition playlists
+## JPEG 2000 and composition playlists
 
 An IMF package holds its video as JPEG 2000 in MXF. `jpeg2000-422-10.mxf` is Y'CbCr 4:2:2 of 10 bits
 in BT.709, and `jpeg2000-444-12.mxf` Y'CbCr 4:4:4 of 12 bits in BT.2020 PQ, whose three components have
@@ -698,6 +698,17 @@ changes between two levels in each of 8 frames, for the verdicts of the command.
 `jpeg2000-two-fields-in-a-packet.mxf` holds two code streams, a grey one and one that is black and
 white in turn. `jpeg2000-one-field-in-a-packet.mxf` is `jpeg2000-422-10.mxf` with the label of a track
 that holds one field in each packet. Both are refused.
+
+The files whose names start with `jpeg2000-444-8` and `jpeg2000-rgb-8-flash` hold three components of
+one size outside MXF, and the whole picture changes between two levels. `jpeg2000-444-8-flash.mov` and
+`jpeg2000-rgb-8-flash.mov` have a JP2 header in each packet, as FFmpeg writes it, and the two that end in
+`-gstreamer.mj2` one for the track. The files with `without-a-header` in their names are bare code
+streams. Of these only the R'G'B' one in Matroska says what it holds, by its matrix, and the others are
+refused. The first three packets of `jpeg2000-444-8-after-rgb-8.mov` name R'G'B' and the others Y'CbCr, so
+it is refused at the fourth.
+`jpeg2000-palette-flash.mov` holds the same R'G'B' as places in a palette, and is refused.
+`jpeg2000-rgb-8-flash-with-two-descriptions.mj2` is the file of GStreamer with a second sample description
+that names Y'CbCr, so nothing says which of the two a picture goes by, and it is refused.
 
 `composition-playlist-of-an-imf-package.xml` and `composition-playlist-of-a-cinema-package.xml` hold no
 more than the first elements of the XML files that name the track files of such a package.
