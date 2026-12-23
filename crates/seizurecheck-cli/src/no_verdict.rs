@@ -1,8 +1,13 @@
 //! Why a run gives no verdict. Every path that can't finish the check ends in a [`NoVerdict`],
-//! and a [`NoVerdict`] always ends the run with exit code 2.
+//! and it ends the run with one of two exit codes: the file is refused, or the run could not
+//! finish and says nothing about the file. Why:
+//! `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
 
 use std::fmt;
 use std::path::Path;
+
+use seizurecheck_core::analysis::AnalysisError;
+use seizurecheck_decode::PresentationDecodeError;
 
 use crate::terminal;
 
@@ -12,30 +17,80 @@ pub const EXIT_PASS: u8 = 0;
 /// The exit code of a run in which at least one selected rule set fails.
 pub const EXIT_FAIL: u8 = 1;
 
-/// The exit code of a run without a verdict. A pass exits with 0 and a fail with 1, so a run that
-/// could not finish its check must be neither, or a script would read it as a verdict.
-pub const EXIT_NO_VERDICT: u8 = 2;
+/// The exit code of a run that refuses the file: what is in it can't be analysed in full, so
+/// the same check gives the same answer on every machine and somebody has to supply another file.
+pub const EXIT_REFUSED: u8 = 2;
+
+/// The exit code of a run that could not finish for a reason outside the file's content, such as
+/// a mistake in the arguments or a report that can't be written. The file may well be fine.
+pub const EXIT_UNFINISHED: u8 = 3;
+
+/// Whose fault it is that there is no verdict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Cause {
+    /// The file's content.
+    Refused,
+    /// Anything else.
+    Unfinished,
+}
+
+impl Cause {
+    fn of(is_about_the_content: bool) -> Self {
+        if is_about_the_content {
+            Self::Refused
+        } else {
+            Self::Unfinished
+        }
+    }
+}
 
 /// Why there is no verdict, in words for standard error.
 #[derive(Debug)]
 pub struct NoVerdict {
+    cause: Cause,
     message: String,
 }
 
 impl NoVerdict {
-    /// The file `path` could not be checked in full because of `reason`.
-    pub fn file(path: &Path, reason: impl fmt::Display) -> Self {
+    /// The file `path` is refused: `reason` is about its content.
+    pub fn refused(path: &Path, reason: impl fmt::Display) -> Self {
+        Self::about(path, Cause::Refused, reason)
+    }
+
+    /// The run could not finish checking the file `path`, for a `reason` that is not its content.
+    pub fn unfinished(path: &Path, reason: impl fmt::Display) -> Self {
+        Self::about(path, Cause::Unfinished, reason)
+    }
+
+    /// The analysis of the file `path` ended with `error`.
+    pub fn analysis(path: &Path, error: AnalysisError) -> Self {
+        Self::about(path, Cause::of(error.is_about_the_content()), error)
+    }
+
+    /// Decoding the file `path` ended with `error`.
+    pub fn decoding(path: &Path, error: &PresentationDecodeError) -> Self {
+        let is_about_the_content = match error {
+            PresentationDecodeError::Decode(error) => error.is_about_the_content(),
+            PresentationDecodeError::UnprovedSource(_) => true,
+            PresentationDecodeError::AlreadyReadSource { .. }
+            | PresentationDecodeError::Prepare(_) => false,
+        };
+        Self::about(path, Cause::of(is_about_the_content), error)
+    }
+
+    fn about(path: &Path, cause: Cause, reason: impl fmt::Display) -> Self {
         let mut message = format!("{}: {reason}", path.display());
         if !message.ends_with('.') {
             message.push('.');
         }
         message.push_str(" There is no verdict.");
-        Self { message }
+        Self { cause, message }
     }
 
     /// The file `path` has fewer than two frames.
     pub fn still(path: &Path) -> Self {
         Self {
+            cause: Cause::Refused,
             message: format!(
                 "{}: the file holds one picture, and a still image gets no verdict: a flash \
                  needs pictures that change.",
@@ -47,6 +102,7 @@ impl NoVerdict {
     /// The run failed for `reason`, which is about no single file.
     pub fn run(reason: impl fmt::Display) -> Self {
         Self {
+            cause: Cause::Unfinished,
             message: format!("{reason}. There is no verdict, and no report was written."),
         }
     }
@@ -54,7 +110,21 @@ impl NoVerdict {
     /// The run ended for `reason` before the file to check was read.
     pub fn before_checking(reason: impl fmt::Display) -> Self {
         Self {
+            cause: Cause::Unfinished,
             message: format!("{reason}. Nothing was checked. There is no verdict."),
+        }
+    }
+
+    /// Whether the run refuses the file for its content.
+    pub fn refuses_the_file(&self) -> bool {
+        self.cause == Cause::Refused
+    }
+
+    /// The exit code the run ends with.
+    pub fn exit_code(&self) -> u8 {
+        match self.cause {
+            Cause::Refused => EXIT_REFUSED,
+            Cause::Unfinished => EXIT_UNFINISHED,
         }
     }
 }
@@ -70,12 +140,76 @@ impl fmt::Display for NoVerdict {
 mod tests {
     use std::path::Path;
 
-    use super::NoVerdict;
+    use seizurecheck_core::analysis::AnalysisError;
+    use seizurecheck_decode::{DecodeError, Package, Position, PresentationDecodeError};
+
+    use super::{EXIT_REFUSED, EXIT_UNFINISHED, NoVerdict};
+
+    #[test]
+    fn an_analysis_blames_the_file_only_for_its_content() {
+        let path = Path::new("clip.mp4");
+        for (error, code) in [
+            (AnalysisError::HlgWithCinemaWhite, EXIT_REFUSED),
+            (AnalysisError::TooManyPixels, EXIT_REFUSED),
+            (AnalysisError::FormatChanged { frame: 3 }, EXIT_REFUSED),
+            (AnalysisError::NoFrameInTheTimeRange, EXIT_UNFINISHED),
+            (AnalysisError::ThreadsNotStarted, EXIT_UNFINISHED),
+        ] {
+            assert_eq!(
+                NoVerdict::analysis(path, error).exit_code(),
+                code,
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_decoder_blames_the_file_only_for_its_content() {
+        let path = Path::new("clip.mp4");
+        let position = Position {
+            frame: 3,
+            byte: None,
+        };
+        let message = || "reading the file failed: Input/output error".to_owned();
+        for (error, code) in [
+            (
+                PresentationDecodeError::Decode(DecodeError::Damaged {
+                    position,
+                    message: message(),
+                }),
+                EXIT_REFUSED,
+            ),
+            (
+                PresentationDecodeError::Decode(DecodeError::NoFrameRate),
+                EXIT_REFUSED,
+            ),
+            (
+                PresentationDecodeError::Decode(DecodeError::CompositionPlaylist {
+                    package: Package::Imf,
+                }),
+                EXIT_REFUSED,
+            ),
+            (
+                PresentationDecodeError::Decode(DecodeError::Interrupted { message: message() }),
+                EXIT_UNFINISHED,
+            ),
+            (
+                PresentationDecodeError::AlreadyReadSource { picture: 3 },
+                EXIT_UNFINISHED,
+            ),
+        ] {
+            assert_eq!(
+                NoVerdict::decoding(path, &error).exit_code(),
+                code,
+                "{error}"
+            );
+        }
+    }
 
     #[test]
     fn a_decoder_message_that_ends_with_a_period_keeps_just_one() {
         assert_eq!(
-            NoVerdict::file(Path::new("clip.nut"), "nut: read_timestamp failed.").to_string(),
+            NoVerdict::refused(Path::new("clip.nut"), "nut: read_timestamp failed.").to_string(),
             "seizurecheck: clip.nut: nut: read_timestamp failed. There is no verdict."
         );
     }
@@ -86,7 +220,7 @@ mod tests {
         let reason = "Error reading frame \u{1b}]0;title\u{7}\r\u{9b}8m, skipped";
 
         assert_eq!(
-            NoVerdict::file(path, reason).to_string(),
+            NoVerdict::refused(path, reason).to_string(),
             "seizurecheck: dir\\u{1b}[2K/a\\nb.mp4: Error reading frame \\u{1b}]0;title\\u{7}\\r\
              \\u{9b}8m, skipped. There is no verdict."
         );

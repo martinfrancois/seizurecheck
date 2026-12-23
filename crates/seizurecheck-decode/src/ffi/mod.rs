@@ -603,8 +603,40 @@ pub(crate) struct Fault {
     pub(crate) message: String,
     /// The byte offset of the last packet read, when the container knows it.
     pub(crate) byte: Option<u64>,
-    /// Whether the file is written in a layout seizurecheck does not read, rather than damaged.
-    pub(crate) not_read: bool,
+    pub(crate) cause: FaultCause,
+}
+
+/// What a fault says about the file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FaultCause {
+    /// It is damaged or cut short.
+    Damaged,
+    /// It is written in a layout seizurecheck does not read.
+    NotRead,
+    /// Nothing: the system failed to read the file or had no memory left.
+    Interrupted,
+}
+
+/// Whether the operating system failed a call for a reason of its own, such as too little memory,
+/// rather than FFmpeg for what it read. `EIO` is not among them: FFmpeg's readers also return it
+/// for a file that is cut short.
+fn failed_by_the_system(error: ffmpeg::Error) -> bool {
+    use ffmpeg::error::{EACCES, EMFILE, ENFILE, ENOENT, ENOMEM};
+    matches!(
+        error,
+        ffmpeg::Error::Other {
+            errno: ENOMEM | EMFILE | ENFILE | ENOENT | EACCES
+        }
+    )
+}
+
+/// Whether `error` describes what is in the file: seizurecheck's own readers give these kinds when
+/// the bytes make no sense, end too early or point outside the file.
+fn is_about_the_content(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidInput
+    )
 }
 
 /// Why a file did not open.
@@ -612,6 +644,8 @@ pub(crate) struct Fault {
 pub(crate) enum OpenFault {
     /// The file cannot be read as one of the listed containers.
     Unreadable(String),
+    /// The system failed to read the file or had no memory left, which says nothing about it.
+    Interrupted(String),
     /// The failed operation and FFmpeg's own diagnostic.
     Step { operation: String, message: String },
     /// The file has no video stream to decode. The text says what it has.
@@ -629,7 +663,27 @@ enum Opening {
     Decoder(codec::Id),
 }
 
+impl From<io::Error> for OpenFault {
+    fn from(error: io::Error) -> Self {
+        if is_about_the_content(&error) {
+            Self::Unreadable(error.to_string())
+        } else {
+            Self::Interrupted(format!("reading the file failed: {error}"))
+        }
+    }
+}
+
 impl Opening {
+    /// The step failed with `error`, in the words of the log when it has some.
+    fn stopped_by(self, sink: &Sink, error: ffmpeg::Error) -> OpenFault {
+        let message = what_failed(sink, error);
+        if failed_by_the_system(error) {
+            OpenFault::Interrupted(message)
+        } else {
+            self.failed(&message)
+        }
+    }
+
     fn failed(self, message: &str) -> OpenFault {
         let operation = match self {
             Self::Streams => "read the stream details".to_owned(),
@@ -1225,16 +1279,16 @@ impl Tail {
     }
 
     /// Where the file contradicts its container, in words, or `None`.
-    fn contradiction(&self) -> Option<String> {
+    fn contradiction(&self) -> io::Result<Option<String>> {
         match self {
-            Self::Avi { found, .. } => found.clone(),
+            Self::Avi { found, .. } => Ok(found.clone()),
             Self::Mxf {
                 path,
                 furthest: Some(furthest),
-            } => or_unreadable(with_mxf(path, |file, length| {
+            } => with_mxf(path, |file, length| {
                 mxf::contradiction(file, length, *furthest)
-            })),
-            Self::Mxf { furthest: None, .. } | Self::Unchecked => None,
+            }),
+            Self::Mxf { furthest: None, .. } | Self::Unchecked => Ok(None),
         }
     }
 
@@ -1263,11 +1317,6 @@ fn with_mxf<T>(
     let mut file = BufReader::new(File::open(path)?);
     let length = file.seek(SeekFrom::End(0))?;
     read(&mut file, length)
-}
-
-/// A finding, with a failure to read the file as one.
-fn or_unreadable(found: io::Result<Option<String>>) -> Option<String> {
-    found.unwrap_or_else(|error| Some(format!("reading the file failed: {error}")))
 }
 
 /// How the packets of one codec are read beyond FFmpeg's own checks.
@@ -1362,8 +1411,7 @@ impl Source {
         decode_threads: usize,
     ) -> Result<Self, OpenFault> {
         initialise();
-        let metadata =
-            std::fs::metadata(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+        let metadata = std::fs::metadata(path).map_err(OpenFault::from)?;
         let length = metadata.len();
         // A regular file, unlike a pipe, seizurecheck can open again at a corrupt packet or when the
         // reading ends without waiting for a writer.
@@ -1390,7 +1438,7 @@ impl Source {
             if facts.container == MXF && opens_again {
                 let matrix = facts.container_colours.map(|colours| colours.space);
                 facts.described = with_mxf(path, picture_descriptor::described)
-                    .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                    .map_err(OpenFault::from)?
                     .map(|described| with_matrix(described, matrix));
             }
             if let Some((start, size)) = packet_beyond(&stream, length) {
@@ -1400,7 +1448,7 @@ impl Source {
                          ends at byte {length}"
                     ),
                     byte: Some(start),
-                    not_read: false,
+                    cause: FaultCause::Damaged,
                 }));
             }
             let indexed = header
@@ -1590,7 +1638,7 @@ impl Source {
             // `docs/adr/0221-an-avi-file-gets-a-verdict-only-where-its-indexes-agree-with-ffmpeg.md`.
             let chunks: Vec<i64> = indexed.iter().map(|listed| listed.chunk).collect();
             avi_indexes::read(path, self.stream)
-                .map_err(|error| OpenFault::Unreadable(error.to_string()))?
+                .map_err(OpenFault::from)?
                 .check(&chunks)
                 .map_err(|disagreement| {
                     OpenFault::Stopped(self.not_read(disagreement.to_string()))
@@ -1599,8 +1647,7 @@ impl Source {
             if opens_again {
                 self.tail = Tail::Avi {
                     path: path.to_owned(),
-                    found: avi_indexes::contradiction(path)
-                        .map_err(|error| OpenFault::Unreadable(error.to_string()))?,
+                    found: avi_indexes::contradiction(path).map_err(OpenFault::from)?,
                 };
             }
         }
@@ -1637,7 +1684,11 @@ impl Source {
             return read.map(drop);
         }
         // The errors of reading ahead can come from the same thing that seizurecheck does not read.
-        if from_reading_ahead && read.as_ref().is_err_and(|fault| fault.not_read) {
+        if from_reading_ahead
+            && read
+                .as_ref()
+                .is_err_and(|fault| fault.cause == FaultCause::NotRead)
+        {
             return read.map(drop);
         }
         // The file is refused either way, so an error of this read changes nothing.
@@ -2034,7 +2085,26 @@ impl Source {
         Fault {
             message,
             byte: self.byte,
-            not_read: false,
+            cause: FaultCause::Damaged,
+        }
+    }
+
+    /// Reading stopped for a reason that says nothing about the file.
+    fn interrupted(&self, message: String) -> Fault {
+        Fault {
+            message,
+            byte: self.byte,
+            cause: FaultCause::Interrupted,
+        }
+    }
+
+    /// seizurecheck's own reading of the file failed with `error`.
+    fn unread(&self, error: &io::Error) -> Fault {
+        let message = format!("reading the file failed: {error}");
+        if is_about_the_content(error) {
+            self.fault(message)
+        } else {
+            self.interrupted(message)
         }
     }
 
@@ -2043,7 +2113,7 @@ impl Source {
         Fault {
             message,
             byte: self.byte,
-            not_read: true,
+            cause: FaultCause::NotRead,
         }
     }
 
@@ -2052,7 +2122,11 @@ impl Source {
         Fault {
             message: outside.to_string(),
             byte: self.byte,
-            not_read: !outside.damaged(),
+            cause: if outside.damaged() {
+                FaultCause::Damaged
+            } else {
+                FaultCause::NotRead
+            },
         }
     }
 
@@ -2107,6 +2181,8 @@ impl Source {
         // Keep the typed distinction even when FFmpeg supplies a more specific log.
         if error == ffmpeg::Error::PatchWelcome {
             self.not_read(message)
+        } else if failed_by_the_system(error) {
+            self.interrupted(message)
         } else {
             self.fault(message)
         }
@@ -2189,6 +2265,9 @@ impl Source {
             let decoded = match self.decoded_picture() {
                 Ok(decoded) => decoded,
                 Err(fault) => {
+                    // After a failed read FFmpeg's readers report a cut or damaged packet.
+                    let fault =
+                        failed_read(&self.input).map_or(fault, |message| self.interrupted(message));
                     // The frames decoded before the fault come first, so that the fault names the
                     // frame it comes at. The file gets no verdict, so how long the last of them
                     // is shown does not matter.
@@ -2361,11 +2440,8 @@ impl Source {
             if self.hold_next()? {
                 continue;
             }
-            if let Some(code) = self.read_error() {
-                return Err(self.fault(format!(
-                    "reading the file failed: {}",
-                    ffmpeg::Error::from(code)
-                )));
+            if let Some(message) = failed_read(&self.input) {
+                return Err(self.interrupted(message));
             }
             if !self.held.is_empty() {
                 self.held.end();
@@ -2384,7 +2460,11 @@ impl Source {
             if let Some(short) = self.stated.falls_short(&self.reached) {
                 return Err(self.fault(short));
             }
-            if let Some(found) = self.tail.contradiction() {
+            let contradiction = self
+                .tail
+                .contradiction()
+                .map_err(|error| self.unread(&error))?;
+            if let Some(found) = contradiction {
                 return Err(self.fault(found));
             }
             if let Some((held, read)) = self
@@ -2706,19 +2786,6 @@ impl Source {
         }
     }
 
-    /// The error of the file reader, which FFmpeg reports as the end of the file.
-    fn read_error(&self) -> Option<c_int> {
-        // SAFETY: the format context is valid while `self.input` lives. `pb` is the reader
-        // FFmpeg opened for the file, or null for a format that reads without one.
-        let error = unsafe {
-            (*self.input.as_ptr())
-                .pb
-                .as_ref()
-                .map(|reader| reader.error)
-        };
-        error.filter(|&code| code < 0)
-    }
-
     /// The gamma the PNG states, where the frame carries the transfer tag FFmpeg derives from
     /// it or none. FFmpeg names transfer code 4 or 5 for two narrow ranges of values of a `gAMA`
     /// chunk, refuses two more by name, and hands on every other value without a tag. A viewer
@@ -2978,6 +3045,16 @@ fn theora_frame_packet(data: &[u8]) -> Result<(), String> {
     }
 }
 
+/// The failed read of the file behind `input`, if there was one. FFmpeg keeps the error of the
+/// operating system there, and not the end of the file, while its readers can go on to report the
+/// end of the file or damage.
+fn failed_read(input: &format::context::Input) -> Option<String> {
+    // SAFETY: the format context is valid while `input` lives. `pb` is the reader FFmpeg opened
+    // for the file, or null for a format that reads without one.
+    let code = unsafe { (*input.as_ptr()).pb.as_ref() }?.error;
+    (code < 0).then(|| format!("reading the file failed: {}", ffmpeg::Error::from(code)))
+}
+
 /// What the container says about its streams before FFmpeg reads ahead into the packets.
 struct Header {
     /// The streams whose decoder configuration the container stores. For every other stream
@@ -3000,8 +3077,10 @@ fn open_input(
     presentation: bool,
 ) -> Result<(format::context::Input, Header), OpenFault> {
     let Some(path) = path.to_str() else {
-        return Err(OpenFault::Unreadable(
-            "the path is not valid UTF-8, which FFmpeg needs".to_owned(),
+        return Err(OpenFault::Interrupted(
+            "the name of the file, or of a folder on the way to it, is not valid Unicode, which \
+             the decoder needs. Rename it and check the file again"
+                .to_owned(),
         ));
     };
     let mut options = Dictionary::new();
@@ -3030,8 +3109,15 @@ fn open_input(
     // Without it, a name such as `concat:a|b` selects another input protocol.
     let url = CString::new(format!("file:{path}"))
         .map_err(|_| OpenFault::Unreadable("the path holds a zero byte".to_owned()))?;
-    let unreadable =
-        |code: c_int| OpenFault::Unreadable(what_failed(sink, ffmpeg::Error::from(code)));
+    let unreadable = |code: c_int| {
+        let error = ffmpeg::Error::from(code);
+        let message = what_failed(sink, error);
+        if failed_by_the_system(error) {
+            OpenFault::Interrupted(message)
+        } else {
+            OpenFault::Unreadable(message)
+        }
+    };
     // FFmpeg chooses the reader from the first 2,048 bytes and reads an animated PNG whose chunks
     // before its first frame do not fit them as a still picture. Why:
     // `docs/adr/0313-an-animated-png-longer-than-ffmpeg-s-probe-before-its-first-frame-is-read-as-an-animation.md`.
@@ -3095,8 +3181,11 @@ fn open_input(
             .map(|stream| parameter_tags(&stream))
             .collect();
         let found = sys::avformat_find_stream_info(input.as_mut_ptr(), ptr::null_mut());
+        if let Some(message) = failed_read(&input) {
+            return Err(OpenFault::Interrupted(message));
+        }
         if found < 0 {
-            return Err(Opening::Streams.failed(&what_failed(sink, ffmpeg::Error::from(found))));
+            return Err(Opening::Streams.stopped_by(sink, ffmpeg::Error::from(found)));
         }
         // Why: `docs/adr/0234-a-complete-flv-file-whose-metadata-ffmpeg-cannot-read-gets-a-verdict.md`.
         if input.format().name() == flv_metadata::NAME {
@@ -3528,14 +3617,13 @@ fn edits_of(
         OpenFault::Stopped(Fault {
             message,
             byte: None,
-            not_read: true,
+            cause: FaultCause::NotRead,
         })
     };
     // FFmpeg numbers the stream of a track with the number its `tkhd` box states.
     let track = u32::try_from(stream.id())
         .map_err(|_| not_read("FFmpeg gives the video track no number".to_owned()))?;
-    let file =
-        std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+    let file = std::fs::File::open(path).map_err(OpenFault::from)?;
     let mut file = BufReader::new(file);
     let Some(Some(stored)) = read_mp4_boxes(mp4::edit_list(&mut file, length, track), stated)?
     else {
@@ -3578,8 +3666,7 @@ fn sample_durations_of(
     let Ok(track) = u32::try_from(stream.id()) else {
         return Ok(None);
     };
-    let file =
-        std::fs::File::open(path).map_err(|error| OpenFault::Unreadable(error.to_string()))?;
+    let file = std::fs::File::open(path).map_err(OpenFault::from)?;
     let durations = read_mp4_boxes(
         mp4::sample_durations(&mut BufReader::new(file), length, track),
         stated,
@@ -3588,7 +3675,7 @@ fn sample_durations_of(
         return Err(OpenFault::Stopped(Fault {
             message: format!("{damage}, which no tool writes"),
             byte: None,
-            not_read: false,
+            cause: FaultCause::Damaged,
         }));
     }
     Ok(durations)
@@ -3607,10 +3694,10 @@ fn read_mp4_boxes<T>(
             Err(OpenFault::Stopped(Fault {
                 message: error.to_string(),
                 byte: None,
-                not_read: true,
+                cause: FaultCause::NotRead,
             }))
         }
-        Err(error) => Err(OpenFault::Unreadable(error.to_string())),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -3665,7 +3752,7 @@ unsafe fn open_decoder(
     let codec =
         decoder::find(codec_id).ok_or_else(|| OpenFault::NoDecoder(codec_id.name().to_owned()))?;
     let mut context = codec::context::Context::from_parameters(parameters)
-        .map_err(|error| Opening::Settings(codec_id).failed(&what_failed(sink, error)))?
+        .map_err(|error| Opening::Settings(codec_id).stopped_by(sink, error))?
         .decoder();
     context.set_packet_time_base(stream.time_base());
     if codec_id == codec::Id::JPEG2000
@@ -3739,7 +3826,7 @@ unsafe fn open_decoder(
         .open_as_with(codec, options)
         .and_then(decoder::Opened::video)
         .map(|opened| (opened, multi_threaded))
-        .map_err(|error| Opening::Decoder(codec_id).failed(&what_failed(sink, error)))
+        .map_err(|error| Opening::Decoder(codec_id).stopped_by(sink, error))
 }
 
 /// The format of JPEG 2000 pictures that the file describes as Y'CbCr and FFmpeg, which looked at the
@@ -4108,7 +4195,7 @@ fn check_dolby_vision(
         return Err(OpenFault::Stopped(Fault {
             message,
             byte: None,
-            not_read: true,
+            cause: FaultCause::NotRead,
         }));
     }
     if parameters.id() == codec::Id::HEVC && configuration.is_none() {
@@ -4657,6 +4744,64 @@ mod tests {
                      FFmpeg reported: {diagnostics}"
             )
         );
+    }
+
+    #[test]
+    fn a_failure_of_the_system_is_told_from_what_is_in_the_file() {
+        for (error, interrupted) in [
+            (ffmpeg::error::ENOMEM, true),
+            (ffmpeg::error::ENOENT, true),
+            // FFmpeg's readers return EIO for a file that is cut short, too. `failed_read` tells
+            // the two apart.
+            (ffmpeg::error::EIO, false),
+        ] {
+            let fault = Opening::Streams
+                .stopped_by(&Sink::default(), ffmpeg::Error::Other { errno: error });
+            assert_eq!(
+                matches!(fault, OpenFault::Interrupted(_)),
+                interrupted,
+                "{fault:?}"
+            );
+        }
+        for (kind, interrupted) in [
+            (io::ErrorKind::PermissionDenied, true),
+            (io::ErrorKind::Other, true),
+            (io::ErrorKind::UnexpectedEof, false),
+            (io::ErrorKind::InvalidData, false),
+        ] {
+            let fault = OpenFault::from(io::Error::from(kind));
+            assert_eq!(
+                matches!(fault, OpenFault::Interrupted(_)),
+                interrupted,
+                "{fault:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn damage_after_a_failed_read_is_not_blamed_on_the_file() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/media/damaged-data-av1.ivf");
+        let cause = |read_fails: bool| {
+            let mut source = Source::open(&path, None).unwrap();
+            if read_fails {
+                // SAFETY: the format context and its reader are valid while `source` lives.
+                unsafe {
+                    (*(*source.input.as_mut_ptr()).pb).error =
+                        ffmpeg::ffi::AVERROR(ffmpeg::error::EIO);
+                }
+            }
+            loop {
+                match source.next_picture() {
+                    Ok(Some(_)) => {}
+                    Ok(None) => panic!("the damage must be found"),
+                    Err(fault) => break fault.cause,
+                }
+            }
+        };
+
+        assert_eq!(cause(false), FaultCause::Damaged);
+        assert_eq!(cause(true), FaultCause::Interrupted);
     }
 
     #[test]
@@ -5296,7 +5441,7 @@ mod tests {
             furthest: None,
         };
         tail.read(-1);
-        assert_eq!(tail.contradiction(), None);
+        assert_eq!(tail.contradiction().expect("read"), None);
         tail.read(7168);
         tail.read(6144);
         assert!(
@@ -5310,7 +5455,7 @@ mod tests {
             "the furthest packet is kept"
         );
         assert_eq!(
-            tail.contradiction().as_deref(),
+            tail.contradiction().expect("read").as_deref(),
             Some(
                 "the file ends inside the header of the MXF item at byte 8192, after 7 bytes of \
                  its key and length"
@@ -5457,7 +5602,7 @@ mod tests {
         let Err(OpenFault::Stopped(fault)) = Source::open(&path, Some(1)) else {
             panic!("the track of the enhancement layer opens");
         };
-        assert!(fault.not_read);
+        assert_eq!(fault.cause, FaultCause::NotRead);
         assert_eq!(
             fault.message,
             "the Dolby Vision configuration of the video, as FFmpeg reads it, has profile 7 and \
@@ -5486,7 +5631,7 @@ mod tests {
             else {
                 panic!("the track of the enhancement layer of {name} opens");
             };
-            assert!(fault.not_read, "{name}");
+            assert_eq!(fault.cause, FaultCause::NotRead, "{name}");
             assert_eq!(
                 fault.message,
                 "FFmpeg takes the video stream for the enhancement layer of a Dolby Vision \

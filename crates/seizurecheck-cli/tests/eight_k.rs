@@ -121,7 +121,7 @@ fn a_video_of_7680_by_4320_pixels_gets_the_verdict_of_the_same_pictures_at_3840_
         "--memory-mb".as_ref(),
         "8000".as_ref(),
     ]);
-    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
     let message = stderr(&output);
     assert!(
         message.contains(

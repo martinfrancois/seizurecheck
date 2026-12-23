@@ -21,6 +21,9 @@ refuses, before reading anything, a report path whose directory takes no side fi
 Narrowed by [ADR 0520](0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader
 that stops reading standard output early leaves the verdict and the reports as they are.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+only a refused file exits with 2, and every other run without a verdict with 3.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".
