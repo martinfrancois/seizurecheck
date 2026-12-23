@@ -391,7 +391,7 @@ fn read_seek_chunk(
 ) -> Result<Option<Vec<(u64, EncodedScaled)>>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
     let mut video = PresentedVideo::open_with(path, options, presentation)
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::unfinished(path, error))?;
     let mut position = 0_u64;
     let mut png_scratch = Vec::new();
     let mut out = Vec::with_capacity(chunk.len());
@@ -399,7 +399,7 @@ fn read_seek_chunk(
         if target_index.saturating_sub(position) >= SEEK_THRESHOLD {
             if let Some(frame) = video.seek_replay_to(timestamp) {
                 if frame.timestamp() != timestamp {
-                    return Err(NoVerdict::file(
+                    return Err(NoVerdict::unfinished(
                         path,
                         "the second reading of the file, for the still frames, gave another frame \
                          at a failure than the analysis read",
@@ -427,9 +427,9 @@ fn read_seek_chunk(
         let Some(frame) = video.next() else {
             return Ok(Some(out));
         };
-        let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+        let frame = frame.map_err(|error| NoVerdict::unfinished(path, error))?;
         if frame.timestamp() != timestamp {
-            return Err(NoVerdict::file(
+            return Err(NoVerdict::unfinished(
                 path,
                 "the second reading of the file, for the still frames, gave another frame at a \
                  failure than the analysis read",
@@ -591,17 +591,17 @@ pub(super) fn read_encoded_with_cache(
             if fell_back {
                 progress.pass("rereading for stills", last.checked_add(1), 95);
                 let mut video = PresentedVideo::open_with(path, options, presentation)
-                    .map_err(|error| NoVerdict::file(path, error))?;
+                    .map_err(|error| NoVerdict::unfinished(path, error))?;
                 let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
                 for index in 0..=last {
                     let Some(frame) = video.next() else {
                         break;
                     };
-                    let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                    let frame = frame.map_err(|error| NoVerdict::unfinished(path, error))?;
                     progress.frame();
                     if let Some(&timestamp) = missing.get(&index) {
                         if frame.timestamp() != timestamp {
-                            return Err(NoVerdict::file(
+                            return Err(NoVerdict::unfinished(
                                 path,
                                 "the second reading of the file, for the still frames, gave \
                                  another frame at a failure than the analysis read",
@@ -626,20 +626,20 @@ pub(super) fn read_encoded_with_cache(
         } else {
             progress.pass("reading field stills", last.checked_add(1), 95);
             let mut video = PresentedVideo::open_with(path, options, presentation)
-                .map_err(|error| NoVerdict::file(path, error))?;
+                .map_err(|error| NoVerdict::unfinished(path, error))?;
             let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
             for index in 0..=last {
                 let Some(frame) = video.next() else {
                     break;
                 };
-                let frame = frame.map_err(|error| NoVerdict::file(path, error))?;
+                let frame = frame.map_err(|error| NoVerdict::unfinished(path, error))?;
                 progress.frame();
                 if let Some(&timestamp) = missing.get(&index) {
                     if frame.timestamp() != timestamp
                         || expected.and_then(|state| state.source_at(index))
                             != video.state().and_then(|state| state.source_at(index))
                     {
-                        return Err(NoVerdict::file(
+                        return Err(NoVerdict::unfinished(
                             path,
                             "the second reading of the file, for the still frames, gave another \
                              frame at a failure than the analysis read",
@@ -661,7 +661,7 @@ pub(super) fn read_encoded_with_cache(
         .map(|still| {
             let frame = still.frame.frame;
             let image = images.get(&frame).ok_or_else(|| {
-                NoVerdict::file(
+                NoVerdict::unfinished(
                     path,
                     "the second reading of the file, for the still frames, ended before a \
                      failure",

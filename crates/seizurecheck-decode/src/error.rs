@@ -230,6 +230,12 @@ pub enum DecodeError {
         /// What the video has that is not read.
         reason: String,
     },
+    /// The system failed to read the file or had no memory left. That says nothing about the file,
+    /// so another run can succeed.
+    Interrupted {
+        /// What failed, in the words of the operating system or of FFmpeg.
+        message: String,
+    },
     /// A property that must hold for the whole video changed between two frames.
     Changed {
         /// Where the change is.
@@ -436,6 +442,7 @@ impl fmt::Display for DecodeError {
                 )
             }
             Self::Damaged { position, message } => explain_damage(formatter, position, message),
+            Self::Interrupted { message } => formatter.write_str(message),
             Self::NotRead { position, reason }
                 if reason == "Not yet implemented in FFmpeg, patches welcome" =>
             {

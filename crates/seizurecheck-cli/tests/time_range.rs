@@ -352,15 +352,16 @@ fn the_html_report_of_a_time_range_says_so() {
     );
 }
 
-/// The run gives no verdict, says why, and writes no report.
-fn assert_refused(directory: &Path, video: &Path, options: &[&str], reason: &str) {
+/// The run could not finish: the range does not fit the file, which says nothing about the file.
+/// It says why and writes no report.
+fn assert_range_not_checked(directory: &Path, video: &Path, options: &[&str], reason: &str) {
     let report = directory.join("report.json");
     let mut arguments: Vec<&OsStr> = options.iter().map(OsStr::new).collect();
     arguments.extend([OsStr::new("--json"), report.as_os_str(), video.as_os_str()]);
 
     let output = seizurecheck(arguments);
 
-    assert_eq!(output.status.code(), Some(2), "{options:?}");
+    assert_eq!(output.status.code(), Some(3), "{options:?}");
     assert_eq!(stdout(&output), "", "{options:?}");
     assert!(
         stderr(&output).contains(reason),
@@ -380,27 +381,27 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
         .expect("the length of the file");
     let after = format!("{}", end + 1.0);
 
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", &after],
         "the time range starts at",
     );
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", &format!("{end}")],
         "the time range starts at",
     );
     // Frames start at 1.00 s and 1.05 s, so none starts in between.
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", "1.01", "--to", "1.04"],
         "no frame of the video starts inside the time range",
     );
     // --from and --to both past the end of the file gives no verdict.
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", &after, "--to", &format!("{}", end + 2.0)],
@@ -413,20 +414,20 @@ fn an_empty_reversed_or_unreadable_time_range_is_refused() {
     let directory = scratch("an_empty_reversed_or_unreadable_time_range_is_refused");
     let video = video(&directory);
 
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", "3", "--to", "0:03.0"],
         "ends where it starts",
     );
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &video,
         &["--from", "3", "--to", "2.9"],
         "ends before it starts",
     );
-    assert_refused(&directory, &video, &["--from", "1:5"], "is not a time");
-    assert_refused(&directory, &video, &["--to=-1"], "is not a time");
+    assert_range_not_checked(&directory, &video, &["--from", "1:5"], "is not a time");
+    assert_range_not_checked(&directory, &video, &["--to=-1"], "is not a time");
 }
 
 /// The failures of every rule set, without the times that tell where the reading began.
@@ -472,20 +473,20 @@ fn a_range_given_by_timecode_or_frame_checks_the_same_frames() {
 #[test]
 fn a_timecode_or_frame_the_file_cannot_place_gets_no_verdict() {
     let directory = scratch("a_timecode_or_frame_the_file_cannot_place_gets_no_verdict");
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &fixture("timecode-10h-flash.mxf"),
         &["--from", "09:59:59:00"],
         "the timecode lies before the timecode of the first frame, 10:00:00:00",
     );
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &fixture("h264-missing-frame.mkv"),
         &["--from", "00:00:01:00"],
         "a timecode needs a file that states the timecode of its first frame",
     );
     // Its frames sit on the grid of no rate, so a frame number names no time of it.
-    assert_refused(
+    assert_range_not_checked(
         &directory,
         &fixture("h264-vfr.mkv"),
         &["--from", "1f"],

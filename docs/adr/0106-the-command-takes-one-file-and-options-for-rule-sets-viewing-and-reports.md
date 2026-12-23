@@ -18,6 +18,9 @@ Narrowed by [ADR 0370](0370-a-file-can-be-checked-at-the-size-a-web-page-shows-i
 states the size in CSS pixels at which a web page shows the file, in place of a screen and a
 distance.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+request the command can't carry out ends with code 3.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the command does by

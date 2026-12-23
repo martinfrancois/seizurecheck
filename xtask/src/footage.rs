@@ -94,7 +94,7 @@ const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 /// constants of `crates/seizurecheck-cli/src/no_verdict.rs`, a binary crate this task can't import.
 const EXIT_PASS: i32 = 0;
 const EXIT_FAIL: i32 = 1;
-const EXIT_NO_VERDICT: i32 = 2;
+const EXIT_REFUSED: i32 = 2;
 
 /// The contents of [`LIST_FILE`].
 #[derive(Debug, Deserialize)]
@@ -1074,7 +1074,7 @@ pub fn observation(
 ) -> Result<Observation, String> {
     match code {
         Some(EXIT_PASS | EXIT_FAIL) => Ok(parse_report(stdout)?.observation()),
-        Some(EXIT_NO_VERDICT) => Ok(Observation::NoVerdict {
+        Some(EXIT_REFUSED) => Ok(Observation::NoVerdict {
             no_verdict: stderr.trim().replace(path, name),
         }),
         Some(other) => Err(format!(
@@ -2042,6 +2042,14 @@ time_ranges = [
         assert_eq!(
             crashed,
             "seizurecheck ended with code 101 and said: panicked"
+        );
+        // A run that could not finish says nothing about the clip, so it is never recorded as the
+        // clip's result.
+        let unfinished = observation(Some(3), "", "not enough memory", "/c/a", "a")
+            .expect_err("an unfinished run is an error");
+        assert_eq!(
+            unfinished,
+            "seizurecheck ended with code 3 and said: not enough memory"
         );
     }
 

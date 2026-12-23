@@ -513,7 +513,7 @@ The program:
 - [ADR 0406](adr/0406-the-library-crates-are-not-published-before-1-0-0.md): the library crates
   are not published before 1.0.0 and have no stability promise
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
-  narrowed by ADR 0356
+  narrowed by ADR 0356 and ADR 0521
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
@@ -529,10 +529,12 @@ The program:
   still frame, a white and a black stroke
 - [ADR 0106](adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md):
   the command takes one file, and options for rule sets, viewing and reports, narrowed by ADR 0356,
-  ADR 0369 and ADR 0370
+  ADR 0369, ADR 0370 and ADR 0521
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
-  ADR 0356, ADR 0413 and ADR 0520
+  ADR 0356, ADR 0413, ADR 0520 and ADR 0521
+- [ADR 0521](adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): exit
+  code 2 for a refused file and 3 for a run that could not finish
 - [ADR 0520](adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader that
   stops early, as `head` does, changes neither the exit code nor the reports
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):

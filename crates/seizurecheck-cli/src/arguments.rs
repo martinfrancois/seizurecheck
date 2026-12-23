@@ -1,7 +1,7 @@
 //! The command line: what the user asked for, or why the request can't be run.
 //!
 //! clap parses the options. Its own `--help` and `--version` are switched off, because each of
-//! them must end the run with code 2 when another argument comes with it: `seizurecheck --help
+//! them must end the run with code 3 when another argument comes with it: `seizurecheck --help
 //! video.mp4` must never look like a check that printed nothing. Why:
 //! `docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md`.
 
@@ -449,10 +449,11 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
          large for a 14-inch laptop at 500 mm and 6.5 times for a phone at 300 mm. State a \
          screen for a known display only, from the closest distance a viewer can be.\n\
          \n\
-         Exit codes: 0 when every checked rule set passes, 1 when at least one fails, and 2 when \
-         there is no verdict, for example because the file could not be read in full or the time \
-         range lies outside it. With --from or --to, the codes speak of the time range only, not of \
-         the file.\n\
+         Exit codes: 0 when every checked rule set passes, 1 when at least one fails, 2 when the \
+         file is refused, for example because it is damaged or seizurecheck does not read its \
+         format, and 3 when the run could not finish, for example because of a wrong option, a \
+         missing file or a report that can't be written. With 2 and 3 there is no verdict. With \
+         --from or --to, the codes speak of the time range only, not of the file.\n\
          \n\
          Reading the output\n\
          {guide}\n\

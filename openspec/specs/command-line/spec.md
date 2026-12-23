@@ -12,7 +12,7 @@ The command SHALL print its name and its tool version, separated by one space an
 line feed, to standard output and exit with code 0 when it is called with `--version` or `-V` as its only
 argument. It SHALL print nothing to standard error in that case. When either comes with any
 other argument, the command SHALL check no file, print nothing to standard output, say on standard
-error that `--version` takes no other argument, and exit with code 2.
+error that `--version` takes no other argument, and exit with code 3.
 
 #### Scenario: Short version option
 
@@ -30,7 +30,7 @@ error that `--version` takes no other argument, and exit with code 2.
 #### Scenario: The version flag comes with a file
 
 - **WHEN** a user runs `seizurecheck --version video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 - **AND** standard error says that `--version` takes no other argument
 
@@ -40,7 +40,7 @@ error that `--version` takes no other argument, and exit with code 2.
 list every rule set the command offers in the order of the summary, each with the identifier
 `--standard` takes, its short name, its name and its edition, taken from the rule sets
 themselves, and SHALL name the FFmpeg version built into the program and its licence. When
-either comes with any other argument, the command SHALL check no file and exit with code 2.
+either comes with any other argument, the command SHALL check no file and exit with code 3.
 
 #### Scenario: Short help option
 
@@ -58,25 +58,25 @@ either comes with any other argument, the command SHALL check no file and exit w
 #### Scenario: Help with a file
 
 - **WHEN** a user runs `seizurecheck --help video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 
 ### Requirement: One file per run
 
 The command SHALL take exactly one video file or animated image. Without a file, with two or more
 files, or with an option it does not know, it SHALL check nothing, print nothing to standard
-output, say on standard error what was wrong, and exit with code 2.
+output, say on standard error what was wrong, and exit with code 3.
 
 #### Scenario: No file
 
 - **WHEN** a user runs `seizurecheck` without arguments
 - **THEN** standard error gives usage and points to `--help`
-- **AND** the exit code is 2
+- **AND** the exit code is 3
 - **AND** standard output is empty
 
 #### Scenario: Two files
 
 - **WHEN** a user runs `seizurecheck a.mp4 b.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 
 ### Requirement: Every rule set unless the user selects some
@@ -130,15 +130,16 @@ rule set that was not selected SHALL NOT change the exit code. Refer to ADR 0027
 ### Requirement: No verdict for a file not analysed in full
 
 When the command could not analyse every frame of the file, or of the time range the user gave and
-its margins, or could not finish what the user asked for, it SHALL exit with code 2, print nothing
-to standard output, write no report, and say on standard error what was wrong and that there is no
-verdict. Among these cases are a file damaged at any frame, one with fewer than two frames, an
-output that cannot be written, unless its reader stopped early (ADR 0520), and an internal error.
+its margins, or could not finish what the user asked for, it SHALL print nothing to standard
+output, write no report, exit with code 2 or 3 (ADR 0521), and say on standard error what was
+wrong and that there is no verdict. Among these cases are a file damaged at any frame, one with
+fewer than two frames, an output that cannot be written, unless its reader stopped early, and an
+internal error.
 
 #### Scenario: A missing file
 
 - **WHEN** a user runs `seizurecheck missing.mp4` and the file does not exist
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 - **AND** standard error names the file and says there is no verdict
 
@@ -176,18 +177,18 @@ output that cannot be written, unless its reader stopped early (ADR 0520), and a
 #### Scenario: A report that cannot be written
 
 - **WHEN** a user runs `seizurecheck --json /nonexistent/report.json video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 
 ### Requirement: No report over the file to check
 
 A report path that names the file to check, or one path for both reports, SHALL end the run with
-exit code 2 before the file is read.
+exit code 3 before the file is read.
 
 #### Scenario: A report over the file to check
 
 - **WHEN** a user runs `seizurecheck --json video.mp4 video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** the file `video.mp4` is unchanged
 
 ### Requirement: A report is written to a file the run creates
@@ -208,7 +209,7 @@ rename it to the destination, never writing through a file or link already there
 
 - **WHEN** the path of the HTML report names the JSON report's file once that report is in place,
   as `--json REPORT` and `--html report` do on a file system that ignores case
-- **THEN** the exit code is 2, and the run tries to remove the JSON report it placed, as after any
+- **THEN** the exit code is 3, and the run tries to remove the JSON report it placed, as after any
   failure
 
 #### Scenario: A link at a report's path
@@ -441,7 +442,7 @@ both options. Refer to ADRs 0021, 0070, 0339 and 0369.
 #### Scenario: A screen without a distance
 
 - **WHEN** a user runs `seizurecheck --screen 27in video.mp4`
-- **THEN** the exit code is 2 and the message is "seizurecheck: --screen needs --distance, the
+- **THEN** the exit code is 3 and the message is "seizurecheck: --screen needs --distance, the
   distance from the viewer's eyes to the screen, such as --distance 70cm. Run seizurecheck
   --help for the options."
 
@@ -449,9 +450,9 @@ both options. Refer to ADRs 0021, 0070, 0339 and 0369.
 
 `--json <path>` SHALL write the JSON report to the path, and `--json -` SHALL write it to standard
 output in place of the summary. `--html <path>` SHALL write the HTML report to the path in place
-of the one a run writes without being asked, and `--html -` SHALL end the run with code 2. Both
+of the one a run writes without being asked, and `--html -` SHALL end the run with code 3. Both
 MAY be given in one run. The JSON report SHALL be valid against the schema in the repository.
-Neither report SHALL be written when the run ends with exit code 2.
+Neither report SHALL be written when the run ends without a verdict.
 
 #### Scenario: JSON to a file and HTML
 
@@ -727,33 +728,33 @@ where the file ends.
 
 ### Requirement: A time range the file does not have gets no verdict
 
-The command SHALL exit with code 2, print nothing to standard output, write no report and say
+The command SHALL exit with code 3, print nothing to standard output, write no report and say
 why on standard error when a TIME can't be read, when the range ends where it starts or before,
 when it starts at or after the end of the file, or when no frame starts in it.
 
 #### Scenario: An empty or reversed range
 
 - **WHEN** a user checks a video with `--from 3 --to 0:03.0` or with `--from 3 --to 2.9`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that the time range ends where it starts, or before it starts
 
 #### Scenario: A range past the end of the file
 
 - **WHEN** a user checks a video with `--from` at or after its end
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says where the time range starts and where the file ends
 
 #### Scenario: A range in which no frame starts
 
 - **WHEN** a user checks a video at 20 frames per second with `--from 1.01 --to 1.04`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that no frame of the video starts inside the time range
 
 #### Scenario: A range in which a field starts and no frame does
 
 - **WHEN** a user checks a top-field-first video at 25 frames per second, which the field model
   admits, with `--from 0.14 --to 0.15`
-- **THEN** the exit code is 2, though the bottom field of the frame from 0.12 s starts at 0.14 s
+- **THEN** the exit code is 3, though the bottom field of the frame from 0.12 s starts at 0.14 s
 
 #### Scenario: A range after the field model stopped
 
@@ -766,7 +767,7 @@ when it starts at or after the end of the file, or when no frame starts in it.
 #### Scenario: A time that can't be read
 
 - **WHEN** a user checks a video with `--from 1:5`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that `1:5` is not a time, naming seconds, minutes and seconds, and
   hours, minutes and seconds
 
@@ -791,7 +792,7 @@ damage there SHALL NOT take the verdict away, in any run and on any number of pr
 The command SHALL take `--threads N`, with N a whole number above 0, and analyse each frame on N
 threads. Without it, the command SHALL use one thread per processor the system lets it use. The
 verdicts, the summary and the reports SHALL be the same for every N. A value that is not a whole
-number above 0 SHALL end the run with exit code 2 before any file is read. See ADR 0125.
+number above 0 SHALL end the run with exit code 3 before any file is read. See ADR 0125.
 
 #### Scenario: One thread and three
 
@@ -801,18 +802,18 @@ number above 0 SHALL end the run with exit code 2 before any file is read. See A
 #### Scenario: Zero threads
 
 - **WHEN** a user runs `seizurecheck --threads 0 video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 
 ### Requirement: An identifier of no rule set is refused
 
-An identifier of no rule set the command offers SHALL end the run with exit code 2 before any file
+An identifier of no rule set the command offers SHALL end the run with exit code 3 before any file
 is read, with a message that lists the identifiers the command offers.
 
 #### Scenario: An unknown identifier
 
 - **WHEN** a user runs `seizurecheck --standard wcag-2-2 video.mp4`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error lists the six identifiers the command offers
 
 ### Requirement: Every limit of the NHK/JBA guideline is reported
@@ -1019,7 +1020,7 @@ decoder message holds as its escape, such as `\u{1b}`, `\r` or `\n`. Why:
 
 - **WHEN** a user on Unix checks a file that does not exist, whose name holds a line feed at
   each end, the escape character, the bell, a carriage return, U+009B and U+007F
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error is the one line a missing file gets, with the name's control characters
   shown as `\n`, `\u{1b}`, `\u{7}`, `\r`, `\u{9b}` and `\u{7f}`
 
@@ -1027,7 +1028,7 @@ decoder message holds as its escape, such as `\u{1b}`, `\r` or `\n`. Why:
 
 - **WHEN** a user gives `--standard` an identifier that holds control characters, or an option
   of that name
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error quotes the argument with each control character shown as its escape
 - **AND** a refusal of clap, which spans several lines, is printed on one line with the line
   feeds within it shown as `\n`
@@ -1059,7 +1060,7 @@ control character inside a string as a JSON escape, U+007F to U+009F included. W
 
 Before the analysis starts, the command SHALL estimate the memory the analysis will hold from the
 picture size, the selected rule sets and the stated frame rate. When the frames' estimate exceeds
-the memory the analysis may take, the run SHALL end with exit code 2 before the analysis starts
+the memory the analysis may take, the run SHALL end with exit code 3 before the analysis starts
 and say on standard error the picture size, the memory needed, the memory there is and what the
 user can do. Why:
 `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md`.
@@ -1068,7 +1069,7 @@ user can do. Why:
 
 - **WHEN** a user runs `seizurecheck --memory-mb 1000` on a GIF whose screen is 8000 by 8000
   pixels
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard output is empty
 - **AND** standard error names the file, the picture size of 8000 by 8000 pixels, the memory the
   analysis needs, the 1.0 GB that `--memory-mb` allows and `--standard`, and says there is no
@@ -1082,7 +1083,7 @@ user can do. Why:
 #### Scenario: An analysis that needs one byte more than allowed
 
 - **WHEN** the estimate is one byte more than the memory the analysis may take
-- **THEN** the run ends with exit code 2 before the analysis starts
+- **THEN** the run ends with exit code 3 before the analysis starts
 
 #### Scenario: A small video within the memory allowed
 
@@ -1163,12 +1164,12 @@ the comparison.
 ### Requirement: A memory allowance is a whole number of megabytes
 
 `--memory-mb` SHALL take a whole number of megabytes of 1,000,000 bytes from 1 to the most whose bytes fit in
-64 bits, and SHALL end the run with exit code 2 for any other value.
+64 bits, and SHALL end the run with exit code 3 for any other value.
 
 #### Scenario: The least and the most megabytes there are
 
 - **WHEN** a user runs `seizurecheck --memory-mb 1` on a flashing video of 640 by 360 pixels
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that `--memory-mb` allows 0.0 GB
 - **WHEN** a user runs `seizurecheck --memory-mb 18446744073709` on the same video
 - **THEN** the exit code is 1
@@ -1176,7 +1177,7 @@ the comparison.
 #### Scenario: A memory allowance outside 1 to 18446744073709 megabytes
 
 - **WHEN** a user gives `--memory-mb` the value 0, 1.5, 2GB or 18446744073710
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that the value is not a whole number of megabytes from 1 to
   18446744073709
 
@@ -1216,14 +1217,14 @@ summary SHALL say why. Why: `docs/adr/0356-a-run-writes-the-html-report-without-
 ### Requirement: No HTML report on request
 
 `--no-html` SHALL write no HTML report, and the summary's value labelled "Report" SHALL say so.
-Given with `--html`, it SHALL end the run with exit code 2.
+Given with `--html`, it SHALL end the run with exit code 3.
 
 #### Scenario: No HTML report
 
 - **WHEN** a user runs `seizurecheck --no-html video.mp4`
 - **THEN** no HTML report is written, and the summary's value labelled "Report" starts with "not
   written, as --no-html asked"
-- **AND** `seizurecheck --no-html --html report.html video.mp4` ends with exit code 2
+- **AND** `seizurecheck --no-html --html report.html video.mp4` ends with exit code 3
 
 ### Requirement: How many failures the summary shows
 
@@ -1414,7 +1415,7 @@ picture, as ADR 0365 records.
 Each value of `--screen` and `--distance` SHALL end in one unit, `mm`, `cm`, `m` or `in`, written
 right after the last number, and SHALL take decimals with a point. A value without a unit, with
 another unit, with a unit after each number, with a comma, with 0, finer than a micrometre or
-longer than 1 km SHALL end the run with exit code 2 and a message that says what is wrong and
+longer than 1 km SHALL end the run with exit code 3 and a message that says what is wrong and
 gives an example (ADR 0369).
 
 #### Scenario: Each unit
@@ -1427,31 +1428,31 @@ gives an example (ADR 0369).
 #### Scenario: A value without a unit
 
 - **WHEN** a user runs `seizurecheck --screen 23 --distance 70cm video.mp4`
-- **THEN** the exit code is 2 and the message includes "23 has no unit; write one of mm, cm, m or in
+- **THEN** the exit code is 3 and the message includes "23 has no unit; write one of mm, cm, m or in
   right after the number, such as 23in"
 
 #### Scenario: A unit seizurecheck does not read
 
 - **WHEN** a user states the distance as `70CM` or `2ft`
-- **THEN** the exit code is 2 and the message names the unit and lists `mm`, `cm`, `m` and `in`
+- **THEN** the exit code is 3 and the message names the unit and lists `mm`, `cm`, `m` and `in`
 
 ### Requirement: The screen and the distance come together
 
 `--screen` without `--distance`, or `--distance` without `--screen`, SHALL end the run with exit
-code 2 and a message that names the other option with an example (ADR 0369). With `--shown-at`
+code 3 and a message that names the other option with an example (ADR 0369). With `--shown-at`
 either SHALL end the run with the message that refuses the mix (ADR 0370).
 
 #### Scenario: A distance without a screen
 
 - **WHEN** a user runs `seizurecheck --distance 70cm video.mp4`
-- **THEN** the exit code is 2 and the message names `--screen` with the example `--screen 27in`
+- **THEN** the exit code is 3 and the message names `--screen` with the example `--screen 27in`
 
 ### Requirement: A size shown at on a web page
 
 The command SHALL take `--shown-at <size>`: the width and height in whole CSS pixels at which a
 web page shows the file, joined by `x` and followed by the unit `px`. A value without the unit,
 with another unit, one or three numbers, a fraction of a CSS pixel, 0 or a side over
-4,294,967,295 SHALL end the run with exit code 2 and a message with an example. `--shown-at`
+4,294,967,295 SHALL end the run with exit code 3 and a message with an example. `--shown-at`
 SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 
 #### Scenario: A GIF at its size on a page
@@ -1470,13 +1471,13 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 #### Scenario: A fraction of a CSS pixel
 
 - **WHEN** a user runs `seizurecheck --shown-at 300.5x200.25px video.mp4`
-- **THEN** the exit code is 2 and the message says "300.5x200.25px is not whole CSS pixels; round
+- **THEN** the exit code is 3 and the message says "300.5x200.25px is not whole CSS pixels; round
   each side up, such as 301x201px"
 
 #### Scenario: A size shown at with a screen
 
 - **WHEN** a user runs `seizurecheck --shown-at 300x200px --screen 27in --distance 70cm video.mp4`
-- **THEN** the exit code is 2 and the message is "seizurecheck: --shown-at is the size a web page
+- **THEN** the exit code is 3 and the message is "seizurecheck: --shown-at is the size a web page
   shows the file at, and --screen and --distance describe a screen seen from a distance: give
   one or the other. Run seizurecheck --help for the options."
 
@@ -1484,7 +1485,7 @@ SHALL NOT be given with `--screen` or `--distance`. Refer to ADR 0370.
 
 Before it reads the file to check, for each report to a file (`--json PATH` other than `-`,
 `--html PATH`) the command SHALL create the side file the final write makes in the report's
-directory and remove it. On failure it SHALL exit 2, print nothing to standard output, and say
+directory and remove it. On failure it SHALL exit 3, print nothing to standard output, and say
 on standard error the option, the report path, the reason in words, that nothing was checked,
 and that there is no verdict.
 
@@ -1492,7 +1493,7 @@ and that there is no verdict.
 
 - **WHEN** a user runs `seizurecheck --json <missing directory>/report.json missing.mp4` and
   neither the directory nor the file to check exists
-- **THEN** the exit code is 2, standard output is empty, and standard error names `--json`
+- **THEN** the exit code is 3, standard output is empty, and standard error names `--json`
   and the report path, says the directory does not exist and that nothing was checked, and
   does not name `missing.mp4`
 
@@ -1500,7 +1501,7 @@ and that there is no verdict.
 
 - **WHEN** a user runs `seizurecheck --html <missing directory>/report.html missing.mp4` and
   neither the directory nor the file to check exists
-- **THEN** the exit code is 2, standard output is empty, and standard error names `--html`
+- **THEN** the exit code is 3, standard output is empty, and standard error names `--html`
   and the report path, says the directory does not exist and that nothing was checked, and
   does not name `missing.mp4`
 
@@ -1509,7 +1510,7 @@ and that there is no verdict.
 - **WHEN** a user runs `seizurecheck --json <regular file>/report.json missing.mp4`, or the
   same with `--html` and `report.html`, where no file can be created in place of the regular
   file
-- **THEN** the exit code is 2, standard output is empty, and standard error names the option,
+- **THEN** the exit code is 3, standard output is empty, and standard error names the option,
   the report path and the regular file, says that no file can be created in it and that
   nothing was checked
 
@@ -1523,7 +1524,7 @@ and the reason in words, and not the side file written beside it.
 
 - **WHEN** a report cannot be moved into place at the end of a run, because a directory stands
   at the HTML report's path
-- **THEN** the exit code is 2, and standard error names the report path and no
+- **THEN** the exit code is 3, and standard error names the report path and no
   `.seizurecheck-partial` file
 
 #### Scenario: A report under a regular file
@@ -1541,7 +1542,7 @@ when clap finds one.
 
 - **WHEN** the user runs `seizurecheck --jsn report.json film.mp4`
 - **THEN** the message suggests `--json` and ends with the help hint
-- **AND** the exit code is 2
+- **AND** the exit code is 3
 
 ### Requirement: Help fits the terminal
 
@@ -1599,19 +1600,19 @@ summary.
 ### Requirement: The video path must lead to a regular file
 
 The command SHALL follow links to check the input file type. If the path leads to anything
-other than a regular file, the command SHALL refuse it before opening it, exit with code 2,
+other than a regular file, the command SHALL refuse it before opening it, exit with code 3,
 print nothing to standard output and write no report. Standard error SHALL name the path,
 explain why a pipe cannot supply the video and tell the user to save the video to a file.
 
 #### Scenario: A pipe on standard input
 
 - **WHEN** a user runs `cat video.mp4 | seizurecheck /dev/stdin` on Linux
-- **THEN** the command refuses the pipe without reading any bytes, with exit code 2
+- **THEN** the command refuses the pipe without reading any bytes, with exit code 3
 
 #### Scenario: A named pipe without a writer
 
 - **WHEN** a user checks a named pipe and no process has opened it for writing
-- **THEN** the command refuses the pipe without waiting for a writer, with exit code 2
+- **THEN** the command refuses the pipe without waiting for a writer, with exit code 3
 
 #### Scenario: A regular file on standard input
 
@@ -1725,7 +1726,7 @@ neither.
 
 ### Requirement: A timecode or a frame number the file can't place gets no verdict
 
-The command SHALL exit with code 2 and say why on standard error when `--from` or `--to` gives a
+The command SHALL exit with code 3 and say why on standard error when `--from` or `--to` gives a
 timecode or a frame number and the file states no frame rate, a timecode and the file states no
 start timecode, or a timecode before the start timecode. It SHALL do the same after the analysis
 when the frames do not keep the frame rate the file states.
@@ -1733,13 +1734,13 @@ when the frames do not keep the frame rate the file states.
 #### Scenario: A timecode before the start
 
 - **WHEN** a user checks a file whose start timecode is 10:00:00:00 with `--from 09:59:59:00`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that the timecode lies before the timecode of the first frame
 
 #### Scenario: A timecode in a file without one
 
 - **WHEN** a user checks a file that states no timecode with `--from 00:00:01:00`
-- **THEN** the exit code is 2
+- **THEN** the exit code is 3
 - **AND** standard error says that the file states no timecode for its first frame
 
 ### Requirement: A file that asks for two turns gets no verdict
@@ -1830,5 +1831,53 @@ This SHALL hold on Linux, macOS and Windows. See ADR 0520
 #### Scenario: Standard output on a full disk
 
 - **WHEN** standard output goes to a file on a disk with no space left
-- **THEN** the exit code is 2, standard error says that standard output cannot be written, and the
+- **THEN** the exit code is 3, standard error says that standard output cannot be written, and the
   run leaves no report
+
+### Requirement: A refused file and an unfinished run have different exit codes
+
+A run without a verdict SHALL exit with code 2 when it refuses the file, that is when the same
+check of the same bytes gives no verdict on any machine, because of what is in them. It SHALL exit
+with code 3 for every other reason, and for a reason that seizurecheck has not sorted. `--help`
+SHALL list the four exit codes. The reasons of each code are in ADR 0521
+(`docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`).
+
+#### Scenario: A pipeline sorts two files
+
+- **WHEN** a pipeline checks a damaged file, and then a sound file with too little memory
+- **THEN** the first run exits with 2 and the second with 3
+
+#### Scenario: A mistake in the arguments
+
+- **WHEN** a user runs `seizurecheck --from 3s video.mp4`
+- **THEN** the exit code is 3
+
+#### Scenario: A disk that fails while the video is read
+
+- **WHEN** the system fails to read a sound video, or has no memory left for the decoder
+- **THEN** the exit code is 3
+- **AND** standard error does not say that the file is damaged
+
+#### Scenario: A name the decoder cannot take
+
+- **WHEN** a user on Linux checks a sound video whose name is not valid UTF-8
+- **THEN** the exit code is 3
+- **AND** standard error asks to rename the file
+
+#### Scenario: An internal error
+
+- **WHEN** seizurecheck stops at an error in its own code
+- **THEN** the exit code is 3
+
+### Requirement: A file that changes during the run is not refused
+
+Before the command refuses a file, it SHALL read its bytes again. When they differ from the bytes
+the run started with, the command SHALL exit with code 3 and say that the file changed during the
+run, because a file that is still being copied reads like a damaged one.
+
+#### Scenario: A file that is still being copied
+
+- **WHEN** a user checks an MP4 file while another program still writes it, and seizurecheck finds
+  it damaged
+- **THEN** the exit code is 3
+- **AND** standard error says that the file changed and asks to run the check again

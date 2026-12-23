@@ -3,7 +3,7 @@
 //!
 //! Every output is built in memory first. The reports are written only once the whole file was
 //! analysed and every report was built, and a failure while writing removes what this run wrote,
-//! so a run with exit code 2 leaves no report behind.
+//! so a run without a verdict leaves no report behind.
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -32,7 +32,7 @@ use crate::decoder;
 use crate::displays;
 use crate::mapping::{self, Clock, Entry};
 use crate::memory;
-use crate::no_verdict::{EXIT_FAIL, EXIT_NO_VERDICT, EXIT_PASS, NoVerdict};
+use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_UNFINISHED, NoVerdict};
 use crate::progress::Progress;
 use crate::stills::{self, Wanted};
 use crate::summary;
@@ -51,13 +51,13 @@ pub fn main(arguments: &[OsString]) -> u8 {
         )),
         Request::Refused(message) => {
             let _ = io::stderr().write_all(message.as_bytes());
-            EXIT_NO_VERDICT
+            EXIT_UNFINISHED
         }
         Request::Check(check) => match self::check(&check) {
             Ok(code) => code,
             Err(no_verdict) => {
                 let _ = writeln!(io::stderr(), "{no_verdict}");
-                EXIT_NO_VERDICT
+                no_verdict.exit_code()
             }
         },
     }
@@ -74,7 +74,7 @@ fn write_out(out: &mut impl io::Write, text: &str) -> io::Result<()> {
     }
 }
 
-/// Prints help or the version: exit code 0 once all of it is out or its reader has gone, else 2.
+/// Prints help or the version: exit code 0 once all of it is out or its reader has gone, else 3.
 fn print(text: &str) -> u8 {
     match write_out(&mut io::stdout().lock(), text) {
         Ok(()) => EXIT_PASS,
@@ -83,7 +83,7 @@ fn print(text: &str) -> u8 {
                 io::stderr(),
                 "seizurecheck: cannot write to standard output: {error}"
             );
-            EXIT_NO_VERDICT
+            EXIT_UNFINISHED
         }
     }
 }
@@ -154,6 +154,26 @@ fn check_with_progress(
         available,
         progress,
     )
+    .map_err(|no_verdict| {
+        if no_verdict.refuses_the_file() {
+            progress.step("checking that the file did not change", 96);
+        }
+        confirmed(no_verdict, &check.file, &input)
+    })
+}
+
+/// `no_verdict`, or that the file changed when it refuses a file whose bytes are no longer the ones
+/// the run started with: a file that is still being copied reads like a damaged one, and it must
+/// not be sent back for that. Why:
+/// `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
+fn confirmed(no_verdict: NoVerdict, path: &Path, input: &InputFile) -> NoVerdict {
+    if !no_verdict.refuses_the_file() {
+        return no_verdict;
+    }
+    match unchanged(path, input) {
+        Ok(()) => no_verdict,
+        Err(changed) => changed,
+    }
 }
 
 // Decoding starts at the first frame, even for a late range. Stop after the trailing margin.
@@ -247,7 +267,10 @@ fn check_using(
                 progress,
             );
         }
-        Err(error) => return Err(NoVerdict::file(path, error)),
+        Err(error) => {
+            let error = PresentationDecodeError::Decode(error);
+            return Err(NoVerdict::decoding(path, &error));
+        }
     };
     let info = video.info().clone();
     // A range given with a timecode or a frame number becomes a range in time once the file says
@@ -259,7 +282,7 @@ fn check_using(
                 time_range: Some(
                     positions
                         .resolve(&info)
-                        .map_err(|reason| NoVerdict::file(path, reason))?,
+                        .map_err(|reason| NoVerdict::unfinished(path, reason))?,
                 ),
                 ..check.clone()
             };
@@ -269,19 +292,19 @@ fn check_using(
     };
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
-        return Err(NoVerdict::file(path, refusal));
+        return Err(NoVerdict::refused(path, refusal));
     }
     // Without this, a verdict could rest on a picture that a player turns, stretches or slants
     // in a way the analysis cannot follow. Why:
     // docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md.
     if let Some(refusal) = decoder::turn_refusal(&info) {
-        return Err(NoVerdict::file(path, refusal));
+        return Err(NoVerdict::refused(path, refusal));
     }
     // Without this, a header that states a far pixel shape could make the analysis hold a
     // picture many times the stored one. Why:
     // docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md.
     if let Some(refusal) = decoder::pixel_shape_refusal(&info) {
-        return Err(NoVerdict::file(path, refusal));
+        return Err(NoVerdict::refused(path, refusal));
     }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
@@ -295,7 +318,7 @@ fn check_using(
                 *warned_memory = true;
             }
         }
-        memory::Fit::Short(refusal) => return Err(NoVerdict::file(path, refusal)),
+        memory::Fit::Short(reason) => return Err(NoVerdict::unfinished(path, reason)),
     }
     let first = match video.next() {
         Some(Ok(frame)) => frame,
@@ -312,12 +335,12 @@ fn check_using(
                 progress,
             );
         }
-        None => return Err(NoVerdict::file(path, "the file has no frames")),
-        Some(Err(error)) => return Err(NoVerdict::file(path, error)),
+        None => return Err(NoVerdict::refused(path, "the file has no frames")),
+        Some(Err(error)) => return Err(NoVerdict::decoding(path, &error)),
     };
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), &info, parallel, available)
-            .map_err(|error| NoVerdict::file(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, error))?;
     let limited = check
         .time_range
         .map(|range| {
@@ -387,7 +410,7 @@ fn check_using(
                 progress,
             );
         }
-        return Err(NoVerdict::file(path, error));
+        return Err(NoVerdict::decoding(path, &error));
     }
     if read.offers_one_frame {
         return Err(NoVerdict::still(path));
@@ -397,13 +420,13 @@ fn check_using(
         .positions
         .and_then(|_| time_range::Positions::rate_not_kept(&info, &notes))
     {
-        return Err(NoVerdict::file(path, reason));
+        return Err(NoVerdict::unfinished(path, reason));
     }
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
         && let Some(reason) = time_range::starts_after_the_file(range, end)
     {
-        return Err(NoVerdict::file(path, reason));
+        return Err(NoVerdict::unfinished(path, reason));
     }
     progress.step("checking recent frames", 65);
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
@@ -664,7 +687,7 @@ fn check_using(
     progress.step("finishing analysis", 85);
     let Some(analysis) = file_read
         .finish(analyzer)
-        .map_err(|error| NoVerdict::file(path, error))?
+        .map_err(|error| NoVerdict::analysis(path, error))?
     else {
         drop(pictures);
         progress.step("restarting full analysis", 0);
@@ -1434,6 +1457,7 @@ impl FieldMeasurement {
 /// Measures the frames of `path` again with the transfer function `display`, under the rule sets
 /// of `check` whose model of it differs from their model of the file's own transfer function and
 /// of each display measured before it, `earlier`, over the time range of `check`. The entries hold those rule sets alone.
+/// The first pass decoded these frames, so an error here is not the file's fault.
 fn measure_on_another_display(
     check: &Check,
     path: &Path,
@@ -1461,15 +1485,15 @@ fn measure_on_another_display(
         ..options.clone()
     };
     let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::unfinished(path, error))?;
     let first = match video.next() {
         Some(Ok(frame)) => frame,
-        Some(Err(error)) => return Err(NoVerdict::file(path, error)),
-        None => return Err(NoVerdict::file(path, "the file has no frames")),
+        Some(Err(error)) => return Err(NoVerdict::unfinished(path, error)),
+        None => return Err(NoVerdict::unfinished(path, "the file has no frames")),
     };
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(&again, *first.format(), info, false, available_memory)
-            .map_err(|error| NoVerdict::file(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, error))?;
     let limited = again
         .time_range
         .map(|range| {
@@ -1493,12 +1517,12 @@ fn measure_on_another_display(
         frames_ahead,
     )?;
     if let Some(error) = read.refused {
-        return Err(NoVerdict::file(path, error));
+        return Err(NoVerdict::unfinished(path, error));
     }
     let analysis = read
         .decoded
         .finish(analyzer)
-        .map_err(|error| NoVerdict::file(path, error))?
+        .map_err(|error| NoVerdict::analysis(path, error))?
         .expect("an analysis on one thread measures patterns in full detail");
     let decided = decoder::interpretations(info, &read.notes, &options, read.decoded.clock);
     mapping::entries(
@@ -1595,10 +1619,12 @@ fn measure_fields_on_display(
     available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
     let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
-        .map_err(|error| NoVerdict::file(path, error))?;
+        .map_err(|error| NoVerdict::decoding(path, &PresentationDecodeError::Decode(error)))?;
     let first = match video.next() {
         Some(Ok(first)) => first,
-        Some(Err(error)) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
+        Some(Err(error)) if !model_refusal(&error) => {
+            return Err(NoVerdict::decoding(path, &error));
+        }
         Some(Err(error)) => return Ok(FieldMeasurement::NotMeasured(refusal_words(&error))),
         None => {
             return Ok(FieldMeasurement::NotMeasured(
@@ -1627,7 +1653,7 @@ fn measure_fields_on_display(
     }
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), info, false, available_memory)
-            .map_err(|error| NoVerdict::file(path, error))?;
+            .map_err(|error| NoVerdict::analysis(path, error))?;
     let limited = check
         .time_range
         .map(|range| {
@@ -1656,7 +1682,7 @@ fn measure_fields_on_display(
     }
     let stopped = match read.refused {
         None => None,
-        Some(error) if !model_refusal(&error) => return Err(NoVerdict::file(path, error)),
+        Some(error) if !model_refusal(&error) => return Err(NoVerdict::decoding(path, &error)),
         Some(error) => Some(field_stop(
             read.decoded.clock,
             read.decoded.end,
@@ -1676,7 +1702,7 @@ fn measure_fields_on_display(
                 stopped.reason
             )));
         }
-        (Err(error), _) => return Err(NoVerdict::file(path, error)),
+        (Err(error), _) => return Err(NoVerdict::analysis(path, error)),
     };
     let clock = read.decoded.clock;
     let entries = mapping::entries(
@@ -1968,7 +1994,7 @@ fn decode(
                 |worker| offer(frames, worker, progress, path),
                 |position, frame| pictures.capture_arc(position, frame),
             )
-            .map_err(|error| NoVerdict::file(path, error))
+            .map_err(|error| NoVerdict::analysis(path, error))
             .and_then(|offered| offered);
         drop(decoded);
         (offered, decoding.join())
@@ -2091,7 +2117,7 @@ fn offer(
             .map(Frame::timestamp);
         let timestamp = frame.timestamp();
         first.get_or_insert(timestamp);
-        let offered = worker(frame, next).map_err(|error| NoVerdict::file(path, error))?;
+        let offered = worker(frame, next).map_err(|error| NoVerdict::analysis(path, error))?;
         if offered == Offered::Ended {
             stopped = true;
             break;
@@ -2104,7 +2130,7 @@ fn offer(
         progress.frame();
     }
     let (Some(first), Some(last)) = (first, last) else {
-        return Err(NoVerdict::file(path, "the file has no frames"));
+        return Err(NoVerdict::refused(path, "the file has no frames"));
     };
     Ok(Offers {
         frames_offered,
@@ -2258,6 +2284,10 @@ fn directory_of(path: &Path) -> &Path {
     }
 }
 
+/// What a run says of a file whose bytes changed under it.
+const CHANGED: &str = "the file changed while seizurecheck read it. Check it again once no \
+                       program writes to it";
+
 /// Reads the file again and gives no verdict when its bytes are no longer the ones the
 /// fingerprint was taken of: the analysis or the still frames may then have read another file.
 fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
@@ -2265,10 +2295,7 @@ fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
     if again.size_bytes == input.size_bytes && again.sha3_256 == input.sha3_256 {
         Ok(())
     } else {
-        Err(NoVerdict::file(
-            path,
-            "the file changed while seizurecheck read it",
-        ))
+        Err(NoVerdict::unfinished(path, CHANGED))
     }
 }
 
@@ -2294,10 +2321,7 @@ impl PendingUnchanged {
             if again.size_bytes == expected_size && again.sha3_256 == expected_digest {
                 Ok(())
             } else {
-                Err(NoVerdict::file(
-                    &bg_path,
-                    "the file changed while seizurecheck read it",
-                ))
+                Err(NoVerdict::unfinished(&bg_path, CHANGED))
             }
         }) {
             Self {
@@ -2337,11 +2361,16 @@ impl Drop for PendingUnchanged {
 fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     // Opening a named pipe waits for a writer. Follow links here so /dev/stdin
     // still works when the shell redirected a regular file.
-    let metadata = path
-        .metadata()
-        .map_err(|error| NoVerdict::file(path, format!("cannot check the file type: {error}")))?;
+    let metadata = path.metadata().map_err(|error| {
+        let reason = if error.kind() == io::ErrorKind::NotFound {
+            "the file does not exist. Check its folder and its name".to_owned()
+        } else {
+            format!("cannot check the file type: {error}")
+        };
+        NoVerdict::unfinished(path, reason)
+    })?;
     if !metadata.is_file() {
-        return Err(NoVerdict::file(
+        return Err(NoVerdict::unfinished(
             path,
             "expected a regular file. seizurecheck reads the video several times and cannot \
              use a pipe or device. Save the video to a file and check that file",
@@ -2349,7 +2378,7 @@ fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
     }
     let name = path
         .file_name()
-        .ok_or_else(|| NoVerdict::file(path, "the path names no file"))?
+        .ok_or_else(|| NoVerdict::unfinished(path, "the path names no file"))?
         .to_string_lossy()
         .into_owned();
     Ok((name, open_video(path)?))
@@ -2357,7 +2386,7 @@ fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
 
 fn open_video(path: &Path) -> Result<File, NoVerdict> {
     File::open(path)
-        .map_err(|error| NoVerdict::file(path, format!("cannot open the video: {error}")))
+        .map_err(|error| NoVerdict::unfinished(path, format!("cannot open the video: {error}")))
 }
 
 fn hash_open_file(path: &Path, name: String, file: File) -> Result<InputFile, NoVerdict> {
@@ -2375,14 +2404,14 @@ fn hash_open_file_cancellable(
     let mut size: u64 = 0;
     loop {
         if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(NoVerdict::file(path, "input hashing cancelled"));
+            return Err(NoVerdict::unfinished(path, "input hashing cancelled"));
         }
         let read = match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(read) => read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => {
-                return Err(NoVerdict::file(
+                return Err(NoVerdict::unfinished(
                     path,
                     format!("cannot read the video: {error}"),
                 ));
@@ -2989,6 +3018,27 @@ mod tests {
         std::fs::write(&path, b"other bytes").expect("written");
         let error = unchanged(&path, &input).expect_err("the bytes changed");
         assert!(error.to_string().contains("changed"), "{error}");
+    }
+
+    #[test]
+    fn a_file_that_is_still_being_copied_is_not_refused() {
+        let path = scratch("a_file_that_is_still_being_copied").join("video");
+        std::fs::write(&path, b"the first half").expect("written");
+        let input = input_file(&path).expect("read");
+        let refusal = || super::NoVerdict::refused(&path, "the file is damaged");
+        let out_of_memory = super::NoVerdict::unfinished(&path, "not enough memory");
+
+        assert_eq!(super::confirmed(refusal(), &path, &input).exit_code(), 2);
+
+        std::fs::write(&path, b"the first half and the second").expect("written");
+        let changed = super::confirmed(refusal(), &path, &input);
+        assert_eq!(changed.exit_code(), 3);
+        assert!(changed.to_string().contains("changed"), "{changed}");
+        assert!(
+            super::confirmed(out_of_memory, &path, &input)
+                .to_string()
+                .contains("not enough memory")
+        );
     }
 
     /// Two paths that come to name one file once the first report is in place, here through a

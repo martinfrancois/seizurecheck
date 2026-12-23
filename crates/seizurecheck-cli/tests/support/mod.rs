@@ -246,10 +246,25 @@ pub fn stderr(output: &Output) -> String {
     text(&output.stderr)
 }
 
-/// Asserts that the run gave no verdict: exit code 2, nothing on standard output, and a reason
-/// on standard error that says so.
-pub fn assert_no_verdict(output: &Output) {
-    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(output));
+/// Asserts that the run refused the file: exit code 2, nothing on standard output, and a reason
+/// that says there is no verdict on standard error.
+pub fn assert_refused(output: &Output) {
+    assert_without_a_verdict(output, 2);
+}
+
+/// Asserts that the run could not finish, which says nothing about the file: as
+/// [`assert_refused`], with exit code 3.
+pub fn assert_unfinished(output: &Output) {
+    assert_without_a_verdict(output, 3);
+}
+
+fn assert_without_a_verdict(output: &Output, code: i32) {
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "stderr: {}",
+        stderr(output)
+    );
     assert_eq!(stdout(output), "");
     assert!(
         stderr(output).contains("no verdict"),

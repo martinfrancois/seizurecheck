@@ -26,10 +26,10 @@ fn help() -> String {
 
 /// The first cell of each row of the table under `heading`, without its backticks and without a
 /// placeholder such as `<ID>`.
-fn first_column(readme: &str, heading: &str) -> BTreeSet<String> {
-    let section = readme
+fn first_column(page: &str, heading: &str) -> BTreeSet<String> {
+    let section = page
         .split_once(&format!("\n{heading}\n"))
-        .unwrap_or_else(|| panic!("the README has no heading {heading}"))
+        .unwrap_or_else(|| panic!("the page has no heading {heading}"))
         .1;
     section
         .lines()
@@ -96,6 +96,40 @@ fn the_rule_set_table_names_every_identifier_of_the_help_and_no_other() {
     assert_eq!(
         first_column(&repository_file("README.md"), "### Rule sets"),
         identifiers
+    );
+}
+
+/// A pipeline acts on the code alone, so the three places that explain the codes list the same.
+/// Why: `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
+#[test]
+fn the_help_the_readme_and_the_guide_list_the_same_exit_codes() {
+    let help = help();
+    let words: Vec<&str> = help
+        .split_once("Exit codes: ")
+        .expect("the help lists the exit codes")
+        .1
+        .split_once(". ")
+        .expect("the list ends with a sentence")
+        .0
+        .split_whitespace()
+        .collect();
+    let codes: BTreeSet<String> = words
+        .windows(2)
+        .filter(|pair| pair[1] == "when")
+        .map(|pair| pair[0].to_owned())
+        .collect();
+
+    assert_eq!(codes, ["0", "1", "2", "3"].map(str::to_owned).into());
+    assert_eq!(
+        first_column(&repository_file("README.md"), "### Exit codes"),
+        codes
+    );
+    assert_eq!(
+        first_column(
+            &repository_file("docs/reading-the-output.md"),
+            "## Exit codes"
+        ),
+        codes
     );
 }
 

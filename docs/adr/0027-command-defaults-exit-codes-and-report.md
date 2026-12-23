@@ -10,6 +10,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the HTML report without being asked.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+code 2 means that the file is refused, and a run that could not finish exits with 3.
+
 ## Context and Problem Statement
 
 The six rule sets differ a lot in strictness. Under the WCAG default a flash covering 1.05% of the

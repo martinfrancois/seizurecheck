@@ -41,7 +41,9 @@ Run it
   seizurecheck --help                                     every option and rule set
 
 Exit code 0: every checked rule set passes. 1: at least one fails. 2: no
-verdict, for example because the file is damaged.
+verdict, because the file is damaged or seizurecheck does not read its format.
+3: no verdict, because the run could not finish, for example after a wrong
+option. The message on the screen says why.
 
 Reading the output
   https://github.com/martinfrancois/seizurecheck/blob/{tag}/docs/reading-the-output.md

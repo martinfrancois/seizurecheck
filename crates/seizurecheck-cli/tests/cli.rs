@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use support::{
-    BLACK, GREY, Picture, WHITE, alternating, assert_no_verdict, fixture, labelled_values, scratch,
-    seizurecheck, seizurecheck_as_given, seizurecheck_in, seizurecheck_to, seizurecheck_with,
-    seizurecheck_without_a_reader, stderr, stdout, summary_verdicts, write_apng,
+    BLACK, GREY, Picture, WHITE, alternating, assert_refused, assert_unfinished, fixture,
+    labelled_values, scratch, seizurecheck, seizurecheck_as_given, seizurecheck_in,
+    seizurecheck_to, seizurecheck_with, seizurecheck_without_a_reader, stderr, stdout,
+    summary_verdicts, write_apng,
 };
 
 /// The identifiers `--standard` takes, written out so that a renamed identifier fails here: a
@@ -103,7 +104,7 @@ fn version_flag_prints_the_name_and_version() {
 fn version_flag_with_a_file_checks_nothing() {
     let output = seizurecheck_as_given(["--version", "video.mp4"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert!(
         stderr(&output).contains("--version takes no other argument"),
@@ -222,6 +223,22 @@ fn help_lists_every_rule_set_with_its_identifier_name_and_edition() {
 }
 
 #[test]
+fn help_says_what_each_exit_code_means() {
+    let help = stdout(&seizurecheck_as_given(["--help"]));
+    let folded = help.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        folded.contains(
+            "Exit codes: 0 when every checked rule set passes, 1 when at least one fails, 2 when \
+             the file is refused, for example because it is damaged or seizurecheck does not read \
+             its format, and 3 when the run could not finish, for example because of a wrong \
+             option, a missing file or a report that can't be written. With 2 and 3 there is no \
+             verdict."
+        ),
+        "{help}"
+    );
+}
+
+#[test]
 fn help_links_the_guide_to_recording_what_a_web_page_draws() {
     let output = seizurecheck_as_given(["--help"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
@@ -243,7 +260,7 @@ fn short_help_and_version_match_the_long_forms_and_refuse_a_file() {
         assert_eq!(stderr(&alone), "");
         for extra in ["video.mp4", "--no-html"] {
             let mixed = seizurecheck_as_given([short, extra]);
-            assert_eq!(mixed.status.code(), Some(2));
+            assert_eq!(mixed.status.code(), Some(3));
             assert_eq!(stdout(&mixed), "");
             let message = stderr(&mixed);
             assert!(
@@ -253,7 +270,7 @@ fn short_help_and_version_match_the_long_forms_and_refuse_a_file() {
             assert_eq!(message, stderr(&seizurecheck_as_given([long, extra])));
         }
         let file = seizurecheck_as_given(["--", short]);
-        assert_eq!(file.status.code(), Some(2));
+        assert_eq!(file.status.code(), Some(3));
         assert!(
             stderr(&file).contains(&format!("{short}:")),
             "{}",
@@ -296,7 +313,7 @@ fn argument_errors_point_to_help_and_suggest_a_close_option() {
         &["--standard", "unknown", "clip.mp4"],
     ] {
         let output = seizurecheck_as_given(args);
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(3));
         assert_eq!(stdout(&output), "");
         let message = stderr(&output);
         assert!(message.starts_with("seizurecheck: "), "{message}");
@@ -326,7 +343,7 @@ fn a_suggestion_does_not_show_incomplete_or_conflicting_options() {
         ),
     ] {
         let output = seizurecheck_as_given(args);
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(3));
         let message = stderr(&output);
         assert!(
             message.contains(&format!("a similar argument exists: '{flag}'")),
@@ -345,7 +362,7 @@ fn a_suggestion_does_not_show_incomplete_or_conflicting_options() {
 fn a_suggestion_for_a_standalone_flag_takes_no_file() {
     for (typo, flag) in [("--hel", "--help"), ("--versio", "--version")] {
         let output = seizurecheck_as_given([typo]);
-        assert_eq!(output.status.code(), Some(2));
+        assert_eq!(output.status.code(), Some(3));
         let message = stderr(&output);
         assert!(
             message.contains(&format!("a similar argument exists: '{flag}'")),
@@ -364,7 +381,7 @@ fn a_suggestion_for_a_standalone_flag_takes_no_file() {
 fn help_with_a_file_checks_nothing() {
     let output = seizurecheck_as_given(["--help", "video.mp4"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert!(
         stderr(&output).contains("--help takes no other argument"),
@@ -377,7 +394,7 @@ fn help_with_a_file_checks_nothing() {
 fn a_run_without_a_file_checks_nothing() {
     let output = seizurecheck_as_given::<[&str; 0], &str>([]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("Usage"), "{}", stderr(&output));
 }
@@ -386,7 +403,7 @@ fn a_run_without_a_file_checks_nothing() {
 fn a_run_with_two_files_checks_nothing() {
     let output = seizurecheck(["a.mp4", "b.mp4"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert!(stderr(&output).contains("b.mp4"), "{}", stderr(&output));
 }
@@ -395,7 +412,7 @@ fn a_run_with_two_files_checks_nothing() {
 fn an_unknown_option_checks_nothing() {
     let output = seizurecheck(["--strict", "video.mp4"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     let message = stderr(&output);
     assert!(message.contains("--strict"), "{message}");
@@ -413,7 +430,7 @@ fn an_unknown_rule_set_lists_the_known_identifiers() {
         video.as_os_str(),
     ]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     let error = stderr(&output);
     assert!(error.contains("wcag-2-2"), "{error}");
@@ -911,7 +928,7 @@ fn a_screen_or_a_distance_without_a_unit_it_reads_is_refused() {
             ("23in", value)
         };
         let output = seizurecheck(["--screen", screen, "--distance", distance, video]);
-        assert_eq!(output.status.code(), Some(2), "{value}");
+        assert_eq!(output.status.code(), Some(3), "{value}");
         assert_eq!(stdout(&output), "", "{value}");
         let value_name = if option == "--screen" {
             "SIZE"
@@ -947,7 +964,7 @@ fn a_screen_needs_a_distance_and_a_distance_a_screen() {
         ),
     ] {
         let output = seizurecheck([arguments[0], arguments[1], video]);
-        assert_eq!(output.status.code(), Some(2), "{arguments:?}");
+        assert_eq!(output.status.code(), Some(3), "{arguments:?}");
         assert_eq!(stdout(&output), "", "{arguments:?}");
         assert_eq!(stderr(&output), message, "{arguments:?}");
     }
@@ -1125,7 +1142,7 @@ fn a_size_shown_at_that_is_not_whole_css_pixels_is_refused() {
 
     for &(value, reason) in REFUSED_SIZES {
         let output = seizurecheck(["--shown-at", value, video]);
-        assert_eq!(output.status.code(), Some(2), "{value}");
+        assert_eq!(output.status.code(), Some(3), "{value}");
         assert_eq!(stdout(&output), "", "{value}");
         assert!(
             stderr(&output).starts_with(&format!(
@@ -1173,7 +1190,7 @@ fn a_size_shown_at_takes_no_screen_or_distance() {
         arguments.extend(given);
         arguments.push(video);
         let output = seizurecheck(&arguments);
-        assert_eq!(output.status.code(), Some(2), "{given:?}");
+        assert_eq!(output.status.code(), Some(3), "{given:?}");
         assert_eq!(stdout(&output), "", "{given:?}");
         assert_eq!(
             stderr(&output),
@@ -1244,7 +1261,7 @@ fn the_number_of_threads_is_a_whole_number_above_zero() {
         ("many", "is not a whole number of threads above 0"),
     ] {
         let output = seizurecheck_as_given(["--threads", threads, video]);
-        assert_eq!(output.status.code(), Some(2), "{threads}");
+        assert_eq!(output.status.code(), Some(3), "{threads}");
         assert_eq!(stdout(&output), "", "{threads}");
         assert!(
             stderr(&output).starts_with("seizurecheck: ") && stderr(&output).contains(reason),
@@ -1261,11 +1278,14 @@ fn a_missing_file_gets_no_verdict() {
 
     let output = seizurecheck([missing.as_os_str()]);
 
-    assert_no_verdict(&output);
-    assert!(
-        stderr(&output).contains("missing.mp4"),
-        "{}",
-        stderr(&output)
+    assert_unfinished(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the file does not exist. Check its folder and its name. There is no \
+             verdict.\n",
+            missing.display()
+        )
     );
 }
 
@@ -1287,13 +1307,35 @@ fn control_characters_in_a_file_name_print_as_escapes() {
         .output()
         .expect("the seizurecheck binary starts");
 
-    assert_no_verdict(&output);
+    assert_unfinished(&output);
     assert_eq!(
         stderr(&output),
         format!(
-            "seizurecheck: {CONTROLS_ESCAPED}: cannot check the file type: No such file or \
-             directory (os error 2). There is no verdict.\n"
+            "seizurecheck: {CONTROLS_ESCAPED}: the file does not exist. Check its folder and \
+             its name. There is no verdict.\n"
         )
+    );
+}
+
+/// The decoder takes only names in valid UTF-8, and the name says nothing about the video. Linux
+/// only: macOS refuses to create such a file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_video_whose_name_is_not_utf_8_is_not_refused() {
+    use std::os::unix::ffi::OsStrExt as _;
+
+    let directory = scratch("a_video_whose_name_is_not_utf_8_is_not_refused");
+    let video = directory.join(std::ffi::OsStr::from_bytes(b"vid\xe9o.gif"));
+    std::fs::copy(still_video(), &video).expect("the video is copied");
+
+    let output = seizurecheck([video.as_os_str()]);
+
+    assert_unfinished(&output);
+    assert!(
+        stderr(&output).contains("is not valid Unicode")
+            && stderr(&output).contains("Rename it and check the file again"),
+        "{}",
+        stderr(&output)
     );
 }
 
@@ -1301,7 +1343,7 @@ fn control_characters_in_a_file_name_print_as_escapes() {
 fn control_characters_in_a_refused_rule_set_print_as_escapes() {
     let output = seizurecheck(["--standard", CONTROLS, "video.mp4"]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert_eq!(
         stderr(&output),
@@ -1320,7 +1362,7 @@ fn control_characters_in_an_unknown_option_print_as_escapes() {
     let long = seizurecheck_as_given([format!("--{CONTROLS}").as_str(), "video.mp4"]);
     let short = seizurecheck_as_given(["-\t", "video.mp4"]);
 
-    assert_eq!(long.status.code(), Some(2));
+    assert_eq!(long.status.code(), Some(3));
     assert_eq!(stdout(&long), "");
     assert_eq!(
         stderr(&long),
@@ -1330,7 +1372,7 @@ fn control_characters_in_an_unknown_option_print_as_escapes() {
              seizurecheck [OPTIONS] <FILE>. Run seizurecheck --help for the options.\n"
         )
     );
-    assert_eq!(short.status.code(), Some(2));
+    assert_eq!(short.status.code(), Some(3));
     assert_eq!(stdout(&short), "");
     assert_eq!(
         stderr(&short),
@@ -1413,7 +1455,7 @@ fn a_video_whose_name_holds_control_characters_is_checked_and_reported_without_t
 }
 
 fn assert_regular_file_required(output: &std::process::Output, path: &Path) {
-    assert_no_verdict(output);
+    assert_unfinished(output);
     let reason = stderr(output);
     assert!(reason.contains(&path.display().to_string()), "{reason}");
     for part in [
@@ -1508,7 +1550,7 @@ fn a_file_that_is_not_a_video_gets_no_verdict() {
 
     let output = seizurecheck([text.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     // The path stands once, before the reason.
     assert_eq!(
         stderr(&output),
@@ -1527,7 +1569,7 @@ fn a_cut_h264_picture_explains_the_macroblock_error() {
     let video = std::fs::read(fixture("h264-at-30.h264")).expect("read the H.264 stream");
     std::fs::write(&clip, &video[..766]).expect("cut the first picture short");
     let output = seizurecheck([clip.as_os_str()]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     // The pinned FFmpeg builds report different offsets for the same cut.
     // In order below, macOS, Linux and Windows all stop in the first macroblock.
     let diagnostic = stderr(&output);
@@ -1552,7 +1594,7 @@ fn a_cut_h264_picture_explains_the_macroblock_error() {
 fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
     let output = seizurecheck([fixture("damaged-truncated-in-last-frame.mp4").as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
 }
 
 #[test]
@@ -1569,7 +1611,7 @@ fn a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict() {
     ] {
         let output = seizurecheck([fixture(name).as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains(reason),
             "{name}: {}",
@@ -1596,7 +1638,7 @@ fn invalid_motion_codes_get_no_verdict_or_fresh_report() {
             html.as_os_str(),
             fixture(name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains("the file is damaged"),
             "{}",
@@ -1647,7 +1689,7 @@ fn forbidden_macroblock_syntax_gets_no_verdict_or_fresh_report() {
             html.as_os_str(),
             fixture(name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains("the file is damaged"),
             "{name}: {}",
@@ -1701,7 +1743,7 @@ fn a_repeated_frame_time_that_cannot_be_placed_points_to_the_original_file() {
     let file = fixture("time-repeats.mkv");
     let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     let message = stderr(&output);
     for detail in [
         "the frame's time of 1001 ticks is not after the 1001 ticks",
@@ -1717,7 +1759,7 @@ fn a_repeated_frame_time_that_cannot_be_placed_points_to_the_original_file() {
 fn a_repeat_after_a_placed_frame_also_points_to_the_original_file() {
     let file = fixture("times-early-frame-after-a-near-repeat-at-the-end.mp4");
     let output = seizurecheck(["--no-html".as_ref(), file.as_os_str()]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     let message = stderr(&output);
     for detail in [
         "was placed at 28800 ticks",
@@ -1735,7 +1777,7 @@ fn a_repeat_after_a_placed_frame_also_points_to_the_original_file() {
 fn a_frame_time_that_steps_back_with_no_other_time_gets_no_verdict() {
     let output = seizurecheck([fixture("times-step-back-at-a-join.mkv").as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(
         // The tenth frame: a message counts frames from 1.
         stderr(&output).contains("when the frame is shown is unclear at frame 10"),
@@ -1890,7 +1932,7 @@ fn a_format_that_states_its_length_gets_no_such_note() {
 fn a_damaged_first_frame_is_frame_1() {
     let output = seizurecheck([fixture("damaged-truncated-in-first-frame.mp4").as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(
         stderr(&output).contains("the file is damaged at frame 1"),
         "stderr was: {}",
@@ -1904,7 +1946,7 @@ fn a_layout_seizurecheck_does_not_read_is_not_called_damage() {
 
     let output = seizurecheck([file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert_eq!(
         stderr(&output),
         format!(
@@ -1963,7 +2005,7 @@ fn a_damaged_field_picture_gets_no_verdict() {
     ] {
         let output = seizurecheck([fixture(name).as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains(said),
             "{name}: {}",
@@ -2108,7 +2150,7 @@ fn the_presentation_option_is_gone() {
         "spatial-bob-repeat".as_ref(),
     ]);
 
-    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(output.status.code(), Some(3));
     assert_eq!(stdout(&output), "");
     assert!(
         stderr(&output).contains("unexpected argument '--presentation'"),
@@ -2123,7 +2165,7 @@ fn a_b_picture_that_predicts_from_before_a_group_marked_closed_gets_no_verdict()
 
     let output = seizurecheck([file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert_eq!(
         stderr(&output),
         format!(
@@ -2144,7 +2186,7 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
 
         let output = seizurecheck([file.as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert_eq!(
             stderr(&output),
             format!(
@@ -2185,7 +2227,7 @@ fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
         ),
     ] {
         let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(name).as_os_str()]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         let message = stderr(&output);
         assert!(message.contains(reason), "{message}");
         assert!(message.contains("frame 21"), "{message}");
@@ -2211,7 +2253,7 @@ fn a_file_whose_container_states_a_crop_gets_no_verdict() {
 
         let output = seizurecheck([file.as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert_eq!(
             stderr(&output),
             format!(
@@ -2233,7 +2275,7 @@ fn a_file_whose_pictures_ask_for_another_turn_than_its_container_gets_no_verdict
 
     let output = seizurecheck([file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert_eq!(
         stderr(&output),
         format!(
@@ -2253,7 +2295,7 @@ fn a_file_that_asks_for_a_turn_by_45_degrees_gets_no_verdict() {
 
     let output = seizurecheck([file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert_eq!(
         stderr(&output),
         format!(
@@ -2274,7 +2316,7 @@ fn a_file_that_asks_for_a_turn_by_89_6_degrees_gets_no_verdict() {
 
     let output = seizurecheck([file.as_os_str()]);
 
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert_eq!(
         stderr(&output),
         format!(
@@ -2299,10 +2341,10 @@ fn the_same_flashing_border_without_a_crop_fails() {
 
 #[test]
 fn a_colour_without_a_reading_gets_no_verdict() {
-    assert_no_verdict(&seizurecheck([
+    assert_refused(&seizurecheck([
         fixture("ffv1-unsupported-transfer.mkv").as_os_str()
     ]));
-    assert_no_verdict(&seizurecheck(
+    assert_refused(&seizurecheck(
         [fixture("unsupported-monob.nut").as_os_str()],
     ));
 }
@@ -2312,7 +2354,7 @@ fn a_still_image_gets_no_verdict() {
     for still in ["still.png", "gif-one-frame.gif"] {
         let output = seizurecheck([fixture(still).as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains("a still image gets no verdict"),
             "{still}: {}",
@@ -2359,7 +2401,7 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
         arguments.push(gif);
         let output = seizurecheck_as_given(arguments);
 
-        assert_no_verdict(&output);
+        assert_unfinished(&output);
         assert!(
             stderr(&output).contains(&format!(
                 "screen-8000.gif: the analysis of pictures of 8000 by 8000 pixels needs about \
@@ -2399,7 +2441,7 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
     // A delay of 41/2500 seconds gives just over 60 frames per second.
     // The estimate rounds up to 61, so the same pixels add 1,001,700 bytes.
     let refused = run((41, 2500));
-    assert_no_verdict(&refused);
+    assert_unfinished(&refused);
     let reason = stderr(&refused);
     assert!(reason.contains("--memory-mb allows 0.1 GB"), "{reason}");
 }
@@ -2502,7 +2544,7 @@ fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_ar
 
     // 1 is taken, and is too little for the video.
     let output = seizurecheck_as_given(["--memory-mb", "1", video]);
-    assert_no_verdict(&output);
+    assert_unfinished(&output);
     assert!(
         stderr(&output).contains("and --memory-mb allows 0.0 GB."),
         "{}",
@@ -2512,7 +2554,7 @@ fn the_memory_allowed_is_a_whole_number_of_megabytes_from_1_to_the_most_there_ar
     for megabytes in ["0", "1.5", "2GB", "18446744073710"] {
         let output = seizurecheck_as_given(["--memory-mb", megabytes, video]);
 
-        assert_eq!(output.status.code(), Some(2), "{megabytes}");
+        assert_eq!(output.status.code(), Some(3), "{megabytes}");
         assert_eq!(stdout(&output), "", "{megabytes}");
         assert!(
             stderr(&output).contains(&format!(
@@ -2554,7 +2596,7 @@ fn a_report_that_cannot_be_written_takes_the_verdict_away() {
     for option in ["--json", "--html"] {
         let output = seizurecheck([option.as_ref(), unwritable.as_os_str(), video.as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_unfinished(&output);
         assert!(!unwritable.exists());
     }
 }
@@ -2568,7 +2610,7 @@ fn a_report_is_never_written_over_the_file_to_check() {
     for option in ["--json", "--html"] {
         let output = seizurecheck([option.as_ref(), video.as_os_str(), video.as_os_str()]);
 
-        assert_no_verdict(&output);
+        assert_unfinished(&output);
         assert_eq!(std::fs::read(&video).expect("the video exists"), before);
     }
 }
@@ -2592,7 +2634,7 @@ fn both_reports_into_one_file_or_html_to_standard_output_are_refused() {
             html.as_os_str(),
             video.as_os_str(),
         ]);
-        assert_no_verdict(&one_file);
+        assert_unfinished(&one_file);
         assert!(
             stderr(&one_file).contains("written to one file"),
             "{}",
@@ -2600,7 +2642,7 @@ fn both_reports_into_one_file_or_html_to_standard_output_are_refused() {
         );
         assert!(!report.exists());
     }
-    assert_eq!(html_to_standard_output.status.code(), Some(2));
+    assert_eq!(html_to_standard_output.status.code(), Some(3));
     assert_eq!(stdout(&html_to_standard_output), "");
     assert!(
         stderr(&html_to_standard_output).contains("--html"),
@@ -2681,7 +2723,7 @@ fn standard_output_on_a_full_disk_takes_the_verdict_and_the_reports_away() {
         ],
     );
 
-    assert_no_verdict(&output);
+    assert_unfinished(&output);
     assert!(
         stderr(&output).contains("cannot write to standard output"),
         "{}",
@@ -2723,7 +2765,7 @@ fn a_report_already_in_place_is_removed_when_a_later_one_fails() {
         video.as_os_str(),
     ]);
 
-    assert_no_verdict(&output);
+    assert_unfinished(&output);
     assert!(
         stderr(&output).contains("report.html"),
         "{}",
@@ -2931,7 +2973,7 @@ fn same_length_flv_damage_leaves_no_json_report() {
             json.as_os_str(),
             fixture(name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains("the FLV tag at byte"),
             "{}",
@@ -2992,7 +3034,7 @@ fn trace_focus_is_the_same_rectangle_in_json_and_the_first_frame_still() {
 #[test]
 fn fcc_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-fcc-no-primaries.mkv").as_os_str()]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(stderr(&output).contains("the FCC matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
@@ -3868,7 +3910,7 @@ fn a_time_range_in_which_a_field_starts_and_no_frame_does_gets_no_verdict() {
         "0.15".as_ref(),
         "--no-html".as_ref(),
     ]);
-    assert_no_verdict(&output);
+    assert_unfinished(&output);
     assert!(
         stderr(&output).contains("no frame of the video starts inside the time range"),
         "{}",
@@ -3959,7 +4001,7 @@ fn ycgco_reports_its_matrix_without_substituting_other_colour_tags() {
 #[test]
 fn ycgco_without_primaries_gets_no_verdict() {
     let output = seizurecheck([fixture("ffv1-ycgco-no-primaries.mkv").as_os_str()]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(stderr(&output).contains("the YCgCo matrix does not identify the colour primaries. Export the video with its actual primaries stated"));
 }
 
@@ -3982,7 +4024,7 @@ fn zero_macroblock_quantisers_get_no_verdict_or_report() {
             html.as_os_str(),
             fixture(name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(
             stderr(&output).contains("the file is damaged"),
             "{}",
@@ -4010,7 +4052,7 @@ fn coefficient_refusals_get_no_verdict_or_report_with_the_right_kind() {
             html.as_os_str(),
             fixture(name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert_eq!(
             stderr(&output).contains("the file is damaged"),
             damaged,
@@ -4082,7 +4124,7 @@ fn cinema_white_p3_hlg_gets_no_verdict_or_fresh_report() {
         html.as_os_str(),
         fixture("ffv1-dci-p3-hlg.mkv").as_os_str(),
     ]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(stderr(&output).contains(
         "cannot analyse colour combination \"smpte431/arib-std-b67\": a supported display model is required"
     ), "{}", stderr(&output));
@@ -4093,7 +4135,7 @@ fn cinema_white_p3_hlg_gets_no_verdict_or_fresh_report() {
         "-".as_ref(),
         fixture("ffv1-dci-p3-hlg.mkv").as_os_str(),
     ]);
-    assert_no_verdict(&stdout_json);
+    assert_refused(&stdout_json);
     assert!(stderr(&stdout_json).contains("smpte431/arib-std-b67"));
 }
 
@@ -4150,7 +4192,7 @@ fn bt2020_constant_unsupported_curves_get_no_verdict_or_report() {
             html.as_os_str(),
             fixture(&name).as_os_str(),
         ]);
-        assert_no_verdict(&output);
+        assert_refused(&output);
         assert!(stderr(&output).contains(&format!(
             "cannot decode constant-luminance transfer \"{tag}\": expected bt709, smpte170m, bt2020-10 or bt2020-12"
         )), "{name}: {}", stderr(&output));

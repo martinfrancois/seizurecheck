@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha3::{Digest as _, Sha3_256};
 
 use support::{
-    Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_no_verdict,
+    Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_refused,
     chunks, fixture, interpretation_ids, json, json_file, labelled_values, row_of, rows_of,
     rule_set, rule_set_ids, scratch, seizurecheck, seizurecheck_in, stderr, stdout, write_apng,
     write_ycbcr_greys,
@@ -575,7 +575,7 @@ fn avc_intra_50_mov_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
 fn h264_in_mxf_whose_own_parameter_sets_describe_the_colours_in_two_ways_gets_no_verdict() {
     let output = seizurecheck([fixture("unproven-colour-description-after-none.mxf").as_os_str()]);
 
-    support::assert_no_verdict(&output);
+    support::assert_refused(&output);
     assert!(
         stderr(&output).contains(
             "the sequence parameter sets of the H.264 stream describe the colours in two ways \
@@ -596,7 +596,7 @@ fn mp4_and_matroska_that_state_another_transfer_function_than_their_stream_get_n
     ] {
         let output = seizurecheck([fixture(name).as_os_str()]);
 
-        support::assert_no_verdict(&output);
+        support::assert_refused(&output);
         assert!(
             stderr(&output).contains(
                 "the container states the colours with transfer function bt709 and the stream \
@@ -888,9 +888,9 @@ fn a_gama_value_beside_1_over_2_2_is_measured_with_the_exponent_it_states() {
 }
 
 /// Runs the command on `video` and asserts that it gives no verdict for the reason `reason`.
-fn assert_no_verdict_because(video: &Path, reason: &str, case: &str) {
+fn assert_refused_because(video: &Path, reason: &str, case: &str) {
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
-    assert_no_verdict(&output);
+    assert_refused(&output);
     assert!(
         stderr(&output).contains(reason),
         "{case}: {}",
@@ -1140,7 +1140,7 @@ fn a_gama_value_is_measured_unless_ffmpeg_names_an_unsupported_transfer_function
                     "{scaled}"
                 );
             }
-            Read::Not(reason) => assert_no_verdict_because(&video, reason, &scaled.to_string()),
+            Read::Not(reason) => assert_refused_because(&video, reason, &scaled.to_string()),
         }
     }
 }
@@ -1325,7 +1325,7 @@ fn an_animated_png_refuses_an_invalid_cicp_even_without_a_profile() {
         ),
     ] {
         let video = alternating_png(dir.join("green.png"), BLACK, [0, 105, 0], colour);
-        assert_no_verdict_because(&video, reason, "cICP without a profile");
+        assert_refused_because(&video, reason, "cICP without a profile");
     }
 }
 
@@ -1347,7 +1347,7 @@ fn an_animated_png_refuses_an_invalid_srgb_chunk() {
             "the PNG has more than one sRGB chunk before its picture data",
         ),
     ] {
-        assert_no_verdict_because(&video_between_greys(test, [0, 80], colour), reason, "sRGB");
+        assert_refused_because(&video_between_greys(test, [0, 80], colour), reason, "sRGB");
     }
 }
 
@@ -1371,7 +1371,7 @@ fn an_animated_png_refuses_a_second_profile_after_the_default_image() {
     let report = json(&output);
     assert_eq!(verdicts(&report, &BT1886_RULE_SETS), ["fail"; 4]);
     assert_eq!(verdicts(&report, &OFCOM_TABLE_RULE_SETS), ["fail"; 2]);
-    assert_no_verdict_because(
+    assert_refused_because(
         &video("late.png", Some(P3_PROFILE)),
         "the animated PNG has an iCCP chunk after the default image and before the first animation frame",
         "late Display P3 profile",
@@ -1454,8 +1454,8 @@ fn the_refusal_explains_why_the_png_icc_profile_cannot_be_used() {
              ICC profile named \"sRGB\"",
         ),
     ] {
-        assert_no_verdict_because(&still_with_profile(test, colour), reason, "still");
-        assert_no_verdict_because(
+        assert_refused_because(&still_with_profile(test, colour), reason, "still");
+        assert_refused_because(
             &video_between_greys(test, [0, 94], colour),
             reason,
             "animated",
@@ -1539,7 +1539,7 @@ fn a_png_with_a_gama_chunk_that_is_not_four_bytes_long_gets_no_verdict() {
         (ColourChunks::Chunks(&[(b"gAMA", &[0, 0xb1, 0x8f])]), 3),
     ] {
         let video = video_between_greys(test, [0, 80], colour);
-        assert_no_verdict_because(
+        assert_refused_because(
             &video,
             &format!("the gAMA chunk of the PNG holds {length} bytes, where a gamma takes 4"),
             &format!("{colour:?}"),
@@ -1558,7 +1558,7 @@ fn a_png_with_two_gama_chunks_gets_no_verdict() {
         ColourChunks::Chunks(&[(b"gAMA", GAMMA_OF_2_2_DATA), (b"gAMA", GAMMA_OF_2_2_DATA)]),
     ] {
         let video = video_between_greys(test, [0, 80], colour);
-        assert_no_verdict_because(
+        assert_refused_because(
             &video,
             "the PNG has more than one gAMA chunk before its picture data",
             &format!("{colour:?}"),
@@ -1573,7 +1573,7 @@ fn a_png_with_two_gama_chunks_gets_no_verdict() {
     picture.finish();
     assert_eq!(colour_chunks(&still).0, ["gAMA", "gAMA"]);
     assert!(chunks(&still).iter().all(|(kind, _)| kind != "acTL"));
-    assert_no_verdict_because(
+    assert_refused_because(
         &still,
         "the PNG has more than one gAMA chunk before its picture data",
         "a still picture",
@@ -2865,7 +2865,7 @@ fn dolby_vision_whose_base_layer_is_compatible_with_nothing_gets_no_verdict() {
     ] {
         let output = seizurecheck([fixture(file).as_os_str()]);
 
-        support::assert_no_verdict(&output);
+        support::assert_refused(&output);
         assert!(
             stderr(&output).contains(
                 "seizurecheck does not read the layout of the video at frame 1: the Dolby Vision \
@@ -2884,7 +2884,7 @@ fn dolby_vision_whose_base_layer_is_compatible_with_nothing_gets_no_verdict() {
 fn dolby_vision_profile_5_without_a_configuration_gets_no_verdict() {
     let path = fixture("unproven-dolby-vision-profile-5.hevc");
     let output = seizurecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
-    support::assert_no_verdict(&output);
+    support::assert_refused(&output);
     let message = stderr(&output);
     assert!(message.contains("frame 3"), "{message}");
     assert!(message.contains("Dolby Vision profile 5"), "{message}");
@@ -3914,7 +3914,7 @@ fn no_html_writes_no_report_and_takes_no_html() {
             video.as_os_str(),
         ],
     );
-    assert_eq!(both.status.code(), Some(2), "{}", stderr(&both));
+    assert_eq!(both.status.code(), Some(3), "{}", stderr(&both));
     assert_eq!(stdout(&both), "");
     assert!(stderr(&both).contains("--no-html"), "{}", stderr(&both));
     assert!(!html.exists());
@@ -4167,7 +4167,7 @@ fn a_report_in_a_missing_directory_is_refused_before_the_file_is_read() {
             missing_input.as_os_str(),
         ]);
 
-        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
         assert_eq!(stdout(&output), "");
         assert_eq!(
             stderr(&output),
@@ -4206,7 +4206,7 @@ fn a_report_under_a_regular_file_is_refused_before_the_file_is_read() {
             missing_input.as_os_str(),
         ]);
 
-        assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+        assert_eq!(output.status.code(), Some(3), "{}", stderr(&output));
         assert_eq!(stdout(&output), "");
         let message = stderr(&output);
         assert!(

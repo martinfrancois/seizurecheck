@@ -94,7 +94,11 @@ fn run(directory: &Path, video: &Path, options: &[&str]) -> (Option<i32>, Value,
         video.as_os_str(),
     ]);
     let output = seizurecheck(arguments);
-    assert_ne!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        matches!(output.status.code(), Some(0 | 1)),
+        "{}",
+        stderr(&output)
+    );
     let report: Value =
         serde_json::from_str(&fs::read_to_string(&json_path).expect("the JSON report exists"))
             .expect("the JSON report is JSON");

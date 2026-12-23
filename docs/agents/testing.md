@@ -22,7 +22,8 @@ and use the decoder's fixtures for damaged files and for what the decoder decide
 [ADR 0170](../adr/0170-animated-png-delays-reach-the-analysis-at-their-stored-fraction.md).
 
 - A new exit-code case gets a test that asserts the code, an empty standard output and the
-  reason on standard error. `assert_no_verdict` does all three for code 2.
+  reason on standard error. `assert_refused` does all three for code 2, a refused file, and
+  `assert_unfinished` for code 3, an unfinished run.
 - A new field in the core's result fails `every_field_of_the_core_s_result_is_mapped_or_left_out`
   in `crates/seizurecheck-cli/src/mapping.rs`. Map the field, or list it there with the reason it is
   left out.
