@@ -113,6 +113,6 @@ Each pass under WCAG 2.3.1 would name the largest share of its 341 by 256 pixel 
 
 Harding FPA names a caution for flashing that breaks the rate and strength limits over less than a
 quarter of the screen ([its guide to the results](https://www.hardingfpa.com), questions 4 and 5).
-[Issue 555](https://github.com/martinfrancois/seizurecheck/issues/555) asks for a warning where such
-an area is still large for the viewer. That is about the hazard, not about the margin, and has a
-record of its own.
+[ADR 0533](0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md)
+warns where such an area is still large for the viewer. That is about the hazard, not about the
+margin.

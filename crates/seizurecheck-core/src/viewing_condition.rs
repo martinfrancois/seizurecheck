@@ -69,6 +69,16 @@ pub const DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS: u32 =
 /// screen is a share of a field this many degrees wide.
 const FIELD_OF_VIEW_DEGREES: u32 = 10;
 
+/// The solid angle in millionths of a steradian above which a flash within
+/// a rule set's share of the frame is large in the view: the 0.006 sr of the
+/// consensus of 2005 (doi 10.1111/j.1528-1167.2005.31305.x). A quarter of the
+/// television picture that the share comes from covers 0.0068 sr, see
+/// `docs/adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md`.
+pub const LARGE_IN_VIEW_MICROSTERADIANS: u32 = 6_000;
+
+/// The millionths of a steradian in one.
+const MICROSTERADIANS: u128 = 1_000_000;
+
 /// The denominator of a length per unit of viewing distance.
 const GEOMETRY_UNITS: u128 = 1_000_000_000_000;
 
@@ -802,6 +812,84 @@ impl ViewingCondition {
             u64::from(frame_height),
             screen_height,
         )
+    }
+
+    /// How many pixels of a frame one unit of the screen holds across and
+    /// down. They differ only at a size shown at that stretches the frame.
+    fn frame_pixels_per_screen_unit_each_way(
+        self,
+        frame_width: u32,
+        frame_height: u32,
+    ) -> [Ratio; 2] {
+        if let Self::ShownAt(shown) = self {
+            return [
+                Ratio::of(frame_width, shown.width.get()),
+                Ratio::of(frame_height, shown.height.get()),
+            ];
+        }
+        [self.frame_pixels_per_screen_unit(frame_width, frame_height); 2]
+    }
+
+    /// The square of the nearest viewing distance, in units of the screen.
+    fn squared_distance(self) -> u128 {
+        let distance = match self {
+            Self::Default | Self::ShownAt(_) => {
+                u128::from(DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS)
+            }
+            Self::Stated(stated) => u128::from(stated.distance.nearest().micrometres),
+        };
+        distance * distance
+    }
+
+    /// The most pixels of a frame that together cover no more than
+    /// `microsteradians` of the view, see [`Self::microsteradians`].
+    pub(crate) fn most_pixels_within(
+        self,
+        microsteradians: u32,
+        frame_width: u32,
+        frame_height: u32,
+    ) -> u64 {
+        let [across, down] = self.frame_pixels_per_screen_unit_each_way(frame_width, frame_height);
+        // At most 2^32 * 10^18 and 2^64, then 10^6 and 10^18: each inside
+        // 128 bits.
+        let product = wide_product(
+            u128::from(microsteradians) * self.squared_distance(),
+            across.numerator * down.numerator,
+        );
+        let ((high, pixels), _) = wide_divided(
+            product,
+            MICROSTERADIANS * across.denominator * down.denominator,
+        );
+        if high == 0 {
+            u64::try_from(pixels).unwrap_or(u64::MAX)
+        } else {
+            u64::MAX
+        }
+    }
+
+    /// The solid angle in millionths of a steradian, rounded up, that
+    /// `pixels` of a frame cover in the middle of the view from the nearest
+    /// viewing distance: 3 picture heights by default, the stated one, or the
+    /// nearest of a stated range. It
+    /// is their area on the screen over the square of the distance, which is
+    /// a little more than the solid angle of a disc of that area.
+    #[must_use]
+    pub fn microsteradians(self, pixels: u64, frame_width: u32, frame_height: u32) -> u64 {
+        let [across, down] = self.frame_pixels_per_screen_unit_each_way(frame_width, frame_height);
+        let product = wide_product(
+            u128::from(pixels) * MICROSTERADIANS,
+            across.denominator * down.denominator,
+        );
+        let (quotient, first_rest) = wide_divided(product, self.squared_distance());
+        // A frame of no pixels, which no analysis takes, covers nothing.
+        let per_unit = (across.numerator * down.numerator).max(1);
+        let ((high, whole), second_rest) = wide_divided(quotient, per_unit);
+        let up = u64::from(first_rest != 0 || second_rest != 0);
+        if high == 0 {
+            u64::try_from(whole).map_or(u64::MAX, |whole| whole.saturating_add(up))
+        } else {
+            u64::MAX
+        }
     }
 
     /// The 10 degree field of view on a frame.

@@ -20,7 +20,7 @@ use crate::flash::map::{MapFrame, Tally};
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
 use crate::rule_set::{
-    Admission, AreaLimit, AreaTest, COUNTING_WINDOW, FlashKind, FlashRule, Interval,
+    Admission, AreaLimit, AreaTest, COUNTING_WINDOW, Comparison, FlashKind, FlashRule, Interval,
     LuminanceTransition, Region,
 };
 use crate::viewing_condition::{ViewingCondition, Window};
@@ -32,6 +32,15 @@ use super::rule_state::{frame_pixels, runs_at, runs_over};
 use super::spans::Gate;
 use super::stages::{
     Detection, DetectionStage, FrameTransitions, PhotometryStage, RedDetectionStage, detection_for,
+};
+
+/// The limit in [`CountingStage::area_checks`] of an area that is broken by
+/// more pixels than its region has.
+const EVERY_PIXEL: AreaLimit = AreaLimit {
+    region: Region::WholeFrame,
+    numerator: 1,
+    denominator: 1,
+    comparison: Comparison::MoreThan,
 };
 
 /// The frame a counting stage counts next, under an admission rule that
@@ -591,13 +600,13 @@ impl CountingStage {
 
     /// The first place of the rings that the tally reads at the window that
     /// starts at `window_from`, where it runs. It begins one transition below
-    /// the limit it tells.
+    /// the limit it tells. A flash that is only large in the view gives no count.
     fn place_the_tally_reads(&mut self, window_from: FrameNumber) -> Option<usize> {
         let near_runs = runs_at(self.transition_limit);
         let pixels = self.counter.active_pixels(near_runs, window_from)?;
         self.area_checks
             .iter()
-            .any(|&(limit, region)| limit.is_exceeded(pixels, region))
+            .any(|&(limit, region)| limit != EVERY_PIXEL && limit.is_exceeded(pixels, region))
             .then(|| near_runs - 1)
     }
 
@@ -1355,6 +1364,20 @@ impl Analyzer {
         Some(frames)
     }
 
+    /// The areas from which on a frame counted for `rule` needs the bounds of
+    /// its flash area: the area limit in a region of `region_pixels`, and
+    /// the area that is large in the view, which a warning gives.
+    fn area_checks_of(&self, rule: &FlashRule, region_pixels: u64) -> Vec<(AreaLimit, u64)> {
+        (rule.area_test() == AreaTest::FlashArea)
+            .then_some((rule.area, region_pixels))
+            .into_iter()
+            .chain(
+                self.most_pixels_not_large_in_view(rule)
+                    .map(|pixels| (EVERY_PIXEL, pixels)),
+            )
+            .collect()
+    }
+
     /// The index of the counting stage that counts the transitions of
     /// `detection` within the limits of `rule` and under `admission`, in
     /// rings that can also tell when a pixel has more runs than each limit
@@ -1380,8 +1403,7 @@ impl Analyzer {
         let rule_needs_any = rule.area_test() == AreaTest::EachTransition;
         let rule_windowed_only = rule.area_test() == AreaTest::FlashArea
             && !matches!(rule.area.region, Region::WholeFrame);
-        let rule_check =
-            (rule.area_test() == AreaTest::FlashArea).then_some((rule.area, region_pixels));
+        let checks = self.area_checks_of(rule, region_pixels);
         if let Some(index) = self.countings.iter().position(|stage| {
             stage.detection == detection
                 && stage.transition_limit == transition_limit
@@ -1394,10 +1416,10 @@ impl Analyzer {
             let stage = &mut self.countings[index];
             stage.needs_any_nonzero_bounds |= rule_needs_any;
             stage.windowed_only &= rule_windowed_only;
-            if let Some(check) = rule_check
-                && !stage.area_checks.contains(&check)
-            {
-                stage.area_checks.push(check);
+            for check in checks {
+                if !stage.area_checks.contains(&check) {
+                    stage.area_checks.push(check);
+                }
             }
             let mut changed = false;
             for limit in asked.into_iter().filter(|&limit| limit > 0) {
@@ -1462,7 +1484,7 @@ impl Analyzer {
             run_tally: RunTally::default(),
             fused_recorded_frame: None,
             measurements: Measurements::default(),
-            area_checks: rule_check.into_iter().collect(),
+            area_checks: checks,
             needs_any_nonzero_bounds: rule_needs_any,
             windowed_only: rule_windowed_only,
             limits,

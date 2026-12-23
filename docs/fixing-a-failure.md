@@ -190,6 +190,29 @@ Check the changed file again: a changed file needs a new check
 ([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no
 promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
+## Large flash within the area limit
+
+**What the limit measures.** This is a warning, and it changes no verdict. A place in the picture
+flashed more than three times within a second, on an area the rule set allows because it is at most a
+quarter of the frame. On the screen and from the nearest distance the report assumes, that area covers more than
+0.006 sr of the view, the area that a consensus of 2005 gives beside that quarter.
+
+**What to change.**
+
+- Slow the flashing to three flashes a second or fewer.
+- Make the flashing area smaller.
+- Reduce the difference between the bright and the dark state to less than the critical difference.
+- If you know the screen, state it with `--screen` and `--distance`. A smaller or more distant screen
+  can take the warning away, because the flash then covers less of the view.
+
+**What the numbers point to.** The warning gives its time span, the largest area as a share of the
+frame and the solid angle it covers. At twice the 0.006 sr, half the area or 1.4 times the distance
+brings it to the limit.
+
+Check the changed file again: a changed file needs a new check
+([issue 470](https://github.com/martinfrancois/seizurecheck/issues/470)), and a pass is still no
+promise ([What a pass does not cover](what-a-pass-does-not-cover.md)).
+
 ## Possible flash on a moving object
 
 **What the limit measures.** This is a warning, and it changes no verdict. The lit area of the

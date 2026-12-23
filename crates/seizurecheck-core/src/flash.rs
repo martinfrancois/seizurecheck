@@ -19,6 +19,7 @@ pub(crate) mod counting_bs;
 pub(crate) mod detection;
 pub(crate) mod extended;
 pub(crate) mod history;
+pub(crate) mod in_view;
 pub(crate) mod map;
 pub(crate) mod moving;
 pub(crate) mod moving_count;

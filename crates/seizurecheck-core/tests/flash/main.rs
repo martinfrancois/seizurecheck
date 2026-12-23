@@ -22,6 +22,7 @@ mod frame_rates;
 mod generated_digest;
 mod hdr;
 mod highest_count;
+mod large_in_view;
 mod largest_area;
 mod lenient_readings;
 mod luminance;

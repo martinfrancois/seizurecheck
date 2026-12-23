@@ -1470,7 +1470,15 @@ fn a_pass_says_how_large_a_flash_came_within_the_area_limit() {
     let directory = scratch("a_pass_says_how_large_a_flash_came");
     let broadcast = ["itu-r-bt1702", "ofcom", "iso-9241-391", "nhk-jba"];
     let selected = broadcast.join(",");
-    let options = ["--rule-set", &selected];
+    // On a screen this far away the box is not large in the view.
+    let options = [
+        "--rule-set",
+        &selected,
+        "--screen",
+        "20in",
+        "--distance",
+        "3m",
+    ];
     // 32 x 17 of 64 x 36 pixels are 23.61% of the frame.
     let boxed = whole(BLACK).with_rectangle((0, 0, 32, 17), WHITE);
     let video = flashes(&directory, "box.apng", (&whole(BLACK), &boxed), 12, 13, 24);
@@ -1525,6 +1533,103 @@ fn a_pass_says_how_large_a_flash_came_within_the_area_limit() {
     for text in [&html, &summary] {
         assert!(!text.to_lowercase().contains("largest area of"), "{text}");
         assert!(!text.contains("flash area:"), "{text}");
+    }
+}
+
+/// A flash over a tenth of the frame is within the area limit and draws a warning on the screen
+/// assumed, with how much of the view it covers. On a small screen far away it draws none.
+#[test]
+fn a_flash_within_the_area_limit_that_is_large_in_the_view_draws_a_warning() {
+    let directory = scratch("a_flash_large_in_the_view");
+    let broadcast = ["itu-r-bt1702", "ofcom", "iso-9241-391", "nhk-jba"];
+    let selected = broadcast.join(",");
+    // 16 x 15 of 64 x 36 pixels are 10.4% of a frame that covers 16/81 sr of the view. The box
+    // flashes in three bursts.
+    let boxed = whole(BLACK).with_rectangle((0, 0, 16, 15), WHITE);
+    let video = flashes(&directory, "box.apng", (&whole(BLACK), &boxed), 12, 13, 24);
+
+    let (code, report, html, summary) = run(&directory, &video, &["--rule-set", &selected]);
+
+    assert_eq!(code, Some(0), "{summary}");
+    for id in broadcast {
+        let warnings = rule_set(&report, id)["warnings"]
+            .as_array()
+            .expect("a list");
+        assert_eq!(warnings.len(), 3, "{id}: {warnings:?}");
+        assert_eq!(warnings[0]["kind"], "large_in_view", "{id}");
+        let start = &warnings[0]["start"];
+        assert_eq!(
+            12 * start["numerator"].as_u64().expect("a number"),
+            7 * start["denominator"].as_u64().expect("a number"),
+            "{id}"
+        );
+        assert_eq!(warnings[0]["area"]["pixels"], 240, "{id}");
+        assert_eq!(warnings[0]["area"]["limit"], 0.25, "{id}");
+        assert_eq!(
+            warnings[0]["solid_angle"],
+            serde_json::json!({ "steradians": 0.020_577, "limit_steradians": 0.006 }),
+            "{id}"
+        );
+    }
+    let sentence = "it covers 0.021 sr of the view";
+    assert_eq!(
+        html.matches(sentence).count(),
+        3 * broadcast.len(),
+        "{html}"
+    );
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "warning: ");
+    assert!(
+        words.starts_with(
+            "warning: large flash within the area limit, on 10.4% of the frame (limit 25%), \
+             0.021 sr of the view (over 0.006); changes no verdict"
+        ),
+        "{summary}"
+    );
+    // The warning gives the area already.
+    assert!(
+        !summary.contains("largest luminance flash area"),
+        "{summary}"
+    );
+
+    // The box covers 0.00968 sr of the view from 1 m, 0.00213 sr from 2133.6 mm and less from 3 m. A
+    // range takes its nearest distance.
+    for (distance, steradians) in [
+        ("2133.6mm", None),
+        ("2133.6mm..3m", None),
+        ("1m..2133.6mm", Some(0.009_678)),
+    ] {
+        let options = [
+            "--rule-set",
+            &selected,
+            "--screen",
+            "406.4x304.8mm",
+            "--distance",
+            distance,
+        ];
+        let (code, report, html, summary) = run(&directory, &video, &options);
+        assert_eq!(code, Some(0), "{summary}");
+        for id in broadcast {
+            let warnings = rule_set(&report, id)["warnings"]
+                .as_array()
+                .expect("a list");
+            assert_eq!(
+                warnings.len(),
+                steradians.map_or(0, |_| 3),
+                "{id} from {distance}"
+            );
+            for warning in warnings {
+                assert_eq!(
+                    warning["solid_angle"]["steradians"].as_f64(),
+                    steradians,
+                    "{id}"
+                );
+            }
+        }
+        assert_eq!(
+            html.contains("from the nearest distance this report assumes, it covers 0.01 sr of"),
+            steradians.is_some(),
+            "{distance}"
+        );
     }
 }
 

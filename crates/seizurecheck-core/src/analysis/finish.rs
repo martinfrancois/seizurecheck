@@ -3,6 +3,7 @@
 
 use crate::colour::Transfer;
 use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::in_view::LargeInView;
 use crate::flash::moving::MovingFlashState;
 use crate::frame::Timestamp;
 use crate::pattern::{Band, PatternResult, PatternRuleState, Timeline};
@@ -25,19 +26,23 @@ use super::{Analyzer, RedDetectionStage, RedTransition, measure_patterns};
 
 /// The warnings of a rule set in the order they begin: `tier_warnings`,
 /// those of `extended`, whose last frame ends at `end` where the analysis
-/// gives one, and those of `moving`. The warnings for extended flashing of
-/// luminance and of red flashes whose frames overlap or follow each other are
-/// one. Where two begin at the same frame, they keep this order.
+/// gives one, those of `moving` and those of `in_view`. The warnings for
+/// extended flashing of luminance and of red flashes whose frames overlap or
+/// follow each other are one, and so are those of `in_view`. Where two begin
+/// at the same frame, they keep this order.
 fn in_order(
     mut tier_warnings: Vec<Warning>,
     extended: [Option<ExtendedFlashingState>; 2],
     moving: Option<MovingFlashState>,
+    in_view: [Option<LargeInView>; 2],
     end: Option<i64>,
 ) -> Vec<Warning> {
     let [luminance, red] =
         extended.map(|state| state.map_or_else(Vec::new, |state| state.finish(end)));
     tier_warnings.extend(join::warnings(luminance, red, &[]));
     tier_warnings.extend(moving.into_iter().flat_map(MovingFlashState::finish));
+    let [luminance, red] = in_view.map(|state| state.map_or_else(Vec::new, LargeInView::finish));
+    tier_warnings.extend(join::warnings(luminance, red, &[]));
     tier_warnings.sort_by_key(|warning| warning.start.frame);
     tier_warnings
 }
@@ -59,14 +64,73 @@ fn flashes_of_the_tier(warning: &Warning) -> Option<[Timestamp; 2]> {
 /// that close holds some of them too, see
 /// `docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md`.
 fn is_about_the_flashes(warning: &Warning, [start, end]: [Timestamp; 2]) -> bool {
-    let within_a_window = |earlier: Timestamp, later: Timestamp| {
-        let ticks = i128::from(later.pts) - i128::from(earlier.pts);
-        let units =
-            i128::from(COUNTING_WINDOW.numerator()) * i128::from(later.time_base.denominator());
-        ticks * i128::from(later.time_base.numerator()) * i128::from(COUNTING_WINDOW.denominator())
-            <= units
-    };
     within_a_window(warning.start.timestamp, start) && within_a_window(end, warning.end.timestamp)
+}
+
+/// Whether `later` is no more than a counting window after `earlier`.
+fn within_a_window(earlier: Timestamp, later: Timestamp) -> bool {
+    let ticks = i128::from(later.pts) - i128::from(earlier.pts);
+    let units = i128::from(COUNTING_WINDOW.numerator()) * i128::from(later.time_base.denominator());
+    ticks * i128::from(later.time_base.numerator()) * i128::from(COUNTING_WINDOW.denominator())
+        <= units
+}
+
+/// Leaves out of `warnings` those for flashes that are large in the view where
+/// the flashing is over the area limit, given the `failures` and the uses of
+/// the relaxed tier that broke one of its limits, and joins the rest.
+fn settle_large_in_view(
+    warnings: &mut Vec<Warning>,
+    failures: &[Failure],
+    broken_tier_uses: &[Warning],
+) {
+    // Flashing over the area limit is in a failure, in the warning of the
+    // relaxed tier or in a use of it that broke a limit, maybe outside the
+    // time range. Its smaller area just before and after is a part of it.
+    let over_the_area_limit: Vec<(u64, u64)> = failures
+        .iter()
+        .filter(|failure| failure.limit != Limit::SceneChanges)
+        .map(|failure| (failure.start.frame, failure.end.frame))
+        .chain(
+            warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::RelaxedTier)
+                .chain(broken_tier_uses)
+                .map(|warning| (warning.start.frame, warning.end.frame)),
+        )
+        .collect();
+    warnings.retain(|warning| {
+        warning.kind != WarningKind::LargeInView
+            || !over_the_area_limit.iter().any(|&(start, end)| {
+                start <= warning.end.frame.saturating_add(1)
+                    && warning.start.frame <= end.saturating_add(1)
+            })
+    });
+    join_large_in_view(warnings, &over_the_area_limit);
+}
+
+/// Makes one warning of those for flashes that are large in the view that
+/// follow each other within a counting window, without one of the spans of
+/// frames in `over_the_area_limit` between them.
+fn join_large_in_view(warnings: &mut Vec<Warning>, over_the_area_limit: &[(u64, u64)]) {
+    let mut last: Option<usize> = None;
+    let mut joined: Vec<Warning> = Vec::with_capacity(warnings.len());
+    for warning in warnings.drain(..) {
+        if warning.kind == WarningKind::LargeInView {
+            if let Some(before) = last.map(|index| &mut joined[index])
+                && within_a_window(before.end.timestamp, warning.start.timestamp)
+                && !over_the_area_limit
+                    .iter()
+                    .any(|&(start, _)| (before.end.frame..warning.start.frame).contains(&start))
+            {
+                before.end = warning.end;
+                before.take_area(&warning);
+                continue;
+            }
+            last = Some(joined.len());
+        }
+        joined.push(warning);
+    }
+    *warnings = joined;
 }
 
 /// Those of the largest flash `areas` that stayed within the area limit, of the
@@ -265,6 +329,7 @@ impl Analyzer {
                 let band = patterns[state.detector].band();
                 finish_pattern(state, timeline, band, frame_pixels, self.gate)
             });
+            let in_view = rule.kinds.each_mut().map(|state| state.in_view.take());
             let [luminance, red] = rule.kinds.map(|state| state.spans);
             let mut tier = rule.tier;
             if let Some(tier) = &mut tier {
@@ -272,7 +337,7 @@ impl Analyzer {
             }
             let (tier_spans, tier_warnings, broken_tier_uses) =
                 tier.map_or_else(Default::default, TierState::into_spans);
-            let warnings = in_order(tier_warnings, rule.extended, rule.moving, end);
+            let warnings = in_order(tier_warnings, rule.extended, rule.moving, in_view, end);
             let scene = rule.scene.map(|scene| scene.spans);
             let moving = rule.moving_count.map(|moving| moving.spans);
             let mut failures: Vec<Span> = core::iter::once(luminance)
@@ -531,6 +596,7 @@ impl Found {
                     .iter()
                     .any(|&flashes| is_about_the_flashes(warning, flashes))
         });
+        settle_large_in_view(&mut warnings, &failures, &self.broken_tier_uses);
         seen.many_transitions_balanced = failures
             .iter()
             .any(|failure| failure.interpretations().next().is_some());

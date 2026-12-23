@@ -168,7 +168,7 @@ pub fn red_distance_note() -> EvidenceNote {
     }
 }
 
-fn frame_pixels() -> NonZeroU32 {
+pub fn frame_pixels() -> NonZeroU32 {
     NonZeroU32::new(1920 * 1080).expect("a frame has pixels")
 }
 
@@ -429,6 +429,7 @@ pub fn nhk() -> RuleSetResult {
             area: whole_frame_over_a_quarter(),
             interpretations: vec![],
             uncounted: None,
+            solid_angle: None,
             found_in: None,
             measured_with: None,
         }],
@@ -599,6 +600,7 @@ pub fn iso() -> RuleSetResult {
             area: whole_frame_over_a_quarter(),
             interpretations: vec![],
             uncounted: None,
+            solid_angle: None,
             found_in: None,
             measured_with: None,
         }],
@@ -701,6 +703,7 @@ pub fn itu_pattern() -> RuleSetResult {
             incoherent_pixels: 518_400,
             checkerboard_pixels: 207_360,
         }),
+        solid_angle: None,
         found_in: None,
         measured_with: None,
     };

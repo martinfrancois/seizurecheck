@@ -105,14 +105,18 @@ pub fn found_in(result: &RuleSetResult) -> Found {
             limits.push(limit);
         }
     }
-    for warning in &result.warnings {
+    // The warning of a small flash that is large in the view is no part of
+    // the rules tested here.
+    let mut warnings = result
+        .warnings
+        .iter()
+        .filter(|warning| warning.kind != WarningKind::LargeInView)
+        .peekable();
+    let no_warning = warnings.peek().is_none();
+    for warning in warnings {
         assert_eq!(warning.kind, WarningKind::RelaxedTier);
     }
-    match (
-        result.verdict,
-        limits.is_empty(),
-        result.warnings.is_empty(),
-    ) {
+    match (result.verdict, limits.is_empty(), no_warning) {
         (Verdict::Pass, true, true) => Found::Nothing,
         (Verdict::Pass, true, false) => Found::RelaxedTier,
         (Verdict::Fail, false, _) => Found::Broke(limits),
