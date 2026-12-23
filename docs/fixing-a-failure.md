@@ -16,7 +16,8 @@ Two things stay true after every edit:
   ([What a pass does not cover](what-a-pass-does-not-cover.md)).
 
 [Reading the output](reading-the-output.md) explains each number in the summary and the reports.
-Two transitions make one flash. A count marked "7+" is a lower bound: the true count can be
+Two transitions make one flash, so "24 transitions a second (max 6)" is twelve flashes where three
+are allowed. A count marked with a plus, such as "7+", is a lower bound: the true count can be
 higher.
 
 ## Luminance flashes

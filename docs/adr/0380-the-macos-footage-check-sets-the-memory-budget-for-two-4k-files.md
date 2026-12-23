@@ -9,7 +9,9 @@ informed: [Future maintainers and coding agents working on this repository]
 # The macOS footage check sets the memory budget for two 4K files
 
 Narrowed by [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md),
-which raises the budget to 10,000 MB because the estimate rose to 9.6 GB.
+which raises the budget to 10,000 MB because the estimate rose to 9.6 GB, and by
+[ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md), which raises
+it to 11 GB because the estimate rose to 10.4 GB.
 
 ## Context and Problem Statement
 

@@ -40,7 +40,7 @@ The task downloads the media repository's `manifest.json` at the pinned commit a
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
 differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
-alone, so that by the command's estimate memory stays under about 9.6 GB. A command that finds
+alone, so that by the command's estimate memory stays under about 10.4 GB. A command that finds
 enough spare memory uses more than its estimate, to go faster. `--jobs N` changes the four, and on fewer than four
 processors the default is one file per processor. The command without `--threads` analyses on one
 thread per processor, so the task gives each command beside others `--threads` with an equal share
@@ -493,7 +493,9 @@ seizurecheck also analyses the loop for 5 s past the end
 ([ADR 0078](../adr/0078-animated-images-are-analysed-as-loops.md)), so it handles more frames than
 the count says. The analysis has changed since that commit. The peak memory of today's analysis
 is in
-[ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md).
+[ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and,
+for the video measured again since then, in
+[ADR 0534](../adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md).
 
 | Clip | Size | Frame rate | Frames | Seconds | Frames per second |
 | --- | --- | --- | --- | --- | --- |
@@ -639,10 +641,11 @@ as a lower bound, so this was the report doing what it says, but a reader learne
 far over the limit a video went.
 
 Since [issue 33](https://github.com/martinfrancois/seizurecheck/issues/33), the transition-count
-chart of the HTML report covers every reported frame, passing frames too. A count at the capacity
-of the retained history stays a lower bound, marked `lower_bound` in the JSON, and the HTML report
-labels the highest such count "at least"
-([The transition-count chart](../reading-the-output.md#the-transition-count-chart)).
+chart of the HTML report covers every reported frame, passing frames too. Since
+[issue 431](https://github.com/martinfrancois/seizurecheck/issues/431), a failure gives its highest count,
+and most counts are exact ([ADR 0532](../adr/0532-a-failure-reports-its-highest-count.md)). The few
+that can still be higher are marked `lower_bound` in the JSON, and the HTML report labels them
+"at least" ([The transition-count chart](../reading-the-output.md#the-transition-count-chart)).
 
 ### 5. Speed and memory
 

@@ -12,7 +12,11 @@
 //! and
 //! `docs/adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md`.
 
+mod fallen;
 mod iso;
+pub(crate) mod tally;
+
+use fallen::FallenStarts;
 
 use super::clock::{FrameNumber, LAST_FRAME_NUMBER};
 use super::detection::{Direction, transitions_mask};
@@ -359,6 +363,10 @@ pub(crate) struct Counter {
     band_coarse_window: FrameNumber,
     /// Whether any run merged into an earlier one.
     merged: bool,
+    /// What the last places held before the newest frame, for [`Self::settle_the_last_place`].
+    leaving: LeavingPlaces,
+    /// The starts inside the counting window that unpacked rings have no place for any more.
+    fallen: FallenStarts,
     /// The ring places that answer the limits the rings were made for.
     asked: Vec<AskedPlace>,
     /// The newest frame of any run that started after a pause. While it is
@@ -439,6 +447,16 @@ struct LeavingRuns {
     runs: [Run; RING_BLOCK],
 }
 
+/// The last ring places of the blocks that had a pixel over the limit before
+/// frame `at`, whose counting window starts at `window_from`.
+#[derive(Clone, Debug, Default)]
+struct LeavingPlaces {
+    at: FrameNumber,
+    window_from: FrameNumber,
+    /// The blocks of each band that has any.
+    bands: Vec<(usize, Vec<LeavingRuns>)>,
+}
+
 /// What the rings keep about the leading edges of each pixel for the lenient
 /// readings of [`EdgeAllowance`]. A flash's leading edge can be its rise or
 /// its fall, so those readings accept a pixel whose runs in either direction
@@ -453,10 +471,6 @@ struct LeadingEdges {
     /// block dropped otherwise was outside the counting window. Empty until
     /// the first such block, and with more than 7 places.
     dropped: Vec<Run>,
-    /// Per band, the blocks that had a pixel over the limit before frame
-    /// `leaving_at`, whose dropped runs are not in `dropped` yet.
-    leaving: Vec<(usize, Vec<LeavingRuns>)>,
-    leaving_at: FrameNumber,
     /// Per pixel and direction, in the order of [`Direction::index`], the
     /// older run of the newest close pair, or [`Run::NONE`]. Runs alternate
     /// within a counting window, so a pair found later has the newer older
@@ -473,7 +487,6 @@ impl LeadingEdges {
         if self.pair_frames().is_some() {
             self.close = vec![[Run::NONE; 2]; pixels];
         }
-        self.leaving.clear();
         self.dropped = vec![Run::NONE; if keep_dropped { pixels } else { 0 }];
     }
 
@@ -482,8 +495,6 @@ impl LeadingEdges {
             allowance,
             frames,
             dropped: Vec::new(),
-            leaving: Vec::new(),
-            leaving_at: 0,
             close: Vec::new(),
         }
     }
@@ -1414,6 +1425,8 @@ impl Counter {
             band_coarse_tw: 0,
             band_coarse_window: 0,
             merged: false,
+            leaving: LeavingPlaces::default(),
+            fallen: FallenStarts::default(),
             // Whole-video charts query below-limit counts too. Keep an
             // empty-query shortcut for every retained place, without
             // increasing the per-pixel ring capacity.
@@ -1705,6 +1718,7 @@ impl Counter {
             return;
         }
         self.save_bit_sliced_starts();
+        self.fallen = FallenStarts::of_bit_slices(&self.bs, self.ring);
         let num_bands = self.bs.len();
         let width = usize::try_from(self.width).expect("width fits usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
@@ -1789,10 +1803,7 @@ impl Counter {
                 bs_band.unpack_to_dense(unpacked, edge_frames, h, &mut pl, cl);
             }
         }
-        for cache in &mut self.decoded {
-            cache.take();
-        }
-        self.decoded_close.take();
+        self.forget_decoded();
         self.spill.clear();
         self.spill_active.clear();
         self.spill_valid = false;
@@ -1801,6 +1812,14 @@ impl Counter {
         self.bs.clear();
         self.bs_mode = false;
         self.bs_track_tile_hist = false;
+    }
+
+    /// Forgets the planes that were unpacked for reading, which the starts no longer match.
+    fn forget_decoded(&mut self) {
+        for cache in &mut self.decoded {
+            cache.take();
+        }
+        self.decoded_close.take();
     }
 
     pub(crate) fn compact(mut self, _limits: &[u32], _local: bool) -> Self {
@@ -2091,6 +2110,7 @@ impl Counter {
             return;
         }
         self.save_packed_starts(from);
+        self.fallen = self.fallen_from_packed(from);
         // Rebuild older places and close leading-edge pairs once when variable timestamps
         // exceed the bit window, or a merge or edge rule needs a wider history.
         for place in (1..self.ring).rev() {
@@ -2151,14 +2171,15 @@ impl Counter {
     /// before frame `now` is recorded, because a run that starts there drops
     /// the run at that place. Does nothing while no pixel is over the limit.
     fn watch_the_last_place(&mut self, now: FrameNumber, window_from: FrameNumber, bands: &Bands) {
-        if self.direct != 0 || self.edges.is_none() {
+        if self.direct != 0 {
             return;
         }
-        self.settle_dropped_runs(bands);
-        if !self.has_over_limit_to_drop(window_from) {
-            return;
-        }
+        self.settle_the_last_place(bands);
+        self.fallen.expire(window_from);
         let last = self.ring - 1;
+        if self.asked[last].newest < window_from {
+            return;
+        }
         let jobs: Vec<_> = bands
             .of(&self.places[last])
             .zip(&self.uniform)
@@ -2184,53 +2205,75 @@ impl Counter {
                 .collect();
             (band, blocks)
         });
-        let edges = self.edges.as_mut().expect("checked above");
-        edges.leaving = leaving;
-        edges.leaving_at = now;
+        self.leaving = LeavingPlaces {
+            at: now,
+            window_from,
+            bands: leaving,
+        };
     }
 
     /// Writes down the runs that pixels dropped in the frame
-    /// [`Self::watch_the_last_place`] looked at: those of the pixels whose
-    /// newest run started in it.
-    fn settle_dropped_runs(&mut self, bands: &Bands) {
-        let Some(edges) = &mut self.edges else {
-            return;
-        };
-        if edges.leaving.is_empty() {
+    /// [`Self::watch_the_last_place`] looked at: the last one of each pixel
+    /// where the leading edges need it, and the starts inside the counting
+    /// window for the tally.
+    pub(crate) fn settle_the_last_place(&mut self, bands: &Bands) {
+        let LeavingPlaces {
+            at,
+            window_from,
+            bands: leaving,
+        } = core::mem::take(&mut self.leaving);
+        if leaving.is_empty() {
             return;
         }
-        let now = edges.leaving_at;
-        edges.dropped.resize(self.pixels, Run::NONE);
-        let mut leaving = core::mem::take(&mut edges.leaving).into_iter().peekable();
-        let jobs: Vec<_> = bands
-            .of_mut(&mut edges.dropped)
+        let paced = self.ring < PACED_RUNS;
+        let mut dropped = self.edges.as_mut().filter(|_| paced).map(|edges| {
+            edges.dropped.resize(self.pixels, Run::NONE);
+            bands.of_mut(&mut edges.dropped)
+        });
+        let mut leaving = leaving.into_iter().peekable();
+        let jobs: Vec<_> = self
+            .fallen
+            .bands_mut(self.uniform.len())
             .zip(bands.of(&self.heads))
+            .zip(bands.of(&self.places[self.ring - 1]))
             .zip(&self.uniform)
             .enumerate()
             .filter_map(|(band, rest)| {
+                let dropped = dropped.as_mut().and_then(Iterator::next);
                 leaving
                     .next_if(|&(of, _)| of == band)
-                    .map(|(_, blocks)| (blocks, rest))
+                    .map(|(_, blocks)| (blocks, dropped, rest))
             })
             .collect();
-        bands.run(jobs, |(blocks, ((dropped, heads), uniform))| {
-            for LeavingRuns { block, runs } in blocks {
-                let first = block * RING_BLOCK;
-                let end = (first + RING_BLOCK).min(heads.len());
-                let (dropped, heads) = (&mut dropped[first..end], &heads[first..end]);
-                if uniform[block] {
-                    if heads[0].head.frame() == now {
-                        dropped.fill(runs[0]);
+        bands.run(
+            jobs,
+            |(blocks, mut dropped, (((fallen, heads), last), uniform))| {
+                for LeavingRuns { block, runs } in blocks {
+                    let first = block * RING_BLOCK;
+                    let end = (first + RING_BLOCK).min(heads.len());
+                    let (heads, last) = (&heads[first..end], &last[first..end]);
+                    // The pixels of a uniform block share the runs of its first.
+                    let of = |pixel: usize| if uniform[block] { 0 } else { pixel };
+                    if let Some(dropped) = &mut dropped {
+                        for (pixel, dropped) in dropped[first..end].iter_mut().enumerate() {
+                            if heads[of(pixel)].head.frame() == at {
+                                *dropped = runs[pixel];
+                            }
+                        }
                     }
-                    continue;
+                    // A run that merges leaves the last place alone.
+                    let left = |&(pixel, run): &(usize, Run)| {
+                        run.frame() >= window_from && last[of(pixel)] != run
+                    };
+                    let left = runs[..end - first].iter().copied().enumerate().filter(left);
+                    fallen.add(
+                        uniform.len(),
+                        block,
+                        left.map(|(pixel, run)| (pixel, run.frame())),
+                    );
                 }
-                for ((dropped, slot), run) in dropped.iter_mut().zip(heads).zip(runs) {
-                    if slot.head.frame() == now {
-                        *dropped = run;
-                    }
-                }
-            }
-        });
+            },
+        );
     }
 
     /// The eighth newest run of `pixel`, or an older one or none when it is
@@ -2265,7 +2308,7 @@ impl Counter {
         bands: &Bands,
     ) -> PacedPixels {
         self.materialize_from_bs_in(Some(bands));
-        self.settle_dropped_runs(bands);
+        self.settle_the_last_place(bands);
         let last = PACED_RUNS - 2;
         if self.heads.is_empty() || self.asked[last].newest < window_from {
             return PacedPixels::default();
@@ -2382,6 +2425,8 @@ impl Counter {
     /// stage, while preserving `self.merged` for [`Self::has_merged`].
     pub(crate) fn release_pass1_buffers(&mut self) {
         self.iso = None;
+        self.leaving = LeavingPlaces::default();
+        self.fallen = FallenStarts::default();
         self.heads = Vec::new();
         self.spill = Vec::new();
         self.spill_active = Vec::new();
@@ -2905,10 +2950,7 @@ impl Counter {
             any_copied = true;
         }
         if any_copied {
-            for cache in &mut self.decoded {
-                cache.take();
-            }
-            self.decoded_close.take();
+            self.forget_decoded();
             for caches in &mut self.band_area_caches {
                 if let Some(slot) = caches.get_mut(band_idx) {
                     slot.dirty = true;

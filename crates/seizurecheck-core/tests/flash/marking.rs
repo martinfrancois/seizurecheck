@@ -123,6 +123,13 @@ fn assert_marks_the_shape(
         let found = marked(&frames, wanted, margin_in_frames(wanted, rate.numerator))
             .unwrap_or_else(|| panic!("no pixels marked for {wanted:?}"));
         assert_eq!(found.pixels(), pixels, "{wanted:?}");
+        // A marked pixel has at least one transition too many, whatever the highest count is.
+        let too_many = match wanted.failure.limit {
+            Limit::RelaxedFlashes => 11,
+            _ => 7,
+        };
+        assert_eq!(found.transitions(), too_many, "{wanted:?}");
+        assert!(wanted.failure.transitions >= too_many, "{wanted:?}");
         assert!(
             places
                 .iter()

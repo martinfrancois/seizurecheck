@@ -428,10 +428,9 @@ successive small bursts. These interpretations are recorded in ADRs 0036, 0045 a
 
 A failure SHALL cover one unbroken span of frames at which the rule set's limits are broken. It
 SHALL hold the kind of flash, the clause, the position and timestamp of its first and last frame,
-the transition limit plus one, the largest flash area of the span in pixels, the pixel count of
-the region the area limit is a share of, and the smallest rectangle around that area. A failure
-SHALL be dated by its frames also when the rule set decides them later. This is recorded in
-ADR 0066.
+its transition count, the largest flash area of the span in pixels, the pixel count of the region
+the area limit is a share of, and the smallest rectangle around that area. A failure SHALL be dated
+by its frames also when the rule set decides them later. This is recorded in ADR 0066.
 
 #### Scenario: One stretch of flashing
 
@@ -2113,3 +2112,40 @@ gradual changes finds SHALL NOT enter.
   NHK/JBA guideline
 - **THEN** the guideline fails for its scene changes and gives a largest luminance flash area of 24%
   of the frame
+
+### Requirement: A failure gives its highest count
+
+The transition count of a flash failure SHALL be the largest count of its kind at any of its frames:
+the most runs within the counting window that more pixels than the area limit allows have, in the
+region the area limit is a share of. No verdict SHALL depend on a count above the limit. Refer to ADR
+0532 (`docs/adr/0532-a-failure-reports-its-highest-count.md`).
+
+#### Scenario: Four, eight and twelve flashes a second
+
+- **WHEN** the whole frame flashes between black and white 4, 8 or 12 times a second for two seconds
+  at 25, 50 or 60 frames per second
+- **THEN** the luminance failure of every rule set gives 8, 16 or 24 transitions, and none can be
+  higher
+
+#### Scenario: A faster flash on a smaller area
+
+- **WHEN** 20% of the frame flash 10 times a second and 50% flash 5 times a second
+- **THEN** the rule sets with an area limit of a quarter of the frame give 10 transitions
+
+#### Scenario: Flashing that speeds up
+
+- **WHEN** the whole frame flashes 4 times a second and goes over into 9 times a second
+- **THEN** the one failure gives 18 transitions
+
+### Requirement: A failure says whether its real count can be higher
+
+A flash failure SHALL say that its real count can be higher where a synchronized reading of red
+flashes counted as far as it goes, and above 255 runs. For any other flash failure the count SHALL be
+the same whether the rule set runs alone or with others and whether frames come in batches. For scene
+changes and for flashes that move, the count SHALL be one more than the limit, and SHALL be given as
+one that can be higher.
+
+#### Scenario: Five scene changes a second
+
+- **WHEN** the whole picture changes at five cuts within a second
+- **THEN** the NHK/JBA guideline gives 4 scene changes and says that the real count can be higher

@@ -1424,11 +1424,12 @@ The peak is the process's peak resident set in MiB, the time the wall-clock time
 command, the faster of two runs, with a load average of 3 to 11 on the machine. The estimates are
 the command's two estimates of
 [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
-for typical video and for video that flashes over the whole frame, in GB. At 120 frames per
-second each adds 240 bytes per pixel, 4 for each frame per second above 60. Every rule set fails
-every run. Figures of 2026-12-20, before
-[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) raised
-some of the estimates:
+for typical video and for video that flashes over the whole frame, in GB. Every rule
+set fails every run. Figures of 2026-12-20, before
+[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
+[ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md) raised
+some of the estimates. At 120 frames per second each estimate added 240 bytes per pixel then, 4 for
+each frame per second above 60:
 
 | Rule sets | 1920 by 1080, peak | Estimates | Time | 3840 by 2160, peak | Estimates | Time |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -1717,8 +1718,10 @@ Every peak lies between the two estimates, except the animated PNG's on one thre
 more, 160 frames in all against the HEVC clip's 60
 ([ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md)).
 
-The other rule sets were not run at this size. Their estimates are 9.8 GB for ITU-R BT.1702-3,
-11.8 GB for ISO 9241-391, 10.7 GB for Ofcom, 12.0 GB for NHK/JBA and 35.5 GB for all six. Under all
+The other rule sets were not run at this size. Since
+[ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md) their
+estimates for typical video, with a report, are 10.8 GB for ITU-R BT.1702-3, 12.8 GB for ISO
+9241-391, 11.7 GB for Ofcom, 12.5 GB for NHK/JBA and 38.5 GB for all six. Under all
 six, the command ended without a verdict on the HEVC clip on this machine on 2026-12-20, before the
 analysis, with the estimate of that day: "needs about 31.7 GB of memory under the selected rule
 sets, and 28.4 GB are available".

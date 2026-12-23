@@ -3634,6 +3634,14 @@ mod tests {
         }
         let actual = parallel.finish(None).expect("finish").expect("resolved");
         assert!(expected.results[0].flash_map.is_some());
+        let highest = expected.results[0]
+            .failures
+            .iter()
+            .map(|failure| failure.transitions);
+        assert!(
+            highest.max() > Some(OFCOM_ANNEX_1.luminance_flash.transition_limit() + 1),
+            "the clip must go further over the limit than the rings count"
+        );
         assert_eq!(actual, expected);
     }
 

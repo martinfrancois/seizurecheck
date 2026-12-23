@@ -4,7 +4,7 @@
 //! and the same failures, with four times the pixels and twice the lengths.
 //!
 //! The analysis runs under the Trace proposal alone, whose estimate at 7680 by 4320 is about
-//! 2.9 GB with a report, the least of the six. The other rule sets need 5 to 38 GB there, more than a hosted
+//! 2.9 GB with a report, the least of the six. The other rule sets need 6 to 39 GB there, more than a hosted
 //! runner has, and are measured once in `docs/performance.md`. This file is a test program of its own with a
 //! single test, so no other analysis runs beside it. Why:
 //! `docs/adr/0447-an-8k-video-is-tested-under-the-trace-proposal-alone.md`.
@@ -122,7 +122,7 @@ fn a_video_of_7680_by_4320_pixels_gets_the_verdict_of_the_same_pictures_at_3840_
     let message = stderr(&output);
     assert!(
         message.contains(
-            "the analysis of pictures of 7680 by 4320 pixels needs about 37.5 GB of memory under \
+            "the analysis of pictures of 7680 by 4320 pixels needs about 38.5 GB of memory under \
              the selected rule sets, and --memory allows 8.0 GB"
         ),
         "{message}"

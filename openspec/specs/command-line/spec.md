@@ -277,7 +277,7 @@ call a video safe.
 - **THEN** the first line of standard output starts with "✘ Fails 1 of 1 rule set" and ends with
   "exit code 1"
 - **AND** a row starts with "✘ ITU-R BT.1702-3  fail" and gives the luminance flash with its time
-  span, "7+ transitions a second (max 6)" and "100% of the frame (max 25%)"
+  span, "20 transitions a second (max 6)" and "100% of the frame (max 25%)"
 
 #### Scenario: A video that passes fits one screen
 
@@ -345,7 +345,7 @@ the limit it is over. The values come from the report crate, formatted as in the
 - **WHEN** a video at 8 frames per second flashes 4 times per second over the whole frame with a
   change within the relaxed tier, and later 4 times per second over half of the frame with a
   change above 40 cd/m2, and is checked with `--rule-set nhk-jba`
-- **THEN** the NHK/JBA row says "fail" and gives "luminance flashes (relaxed tier)" with "7+
+- **THEN** the NHK/JBA row says "fail" and gives "luminance flashes (relaxed tier)" with "8
   transitions a second (more than 6)" and "runs of more than 40 cd/m2 on 50% of the frame (max
   25%)"
 - **AND** the warning of the relaxed tier speaks of the flashing of its time span and not of the
@@ -1290,7 +1290,7 @@ the user can do. Why:
 
 - **WHEN** a user runs `seizurecheck --memory 650MB` on a raw DV file of DV25 PAL, on an AVI file
   of the same pictures, and on a raw DV file of DV25 NTSC
-- **THEN** standard error warns with about 0.7 GB and about 0.8 GB for both PAL files and about
+- **THEN** standard error warns with about 0.7 GB and about 0.9 GB for both PAL files and about
   0.6 GB and about 0.8 GB for the NTSC file, and each analysis starts
 
 ### Requirement: A warning when video that flashes over the frame may not fit
@@ -1304,10 +1304,10 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 #### Scenario: A small video between the two estimates
 
 - **WHEN** a user runs `seizurecheck --memory 450MB` on that video, whose estimates are
-  405,376,000 and 486,016,000 bytes
+  412,288,000 and 529,792,000 bytes
 - **THEN** the exit code is 1 and standard output is the one the run with `--memory 1GB` gives
-- **AND** standard error warns with both figures, each shown as about 0.5 GB, the 0.4 GB that
-  `--memory` allows, that the system can end the run with no verdict, and a value of `--memory`
+- **AND** standard error warns with both figures, shown as about 0.5 GB and about 0.6 GB, the 0.4 GB
+  that `--memory` allows, that the system can end the run with no verdict, and a value of `--memory`
   that covers both estimates
 
 #### Scenario: The second estimate exactly

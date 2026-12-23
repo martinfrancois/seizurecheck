@@ -262,7 +262,7 @@ fn count_again(
                     outline: outline_for(wanted.outline, width, height, picture.factor),
                     pixels: pixels.pixels(),
                     frame_pixels: NonZeroU64::new(frame_pixels)?,
-                    transitions: wanted.failure.failure.transitions,
+                    transitions: pixels.transitions(),
                 },
             ))
         })

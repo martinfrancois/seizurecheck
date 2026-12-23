@@ -1570,9 +1570,8 @@ fn higher_counts(
             let Some(count) = holding.iter().map(|stretch| stretch.count).max() else {
                 continue;
             };
-            let lower_bound = holding
-                .iter()
-                .any(|stretch| stretch.count == count && stretch.lower_bound);
+            // A count that can be higher than it says can be the highest too.
+            let lower_bound = holding.iter().any(|stretch| stretch.lower_bound);
             match merged.last_mut() {
                 Some(last)
                     if last.until.cmp_exact(start) == Ordering::Equal
@@ -2083,8 +2082,9 @@ pub struct Measurement {
     pub quantity: Quantity,
     /// The measured value.
     pub measured: Number,
-    /// True when the analysis stopped counting at the measured value, so the true value can be
-    /// higher.
+    /// Whether the true value can be higher than the measured one. The transitions of a flash can be
+    /// more where the analysis stopped counting, and are exact where this is false, also above the
+    /// limit.
     pub lower_bound: bool,
     /// The rule set's limit.
     pub limit: Number,
@@ -2387,8 +2387,7 @@ pub struct CountStretch {
     pub until: Time,
     /// The count during the stretch.
     pub count: u32,
-    /// Whether the actual count is at least this value because retained history
-    /// saturated.
+    /// Whether the real count can be higher than this value, as `lower_bound` of a failure says.
     pub lower_bound: bool,
 }
 
