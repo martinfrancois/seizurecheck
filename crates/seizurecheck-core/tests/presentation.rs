@@ -66,10 +66,16 @@ fn analyze(frames: &[Frame]) -> seizurecheck_core::analysis::RuleSetResult {
     // Isolate the temporal gap from the woven picture's separate spatial-pattern verdict.
     let mut rule = ITU_R_BT1702_3;
     rule.pattern = None;
-    let mut analyzer = Analyzer::new(&[rule], ViewingCondition::Default, *frames[0].format())
-        .unwrap()
-        .with_threads(std::num::NonZeroUsize::new(1).unwrap())
-        .unwrap();
+    let mut analyzer = Analyzer::with_options(
+        &[rule],
+        ViewingCondition::Default,
+        *frames[0].format(),
+        seizurecheck_core::analysis::AnalyzerOptions {
+            threads: std::num::NonZeroUsize::new(1).unwrap(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     for frame in frames {
         analyzer.push(frame).unwrap();
     }

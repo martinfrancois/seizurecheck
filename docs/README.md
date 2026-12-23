@@ -641,7 +641,9 @@ The program:
   flashes in videos that can trigger seizures" wherever the name stands alone
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
   command analyses on one thread per processor, the core on one unless asked; narrowed by
-  ADR 0200 and ADR 0385
+  ADR 0200, ADR 0385 and ADR 0580
+- [ADR 0580](adr/0580-an-analysis-is-set-up-in-one-call.md): an analysis gets its time range,
+  threads and memory budgets when it is set up, in one call
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test

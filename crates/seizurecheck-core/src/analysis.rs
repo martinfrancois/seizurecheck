@@ -33,7 +33,7 @@ use crate::pattern::{
 };
 use crate::photometry::Photometer;
 use crate::rule_set::{COUNTING_WINDOW, Interval};
-use crate::time_range::{Limits, Margins, Place, TimeRange};
+use crate::time_range::{Limits, Place};
 use crate::viewing_condition::ViewingCondition;
 
 mod batch;
@@ -45,7 +45,7 @@ mod lazy_red_share;
 mod marking;
 pub use marking::{MarkedPixels, Marker, ToMark};
 mod parallel;
-pub use parallel::ParallelAnalyzer;
+pub use parallel::{ParallelAnalyzer, ParallelOptions};
 mod pattern_async;
 #[cfg(test)]
 mod plain;
@@ -54,6 +54,7 @@ mod replay;
 mod result;
 mod rule_state;
 mod setup;
+pub use setup::AnalyzerOptions;
 mod spans;
 mod stages;
 mod tier;
@@ -1822,36 +1823,6 @@ impl Analyzer {
             return self.offer(frame, None).map(|_| ());
         }
         self.analyse(frame)
-    }
-
-    /// Limits what the analysis reports to the frames of `range`, and what it
-    /// reads to the range and `margins` around it. Every frame of the video
-    /// then goes through [`Analyzer::offer`], from the first one on: the
-    /// first frame is time 0, and the frames before the margin are counted
-    /// so that positions stay positions in the video.
-    ///
-    /// A failure or a warning that goes on across an edge of the range is
-    /// reported for the frames inside the range only, with its measured
-    /// values taken over those frames. The result is exactly that of a video
-    /// holding only the frames read, from the start of the margin before
-    /// the range to the end of the margin after it. With the margins of
-    /// [`Margins::for_rule_sets`] a flash failure is the one the whole video
-    /// has on the same frames, because no count looks back further than the
-    /// margin before. A warning or a pattern result at an edge of the range
-    /// can differ from the whole video's, see
-    /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalysisError::TimeRangeAfterTheFirstFrame`] when a frame was given
-    /// already.
-    pub fn limit_to(&mut self, range: TimeRange, margins: Margins) -> Result<(), AnalysisError> {
-        if self.frames > 0 || self.gate.skipped > 0 {
-            return Err(AnalysisError::TimeRangeAfterTheFirstFrame);
-        }
-        self.limits = Some(Limits::new(range, margins));
-        self.gate.limited = true;
-        Ok(())
     }
 
     /// Takes the next frame of the video, followed by a frame shown at `next`,
@@ -7049,10 +7020,16 @@ mod tests {
             .expect("valid frame")
         };
 
-        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
-            .expect("analyzer")
-            .with_threads(NonZeroUsize::new(4).expect("4 threads"))
-            .expect("4-thread analyzer");
+        let mut analyzer = Analyzer::with_options(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            super::AnalyzerOptions {
+                threads: NonZeroUsize::new(4).expect("4 threads"),
+                ..Default::default()
+            },
+        )
+        .expect("4-thread analyzer");
         let f0 = make_frame(0, 64);
         let f1 = make_frame(1, 180);
         let f2 = make_frame(2, 180); // raw repeat of f1
@@ -7213,10 +7190,16 @@ mod tests {
         ];
 
         let run_batch = |threads: usize| {
-            let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
-                .expect("analyzer")
-                .with_threads(NonZeroUsize::new(threads).expect("threads"))
-                .expect("threaded analyzer");
+            let mut analyzer = Analyzer::with_options(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                super::AnalyzerOptions {
+                    threads: NonZeroUsize::new(threads).expect("threads"),
+                    ..Default::default()
+                },
+            )
+            .expect("threaded analyzer");
             let pool = Bands::with_threads(width, NonZeroUsize::new(threads).expect("threads"))
                 .expect("bands");
             let worker_pool: Mutex<Vec<crate::pattern::ReplayBatchWorkerScratch>> =

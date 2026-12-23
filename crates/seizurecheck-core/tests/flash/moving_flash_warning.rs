@@ -13,14 +13,15 @@
 use std::num::{NonZeroU64, NonZeroUsize};
 
 use seizurecheck_core::analysis::{
-    Analysis, Analyzer, Failure, Limit, ParallelAnalyzer, Warning, WarningKind,
+    Analysis, Analyzer, AnalyzerOptions, Failure, Limit, ParallelAnalyzer, ParallelOptions,
+    Warning, WarningKind,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
 use seizurecheck_core::rule_set::{OFCOM_ANNEX_1, RULE_SETS, RuleSet, RuleSetId, WCAG_2_3_1};
-use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
+use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
 
@@ -626,14 +627,18 @@ fn a_time_range_reports_the_part_inside_it() {
     };
     let frames: Vec<Frame> = crate::fine_patterns::grey_frames_sized(480, 270, 240, code).collect();
     let warnings_in = |from: u64, to: u64| {
-        let mut analyzer =
-            Analyzer::new(&RULE_SETS, ViewingCondition::Default, *frames[0].format())
-                .expect("content the rule sets measure");
         let tenths = |tenths| Seconds::new(tenths, NonZeroU64::new(10).expect("not 0"));
         let range = TimeRange::new(tenths(from), Some(tenths(to))).expect("a range");
-        analyzer
-            .limit_to(range, Margins::for_rule_sets(&RULE_SETS))
-            .expect("a range before the first frame");
+        let mut analyzer = Analyzer::with_options(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            *frames[0].format(),
+            AnalyzerOptions {
+                time_range: Some(range),
+                ..Default::default()
+            },
+        )
+        .expect("content the rule sets measure");
         for (index, frame) in frames.iter().enumerate() {
             let next = frames.get(index + 1).map(Frame::timestamp);
             analyzer.offer(frame, next).expect("frames in order");
@@ -709,26 +714,31 @@ fn batches_and_threads_give_the_warnings_and_failures_of_single_frames() {
 fn assert_every_way_is_the_same(frames: &[Frame], it_fails: bool) {
     let format = *frames[0].format();
     let one_by_one = |rule_sets: &[RuleSet], threads: usize| {
-        let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, format)
-            .and_then(|analyzer| {
-                analyzer.with_threads(NonZeroUsize::new(threads).expect("a thread"))
-            })
-            .expect("content the rule sets measure");
+        let mut analyzer = Analyzer::with_options(
+            rule_sets,
+            ViewingCondition::Default,
+            format,
+            AnalyzerOptions {
+                threads: NonZeroUsize::new(threads).expect("a thread"),
+                ..Default::default()
+            },
+        )
+        .expect("content the rule sets measure");
         for frame in frames {
             analyzer.push(frame).expect("frames in order");
         }
         analyzer.finish().expect("frames")
     };
     let in_batches = |rule_sets: &[RuleSet]| {
-        let mut analyzer = ParallelAnalyzer::new(
-            rule_sets,
-            ViewingCondition::Default,
-            format,
-            NonZeroUsize::new(4).expect("threads"),
-            true,
-            1 << 22,
-        )
-        .expect("content the rule sets measure");
+        let options = ParallelOptions {
+            threads: NonZeroUsize::new(4).expect("threads"),
+            pattern_bounds: true,
+            image_bytes: 1 << 22,
+            ..Default::default()
+        };
+        let mut analyzer =
+            ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
+                .expect("content the rule sets measure");
         analyzer
             .feed(|offer| {
                 for (index, frame) in frames.iter().enumerate() {

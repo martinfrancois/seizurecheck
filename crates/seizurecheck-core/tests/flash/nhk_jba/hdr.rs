@@ -22,11 +22,11 @@
 
 use core::num::NonZeroU64;
 
-use seizurecheck_core::analysis::{Analyzer, Offered};
+use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions, Offered};
 use seizurecheck_core::frame::Frame;
 use seizurecheck_core::photometry::PhotometricModel;
 use seizurecheck_core::rule_set::{ITU_R_BT1702_3, NHK_JBA_2020, Numbers, RULE_SETS, RuleSet};
-use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
+use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{ColourEncoding, Layer, VideoDefinition};
 
@@ -406,19 +406,17 @@ fn a_pixel_above_200_cd_m2_long_before_a_time_range_brings_the_reading_for_hdr_c
         }
         let whole = found(&definition);
         let frames: Vec<Frame> = rendered(&definition, colour_of(PQ)).collect();
-        let mut analyzer = Analyzer::new(
+        let from = Seconds::new(8, NonZeroU64::MIN);
+        let mut analyzer = Analyzer::with_options(
             &[NHK_JBA_2020],
             ViewingCondition::Default,
             *frames[0].format(),
+            AnalyzerOptions {
+                time_range: Some(TimeRange::new(from, None).expect("a range without an end")),
+                ..Default::default()
+            },
         )
         .expect("content the rule set can measure");
-        let from = Seconds::new(8, NonZeroU64::MIN);
-        analyzer
-            .limit_to(
-                TimeRange::new(from, None).expect("a range without an end"),
-                Margins::for_rule_sets(&[NHK_JBA_2020]),
-            )
-            .expect("no frame given yet");
         for (index, frame) in frames.iter().enumerate() {
             let next = frames.get(index + 1).map(Frame::timestamp);
             if analyzer.offer(frame, next).expect("frames in order") == Offered::Ended {

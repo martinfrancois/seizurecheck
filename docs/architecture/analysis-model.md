@@ -1161,6 +1161,7 @@ Detector         photometric model + critical difference + lookback + merge inte
                  admission rule;
                  owns per-pixel history and run rings; shared by rule sets with equal parameters
 Analyzer         new(rule sets, viewing condition, first frame's description)
+                 with_options(the same, plus time range, margins and threads)
                  push(frame) -> () or an error
                  finish() -> Analysis or an error
 Analysis         per rule set: verdict, verdict under the lenient readings,
@@ -1176,6 +1177,8 @@ What the code has of this today, and where it differs:
 - `Analyzer::new` takes the rule sets, the viewing condition and the format of the frames. The
   viewing condition is the default or a stated screen (ADR 0070). The result carries it, and per
   rule set the window it measured in, in pixels of the frame.
+- `Analyzer::with_options` takes the time range, the margins read around it and the number of
+  threads as well, so nothing about an analysis changes once it is set up (ADR 0580).
 - The area test follows from the admission rule: a rule set with the synchrony gate applies its
   area limit to each transition and fails on any pixel over the count, every other rule set
   compares the flash area with its limit, on the whole frame or in every window.

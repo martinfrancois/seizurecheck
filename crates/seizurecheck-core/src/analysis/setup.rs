@@ -24,6 +24,7 @@ use crate::rule_set::{
     Admission, COUNTING_WINDOW, CriticalDifference, FlashKind, FlashRule, Interval,
     LuminanceTransition, Numbers, PatternRule, Region, RuleSet, SceneChangeRule,
 };
+use crate::time_range::{Limits, Margins, TimeRange};
 use crate::viewing_condition::{ViewingCondition, Window};
 use core::num::NonZeroUsize;
 
@@ -55,6 +56,79 @@ struct Reading {
     other_field: bool,
 }
 
+/// How an analysis runs, besides what it measures. The default is the whole
+/// video on the calling thread alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AnalyzerOptions {
+    /// The part of the video to report on, or `None` for all of it.
+    ///
+    /// With a range, every frame of the video goes through
+    /// [`Analyzer::offer`], from the first one on: the first frame is time 0,
+    /// and the frames before the margin are counted so that positions stay
+    /// positions in the video.
+    ///
+    /// A failure or a warning that goes on across an edge of the range is
+    /// reported for the frames inside the range only, with its measured
+    /// values taken over those frames. The result is exactly that of a video
+    /// holding only the frames read, from the start of the margin before
+    /// the range to the end of the margin after it.
+    pub time_range: Option<TimeRange>,
+    /// What the analysis reads around the time range. `None` takes the
+    /// margins the rule sets need, [`Margins::for_rule_sets`]. A flash
+    /// failure is then the one the whole video has on the same frames,
+    /// because no count looks back further than the margin before. A warning
+    /// or a pattern result at an edge of the range can differ from the whole
+    /// video's, see
+    /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
+    /// With less margin the range can also miss a flash failure the whole
+    /// video has. Without a time range it has no effect.
+    pub margins: Option<Margins>,
+    /// The threads the analysis splits the work on each frame over. It starts
+    /// them and keeps them until it is finished; one is the calling thread
+    /// alone, with no thread started. The work of one frame waits for all of
+    /// it to end, so [`Analyzer::push`] returns once the frame is analysed.
+    /// Every result is the same for every number of threads.
+    pub threads: NonZeroUsize,
+}
+
+impl Default for AnalyzerOptions {
+    fn default() -> Self {
+        Self {
+            time_range: None,
+            margins: None,
+            threads: NonZeroUsize::MIN,
+        }
+    }
+}
+
+/// The size of frames of `format`, or why `rule_sets` can't measure them.
+fn measurable_size(
+    rule_sets: &[RuleSet],
+    format: &FrameFormat,
+) -> Result<FrameSize, AnalysisError> {
+    let frame = frame_size(format).map_err(AnalysisError::Format)?;
+    // Code 11 does not establish an HLG display model. Refuse before
+    // reserving detector state, see
+    // docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md.
+    if format.colour.primaries == Primaries::P3Cinema && format.colour.transfer == Transfer::Hlg {
+        return Err(AnalysisError::HlgWithCinemaWhite);
+    }
+    // The windows are counted in 32 bits. This is checked before any
+    // stage reserves memory for the frame.
+    if rule_sets.iter().any(measures_windows) && u32::try_from(frame_pixels(frame)).is_err() {
+        return Err(AnalysisError::TooManyPixels);
+    }
+    if let Some(rule_set) = rule_sets.iter().find(|rule_set| {
+        (rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some())
+            && measures_windows(rule_set)
+    }) {
+        return Err(AnalysisError::TierOrSceneChangesNotOnTheWholeFrame(
+            rule_set.id,
+        ));
+    }
+    Ok(frame)
+}
+
 /// How many rule states and stages of each kind an analysis has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Lengths {
@@ -69,13 +143,35 @@ pub(super) struct Lengths {
 }
 
 impl Analyzer {
-    /// Sets up the analysis of a video whose frames all have `format`, seen
-    /// under `viewing_condition`. An empty selection of rule sets is
-    /// analysed too and gives no result.
+    /// Sets up the analysis of a whole video whose frames all have `format`,
+    /// seen under `viewing_condition`, on the calling thread alone. An empty
+    /// selection of rule sets is analysed too and gives no result.
     ///
     /// The viewing condition sizes the windows of the rule sets that limit
     /// flashes to a share of the viewer's field of view. The other rule sets
     /// do not depend on it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Analyzer::with_options`], but not
+    /// [`AnalysisError::ThreadsNotStarted`].
+    pub fn new(
+        rule_sets: &[RuleSet],
+        viewing_condition: ViewingCondition,
+        format: FrameFormat,
+    ) -> Result<Self, AnalysisError> {
+        Self::with_options(
+            rule_sets,
+            viewing_condition,
+            format,
+            AnalyzerOptions::default(),
+        )
+    }
+
+    /// Sets up the analysis as [`Analyzer::new`] does, over the time range and
+    /// on the threads of `options`. Both are fixed from here on: a range set
+    /// later could miss frames already counted, see
+    /// `docs/adr/0580-an-analysis-is-set-up-in-one-call.md`.
     ///
     /// # Errors
     ///
@@ -86,34 +182,25 @@ impl Analyzer {
     /// [`AnalysisError::TierOrSceneChangesNotOnTheWholeFrame`] when a
     /// selected rule set has a relaxed tier or a rule for scene changes
     /// together with an area limit in a window or an admission rule. None
-    /// of [`RULE_SETS`](crate::RULE_SETS) has.
-    pub fn new(
+    /// of [`RULE_SETS`](crate::rule_set::RULE_SETS) has.
+    /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
+    /// the threads.
+    pub fn with_options(
         rule_sets: &[RuleSet],
         viewing_condition: ViewingCondition,
         format: FrameFormat,
+        options: AnalyzerOptions,
     ) -> Result<Self, AnalysisError> {
-        let frame = frame_size(&format).map_err(AnalysisError::Format)?;
-        // Code 11 does not establish an HLG display model. Refuse before
-        // reserving detector state, see
-        // docs/adr/0278-cinema-white-p3-keeps-independent-colour-tags.md.
-        if format.colour.primaries == Primaries::P3Cinema && format.colour.transfer == Transfer::Hlg
-        {
-            return Err(AnalysisError::HlgWithCinemaWhite);
-        }
-        // The windows are counted in 32 bits. This is checked before any
-        // stage reserves memory for the frame.
-        if rule_sets.iter().any(measures_windows) && u32::try_from(frame_pixels(frame)).is_err() {
-            return Err(AnalysisError::TooManyPixels);
-        }
-        if let Some(rule_set) = rule_sets.iter().find(|rule_set| {
-            (rule_set.relaxed_tier.is_some() || rule_set.scene_change.is_some())
-                && measures_windows(rule_set)
-        }) {
-            return Err(AnalysisError::TierOrSceneChangesNotOnTheWholeFrame(
-                rule_set.id,
-            ));
-        }
+        let frame = measurable_size(rule_sets, &format)?;
         let pixels = frame.width * frame.height;
+        let bands = Bands::with_threads(frame.width, options.threads)
+            .map_err(|_| AnalysisError::ThreadsNotStarted)?;
+        let limits = options.time_range.map(|range| {
+            let margins = options
+                .margins
+                .unwrap_or_else(|| Margins::for_rule_sets(rule_sets));
+            Limits::new(range, margins)
+        });
         let mut analyzer = Self {
             format,
             frame,
@@ -136,13 +223,16 @@ impl Analyzer {
             pass: super::MeasurementPass::Both,
             unresolved: false,
             offered_end: None,
-            bands: Arc::new(Bands::new(frame.width)),
+            bands: Arc::new(bands),
             boxes: Boxes::new(format.width, format.height),
             scratch: Scratch::default(),
             timeline: None,
             patterns: Vec::new(),
-            limits: None,
-            gate: Gate::EVERY_FRAME,
+            gate: Gate {
+                limited: limits.is_some(),
+                ..Gate::EVERY_FRAME
+            },
+            limits,
             pattern_staging: Staging::default(),
             map_pool: Arc::default(),
             async_pattern: None,
@@ -653,27 +743,6 @@ impl Analyzer {
             );
             KindState::new(kind, clause, counting)
         })
-    }
-
-    /// Splits the work on each frame over `threads` threads, which the
-    /// analysis starts and keeps until it is finished. An analysis started
-    /// with [`Analyzer::new`] works on the calling thread alone, as one
-    /// thread does here.
-    ///
-    /// The work of one frame waits for all of it to end, so `push` returns
-    /// once the frame is analysed, as on one thread. Every result is the same
-    /// for every number of threads.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalysisError::ThreadsNotStarted`] when the system does not start
-    /// the threads.
-    pub fn with_threads(mut self, threads: NonZeroUsize) -> Result<Self, AnalysisError> {
-        self.bands = Arc::new(
-            Bands::with_threads(self.frame.width, threads)
-                .map_err(|_| AnalysisError::ThreadsNotStarted)?,
-        );
-        Ok(self)
     }
 
     /// How many rule states and stages of each kind the analysis has.

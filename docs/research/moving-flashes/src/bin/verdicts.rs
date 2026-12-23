@@ -7,7 +7,7 @@
 #[path = "../scenes.rs"]
 #[allow(dead_code)]
 mod scenes;
-use seizurecheck_core::analysis::{Analyzer, Limit};
+use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions, Limit};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
 use seizurecheck_core::rule_set::RULE_SETS;
@@ -29,10 +29,11 @@ impl Run {
                 })
                 .collect();
             let threads = std::env::var("LAB_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(2);
-            Analyzer::new(&sets, ViewingCondition::Default, *f.format())
-                .unwrap()
-                .with_threads(std::num::NonZeroUsize::new(threads).unwrap())
-                .unwrap()
+            let options = AnalyzerOptions {
+                threads: std::num::NonZeroUsize::new(threads).unwrap(),
+                ..Default::default()
+            };
+            Analyzer::with_options(&sets, ViewingCondition::Default, *f.format(), options).unwrap()
         });
         a.push(f).unwrap();
     }

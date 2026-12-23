@@ -11,10 +11,12 @@ use std::sync::{
 use std::thread;
 
 use super::replay::WindowEnd;
-use super::{Analysis, AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered};
+use super::{
+    Analysis, AnalysisError, Analyzer, AnalyzerOptions, FrameTime, MeasurementPass, Offered,
+};
 use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
-use crate::time_range::{Margins, TimeRange};
+use crate::time_range::TimeRange;
 use crate::viewing_condition::ViewingCondition;
 
 const QUEUE: usize = 16;
@@ -227,6 +229,53 @@ fn merge_even_odd_fingerprints(dst: &mut Vec<u64>, even: &[u64], odd: &[u64]) {
     dst.extend_from_slice(&odd[pairs..]);
 }
 
+/// What part of a video a [`ParallelAnalyzer`] reports on, and how it runs. Apart from
+/// `time_range`, no option changes a result, only how fast it comes and how much memory the
+/// analysis holds. The default measures the whole video on the calling thread alone and keeps no
+/// frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParallelOptions {
+    /// The part of the video to report on, or `None` for all of it, read with the margins the
+    /// rule sets need. See [`AnalyzerOptions::time_range`].
+    pub time_range: Option<TimeRange>,
+    /// The threads the analysis works on.
+    pub threads: NonZeroUsize,
+    /// Whether patterns are first held against bounds and only the frames the bounds leave open
+    /// are measured in detail, from the frames [`ParallelAnalyzer::replay_stretches`] asks for.
+    /// It takes at least 4 threads, progressive SDR frames and the whole video, and otherwise
+    /// every frame is measured in detail at once.
+    pub pattern_bounds: bool,
+    /// How many bytes of source frames at possible failures are kept for
+    /// [`ParallelAnalyzer::take_pictures`]. Each flash worker also keeps up to 32 recent input
+    /// pictures while a failure can still be dated to them.
+    pub image_bytes: u64,
+    /// How many frames can wait for the analysis, from 1 to 128. A larger queue needs more
+    /// memory. A number outside takes the nearest one inside.
+    pub queue_capacity: usize,
+    /// How many threads hold patterns against bounds at once, each with buffers of its own, or
+    /// `None` for a number that follows from `threads`. It has no effect where
+    /// [`Self::pattern_bounds`] has none.
+    pub pattern_workers: Option<usize>,
+    /// How many bytes of recent frames are kept, so that patterns in them can be measured in
+    /// detail without decoding those frames again. It has no effect where
+    /// [`Self::pattern_bounds`] has none.
+    pub recent_bytes: usize,
+}
+
+impl Default for ParallelOptions {
+    fn default() -> Self {
+        Self {
+            time_range: None,
+            threads: NonZeroUsize::MIN,
+            pattern_bounds: false,
+            image_bytes: 0,
+            queue_capacity: QUEUE,
+            pattern_workers: None,
+            recent_bytes: 0,
+        }
+    }
+}
+
 /// Measures whole rule sets, retaining the rule selection's order and its frame history.
 pub struct ParallelAnalyzer {
     analyzers: Vec<Analyzer>,
@@ -356,7 +405,6 @@ pub(super) struct ReplayWindow {
     pub(super) pictures: VecDeque<Arc<Frame>>,
     used: usize,
     pub(super) budget: usize,
-    handed_off: bool,
 }
 
 impl ReplayWindow {
@@ -400,18 +448,10 @@ impl ParallelAnalyzer {
         &mut self.analyzers[0]
     }
 
-    /// Reuse decoded frames while they fit in the supplied byte budget.
-    /// Once external replay starts, changes to this budget have no effect.
-    pub fn keep_recent(&mut self, bytes: usize) {
-        if !self.window.handed_off
-            && self.analyzers.len() == 1
-            && self.analyzers[0].ledger.is_some()
-        {
+    /// Reuse decoded frames while they fit in the supplied byte budget. Set before the first frame.
+    pub(super) fn keep_recent(&mut self, bytes: usize) {
+        if self.analyzers.len() == 1 && self.analyzers[0].ledger.is_some() {
             self.window.budget = bytes;
-            self.window.trim(self.plane_pool.as_ref());
-            if bytes == 0 {
-                self.analyzers[0].release_window();
-            }
         }
     }
 
@@ -453,21 +493,32 @@ impl ParallelAnalyzer {
         }
     }
 
-    /// Gives the ordinary analyzer a dedicated pool, or divides the threads among compatible
-    /// sets of rules when `parallel` is enabled. `image_bytes` limits how many source frames
-    /// are retained for reports. Each flash worker also keeps up to 32 recent input pictures while a failure can still be dated to them.
+    /// Sets up the analysis of a video whose frames all have `format`, seen under
+    /// `viewing_condition`, as `options` asks.
     ///
     /// # Errors
     ///
-    /// An invalid rule set, frame format or viewing condition, or a worker that fails to start.
-    pub fn new(
+    /// The errors of [`Analyzer::with_options`].
+    pub fn with_options(
         rules: &[RuleSet],
         viewing: ViewingCondition,
         format: FrameFormat,
-        threads: NonZeroUsize,
-        parallel: bool,
-        image_bytes: u64,
+        options: ParallelOptions,
     ) -> Result<Self, AnalysisError> {
+        let ParallelOptions {
+            time_range,
+            threads,
+            pattern_bounds,
+            image_bytes,
+            queue_capacity,
+            pattern_workers,
+            recent_bytes,
+        } = options;
+        let analyzer_options = AnalyzerOptions {
+            time_range,
+            margins: None,
+            threads,
+        };
         let mut groups: Vec<Vec<RuleSet>> = Vec::new();
         for &rule in rules {
             if let Some(group) = groups.iter_mut().find(|group| {
@@ -484,7 +535,10 @@ impl ParallelAnalyzer {
             .iter()
             .enumerate()
             .all(|(index, rule)| !rules[..index].iter().any(|other| other.id == rule.id));
-        let separate = parallel
+        // A range can cut the last picture short, and the bounds need how long every picture
+        // is shown, so patterns in a range are measured in full detail.
+        let bounds = pattern_bounds
+            && time_range.is_none()
             && (groups.len() > 1 || rules.iter().any(|rule| rule.pattern.is_some()))
             && count >= 4
             && unique
@@ -493,76 +547,87 @@ impl ParallelAnalyzer {
                 format.colour.transfer,
                 crate::colour::Transfer::SdrVideo | crate::colour::Transfer::Srgb
             );
-        if separate {
+        let mut analyzer = Analyzer::with_options(rules, viewing, format, analyzer_options)?;
+        let mut captures_per_worker = 0;
+        if bounds {
             // Share one photometry, detection and thread pool across all rule sets and
             // run pattern bounds asynchronously as dynamic single-threaded tasks on the
             // same pool so unused pattern capacity returns to flash bands automatically.
             // Dense frames keep the spatial scans busy long enough to stall
             // the ordered reader. Leave half the pool for flash detection and
             // cap the number of full-frame scratch buffers on larger machines.
-            let pattern_workers = if count >= 16 {
+            let default_workers = if count >= 16 {
                 (count / 3).clamp(4, 8)
             } else if count >= 4 {
                 2
             } else {
                 1
             };
-            let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
             analyzer.measure_part(MeasurementPass::FlashAndBounds);
             // Stay within the two worker allowances reserved per rule by the CLI.
-            analyzer.enable_async_pattern_bounds(pattern_workers.min(rules.len() * 2));
+            analyzer.enable_async_pattern_bounds(default_workers.min(rules.len() * 2));
             analyzer.enable_pattern_replay(rules, viewing);
             let bytes = 6u64
                 .saturating_mul(u64::from(format.width))
                 .saturating_mul(u64::from(format.height));
-            let captures_per_worker = image_bytes.checked_div(bytes).map_or(0, |captures| {
+            captures_per_worker = image_bytes.checked_div(bytes).map_or(0, |captures| {
                 usize::try_from(captures).unwrap_or(usize::MAX)
             });
-            return Ok(Self {
-                analyzers: vec![analyzer],
-                order: rules.iter().map(|rule| rule.id).collect(),
-                captures: BTreeMap::new(),
-                captures_per_worker,
-                plane_pool: None,
-                window: ReplayWindow::default(),
-                replay_key: new_replay_key(),
-                fingerprints: Vec::new(),
-                queue_capacity: QUEUE,
-            });
+        } else {
+            analyzer.measure_part(MeasurementPass::Both);
         }
-        let mut analyzer = Analyzer::new(rules, viewing, format)?.with_threads(threads)?;
-        analyzer.measure_part(MeasurementPass::Both);
-        Ok(Self {
+        let mut analysis = Self {
             analyzers: vec![analyzer],
             order: rules.iter().map(|rule| rule.id).collect(),
             captures: BTreeMap::new(),
-            captures_per_worker: 0,
+            captures_per_worker,
             plane_pool: None,
             window: ReplayWindow::default(),
             replay_key: new_replay_key(),
             fingerprints: Vec::new(),
             queue_capacity: QUEUE,
-        })
+        };
+        analysis.set_queue_capacity(queue_capacity);
+        if let Some(workers) = pattern_workers {
+            analysis.set_pattern_workers(workers);
+        }
+        if recent_bytes > 0 {
+            analysis.keep_recent(recent_bytes);
+        }
+        Ok(analysis)
+    }
+
+    /// The analysis of a whole video with every other option at its default.
+    #[cfg(test)]
+    pub(super) fn new(
+        rules: &[RuleSet],
+        viewing: ViewingCondition,
+        format: FrameFormat,
+        threads: NonZeroUsize,
+        pattern_bounds: bool,
+        image_bytes: u64,
+    ) -> Result<Self, AnalysisError> {
+        let options = ParallelOptions {
+            threads,
+            pattern_bounds,
+            image_bytes,
+            ..ParallelOptions::default()
+        };
+        Self::with_options(rules, viewing, format, options)
     }
 
     /// Raises or adjusts the asynchronous pattern pre-scan concurrency limit when the
     /// caller has verified memory headroom for additional worker scratch buffers.
-    /// Must be called before feeding any frames; calls after the first frame are ignored.
-    pub fn set_pattern_workers(&mut self, workers: usize) {
-        if self.analyzers.len() == 1
-            && self.analyzers[0].frames == 0
-            && self.analyzers[0].pass.uses_bounds()
-        {
+    pub(super) fn set_pattern_workers(&mut self, workers: usize) {
+        if self.analyzers.len() == 1 && self.analyzers[0].pass.uses_bounds() {
             self.analyzers[0].enable_async_pattern_bounds(workers);
         }
     }
 
     /// Sets the input queue capacity (clamped to `1..=128`) when the caller has budgeted memory for
-    /// larger lookahead queues. Must be called before feeding any frames.
-    pub fn set_queue_capacity(&mut self, capacity: usize) {
-        if self.analyzers.iter().all(|a| a.frames == 0) {
-            self.queue_capacity = capacity.clamp(1, QUEUE_LARGE);
-        }
+    /// larger lookahead queues.
+    pub(super) fn set_queue_capacity(&mut self, capacity: usize) {
+        self.queue_capacity = capacity.clamp(1, QUEUE_LARGE);
     }
 
     /// Attaches a plane pool so decoded sample buffers are returned to the decoder once consumed.
@@ -608,29 +673,6 @@ impl ParallelAnalyzer {
     /// Source frames at potential flash onsets, indexed by their original position.
     pub fn take_pictures(&mut self) -> BTreeMap<u64, Arc<Frame>> {
         core::mem::take(&mut self.captures)
-    }
-
-    /// Limits all groups to the same range and margins. A group using the whole-picture
-    /// area bound requires a replay with the detailed detector when a range is requested.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`Analyzer::limit_to`].
-    pub fn limit_to(&mut self, range: TimeRange, margins: Margins) -> Result<(), AnalysisError> {
-        for analyzer in &mut self.analyzers {
-            analyzer.limit_to(range, margins)?;
-        }
-        // The time range can truncate the last picture before its physical successor.
-        // The presence bound uses whole picture durations.
-        for analyzer in &mut self.analyzers {
-            if analyzer.pass.uses_bounds() {
-                analyzer.unresolved = true;
-                analyzer.ledger = None;
-                analyzer.lazy_red_share = None;
-                analyzer.lazy_red_share_extra = None;
-            }
-        }
-        Ok(())
     }
 
     /// Offers each frame to every group. Once a bound needs detailed history the callback
@@ -972,10 +1014,7 @@ impl ParallelAnalyzer {
     /// the analysis measures again in detail through [`Self::replay`] once every frame was
     /// offered. `end` is the end of the last frame, as for [`Self::finish`].
     pub fn replay_stretches(&mut self, end: Option<Timestamp>) -> Vec<(u64, u64)> {
-        self.window = ReplayWindow {
-            handed_off: true,
-            ..ReplayWindow::default()
-        };
+        self.window = ReplayWindow::default();
         self.analyzers
             .iter_mut()
             .flat_map(|analyzer| analyzer.replay_stretches(end))
@@ -1083,10 +1122,7 @@ impl ParallelAnalyzer {
         if self.analyzers[0].pending_replay_stretch_count() == 0 {
             return false;
         }
-        self.window = ReplayWindow {
-            handed_off: true,
-            ..ReplayWindow::default()
-        };
+        self.window = ReplayWindow::default();
         let fingerprints = &self.fingerprints;
         let replay_key = self.replay_key;
         let verify = |position: u64, frame: &Frame| {
@@ -1454,37 +1490,6 @@ mod tests {
             analysis.finish(Some(end)),
             Err(AnalysisError::TimeBaseChanged { .. })
         ));
-    }
-
-    #[test]
-    fn a_budget_change_preserves_external_replay() {
-        let frames = pictures(true);
-        let mut analysis = grouped(&frames, 4);
-        let stretches = analysis.replay_stretches(None);
-        assert_ne!(stretches, Vec::new());
-        for (first, last) in stretches {
-            for position in first..=last {
-                analysis.replay(position, &frames[usize::try_from(position).unwrap()]);
-                if position == first {
-                    analysis.keep_recent(0);
-                }
-            }
-        }
-        assert!(analysis.finish(None).unwrap().is_some());
-    }
-
-    #[test]
-    fn shrinking_the_window_immediately_releases_pictures() {
-        let frames = pictures(true);
-        let mut parallel = with_window(&frames);
-        source(&mut parallel, &frames);
-        let bytes = ReplayWindow::size(&frames[0].clone());
-        parallel.keep_recent(2 * bytes);
-        assert_eq!(parallel.window.pictures.len(), 2);
-        assert_eq!(parallel.window.used, 2 * bytes);
-        parallel.keep_recent(0);
-        assert_eq!(parallel.window.pictures.len(), 0);
-        assert_eq!(parallel.window.used, 0);
     }
 
     #[test]
@@ -1996,30 +2001,46 @@ mod tests {
     }
 
     #[test]
-    fn a_time_range_requires_detailed_history_before_certifying_its_last_frame() {
-        use crate::time_range::Seconds;
-        use core::num::NonZeroU64;
-        let format = *pictures(false)[0].format();
-        let mut analysis = ParallelAnalyzer::new(
+    fn the_default_options_measure_the_whole_video_and_keep_no_pictures() {
+        let frames = pictures(false);
+        let format = *frames[0].format();
+        let mut plain = Analyzer::new(&RULES, ViewingCondition::Default, format).unwrap();
+        for frame in &frames {
+            plain.push(frame).unwrap();
+        }
+        let mut analysis = ParallelAnalyzer::with_options(
             &RULES,
             ViewingCondition::Default,
             format,
-            NonZeroUsize::new(12).unwrap(),
-            true,
-            0,
+            ParallelOptions::default(),
         )
         .unwrap();
+        assert!(!analysis.uses_bounds_pass());
+        assert_eq!(analysis.recent_budget(), 0);
+        source(&mut analysis, &frames);
+        assert!(analysis.take_pictures().is_empty());
+        assert_eq!(
+            analysis.finish(None).unwrap().unwrap(),
+            plain.finish().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_time_range_measures_patterns_in_detail_although_bounds_are_asked_for() {
+        use crate::time_range::Seconds;
+        use core::num::NonZeroU64;
+        let format = *pictures(false)[0].format();
         let end = Seconds::new(45, NonZeroU64::new(100).unwrap());
-        analysis
-            .limit_to(
-                TimeRange::new(Seconds::ZERO, Some(end)).unwrap(),
-                Margins {
-                    before: Seconds::ZERO,
-                    after: Seconds::ZERO,
-                    from_start: false,
-                },
-            )
-            .unwrap();
+        let options = ParallelOptions {
+            time_range: Some(TimeRange::new(Seconds::ZERO, Some(end)).unwrap()),
+            threads: NonZeroUsize::new(12).unwrap(),
+            pattern_bounds: true,
+            ..ParallelOptions::default()
+        };
+        let mut analysis =
+            ParallelAnalyzer::with_options(&RULES, ViewingCondition::Default, format, options)
+                .unwrap();
+        assert!(!analysis.uses_bounds_pass());
         let time_base = TimeBase::new(1, 10).unwrap();
         let frames: Vec<_> = [0, 2, 4, 6]
             .into_iter()
@@ -2033,7 +2054,7 @@ mod tests {
             })
             .collect();
         source(&mut analysis, &frames);
-        assert!(analysis.finish(None).unwrap().is_none());
+        assert!(analysis.finish(None).unwrap().is_some());
     }
 
     #[test]

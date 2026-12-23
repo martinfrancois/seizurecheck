@@ -14342,32 +14342,36 @@ mod tests {
             Some(crate::time_range::Seconds::new(58, fps)),
         )
         .expect("range");
-        let margins = crate::time_range::Margins::for_rule_sets(&RULE_SETS);
         for report_window in [None, Some(range)] {
-            let mut direct =
-                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct");
-            if let Some(r) = report_window {
-                direct.limit_to(r, margins).expect("direct limit_to");
-            }
+            let mut direct = Analyzer::with_options(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                crate::analysis::AnalyzerOptions {
+                    time_range: report_window,
+                    ..Default::default()
+                },
+            )
+            .expect("direct");
             for (i, frame) in frames.iter().enumerate() {
                 let next = frames.get(i + 1).map(Frame::timestamp);
                 direct.offer(frame, next).expect("direct offer");
             }
             let expected = direct.finish().expect("direct finish");
 
-            let use_bounds = report_window.is_none();
-            let mut parallel = super::super::ParallelAnalyzer::new(
+            let mut parallel = super::super::ParallelAnalyzer::with_options(
                 &RULE_SETS,
                 ViewingCondition::Default,
                 format,
-                core::num::NonZeroUsize::new(4).expect("4 threads"),
-                use_bounds,
-                1 << 24,
+                super::super::ParallelOptions {
+                    time_range: report_window,
+                    threads: core::num::NonZeroUsize::new(4).expect("4 threads"),
+                    pattern_bounds: true,
+                    image_bytes: 1 << 24,
+                    ..Default::default()
+                },
             )
             .expect("parallel");
-            if let Some(r) = report_window {
-                parallel.limit_to(r, margins).expect("parallel limit_to");
-            }
             parallel
                 .feed(|offer| {
                     for (i, frame) in frames.iter().enumerate() {

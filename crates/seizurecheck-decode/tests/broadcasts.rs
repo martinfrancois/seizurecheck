@@ -18,7 +18,7 @@ use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use seizurecheck_core::analysis::{Analysis, Analyzer, Verdict as CoreVerdict};
+use seizurecheck_core::analysis::{Analysis, Analyzer, AnalyzerOptions, Verdict as CoreVerdict};
 use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024,
     WCAG_2_3_1,
@@ -239,9 +239,16 @@ fn analyse_file(
 ) -> Result<Analysis, String> {
     let video = VideoFile::open(path)
         .map_err(|error| format!("can't decode {}: {error}", path.display()))?;
-    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, video.info().format)
-        .and_then(|analyzer| analyzer.with_threads(threads))
-        .map_err(|error| format!("can't analyse: {error}"))?;
+    let mut analyzer = Analyzer::with_options(
+        rule_sets,
+        ViewingCondition::Default,
+        video.info().format,
+        AnalyzerOptions {
+            threads,
+            ..Default::default()
+        },
+    )
+    .map_err(|error| format!("can't analyse: {error}"))?;
     for frame in video {
         frame
             .map_err(|error| error.to_string())

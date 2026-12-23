@@ -13,8 +13,8 @@ use crate::rule_set::{COUNTING_WINDOW, FlashKind, Numbers, RuleSet};
 use crate::time_range::{Margins, Seconds};
 use crate::viewing_condition::ViewingCondition;
 
-use super::Analyzer;
 use super::result::{AnalysisError, Failure, FrameArea, FrameTime, Limit};
+use super::{Analyzer, AnalyzerOptions};
 
 /// A failure whose first frame a [`Marker`] marks.
 #[derive(Clone, Copy, Debug)]
@@ -206,7 +206,7 @@ impl Marker {
     ///
     /// # Errors
     ///
-    /// The errors of [`Analyzer::new`] and [`Analyzer::with_threads`].
+    /// The errors of [`Analyzer::with_options`].
     pub fn new(
         viewing_condition: ViewingCondition,
         format: FrameFormat,
@@ -228,8 +228,11 @@ impl Marker {
             }
             rule_sets.push(counted);
         }
-        let mut analyzer =
-            Analyzer::new(&rule_sets, viewing_condition, format)?.with_threads(threads)?;
+        let options = AnalyzerOptions {
+            threads,
+            ..AnalyzerOptions::default()
+        };
+        let mut analyzer = Analyzer::with_options(&rule_sets, viewing_condition, format, options)?;
         let pixels = analyzer.frame.width * analyzer.frame.height;
         for rule in &mut analyzer.rules {
             // A flash that moves marks no pixel.

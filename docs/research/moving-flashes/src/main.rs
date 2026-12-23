@@ -8,7 +8,7 @@ use count::{Counter, Red, red_change};
 use follow::{Follower, Match};
 use grid::{Grid, Reducer, box_mean, integral, sum};
 use link::Linker;
-use seizurecheck_core::analysis::Analyzer;
+use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
     BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -369,10 +369,10 @@ fn today(frames: &[Frame]) -> String {
             r
         })
         .collect();
-    let mut a = Analyzer::new(&sets, ViewingCondition::Default, *frames[0].format())
-        .unwrap()
-        .with_threads(4.try_into().unwrap())
-        .unwrap();
+    let options = AnalyzerOptions { threads: 4.try_into().unwrap(), ..Default::default() };
+    let mut a =
+        Analyzer::with_options(&sets, ViewingCondition::Default, *frames[0].format(), options)
+            .unwrap();
     for f in frames {
         a.push(f).unwrap();
     }
