@@ -358,7 +358,7 @@ Consecutive transitions of a pixel in the same direction, each less than one sec
 before, SHALL form one run, which counts once, at the frame of its first transition. A transition
 one second or more after the pixel's last one SHALL start a run. A pixel exceeds a transition limit at a frame when more runs than the
 limit started less than one second before that frame's time or at it. Times SHALL be compared as
-exact rational numbers. This is an interpretation, recorded in ADR 0157.
+exact rational numbers. An interpretation, see ADRs 0044 and 0157.
 
 #### Scenario: Seven runs spanning exactly one second
 
@@ -543,8 +543,9 @@ and ADR 0334.
 - **THEN** the frame with (25, 134, 134) has a red transition
 - **AND** with three frames of (204, 78, 78) on each side of it, it has one too, because it comes
   50 ms after the first frame that shows a change from the red primary
-- **AND** with four frames of (204, 78, 78) on each side of it, it has none, because it comes
-  66.7 ms after that frame
+- **AND** with four frames of (204, 78, 78) on each side of it, 66.7 ms after that frame, it has
+  none under the Trace Center 2024 proposal, and the other rule sets count the change between
+  turning points of the red share
 
 #### Scenario: A red change over two frames at 30 frames per second
 
@@ -552,8 +553,9 @@ and ADR 0334.
   (25, 134, 134) and (204, 78, 78)
 - **THEN** the frame with (25, 134, 134) has a red transition, because it comes 33.3 ms after the
   first frame that shows a change from the red primary
-- **AND** with two frames of (204, 78, 78) on each side of it, it has none, because it comes
-  66.7 ms after that frame
+- **AND** with two frames of (204, 78, 78) on each side of it, 66.7 ms after that frame, it has
+  none under the Trace Center 2024 proposal, and the other rule sets count the change between
+  turning points of the red share
 
 #### Scenario: Red chroma in 4:2:0 video
 
