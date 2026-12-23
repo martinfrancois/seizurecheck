@@ -1103,6 +1103,8 @@ Releases, with the steps in [Releasing](releasing.md):
   two clips on four threads and fails when the scan that serves two rule sets at once did not run
 - [ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md): check only private
   broadcasts locally for a release
+- [ADR 0541](adr/0541-a-published-release-and-its-tag-never-change.md): a published release and its
+  tag never change, a correction is a new version, and the publish job checks it
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):
   every release archive checks a generated video against a pinned digest
 - [ADR 0139](adr/0139-each-release-publishes-the-reference-set-results-from-the-pinned-digests.md):
