@@ -303,7 +303,9 @@ pub(crate) fn statement(
 }
 
 /// The animation chunks of a PNG file, and whether they reach the end of its `IEND` chunk, which
-/// holds no data and the CRC every `IEND` chunk has. The file's other chunks are skipped unread. `None` for a file that is no PNG. A file whose chunks end early
+/// holds no data and the CRC every `IEND` chunk has. Why:
+/// `docs/adr/0540-an-iend-chunk-counts-only-without-data-and-with-its-crc.md`. The file's other
+/// chunks are skipped unread. `None` for a file that is no PNG. A file whose chunks end early
 /// gives the chunks up to there, as FFmpeg reads the frames up to there.
 fn chunks<R: Read + Seek>(file: &mut BufReader<R>) -> io::Result<Option<(Chunks, bool)>> {
     let mut signature = [0; SIGNATURE.len()];

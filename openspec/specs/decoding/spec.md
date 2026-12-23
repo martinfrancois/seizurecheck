@@ -2647,9 +2647,9 @@ count of data packets or end-of-stream flag. Why:
 Where decoding reaches the end of a file whose end seizurecheck read when it opened it, decoding
 SHALL end with a damage error if the blocks of a GIF starting with its signature run to that
 end without the trailer (GIF89a, section 27), or the chunks of an animated APNG do not end at a
-complete `IEND` chunk (PNG Third Edition, 11.2.4). Bytes after the mark SHALL NOT count as a
-cut. Why:
-`docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
+complete `IEND` chunk (PNG Third Edition, 11.2.4): one that states no data and holds the CRC
+`AE 42 60 82`. Bytes after the mark SHALL NOT count as a cut. ADR 0304 and ADR 0540 in
+`docs/adr/` say why.
 
 #### Scenario: A GIF without its trailer
 
