@@ -861,14 +861,17 @@ Platform, language and decoding:
 - [ADR 0340](adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md):
   a sequence parameter set that FFmpeg makes up for an H.264 stream in MXF or MOV, known by its
   bytes, counts in that comparison from the first slice that uses it, so AVC-Intra, XAVC and
-  their copies get a verdict on the colours of their own sets
+  their copies get a verdict on the colours of their own sets, narrowed by ADR 0505
+- [ADR 0505](adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md):
+  AVC-Intra without parameter sets of its own is read as a stream that states no colours, at the
+  narrow range, and not at the full range of the set FFmpeg supplies
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs seizurecheck has files of take each frame's colours
   from its own header; narrowed by ADR 0200 and ADR 0346
 - [ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
   a file whose container states another colour property than the frames are measured with gets
-  no verdict, because players differ in which of the two they show
+  no verdict, because players differ in which of the two they show, narrowed by ADR 0505
 - [ADR 0485](adr/0485-dnxhd-and-dnxhr-with-whole-chroma-are-refused.md): DNxHD and DNxHR
   video with 4:4:4 chroma is refused, because FFmpeg can take its Y'CbCr for R'G'B' and the reverse
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):

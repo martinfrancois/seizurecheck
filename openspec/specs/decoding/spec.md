@@ -152,10 +152,11 @@ refuse any other pixel format with an error that names the format and the reason
 
 ### Requirement: Stated colour tags
 
-The decoder SHALL take each colour property a file states as stated and mark it as stated, unless
-the container states another value for it, which the requirement "A container that states other
-colours than its stream" refuses. It SHALL refuse a file that states a value the analysis core has
-no counterpart for, with an error that names the property and the value.
+The decoder SHALL take each colour property a file states as stated and mark it as stated, but for
+the files that the requirements "A container that states other colours than its stream" and "A
+stream FFmpeg decodes with a parameter set it made up" refuse. It SHALL refuse a file that states
+a value the analysis core has no counterpart for, with an error that names the property and the
+value.
 
 #### Scenario: A file that states all four properties
 
@@ -1684,7 +1685,7 @@ the first slice that uses it or the first unit FFmpeg reads otherwise than the r
 #### Scenario: AVC-Intra without sets of its own
 
 - **WHEN** `avc-intra-50-without-parameter-sets.mov` is decoded
-- **THEN** its three frames are yielded with the full range and BT.709 of the made-up set
+- **THEN** its three frames are yielded, and the colours of the made-up set do not count for them
 
 #### Scenario: The stream's own sets differ beside a made-up one
 
@@ -1822,6 +1823,12 @@ other video with such a message. Why, after ADR 0197:
 - **WHEN** an H.264 or HEVC stream whose message names HLG goes on with a message whose transfer
   function is unspecified
 - **THEN** decoding ends with an error that it does not read the video, which names both
+
+#### Scenario: A message in a stream without parameter sets
+
+- **WHEN** an AVC-Intra stream without parameter sets of its own carries a message that names HLG before
+  each picture
+- **THEN** decoding ends before the first frame with an error that it does not read the video
 
 ### Requirement: The same outcome in every run
 
@@ -4577,3 +4584,35 @@ the size SHALL end the decoding. Why:
 - **WHEN** eight pictures of one size, of which the last four are interlaced or have another pixel shape than
   the first four, come before smaller ones
 - **THEN** eight frames are yielded and then an error that says why
+
+### Requirement: A stream FFmpeg decodes with a parameter set it made up
+
+Where the first slice of an H.264 stream uses a sequence parameter set FFmpeg made up, the decoder SHALL
+take the frames' colours from the tags of the container and, for those it does not state, from the rule
+for files without colour tags. It SHALL not read the video where the container states the full range or an
+alternative transfer characteristics message names a transfer function.
+Why: `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
+
+#### Scenario: A container that states no range
+
+- **WHEN** an AVC-Intra stream without parameter sets, 960 by 720 pixels, in a MOV or an MXF file that
+  states no colours is decoded
+- **THEN** its three frames have the narrow range and BT.709, and the file is reported as one that states
+  no colours
+
+#### Scenario: A container that states the narrow range
+
+- **WHEN** the descriptor of an MXF file states the levels 64, 940 and 897 over such a stream
+- **THEN** its three frames have the narrow range, which is marked as stated
+
+#### Scenario: A container that states the full range
+
+- **WHEN** the descriptor of an MXF file states the levels 0, 1023 and 1024 over such a stream, or the
+  `colr` box of an MP4 file that the ffmpeg program copied from one states the full range
+- **THEN** decoding ends before the first frame with an error that says that the container does not show
+  the range of the picture
+
+#### Scenario: Several decoder threads
+
+- **WHEN** such a stream is decoded on one thread and on four
+- **THEN** both give the same frames and the same colours

@@ -558,15 +558,25 @@ impl VideoFile {
         } else {
             Medium::Video
         };
+        let not_read = |reason| DecodeError::NotRead {
+            position: start,
+            reason,
+        };
+        let made_up_set = source.starts_with_a_made_up_set();
+        let tags = if made_up_set {
+            colour::tags_beside_a_made_up_set(facts.container_colours).map_err(not_read)?
+        } else {
+            first.tags
+        };
         let (mut colour, mut tagged) =
-            colour::describe(plan.components(), first.tags, first.height, medium)?;
+            colour::describe(plan.components(), tags, first.height, medium)?;
         // A player that follows the container shows other light levels than one that follows
         // the stream. Why:
         // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
         if let Some(reason) = facts.container_colours.and_then(|container| {
             colour::container_disagreement(
                 container,
-                first.tags,
+                tags,
                 colour,
                 colour::TransferContext {
                     mxf: facts.container == crate::ffi::MXF,
@@ -574,10 +584,7 @@ impl VideoFile {
                 },
             )
         }) {
-            return Err(DecodeError::NotRead {
-                position: start,
-                reason,
-            });
+            return Err(not_read(reason));
         }
         let png_gamma_tag = first
             .png_gamma
@@ -615,6 +622,7 @@ impl VideoFile {
             format,
             tagged,
             png_gamma_tag,
+            avc_intra_without_parameter_sets: made_up_set,
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts

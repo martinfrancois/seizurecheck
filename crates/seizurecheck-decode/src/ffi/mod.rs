@@ -1948,6 +1948,12 @@ impl Source {
         }
     }
 
+    /// Whether FFmpeg decodes the first picture of an H.264 stream with a sequence parameter set
+    /// it made up, so the colour tags it gives the picture are not the file's.
+    pub(crate) fn starts_with_a_made_up_set(&self) -> bool {
+        matches!(&self.packet_rule, PacketRule::H264(numbers) if numbers.starts_with_a_made_up_set())
+    }
+
     /// How long before the first frame, whose time is `first`, the packets of the video read so
     /// far start, in ticks of the stream. `None` when they do not start earlier or state no
     /// times, and with an edit list, which says itself where the video starts.
@@ -2536,6 +2542,15 @@ impl Source {
                 if multi_threaded && numbers.saw_alternative_transfer() {
                     return Err(PacketFault::NotRead(
                         "H.264 alternative transfer characteristics messages require single-threaded decoding"
+                            .to_owned(),
+                    ));
+                }
+                if numbers.starts_with_a_made_up_set() && numbers.saw_alternative_transfer() {
+                    return Err(PacketFault::NotRead(
+                        "the AVC-Intra stream carries no parameter sets of its own, and an \
+                         alternative transfer characteristics message in it names a transfer \
+                         function. seizurecheck reads such a message only beside parameter sets \
+                         of the stream. Export the video again with parameter sets in its stream"
                             .to_owned(),
                     ));
                 }
