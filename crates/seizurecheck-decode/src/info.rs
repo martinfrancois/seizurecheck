@@ -249,6 +249,9 @@ pub struct Notes {
     /// How often the frames of a looping animated image were decoded again after the first
     /// pass.
     pub repeated_passes: u64,
+    /// Where the first pass of a looping animated image ends and the second starts, once the
+    /// first pass was read. Every pass is as long as the first.
+    pub first_pass_end: Option<Timestamp>,
     /// Packets of a Theora video that held no data and were left out. Theora stores a frame
     /// that repeats the one before this way, so the frame before stays on screen until the
     /// time of the next frame. In any other codec such a packet is an error.

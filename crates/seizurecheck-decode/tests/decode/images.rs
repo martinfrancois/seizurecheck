@@ -44,6 +44,7 @@ fn an_animated_gif_repeats_for_five_seconds_after_its_first_pass() {
     }
     // 17 full passes of three frames, then two frames of the next: 17 passes after the first.
     assert_eq!(video.notes().repeated_passes, 17);
+    assert_eq!(video.notes().first_pass_end.map(|end| end.pts), Some(30));
     assert_eq!(video.end().map(|end| end.pts), Some(530));
 }
 

@@ -280,7 +280,7 @@ impl Page {
             counts: counts(&report.rule_sets),
             flashes: TRANSITIONS_MAKE_FLASHES,
             interpretations: interpretation_count(&report.rule_sets),
-            time_range: report.time_range.map(time_range_note),
+            time_range: report.time_range.as_ref().map(time_range_note),
             empty_frame_slots: report
                 .video
                 .empty_frame_slots
@@ -332,7 +332,11 @@ impl Drawn {
             },
             None => Self {
                 start: zero,
-                end: report.video.duration.unwrap_or(zero),
+                end: report
+                    .video
+                    .loop_duration
+                    .or(report.video.duration)
+                    .unwrap_or(zero),
             },
         }
     }
@@ -766,22 +770,18 @@ fn viewing(condition: &ViewingCondition) -> Viewing {
 /// A flash failure in the range is the whole file's, but a warning or a pattern result at an edge
 /// of the range can differ, see
 /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
-pub(crate) fn time_range_note(range: TimeRange) -> String {
+pub(crate) fn time_range_note(range: &TimeRange) -> String {
     time_range_sentences(range).join(" ")
 }
 
 /// The sentences of [`time_range_note`], for the summary to print one per line.
-pub(crate) fn time_range_sentences(range: TimeRange) -> [String; 4] {
+pub(crate) fn time_range_sentences(range: &TimeRange) -> [String; 4] {
     [
         format!(
             "Only part of the file was checked: from {} to {}{}.",
             format::time(range.from),
             format::time(range.to),
-            if range.ends_at_the_file_end {
-                ", where the file ends"
-            } else {
-                ""
-            }
+            range.end_in_words()
         ),
         format!(
             "seizurecheck read from {}, so that the flashes and patterns just before the range \
@@ -1668,6 +1668,32 @@ fn video_format(video: &Video) -> String {
     )
 }
 
+/// The size of the frames, how many were measured and how long the file is, and for an animated
+/// image where its loop ends.
+fn measured(report: &Report) -> String {
+    let video = &report.video;
+    let size = format!("{} x {} pixels", video.width, video.height);
+    let frames = brief::frames(video.frames);
+    let looped = video
+        .loop_duration
+        .map(|end| format!(", analysed as a loop to {}", format::time(end)));
+    match video.duration.map(format::time) {
+        Some(length) if report.time_range.is_some() => format!(
+            "{size}, {frames} measured in the time range and its margins; the file is {length} \
+             long{}",
+            looped.unwrap_or_default()
+        ),
+        Some(length) if let Some(looped) = looped => {
+            format!("{size}, {length} long{looped}, {frames} measured")
+        }
+        Some(length) => format!("{size}, {frames}, {length} long"),
+        None => format!(
+            "{size}, {frames} measured in the time range and its margins; the length of the file \
+             was not measured, because decoding stopped after the time range"
+        ),
+    }
+}
+
 fn about(report: &Report) -> Vec<Fact> {
     let colour = &report.video.colour;
     let source = match report.viewing_condition {
@@ -1693,31 +1719,7 @@ fn about(report: &Report) -> Vec<Fact> {
         },
         Fact {
             label: "Video",
-            value: match report.video.duration {
-                Some(duration) if report.time_range.is_some() => format!(
-                    "{} x {} pixels, {} measured in the time range and its margins; the file is \
-                     {} long",
-                    report.video.width,
-                    report.video.height,
-                    brief::frames(report.video.frames),
-                    format::time(duration)
-                ),
-                Some(duration) => format!(
-                    "{} x {} pixels, {}, {} long",
-                    report.video.width,
-                    report.video.height,
-                    brief::frames(report.video.frames),
-                    format::time(duration)
-                ),
-                None => format!(
-                    "{} x {} pixels, {} measured in the time range and its margins; the \
-                     length of the file was not measured, because decoding stopped after the \
-                     time range",
-                    report.video.width,
-                    report.video.height,
-                    brief::frames(report.video.frames)
-                ),
-            },
+            value: measured(report),
         },
         Fact {
             label: "Format",

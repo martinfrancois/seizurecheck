@@ -42,7 +42,7 @@
     "schema_version": {
       "description": "The version of this schema, MAJOR.MINOR. The major number goes up with a breaking change, the minor number with an addition.",
       "type": "string",
-      "const": "2.2"
+      "const": "3.0"
     },
     "time_range": {
       "description": "The part of the file the verdicts cover, or null when they cover the whole file.",
@@ -914,6 +914,40 @@
         "comparison"
       ]
     },
+    "Pass": {
+      "description": "One showing of the frames of a looping animated image, and a time in it as the file counts\nit. Why:\n`docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.",
+      "type": "object",
+      "properties": {
+        "denominator": {
+          "description": "Denominator of the exact time in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 1
+        },
+        "number": {
+          "description": "Which pass, counted from 1.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "numerator": {
+          "description": "Numerator of the exact time in seconds.",
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "seconds": {
+          "description": "The time from the start of the pass in seconds, `numerator / denominator`, for reading.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "number",
+        "seconds",
+        "numerator",
+        "denominator"
+      ]
+    },
     "PatternFound": {
       "description": "What the pattern check found in the largest pattern of a pattern failure, at the frame where\nit was largest.",
       "type": "object",
@@ -1601,6 +1635,17 @@
           "format": "uint64",
           "minimum": 0
         },
+        "pass": {
+          "description": "The pass of a looping animated image that holds this time, and the time in the file. Null\nfor a file that does not loop, for lengths and margins, and when decoding stopped before\nthe first pass ended. In the report since schema version 3.0.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seconds": {
           "description": "The time in seconds, `numerator / denominator`, for reading.",
           "type": "number"
@@ -1740,7 +1785,7 @@
           "type": "string"
         },
         "duration": {
-          "description": "From the start of the first frame to the end of the last, or null when decoding stopped\nafter a time range that ended before the file did.",
+          "description": "The length of the file, from the start of the first frame to the end of the last. For an\nanimated image it is the length of one pass, with each frame shown as long as browsers\nshow it; before schema version 3.0 it was the length now in `loop_duration`. Null when\ndecoding stopped after a time range that ended before the file, or its first pass, did.",
           "anyOf": [
             {
               "$ref": "#/$defs/Time"
@@ -1783,6 +1828,17 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 0
+        },
+        "loop_duration": {
+          "description": "How long a looping animated image was analysed: every pass, to the end of the last frame\nmeasured. Null for a file that does not loop, and when decoding stopped after a time\nrange. In the report since schema version 3.0. Why:\n`docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "scan": {
           "description": "Whether the decoded frames are progressive or interlaced, and which field comes first,\nas each picture states it.",

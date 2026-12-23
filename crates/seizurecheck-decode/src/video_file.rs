@@ -745,6 +745,7 @@ impl VideoFile {
             if looping.length.saturating_mul(i64::from(MOST_PASSES)) < looping.stop - end {
                 return Err(timestamp(TimestampProblem::PassTooShort));
             }
+            self.notes.first_pass_end = self.end();
             looping
         };
         if end >= looping.stop {

@@ -83,6 +83,23 @@ fn failures_by(report: &Value, seconds: f64) -> Vec<(String, Vec<Value>)> {
         .collect()
 }
 
+/// Makes every `pass` in `value` null.
+fn without_passes(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if name == "pass" {
+                    *value = Value::Null;
+                } else {
+                    without_passes(value);
+                }
+            }
+        }
+        Value::Array(values) => values.iter_mut().for_each(without_passes),
+        _ => {}
+    }
+}
+
 #[test]
 fn a_time_range_around_a_failure_reports_it_as_the_whole_file_does() {
     let directory = scratch("a_time_range_around_a_failure_reports_it_as_the_whole_file_does");
@@ -93,7 +110,12 @@ fn a_time_range_around_a_failure_reports_it_as_the_whole_file_does() {
 
     assert_eq!(whole_code, Some(1));
     assert_eq!(code, Some(1));
-    assert_eq!(failures_by(&range, 5.0), failures_by(&whole, 5.0));
+    // Reading stopped before the first pass of the loop ended, so its times say no pass.
+    let mut in_the_whole = failures_by(&whole, 5.0);
+    for failure in in_the_whole.iter_mut().flat_map(|(_, failures)| failures) {
+        without_passes(failure);
+    }
+    assert_eq!(failures_by(&range, 5.0), in_the_whole);
     assert_eq!(failures_by(&range, 5.0), failures_by(&range, f64::MAX));
     assert_eq!(schema_errors(&range), Vec::<String>::new());
     assert_eq!(whole["time_range"], Value::Null);
@@ -276,19 +298,22 @@ fn a_time_range_that_ends_after_the_file_checks_to_the_end() {
     // The loop flashes again from 9 s, so the range to the end fails.
     assert_eq!(code, Some(1));
     assert_eq!(code, to_end_code);
-    assert_eq!(range["time_range"]["to"], range["video"]["duration"]);
     assert_eq!(range["time_range"]["to"], to_end["time_range"]["to"]);
+    // The loop ends 5 s after the 6 s of the file.
     assert_eq!(range["time_range"]["to"]["seconds"], 11);
     assert_eq!(
         failures_by(&range, f64::MAX),
         failures_by(&to_end, f64::MAX)
     );
 
+    let html = directory.join("report.html");
     let output = seizurecheck([
         OsStr::new("--from"),
         OsStr::new("4.7"),
         OsStr::new("--to"),
         OsStr::new("20"),
+        OsStr::new("--html"),
+        html.as_os_str(),
         video.as_os_str(),
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -296,16 +321,19 @@ fn a_time_range_that_ends_after_the_file_checks_to_the_end() {
     assert!(
         labelled_values(&summary, "Checked")
             .join(" ")
-            .contains("where the file ends"),
+            .contains("0:04.70–0:11.00 only, where the loop ends"),
         "{summary}"
     );
-    // The analysis read no frame before the margin of the range, so the frames it measured do
-    // not span the length of the file.
     assert!(
         labelled_values(&summary, "Video")
             .join(" ")
-            .contains(" frames measured, file 0:11.00 long, "),
+            .contains("0:06.00 long, analysed as a loop over 0:11.00, "),
         "{summary}"
+    );
+    let page = std::fs::read_to_string(&html).expect("the HTML report is written");
+    assert!(
+        page.contains("the file is 0:06.00 long, analysed as a loop to 0:11.00"),
+        "{page}"
     );
 }
 
@@ -319,8 +347,9 @@ fn a_time_range_without_an_end_runs_to_the_end_of_the_file() {
     // The loop flashes again from 9 s.
     assert_eq!(code, Some(1));
     assert_eq!(schema_errors(&range), Vec::<String>::new());
-    assert_eq!(range["time_range"]["to"], range["video"]["duration"]);
-    assert_eq!(range["video"]["duration"]["seconds"], 11);
+    assert_eq!(range["time_range"]["to"]["seconds"], 11);
+    assert_eq!(range["video"]["loop_duration"]["seconds"], 11);
+    assert_eq!(range["video"]["duration"]["seconds"], 6);
 }
 
 #[test]
@@ -375,9 +404,9 @@ fn a_time_range_the_file_does_not_have_gets_no_verdict() {
     let directory = scratch("a_time_range_the_file_does_not_have_gets_no_verdict");
     let video = video(&directory);
     let (_, whole) = json_of(&video, &[]);
-    let end = whole["video"]["duration"]["seconds"]
+    let end = whole["video"]["loop_duration"]["seconds"]
         .as_f64()
-        .expect("the length of the file");
+        .expect("the length of the loop the image is analysed as");
     let after = format!("{}", end + 1.0);
 
     assert_refused(
