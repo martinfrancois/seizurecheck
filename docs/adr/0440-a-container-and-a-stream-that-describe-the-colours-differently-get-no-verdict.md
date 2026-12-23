@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A container and a stream that describe the colours differently get no verdict
 
+Narrowed by [ADR 0505](0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md):
+where FFmpeg decodes the stream with a parameter set it made up, the stream states nothing to compare,
+and a container that states the full range is refused for that alone.
+
 ## Context and Problem Statement
 
 A video file can state its colours twice: in the container, such as the `colr` box of MP4 and

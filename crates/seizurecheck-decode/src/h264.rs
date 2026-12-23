@@ -366,6 +366,8 @@ pub(crate) struct FrameNumbers {
     /// than this reader. From then on the reader cannot tell which sets FFmpeg holds, and a
     /// made-up set counts like any other.
     held_back: Option<Vec<Description>>,
+    /// Whether the first slice uses a set FFmpeg made up, `None` before that slice.
+    starts_with_a_made_up_set: Option<bool>,
     /// Whether every sequence parameter set states a frame rate.
     rates: StatedRates,
     /// Where each picture is shown.
@@ -439,6 +441,7 @@ impl Default for FrameNumbers {
             picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             held_back: Some(Vec::new()),
+            starts_with_a_made_up_set: None,
             rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
             display_order: DisplayOrder::default(),
             order_count: Unwrapped::default(),
@@ -544,6 +547,15 @@ impl FrameNumbers {
     pub(crate) fn hlg_over_bt2020(&self) -> bool {
         self.transfers
             .hlg_over_bt2020(self.colours.first_transfer())
+    }
+
+    /// Whether FFmpeg decodes the first slice with a sequence parameter set it made up, so the
+    /// colours FFmpeg gives the first frame are not the file's. Only the first slice counts:
+    /// how many packets were read when the first frame comes out depends on the decoder's
+    /// threads. Why:
+    /// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
+    pub(crate) fn starts_with_a_made_up_set(&self) -> bool {
+        self.starts_with_a_made_up_set == Some(true)
     }
 
     /// Whether two readers can show different parts of a picture that a slice actually uses.
@@ -731,6 +743,8 @@ impl FrameNumbers {
         let head = without_emulation_prevention_into(head, &mut head_buf);
         let reference = is_idr || header & REFERENCE_BITS != 0;
         let read = self.frame_number(head, is_idr);
+        let made_up = read.is_some_and(|(_, sequence)| sequence.made_up);
+        self.starts_with_a_made_up_set.get_or_insert(made_up);
         #[cfg(test)]
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
@@ -2856,6 +2870,29 @@ pub(crate) mod tests {
         let own = with_lengths(&[described_set(0, Some(bt709))], 4);
         assert_eq!(numbers.packet(&own), Ok(()));
         assert_eq!(message(numbers.colours()), two_ways(MADE_UP, BT709));
+    }
+
+    #[test]
+    fn a_stream_starts_with_a_made_up_set_only_where_its_first_slice_uses_one() {
+        // Without sets of its own, and still after a packet that brings some.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        assert!(!numbers.starts_with_a_made_up_set(), "no slice came yet");
+        assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
+        assert!(numbers.starts_with_a_made_up_set());
+        let own = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert!(numbers.starts_with_a_made_up_set());
+
+        // The first slice uses a set of the stream's own, and a later one the made-up set.
+        let mut numbers = FrameNumbers::new(&made_up_record());
+        let own = [
+            described_set(1, Some(bt709)),
+            picture_set_naming(1, 1),
+            slice_naming(IDR, 1, 0, 16),
+        ];
+        assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
+        assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
+        assert!(!numbers.starts_with_a_made_up_set());
     }
 
     #[test]

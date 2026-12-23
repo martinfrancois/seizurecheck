@@ -74,6 +74,37 @@ pub(crate) struct Tags {
     pub(crate) range: Tag<color::Range>,
 }
 
+impl Tags {
+    /// No tag stated.
+    pub(crate) const NONE: Self = Self {
+        primaries: Tag::Named(color::Primaries::Unspecified),
+        transfer: Tag::Named(color::TransferCharacteristic::Unspecified),
+        space: Tag::Named(color::Space::Unspecified),
+        range: Tag::Named(color::Range::Unspecified),
+    };
+}
+
+/// The tags of a stream FFmpeg decodes with a parameter set it made up, which say nothing about
+/// the file: those of the container, as for every stream that states none. An error is the reason
+/// why the file gets no verdict. FFmpeg writes the full range of its set into the container of a
+/// copy, so there it does not show the range of the picture. Why:
+/// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
+pub(crate) fn tags_beside_a_made_up_set(container: Option<Tags>) -> Result<Tags, String> {
+    let tags = container.unwrap_or(Tags::NONE);
+    if tags.range == Tag::Named(color::Range::JPEG) {
+        return Err(
+            "the container states the full range, and the AVC-Intra stream carries no \
+                    parameter sets of its own. FFmpeg decodes such a stream with a set it \
+                    supplies itself and writes the full range of that set into copies, so the \
+                    container does not show which range the picture has. Check the recording the \
+                    file was copied from. Where the picture has the narrow range, as AVC-Intra \
+                    has as a rule, state that in the container"
+                .to_owned(),
+        );
+    }
+    Ok(tags)
+}
+
 /// How a tag number without an enumerator is written in a message.
 fn number_text(number: i32) -> String {
     format!("number {number}")
@@ -492,12 +523,7 @@ pub(crate) fn grey_is_rgb(components: Components, description: ColourDescription
 mod tests {
     use super::*;
 
-    const UNTAGGED: Tags = Tags {
-        primaries: Tag::Named(color::Primaries::Unspecified),
-        transfer: Tag::Named(color::TransferCharacteristic::Unspecified),
-        space: Tag::Named(color::Space::Unspecified),
-        range: Tag::Named(color::Range::Unspecified),
-    };
+    const UNTAGGED: Tags = Tags::NONE;
 
     const NOTHING_STATED: ColourTags = ColourTags {
         primaries: None,

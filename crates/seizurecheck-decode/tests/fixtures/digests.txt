@@ -55,7 +55,9 @@ a991929123584eb33d1105ebfddb3f2945d763983c12d83bde8933c784058643  av1-at-30.obu
 refused  av1-without-a-frame-rate.obu
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  av1.ivf
 e9e8bf804bfa01f969594127cfe1a1718112536240b23cc12d1dea3b6ed9583f  avc-intra-100.mxf
-890f5e03644028046067c91039a94e16c3b974e015b23cc3d2fd406317150c9f  avc-intra-50-without-parameter-sets.mov
+389f842a5f85bac58824ce53c3ec55d92710d0a024f1099ea099bd1652babc20  avc-intra-50-without-parameter-sets-in-a-narrow-range-container.mxf
+be004c4d17611908cb8387cb298def430fa8b8a4f523030aa8b0e2907c5b13fa  avc-intra-50-without-parameter-sets.mov
+389f842a5f85bac58824ce53c3ec55d92710d0a024f1099ea099bd1652babc20  avc-intra-50-without-parameter-sets.mxf
 be004c4d17611908cb8387cb298def430fa8b8a4f523030aa8b0e2907c5b13fa  avc-intra-50.mov
 8cc8ef49941c8bb59c2aba30cc7660b315e19362404aca7b0273d00cd8e37fdd  avif-444-8.avif
 3eabb054ca6b11b7b99473b61eed18c2151505b242ecad886630d05bef79cfdb  avif-delays-of-10-ms.avif
@@ -871,6 +873,8 @@ ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-stre
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
 refused  unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov
+refused  unproven-avc-intra-50-without-parameter-sets-copied.mp4
+refused  unproven-avc-intra-50-without-parameter-sets-in-a-full-range-container.mxf
 refused  unproven-b-field-pictures-first-in-a-group-marked-closed.m2v
 refused  unproven-b-picture-of-intra-macroblocks-first-in-a-closed-group.m1v
 refused  unproven-codec-tag-vcr2.avi

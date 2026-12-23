@@ -72,6 +72,11 @@ pub struct VideoInfo {
     /// two narrow ranges of values, which a player that goes by FFmpeg's tags shows. `None` for
     /// every other value and every other file.
     pub png_gamma_tag: Option<Transfer>,
+    /// Whether FFmpeg decodes the first picture with a sequence parameter set it supplies
+    /// itself, because the H.264 stream carries none, as AVC-Intra may leave them out. That set
+    /// states the full range and BT.709, which say nothing about the file, so [`Self::tagged`]
+    /// holds what the container states alone.
+    pub avc_intra_without_parameter_sets: bool,
     /// The time base of the timestamps of the yielded frames. It is finer than the container's
     /// when the container cannot hold the exact frame times.
     pub time_base: TimeBase,
