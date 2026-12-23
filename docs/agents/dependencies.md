@@ -180,15 +180,32 @@ Renovate proposes a new release of the build once it is seven days old, in a pul
 person reviews. The pull request changes only the tag, and the download fails until the digests
 follow:
 
-1. Open `checksums.txt` of the release and copy the `SHA3-256` value of each archive that
-   `ffmpeg-pin.toml` lists into that file.
-2. Run `ci/run`. It downloads the new archive and removes the build output of `ffmpeg-sys-next`,
+1. Check that the helper's release workflow built the files from the tag, with the GitHub CLI and in
+   an empty directory:
+
+   ```sh
+   tag=<release> repo=martinfrancois/ffmpeg-decode-static
+   gh release download "$tag" --repo "$repo" --pattern checksums.txt \
+     --pattern 'ffmpeg-decode-static-*.tar.xz'
+   for file in *; do
+     gh attestation verify "$file" --repo "$repo" --source-ref "refs/tags/$tag" || echo "FAILED: $file"
+   done
+   cksum --check --ignore-missing checksums.txt   # GNU coreutils 9.8 or newer
+   ```
+
+   Every file must pass both. Put the output into the pull request. When a file fails, or the
+   release has no attestation, don't pin it: find out why first. The releases up to v9.0.3-3 were
+   published without attestations. The reasons are in
+   [ADR 0543](../adr/0543-moving-the-ffmpeg-pin-verifies-where-the-archives-were-built.md).
+2. Copy the `SHA3-256` value of each archive that `ffmpeg-pin.toml` lists from that verified
+   `checksums.txt` into the pin.
+3. Run `ci/run`. It downloads the new archive and removes the build output of `ffmpeg-sys-next`,
    which Cargo would otherwise reuse.
-3. Read the result of the test `every_fixture_decodes_to_its_pinned_digest`. A digest that changed
+4. Read the result of the test `every_fixture_decodes_to_its_pinned_digest`. A digest that changed
    means the new FFmpeg decodes that fixture to other sample values. Find out why before you
    replace the digest in `crates/seizurecheck-decode/tests/fixtures/digests.txt`: a lossless fixture
    must never change, and a change in a lossy one can move a verdict.
-4. Read the macOS and Windows jobs of the pull request, which build and test with their
+5. Read the macOS and Windows jobs of the pull request, which build and test with their
    archives. Say in the pull request what ran.
 
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
