@@ -589,8 +589,9 @@ _Avoid_: App version, product version
 
 **Breaking change**:
 A change after which a command, a script that reads the JSON report, a check of the exit code or a
-program that uses the library, any of which worked with the last release, fails or reads a value
-whose meaning changed. Until version 1.0.0 it raises the minor part of the tool version.
+program that checks a file through the library and reads its report, any of which worked with the last
+release, fails or reads a value whose meaning changed. The rest of the library can change in any
+release. Until version 1.0.0 a breaking change raises the minor part of the tool version.
 _Avoid_: Incompatible change, API break
 
 **Release archive**:

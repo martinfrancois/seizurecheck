@@ -17,6 +17,21 @@
 //! reverse does not hold: a file that lost frames and is still well formed can decode without
 //! an error, see `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
 //!
+//! Some files decode without an error and still get no verdict. The caller refuses them:
+//!
+//! - a file whose container asks for a crop, [`VideoInfo::container_crop`], as players differ on
+//!   whether they apply it;
+//! - a file whose [`VideoInfo::display_matrix`] asks for more than a turn by a multiple of 90
+//!   degrees and a mirror;
+//! - a pixel shape further from square than [`pixel_shape::MOST_STRETCH`], which
+//!   [`PresentedVideo`] leaves as stored, or one that only a picture's header states,
+//!   [`VideoInfo::pixel_shape_in_a_picture_header`];
+//! - a file with fewer than two frames;
+//! - a file that changes while it is read.
+//!
+//! `seizurecheck_cli::check` applies them all, and is what a program calls that wants the verdicts of
+//! the command. Why: `docs/adr/0582-one-library-function-checks-a-file.md`.
+//!
 //! The crate replaces FFmpeg's log callback for the whole process, so nothing is printed to
 //! the standard error stream and an error FFmpeg only logs still ends the decoding.
 

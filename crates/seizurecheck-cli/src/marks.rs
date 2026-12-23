@@ -16,7 +16,7 @@ use seizurecheck_decode::{Options, Presentation, PresentedVideo};
 use seizurecheck_report::{Mark, MarkedPicture, NotMarked};
 
 use crate::mapping::Entry;
-use crate::progress::Progress;
+use crate::steps::Progress;
 use crate::stills::{Scaled, encode_scaled, outline_for, scaled};
 
 /// How many failures of each rule set get a marked picture.
@@ -115,7 +115,7 @@ impl Plan {
         self,
         source: &Source<'_>,
         analysis: &Analysis,
-        progress: &Progress,
+        progress: &dyn Progress,
     ) -> Vec<Mark> {
         let mut marks = self.marks;
         if !self.wanted.is_empty() {
@@ -212,7 +212,7 @@ fn count_again(
     source: &Source<'_>,
     analysis: &Analysis,
     stretch: &Stretch,
-    progress: &Progress,
+    progress: &dyn Progress,
 ) -> Vec<(usize, MarkedPicture)> {
     let Ok(mut marker) = Marker::new(
         analysis.viewing_condition,

@@ -306,7 +306,11 @@ fn read<U: Unit>(text: &str, form: &Form<U>) -> Result<Quantity<U>, String> {
 
 /// Reads `--screen`: a diagonal or a width and height, each above 0 and at most 1 km, in whole
 /// micrometres.
-pub(crate) fn screen(text: &str) -> Result<Screen, String> {
+///
+/// # Errors
+///
+/// Why `text` is not one, in words for the user, with an example of the right form.
+pub fn screen(text: &str) -> Result<Screen, String> {
     let form = Form {
         accepts: |text| screen(text).is_ok(),
         units: &LengthUnit::ALL,
@@ -329,7 +333,11 @@ pub(crate) fn screen(text: &str) -> Result<Screen, String> {
 }
 
 /// Reads `--distance`: one length above 0 and at most 1 km, in whole micrometres.
-pub(crate) fn distance(text: &str) -> Result<Length, String> {
+///
+/// # Errors
+///
+/// Why `text` is not one, in words for the user, with an example of the right form.
+pub fn distance(text: &str) -> Result<Length, String> {
     let form = Form {
         accepts: |text| distance(text).is_ok(),
         units: &LengthUnit::ALL,
@@ -346,7 +354,11 @@ pub(crate) fn distance(text: &str) -> Result<Length, String> {
 
 /// Reads `--shown-at`: a width and height in whole CSS pixels, each above 0, such as
 /// `300x200px`.
-pub(crate) fn shown_at(text: &str) -> Result<ViewingCondition, String> {
+///
+/// # Errors
+///
+/// Why `text` is not one, in words for the user, with an example of the right form.
+pub fn shown_at(text: &str) -> Result<ViewingCondition, String> {
     let form = Form {
         accepts: |text| shown_at(text).is_ok(),
         units: &[CssPixel],
@@ -398,7 +410,11 @@ pub(crate) fn shown_at(text: &str) -> Result<ViewingCondition, String> {
 }
 
 /// Reads `--memory`: a size above 0 whose bytes fit in 64 bits, in whole bytes.
-pub(crate) fn memory(text: &str) -> Result<u64, String> {
+///
+/// # Errors
+///
+/// Why `text` is not one, in words for the user, with an example of the right form.
+pub fn memory(text: &str) -> Result<u64, String> {
     let form = Form {
         accepts: |text| memory(text).is_ok(),
         units: &[MemoryUnit::Megabyte, MemoryUnit::Gigabyte],

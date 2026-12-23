@@ -103,7 +103,7 @@ The tests `a_report_is_written_to_a_new_file_and_never_through_a_link`,
 `a_report_beyond_the_windows_path_limit_is_written` in `crates/seizurecheck-cli/tests/cli.rs`,
 `a_report_already_in_place_is_removed_when_a_later_one_fails` for the clean-up, and
 `a_report_whose_path_names_one_already_placed_gives_no_verdict` in
-`crates/seizurecheck-cli/src/run.rs` for the check before the second rename.
+`crates/seizurecheck-cli/src/command.rs` for the check before the second rename.
 
 ## Pros and Cons of the Options
 
