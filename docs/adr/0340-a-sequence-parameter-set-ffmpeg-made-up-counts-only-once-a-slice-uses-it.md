@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A sequence parameter set FFmpeg made up counts only once a slice uses it
 
+Narrowed by [ADR 0505](0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md):
+the colours of a made-up set that the slices use still count in the comparison with the stream's
+other sets, and no longer for the frames. An AVC-Intra stream without sets of its own is read as one
+that states no colours.
+
 ## Context and Problem Statement
 
 [ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md)
@@ -103,9 +108,9 @@ fixtures that existed, the reference set and the real footage stay the same.
 * Bad, because a player that takes the colours of an MP4 copy from the set in its configuration
   record alone would show the full range, and seizurecheck reads the frames as FFmpeg does, with
   the stream's own sets. `docs/what-a-pass-does-not-cover.md` says so.
-* Neutral, because an AVC-Intra stream without sets of its own is decoded with the made-up sets
-  and read at the full range, as before this record. Whether that is the range such files are
-  shown at is [issue 495](https://github.com/martinfrancois/seizurecheck/issues/495).
+* Neutral, because an AVC-Intra stream without sets of its own is still decoded with the made-up
+  sets. Which range its frames are read at is decided in
+  [ADR 0505](0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md).
 * Bad, because a digest tells the bytes of a set and not who wrote it. A file whose own first
   configuration holds one of the six strings of bytes is read like one FFmpeg made the set up
   for: where the packets replace the set before a slice uses it, or no slice ever names it, the

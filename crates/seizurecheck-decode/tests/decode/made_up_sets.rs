@@ -5,14 +5,18 @@
 //! entry without a configuration. Their sequence parameter sets state the full range and BT.709.
 //! A stream whose slices all name picture parameter sets that were read with sequence parameter
 //! sets of its own uses the made-up sets for no frame, and they do not count against its own,
-//! unless a unit comes by that FFmpeg reads otherwise than the reader. Why:
-//! `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`.
+//! unless a unit comes by that FFmpeg reads otherwise than the reader. A stream without sets of its
+//! own is decoded with the made-up ones and read as one that states no colours. Why:
+//! `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md` and
+//! `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
 
-use seizurecheck_core::colour::{Matrix, Primaries, Range, Transfer};
+use std::path::Path;
+
+use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{ColourTags, DecodeError};
+use seizurecheck_decode::{ColourTags, DecodeError, Options};
 
-use crate::{error_of, frames, once, open};
+use crate::{error_of, fixture, frames, once, open};
 
 /// What the sets of the streams that state BT.709 say.
 const NARROW_BT709: ColourTags = ColourTags {
@@ -95,18 +99,120 @@ fn avc_intra_whose_own_sets_describe_no_colours_is_read_as_a_stream_without_colo
 }
 
 #[test]
-fn avc_intra_without_sets_of_its_own_is_read_with_the_made_up_ones() {
+fn avc_intra_without_sets_of_its_own_is_read_as_a_stream_without_colour_tags() {
     // The class fixes the parameter sets, so a stream may leave them out. FFmpeg decodes it
-    // with the sets it made up and gives the frames their colours.
-    let name = "avc-intra-50-without-parameter-sets.mov";
-    assert_eq!(
-        open(name, &once()).info().tagged,
-        ColourTags {
-            range: Some(Range::Full),
-            ..NARROW_BT709
+    // with the sets it made up and gives the frames their full range and BT.709, which the file
+    // does not state. What the container states counts, as for any stream without colours.
+    for (name, tagged) in [
+        ("avc-intra-50-without-parameter-sets.mov", NO_TAGS),
+        ("avc-intra-50-without-parameter-sets.mxf", NO_TAGS),
+        (
+            "avc-intra-50-without-parameter-sets-in-a-narrow-range-container.mxf",
+            ColourTags {
+                range: Some(Range::Narrow),
+                ..NO_TAGS
+            },
+        ),
+    ] {
+        // With several threads the decoder has read packets past the first frame.
+        for decode_threads in [1, 4] {
+            let options = Options {
+                decode_threads,
+                ..once()
+            };
+            let video = open(name, &options);
+            let info = video.info();
+            assert_eq!(info.tagged, tagged, "{name}");
+            assert_eq!(
+                info.format.colour,
+                ColourDescription {
+                    primaries: Primaries::Bt709,
+                    transfer: Transfer::SdrVideo,
+                    matrix: Matrix::Bt709,
+                    range: Range::Narrow,
+                },
+                "{name}"
+            );
+            assert!(info.avc_intra_without_parameter_sets, "{name}");
+            assert_eq!(frames(name, &options).len(), 3, "{name}");
         }
+    }
+}
+
+#[test]
+fn only_a_stream_whose_first_slice_uses_a_made_up_set_is_said_to_have_none_of_its_own() {
+    for name in [
+        "avc-intra-100.mxf",
+        "avc-intra-50.mov",
+        "h264-in-mxf-960-wide.mxf",
+        "h264-long-gop-copied-from-mxf.mp4",
+        "h264-420-8-full-range.mp4",
+    ] {
+        let video = open(name, &once());
+        assert!(!video.info().avc_intra_without_parameter_sets, "{name}");
+    }
+}
+
+#[test]
+fn a_container_that_states_the_full_range_over_avc_intra_without_sets_is_not_read() {
+    // The MXF file states the levels 0, 1023 and 1024. The MP4 file is a copy the ffmpeg program
+    // made, whose `colr` box has the full range of the made-up set.
+    for name in [
+        "unproven-avc-intra-50-without-parameter-sets-in-a-full-range-container.mxf",
+        "unproven-avc-intra-50-without-parameter-sets-copied.mp4",
+    ] {
+        assert_eq!(
+            refusal(name),
+            (
+                0,
+                0,
+                "the container states the full range, and the AVC-Intra stream carries no \
+                 parameter sets of its own. FFmpeg decodes such a stream with a set it supplies \
+                 itself and writes the full range of that set into copies, so the container does \
+                 not show which range the picture has. Check the recording the file was copied \
+                 from. Where the picture has the narrow range, as AVC-Intra has as a rule, state \
+                 that in the container"
+                    .to_owned()
+            ),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_transfer_function_named_beside_a_made_up_set_is_not_read() {
+    // The units that held the sequence parameter sets, now an SEI unit each with a message that
+    // names HLG (type 147). FFmpeg gives the frames HLG, and the container states nothing.
+    let mut file =
+        std::fs::read(fixture("avc-intra-50-without-parameter-sets.mxf")).expect("it is read");
+    let places: Vec<usize> = file
+        .windows(5)
+        .enumerate()
+        .filter_map(|(at, bytes)| (bytes == [0, 0, 1, 0x0c, 0x6e]).then_some(at + 3))
+        .collect();
+    assert_eq!(places.len(), 3);
+    for at in places {
+        let end = file[at..]
+            .windows(3)
+            .position(|bytes| bytes == [0, 0, 1])
+            .expect("another unit follows");
+        file[at..at + end].fill(0);
+        file[at..at + 5].copy_from_slice(&[6, 147, 1, 18, 0x80]);
+    }
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("avc-intra-hlg-without-sets.mxf");
+    std::fs::write(&path, file).expect("the copy is written");
+    assert_eq!(
+        refusal(path.to_str().expect("the path is UTF-8")),
+        (
+            0,
+            0,
+            "the AVC-Intra stream carries no parameter sets of its own, and an alternative \
+             transfer characteristics message in it names a transfer function. seizurecheck \
+             reads such a message only beside parameter sets of the stream. Export the video \
+             again with parameter sets in its stream"
+                .to_owned()
+        )
     );
-    assert_eq!(frames(name, &once()).len(), 3);
 }
 
 #[test]

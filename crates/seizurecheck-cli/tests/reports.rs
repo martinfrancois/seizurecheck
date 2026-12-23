@@ -530,14 +530,17 @@ fn assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours(file: &str
     };
     for entry in report["rule_sets"].as_array().expect("a list") {
         assert_eq!(entry["verdict"], "pass", "{file}: {}", entry["id"]);
-        let titles: Vec<&str> = entry["interpretations"]
-            .as_array()
-            .expect("a list")
-            .iter()
-            .filter(|interpretation| interpretation["id"] == "colour-without-a-tag")
-            .map(|interpretation| interpretation["title"].as_str().expect("a title"))
-            .collect();
-        assert_eq!(titles, left_out, "{file}: {}", entry["id"]);
+        assert_eq!(
+            titles_of(entry, "colour-without-a-tag"),
+            left_out,
+            "{file}: {}",
+            entry["id"]
+        );
+        assert!(
+            titles_of(entry, "avc-intra-without-parameter-sets").is_empty(),
+            "{file}: {}",
+            entry["id"]
+        );
     }
 }
 
@@ -562,6 +565,73 @@ fn avc_intra_100_mxf_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
 #[test]
 fn avc_intra_50_mov_beside_a_made_up_set_gets_a_verdict_on_its_own_colours() {
     assert_h264_beside_a_made_up_set_gets_a_verdict_on_its_own_colours("avc-intra-50.mov", false);
+}
+
+/// The titles of the interpretations of one verdict of `report` whose id is `id`.
+fn titles_of<'a>(entry: &'a Value, id: &str) -> Vec<&'a str> {
+    entry["interpretations"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter(|interpretation| interpretation["id"] == id)
+        .map(|interpretation| interpretation["title"].as_str().expect("a title"))
+        .collect()
+}
+
+#[test]
+fn avc_intra_without_parameter_sets_is_measured_at_the_narrow_range_and_says_so() {
+    for (file, left_out) in [
+        (
+            "avc-intra-50-without-parameter-sets.mov",
+            "The file does not state its colour primaries, transfer function, matrix and range, \
+             so seizurecheck took them from its rule for files without colour tags.",
+        ),
+        (
+            "avc-intra-50-without-parameter-sets-in-a-narrow-range-container.mxf",
+            "The file does not state its colour primaries, transfer function and matrix, so \
+             seizurecheck took them from its rule for files without colour tags.",
+        ),
+    ] {
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(report["video"]["colour"]["range"], "limited", "{file}");
+        for entry in report["rule_sets"].as_array().expect("a list") {
+            assert_eq!(
+                titles_of(entry, "avc-intra-without-parameter-sets"),
+                [
+                    "The AVC-Intra stream carries no parameter sets. FFmpeg decodes it with a set \
+                  that states the full range, which players that use FFmpeg show. seizurecheck \
+                  measured the narrow range, which AVC-Intra pictures have as a rule."
+                ],
+                "{file}: {}",
+                entry["id"]
+            );
+            assert_eq!(
+                titles_of(entry, "colour-without-a-tag"),
+                [left_out],
+                "{file}: {}",
+                entry["id"]
+            );
+        }
+    }
+}
+
+#[test]
+fn avc_intra_without_parameter_sets_in_a_container_of_the_full_range_gets_no_verdict() {
+    let name = "unproven-avc-intra-50-without-parameter-sets-copied.mp4";
+    let output = seizurecheck([fixture(name).as_os_str()]);
+
+    support::assert_refused(&output);
+    assert!(
+        stderr(&output).contains(
+            "the container states the full range, and the AVC-Intra stream carries no parameter \
+             sets of its own"
+        ),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

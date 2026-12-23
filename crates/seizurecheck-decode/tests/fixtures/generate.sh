@@ -3446,6 +3446,34 @@ avc_intra_copy avc-intra-100 25 12 avc-intra-100.mxf -f mxf
 # made-up ones.
 avc_intra_copy avc-intra-50 50 12 avc-intra-50.mov
 avc_intra_copy avc-intra-50 50 '7|8|12' avc-intra-50-without-parameter-sets.mov
+# The same in MXF, where the container can state a range: none, the levels 64, 940 and 897 of the
+# narrow range as the BBC's bmx writes them, and the levels of the full range as the ffmpeg program
+# writes them into a copy. FFmpeg's MXF writer takes the kind of the video from the stream's own
+# sets, so each file is written with them, and their units then get the type of filler data, 12,
+# which no decoder reads.
+for range in unspecified tv pc; do
+  case $range in
+    unspecified) name=avc-intra-50-without-parameter-sets.mxf ;;
+    tv) name=avc-intra-50-without-parameter-sets-in-a-narrow-range-container.mxf ;;
+    pc) name=unproven-avc-intra-50-without-parameter-sets-in-a-full-range-container.mxf ;;
+  esac
+  avc_intra_copy avc-intra-50 50 12 "$name" -color_range "$range" -f mxf
+  for header in 67 68; do
+    units=$(offsets_of "$media/$name" "00 00 01 $header")
+    if [ "$(wc -w <<<"$units")" -ne 3 ]; then
+      log "$name does not hold three units with the header $header"
+      exit 1
+    fi
+    for unit in $units; do
+      written_over "$name" "$((unit + 3))" '\x0c'
+    done
+  done
+done
+# The copy of the ffmpeg program holds the made-up set in its configuration record, and its
+# container states the full range and BT.709 of that set.
+log unproven-avc-intra-50-without-parameter-sets-copied.mp4
+ff -i "$media/avc-intra-50-without-parameter-sets.mov" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/unproven-avc-intra-50-without-parameter-sets-copied.mp4"
 # The first frame of the stream without its parameter sets, then the whole stream: FFmpeg
 # decodes the first of the four frames with the made-up sets, and the second brings the stream's
 # own. While the ffmpeg program looks for the size of the joined stream it reports that the

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use seizurecheck_core::colour::{ColourDescription, Transfer};
+use seizurecheck_core::colour::{ColourDescription, PngGamma, Transfer};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 use seizurecheck_core::presentation::PictureMetadata;
 
@@ -401,12 +401,28 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
     }
 }
 
+/// The tags of a picture that count as stated by its stream. FFmpeg's own ones for a stream without parameter
+/// sets do not.
+fn stated_tags(
+    source: &Source,
+    picture: &FrameFacts,
+    position: Position,
+) -> Result<Tags, DecodeError> {
+    if source.starts_with_a_made_up_set() {
+        colour::tags_beside_a_made_up_set(source.facts().container_colours)
+            .map_err(|reason| DecodeError::NotRead { position, reason })
+    } else {
+        Ok(picture.tags)
+    }
+}
+
 /// The colour tags of a picture, with the primaries and the transfer function of the ICC profile that the
 /// file or its pictures hold. Fails when that profile does not settle them.
 fn with_the_profiles(
     source: &Source,
     medium: Medium,
-    picture: &FrameFacts,
+    stated: Tags,
+    png_gamma: Option<PngGamma>,
     position: Position,
 ) -> Result<Tags, DecodeError> {
     let facts = source.facts();
@@ -417,8 +433,8 @@ fn with_the_profiles(
     iter::once(facts.container_colours)
         .chain(in_headers)
         .flat_map(|container| profiles.map(|profile| (container, profile)))
-        .try_fold(picture.tags, |tags, (container, profile)| {
-            icc::with_profile(medium, tags, picture.png_gamma, container, profile)
+        .try_fold(stated, |tags, (container, profile)| {
+            icc::with_profile(medium, tags, png_gamma, container, profile)
         })
         .map_err(|reason| DecodeError::NotRead { position, reason })
 }
@@ -613,10 +629,11 @@ impl VideoFile {
         } else {
             Medium::Video
         };
-        let tags = with_the_profiles(&source, medium, &first, start)?;
+        let stated = stated_tags(&source, &first, start)?;
+        let tags = with_the_profiles(&source, medium, stated, first.png_gamma, start)?;
         let (mut colour, mut tagged) =
             colour::describe(plan.components(), tags, first.height, medium)?;
-        agrees_with_the_container(&source, first.tags, colour, start)?;
+        agrees_with_the_container(&source, stated, colour, start)?;
         let png_gamma_tag = first
             .png_gamma
             .and_then(|gamma| colour::with_png_gamma(gamma, &mut colour, &mut tagged));
@@ -657,6 +674,7 @@ impl VideoFile {
             format,
             tagged,
             png_gamma_tag,
+            avc_intra_without_parameter_sets: source.starts_with_a_made_up_set(),
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts
@@ -998,14 +1016,17 @@ impl VideoFile {
         } else {
             Medium::Video
         };
-        let tags = match &self.source {
-            Some(source) => with_the_profiles(source, medium, facts, self.here())?,
-            None => facts.tags,
+        let (stated, tags) = match &self.source {
+            Some(source) => {
+                let stated = stated_tags(source, facts, self.here())?;
+                (stated, with_the_profiles(source, medium, stated, facts.png_gamma, self.here())?)
+            }
+            None => (facts.tags, facts.tags),
         };
         let (mut colour, mut tagged) =
             colour::describe(self.fixed.plan.components(), tags, facts.height, medium)?;
         if let Some(source) = &self.source {
-            agrees_with_the_container(source, facts.tags, colour, self.here())?;
+            agrees_with_the_container(source, stated, colour, self.here())?;
         }
         if let Some(gamma) = facts.png_gamma {
             colour::with_png_gamma(gamma, &mut colour, &mut tagged);
