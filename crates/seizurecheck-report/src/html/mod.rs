@@ -536,7 +536,7 @@ impl TimeRange {
     /// range."
     #[must_use]
     pub fn in_words(self) -> String {
-        view::time_range_note(self)
+        view::time_range_note(&self)
     }
 
     /// The time range in the brief words of the terminal summary, for example "0:02.00–0:05.00
@@ -544,13 +544,13 @@ impl TimeRange {
     /// check of the whole file can differ in this range".
     #[must_use]
     pub fn in_brief_words(self) -> String {
-        brief::time_range(self)
+        brief::time_range(&self)
     }
 
     /// The sentences of [`TimeRange::in_words`], each on its own.
     #[must_use]
     pub fn in_sentences(self) -> [String; 4] {
-        view::time_range_sentences(self)
+        view::time_range_sentences(&self)
     }
 }
 
@@ -696,7 +696,9 @@ impl Failure {
 
     /// The frames the failure spans, the last one included, with their timecodes where the file
     /// states a timecode, for example "timecode 10:00:01:00–10:00:02:24, frames 25–74 (50
-    /// frames)". `None` when the video has no frame rate.
+    /// frames)". For a failure past the first pass of a looping animated image, where it lies in
+    /// the file, for example "in the second pass, 0:00.10 to 0:00.50 of the file". `None` for any
+    /// other video without a frame rate.
     #[must_use]
     pub fn frames_in_words(&self) -> Option<String> {
         brief::frames_of(self.start, self.end)
@@ -1020,6 +1022,7 @@ mod tests {
                 height: 1080,
                 frames: 120,
                 duration: Some(time(120, 24)),
+                loop_duration: None,
                 frame_rate: Some(FrameRate::new(24, NonZeroU64::MIN)),
                 scan: Scan::Progressive,
                 codec: "h264".to_owned(),

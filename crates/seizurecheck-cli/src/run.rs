@@ -391,7 +391,8 @@ fn check_using(
     }
     let end = file_read.end;
     if let (Some((range, _)), Some(end)) = (limited, end)
-        && let Some(reason) = time_range::starts_after_the_file(range, end)
+        && let Some(reason) =
+            time_range::starts_after_the_file(range, end, file_read.clock.pass.is_some())
     {
         return Err(NoVerdict::file(path, reason));
     }
@@ -769,7 +770,6 @@ fn check_using(
     let viewing_condition =
         mapping::viewing_condition(analysis.viewing_condition, &analysis.format)
             .map_err(NoVerdict::run)?;
-    let duration = end.map(|end| file_read.clock.at(end));
     let stream = mapping::Stream {
         codec: &info.codec,
         container: &info.container,
@@ -777,7 +777,7 @@ fn check_using(
         frames: analysis.frames,
         start_timecode: info.start_timecode.as_ref(),
     };
-    let video = mapping::video(&analysis.format, duration, &notes, file_read.clock, stream)
+    let video = mapping::video(&analysis.format, end, &notes, file_read.clock, stream)
         .map_err(NoVerdict::run)?;
     let video_in_words = video.in_brief_words(limited.is_some());
     let empty_frame_slots = video.empty_frame_slots;
@@ -1985,6 +1985,7 @@ fn decode(
         decoded: offers.decoded(
             video.end(),
             mapping::Grid::of(&notes, video.info().start_timecode.as_ref()),
+            notes.first_pass_end,
         )?,
         notes,
         presentation,
@@ -2020,16 +2021,24 @@ struct Offers {
 
 impl Offers {
     /// What decoding gave, for a file whose decoder says it ends at `stated_end`, if it says,
-    /// and whose frames hold the frame rate of `grid`, if they hold one.
+    /// whose frames hold the frame rate of `grid`, if they hold one, and whose first pass ends at
+    /// `first_pass_end`, if it is an animated image that was repeated.
     fn decoded(
         &self,
         stated_end: Option<Timestamp>,
         grid: Option<mapping::Grid>,
+        first_pass_end: Option<Timestamp>,
     ) -> Result<Decoded, NoVerdict> {
         let clock = Clock {
             first: self.first,
             grid,
+            pass: None,
         };
+        let pass = first_pass_end
+            .map(|end| clock.seconds(end))
+            .transpose()
+            .map_err(NoVerdict::run)?;
+        let clock = Clock { pass, ..clock };
         let read_from = clock
             .seconds(self.first_read.unwrap_or(self.first))
             .map_err(NoVerdict::run)?;

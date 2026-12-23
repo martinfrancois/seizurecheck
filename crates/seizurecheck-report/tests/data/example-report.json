@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.1",
+  "schema_version": "3.0",
   "tool_version": "0.1.0",
   "input": {
     "name": "clip.mp4",
@@ -15,8 +15,10 @@
       "numerator": 300,
       "denominator": 30,
       "frame": null,
-      "timecode": null
+      "timecode": null,
+      "pass": null
     },
+    "loop_duration": null,
     "frame_rate": {
       "frames_per_second": 30,
       "numerator": 30,
@@ -71,14 +73,16 @@
             "numerator": 67,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "measurements": [
             {
@@ -128,14 +132,16 @@
             "numerator": 37,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "count": 8,
           "lower_bound": false
@@ -194,14 +200,16 @@
             "numerator": 67,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "measurements": [
             {
@@ -252,14 +260,16 @@
             "numerator": 150,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 6,
             "numerator": 180,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "measurements": [
             {
@@ -304,14 +314,16 @@
             "numerator": 63,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 2.5,
             "numerator": 75,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "area": {
             "pixels": 622080,
@@ -358,14 +370,16 @@
             "numerator": 37,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "count": 8,
           "lower_bound": false
@@ -377,14 +391,16 @@
             "numerator": 150,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 6,
             "numerator": 180,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "count": 7,
           "lower_bound": false
@@ -436,14 +452,16 @@
             "numerator": 67,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "area": {
             "pixels": 2073600,
@@ -468,14 +486,16 @@
             "numerator": 37,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "end": {
             "seconds": 3.5,
             "numerator": 105,
             "denominator": 30,
             "frame": null,
-            "timecode": null
+            "timecode": null,
+            "pass": null
           },
           "count": 8,
           "lower_bound": false

@@ -282,12 +282,18 @@ pub fn limit(
 
 /// Why the run gives no verdict when it decoded the whole file, which ends at `end`, and the
 /// range starts at or after that. A range that ends after the file ends checks to the end
-/// instead: `docs/adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md`.
-pub fn starts_after_the_file(range: TimeRange, end: Seconds) -> Option<String> {
+/// instead: `docs/adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md`. An animated
+/// image is analysed as a loop, which `loops` says and which ends after the file does.
+pub fn starts_after_the_file(range: TimeRange, end: Seconds, loops: bool) -> Option<String> {
     (range.from() >= end).then(|| {
         format!(
-            "the time range starts at {}, but the file ends at {}",
+            "the time range starts at {}, but the {} ends at {}",
             time_of(range.from()).in_words(),
+            if loops {
+                "loop the animated image is analysed as"
+            } else {
+                "file"
+            },
             time_of(end).in_words()
         )
     })
@@ -524,12 +530,25 @@ mod tests {
         let late_start = range(Some(end), None).expect("a range");
         let late_end = range(Some(seconds(2, 1)), Some(seconds(1001, 100))).expect("a range");
 
-        assert_eq!(starts_after_the_file(within.expect("a range"), end), None);
         assert_eq!(
-            starts_after_the_file(late_start.expect("a range"), end).as_deref(),
+            starts_after_the_file(within.expect("a range"), end, false),
+            None
+        );
+        assert_eq!(
+            starts_after_the_file(late_start.expect("a range"), end, false).as_deref(),
             Some("the time range starts at 0:10.00, but the file ends at 0:10.00")
         );
-        assert_eq!(starts_after_the_file(late_end.expect("a range"), end), None);
+        assert_eq!(
+            starts_after_the_file(late_start.expect("a range"), end, true).as_deref(),
+            Some(
+                "the time range starts at 0:10.00, but the loop the animated image is analysed as \
+                 ends at 0:10.00"
+            )
+        );
+        assert_eq!(
+            starts_after_the_file(late_end.expect("a range"), end, false),
+            None
+        );
     }
 
     #[test]
@@ -549,6 +568,7 @@ mod tests {
                 time_base: TimeBase::new(1, 1000).expect("a time base"),
             },
             grid: None,
+            pass: None,
         };
         let stated = super::stated(
             late_end.expect("a range"),

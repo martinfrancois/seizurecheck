@@ -17,6 +17,9 @@ a frame delay that Chromium, Firefox and Safari all show for 100 ms is analysed 
 loop whose tail would take more than 1,000 passes is refused, so the work of a loop has a limit
 that no file can raise.
 
+Narrowed by [ADR 0491](0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md):
+the report gives the length of the file beside the length of the loop, and the pass a time lies in.
+
 ## Context and Problem Statement
 
 A GIF, an APNG, an animated WebP or an AVIF sequence is shown in a loop. The viewer sees the last

@@ -4,6 +4,7 @@
 
 use std::num::NonZeroU64;
 
+use super::brief;
 use crate::model::{Comparison, Number, Time};
 
 /// `m:ss.hh`, or `h:mm:ss.hh` from one hour on, rounded down to the hundredth of a second so a
@@ -22,9 +23,18 @@ pub(crate) fn time(time: Time) -> String {
 
 /// A time a frame is shown at, as the reports name it: the frame's timecode where the file states
 /// one, then the time and the frame, such as `10:00:03:19 (0:03.76, frame 94)`, or
-/// `0:03.76 (frame 94)` without a timecode. A video without a frame rate gives the time alone.
+/// `0:03.76 (frame 94)` without a timecode. A video without a frame rate gives the time alone, and
+/// a time past the first pass of a looping animated image its place in the file, such as
+/// `0:01.00 (second pass, 0:00.10 of the file)`.
 pub(crate) fn moment(at: Time) -> String {
     let clock = time(at);
+    if let Some(pass) = at.pass().filter(|pass| pass.number() > 1) {
+        return format!(
+            "{clock} ({}, {} of the file)",
+            brief::pass(pass.number()),
+            time(pass.in_the_file())
+        );
+    }
     match (at.timecode(), at.frame()) {
         (Some(timecode), Some(frame)) => format!("{timecode} ({clock}, frame {frame})"),
         (None, Some(frame)) => format!("{clock} (frame {frame})"),

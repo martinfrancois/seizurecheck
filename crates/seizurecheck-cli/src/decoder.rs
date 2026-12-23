@@ -519,6 +519,7 @@ mod tests {
             Clock {
                 first: at(0),
                 grid: None,
+                pass: None,
             },
         )
     }
@@ -546,6 +547,7 @@ mod tests {
             transparent_frames: 2,
             frames_with_other_field_order: 3,
             repeated_passes: 4,
+            first_pass_end: Some(at(7)),
             packets_without_data: 5,
             placed_frames: Some(PlacedFrames {
                 count: 6,
@@ -642,6 +644,7 @@ mod tests {
                 Clock {
                     first: at(0),
                     grid: None,
+                    pass: None,
                 },
             )
             .iter()
@@ -701,6 +704,7 @@ mod tests {
                 Clock {
                     first: at(0),
                     grid: None,
+                    pass: None,
                 },
             )
             .into_iter()

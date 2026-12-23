@@ -580,6 +580,9 @@ The program:
 - [ADR 0437](adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md): a
   time in the reports gives its frame number on the grid of the frame rate and the timecode the
   file's start timecode counts to, and `--from` and `--to` take a timecode or a frame number
+- [ADR 0491](adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md):
+  `video.duration` is one pass of an animated image, `video.loop_duration` the loop it was analysed
+  as, and each time names its pass
 - [ADR 0032](adr/0032-tool-version-and-analysis-version-per-standard.md): a tool version plus an analysis version per
   standard, narrowed by ADR 0158, ADR 0329 and ADR 0463
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
@@ -658,7 +661,7 @@ Platform, language and decoding:
 - [ADR 0077](adr/0077-frame-times-are-exact-also-when-the-container-rounds-them.md): exact frame
   times from containers with a coarse time base, narrowed by ADR 0169, ADR 0170 and ADR 0203
 - [ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md): animated images repeat for a
-  loop tail of 5 seconds; narrowed by ADR 0205 and ADR 0224
+  loop tail of 5 seconds; narrowed by ADR 0205, ADR 0224 and ADR 0491
 - [ADR 0079](adr/0079-only-listed-containers-are-opened.md): only containers that hold their own
   video are opened
 - [ADR 0080](adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md): what counts as damage in a

@@ -17,7 +17,13 @@ use crate::model::{
 /// and the container. A run that stopped after a time range gives no length.
 pub(crate) fn video(video: &Video, of_a_time_range: bool) -> String {
     let length = video.duration.map(format::time);
+    let analysed = video.loop_duration.map(format::time);
     let measured = match (of_a_time_range, length) {
+        (_, Some(length)) if analysed.is_some() => format!(
+            "{length} long, analysed as a loop over {}, {} measured",
+            analysed.unwrap_or_default(),
+            frames(video.frames)
+        ),
         (false, Some(length)) => format!("{} over {length}", frames(video.frames)),
         (true, Some(length)) => format!("{} measured, file {length} long", frames(video.frames)),
         (false, None) => frames(video.frames),
@@ -63,8 +69,11 @@ pub(crate) fn start_timecode(timecode: &StartTimecode) -> String {
 
 /// The frames from `start` to `end`, the last one included, and their timecodes where the file
 /// states a timecode, such as "timecode 10:00:01:00–10:00:02:24, frames 25–74 (50 frames)".
-/// `None` when the video has no frame rate.
+/// Without a frame rate, the passes of a looping animated image, as [`passes_of`] gives them.
 pub(crate) fn frames_of(start: Time, end: Time) -> Option<String> {
+    if let Some(passes) = passes_of(start, end) {
+        return Some(passes);
+    }
     let (first, last) = (start.frame()?, end.frame()?);
     let frames = format!(
         "frames {first}–{last} ({})",
@@ -74,6 +83,53 @@ pub(crate) fn frames_of(start: Time, end: Time) -> Option<String> {
         (Some(from), Some(to)) => format!("timecode {from}–{to}, {frames}"),
         _ => frames,
     })
+}
+
+/// Where a span that reaches past the first pass of a looping animated image lies in the file,
+/// such as "in the second pass, 0:00.10 to 0:00.50 of the file". `None` for a span in the first
+/// pass, whose times are the file's, and for a file that does not loop.
+pub(crate) fn passes_of(start: Time, end: Time) -> Option<String> {
+    let (first, last) = (start.pass()?, end.pass()?);
+    let (from, to) = (
+        format::time(first.in_the_file()),
+        format::time(last.in_the_file()),
+    );
+    if last.number() == 1 {
+        None
+    } else if first.number() == last.number() {
+        Some(format!(
+            "in the {}, {from} to {to} of the file",
+            pass(last.number())
+        ))
+    } else {
+        Some(format!(
+            "from {from} of the file in the {} to {to} in the {}",
+            pass(first.number()),
+            pass(last.number())
+        ))
+    }
+}
+
+/// The name of pass `number`, counted from 1, such as "second pass" or "27th pass".
+pub(crate) fn pass(number: u64) -> String {
+    const NAMES: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    let name = usize::try_from(number)
+        .ok()
+        .and_then(|number| NAMES.get(number.checked_sub(1)?));
+    if let Some(name) = name {
+        return format!("{name} pass");
+    }
+    let ending = match (number % 10, number % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{number}{ending} pass")
 }
 
 /// A count of frames, for example "1 frame" or "1,250 frames".
@@ -298,17 +354,13 @@ pub(crate) fn stated(condition: &ViewingCondition) -> String {
 /// The time range, what the analysis read before it, and that the verdicts cover it only. Why
 /// the analysis reads before the range:
 /// `docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md`.
-pub(crate) fn time_range(range: TimeRange) -> String {
+pub(crate) fn time_range(range: &TimeRange) -> String {
     format!(
         "{}–{} only{}, read from {}; the verdicts say nothing about the rest of the file, and a \
          check of the whole file can differ in this range",
         format::time(range.from),
         format::time(range.to),
-        if range.ends_at_the_file_end {
-            ", where the file ends"
-        } else {
-            ""
-        },
+        range.end_in_words(),
         format::time(range.from.saturating_sub(range.margin_before))
     )
 }
@@ -458,4 +510,47 @@ fn lower_first(text: &str) -> String {
     chars.next().map_or_else(String::new, |first| {
         first.to_lowercase().chain(chars).collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU64;
+
+    use super::{frames_of, pass};
+    use crate::model::Time;
+
+    /// A time of `hundredths` of a second in a loop whose passes last 0.9 s.
+    fn at(hundredths: u64) -> Time {
+        let time = |hundredths| Time::new(hundredths, NonZeroU64::new(100).expect("not 0"));
+        time(hundredths).in_a_loop_of(time(90))
+    }
+
+    #[test]
+    fn a_span_past_the_first_pass_names_its_pass_and_its_place_in_the_file() {
+        assert_eq!(frames_of(at(10), at(50)), None);
+        assert_eq!(
+            frames_of(at(100), at(140)).as_deref(),
+            Some("in the second pass, 0:00.10 to 0:00.50 of the file")
+        );
+        assert_eq!(
+            frames_of(at(80), at(190)).as_deref(),
+            Some("from 0:00.80 of the file in the first pass to 0:00.10 in the third pass")
+        );
+    }
+
+    #[test]
+    fn passes_have_ordinal_names() {
+        for (number, name) in [
+            (1, "first pass"),
+            (10, "tenth pass"),
+            (11, "11th pass"),
+            (21, "21st pass"),
+            (22, "22nd pass"),
+            (23, "23rd pass"),
+            (112, "112th pass"),
+            (1_000, "1000th pass"),
+        ] {
+            assert_eq!(pass(number), name);
+        }
+    }
 }

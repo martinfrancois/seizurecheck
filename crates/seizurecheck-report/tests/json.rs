@@ -6,8 +6,8 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
     BalancedTransitions, CountEffect, CountLimit, CountStretch, FailureKind, Limit, Number, Report,
-    ReportError, RuleSetKind, UnstatedLength, Verdict, ViewingCondition, Warning, WarningKind,
-    WindowSize,
+    ReportError, RuleSetKind, Time, UnstatedLength, Verdict, ViewingCondition, Warning,
+    WarningKind, WindowSize,
 };
 use support::{
     default_viewing_condition, input, iso, itu, itu_pattern, itu_with_a_pattern_warning, nhk,
@@ -531,11 +531,11 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             "clause": "Annex 1, Guideline 1",
             "start": {
                 "seconds": 0, "numerator": 0, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "end": {
                 "seconds": 6, "numerator": 6, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "area": {
                 "pixels": 2_073_600,
@@ -555,11 +555,11 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
             "kind": "luminance_flash",
             "start": {
                 "seconds": 1, "numerator": 1, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "end": {
                 "seconds": 2, "numerator": 2, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "count": 4,
             "lower_bound": false
@@ -845,11 +845,11 @@ fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
             "frame_rate": {"frames_per_second": 25, "numerator": 25, "denominator": 1},
             "first": {
                 "seconds": 0.36, "numerator": 36, "denominator": 100,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "last": {
                 "seconds": 0.68, "numerator": 68, "denominator": 100,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
         })
     );
@@ -993,9 +993,35 @@ fn a_window_past_the_edge_of_the_frame_keeps_the_whole_window_as_its_region() {
 fn a_report_of_the_whole_file_has_no_time_range() {
     let value = json_value(&example());
 
-    assert_eq!(value["schema_version"], "2.1");
+    assert_eq!(value["schema_version"], "3.0");
     assert!(value["time_range"].is_null());
     assert_eq!(value["video"]["duration"]["seconds"], 10);
+}
+
+#[test]
+fn a_time_in_a_loop_gives_its_pass_and_its_time_in_the_file() {
+    let time =
+        |numerator, denominator| Time::new(numerator, NonZeroU64::new(denominator).expect("not 0"));
+    let pass = |at: Time, length| {
+        let pass = at.in_a_loop_of(length).pass().expect("a pass");
+        let in_the_file = serde_json::to_value(pass.in_the_file()).expect("JSON");
+        (
+            pass.number(),
+            in_the_file["numerator"].as_u64().expect("a number"),
+            in_the_file["denominator"].as_u64().expect("a number"),
+        )
+    };
+    let length = time(90, 100);
+
+    assert_eq!(pass(time(0, 100), length), (1, 0, 100));
+    assert_eq!(pass(time(89, 100), length), (1, 89, 100));
+    assert_eq!(pass(time(90, 100), length), (2, 0, 100));
+    assert_eq!(pass(time(100, 100), length), (2, 10, 100));
+    // Of other denominators: 7/3 s is two passes of 0.9 s and 8/15 s.
+    let (number, numerator, denominator) = pass(time(7, 3), length);
+    assert_eq!(number, 3);
+    assert_eq!(numerator * 15, denominator * 8);
+    assert!(time(1, 1).in_a_loop_of(time(0, 1)).pass().is_none());
 }
 
 /// The example, for the time range from 1 s to 7 s of a file whose length was not measured.
@@ -1023,19 +1049,19 @@ fn a_report_of_a_time_range_says_which_range_and_what_was_read_around_it() {
         serde_json::json!({
             "from": {
                 "seconds": 1, "numerator": 1, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "to": {
                 "seconds": 7, "numerator": 7, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "margin_before": {
                 "seconds": 1.066, "numerator": 1066, "denominator": 1000,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "margin_after": {
                 "seconds": 0, "numerator": 0, "denominator": 1,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
         })
     );
@@ -1120,11 +1146,11 @@ fn names_the_limit_each_failure_of_the_nhk_jba_guideline_breaks() {
                 "type": "relaxed_duration",
                 "since": {
                     "seconds": 0.5, "numerator": 2, "denominator": 4,
-                    "frame": null, "timecode": null
+                    "frame": null, "timecode": null, "pass": null
                 },
                 "until": {
                     "seconds": 2.75, "numerator": 11, "denominator": 4,
-                    "frame": null, "timecode": null
+                    "frame": null, "timecode": null, "pass": null
                 }
             }),
             &serde_json::json!({ "type": "scene_changes" }),
@@ -1286,7 +1312,7 @@ fn gives_what_the_pattern_check_found_in_a_failing_pattern() {
         serde_json::json!({
             "onset": {
                 "seconds": 0, "numerator": 0, "denominator": 30,
-                "frame": null, "timecode": null
+                "frame": null, "timecode": null, "pass": null
             },
             "shortest_period": {
                 "pixels": 9.9375,

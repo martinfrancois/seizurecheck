@@ -179,7 +179,7 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(stderr(&output), "");
     let report = json(&output);
-    assert_eq!(report["schema_version"], "2.1");
+    assert_eq!(report["schema_version"], "3.0");
     assert_eq!(schema_errors(&report), Vec::<String>::new());
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
@@ -2072,7 +2072,7 @@ fn a_window_larger_than_its_field_reads_the_limit_the_field_sets() {
     let summary = stdout(&output);
     let (_, words) = row_of(&summary, "WCAG 2.3.1", "luminance flashes");
     assert!(
-        words.ends_with(", 100% of a 12×9 px window (max 22.222222%)"),
+        words.contains(", 100% of a 12×9 px window (max 22.222222%)"),
         "{summary}"
     );
 }
@@ -2958,6 +2958,122 @@ fn an_animated_image_that_states_it_plays_once_is_still_analysed_as_a_loop() {
     }
 }
 
+/// Writes a GIF that loops for ever, 16 by 8 pixels, whose frames are each of one colour, white
+/// where `true`, for the hundredths of a second given.
+fn write_gif(path: &Path, frames: &[(bool, u8)]) {
+    let mut gif = b"GIF89a\x10\0\x08\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    gif.extend(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\0\0\0");
+    for &(white, hundredths) in frames {
+        gif.extend([0x21, 0xf9, 4, 0, hundredths, 0, 0, 0]);
+        gif.extend(b"\x2c\0\0\0\0\x10\0\x08\0\0");
+        // LZW in codes of 3 bits: 4 clears the table, before it asks for longer codes, and 5 ends.
+        let pair = [4, u8::from(white), u8::from(white)];
+        let codes = std::iter::repeat_n(pair, 64).flatten().chain([5]);
+        let bits: Vec<u8> = codes
+            .flat_map(|code| (0..3).map(move |bit| (code >> bit) & 1))
+            .collect();
+        let data: Vec<u8> = bits
+            .chunks(8)
+            .map(|byte| byte.iter().rev().fold(0, |byte, bit| (byte << 1) | bit))
+            .collect();
+        gif.extend([2, u8::try_from(data.len()).expect("one block")]);
+        gif.extend(data);
+        gif.push(0);
+    }
+    gif.push(0x3b);
+    fs::write(path, gif).expect("the test input is written");
+}
+
+/// Eight frames of 3 s. One showing changes four times at its start and three times at its end, too
+/// few for a failure. The change back to the first frame joins the two into eight within a second.
+const FAILS_AT_THE_SEAM: [(bool, u8); 8] = [
+    (true, 10),
+    (false, 10),
+    (true, 10),
+    (false, 10),
+    (true, 220),
+    (false, 10),
+    (true, 10),
+    (false, 20),
+];
+
+#[test]
+fn a_looping_gif_gives_its_own_length_and_the_pass_of_a_failure() {
+    let path = scratch("a_looping_gif_gives_its_own_length").join("seam.gif");
+    write_gif(&path, &FAILS_AT_THE_SEAM);
+    let html_path = path.with_file_name("seam.html");
+
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), path.as_os_str()]);
+    let shown = seizurecheck(["--html".as_ref(), html_path.as_os_str(), path.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    assert_eq!(report["video"]["duration"]["seconds"], 3);
+    assert_eq!(report["video"]["loop_duration"]["seconds"], 8.6);
+    assert_eq!(report["video"]["duration"]["pass"], Value::Null);
+    let failure = &rule_set(&report, "wcag-2-3-1")["failures"][0];
+    for (time, seconds, in_the_file) in [("start", 3.3, 0.3), ("end", 3.4, 0.4)] {
+        let time = &failure[time];
+        assert_eq!(time["seconds"].as_f64(), Some(seconds), "{failure}");
+        assert_eq!(time["pass"]["number"], 2, "{failure}");
+        assert_eq!(time["pass"]["seconds"].as_f64(), Some(in_the_file));
+    }
+
+    assert_eq!(shown.status.code(), Some(1), "{}", stderr(&shown));
+    let summary = stdout(&shown);
+    let words = summary.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        words.contains("0:03.00 long, analysed as a loop over 0:08.60, "),
+        "{summary}"
+    );
+    assert!(
+        words.contains("in the second pass, 0:00.30 to 0:00.40 of the file"),
+        "{summary}"
+    );
+    let html = fs::read_to_string(&html_path).expect("the HTML report");
+    for words in [
+        "16 x 8 pixels, 0:03.00 long, analysed as a loop to 0:08.60, ",
+        "0:03.30 (second pass, 0:00.30 of the file) to 0:03.40 (second pass, 0:00.40 of the file)",
+    ] {
+        assert!(html.contains(words), "{words}");
+    }
+}
+
+#[test]
+fn a_time_range_of_a_looping_gif_gives_the_length_of_the_file_once_a_whole_pass_was_read() {
+    let path = scratch("a_time_range_of_a_looping_gif").join("seam.gif");
+    write_gif(&path, &FAILS_AT_THE_SEAM);
+
+    for (to, length) in [("0.4", None), ("4", Some(3.0))] {
+        let output = seizurecheck([
+            "--json".as_ref(),
+            "-".as_ref(),
+            "--to".as_ref(),
+            to.as_ref(),
+            path.as_os_str(),
+        ]);
+
+        let video = &json(&output)["video"];
+        assert_eq!(video["duration"]["seconds"].as_f64(), length, "to {to}");
+        assert_eq!(video["loop_duration"], Value::Null, "to {to}");
+    }
+}
+
+#[test]
+fn a_video_has_no_length_of_a_loop_and_its_times_no_pass() {
+    let output = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        fixture("timecode-10h-flash.mov").as_os_str(),
+    ]);
+
+    let report = json(&output);
+    assert_eq!(report["video"]["loop_duration"], Value::Null);
+    let failure = &rule_set(&report, "itu-r-bt1702-3")["failures"][0];
+    assert!(failure["start"]["seconds"].is_number(), "{report}");
+    assert_eq!(failure["start"]["pass"], Value::Null);
+}
+
 #[test]
 fn animated_png_delays_no_time_base_holds_are_listed_as_rounded() {
     // 65,521 and 65,519 are prime, so no time base of 32 bits holds both delays.
@@ -3033,7 +3149,8 @@ fn an_animated_png_frame_that_states_a_delay_of_0_lasts_100_ms() {
     );
     let report = json(&output);
     // A pass of two frames of 100 ms, then the loop tail of 5 s.
-    assert_eq!(report["video"]["duration"]["seconds"], 5.2);
+    assert_eq!(report["video"]["duration"]["seconds"], 0.2);
+    assert_eq!(report["video"]["loop_duration"]["seconds"], 5.2);
     for entry in report["rule_sets"].as_array().expect("a list") {
         let shown = entry["interpretations"]
             .as_array()
@@ -3668,7 +3785,7 @@ fn the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let summary = stdout(&output);
     assert_eq!(summary, PASS_SUMMARY);
-    assert_eq!(summary.lines().count(), 16);
+    assert_eq!(summary.lines().count(), 17);
     // Every line but a web address fits a terminal 100 columns wide.
     for line in summary.lines().filter(|line| !line.contains("https://")) {
         assert!(line.chars().count() <= 100, "{line}");
@@ -3686,7 +3803,8 @@ const PASS_SUMMARY: &str = concat!(
     "✔ Ofcom                pass\n",
     "✔ NHK/JBA              pass\n",
     "\n",
-    "Video        102 frames over 0:05.10, 64×36, no constant frame rate, progressive, apng in apng\n",
+    "Video        0:00.10 long, analysed as a loop over 0:05.10, 102 frames measured, 64×36, no constant\n",
+    "             frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  some flashes on an object that moves across the picture; a pass says nothing about them\n",
@@ -3721,14 +3839,23 @@ const FAIL_SUMMARY: &str = concat!(
     "\n",
     "✘ ITU-R BT.1702-3  fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
     "                                          100% of the frame (max 25%)\n",
+    "                                          from 0:00.35 of the file in the first pass to 0:00.95 in\n",
+    "                                          the sixth pass\n",
     "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
     "                                          100% of the frame (limit 25%); changes no verdict\n",
+    "                                          from 0:00.20 of the file in the first pass to 0:00.95 in\n",
+    "                                          the sixth pass\n",
     "✘ Ofcom            fail  0:00.35–0:05.95  luminance flashes: 7+ transitions a second (max 6),\n",
     "                                          100% of the frame (max 25%)\n",
+    "                                          from 0:00.35 of the file in the first pass to 0:00.95 in\n",
+    "                                          the sixth pass\n",
     "                         0:00.20–0:05.95  warning: flashing near the limits for a long stretch, on\n",
     "                                          100% of the frame (limit 25%); changes no verdict\n",
+    "                                          from 0:00.20 of the file in the first pass to 0:00.95 in\n",
+    "                                          the sixth pass\n",
     "\n",
-    "Video        120 frames over 0:06.00, 64×36, no constant frame rate, progressive, apng in apng\n",
+    "Video        0:01.00 long, analysed as a loop over 0:06.00, 120 frames measured, 64×36, no constant\n",
+    "             frame rate, progressive, apng in apng\n",
     "Screen       assumed 1920×1080 full screen, patterns seen from 3–9 screen heights away\n",
     "             set yours (example): --screen 23in --distance 71cm\n",
     "Not checked  some flashes on an object that moves across the picture; a pass says nothing about them\n",

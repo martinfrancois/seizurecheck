@@ -133,7 +133,8 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
 answer, when you check a [time range](#checking-a-time-range). "Video" gives how many frames
-seizurecheck measured and how long they last, the frame size, the frame rate, whether the frames
+seizurecheck measured and how long they last, for an animated image
+[the lengths of the file and of the loop](#times-of-an-animated-image), the frame size, the frame rate, whether the frames
 are progressive or interlaced and which field comes first, and the codec and the container by
 FFmpeg's names. The frame rate is "no constant frame rate" when the frames do not sit on the grid
 of a rate the file states, and for an animated image, whose frames last as long as each says.
@@ -248,7 +249,9 @@ the JSON report these are `video.frames`, `video.frame_rate`, `video.scan`, `vid
 `video.container` and `video.stream`, the index of the analysed stream in the file.
 Each time in the JSON report also has `frame` and `timecode`, as
 [Timecodes and frame numbers](#timecodes-and-frame-numbers) describes, null where the video has no
-constant frame rate or the file states no timecode. The length of a margin has neither.
+constant frame rate or the file states no timecode, and `pass`, as
+[Times of an animated image](#times-of-an-animated-image) describes, null for a file that does not
+loop. The length of a margin has none of them.
 
 ### The transition-count chart
 
@@ -381,6 +384,22 @@ left out, except in every tenth minute, so the timecode keeps up with the clock.
 frame rate can't count in, such as drop frame at 25 frames a second, is given in the report with
 `frames_per_second` null, and no time gets a timecode. Why:
 [ADR 0437](adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md).
+
+### Times of an animated image
+
+A viewer sees an animated image, such as a GIF, in a loop, so seizurecheck shows it again and again
+for 5 s after its end and analyses all of that
+([ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md)). The report gives the length of the
+file and the length of that loop, such as "0:04.08 long, analysed as a loop over 0:09.12". The file's
+length counts each frame for as long as browsers show it, so it can be longer than the delays in the
+file add up to. The JSON report gives the two in `video.duration` and `video.loop_duration`.
+
+Times count on from the first frame through every pass. A failure or a warning past the first pass
+also says where it lies in the file, such as "in the second pass, 0:00.30 to 0:00.40 of the file".
+Look at the frames there to find what fails. Where the last frame of the file and the first one
+follow each other, a loop can fail although one pass of it does not. The JSON report gives the pass
+of each time in `pass`, with the time in the file.
+Why: [ADR 0491](adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md).
 
 ## When a failure may come from motion
 
@@ -719,7 +738,8 @@ timecode, such as `10:00:03:19`, or `00:01:00;02` in drop frame, counted from th
 [timecode of the first frame](#timecodes-and-frame-numbers), or a frame number with `f` after it,
 such as `94f`, so you can check the frames a failure list gives. Either option can be
 left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
-after the end of the file checks to the end, and the summary says where the file ends. A frame
+after the end of the file checks to the end, and the summary says where the file ends, or for an
+animated image where its loop ends. A frame
 counts as inside the range by the time it starts, the time the reports give it. A timecode or a
 frame number takes in its frame even when the file rounds the frame's time: the range runs from a
 quarter of a frame before the frame of `--from` to just before three quarters of a frame after
@@ -833,7 +853,8 @@ well formed, for example a stream that was cut at a frame boundary or lost a fra
 frame depends on. Such a file decodes without an error, and seizurecheck analyses the frames it has.
 Check the duration and frame count in the report against what you expect: the summary's line
 labelled "Video", the HTML report's "About this report" box, or `video.frames` and
-`video.duration` in the JSON report. For a [time range](#checking-a-time-range) the count is the
+`video.duration` in the JSON report. For an animated image the duration is that of one pass, while
+the count covers [every pass measured](#times-of-an-animated-image). For a [time range](#checking-a-time-range) the count is the
 frames of the range and its margins, not of the whole file.
 
 Where the frames sit on the grid of the stream's frame rate and leave a slot of that grid empty, the
