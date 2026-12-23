@@ -732,6 +732,7 @@ fn every_format_and_codec_under_what_it_reads_is_read() {
         ("vp9-420-8.webm", webm, "vp9"),
         ("prores-422-10.mov", mov, "prores"),
         ("dnxhd-720.mov", mov, "dnxhd"),
+        ("dnxhd-1080-8.mxf", "mxf", "dnxhd"),
         ("dnxhr-lb.mov", mov, "dnxhd"),
         ("mpeg1-program-stream.mpg", "mpeg", "mpeg1video"),
         ("mpeg2-program-stream.mpg", "mpeg", "mpeg2video"),

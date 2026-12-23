@@ -77,7 +77,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | AV1 | MP4 and AVIF, IVF, bare `.obu` |
 | VP8, VP9 | WebM |
 | ProRes, 4444 with alpha included | MOV |
-| DNxHD, DNxHR | MOV |
+| DNxHD, DNxHR, both without 4:4:4 chroma | MOV, MXF, DNxHD in OP-Atom included |
 | DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
 | MPEG-1 | MPEG-PS, AVI, bare |
@@ -89,6 +89,14 @@ hold one picture count here, since the decoder reads them; the command gives the
 | WMV2 | ASF |
 | Sorenson H.263 (FLV1) | FLV |
 | GIF, animated PNG, WebP, PNG | their own files; PNG in Matroska too |
+
+The DNxHD and DNxHR files cover DNxHD at 1280 by 720 with 8 bits and at 1920 by 1080 with 8 and 10
+bits, and DNxHR LB, SQ and HQX with 8 or 10 bits, in BT.709 and one in BT.2020 PQ.
+`crates/seizurecheck-cli/tests/dnxhr.rs` checks two of them from the file to the verdict. DNxHR of
+12 bits has no test file, because FFmpeg's encoder writes none. On ARM64, Apple silicon included, a
+few pixels of DNxHD with 10 bits can come out black where they should be white, at sharp edges near
+the top of the code range
+([issue 954](https://github.com/martinfrancois/seizurecheck/issues/954)).
 
 **Checked by hand.** Clips made with FFmpeg 8.1.2 from its test pattern, each given a verdict:
 
@@ -147,6 +155,8 @@ the light model you expect.
 | AV1 in its Annex B form | Refuses the format: FFmpeg's reader for it is not on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Put the stream in IVF, MP4 or Matroska |
 | A still image | Opens it and gives no verdict: one picture holds no flash | Check the animation or video it comes from |
 | A WebM or Matroska VP8 or VP9 video with transparency | Refuses it: FFmpeg's decoder leaves the transparency out, so a verdict would be about other pictures | Export it as animated WebP or APNG, which seizurecheck reads with their transparency |
+| A DNxHD or DNxHR file that FFmpeg encoded from BT.2020 or BT.601 frames | Refuses it when the container states that matrix: up to version 9.1 FFmpeg's encoder writes BT.709 into the header of every frame, and players differ in which of the two they show ([ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md)) | Encode the source it was made from as ProRes instead: `ffmpeg -i source -c:v prores_ks -profile:v hq output.mov`. A plain conversion of the DNxHD or DNxHR file takes over BT.709. Without the source, where you know that the container is right, set the matrix that the message names for the container again, such as `bt2020nc`, `smpte170m` or `bt470bg`. For `bt2020nc`: `ffmpeg -i input.mov -vf setparams=colorspace=bt2020nc -c:v prores_ks -profile:v hq output.mov`. With another matrix than the container's, a video that fails can pass |
+| DNxHD or DNxHR with 4:4:4 chroma, such as DNxHR 444 | Refuses it: up to version 9.1 FFmpeg's decoder can take Y'CbCr for R'G'B' there and the reverse ([ADR 0485](adr/0485-dnxhd-and-dnxhr-with-whole-chroma-are-refused.md), [issue 896](https://github.com/martinfrancois/seizurecheck/issues/896)) | Export the video from the program that made it in another format, such as ProRes 4444. A conversion of the DNx file with FFmpeg up to version 9.1 can have the wrong colours |
 | Pictures in the memory of a graphics device, or with floating-point samples, samples that are not whole bytes, a Bayer mosaic or CIE XYZ components | Refuses the pixel format by name | Export the video in a common pixel format, such as 8 or 10 bit YUV 4:2:0 |
 
 ## Telling a refusal from damage
