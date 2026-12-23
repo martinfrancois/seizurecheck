@@ -17,6 +17,9 @@ and HLG content with the darker state at 160 cd/m2 or more, Ofcom and ISO count 
 contrast of more than 1/17, the HDR limit of ITU-R BT.1702-3, where this record found no
 transition.
 
+Narrowed by [ADR 0562](0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated
+image without colour tags is read as sRGB also where it stores Y'CbCr.
+
 ## Context and Problem Statement
 
 Every limit seizurecheck checks is a luminance in cd/m2 or a share of a maximum luminance. A video

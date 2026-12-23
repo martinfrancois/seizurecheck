@@ -1184,3 +1184,11 @@ two field pictures each, one of field pictures that no other frame depends on, a
 picture. Its copies in `.ts` and `.mp4` have a packet for each picture. The files whose names start with
 `damaged-h264-field-and-frame-pictures-` lost one field each. FFmpeg drops the frame and logs nothing,
 or a message about a reference picture in the copy that lost the first field of a reference frame.
+
+## Animated images without colour tags
+
+`untagged-flash-lossy.webp`, `untagged-flash-lossless.webp` and `untagged-flash.avif` change ten times
+a second between black and a grey at 0.361 of the range, and state neither primaries nor a transfer
+function. The change is above the limit of 20 cd/m2 on the sRGB curve and below it on a BT.1886
+display. The first and the last store Y'CbCr. The grey of `untagged-darker-flash.avif` is at 0.345: its
+change is below the limit on the sRGB curve and above it in the table that Ofcom gives for television.
