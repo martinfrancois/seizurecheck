@@ -10571,7 +10571,10 @@ impl Level1Certifier {
                                             }
                                             tile_w_idx[tile_nonempty] = w_idx;
                                             tile_mask_idx[tile_nonempty] = tm16_idx;
-                                            tile_cw[tile_nonempty] = eff_cw;
+                                            // The whole word: a pixel that no live
+                                            // origin opposes can still change against
+                                            // an origin that has left.
+                                            tile_cw[tile_nonempty] = cw;
                                             tile_masked_out[tile_nonempty] = masked_out;
                                             tile_cur_red[tile_nonempty] = cur_red_w;
                                             tile_cur_fnr[tile_nonempty] = cur_fnr_w;
@@ -17414,6 +17417,162 @@ mod tests {
             }
         }
         assert!(failing > 100, "{failing} failing analyses");
+        assert!(different.is_empty(), "{different:?}");
+    }
+
+    /// A picture of 256 by `rows` pixels in 8-bit YCbCr at 100 frames a second.
+    /// It holds the first colours for 10 frames and then flashes: each cycle
+    /// shows the four colours of `left` and `right` in turn, each for the
+    /// number of frames that `cycles` gives. Columns of 8 pixels show `left`
+    /// and `right` alternately in every cycle. The rows up to `tops[0]` flash
+    /// with `right` in the even cycles alone, and the rows from there to
+    /// `tops[1]` in the odd ones.
+    fn woven_areas(
+        rows: u32,
+        cycles: &[[usize; 4]],
+        tops: [usize; 2],
+        left: [[u8; 3]; 4],
+        right: [[u8; 3]; 4],
+    ) -> Vec<Frame> {
+        let ycbcr = |rgb: [u8; 3]| {
+            let [r, g, b] = rgb.map(i64::from);
+            // The luma times 10,000 on the scale of the RGB values.
+            let luma = 2_126 * r + 7_152 * g + 722 * b;
+            let byte = |zero: i64, part: i64, whole: i64| {
+                u8::try_from(zero + (2 * part + whole).div_euclid(2 * whole)).expect("8 bits")
+            };
+            (
+                byte(16, 219 * luma, 2_550_000),
+                byte(128, 224 * (10_000 * b - luma), 4_731_780),
+                byte(128, 224 * (10_000 * r - luma), 4_015_740),
+            )
+        };
+        let flashing = cycles.iter().enumerate().flat_map(|(cycle, holds)| {
+            let steps = holds.iter().enumerate();
+            steps.flat_map(move |(step, &frames)| std::iter::repeat_n((cycle, step), frames))
+        });
+        std::iter::repeat_n((0, 0), 10)
+            .chain(flashing)
+            .zip(0_i64..)
+            .map(|((cycle, step), pts)| {
+                let (left, right, still) = (ycbcr(left[step]), ycbcr(right[step]), ycbcr(right[0]));
+                let colour = |row: usize, col: usize| match row {
+                    _ if row < tops[0] => [right, still][cycle % 2],
+                    _ if row < tops[1] => [still, right][cycle % 2],
+                    _ => [left, right][(col / 8) % 2],
+                };
+                make_ycbcr8_frame(
+                    256,
+                    rows,
+                    pts,
+                    100,
+                    Matrix::Bt709,
+                    Range::Narrow,
+                    crate::frame::ChromaSubsampling::Cs420,
+                    |row, col| colour(row, col).0,
+                    |row, col| {
+                        let (_, cb, cr) = colour(row * 2, col * 2);
+                        (cb, cr)
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn woven_areas_that_end_in_the_flashing_fail_on_any_number_of_threads() {
+        // The colour between low and red is a saturated red in the columns of
+        // `right` alone, and near their low colour. In the columns of `left` it
+        // is no saturated red, but near their red. A later low frame is
+        // therefore compared with it to the end for `right`, and a later red
+        // frame for `left`. The other columns change against the frames that are
+        // done after the first rows, so the low frames lost `left` and the red
+        // ones `right`. The top rows flash in turn, so that the rows compared
+        // first don't reach the area limit with seven changes on their own.
+        // The first rise takes 100 ms, so the sampled count misses it, and the
+        // video ends on the frame of the seventh change.
+        let left = [[44, 111, 223], [145, 110, 4], [202, 73, 0], [204, 48, 160]];
+        let right = [[119, 119, 0], [180, 91, 8], [233, 1, 4], [180, 91, 8]];
+        let cycles = [[5, 10, 5, 0], [5, 0, 5, 0], [5, 0, 5, 0], [5, 0, 1, 0]];
+        let frames = woven_areas(32, &cycles, [5, 10], left, right);
+        for rule in [OFCOM_ANNEX_1, ISO_9241_391] {
+            let expected = run_eager(std::slice::from_ref(&rule), &frames);
+            assert_eq!(expected.results[0].verdict, Verdict::Fail);
+            for threads in [1, 4, 8] {
+                let got = run_deferred(&rule, &frames, threads);
+                assert_eq!(
+                    got.results[0].verdict,
+                    Verdict::Fail,
+                    "{} on {threads} threads",
+                    rule.standard
+                );
+                assert_eq!(got, expected, "{} on {threads} threads", rule.standard);
+            }
+        }
+    }
+
+    #[test]
+    fn woven_areas_match_frame_by_frame() {
+        // Colours of about the same luminance.
+        const LOW: [[u8; 3]; 5] = [
+            [98, 124, 6],
+            [119, 119, 0],
+            [0, 134, 0],
+            [115, 115, 115],
+            [44, 111, 223],
+        ];
+        const BETWEEN: [[u8; 3]; 4] = [[145, 110, 4], [180, 91, 8], [204, 48, 160], [173, 92, 92]];
+        const RED: [[u8; 3]; 4] = [[233, 1, 4], [202, 73, 0], [229, 0, 81], [231, 19, 19]];
+        let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % (bound as u64)).expect("fits")
+        };
+        let mut different = Vec::new();
+        let mut failing = 0;
+        for case in 0..60 {
+            let cycles: Vec<[usize; 4]> = (0..6)
+                .map(|_| {
+                    let rise = [below(2), 8 + below(5)][below(2)];
+                    let fall = [below(3), 8 + below(5)][usize::from(below(4) == 0)];
+                    [2 + below(6), rise, 2 + below(6), fall]
+                })
+                .collect();
+            // Several threads share the scan of the larger pictures.
+            let (rows, scale) = [(96, 3), (32, 1), (32, 1)][case % 3];
+            let top = scale * (4 + below(4));
+            let mut left = [[44, 111, 223], [145, 110, 4], [202, 73, 0], [204, 48, 160]];
+            let mut right = [[44, 111, 223], [180, 91, 8], [233, 1, 4], [180, 91, 8]];
+            for column in [&mut left, &mut right] {
+                match below(5) {
+                    0 => column[0] = LOW[below(5)],
+                    1 => column[1] = BETWEEN[below(4)],
+                    2 => column[2] = RED[below(4)],
+                    3 => column[3] = BETWEEN[below(4)],
+                    _ => {}
+                }
+            }
+            let rule = [OFCOM_ANNEX_1, ISO_9241_391][case % 2];
+            let frames = woven_areas(rows, &cycles, [top, 2 * top], left, right);
+            let whole = run_eager(std::slice::from_ref(&rule), &frames);
+            // Half of the videos that fail end on the first frame that fails.
+            let (end, expected) = match whole.results[0].failures.first() {
+                Some(first) if case % 4 < 2 => {
+                    let end = usize::try_from(first.start.frame).expect("a position") + 1;
+                    (end, run_eager(std::slice::from_ref(&rule), &frames[..end]))
+                }
+                _ => (frames.len(), whole),
+            };
+            failing += usize::from(expected.results[0].verdict == Verdict::Fail);
+            let got = run_deferred(&rule, &frames[..end], 4);
+            if got != expected {
+                let verdicts = (expected.results[0].verdict, got.results[0].verdict);
+                different.push((case, rule.standard, verdicts));
+            }
+        }
+        assert!(failing > 30, "{failing} failing analyses");
         assert!(different.is_empty(), "{different:?}");
     }
 }

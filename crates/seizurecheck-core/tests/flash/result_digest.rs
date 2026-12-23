@@ -40,7 +40,7 @@ const PINNED: [(RuleSetId, u32, &str); 6] = [
     ),
     (
         RuleSetId::OfcomAnnex1,
-        5,
+        6,
         "878728406561f542179c734b0784ca30bceb7345072721a789a4c5091bfdc4ba",
     ),
     (
