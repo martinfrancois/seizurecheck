@@ -21,8 +21,11 @@ are marked. The research notes cite these sources row by row with VERIFIED and U
   or quoted in this repository; the docs restate their rules in their own words and cite clause
   numbers only. A second edition is in preparation.
 - **Harding FPA manuals and data sheets** were free downloads from hardingfpa.com (listed below),
-  but the Harding analysis itself is proprietary and unpublished. On 2026-12-07 their
-  addresses answered HTTP 404. The list links a web.archive.org copy where one was found.
+  but the Harding analysis itself is proprietary. What its maker has published about it is the FAQ,
+  the data sheet and the explanatory notes of 2004 below, which define what the analyser of that
+  time did with saturated red, slow changes, motion, noise, extended flashing, text and patterns. On
+  2026-12-07 their addresses answered HTTP 404. The list links a web.archive.org copy where one was
+  found.
 - **Hodgetts, IBC 2014** ([doi 10.1049/ib.2014.0021](https://doi.org/10.1049/ib.2014.0021)) is
   paywalled; it is cited only second-hand, through the Trace paper.
 - **Wilkins, *Visual Stress* (1995, ISBN 0 19 852174 X)** and **Harding and Jeavons,
@@ -94,6 +97,7 @@ These are secondary pages, used only for Q20 context.
 | Wilkins, Darby, Binnie 1979, Brain 102:1 ([doi 10.1093/brain/102.1.1](https://doi.org/10.1093/brain/102.1.1), [PubMed 106922](https://pubmed.ncbi.nlm.nih.gov/106922)) | Spatial frequency, contrast, isoluminant red/green, orientation, pattern size and the share of visual cortex (full text, read 2026-12-07) |
 | Binnie, Findlay, Wilkins 1985 ([doi 10.1016/0013-4694(85)91065-x](https://doi.org/10.1016/0013-4694(85)91065-x), [PubMed 2408857](https://pubmed.ncbi.nlm.nih.gov/2408857)) | Oscillating, phase-reversing and drifting gratings, with the probability per patient (full text, read 2026-12-07) |
 | Wilkins, Emmett, Harding 2005, Epilepsia 46(8) ([DOI](https://doi.org/10.1111/j.1528-1167.2005.01405.x)) | Pattern risk curve, area, luminance, duration, motion (full text) |
+| Harding and Harding 2010, Applied Ergonomics 41(4) ([doi 10.1016/j.apergo.2008.08.005](https://doi.org/10.1016/j.apergo.2008.08.005)) | Drifting and reversing gratings, broadcast guidelines (full text, read 2026-12-23) |
 | Harding et al. 2005 consensus guidelines ([DOI](https://doi.org/10.1111/j.1528-1167.2005.31305.x)) | Consensus flash and pattern wording; 0.006 sr |
 | Fisher et al. 2005 review ([DOI](https://doi.org/10.1111/j.1528-1167.2005.31405.x)) | Frequency range 1 to 65 Hz; pattern facts |
 | Fisher et al. 2022 ([DOI](https://doi.org/10.1111/epi.17175), [Essex repository](https://repository.essex.ac.uk/34275/1/Epilepsia%20-%202022%20-%20Fisher%20-%20Visually%20sensitive%20seizures%20An%20updated%20review%20by%20the%20Epilepsy%20Foundation.pdf#page=16)) | Frequency range 3 to 60 Hz (page 16); a misattribution of the Wilkins proposal to UK and Japanese rules (page 17) |
@@ -146,6 +150,7 @@ therefore comes from the primary texts and the test definitions, never from the 
 | HardingFPA-X User's Manual: no capture on web.archive.org under hardingfpa.com (checked 2026-12-07) | 4.0, read 2026-11-13 | Scene changes, frame rates, warnings |
 | HardingFPA Viewer User's Manual: no capture on web.archive.org under hardingfpa.com (checked 2026-12-07) | 3.10.0, read 2026-11-13 | Report format |
 | [Harding analysis algorithms data sheet](https://web.archive.org/web/20240810221633/https://www.hardingfpa.com/assets/Downloads/WEB%20Harding%20Data%20Sheets_Analysis%20Algorithms.pdf) | V3.4, archived copy of 2024-08-10 | "robust to motion" claim |
+| Cambridge Research Systems, [Guidelines on Flashing Images and Regular Patterns in Television: Explanatory Notes](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf) | 6 pages, file dated 2004-11-30, archived copy of 2005-05-12, read 2026-12-23 | The maker's definitions for the Harding FPA of that time: slow changes and saturated red (section 3), extended flashing (section 2), motion compensation (section 3.1.1 ii), connected regions (3.1.1 i), the band of 0.5 to 6 cycles per degree, text, checkerboards and moving patterns (section 5) |
 | Harding FAQ: how to interpret results, [question 3](https://www.hardingfpa.com/technical-support/how-to-interpret-hardingfpa-results/#Q3) and [question 19](https://www.hardingfpa.com/technical-support/how-to-interpret-hardingfpa-results/#Q19) | read 2026-11-13 | Pixel-level transitions (3), extended flash (19) |
 | [Tektronix Cerify user manual](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122) | 7.7, read 2026-12-03 and 2026-12-23 | Red share and extended failure stated for the Harding engine it licenses, line crop for VITC |
 | [ASA adjudication on a Dolce & Gabbana television advertisement](https://web.archive.org/web/20081122223606/http://www.asa.org.uk/asa/adjudications/Public/TF_ADJ_42945.htm) | 1 August 2007, not upheld; archived copy, read 2026-12-23 | Ofcom on the Harding test's extended failure and on the lack of agreed limits |

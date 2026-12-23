@@ -49,7 +49,7 @@ flashes follow within a second. The rule texts limit those two things, and none 
 change hit the same pixels. The ISO text was not at hand, only this project's digest of it. Trace's
 lists pass areas lit in turn that share at most 37% of the smaller area. Two successive changes of
 this patch share 70% or more. Harding FPA counts each pixel after it has compensated for motion, but does
-not publish how, so its method points neither way. Two short searches found no study of a flash that moves
+not publish how it finds the motion, so its method points neither way. Two short searches found no study of a flash that moves
 over the retina. With no published source to decide, the stricter reading applies. What made the frames,
 a lamp or a sliding sheet, does not reach the eye and has no part in the verdict.
 

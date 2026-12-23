@@ -29,7 +29,9 @@ Published values:
   ran a 2D DFT on blocks of 16 x 16 pixels of a standard-definition picture, and its authors call
   their values in-house and empirical.
 - EA IRIS has no limit in degrees. It drops shapes smaller than 0.155% of the frame.
-- Harding FPA publishes no limit.
+- Harding FPA's current documents give no limit. Its maker's [explanatory notes of
+  2004](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf),
+  found on 2026-12-23, count stripes of 0.5 to 6 cycles per degree on a screen 10 degrees wide.
 
 ## Decision Drivers
 
@@ -50,21 +52,22 @@ Published values:
 ## Decision Outcome
 
 Chosen option: "0.41 to 18.5 cycles per degree, the range where the risk curve of Wilkins 2005
-is above zero", because it is the one published statement of which stripe widths carry risk,
-and it is the widest of the published ranges.
+is above zero", because it is the one published curve of risk by stripe width, and
+it is the widest of the published ranges.
 
-Deciding steps. Steps 1a and 1b have nothing: no standard and no test video states a width.
-Step 1c gives no single value. Of the three tools with a published description, NHK's detector
-looked at 0.5 to 4 cycles per degree, IRIS has no range in degrees, and Harding FPA publishes
-none. Two tool makers that disagree are no answer, and NHK's authors call their values in-house
+Deciding steps. Steps 1a and 1b have nothing: no standard and no test video states a width. Step 1c
+gives no single value. Of the three tools with a published description, NHK's detector looked at 0.5
+to 4 cycles per degree, IRIS has no range in degrees, and the maker of the Harding FPA gave 0.5 to 6
+in 2004. Two tool makers that disagree are no answer, and NHK's authors call their values in-house
 and empirical. Step 1d answers with the risk curve.
 
-Step 2 then compared the two published ranges. It ran on sampled frames of the 23 clips of the
+Step 2 then compared the curve's band with NHK's. It ran on sampled frames of the 23 clips of the
 reference media that could be decoded: every fourth frame, each on its own, without the time on
 screen. The largest pattern is 1.17% of the frame with the curve's band and 1.07% with
 NHK's, far below the lower area limit of 25%, so no verdict can differ. No full run was made
 with NHK's band. With no difference in verdicts the stricter value applies, which is the wider
-band. The numbers are in the [pattern prototype](../research/pattern-prototype.md#band).
+band. The numbers are in the [pattern prototype](../research/pattern-prototype.md#band). The band of
+the 2004 notes was found later and was not run. It contains NHK's band and lies inside the curve's.
 
 Pixels to degrees:
 

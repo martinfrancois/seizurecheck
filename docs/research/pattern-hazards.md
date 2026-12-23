@@ -43,6 +43,7 @@ The two disagree on drifting patterns: Harding's consensus allows 8 pairs, Wilki
 | Tool | Finding | Status |
 |---|---|---|
 | Harding FPA HD User's Manual 3.0.0 (a copy downloaded from Harding's site during the research, not in this repo; the [HD manual 3.6.0](https://web.archive.org/web/20261101001300/https://www.hardingfpa.com/assets/Downloads/HardingFPA-HD-Users-Manual.pdf) is public as an archived copy of 2026-11-01) | "Spatial mask data only appears for stationary, regular patterns ... Any spatial patterns which drift, or are not regular, or do not persist ... are excluded". Under Ofcom, patterns may "persist for up to half a second". Reports area % and contrast in cd/m2. Its example: 50 cd/m2 contrast "(limit 20 cd/m2)" and 46% area "(limit 40%)", passed because camera motion makes it exempt. Text or foreground objects "may cause the system to see fewer than 6 light-dark bars". It has a "pattern regularity limit" with no value given, and video is "analysed in 16:9 format". No mode-specific pattern rules are documented for ITU or Japan | VERIFIED |
+| [Explanatory notes of the Harding FPA's maker](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf), 2004, section 5 | A harmful pattern has light and dark stripes that clearly repeat, at 0.5 to 6 cycles per degree on a screen 10 degrees wide, for at least 0.5 s. Any light share and any profile count. Accepted are text in a standard font, elements on a square grid such as checkerboards, and patterns that flow smoothly. 10 degrees across a 4:3 screen is a distance of about 7.6 picture heights (our arithmetic). Whether the current version still uses the band is not published | VERIFIED, read 2026-12-23 |
 | EA IRIS [`PatternDetection.cpp`](https://github.com/electronicarts/IRIS) (version 1.1.0) | Off by default (`PatternDetectionEnabled: false`). Steps: downscale 50% if width > 480; min-max normalise luminance to 8 bit; FFT; Otsu threshold on the log power spectrum; zero the peaks except a radius-5 disc around DC; inverse FFT; pixels where the original differs from the reconstruction by more than 50/255 form the pattern mask, which must cover at least 10% of the frame. Contours smaller than 0.155% of the frame are dropped; contours are grouped by `matchShapes` < 0.7; the largest group's size is the stripe count. Area is the minimum rotated bounding box of that group, compared at ≥25% for all motion types. Light luminance must be ≥0.25 relative. Fails after 0.5 s. It has no motion classification, no 40% stationary case, no 20 cd/m2 or 160 cd/m2 test, and the configured `RelativeDarkLuminanceThreshold` is never used | VERIFIED (source read) |
 | PEAT ([user guide](https://trace.umd.edu/photosensitive-epilepsy-analysis-tool-peat-user-guide/)) | Flash only, no pattern analysis. Fisher 2022: "The Harding FPA additionally evaluates patterns" | VERIFIED |
 | BATON, Venera, Vidchecker, Tektronix | BATON claims "pattern analysis conforming to ITU-R BT.1702" with no method published. Venera uses the CRS (Harding) engine. Vidchecker has marketing text only. Tektronix has a patent mentioning "20 nit" bar patterns | VERIFIED |
@@ -98,13 +99,14 @@ launch, with no regulator involved.
 | Area | 25% if changing, 40% if stationary, or 0.006 sr at the minimum viewing distance | Ofcom; Harding 2005 |
 | Duration | 0.5 s (proposals, ISO draft, Harding FPA, IRIS); Ofcom itself has none | Wilkins 2005, ISO draft clause 5.3.1, which is 5.3 d) in ISO 9241-391:2016 |
 | Motion | Oscillating is most provocative, drifting least; about a 2x risk ratio | Binnie 1985; Wilkins 2005 |
-| Orthogonal structure and checkerboards | Lower risk; the only rule-type statement is a note to ISO draft clause 5.3.1, note 2 to 5.3 in ISO 9241-391:2016 | Wilkins 1979, 2005; ISO draft |
+| Orthogonal structure and checkerboards | Lower risk; the rule-type statements are a note to ISO draft clause 5.3.1, note 2 to 5.3 in ISO 9241-391:2016, and the 2004 notes of the Harding FPA's maker, which accept elements on a square grid ([section 3](#3-tools)) | Wilkins 1979, 2005; ISO draft; the maker's notes |
 
 Five parameters have no published value at all:
 
 - Regularity: Harding has a regularity limit but does not publish it.
 - Stripe definition beyond 3 cd/m2: nothing more specific exists.
-- Duty cycle and waveform: *Visual Stress* gives measurements but no cutoff. Each light share
+- Duty cycle and waveform: *Visual Stress* gives measurements but no cutoff, and the notes of 2004
+  in section 3 set no limit. Each light share
   tested, from 20% to 80%, provoked a response, and sine stripes provoke too (row above).
 - Area measurement method: no source says whether to use a bounding box, a mask, or summed stripe
   area.

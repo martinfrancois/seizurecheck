@@ -30,8 +30,9 @@ What it found (18:40:39 UTC):
   Check repeat the standard's sentence. The UK DPP list has no red criterion. A later finding of
   2026-12-03 corrects the first sentence: the PSE section of the manual of Tektronix Cerify, which
   licenses the Harding engine, defines a saturated red as red exceeding 80% of the total colour
-  content, and gives no colour-difference threshold
-  ([Cerify user manual 7.7, page 110](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)).
+  content, and gives no colour-difference threshold ([Cerify user manual 7.7, page
+  110](https://download.tek.com/manual/Cerify-Automated-Video-Content-Verification-System-User-Manual-V7.7.pdf#page=122)).
+  The maker of the Harding FPA published a rule in 2004, found on 2026-12-23 (More Information).
 - No open-source tool implements the ISO rule. IRIS and two smaller tools use the WCAG 2.0
   formula; FFmpeg's filter and Apple's flash reduction have no red rule. PEAT's user
   guide prints the formula too, but PEAT 1.6 does not count every red flash the formula counts ([martinfrancois's runs of
@@ -142,6 +143,13 @@ A red flash is a change of more than 20 in (R − G − B) × 320, counted when 
   definitions](../research/red-flash-definitions.md).
 - Second-hand only: a 2014 IBC paper by Harding's maker reportedly says they use the 0.8 share "in
   the absence of a specific definition". The paper is paywalled and was not read.
+- First-hand, found on 2026-12-23: the maker's [explanatory notes of
+  2004](https://web.archive.org/web/20050512043123/http://hardingfpa.co.uk:80/documents/explanatory_notes.pdf),
+  section 3, ask for a red share of at least 0.8 and a change of at least 20 in (R − G − B) x 1.6 on
+  a scale of 0 to 200. Factor and scale match the WCAG 2.0 formula. The notes apply them to the
+  "gamma corrected" signal, without saying whether that means encoded or linear values, and WCAG 2.0
+  to linear values. The choice stands, because the number of another standard and Trace's test
+  videos come before a tool maker's reading.
 - The Trace paper contradicts itself on Harding's red analysis (its text excludes orange and purple,
   its Table 5 lists reddish orange and magenta as qualifying) and calls the 0.8 share "likely
   conservative for darker reds".
