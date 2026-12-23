@@ -17,6 +17,7 @@ mod presentation;
 mod progress;
 mod quantity;
 mod run;
+mod self_test;
 mod stills;
 mod summary;
 mod terminal;

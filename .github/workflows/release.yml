@@ -99,6 +99,13 @@ jobs:
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath $folder -Force
           cargo xtask smoke-test --program (Join-Path $folder "$($archive.BaseName)/seizurecheck.exe")
 
+      - name: Run the self-test of the executable from the ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Get-Item dist/seizurecheck-*-x86_64-pc-windows-msvc.zip
+          & "$env:RUNNER_TEMP/seizurecheck-zip/$($archive.BaseName)/seizurecheck.exe" --self-test
+
       - name: Keep the archives for the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

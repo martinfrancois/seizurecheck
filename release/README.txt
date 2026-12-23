@@ -88,7 +88,8 @@ What this archive holds
                       the program
   README.txt          this file
   LICENSE             seizurecheck's licence, Apache-2.0
-  NOTICE              seizurecheck's notices
+  NOTICE              seizurecheck's notices, with the licence of the Trace
+                      Center's clips in the program's self-test
   THIRD-PARTY.txt     the licences of the Rust crates in the program
   ffmpeg/BUILD-INFO   the FFmpeg version, its configure flags, the URL and
                       SHA-256 of each source archive, and the build commands

@@ -356,7 +356,11 @@ fn a_suggestion_does_not_show_incomplete_or_conflicting_options() {
 
 #[test]
 fn a_suggestion_for_a_standalone_flag_takes_no_file() {
-    for (typo, flag) in [("--hel", "--help"), ("--versio", "--version")] {
+    for (typo, flag) in [
+        ("--hel", "--help"),
+        ("--versio", "--version"),
+        ("--self-tes", "--self-test"),
+    ] {
         let output = seizurecheck_as_given([typo]);
         assert_eq!(output.status.code(), Some(3));
         let message = stderr(&output);

@@ -520,6 +520,12 @@ interpretations: synthetic threshold tests, real broadcasts with a documented ou
 ordinary footage known to be harmless.
 _Avoid_: Corpus, test data, golden set
 
+**Self-test**:
+The check `seizurecheck --self-test` makes of the program itself: whether this copy, on this
+machine, gives the expected verdict in each case. A case is one of the short clips of the reference
+set that are built into the program, under one rule set. It says nothing about any other video.
+_Avoid_: Self-check, diagnosis, health check
+
 **Footage finding**:
 A written-down difference between the verdict a clip of real footage is expected to get and the
 one seizurecheck gives it, or a clip that gets no verdict, with what is on screen and the issue that

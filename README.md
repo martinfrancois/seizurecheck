@@ -243,6 +243,7 @@ seizurecheck --json report.json --html report.html video.mp4
 seizurecheck --json - video.mp4 > report.json            # JSON in place of the summary
 seizurecheck --from 5:00 --to 5:20 film.mov              # only that time range
 seizurecheck --threads 4 video.mp4                       # analyse on 4 threads, same verdicts
+seizurecheck --self-test                                 # does this copy give the reference verdicts here?
 ```
 
 To check many files, [run it over a folder](docs/reading-the-output.md#check-a-folder-of-files). To
@@ -293,10 +294,12 @@ check uploads in a service, [read the exit code and the report](docs/automatic-p
 | `--color <WHEN>` | `auto` colours the summary when standard output is a terminal and `NO_COLOR` is unset or empty; `always` or `never` decide it. A verdict is a symbol and a word either way. |
 | `-h`, `--help` | Print help. With a file, exit with code 3 ([ADR 0106](docs/adr/0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)). |
 | `-V`, `--version` | Print the name and version. Use alone. |
+| `--self-test` | Check the short reference clips built into the program and say whether each gives its expected verdict on your machine. Use alone ([what it shows](docs/reading-the-output.md#the-self-test)). |
 
 ### Exit codes
 
-The codes of a run that checks a file. With 2 and 3, standard error says why:
+The codes of a run that checks a file. With 2 and 3, standard error says why.
+[The self-test](docs/reading-the-output.md#the-self-test) has codes of its own.
 
 | Code | Meaning |
 | --- | --- |
@@ -397,6 +400,9 @@ To tell:
   report digests on [55 public footage checks](https://github.com/martinfrancois/seizurecheck/pull/631#issuecomment-7565443522).
   The main macOS run covered 53. A [separate run](https://github.com/martinfrancois/seizurecheck/actions/runs/48353993795)
   checked the two 4K files on both Apple silicon and Intel.
+- **Your copy on your machine.** `seizurecheck --self-test` checks reference clips built into the
+  program, without a network, and says whether each gives its expected verdict
+  ([what it shows](docs/reading-the-output.md#the-self-test)).
 - **Breaking changes until 1.0.0.** Any minor release may change options, the report, the exit
   codes or the library; the changelog lists each change and what to do instead
   ([ADR 0357](docs/adr/0357-breaking-changes-stay-allowed-until-1-0-0.md)).
@@ -408,6 +414,8 @@ To tell:
   [LGPL 2.1 or later](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html). Its source with
   the changes is on the [FFmpeg build used in v0.1.0](https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/v9.0.3-3), and you
   can [build seizurecheck with a changed FFmpeg](docs/releasing.md#build-with-a-changed-ffmpeg).
+- The self-test's clips from the Trace Center's test media: BSD 3-Clause, with the text in
+  [NOTICE](NOTICE).
 - Each archive lists the other code it ships and its licences in `THIRD-PARTY.txt` and `ffmpeg/licenses/`.
 
 ## Contributing

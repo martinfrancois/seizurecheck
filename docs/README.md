@@ -539,6 +539,8 @@ The program:
   ADR 0356, ADR 0413, ADR 0520 and ADR 0521
 - [ADR 0521](adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): exit
   code 2 for a refused file and 3 for a run that could not finish
+- [ADR 0551](adr/0551-the-self-test-runs-the-program-on-encoded-reference-clips.md): the self-test
+  runs the program itself on encoded clips of the reference set that are built into it
 - [ADR 0550](adr/0550-the-pipeline-example-is-a-node-program-that-reads-standard-output.md): the
   example of the pipeline page is a Node program that reads the report from standard output, and
   lets only a pass with nothing left to read through without a person

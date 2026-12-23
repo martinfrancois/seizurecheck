@@ -94,6 +94,7 @@ portable_checks() {
     ci/passed-run.sh ci/docs-only.sh ci/version-only.sh ci/check-parts.sh ci/tests/gh ci/tests/*.bats \
     docs/demo/clips.sh docs/demo/record.sh docs/demo/session.sh release/install.sh \
     crates/seizurecheck-decode/tests/fixtures/generate.sh \
+    crates/seizurecheck-cli/self-test/generate.sh \
     crates/seizurecheck-testgen/vendor/update-pse-test-media.sh ci/macos-footage.sh
   step bats ci/tests
 }

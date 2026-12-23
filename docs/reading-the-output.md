@@ -922,6 +922,45 @@ WCAG 2.3.1. Under all six rule sets the estimate is about 31.7 GB, and the analy
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
 
+## The self-test
+
+`seizurecheck --self-test` shows whether the copy you installed gives the reference verdicts on your
+machine. It needs no video and no network, and it took about half a minute on a busy desktop
+machine:
+
+```console
+$ seizurecheck --self-test
+Self-test: 72 of 72 cases gave the expected verdict.
+```
+
+The program holds 26 clips, each shorter than two seconds. It writes each to a temporary file and
+checks it as it checks your files, from the decoder to the exit code. A case is the verdict on one
+clip under one rule set. The clips are
+
+- 20 videos of the [Trace Center's test media](https://github.com/traceRERC/pse-test-media), with
+  the verdicts its lists give under WCAG 2.3.1, ITU-R BT.1702, Ofcom, ISO 9241-391 and the Trace
+  Center 2024 proposal. Most lie close to a limit, on the area, the brightness, the colour or the
+  number of flashes;
+- 6 clips of still stripes from seizurecheck's own test set, on both sides of the limits on the
+  number, the area and the contrast of the stripes under ITU-R BT.1702, Ofcom, ISO 9241-391 and
+  NHK/JBA.
+
+The rule sets are not all tested on the same limits:
+
+- WCAG 2.3.1 is tested on the number and the area of luminance flashes only. The Trace Center's
+  lists have no red flash for it.
+- NHK/JBA is tested on stripes only, because no published list gives verdicts on flashes for it.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every case gave the expected verdict. |
+| 1 | At least one case did not. The lines below the count name it. Do not rely on the verdicts of this copy on this machine, and [report it](https://github.com/martinfrancois/seizurecheck/issues). |
+| 3 | The self-test could not finish, for example because the folder for temporary files takes no file or a check needs more memory than the system has available. It does not show that this copy gives the reference verdicts. The lines below the count name each clip that was not checked. If they say that the check of a clip ended with a signal or another code and memory was not short, [report it](https://github.com/martinfrancois/seizurecheck/issues). |
+
+With code 0, this copy gave the reference verdict in each of these cases on your machine. That says
+nothing about any video of yours, about a limit that no clip tests, or about formats that no clip
+has, such as HDR, interlaced video or a codec other than H.264.
+
 ## Damaged and cut files
 
 seizurecheck refuses a file in which the decoder finds damage. Some damage leaves a file that is still

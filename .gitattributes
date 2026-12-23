@@ -5,3 +5,6 @@
 
 # Decoder fixtures are compared byte for byte, the two text files among them too.
 crates/seizurecheck-decode/tests/fixtures/media/** binary
+
+# The clips built into the program for its self-test.
+crates/seizurecheck-cli/self-test/*.mp4 binary
