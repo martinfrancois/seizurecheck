@@ -15,6 +15,7 @@ use crate::flash::counting::{
     WithRuns,
 };
 use crate::flash::detection::Direction;
+use crate::flash::map::{MapFrame, Tally};
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
 use crate::rule_set::{
@@ -53,6 +54,18 @@ pub(super) struct Arrival {
     /// The oldest frame within the merge interval before this frame, when
     /// the stage merges fast flashes.
     pub(super) merge_from: Option<FrameNumber>,
+}
+
+impl Arrival {
+    /// The frame `number`, which arrived like this, as a map of the flashes
+    /// takes it.
+    fn on_the_map(&self, number: FrameNumber, gate: Gate) -> MapFrame {
+        MapFrame {
+            number,
+            window_from: self.window_from,
+            reported: gate.reports(self.at),
+        }
+    }
 }
 
 /// An admission rule in pixels of the frame. Two rule sets share a counting
@@ -280,9 +293,18 @@ pub(super) struct CountingStage {
     /// The buffers the admission rule works in, the stage's own so that the
     /// stages admit and count a frame at the same time.
     scratch: Scratch,
+    /// Adds up where the admitted transitions lie, on one stage of each
+    /// detection and admission rule, when the analysis maps the flashes.
+    pub(super) tally: Option<Tally>,
 }
 
 impl CountingStage {
+    /// The transitions the stage admits, which every stage with the same key
+    /// admits too.
+    pub(super) fn admits(&self) -> (Detection, AdmissionRule) {
+        (self.detection, self.admission)
+    }
+
     /// Whether this stage admits every transition directly without spatial filtering or gating.
     pub(super) fn is_admit_all(&self) -> bool {
         matches!(self.admitter, Admitter::All)
@@ -309,6 +331,9 @@ impl CountingStage {
         self.twin_detached = Vec::new();
         self.twin_band_synced = Vec::new();
         self.counter.release_pass1_buffers();
+        if let Some(tally) = &mut self.tally {
+            tally.release_runs();
+        }
     }
 
     /// Returns whether a `FinePattern` admitter has dropped any pixel so far.
@@ -465,59 +490,52 @@ impl CountingStage {
 
     fn finish_counting(
         &mut self,
-        number: FrameNumber,
-        arrival: Arrival,
-        has_transitions: bool,
+        decided: Waiting,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
+        gate: Gate,
         bands: &Bands,
     ) -> Counted {
+        let Waiting {
+            number,
+            arrival,
+            has_transitions,
+        } = decided;
+        let to_record = self.fused_recorded_frame != Some(number);
+        let to_map = self
+            .tally
+            .as_ref()
+            .is_some_and(|tally| !tally.has_taken(number));
         // A frame without a transition changes no run.
-        if has_transitions && self.fused_recorded_frame != Some(number) {
-            let (admitted, band_any) = match &self.admitter {
-                Admitter::All => match self.detection {
-                    Detection::Luminance(index) => {
-                        let stage = &detections[detection_for(detections, index)];
-                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
-                    }
-                    Detection::Red(index) => {
-                        let stage = &red_detections[index];
-                        (stage.frame_transitions().of_pixels, stage.band_any_slice())
-                    }
-                },
-                Admitter::FinePattern { .. } => {
-                    let band_any = match self.detection {
-                        Detection::Luminance(index) => {
-                            detections[detection_for(detections, index)].band_any_slice()
-                        }
-                        Detection::Red(index) => red_detections[index].band_any_slice(),
-                    };
-                    let slice = if self.admitted_from_detection {
-                        match self.detection {
-                            Detection::Luminance(index) => {
-                                detections[detection_for(detections, index)]
-                                    .frame_transitions()
-                                    .of_pixels
-                            }
-                            Detection::Red(index) => {
-                                red_detections[index].frame_transitions().of_pixels
-                            }
-                        }
-                    } else {
-                        self.admitted.as_slice()
-                    };
-                    (slice, band_any)
+        if has_transitions && (to_record || to_map) {
+            let detected = match self.detection {
+                Detection::Luminance(index) => {
+                    detections[detection_for(detections, index)].frame_transitions()
                 }
+                Detection::Red(index) => red_detections[index].frame_transitions(),
+            };
+            let (admitted, band_any) = match &self.admitter {
+                Admitter::All => (detected.of_pixels, detected.band_any),
+                Admitter::FinePattern { .. } if self.admitted_from_detection => {
+                    (detected.of_pixels, detected.band_any)
+                }
+                Admitter::FinePattern { .. } => (self.admitted.as_slice(), detected.band_any),
                 Admitter::SynchronyGate(_) => (self.admitted.as_slice(), None),
             };
-            self.counter.record(
-                admitted,
-                band_any,
-                number,
-                arrival.window_from,
-                arrival.merge_from,
-                bands,
-            );
+            if to_map && let Some(tally) = &mut self.tally {
+                let frame = arrival.on_the_map(number, gate);
+                tally.take_each(admitted, band_any, frame, bands);
+            }
+            if to_record {
+                self.counter.record(
+                    admitted,
+                    band_any,
+                    number,
+                    arrival.window_from,
+                    arrival.merge_from,
+                    bands,
+                );
+            }
         }
         self.counter
             .count_iso_starts(number, arrival.window_from, has_transitions);
@@ -576,13 +594,10 @@ impl CountingStage {
         frame: FrameSize,
         detections: &[DetectionStage],
         red_detections: &[RedDetectionStage],
+        gate: Gate,
         bands: &Bands,
     ) -> Option<Counted> {
-        let Waiting {
-            number,
-            arrival,
-            has_transitions,
-        } = match &mut self.admitter {
+        let decided = match &mut self.admitter {
             Admitter::All | Admitter::FinePattern { .. } => self.waiting.take(),
             Admitter::SynchronyGate(gate) => gate
                 .next_decided(ended, frame, &mut self.scratch, &mut self.admitted, bands)
@@ -592,14 +607,7 @@ impl CountingStage {
                     has_transitions,
                 }),
         }?;
-        Some(self.finish_counting(
-            number,
-            arrival,
-            has_transitions,
-            detections,
-            red_detections,
-            bands,
-        ))
+        Some(self.finish_counting(decided, detections, red_detections, gate, bands))
     }
 
     /// Returns this stage's [`SynchronyGate`] when it uses one.
@@ -666,6 +674,19 @@ type PackedBalanceBands<'a> = (
     &'a [Option<PackedBandBits>],
     Option<&'a [Option<PackedBandBits>]>,
 );
+
+/// The transitions of each band an admission rule kept: those of `filtered`
+/// where it dropped some, and `packed` elsewhere.
+fn kept_bands<'a>(
+    packed: &'a [Option<PackedBandBits>],
+    filtered: &'a [Option<PackedBandBits>],
+) -> Vec<Option<&'a PackedBandBits>> {
+    packed
+        .iter()
+        .zip(filtered)
+        .map(|(packed, filtered)| filtered.as_ref().or(packed.as_ref()))
+        .collect()
+}
 
 /// Packed WCAG luminance transitions passed into `advance_phase2_admitted_stages`.
 pub(super) type PackedWcagInput<'a> = (
@@ -1355,6 +1376,7 @@ impl Analyzer {
             twin_detached: Vec::new(),
             twin_band_synced: Vec::new(),
             scratch: Scratch::default(),
+            tally: None,
         });
         self.refresh_countings_for_cache();
         self.countings.len() - 1
@@ -2021,7 +2043,8 @@ impl Analyzer {
                         bands,
                     );
                 }
-                let first = stage.count_next(false, frame, detections, red_detections, bands);
+                let first =
+                    stage.count_next(false, frame, detections, red_detections, self.gate, bands);
                 if first.is_none()
                     || blocked[index]
                     || targets.is_empty()
@@ -2062,6 +2085,7 @@ impl Analyzer {
                         self.frame,
                         &self.detections,
                         &self.red_detections,
+                        self.gate,
                         &self.bands,
                     );
                 }
@@ -2193,9 +2217,9 @@ impl Analyzer {
         }
         let (frame, detections, red_detections) =
             (self.frame, &self.detections, &self.red_detections);
-        let bands = &*self.bands;
+        let (gate, bands) = (self.gate, &*self.bands);
         let first = bands.run(self.countings.iter_mut().collect(), |stage| {
-            stage.count_next(ended, frame, detections, red_detections, bands)
+            stage.count_next(ended, frame, detections, red_detections, gate, bands)
         });
         self.take_counted(first, ended);
     }
@@ -2383,6 +2407,11 @@ impl Analyzer {
                             if let Admitter::FinePattern { dropped, .. } = &mut stage.admitter {
                                 *dropped |= out.dropped_any;
                             }
+                            if let Some(tally) = &mut stage.tally {
+                                let kept = kept_bands(packed, &out.filtered_bands);
+                                let frame = arrival.on_the_map(number, self.gate);
+                                tally.take_packed(&[(frame, kept)], &self.bands);
+                            }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
                             admitted_gradual_by_ci[ci] = out.admitted_gradual;
@@ -2476,6 +2505,9 @@ impl Analyzer {
                                 &self.bands,
                             );
                             stage.fused_recorded_frame = Some(number);
+                            if let Some(tally) = &mut stage.tally {
+                                tally.take_sparse(events, arrival.on_the_map(number, self.gate));
+                            }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
                             admitted_sampled_by_ci[ci] = true;
@@ -2536,6 +2568,11 @@ impl Analyzer {
                             stage.fused_recorded_frame = Some(number);
                             if let Admitter::FinePattern { dropped, .. } = &mut stage.admitter {
                                 *dropped |= out.dropped_any;
+                            }
+                            if let Some(tally) = &mut stage.tally {
+                                let kept = kept_bands(&packed_red, &out.filtered_bands);
+                                let frame = arrival.on_the_map(number, self.gate);
+                                tally.take_packed(&[(frame, kept)], &self.bands);
                             }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
@@ -2682,6 +2719,7 @@ impl Analyzer {
                 self.frame,
                 &self.detections,
                 &self.red_detections,
+                self.gate,
                 &self.bands,
             );
             first_counted.push((ci, counted));
@@ -2794,6 +2832,7 @@ impl Analyzer {
                     self.frame,
                     &self.detections,
                     &self.red_detections,
+                    self.gate,
                     &self.bands,
                 );
             }
@@ -2839,6 +2878,7 @@ impl Analyzer {
                     self.frame,
                     &self.detections,
                     &self.red_detections,
+                    self.gate,
                     &self.bands,
                 );
             }

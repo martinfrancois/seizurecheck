@@ -2586,11 +2586,11 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
     let gif = large_screen_gif(&directory);
     let gif = gif.to_str().expect("a UTF-8 path");
 
-    // 160 MB and 64,000,000 pixels at 1,065 bytes each under all six rule sets, at 150 under WCAG
-    // alone.
+    // 160 MB and 64,000,000 pixels at 1,065 bytes each under all six rule sets and 60 for their
+    // flash maps, at 150 and 15 under WCAG alone.
     for (rule_sets, needed, enough) in [
-        (None, "68.4 GB", "91GB"),
-        (Some("wcag-2-3-1"), "9.8 GB", "19GB"),
+        (None, "72.2 GB", "95GB"),
+        (Some("wcag-2-3-1"), "10.8 GB", "20GB"),
     ] {
         let mut arguments = vec!["--memory", "1GB"];
         arguments.extend(rule_sets.iter().flat_map(|id| ["--rule-set", id]));
@@ -4087,12 +4087,13 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
 #[test]
 fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     // At 50 frames a second the fields come 100 times a second, and each one above 60 costs 4
-    // bytes a pixel: the fields need 167.84 MB and the frames 166.816 MB.
+    // bytes a pixel. With the flash maps of the JSON report, 60 bytes a pixel, the fields need
+    // 168.224 MB and the frames 167.2 MB.
     let json = scratch("the_fields_do_not_fit_in_memory").join("report.json");
     let output = seizurecheck([
         fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),
         "--memory".as_ref(),
-        "167MB".as_ref(),
+        "168MB".as_ref(),
         "--no-html".as_ref(),
         "--json".as_ref(),
         json.as_os_str(),

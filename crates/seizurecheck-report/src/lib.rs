@@ -27,14 +27,14 @@ mod not_covered;
 
 pub use error::ReportError;
 pub use html::{
-    Mark, MarkedPicture, NotMarked, Still, StillImage, TRANSITIONS_MAKE_FLASHES,
+    MapFrame, Mark, MarkedPicture, NotMarked, Still, StillImage, TRANSITIONS_MAKE_FLASHES,
     ValidatedPngDataUri, verdict_counts_in_words,
 };
 pub use model::{
     Area, BalancedTransitions, CodeValueRange, ColourDescription, Comparison, CountEffect,
     CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
-    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FieldsStopped, FoundIn, FrameRate,
-    InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
+    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FieldsStopped, FlashMap, FoundIn,
+    FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
     PhotometricModel, PresentationFailure, PresentationReport, Quantity, RedTransition, Region,
     Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest, SourceSample,
     StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode, TimecodeSource,

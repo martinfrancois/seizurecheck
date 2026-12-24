@@ -230,8 +230,8 @@ fn merge_even_odd_fingerprints(dst: &mut Vec<u64>, even: &[u64], odd: &[u64]) {
 }
 
 /// What part of a video a [`ParallelAnalyzer`] reports on, and how it runs. Apart from
-/// `time_range`, no option changes a result, only how fast it comes and how much memory the
-/// analysis holds. The default measures the whole video on the calling thread alone and keeps no
+/// `time_range` and `flash_maps`, no option changes a result, only how fast it comes and how much
+/// memory the analysis holds. The default measures the whole video on the calling thread alone and keeps no
 /// frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParallelOptions {
@@ -260,6 +260,8 @@ pub struct ParallelOptions {
     /// detail without decoding those frames again. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub recent_bytes: usize,
+    /// Whether the results have flash maps, see [`AnalyzerOptions::flash_maps`].
+    pub flash_maps: bool,
 }
 
 impl Default for ParallelOptions {
@@ -272,6 +274,7 @@ impl Default for ParallelOptions {
             queue_capacity: QUEUE,
             pattern_workers: None,
             recent_bytes: 0,
+            flash_maps: false,
         }
     }
 }
@@ -513,11 +516,13 @@ impl ParallelAnalyzer {
             queue_capacity,
             pattern_workers,
             recent_bytes,
+            flash_maps,
         } = options;
         let analyzer_options = AnalyzerOptions {
             time_range,
             margins: None,
             threads,
+            flash_maps,
         };
         let mut groups: Vec<Vec<RuleSet>> = Vec::new();
         for &rule in rules {
@@ -628,6 +633,18 @@ impl ParallelAnalyzer {
     /// larger lookahead queues.
     pub(super) fn set_queue_capacity(&mut self, capacity: usize) {
         self.queue_capacity = capacity.clamp(1, QUEUE_LARGE);
+    }
+
+    /// The analysis with flash maps, for tests that set it up with [`Self::new`].
+    #[cfg(test)]
+    #[must_use]
+    pub(super) fn map_flashes(mut self) -> Self {
+        self.analyzers = self
+            .analyzers
+            .into_iter()
+            .map(Analyzer::map_flashes)
+            .collect();
+        self
     }
 
     /// Attaches a plane pool so decoded sample buffers are returned to the decoder once consumed.

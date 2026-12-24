@@ -12,6 +12,7 @@ use crate::flash::clock::Clock;
 use crate::flash::concurrent::SmallBursts;
 use crate::flash::counting::EdgeAllowance;
 use crate::flash::extended::ExtendedFlashingState;
+use crate::flash::map::Tally;
 use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
 use crate::flash::moving_count::{MovingFlashes, MovingRule};
 use crate::flash::scene::SceneChanges;
@@ -93,6 +94,10 @@ pub struct AnalyzerOptions {
     /// it to end, so [`Analyzer::push`] returns once the frame is analysed.
     /// Every result is the same for every number of threads.
     pub threads: NonZeroUsize,
+    /// Whether the analysis adds up where in the frame the transitions lie
+    /// that each rule set takes into account, for
+    /// [`RuleSetResult::flash_map`](super::RuleSetResult::flash_map).
+    pub flash_maps: bool,
 }
 
 impl Default for AnalyzerOptions {
@@ -101,6 +106,7 @@ impl Default for AnalyzerOptions {
             time_range: None,
             margins: None,
             threads: NonZeroUsize::MIN,
+            flash_maps: false,
         }
     }
 }
@@ -172,9 +178,9 @@ impl Analyzer {
         )
     }
 
-    /// Sets up the analysis as [`Analyzer::new`] does, over the time range and
-    /// on the threads of `options`. Both are fixed from here on: a range set
-    /// later could miss frames already counted, see
+    /// Sets up the analysis as [`Analyzer::new`] does, over the time range, on
+    /// the threads and with the flash maps of `options`. All are fixed from
+    /// here on: a range set later could miss frames already counted, see
     /// `docs/adr/0580-an-analysis-is-set-up-in-one-call.md`.
     ///
     /// # Errors
@@ -296,6 +302,9 @@ impl Analyzer {
         analyzer.stand_in_for_merging_stages();
         analyzer.stand_in_for_detection_stages();
         analyzer.init_pattern_stages();
+        if options.flash_maps {
+            analyzer = analyzer.map_flashes();
+        }
         Ok(analyzer)
     }
 
@@ -749,6 +758,24 @@ impl Analyzer {
             );
             KindState::new(kind, clause, counting)
         })
+    }
+
+    /// The analysis with flash maps, see [`AnalyzerOptions::flash_maps`].
+    /// Before the first frame.
+    #[must_use]
+    pub(super) fn map_flashes(mut self) -> Self {
+        let mut mapped = Vec::new();
+        for stage in &mut self.countings {
+            // Stages that differ in their limits or in how they merge fast
+            // flashes admit the same transitions. One that another stage
+            // stands in for sees none until flashes come close enough to
+            // merge.
+            if stage.stand_in.is_none() && !mapped.contains(&stage.admits()) {
+                mapped.push(stage.admits());
+                stage.tally = Some(Tally::new(self.frame.width, self.frame.height));
+            }
+        }
+        self
     }
 
     /// How many rule states and stages of each kind the analysis has.

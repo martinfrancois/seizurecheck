@@ -11,6 +11,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0522](0522-the-memory-limit-is-stated-in-mb-or-gb.md): the limit is stated as
 `--memory 4GB`, with its unit, in place of `--memory-mb 4000`.
 
+Narrowed by [ADR 0591](0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a
+run that writes a report also keeps flash maps, which add 15 bytes per pixel for each rule set and at
+most 60. The figures below do not count them: the peaks were measured before there were flash maps.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

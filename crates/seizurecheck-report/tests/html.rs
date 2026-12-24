@@ -6,9 +6,9 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotCovered, NotCoveredId, NotMarked,
-    Number, PhotometricModel, Report, ReportError, RuleSetResult, StartLeftOut, Still, Time,
-    UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
+    CountStretch, Curve, FailureKind, MapFrame, Mark, MarkedPicture, NotCovered, NotCoveredId,
+    NotMarked, Number, PhotometricModel, Report, ReportError, RuleSetResult, StartLeftOut, Still,
+    Time, UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
@@ -77,9 +77,17 @@ fn marked_picture() -> MarkedPicture {
     }
 }
 
+/// The frame the example's flash maps are drawn over.
+fn map_frame() -> MapFrame {
+    MapFrame {
+        time: time(67, 30),
+        data_uri: still("wcag-2-3-1", 0).image.encode_validated_png_data_uri(),
+    }
+}
+
 fn html() -> String {
     example()
-        .to_html_with_marks(stills(), &marks(), NonZeroUsize::MIN)
+        .to_html_with_marks(stills(), &marks(), Some(&map_frame()), NonZeroUsize::MIN)
         .expect("the stills and the marks match failures")
 }
 
@@ -155,7 +163,7 @@ fn never_animates() {
         .into_iter()
         .filter_map(|source| source.strip_prefix("data:image/png;base64,"))
         .collect();
-    assert_eq!(images.len(), 5);
+    assert_eq!(images.len(), 6);
     for image in images {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(image)
@@ -539,7 +547,7 @@ fn a_failure_without_a_marked_picture_says_why() {
             picture: Err(reason),
         };
         let html = example()
-            .to_html_with_marks(&[], &[mark], NonZeroUsize::MIN)
+            .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
             .expect("the mark matches a failure");
         assert_eq!(
             html.matches("No pixels are marked: ").count(),
@@ -555,7 +563,7 @@ fn a_failure_without_a_marked_picture_says_why() {
 fn refuses_a_mark_for_a_failure_that_does_not_exist_or_with_an_outline_outside_it() {
     let refused = |mark: Mark| {
         example()
-            .to_html_with_marks(&[], &[mark], NonZeroUsize::MIN)
+            .to_html_with_marks(&[], &[mark], None, NonZeroUsize::MIN)
             .expect_err("no report")
     };
     let mut unknown = marks().remove(0);
@@ -1905,4 +1913,78 @@ fn a_summary_can_list_the_failures_of_a_rule_set_from_the_earliest_start() {
             (FailureKind::LuminanceFlash, "0:05.00".to_owned()),
         ]
     );
+}
+
+/// The part of `html` from the heading of the flash map of `rule_set` to its timeline, if it has
+/// one.
+fn map_part<'html>(html: &'html str, rule_set: &str) -> Option<&'html str> {
+    let start = html
+        .find(&format!("id=\"rule-set-{rule_set}\""))
+        .expect("the rule set's details");
+    let part = &html[start..];
+    let part = &part[..part.find("<h3>Timeline</h3>").expect("a timeline")];
+    part.find("<h3>Flash map</h3>").map(|start| &part[start..])
+}
+
+#[test]
+fn shows_where_the_picture_flashed_for_each_rule_set_that_counted_transitions() {
+    let html = html();
+    let wcag = map_part(&html, "wcag-2-3-1").expect("a map");
+    let itu = map_part(&html, "itu-r-bt1702").expect("a map");
+
+    assert_eq!(map_part(&html, "nhk-jba"), None);
+    assert_eq!(html.matches("<h3>Flash map</h3>").count(), 2);
+    // The first map of the page holds the frame and the other one repeats it.
+    assert_eq!(wcag.matches("data:image/png;base64,").count(), 1);
+    assert_eq!(itu.matches("data:image/png;base64,").count(), 0);
+    assert_eq!(itu.matches("<use href=\"#map-frame\"/>").count(), 1);
+    // One square for each of the 113 cells within 6 of the centre of the disc.
+    let squares = |part: &str| {
+        let start = part.find("map-squares\" d=\"").expect("the squares");
+        let part = &part[start..];
+        part[..part.find("/>").expect("a closed path")]
+            .matches('M')
+            .count()
+    };
+    assert_eq!([squares(wcag), squares(itu)], [113, 113]);
+    for part in [wcag, itu] {
+        assert!(part.contains("113 of 576 parts have some."), "{part}");
+        assert!(part.contains("not where the video fails"), "{part}");
+        assert!(part.contains("over the darkened frame at"), "{part}");
+    }
+    // 9 luminance transitions per pixel at most, and 8 with 7 red ones.
+    assert!(wcag.contains("up to 1.8 transitions per pixel"), "{wcag}");
+    assert!(wcag.contains("7.2 to 9</li>"), "{wcag}");
+    assert!(itu.contains("up to 3 transitions per pixel"), "{itu}");
+    assert!(itu.contains("12 to 15</li>"), "{itu}");
+}
+
+#[test]
+fn a_flash_map_without_a_frame_lies_on_black() {
+    let html = example().to_html(&[]).expect("a report");
+    let map = map_part(&html, "wcag-2-3-1").expect("a map");
+
+    assert!(!map.contains("<image"), "{map}");
+    assert!(!map.contains("<use"), "{map}");
+    assert!(map.contains("<rect class=\"map-ground\""), "{map}");
+    assert!(!map.contains("darkened frame"), "{map}");
+}
+
+/// The squares are white. The shade over the frame keeps them 7 to 1 or more against it, so 4.5
+/// to 1 too, whatever the frame shows.
+#[test]
+fn the_squares_of_a_flash_map_stand_out_from_every_frame() {
+    let html = html();
+    let opacity: f64 = html
+        .split(".map-shade { fill: #000000; fill-opacity: ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .and_then(|value| value.parse().ok())
+        .expect("the opacity of the shade");
+    assert!(html.contains(".map-squares { fill: #ffffff; }"));
+
+    let brightest = 1.0 - opacity;
+    let luminance = ((brightest + 0.055) / 1.055).powf(2.4);
+    let contrast = 1.05 / (luminance + 0.05);
+    assert!(contrast >= 7.0, "{contrast}");
 }

@@ -88,6 +88,7 @@ fn threads(count: usize) -> NonZeroUsize {
 fn one_at_a_time(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> Analysis {
     let options = AnalyzerOptions {
         threads: threads(count),
+        flash_maps: true,
         ..AnalyzerOptions::default()
     };
     let format = *frames[0].format();
@@ -107,6 +108,7 @@ fn options(count: usize) -> ParallelOptions {
         pattern_bounds: true,
         image_bytes: 1 << 22,
         queue_capacity: 64,
+        flash_maps: true,
         ..ParallelOptions::default()
     }
 }

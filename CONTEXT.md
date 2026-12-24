@@ -669,3 +669,9 @@ _Avoid_: Screenshot, thumbnail, preview
 The first frame of a failure in dark grey, with the pixels over the limit at that frame in white. The
 HTML report shows it between the still frames, or says why the failure has none.
 _Avoid_: Overlay, heat map, mask, tint
+
+**Flash map**:
+The still image of one rule set that shows how many transitions it took into account for its flash
+limits in each part of the picture, added up over the whole video or time range. The HTML report draws it, and the JSON
+report has its numbers. It shows where flashing happened, not where the video fails.
+_Avoid_: Heat map, danger map, hot spots

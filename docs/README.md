@@ -599,6 +599,9 @@ The program:
 - [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md): the HTML
   report marks the pixels over the limit at a failure's first frame, from a second count of the
   frames before it, or says why it does not
+- [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
+  for each rule set adds up the transitions it took into account in each part of the picture;
+  narrows ADR 0572
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
@@ -677,7 +680,7 @@ The program:
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522
+  ADR 0522 and ADR 0591
 - [ADR 0522](adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md): `--memory` takes a size in MB or
   GB, with the unit in the value; narrows ADR 0337 and ADR 0572
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the

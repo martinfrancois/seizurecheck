@@ -5,9 +5,11 @@ mod schema_check;
 #[expect(dead_code, reason = "shared fixtures serve other report tests")]
 mod support;
 
+use std::num::NonZeroU32;
+
 use seizurecheck_report::{
-    CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FoundIn,
-    NotCovered, NotCoveredId, PhotometricModel, PresentationFailure, PresentationField,
+    CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FlashMap,
+    FoundIn, NotCovered, NotCoveredId, PhotometricModel, PresentationFailure, PresentationField,
     PresentationIntervalOrigin, PresentationModel, PresentationOrder, PresentationReport, Report,
     ReportError, RuleSetResult, SourceSample, Verdict,
 };
@@ -688,4 +690,40 @@ fn presentation_checks_sample_times_across_failures() {
     metadata.failures[1].first.field = PresentationField::Top;
     metadata.failures[1].still = metadata.failures[1].first.clone();
     assert!(both_ways(vec![rule], metadata).is_ok());
+}
+
+#[test]
+fn the_flash_map_of_both_measurements_holds_the_larger_number_of_each_part() {
+    let with_map = |change: fn(&mut FlashMap)| {
+        let mut map = support::flash_map(9, false);
+        change(&mut map);
+        let mut result = support::wcag();
+        result.flash_map = Some(map);
+        result
+    };
+    let luminance = |map: &mut FlashMap, cell: usize, count: u64| {
+        map.luminance_transitions.as_mut().unwrap()[cell] = count;
+    };
+    let mut frames = with_map(|_| {});
+    let mut fields = frames.clone();
+    luminance(frames.flash_map.as_mut().unwrap(), 0, 5);
+    luminance(frames.flash_map.as_mut().unwrap(), 1, 2);
+    luminance(fields.flash_map.as_mut().unwrap(), 0, 3);
+    luminance(fields.flash_map.as_mut().unwrap(), 1, 4);
+    fields.flash_map.as_mut().unwrap().red_transitions = Some(vec![1; 576]);
+
+    let map = RuleSetResult::measured_both_ways(frames.clone(), fields)
+        .unwrap()
+        .flash_map
+        .unwrap();
+    assert_eq!(map.luminance_transitions.as_ref().unwrap()[..3], [5, 4, 0]);
+    assert_eq!(map.red_transitions, Some(vec![1; 576]));
+
+    let mut without = support::wcag();
+    without.flash_map = None;
+    let combined = RuleSetResult::measured_both_ways(without, frames.clone()).unwrap();
+    assert_eq!(combined.flash_map, frames.flash_map);
+
+    let other_grid = with_map(|map| map.cell_pixels = NonZeroU32::new(61).unwrap());
+    assert!(RuleSetResult::measured_both_ways(frames, other_grid).is_err());
 }

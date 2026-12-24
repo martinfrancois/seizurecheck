@@ -23,6 +23,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
     pack_flags_64,
 };
+use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
@@ -111,6 +112,8 @@ struct BatchBandFrameOut {
     cells: [Option<BandCells>; 2],
     sample_lum: Vec<u32>,
     sparse_red: Vec<Vec<SparseRedEvent>>,
+    /// The runs that start, for each stage with a map of the flashes.
+    started: Vec<Started>,
 }
 
 struct BatchBandOut {
@@ -145,6 +148,8 @@ struct BatchBandJob<'a> {
     final_short_tr: &'a mut [Option<Direction>],
     reds: Vec<(&'a mut [Option<Direction>], BatchRedSlice<'a>)>,
     counts: Vec<BandRing<'a>>,
+    /// The runs of each stage with a map of the flashes.
+    map_runs: Vec<&'a mut BandRuns>,
     init_near_newest: Vec<FrameNumber>,
 }
 
@@ -1044,11 +1049,18 @@ impl Analyzer {
             red_state_iters.push(iter);
         }
 
-        let mut count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = self
-            .countings
-            .iter_mut()
-            .map(|c| c.counter.band_rings_raw(&self.bands).into_iter())
+        let map_stages: Vec<usize> = (0..num_counts)
+            .filter(|&ci| self.countings[ci].tally.is_some())
             .collect();
+        let map_grid = Grid::of(width, height);
+        let mut count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = Vec::new();
+        let mut map_iters = Vec::with_capacity(map_stages.len());
+        for stage in &mut self.countings {
+            count_iters.push(stage.counter.band_rings_raw(&self.bands).into_iter());
+            if let Some(tally) = &mut stage.tally {
+                map_iters.push(tally.runs_mut().iter_mut());
+            }
+        }
 
         let mut jobs = Vec::with_capacity(num_bands);
         for (band, init_near_newest) in init_near_table.into_iter().enumerate() {
@@ -1117,6 +1129,10 @@ impl Analyzer {
                 final_short_tr,
                 reds,
                 counts,
+                map_runs: map_iters
+                    .iter_mut()
+                    .map(|it| it.next().expect("band exists"))
+                    .collect(),
                 init_near_newest,
             });
         }
@@ -1139,6 +1155,7 @@ impl Analyzer {
         let red_distances_ref = &red_distances;
         let red_is_gradual_ref = &red_is_gradual;
         let count_detections_ref = &count_detections;
+        let map_stages_ref = &map_stages;
         let near_count_flags_ref = &near_count_flags;
         let need_near_area_ref = &plan.need_near_area;
         let samples_ref = self.samples.as_deref();
@@ -1730,6 +1747,7 @@ impl Analyzer {
                             BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
                         let mut count_recorded = Vec::with_capacity(num_counts);
                         let mut near_areas = vec![None; num_counts];
+                        let mut started = vec![Started::default(); map_stages_ref.len()];
                         for (ci, ring) in job.counts.iter_mut().enumerate() {
                             let (has_tr, rise_bits, fall_bits): (bool, &[u64], &[u64]) =
                                 match count_detections_ref[ci] {
@@ -1750,6 +1768,24 @@ impl Analyzer {
                                     ),
                                     Detection::Luminance(_) => unreachable!(),
                                 };
+                            if has_tr
+                                && let Some(slot) =
+                                    map_stages_ref.iter().position(|&stage| stage == ci)
+                            {
+                                let frame = MapFrame {
+                                    number,
+                                    window_from: fp.window_from,
+                                    reported: true,
+                                };
+                                // The rows start at a word each, because this loop only takes
+                                // widths of whole words.
+                                started[slot] = job.map_runs[slot].take_rows(
+                                    map_grid,
+                                    band,
+                                    [rise_bits, fall_bits],
+                                    frame,
+                                );
+                            }
                             let rec = if has_tr {
                                 let mut slot = None;
                                 ring.record_bits_into_nz(
@@ -1835,6 +1871,7 @@ impl Analyzer {
                             cells,
                             sample_lum,
                             sparse_red,
+                            started,
                         });
                     }
 
@@ -2373,6 +2410,7 @@ impl Analyzer {
                     let rec_plan = BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
                     let mut count_recorded = Vec::with_capacity(num_counts);
                     let mut near_areas = vec![None; num_counts];
+                    let mut started = vec![Started::default(); map_stages_ref.len()];
                     for (ci, ring) in job.counts.iter_mut().enumerate() {
                         let (has_tr, tr_slice, tr_masks): (
                             bool,
@@ -2399,6 +2437,17 @@ impl Analyzer {
                             }
                             Detection::Luminance(_) => unreachable!(),
                         };
+                        if has_tr
+                            && let Some(slot) = map_stages_ref.iter().position(|&stage| stage == ci)
+                        {
+                            let frame = MapFrame {
+                                number,
+                                window_from: fp.window_from,
+                                reported: true,
+                            };
+                            started[slot] =
+                                job.map_runs[slot].take_each(map_grid, band, tr_slice, frame);
+                        }
                         let rec = if has_tr {
                             let r = ring.record(tr_slice, tr_masks, rec_plan);
                             if let Some(np) = near_place
@@ -2467,6 +2516,7 @@ impl Analyzer {
                         cells,
                         sample_lum,
                         sparse_red,
+                        started,
                     });
                 }
 
@@ -2577,6 +2627,17 @@ impl Analyzer {
             } else {
                 Vec::new()
             };
+            let reported = self.gate.reports(at);
+            for (slot, &ci) in map_stages.iter().enumerate() {
+                if let Some(tally) = &mut self.countings[ci].tally {
+                    if reported {
+                        for out in &bands_out {
+                            tally.add(&out.started[slot]);
+                        }
+                    }
+                    tally.took(number);
+                }
+            }
             for (band_idx, mut bo) in bands_out.into_iter().enumerate() {
                 if sample_photo_read && let Some(samples) = self.samples.as_ref() {
                     for (&(_, sample_idx), &lum) in
@@ -3082,8 +3143,9 @@ mod tests {
             let format = *frames[0].format();
             let rules = [OFCOM_ANNEX_1];
 
-            let mut direct =
-                Analyzer::new(&rules, ViewingCondition::Default, format).expect("direct analyzer");
+            let mut direct = Analyzer::new(&rules, ViewingCondition::Default, format)
+                .expect("direct analyzer")
+                .map_flashes();
             for frame in &frames {
                 direct.push(frame).expect("direct push");
             }
@@ -3125,7 +3187,8 @@ mod tests {
                 true,
                 1 << 22,
             )
-            .expect("parallel analyzer");
+            .expect("parallel analyzer")
+            .map_flashes();
             parallel
                 .feed(|offer| {
                     for (index, frame) in frames.iter().enumerate() {
@@ -3144,6 +3207,7 @@ mod tests {
                 .finish(None)
                 .expect("parallel finish")
                 .expect("parallel resolved");
+            assert!(expected.results[0].flash_map.is_some());
             assert_eq!(
                 got, expected,
                 "batch output must match single-frame at {fps} fps"
@@ -3528,7 +3592,8 @@ mod tests {
             ViewingCondition::Default,
             *frames[0].format(),
         )
-        .expect("direct analyzer");
+        .expect("direct analyzer")
+        .map_flashes();
         for f in &frames {
             direct.push(f).expect("direct push");
         }
@@ -3542,7 +3607,8 @@ mod tests {
             true,
             0,
         )
-        .expect("parallel analyzer");
+        .expect("parallel analyzer")
+        .map_flashes();
         parallel
             .feed(|offer| {
                 for (i, frame) in frames.iter().enumerate() {
@@ -3565,6 +3631,7 @@ mod tests {
             }
         }
         let actual = parallel.finish(None).expect("finish").expect("resolved");
+        assert!(expected.results[0].flash_map.is_some());
         assert_eq!(actual, expected);
     }
 }
