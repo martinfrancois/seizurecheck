@@ -12615,7 +12615,7 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{ParallelAnalyzer, Verdict};
+    use crate::analysis::{LenientOutcome, ParallelAnalyzer, Verdict};
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
@@ -12928,6 +12928,60 @@ mod tests {
             );
             assert!(longest[1] > 1, "width = {width}");
             assert_eq!(batched, direct, "width = {width}");
+        }
+    }
+
+    /// The luma of a pixel that brightens at frame 3 and, after a pause of more than a second,
+    /// again at 45, then changes at every third frame up to 66. Its count of 8 falls to 7 when
+    /// the change after the pause leaves the window at 70, and to 6 at 73.
+    fn flashing_after_a_pause(pts: i64, [dark, middle, bright]: [u8; 3]) -> u8 {
+        match pts {
+            0..3 => dark,
+            45.. if (pts.min(66) - 45) / 3 % 2 == 0 => bright,
+            _ => middle,
+        }
+    }
+
+    #[test]
+    fn a_change_after_a_pause_leaves_the_window_inside_a_batch() {
+        // One fifth of the columns flashes after a pause, and another one from 52 to 70 without
+        // one. So both are over the limit from 70 to 72, and the change after the pause is in
+        // none of these windows. The larger steps are too strong for the relaxed tier.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        let steps = [([110, 146, 172], false), ([110, 160, 200], true)];
+        for (width, (levels, too_strong)) in [160, 128]
+            .into_iter()
+            .flat_map(|width| steps.map(|step| (width, step)))
+        {
+            let format = test_format(width, 64);
+            let frames: Vec<Frame> = (0..100)
+                .map(|pts: i64| {
+                    let lit = pts >= 52 && (pts.min(70) - 52) / 3 % 2 == 0;
+                    make_ycbcr_frame(format, pts, time_base, |_, col| {
+                        let luma = match col % 5 {
+                            0 => flashing_after_a_pause(pts, levels),
+                            2 if lit => levels[1],
+                            _ => levels[0],
+                        };
+                        (luma, 128, 130)
+                    })
+                })
+                .collect();
+            let ranges = [0..25, 25..45, 45..65, 65..85, 85..100];
+            let (direct, batched, longest) = run_direct_and_in_ranges(format, &frames, &ranges);
+            assert!(longest[3] > 7, "width = {width}");
+            for (rule_set, fails) in [
+                (RuleSetId::ItuRBt1702, true),
+                (RuleSetId::NhkJba, too_strong),
+            ] {
+                let failures = &direct.result(rule_set).expect("analysed").failures;
+                assert_eq!(!failures.is_empty(), fails, "{rule_set:?}, {levels:?}");
+                for failure in failures {
+                    assert_eq!((failure.start.frame, failure.end.frame), (70, 72));
+                    assert_eq!(failure.lenient, LenientOutcome::REMAINS);
+                }
+            }
+            assert_eq!(batched, direct, "width = {width}, {levels:?}");
         }
     }
 

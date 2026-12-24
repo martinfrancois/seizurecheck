@@ -1331,6 +1331,13 @@ failures SHALL be those of the readings seizurecheck applies (ADR 0165).
 - **THEN** the failure rests on `runs-in-a-half-open-second` and is removed under the lenient
   readings together
 
+#### Scenario: A run after a pause has left the window
+
+- **WHEN** a pixel had a run after a pause longer than the counting window, and at every frame of a
+  failure that run has left the window and the later ones alone put the count over the limit
+- **THEN** the failure doesn't rest on `runs-in-a-half-open-second`
+- **AND** the result is the same whether the frames are analysed in batches or one at a time
+
 #### Scenario: A failure two readings remove only together
 
 - **WHEN** an Ofcom failure needs both a run started by an expired direction and rises 360 ms or
