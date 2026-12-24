@@ -360,8 +360,7 @@ pub fn check(file: &Path, options: &CheckOptions) -> Result<Checked, NoVerdict> 
 ///
 /// # Panics
 ///
-/// As [`check`] does, and when `then` panics. `progress` must not panic: a check on several threads
-/// can then wait for ever.
+/// As [`check`] does, and when `progress` or `then` panics.
 pub fn check_with<T>(
     file: &Path,
     options: &CheckOptions,
@@ -1049,9 +1048,12 @@ fn check_using(
              first_ts: Option<Timestamp>,
              need_frame: &dyn Fn(u64) -> bool,
              emit: &mut dyn FnMut(u64, Option<Frame>) -> bool| {
-                // Parallel workers choose retries as they go. No final count exists yet.
-                replay_started
-                    .call_once(|| progress.pass("parallel replay including retries", None, 80));
+                // Parallel workers choose retries as they go. No final count exists yet. When
+                // `progress` panics, the next worker calls it again: `call_once` would panic there
+                // with words of its own, which the caller could then get.
+                replay_started.call_once_force(|_| {
+                    progress.pass("parallel replay including retries", None, 80);
+                });
                 let Some(req_tx) = reader.req_tx.as_ref() else {
                     return;
                 };
