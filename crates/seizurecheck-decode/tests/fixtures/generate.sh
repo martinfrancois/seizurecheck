@@ -4651,5 +4651,167 @@ for box in "6d 6f 6f 76" "74 72 61 6b" "6d 64 69 61" "6d 69 6e 66" "73 74 62 6c"
   big_endian_written "$two" "$size_at" 4 $(($(big_endian_at "$two" "$size_at" 4) + end - first_description))
 done
 
+# --- ICC profiles in the pictures of a video -------------------------------------------------------
+# docs/adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md has the rule these files
+# test. They hold three pictures of the test picture and no colour tag. Each profile stands in a PNG
+# chunk, in one stored zlib block between 13 bytes of headers and a checksum of 4 bytes.
+for name in sRGB-v4 DisplayP3-v4 scRGB-v2; do
+  tail -c +14 "/icc/$name.iccp" | head -c -4 >"$scratch/$name.icc"
+done
+encode "$scratch/plain-%d.jpg" yuv420p 64x32 3 -vf format=yuvj420p -c:v mjpeg -q:v 4 -f image2
+encode "$scratch/plain-%d.jls" yuv420p 64x32 3 -pix_fmt rgb24 -c:v jpegls -f image2
+encode "$scratch/plain-%d.tiff" yuv420p 64x32 3 -pix_fmt rgb24 -c:v tiff -f image2
+encode "$scratch/plain-%d.jp2" yuv420p 64x32 3 -c:v jpeg2000 -format jp2 -pred 1 -f image2
+# Prints a JPEG segment with a part of a profile. Arguments: the file with the part, the number of the
+# part and the number of parts.
+icc_segment() {
+  printf '\377\342%b' "$(big_endian "$(($(stat -c %s "$1") + 16))" 2)"
+  printf 'ICC_PROFILE\0%b%b' "$(big_endian "$2" 1)" "$(big_endian "$3" 1)"
+  cat "$1"
+}
+# Copies picture $1 with the bytes of file $2 behind the start of the JPEG or JPEG-LS file. $3 is the copy.
+jpeg_with() {
+  local original="$scratch/plain-$1.${3##*.}"
+  { head -c 2 "$original"; cat "$2"; tail -c +3 "$original"; } >"$3"
+}
+# Copies picture $1 with profile $2 in its colour specification box of 15 bytes, in place of the number of
+# a colour space. $3 is the copy.
+jp2_with() {
+  local original="$scratch/plain-$1.jp2" profile="$scratch/$2.icc" header at size
+  header=$(offset_of "$original" 6a703268)
+  at=$(($(offset_of "$original" 636f6c72) - 4))
+  size=$(($(stat -c %s "$profile") + 11))
+  {
+    head -c "$at" "$original"
+    printf '%bcolr\002\0\0' "$(big_endian "$size" 4)"
+    cat "$profile"
+    tail -c "+$((at + 16))" "$original"
+  } >"$3"
+  big_endian_written "$3" "$((header - 4))" 4 \
+    "$(($(big_endian_at "$original" "$((header - 4))" 4) + size - 15))"
+}
+# Copies picture $1 with profile $2 behind it, and behind that the list of its tags with one more: tag
+# 34675 of 7, bytes without a type. $3 is the copy.
+tiff_with() {
+  local original="$scratch/plain-$1.tiff" profile="$scratch/$2.icc" tags count end size
+  # od reads numbers in the order of this machine, which is the one the file has.
+  tags=$(($(od -An -tu4 -j4 -N4 "$original")))
+  count=$(($(od -An -tu2 -j"$tags" -N2 "$original")))
+  end=$(stat -c %s "$original")
+  size=$(stat -c %s "$profile")
+  {
+    head -c 4 "$original"
+    printf '%b' "$(little_endian $((end + size)) 4)"
+    tail -c +9 "$original"
+    cat "$profile"
+    printf '%b' "$(little_endian $((count + 1)) 2)"
+    tail -c "+$((tags + 3))" "$original" | head -c "$((count * 12))"
+    printf '\163\207\007\0%b%b\0\0\0\0' "$(little_endian "$size" 4)" "$(little_endian "$end" 4)"
+  } >"$3"
+}
+# Puts the three pictures into a video. Arguments: the end of their names, the codec and the video.
+video_of_pictures() {
+  log "$3"
+  ff -framerate 25 -f image2 -c:v "$2" -i "$scratch/$1" -c copy -map_metadata -1 \
+    -fflags +bitexact "$media/$3"
+}
+# In each kind of file: the profile of each of the three pictures.
+while read -r name first second third; do
+  number=0
+  for profile in "$first" "$second" "$third"; do
+    number=$((number + 1))
+    icc_segment "$scratch/$profile.icc" 1 1 >"$scratch/profile-segments"
+    if [ "$name" = display-p3 ]; then
+      # Two parts, the second one first.
+      head -c 200 "$scratch/$profile.icc" >"$scratch/part-1"
+      tail -c +201 "$scratch/$profile.icc" >"$scratch/part-2"
+      { icc_segment "$scratch/part-2" 2 2; icc_segment "$scratch/part-1" 1 2; } >"$scratch/profile-segments"
+    fi
+    jpeg_with "$number" "$scratch/profile-segments" "$scratch/$name-$number.jpg"
+    tiff_with "$number" "$profile" "$scratch/$name-$number.tiff"
+    jp2_with "$number" "$profile" "$scratch/$name-$number.jp2"
+  done
+  video_of_pictures "$name-%d.jpg" mjpeg "mjpeg-icc-$name.avi"
+  video_of_pictures "$name-%d.tiff" tiff "tiff-icc-$name.mov"
+  video_of_pictures "$name-%d.jp2" jpeg2000 "jpeg2000-icc-$name.mov"
+done <<'PROFILES'
+display-p3 DisplayP3-v4 DisplayP3-v4 DisplayP3-v4
+linear scRGB-v2 scRGB-v2 scRGB-v2
+changes sRGB-v4 sRGB-v4 DisplayP3-v4
+PROFILES
+# Three WebP files after each other, each with a header that announces a profile (`VP8X`), the profile and
+# the chunk with the picture.
+encode "$scratch/plain-%d.webp" yuv420p 64x32 3 -pix_fmt bgra -c:v libwebp -lossless 1 -f image2
+webp_chunk() {
+  printf '%s%b' "$1" "$(little_endian "$(stat -c %s "$2")" 4)"
+  cat "$2"
+  # A chunk of an odd length ends in a byte of filling.
+  head -c "$(($(stat -c %s "$2") % 2))" /dev/zero
+}
+printf '\040\0\0\0\077\0\0\037\0\0' >"$scratch/VP8X"
+log webp-icc-linear.webp
+for number in 1 2 3; do
+  {
+    printf 'WEBP'
+    webp_chunk VP8X "$scratch/VP8X"
+    webp_chunk ICCP "$scratch/scRGB-v2.icc"
+    tail -c +13 "$scratch/plain-$number.webp"
+  } >"$scratch/riff"
+  printf 'RIFF%b' "$(little_endian "$(stat -c %s "$scratch/riff")" 4)"
+  cat "$scratch/riff"
+done >"$media/webp-icc-linear.webp"
+# The first of two parts alone, and a profile in the first picture alone.
+icc_segment "$scratch/part-1" 1 2 >"$scratch/profile-segments"
+for number in 1 2 3; do
+  jpeg_with "$number" "$scratch/profile-segments" "$scratch/part-missing-$number.jpg"
+  jpeg_with "$number" "$scratch/profile-segments" "$scratch/part-missing-$number.jls"
+  cp "$scratch/plain-$number.jpg" "$scratch/first-alone-$number.jpg"
+done
+cp "$scratch/display-p3-1.jpg" "$scratch/first-alone-1.jpg"
+video_of_pictures part-missing-%d.jpg mjpeg mjpeg-icc-part-missing.avi
+video_of_pictures part-missing-%d.jls jpegls jpegls-icc-part-missing.avi
+video_of_pictures first-alone-%d.jpg mjpeg mjpeg-icc-in-the-first-picture-alone.avi
+# The profile in the `jp2h` box of the sample entry, as a Motion JPEG 2000 file has it.
+video_of_pictures plain-%d.jp2 jpeg2000 jpeg2000-without-a-profile.mov
+jp2_with 1 DisplayP3-v4 "$scratch/with-a-header.jp2"
+at=$(($(offset_of "$scratch/with-a-header.jp2" 6a703268) - 4))
+size=$(big_endian_at "$scratch/with-a-header.jp2" "$at" 4)
+with_a_box_in_the_sample_entry "$media/jpeg2000-without-a-profile.mov" \
+  "$(od -An -v -tx1 -j"$at" -N"$size" "$scratch/with-a-header.jp2" | xargs)" \
+  jpeg2000-icc-in-the-sample-entry.mov
+# FFmpeg copies that box to the header of the stream.
+for container in mkv mov; do
+  ff -i "$media/jpeg2000-icc-in-the-sample-entry.mov" -c copy -map_metadata -1 -fflags +bitexact \
+    "$media/jpeg2000-icc-in-the-stream-header.$container"
+done
+# Copies a video with profile $2 in the `colr` box of its sample entry. $1 is the video and $3 the copy.
+with_a_profile_in_the_track() {
+  {
+    printf '%bcolrprof' "$(big_endian "$(($(stat -c %s "$scratch/$2.icc") + 12))" 4)"
+    cat "$scratch/$2.icc"
+  } >"$scratch/colr"
+  with_a_box_in_the_sample_entry "$1" "$(od -An -v -tx1 "$scratch/colr" | xargs)" "$3"
+}
+with_a_profile_in_the_track "$media/jpeg2000-icc-display-p3.mov" sRGB-v4 jpeg2000-icc-beside-another-in-the-track.mov
+with_a_profile_in_the_track "$media/jpeg2000-icc-in-the-stream-header.mov" sRGB-v4 \
+  jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov
+# FFmpeg gives such a picture the profile of the track.
+ff -framerate 25 -f image2 -c:v mjpeg -i "$scratch/part-missing-%d.jpg" -c copy -map_metadata -1 \
+  -fflags +bitexact "$scratch/part-missing.mov"
+with_a_profile_in_the_track "$scratch/part-missing.mov" sRGB-v4 mjpeg-icc-part-missing-beside-one-in-the-track.mov
+# Two fields in each packet, of which the first holds a profile. The container states the height of both,
+# which tells FFmpeg to weave them.
+for number in 1 2 3; do
+  cat "$scratch/display-p3-$number.jpg" "$scratch/plain-$number.jpg" >"$scratch/fields-$number.jpg"
+done
+name=mjpeg-icc-in-one-field-alone.avi
+video_of_pictures fields-%d.jpg mjpeg "$name"
+little_endian_height() {
+  printf '%b' "$(little_endian 64 4)" | dd of="$media/$name" bs=1 seek="$1" conv=notrunc status=none
+}
+# The height in the main header (`avih`) and in the format of the stream (`strf`).
+little_endian_height "$(($(offset_of "$media/$name" 61766968) + 44))"
+little_endian_height "$(($(offset_of "$media/$name" 73747266) + 16))"
+
 rm -r "$scratch"
 ls -l "$media" >&2

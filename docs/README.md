@@ -292,6 +292,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   verdict where seizurecheck does not recognise it; narrowed by ADR 0617 and ADR 0618
 - [ADR 0617](adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): an MP4 or MOV video
   with an ICC profile follows the same rule
+- [ADR 0621](adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md): the same for a
+  profile inside the pictures of a Motion JPEG, JPEG 2000 or TIFF video, which all have to hold the same one
 - [ADR 0435](adr/0435-a-screen-recording-states-the-srgb-curve-through-its-transfer-tag.md):
   a screen recording of a web page gets the sRGB curve by changing its transfer tag, as the
   recording guide shows, not through an option or a summary pointer

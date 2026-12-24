@@ -9,13 +9,15 @@
 //! `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 //!
 //! The ICC profiles of an MP4, MOV or AVIF file, of which FFmpeg hands on one kind and the last. Why:
-//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md` and
-//! `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
+//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`,
+//! `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md` and, for the `jp2h` box,
+//! `docs/adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md`.
 
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Range;
 
 use crate::icc::MOST_BYTES;
+use crate::jpeg2000;
 use crate::stated_length::Statement;
 
 pub(crate) fn statement<R: Read + Seek>(
@@ -608,13 +610,16 @@ pub(crate) fn sample_durations<R: Read + Seek>(
 }
 
 /// The ICC profile of the track whose `tkhd` box holds `track_id`: the `colr` box of the type `prof` or
-/// `rICC` in its sample entry (ISO/IEC 14496-12:2015, 12.1.5). Two profiles in one entry, and entries
-/// that differ, are an error, as nothing says which colours all pictures have.
+/// `rICC` in its sample entry (ISO/IEC 14496-12:2015, 12.1.5), or, with `jpeg_2000`, the profile in the `jp2h`
+/// box, which FFmpeg copies to a `glbl` box. Two profiles in one entry, and entries that differ, are an error,
+/// as nothing says which colours all pictures have.
 pub(crate) fn colour_profile<R: Read + Seek>(
     file: &mut R,
     length: u64,
     track_id: u32,
+    jpeg_2000: bool,
 ) -> io::Result<Option<Vec<u8>>> {
+    const JPEG_2000_HEADERS: [[u8; 4]; 2] = [*b"jp2h", *b"glbl"];
     /// The version and flags of an `stsd` box, and how many entries it holds.
     const DESCRIPTION_HEADER: u64 = 8;
 
@@ -636,17 +641,32 @@ pub(crate) fn colour_profile<R: Read + Seek>(
             let Some(entry) = BoxHeader::next(file, &mut entries, length)? else {
                 break;
             };
-            let mut of_the_entry = None;
-            let mut properties = entry.after(VISUAL_ENTRY + palette_bytes(file, &entry)?);
-            while let Some(colour) = next_colour(file, &mut properties, length)? {
+            let mut profiles = Vec::new();
+            let properties = entry.after(VISUAL_ENTRY + palette_bytes(file, &entry)?);
+            let mut colours = properties.clone();
+            while let Some(colour) = next_property(file, &mut colours, length, *b"colr")? {
                 if matches!(&read_at::<_, 4>(file, &colour, 0)?, b"prof" | b"rICC") {
                     let mut profile = Vec::new();
                     let bytes = (colour.end - colour.body - 4).min(MOST_BYTES);
                     file.by_ref().take(bytes).read_to_end(&mut profile)?;
-                    if of_the_entry.replace(profile).is_some() {
-                        return Err(invalid("the file has more than one ICC profile".to_owned()));
-                    }
+                    profiles.push(profile);
                 }
+            }
+            for kind in JPEG_2000_HEADERS.into_iter().filter(|_| jpeg_2000) {
+                let mut headers = properties.clone();
+                while let Some(header) = next_property(file, &mut headers, length, kind)? {
+                    let mut boxes = Vec::new();
+                    file.seek(SeekFrom::Start(header.body))?;
+                    let bytes = (header.end - header.body).min(MOST_BYTES);
+                    file.by_ref().take(bytes).read_to_end(&mut boxes)?;
+                    let profile = jpeg2000::icc_profile(&boxes)
+                        .map_err(|unsettled| invalid(unsettled.to_string()))?;
+                    profiles.extend(profile.map(<[u8]>::to_vec));
+                }
+            }
+            let of_the_entry = profiles.pop();
+            if !profiles.is_empty() {
+                return Err(invalid("the file has more than one ICC profile".to_owned()));
             }
             if *of_the_track.get_or_insert_with(|| of_the_entry.clone()) != of_the_entry {
                 return Err(invalid(
@@ -689,22 +709,23 @@ fn palette_bytes<R: Read + Seek>(file: &mut R, entry: &BoxHeader) -> io::Result<
     Ok(PALETTE_HEADER + COLOUR * colours)
 }
 
-/// The next `colr` box among the boxes of a sample entry. A MOV file can hold other bytes after the boxes,
-/// such as four bytes of 0, so the search ends where no box fits. It is an error when the type `colr`
+/// The next box of the type `wanted` among the boxes of a sample entry. A MOV file can hold other bytes after
+/// the boxes, such as four bytes of 0, so the search ends where no box fits. It is an error when the type
 /// stands in what is left, as FFmpeg cuts a box that is too long to the end of the entry and reads it.
-fn next_colour<R: Read + Seek>(
+fn next_property<R: Read + Seek>(
     file: &mut R,
     properties: &mut Range<u64>,
     length: u64,
+    wanted: [u8; 4],
 ) -> io::Result<Option<BoxHeader>> {
-    match find_box(file, properties, length, *b"colr") {
+    match find_box(file, properties, length, wanted) {
         Err(error) if error.kind() == ErrorKind::InvalidData => {
             let mut rest = Vec::new();
             file.seek(SeekFrom::Start(properties.start))?;
             file.by_ref()
                 .take((properties.end - properties.start).min(MOST_BYTES))
                 .read_to_end(&mut rest)?;
-            if rest.windows(4).any(|kind| kind == b"colr") {
+            if rest.windows(4).any(|kind| kind == wanted) {
                 return Err(error);
             }
             Ok(None)
@@ -889,6 +910,12 @@ mod tests {
         let colour = |kind: &[u8; 4], data: &[u8]| boxed(*b"colr", &[&kind[..], data].concat());
         let (one, other) = (colour(b"prof", b"one"), colour(b"rICC", b"other"));
         let nclx = colour(b"nclx", &[0; 7]);
+        let number = colour(&[1, 0, 0, 0], &[0, 0, 16]);
+        let in_the_header = colour(&[2, 0, 0, b'o'], b"ne");
+        let jp2h = |boxes: &[Vec<u8>]| boxed(*b"jp2h", &boxes.concat());
+        let header = jp2h(&[boxed(*b"ihdr", &[0; 14]), in_the_header.clone()]);
+        let copied = boxed(*b"glbl", &header);
+        let other_copied = boxed(*b"glbl", &jp2h(&[colour(&[2, 0, 0, b'o'], b"ther")]));
         let file = movie(&[
             track_of_a_video(1, &[slice::from_ref(&other)]),
             track_of_a_video(2, &[&[boxed(*b"av1C", &[0; 4]), nclx.clone(), one.clone()]]),
@@ -897,23 +924,49 @@ mod tests {
             track_of_a_video(5, &[&[one.clone(), one.clone()]]),
             track_of_a_video(6, &[slice::from_ref(&one), slice::from_ref(&other)]),
             track_of_a_video(7, &[&[], slice::from_ref(&one)]),
-            track_of_a_video(8, &[&[one], &[]]),
+            track_of_a_video(8, &[slice::from_ref(&one), &[]]),
+            // In the header boxes of a Motion JPEG 2000 track.
+            track_of_a_video(9, &[&[header.clone(), boxed(*b"fiel", &[1, 0])]]),
+            track_of_a_video(10, &[slice::from_ref(&header), &[]]),
+            track_of_a_video(11, &[&[], slice::from_ref(&header)]),
+            track_of_a_video(12, &[&[header, one.clone()]]),
+            track_of_a_video(13, &[&[jp2h(slice::from_ref(&number))]]),
+            track_of_a_video(14, &[&[jp2h(&[number, in_the_header])]]),
+            // As FFmpeg copies them.
+            track_of_a_video(16, &[slice::from_ref(&copied), slice::from_ref(&copied)]),
+            track_of_a_video(17, &[slice::from_ref(&copied), &[other_copied]]),
+            track_of_a_video(18, &[&[copied, one]]),
         ]);
-        let profile = |file: &[u8], track_id| {
-            colour_profile(&mut Cursor::new(file), file.len() as u64, track_id)
-                .map_err(|error| error.to_string())
+        let profile_of = |file: &[u8], track_id, jpeg_2000| {
+            colour_profile(
+                &mut Cursor::new(file),
+                file.len() as u64,
+                track_id,
+                jpeg_2000,
+            )
+            .map_err(|error| error.to_string())
         };
+        let profile = |file: &[u8], track_id| profile_of(file, track_id, true);
+        // Another codec has other content in these boxes.
+        for (track, expected) in [(2, Some(b"one".to_vec())), (9, None), (17, None)] {
+            assert_eq!(profile_of(&file, track, false), Ok(expected), "{track}");
+        }
         assert_eq!(profile(&file, 1), Ok(Some(b"other".to_vec())));
-        for track in [2, 4] {
+        for track in [2, 4, 9, 16] {
             assert_eq!(profile(&file, track), Ok(Some(b"one".to_vec())), "{track}");
         }
-        for track in [3, 9] {
+        for track in [3, 13, 15] {
             assert_eq!(profile(&file, track), Ok(None), "{track}");
         }
         assert_eq!(profile(b"", 1), Ok(None));
         let two = "the file has more than one ICC profile";
-        assert_eq!(profile(&file, 5), Err(two.to_owned()));
-        for track in [6, 7, 8] {
+        for track in [5, 12, 18] {
+            assert_eq!(profile(&file, track), Err(two.to_owned()), "{track}");
+        }
+        let twice =
+            "a picture of the video holds an ICC profile and states its colours a second time";
+        assert_eq!(profile(&file, 14), Err(twice.to_owned()));
+        for track in [6, 7, 8, 10, 11, 17] {
             let differ = "the sample entries of the file do not all have the same ICC profile";
             assert_eq!(profile(&file, track), Err(differ.to_owned()), "{track}");
         }
@@ -938,7 +991,7 @@ mod tests {
             track_with_entries(1, &[boxed(kind, &entry)]),
             track_with_entries(2, &[]),
         ]);
-        colour_profile(&mut Cursor::new(&file), file.len() as u64, 1)
+        colour_profile(&mut Cursor::new(&file), file.len() as u64, 1, false)
     }
 
     #[test]

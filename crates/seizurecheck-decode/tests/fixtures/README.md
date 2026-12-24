@@ -1195,6 +1195,22 @@ the 15 pictures that follow it and are shown before it. `vvc-from-a-clean-random
 that packet, so FFmpeg returns 2 of its 17 pictures. `vvc-from-a-gradual-decoding-refresh-picture.ts` starts
 at the same place with a gradual decoding refresh picture, and only the last picture comes back.
 
+Three pictures of the test picture with an ICC profile in each make the `mjpeg-icc-*.avi`, `tiff-icc-*.mov` and
+`jpeg2000-icc-*.mov` files. `display-p3` and `linear` in the name is the profile (Compact ICC Profiles Display P3 v4
+and scRGB v2), and `changes` has sRGB v4 in two pictures and Display P3 in the third. The JPEG pictures of
+`mjpeg-icc-display-p3.avi` hold their profile in two parts, the second part first.
+`mjpeg-icc-part-missing.avi` holds only the first part, and
+`mjpeg-icc-part-missing-beside-one-in-the-track.mov` has the same pictures and sRGB v4 in the track. The pictures of
+`jpegls-icc-part-missing.avi` hold it too and are coded as JPEG-LS, which FFmpeg reads with the same code.
+`mjpeg-icc-in-the-first-picture-alone.avi` has pictures without a profile after the first. Each packet of
+`mjpeg-icc-in-one-field-alone.avi` holds two pictures, which FFmpeg weaves, and the first of them has the profile.
+`webp-icc-linear.webp` is three still WebP files after each other, each with the profile scRGB v2.
+`jpeg2000-icc-in-the-sample-entry.mov` is `jpeg2000-without-a-profile.mov` with the Display P3 profile in a `jp2h` box
+of the sample entry. The files `jpeg2000-icc-in-the-stream-header` are copies of it by FFmpeg, which writes that box
+into the header of the Matroska track and into a `glbl` box of the MOV track.
+`jpeg2000-icc-beside-another-in-the-track.mov` is `jpeg2000-icc-display-p3.mov` with sRGB v4 in the track, and
+`jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov` is the copy in MOV with sRGB v4 there.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to

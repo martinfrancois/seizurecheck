@@ -46,12 +46,13 @@ use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
 use crate::h264::{FrameNumbers, Misplaced};
 use crate::info::{Crop, LeadingPictures, Rational, ZeroStuffing};
-use crate::mjpeg::RangeComments;
+use crate::mjpeg::{self, RangeComments};
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::mxf::picture_descriptor::{self, Described, Samples};
 use crate::orientation::{DisplayMatrix, Turns};
 use crate::picture_metadata::{FieldCondition, Unproved};
+use crate::picture_profiles::PictureProfiles;
 use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
 use crate::sequence_starts::{Dropped, SequenceStarts};
 use crate::stated_length::{self, Opened, Reached, Statement};
@@ -327,8 +328,8 @@ pub(crate) struct StreamFacts {
     pub(crate) major_brand: Option<String>,
     /// The colour tags the container states for the stream, before FFmpeg reads into it.
     pub(crate) container_colours: Option<Tags>,
-    /// The ICC profile that an animated WebP or the track of an MP4, MOV or AVIF file embeds. `Source` reads
-    /// that of a PNG with its other colour chunks.
+    /// The ICC profile that an animated WebP or the track of an MP4, MOV or AVIF file states beside its
+    /// pictures. `Source` reads that of a PNG with its other colour chunks.
     pub(crate) icc_profile: Option<Vec<u8>>,
     /// The start timecode the container states for the stream, as FFmpeg's readers write it,
     /// such as `10:00:00:00`.
@@ -1265,6 +1266,8 @@ pub(crate) struct Source {
     /// FFmpeg's messages about the references of an H.264 stream that starts at a recovery
     /// point, read while the decoder still logs them.
     references: RefCell<Option<StartReferences>>,
+    /// The ICC profiles in the pictures.
+    profiles: PictureProfiles,
 }
 
 /// Where a file contradicts the lengths and names its container gives, which FFmpeg reads past
@@ -1601,6 +1604,7 @@ impl Source {
                 _ => None,
             },
             references: RefCell::new(None),
+            profiles: PictureProfiles::default(),
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1745,6 +1749,11 @@ impl Source {
     /// What FFmpeg says about the container and the stream.
     pub(crate) fn facts(&self) -> &StreamFacts {
         &self.facts
+    }
+
+    /// The ICC profile in the pictures, once the first is read.
+    pub(crate) fn picture_profile(&self) -> Option<&[u8]> {
+        self.profiles.profile()
     }
 
     /// What the video asks a player to do with the picture once the first picture is read: the
@@ -2660,6 +2669,38 @@ impl Source {
         colours.map_err(PacketFault::NotRead)
     }
 
+    /// Compares the ICC profile of the picture in `packet` with those before, as far as the packet shows it.
+    fn compare_profiles_in_packets(&mut self, packet: &Packet) -> Result<(), Fault> {
+        let data = packet.data().unwrap_or_default();
+        let compared = match self.decoder.id() {
+            codec::Id::MJPEG | codec::Id::JPEGLS => {
+                mjpeg::holds_icc_profile(data, self.decoder.height())
+                    .and_then(|holds| self.profiles.packet(holds))
+            }
+            codec::Id::JPEG2000 => {
+                jpeg2000::icc_profile(data).and_then(|profile| self.profiles.picture(profile))
+            }
+            _ => return Ok(()),
+        };
+        compared.map_err(|unsettled| self.not_read(unsettled.to_string()))
+    }
+
+    /// Compares the ICC profile that FFmpeg hands on with `frame` with those before. That is the one of the
+    /// track where the picture holds none. The profiles of PNG pictures and of an animated WebP have
+    /// rules of their own, and those of JPEG 2000 are read from the packets.
+    fn compare_profiles(&mut self, frame: &Video) -> Result<(), Fault> {
+        if matches!(
+            self.decoder.id(),
+            codec::Id::PNG | codec::Id::APNG | codec::Id::WEBP_ANIM | codec::Id::JPEG2000
+        ) {
+            return Ok(());
+        }
+        let profile = frame.side_data(frame::side_data::Type::IccProfile);
+        self.profiles
+            .picture(profile.as_ref().map(frame::SideData::data))
+            .map_err(|unsettled| self.not_read(unsettled.to_string()))
+    }
+
     /// Tells the count of dropped HEVC or VVC pictures whether the edit list shows the picture of
     /// `packet`, the next one it takes.
     fn compare_with_the_edit_list(&mut self, packet: &Packet) {
@@ -2760,9 +2801,9 @@ impl Source {
                             PacketFault::Damaged(message) => self.fault(message),
                             PacketFault::NotRead(message) => self.not_read(message),
                         })?;
-                    if let Err(unstated) = self.stated_rates() {
-                        return Err(self.not_read(unstated.to_string()));
-                    }
+                    self.compare_profiles_in_packets(&packet)?;
+                    self.stated_rates()
+                        .map_err(|unstated| self.not_read(unstated.to_string()))?;
                     self.packet_rule.number(&mut packet);
                     let h264 = match &self.packet_rule {
                         PacketRule::H264(numbers) if self.mpeg_timestamps.is_some() => {
@@ -3072,6 +3113,7 @@ impl Source {
             .picture(&display_matrices(&frame), key)
             .map_err(|reason| self.not_read(reason))?;
         let tags = self.png_tags(&frame, tags)?;
+        self.compare_profiles(&frame)?;
         let png_gamma = self.stated_png_gamma(tags.transfer);
         if self.exporting_motion_vectors && frame.kind() != picture::Type::B {
             self.exporting_motion_vectors = false;
@@ -3817,10 +3859,11 @@ fn jp2_header_of(
     })
 }
 
-/// The ICC profile that an animated WebP, or the track of an MP4, MOV or AVIF file, embeds, or `None`
-/// for another file. Why:
-/// `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md` and
-/// `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
+/// The ICC profile that an animated WebP, the track of an MP4, MOV or AVIF file, or the header of a JPEG 2000
+/// stream states beside the pictures, or `None` for another file. Why:
+/// `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`,
+/// `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md` and, for JPEG 2000,
+/// `docs/adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md`.
 fn icc_profile_of(
     path: &Path,
     length: u64,
@@ -3839,8 +3882,21 @@ fn icc_profile_of(
                 })
             });
     }
+    let parameters = stream.parameters();
+    let jpeg_2000 = parameters.id() == codec::Id::JPEG2000;
     if facts.container.split(',').next() != Some("mov") {
-        return Ok(None);
+        if !jpeg_2000 {
+            return Ok(None);
+        }
+        // FFmpeg copies the `jp2h` box of a MOV file to the header of a Matroska, AVI or NUT stream.
+        return match jpeg2000::icc_profile(&extradata(&parameters)) {
+            Ok(profile) => Ok(profile.map(<[u8]>::to_vec)),
+            Err(unsettled) => Err(OpenFault::Stopped(Fault {
+                message: unsettled.to_string(),
+                byte: None,
+                cause: FaultCause::NotRead,
+            })),
+        };
     }
     // `edits_of` refuses a track without a number first.
     let Ok(track) = u32::try_from(stream.id()) else {
@@ -3848,8 +3904,8 @@ fn icc_profile_of(
     };
     let file = std::fs::File::open(path).map_err(OpenFault::from)?;
     let mut file = BufReader::new(file);
-    let profile = read_mp4_boxes(mp4::colour_profile(&mut file, length, track), stated)?;
-    Ok(profile.flatten())
+    let profile = mp4::colour_profile(&mut file, length, track, jpeg_2000);
+    Ok(read_mp4_boxes(profile, stated)?.flatten())
 }
 
 /// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut

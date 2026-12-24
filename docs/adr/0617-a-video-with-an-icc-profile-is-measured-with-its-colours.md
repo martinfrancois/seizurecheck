@@ -66,9 +66,8 @@ for an image with a profile.
 * Good, because no report says that such a file states no primaries and no transfer function.
 * Bad, because a video with an unknown profile loses its verdict, also where every player its viewers use passes
   over the profile. Exporting it with colour tags and without the profile helps.
-* Bad, because an ICC profile inside the pictures of a Motion JPEG, JPEG 2000 or TIFF video, or in the `jp2h` box
-  of a Motion JPEG 2000 track, is still not read
-  ([issue 946](https://github.com/martinfrancois/seizurecheck/issues/946)).
+* Neutral, because a profile inside the pictures of a video follows the same rule
+  ([ADR 0621](0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md)).
 * Neutral, because the analysis version of every rule set goes up
   ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)): a video with a recognised profile was
   measured with the colours of television, so its verdict can change either way.
