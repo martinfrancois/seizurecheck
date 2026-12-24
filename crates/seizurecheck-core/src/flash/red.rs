@@ -4097,7 +4097,7 @@ fn share_pair_slow_one(
                     band.min_ratio[i] = SHARE_EXTREME_UV_BIT | (q5 << 9) | uv | wt;
                 }
             } else if (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&q) {
-                if band.hot[i].phase != first.phase || band.hot[i].turning != first.turning {
+                if band.hot[i] != first || current == band.hot[i].turning {
                     let q5 = encode_q5(band.hot[i], band.table);
                     let wt = if q5 < 31 && current == band.hot[i].turning {
                         SHARE_WAS_TURNING_BIT
@@ -4118,7 +4118,9 @@ fn share_pair_slow_one(
             return emitted;
         }
     }
+    // A turning point that comes back is still held when no field but its frame changes.
     if band.hot[i] != first
+        || current == band.hot[i].turning
         || (red && band.cold[i].extreme != prev_ext)
         || r_raw >= SHARE_BMR_UNINIT
         || r_raw & SHARE_WAS_TURNING_BIT != 0
@@ -7584,6 +7586,7 @@ fn share_pair_slow_tables(
                         any_a |= a.advance(i, number, prior, current, red_a, min_a, cache_a);
                     }
                     if a.hot[i] != first
+                        || current == a.hot[i].turning
                         || (red_a && a.cold[i].extreme != prev_ext)
                         || ra >= SHARE_BMR_UNINIT
                         || ra & SHARE_WAS_TURNING_BIT != 0
@@ -7625,6 +7628,7 @@ fn share_pair_slow_tables(
                         any_b |= b.advance(i, number, prior, current, red_b, min_b, cache_b);
                     }
                     if b.hot[i] != second
+                        || current == b.hot[i].turning
                         || (red_b && b.cold[i].extreme != prev_ext)
                         || rb >= SHARE_BMR_UNINIT
                         || rb & SHARE_WAS_TURNING_BIT != 0
@@ -11344,7 +11348,8 @@ mod tests {
     #[test]
     fn fast_share_extrema_8_own_matches_reference() {
         let pixels = 131;
-        let frames = random_red_frames_8(pixels);
+        let mut frames = random_red_frames_8(pixels);
+        frames.extend(held_colours(pixels, 2_000, 0x9E37_79B9));
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
         for (model, range) in [
             (PhotometricModel::Bt1886, Range::Narrow),
@@ -11458,17 +11463,59 @@ mod tests {
                     .collect::<Vec<[u8; 3]>>(),
             );
         }
+        frames.extend(held_colours(pixels, 200, 0x9E37_79B9));
         frames
+    }
+
+    /// Pixels that hold one colour for one to three frames and then another, and come back to
+    /// the first, as in a flash, before they move on to two other colours.
+    fn held_colours(pixels: usize, frames: usize, mut state: u64) -> Vec<Vec<[u8; 3]>> {
+        let mut below = move |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            u8::try_from((state >> 20) % n).unwrap()
+        };
+        let mut out = vec![vec![[0_u8; 3]; pixels]; frames];
+        for i in 0..pixels {
+            let mut at = 0;
+            while at < frames {
+                let mut colour = || match below(5) {
+                    0 => [16 + below(12), 16 + below(6), 16 + below(6)],
+                    1 => [235 - below(100), 16 + below(30), 16 + below(30)],
+                    2 | 3 => {
+                        let g = 16 + below(80);
+                        [g + below(16), g, g + below(8)]
+                    }
+                    _ => [16 + below(220), 16 + below(220), 16 + below(220)],
+                };
+                let pair = [colour(), colour()];
+                let hold = usize::from(1 + below(3));
+                let len = hold * usize::from(1 + below(8));
+                for (k, frame) in out.iter_mut().skip(at).take(len).enumerate() {
+                    frame[i] = pair[k / hold % 2];
+                }
+                at += len;
+            }
+        }
+        out
+    }
+
+    fn check_share_histories(frames: &[Vec<[u8; 3]>]) {
+        check_share_histories_of(
+            [PhotometricModel::Bt1886, PhotometricModel::OfcomTable],
+            frames,
+        );
     }
 
     #[expect(
         clippy::too_many_lines,
         reason = "differential test checking share histories across photometers"
     )]
-    fn check_share_histories(frames: &[Vec<[u8; 3]>]) {
+    fn check_share_histories_of(models: [PhotometricModel; 2], frames: &[Vec<[u8; 3]>]) {
         let pixels = frames[0].len();
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
-        let photos = [PhotometricModel::Bt1886, PhotometricModel::OfcomTable].map(|model| {
+        let photos = models.map(|model| {
             Photometer::new(
                 model,
                 BitDepth::new(8).unwrap(),
@@ -11560,7 +11607,11 @@ mod tests {
                 assert_eq!(expected, transitions[k]);
                 for i in 0..pixels {
                     if expected[i].is_some() {
-                        assert_eq!(origins[i], expected_states[i].origin_frame());
+                        assert_eq!(
+                            origins[i],
+                            expected_states[i].origin_frame(),
+                            "det={k} px={i} frame={number}"
+                        );
                         let got = cold[i].continuous_from;
                         let exp = expected_states[i].continuous_from();
                         assert!(
@@ -11579,6 +11630,19 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_red_change_starts_at_the_last_frame_of_a_held_colour() {
+        use PhotometricModel::{Bt1886, OfcomTable, Pq, Srgb};
+        for (models, seed) in [
+            ([Bt1886, OfcomTable], 1),
+            ([OfcomTable, Bt1886], 2),
+            ([Bt1886, Srgb], 3),
+            ([Pq, Srgb], 4),
+        ] {
+            check_share_histories_of(models, &held_colours(2_048, 200, seed * 0x9E37_79B9));
         }
     }
 

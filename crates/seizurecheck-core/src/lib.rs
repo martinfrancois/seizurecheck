@@ -44,6 +44,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+extern crate self as seizurecheck_core;
+
 pub mod analysis;
 mod bands;
 pub mod colour;
