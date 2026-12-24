@@ -1170,13 +1170,39 @@ its fourth frame. Each field has one level of its own.
 `damaged-h264-field-pictures-field-lost-later.h264` are such streams without the bottom field of one
 frame, and are refused: FFmpeg drops that frame, and the frame numbers show no gap.
 `damaged-h264-field-pictures-top-field-lost-at-the-start.h264` lost a top field instead, the first of
-its frame.
+its frame. `damaged-h264-field-pictures-two-fields-lost-around-number-0.h264` has 18 frames and lost the bottom
+field of the one with the frame number 15 and the top field of the one after it, with the number 0. FFmpeg leaves
+out both frames.
 
 `h264-order-count-starts-again-at-the-first-picture.h264` and
 `h264-order-count-starts-again-at-the-second-picture.h264` come from the same code. They hold 12 frames of
 one picture each behind a recovery point message. The picture in the name marks every earlier one as
 unused for reference, and the pictures after it have lower order counts than the first. No picture is
 left out.
+
+Five more streams of the same code start at an IDR picture and hold frames of one picture each. The names of
+three start with `h264-pictures-further-out-of-order-`. They hold the same 13 pictures: six in the order they
+are shown in, then two that come after pictures shown later. The first, `later.h264`, states that at most two
+pictures are out of order, `later-without-a-limit.h264` states nothing, and `than-stated.h264` states one, so
+FFmpeg drops a picture. In `h264-order-count-starts-again-below-a-picture-before.h264` the picture that marks
+every earlier one as unused states a lower order count than the one before it, and FFmpeg drops it. In
+`h264-order-count-starts-again-half-a-turn-away.h264` FFmpeg counts the first picture after such a one a whole
+turn higher than the next ones, which it drops. The two files whose names start with
+`h264-order-count-starts-again-in-a-second-field-` are such streams whose third frame is two field pictures, of
+which the second starts the count again. FFmpeg returns all their pictures, one of them in the wrong place. In
+`h264-order-count-starts-again-in-a-first-field.h264` the first of the two does, so the second has the frame number
+0. In `damaged-h264-order-count-starts-again-in-a-first-field-and-the-second-keeps-its-number.h264` the second
+states the number 2 as well, and FFmpeg leaves out the frame. The two files whose names start with
+`h264-field-and-frame-pictures-before-` go on with one of the streams after `h264-field-and-frame-pictures.h264`,
+which states that no picture is out of order.
+
+Four more start at an IDR picture and hold frames of one picture each. In `h264-picture-15-places-late.h264`
+the picture shown second comes after 15 that are shown later, which FFmpeg puts right, and in
+`h264-picture-16-places-late.h264` after 16, which FFmpeg does not. The other two state no order counts, so
+their pictures are shown in the order they come in, and skip frame numbers.
+`h264-frame-numbers-start-again-from-zero.h264` skips every second one, so its numbers go from 14 to 0.
+`h264-frame-numbers-skip-the-zero.h264` skips two of three, so they go from 15 to 2, and FFmpeg puts the pictures
+in another order.
 
 `h264-field-and-frame-pictures.h264` starts at an IDR picture and repeats a round of four frames: two of
 two field pictures each, one of field pictures that no other frame depends on, and one coded as a single

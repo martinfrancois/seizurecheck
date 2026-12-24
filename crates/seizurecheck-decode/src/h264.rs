@@ -68,6 +68,38 @@ impl fmt::Display for LoneField {
     }
 }
 
+/// Why FFmpeg can drop a picture or put it in another place than the stream does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Misplaced {
+    /// The order count started again without an IDR picture, at this picture or at one before it.
+    Restart,
+    /// The place of the picture follows from its frame number, and the stream skips the number 0,
+    /// where the numbers start again.
+    SkippedZero,
+    /// This reader cannot tell whether the order count starts again at the picture.
+    Unread,
+}
+
+impl fmt::Display for Misplaced {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Restart => {
+                "an H.264 stream whose order of the pictures starts again without an IDR picture, \
+                 where FFmpeg can drop pictures or show them in another order"
+            }
+            Self::SkippedZero => {
+                "an H.264 stream that skips the frame number 0 where its frame numbers start again, \
+                 so that FFmpeg can show pictures in another order"
+            }
+            Self::Unread => {
+                "an H.264 stream with a slice header that seizurecheck cannot read as far as the \
+                 mark that starts the order of the pictures again, where FFmpeg can drop pictures \
+                 or show them in another order"
+            }
+        })
+    }
+}
+
 /// What the active sequence declares for one frame coded as a single picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Presentation {
@@ -167,6 +199,11 @@ enum Restart {
     No,
     /// It does, and from then on its own order count is this.
     At(u32),
+    /// It does, in a stream whose order counts this reader does not follow.
+    Unfollowed,
+    /// It does, in a stream whose pictures are shown in the order they are decoded in, before it and
+    /// after it.
+    InOrder,
     /// This reader cannot tell.
     Unread,
 }
@@ -242,8 +279,9 @@ pub(crate) fn made_up_sets_of(configuration: &[u8]) -> Vec<(usize, Description)>
 enum OrderCount {
     /// The low bits of the picture order count, `pic_order_cnt_lsb`, of this many bits.
     LowBits(u32),
-    /// Offsets from a cycle the set states, which seizurecheck does not follow.
-    Cycle,
+    /// Offsets from a cycle the set states, which seizurecheck does not follow. A slice adds its own
+    /// offsets unless they are `always_zero`.
+    Cycle { always_zero: bool },
     /// The pictures are shown in the order they are decoded in.
     DecodingOrder,
 }
@@ -293,6 +331,8 @@ pub(crate) struct FrameNumbers {
     conflicting_crop: bool,
     /// Last reference-frame number, its bit width and whether gaps were allowed.
     previous: Option<(u32, u32, bool)>,
+    /// The frame number of the picture read last, as the next picture counts on from it.
+    last_number: Option<u32>,
     picture: PacketPicture,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
@@ -313,12 +353,13 @@ pub(crate) struct FrameNumbers {
     transfers: Transfers,
     /// The pictures after the first that are shown before it.
     leading: Leading,
-    /// Whether the order count can have started again at a picture of that count, so that pictures
-    /// shown after the first were counted.
-    leading_doubtful: bool,
-    /// How FFmpeg counts on after a picture that started the order count again and ended the count
-    /// of the leading pictures, up to the next reference picture.
+    /// How FFmpeg counts on after a picture that started the order count again, up to the next
+    /// reference picture.
     after_restart: Option<CountedOn>,
+    /// The highest place of a picture since the order count started last.
+    highest: Option<i64>,
+    /// Set once FFmpeg can drop or misplace one of the pictures read so far.
+    misplaced: Option<Misplaced>,
     /// The field picture read last, when the other field of its frame has not come.
     first_field: Option<Field>,
     /// The first field picture whose frame turned out to have no other field.
@@ -338,22 +379,14 @@ enum Leading {
     /// No picture came yet.
     Unstarted,
     /// The first picture is no IDR picture and is shown at `start`. `count` pictures after it are
-    /// shown before it, and then came `later` pictures shown after it. `highest` is where
-    /// the last of all these is shown.
-    Counting {
-        start: i64,
-        count: u64,
-        later: u32,
-        highest: i64,
-    },
+    /// shown before it, and then came `later` pictures shown after it.
+    Counting { start: i64, count: u64, later: u32 },
     /// The count is over: the order count started again, or so many pictures shown after the first
     /// came that FFmpeg returned the first one.
     Counted(u64),
     /// A picture before the end of the count is shown where this reader cannot tell, or before
-    /// the first picture although one shown after it came already. Or the order count started again
-    /// at a picture that states a lower count than one before it, at the second field of a frame, or
-    /// where FFmpeg puts the pictures after it in another order. FFmpeg may leave a picture out in
-    /// each of these cases.
+    /// the first picture although one shown after it came already. FFmpeg may leave a picture out
+    /// in both cases.
     Uncounted,
 }
 
@@ -367,13 +400,6 @@ struct CountedOn {
     ahead: Option<i64>,
 }
 
-impl Leading {
-    /// Whether the next picture can still change the count.
-    fn is_open(self) -> bool {
-        matches!(self, Self::Unstarted | Self::Counting { .. })
-    }
-}
-
 impl Default for FrameNumbers {
     fn default() -> Self {
         Self {
@@ -383,6 +409,7 @@ impl Default for FrameNumbers {
             pictures: BTreeMap::new(),
             conflicting_crop: false,
             previous: None,
+            last_number: None,
             picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             held_back: Some(Vec::new()),
@@ -392,8 +419,9 @@ impl Default for FrameNumbers {
             decoded: 0,
             transfers: Transfers::new("H.264"),
             leading: Leading::Unstarted,
-            leading_doubtful: false,
             after_restart: None,
+            highest: None,
+            misplaced: None,
             first_field: None,
             lone_field: None,
             window: None,
@@ -684,6 +712,7 @@ impl FrameNumbers {
             self.picture = PacketPicture::Unread;
             // The count starts again at the next picture others depend on.
             self.previous = None;
+            self.last_number = None;
             if starts_picture(head) {
                 self.first_field = None;
                 self.display_order.take_unknown();
@@ -696,12 +725,14 @@ impl FrameNumbers {
             self.colours.take(colours);
         }
         if starts_picture(head) {
-            let restart = if !is_idr && reference && self.leading.is_open() {
+            // FFmpeg decodes no data partition and says so, so where one is shown does not matter.
+            let restart = if kind == unit_type::SLICE && reference {
                 self.restart(payload)
             } else {
                 Restart::No
             };
             self.take_place(head, sequence, is_idr, reference, restart);
+            self.follow_number(number, sequence, is_idr, restart);
         }
         if self.previous.is_some_and(|(_, bits, gaps)| {
             bits != sequence.frame_number_bits || gaps != sequence.gaps_allowed
@@ -731,6 +762,12 @@ impl FrameNumbers {
             .or_else(|| self.first_field.filter(|_| at_the_end).map(LoneField))
     }
 
+    /// Why FFmpeg can drop or misplace a picture read so far, if it can. Why:
+    /// `docs/adr/0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md`.
+    pub(crate) fn misplaced(&self) -> Option<Misplaced> {
+        self.misplaced
+    }
+
     /// Takes where the picture that a slice starts is shown, from its picture order count as
     /// 8.2.1.1 of H.264 derives it for a set of `pic_order_cnt_type` 0. An IDR picture starts
     /// the count again, and only a picture others depend on is the one the next count is held
@@ -738,10 +775,10 @@ impl FrameNumbers {
     /// the order unknown for the display order. For the pictures shown before the first, the first
     /// field of a frame stands for the frame.
     ///
-    /// A picture that marks every earlier picture as unused starts the count again too. `restart`
-    /// says so only as long as the pictures shown before the first are counted, because the mark
-    /// lies deep in the slice header. Where one comes later, the order has uneven steps, which tell
-    /// nothing. FFmpeg still orders such a picture itself by the count its header states.
+    /// A picture that marks every earlier picture as unused starts the count again too, which
+    /// `restart` says. FFmpeg still orders such a picture itself by the count its header states,
+    /// so it can drop or misplace one that states a lower count than a picture before it. The earlier
+    /// field of the picture counts.
     fn take_place(
         &mut self,
         head: &[u8],
@@ -754,7 +791,7 @@ impl FrameNumbers {
             self.display_order.start_sequence(None);
             self.decoded = 0;
         }
-        let read = shown_at(head, sequence, is_idr, reference);
+        let read = shown_at(head, sequence, is_idr, restart != Restart::No);
         let shown = read.and_then(|(_, shown)| shown);
         let count_before = self.order_count;
         let mut stated = None;
@@ -765,7 +802,7 @@ impl FrameNumbers {
                 stated = Some(place);
                 match restart {
                     Restart::At(count) => self.order_count.start_at(count),
-                    Restart::No | Restart::Unread => place,
+                    Restart::No | Restart::Unfollowed | Restart::InOrder | Restart::Unread => place,
                 }
             }
             ShownAt::DecodingOrder => self.decoded,
@@ -783,36 +820,42 @@ impl FrameNumbers {
             self.lone_field = self.first_field.map(LoneField);
         }
         self.first_field = field.filter(|_| !completes_a_frame);
-        self.leading_doubtful |= restart == Restart::Unread;
         let restarts = matches!(restart, Restart::At(_));
-        let ends = match (self.leading, restart, stated) {
-            // The pictures after a frame are shown after it. After the first field of a frame, the
-            // second one counts on from it, and FFmpeg compares the pictures after both.
-            (Leading::Unstarted, Restart::At(_), _) => field.is_none(),
-            // FFmpeg leaves out a picture that states a lower count than one it returned, and one
-            // that states a lower count than the first one while it holds that one back. The
-            // earlier field of the picture counts. FFmpeg may keep a frame whose first field states a
-            // lower count, as it orders a frame at its second field. Such a frame counts as doubtful.
-            (Leading::Counting { highest, .. }, Restart::At(top), Some(stated)) => {
-                !completes_a_frame && stated - i64::from(top) >= highest
-            }
-            _ => false,
+        match restart {
+            Restart::Unfollowed => self.misplaced = Some(Misplaced::Restart),
+            // FFmpeg places the frame by the counts both fields state, which this reader does not
+            // compare with the pictures around it.
+            Restart::At(_) if completes_a_frame => self.misplaced = Some(Misplaced::Restart),
+            Restart::Unread => self.misplaced = Some(Misplaced::Unread),
+            Restart::No | Restart::At(_) | Restart::InOrder => {}
+        }
+        if let (Restart::At(top), Some(stated), Some(highest)) = (restart, stated, self.highest)
+            && stated - i64::from(top) < highest
+        {
+            self.misplaced = Some(Misplaced::Restart);
+        }
+        self.highest = if is_idr || restarts {
+            place
+        } else {
+            self.highest.max(place)
         };
-        self.follow_after_restart(is_idr, reference, shown.zip(place));
+        // The pictures after a frame are shown after it. After the first field of the first frame, the
+        // second one counts on from it, and FFmpeg compares the pictures after both.
+        let ends = restarts && (self.leading != Leading::Unstarted || field.is_none());
+        // FFmpeg places a picture that starts the count again by the count it states too.
+        self.follow_after_restart(is_idr, reference, shown.zip(stated.or(place)));
         if let Some(ShownAt::OrderCount { low, bits }) = shown.filter(|_| ends) {
             let mut count = count_before;
             count.value(low, bits, reference);
             self.after_restart = Some(CountedOn { count, ahead: None });
         }
-        if restarts && !ends && self.leading != Leading::Unstarted {
-            self.leading = Leading::Uncounted;
-        } else if !completes_a_frame {
+        if !completes_a_frame {
             self.follow_leading(is_idr || ends, place);
         }
     }
 
     /// Compares where a picture after one that started the order count again is shown with where
-    /// FFmpeg shows it. FFmpeg can leave pictures out where the two orders differ.
+    /// FFmpeg shows it. FFmpeg can drop or misplace pictures where the two orders differ.
     fn follow_after_restart(
         &mut self,
         is_idr: bool,
@@ -826,16 +869,34 @@ impl FrameNumbers {
             return;
         }
         let Some((ShownAt::OrderCount { low, bits }, place)) = shown else {
-            self.leading = Leading::Uncounted;
             return;
         };
         let ahead = after.count.value(low, bits, reference) - place;
         if after.ahead.is_some_and(|before| before != ahead) {
-            self.leading = Leading::Uncounted;
+            self.misplaced = Some(Misplaced::Restart);
         } else if !reference {
             after.ahead = Some(ahead);
             self.after_restart = Some(after);
         }
+    }
+
+    /// Compares the frame number of a picture with that of the picture before it, where the numbers
+    /// decide where the pictures are shown (`pic_order_cnt_type` 1 and 2, 8.2.1.2 and 8.2.1.3 of
+    /// H.264). A lower number than the one before says that the numbers started again from 0. Where
+    /// the stream skips numbers, FFmpeg first counts on up to the number before the picture's own
+    /// (`h264_field_start` in `libavcodec/h264_slice.c`), and it misses the start where that count
+    /// passes 0. It then shows the picture before pictures it still holds back.
+    fn follow_number(&mut self, number: u32, sequence: Sequence, is_idr: bool, restart: Restart) {
+        let skips_zero = number != 0 && self.last_number.is_some_and(|last| number < last);
+        if skips_zero && !is_idr && !matches!(sequence.order, OrderCount::LowBits(_)) {
+            self.misplaced = Some(Misplaced::SkippedZero);
+        }
+        self.last_number = match restart {
+            Restart::No => Some(number),
+            // Such a picture has the number 0 for those after it (7.4.3).
+            Restart::At(_) | Restart::Unfollowed | Restart::InOrder => Some(0),
+            Restart::Unread => None,
+        };
     }
 
     /// Whether the picture that a slice of a reference picture other than an IDR picture starts
@@ -862,7 +923,6 @@ impl FrameNumbers {
                 start,
                 count: 0,
                 later: 0,
-                highest: start,
             },
             (Leading::Unstarted | Leading::Counting { .. }, None) => Leading::Uncounted,
             (
@@ -870,7 +930,6 @@ impl FrameNumbers {
                     start,
                     count,
                     later,
-                    highest,
                 },
                 Some(place),
             ) => match (place < start, later) {
@@ -878,7 +937,6 @@ impl FrameNumbers {
                     start,
                     count: count + 1,
                     later,
-                    highest,
                 },
                 (true, _) => Leading::Uncounted,
                 // FFmpeg holds back at most this many pictures to put them in order.
@@ -887,7 +945,6 @@ impl FrameNumbers {
                     start,
                     count,
                     later: later + 1,
-                    highest: highest.max(place),
                 },
             },
         };
@@ -905,11 +962,7 @@ impl FrameNumbers {
     pub(crate) fn leading_left_out(&self) -> Option<LeadingPictures> {
         match self.leading {
             Leading::Counting { count, .. } | Leading::Counted(count) if count > 0 => {
-                Some(if self.leading_doubtful {
-                    LeadingPictures::Uncounted
-                } else {
-                    LeadingPictures::Counted(count)
-                })
+                Some(LeadingPictures::Counted(count))
             }
             Leading::Uncounted => Some(LeadingPictures::Uncounted),
             _ => None,
@@ -963,8 +1016,8 @@ impl FrameNumbers {
     ///
     /// A picture carries the number of that frame when it belongs to the same frame, and the
     /// next number otherwise. The numbers 0 and 1 are never taken as a gap: after a frame that
-    /// marks every earlier frame as unused the count starts again, and that mark lies deep in
-    /// the slice header, which [`restart`] reads only near the start of the stream.
+    /// marks every earlier frame as unused the count starts again, and this check does not ask
+    /// [`restart`] for that mark.
     fn gap(&self, number: u32, sequence: Sequence) -> Option<Gap> {
         let (previous, ..) = self.previous?;
         let after = (previous + 1) % (1 << sequence.frame_number_bits);
@@ -1336,7 +1389,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
     let order = match bits.small()? {
         0 => OrderCount::LowBits(bits.small().filter(|&bits| bits <= MAX_BITS_ABOVE_4)? + 4),
         1 => {
-            let _always_zero = bits.take(1)?;
+            let always_zero = bits.take(1)? == 1;
             // Two offsets and then one per frame of the cycle. They are signed numbers, and
             // only their length matters here.
             let _offset_for_non_reference = bits.unsigned()?;
@@ -1347,7 +1400,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
             for _ in 0..cycle {
                 let _offset = bits.unsigned()?;
             }
-            OrderCount::Cycle
+            OrderCount::Cycle { always_zero }
         }
         2 => OrderCount::DecodingOrder,
         _ => return None,
@@ -1389,21 +1442,21 @@ struct Field {
     frame: u32,
     /// Whether it is an IDR picture.
     idr: bool,
-    /// Whether other pictures can depend on it.
-    reference: bool,
+    /// Whether it marks every earlier picture as unused.
+    restarts: bool,
 }
 
 impl Field {
     /// Whether this field, which comes right after `first`, is the other field of its frame: of
     /// the other parity and with the same frame number (ITU-T H.264 clause 3, complementary field
-    /// pairs). Where `first` marks every earlier picture as unused, which this module does not read
-    /// in every slice header, its own number becomes 0 and this field has that one (7.4.3).
-    /// Only a picture others depend on can do so. An IDR picture never follows a field that is
-    /// none as the second field of its frame.
+    /// pairs). Where `first` marks every earlier picture as unused, its own number becomes 0 and this
+    /// field has that one (7.4.3). FFmpeg compares the numbers in the same way
+    /// (`h264_field_start` in `libavcodec/h264_slice.c`) and leaves out the frame of a field whose
+    /// number is another. An IDR picture never follows a field that is none as the second field of its
+    /// frame.
     fn completes(self, first: Self) -> bool {
-        self.bottom != first.bottom
-            && (self.frame == first.frame || (first.reference && self.frame == 0))
-            && (first.idr || !self.idr)
+        let number = if first.restarts { 0 } else { first.frame };
+        self.bottom != first.bottom && self.frame == number && (first.idr || !self.idr)
     }
 }
 
@@ -1414,7 +1467,7 @@ fn shown_at(
     head: &[u8],
     sequence: Sequence,
     is_idr: bool,
-    reference: bool,
+    restarts: bool,
 ) -> Option<(Option<Field>, Option<ShownAt>)> {
     let mut bits = Bits::new(head);
     let _first_macroblock = bits.unsigned()?;
@@ -1426,7 +1479,7 @@ fn shown_at(
             bottom: bits.take(1)? == 1,
             frame,
             idr: is_idr,
-            reference,
+            restarts,
         })
     } else {
         None
@@ -1439,7 +1492,7 @@ fn shown_at(
             low: bits.take(count)?,
             bits: count,
         }),
-        OrderCount::Cycle => None,
+        OrderCount::Cycle { .. } => None,
         OrderCount::DecodingOrder => Some(ShownAt::DecodingOrder),
     };
     Some((field, shown))
@@ -1477,19 +1530,24 @@ fn restart(head: &[u8], pictures: &BTreeMap<u32, PictureSet>) -> Option<Restart>
     let &PictureSet {
         sequence, slices, ..
     } = pictures.get(&bits.unsigned()?)?;
-    // The pictures of the other kinds of set are shown in decoding order, or where this reader does
-    // not follow them.
-    let OrderCount::LowBits(count_bits) = sequence.order else {
-        return Some(Restart::No);
-    };
     let slices = slices?;
     let _frame_number = bits.take(sequence.frame_number_bits)?;
     let field = !sequence.frames_only? && bits.take(1)? == 1;
     if field {
         let _bottom = bits.take(1)?;
     }
-    let _order_count = bits.take(count_bits)?;
-    let bottom_after_top = if slices.bottom_order_count && !field {
+    let offsets_follow = match sequence.order {
+        OrderCount::LowBits(count_bits) => {
+            let _order_count = bits.take(count_bits)?;
+            true
+        }
+        OrderCount::Cycle { always_zero: false } => {
+            let _offset = bits.signed()?;
+            true
+        }
+        OrderCount::Cycle { always_zero: true } | OrderCount::DecodingOrder => false,
+    };
+    let bottom_after_top = if offsets_follow && slices.bottom_order_count && !field {
         bits.signed()?
     } else {
         0
@@ -1530,11 +1588,12 @@ fn restart(head: &[u8], pictures: &BTreeMap<u32, PictureSet>) -> Option<Restart>
             }
         }
     }
-    Some(if marks_all_unused(&mut bits)? {
+    Some(match (marks_all_unused(&mut bits)?, sequence.order) {
+        (false, _) => Restart::No,
         // The earlier of the two fields of the frame gets the count 0 (8.2.1).
-        Restart::At(bottom_after_top.min(0).unsigned_abs())
-    } else {
-        Restart::No
+        (true, OrderCount::LowBits(_)) => Restart::At(bottom_after_top.min(0).unsigned_abs()),
+        (true, OrderCount::Cycle { .. }) => Restart::Unfollowed,
+        (true, OrderCount::DecodingOrder) => Restart::InOrder,
     })
 }
 
@@ -2365,7 +2424,7 @@ mod tests {
             frame_number_bits: 5,
             reference_frames: 1,
             gaps_allowed: true,
-            order: OrderCount::Cycle,
+            order: OrderCount::Cycle { always_zero: false },
             grey: false,
             frames_only: None,
             visible: None,
@@ -3200,6 +3259,9 @@ mod tests {
         weighted_p: u32,
         weighted_b: u32,
         redundant_pictures: u32,
+        order: OrderCount,
+        /// `gaps_in_frame_num_value_allowed_flag`.
+        gaps_allowed: u32,
     }
 
     /// One picture in each list, and nothing else in a slice header.
@@ -3210,6 +3272,8 @@ mod tests {
         weighted_p: 0,
         weighted_b: 0,
         redundant_pictures: 0,
+        order: OrderCount::LowBits(8),
+        gaps_allowed: 0,
     };
 
     fn sets_with(fields: &Fields) -> Vec<u8> {
@@ -3230,16 +3294,28 @@ mod tests {
             .put(0b10, 2)
             .put(fields.redundant_pictures, 1);
         let picture_set = [vec![0x68], picture_set.bytes()].concat();
-        let set = Writer::default()
+        let numbered = Writer::default()
             .put(77, 8)
             .put(0, 8)
             .put(30, 8)
             .unsigned(0)
-            .unsigned(0)
-            .unsigned(0)
+            .unsigned(0);
+        let ordered = match fields.order {
+            OrderCount::LowBits(bits) => numbered.unsigned(0).unsigned(bits - 4),
+            OrderCount::DecodingOrder => numbered.unsigned(2),
+            // Offsets of -1 for a picture no other depends on and 0 for the bottom field, and a cycle
+            // of one frame, 2 after the one before.
+            OrderCount::Cycle { always_zero } => numbered
+                .unsigned(1)
+                .put(u32::from(always_zero), 1)
+                .unsigned(2)
+                .unsigned(0)
+                .unsigned(1)
+                .unsigned(3),
+        };
+        let set = ordered
             .unsigned(4)
-            .unsigned(4)
-            .put(0, 1)
+            .put(fields.gaps_allowed, 1)
             .unsigned(3)
             .unsigned(0)
             .put(0, 2)
@@ -3324,36 +3400,58 @@ mod tests {
         );
         let another = |head: Writer| head.put(1, 1).unsigned(1).unsigned(0).unsigned(0);
         assert_eq!(left_out(&sets, i(another), &[56, 58, 62]), two);
-        // A header that cannot be read leaves open whether they were left out.
+    }
+
+    #[test]
+    fn a_header_that_cannot_be_read_can_start_the_order_count_again() {
+        // An operation that does not exist, and a set with slice groups, which this reader does not
+        // read.
         let unknown = |head: Writer| head.put(1, 1).unsigned(7).unsigned(0);
-        let open = Some(LeadingPictures::Uncounted);
-        assert_eq!(left_out(&sets, i(unknown), &[56, 58, 62]), open);
-        assert_eq!(left_out(&sets, i(unknown), &[62, 64]), None);
-        let groups = sets_with(&Fields {
+        let groups = Fields {
             slice_groups: 1,
             ..PLAIN
-        });
-        assert_eq!(left_out(&groups, i(unused), &[2, 4, 6]), open);
+        };
+        for (fields, rest) in [
+            (&PLAIN, unknown as fn(Writer) -> Writer),
+            (&groups, |head| head.put(0, 1)),
+        ] {
+            // The picture before it is one that no other depends on, which holds no operations.
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets_with(fields)), Ok(()));
+            let before = picture(0x01, 0, None, 58);
+            assert_eq!(numbers.packet(&with_start_codes(&[before])), Ok(()));
+            assert_eq!(numbers.misplaced(), None);
+            let unread = picture_with(I, REFERENCE, 0, None, 60, rest);
+            assert_eq!(numbers.packet(&with_start_codes(&[unread])), Ok(()));
+            assert_eq!(numbers.misplaced(), Some(Misplaced::Unread));
+        }
+    }
+
+    /// What a stream says about the pictures left out at its start, unless FFmpeg can drop or
+    /// misplace one.
+    fn placed(numbers: &FrameNumbers) -> Result<Option<LeadingPictures>, Misplaced> {
+        numbers
+            .misplaced()
+            .map_or_else(|| Ok(numbers.leading_left_out()), Err)
     }
 
     #[test]
     fn an_order_count_that_starts_again_later_ends_the_count_of_leading_pictures() {
         let sets = sets_with(&PLAIN);
-        let open = Some(LeadingPictures::Uncounted);
         for (before, at, expected) in [
-            (&[][..], 66, None),
-            (&[62, 64], 66, None),
-            (&[56, 58], 66, Some(LeadingPictures::Counted(2))),
-            // FFmpeg can leave out a picture with the operation that states a lower count than one
-            // before it.
-            (&[66], 64, open),
-            (&[62, 66], 64, open),
-            (&[62, 64], 63, open),
-            (&[62, 64], 65, None),
-            (&[], 61, None),
-            (&[], 59, open),
-            (&[], 0, open),
-            (&[56, 58], 50, open),
+            (&[][..], 66, Ok(None)),
+            (&[62, 64], 66, Ok(None)),
+            (&[56, 58], 66, Ok(Some(LeadingPictures::Counted(2)))),
+            // FFmpeg can drop or misplace a picture with the operation that states a lower count than
+            // one before it.
+            (&[66], 64, Err(Misplaced::Restart)),
+            (&[62, 66], 64, Err(Misplaced::Restart)),
+            (&[62, 64], 63, Err(Misplaced::Restart)),
+            (&[62, 64], 65, Ok(None)),
+            (&[], 61, Ok(None)),
+            (&[], 59, Err(Misplaced::Restart)),
+            (&[], 0, Err(Misplaced::Restart)),
+            (&[56, 58], 50, Err(Misplaced::Restart)),
         ] {
             let mut numbers = FrameNumbers::new(&[]);
             assert_eq!(numbers.packet(&sets), Ok(()));
@@ -3373,33 +3471,64 @@ mod tests {
             for unit in units {
                 assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
             }
-            assert_eq!(numbers.leading_left_out(), expected, "{before:?} {at}");
+            assert_eq!(placed(&numbers), expected, "{before:?} {at}");
         }
     }
 
     #[test]
-    fn pictures_that_ffmpeg_counts_apart_after_a_restart_are_possibly_left_out() {
+    fn an_order_count_that_starts_again_is_followed_far_into_a_stream() {
+        // Forty frames from an IDR picture on, then one that starts the count again, and the same once
+        // more. The low eight bits of the counts of each round reach 78.
+        for (at, expected) in [
+            (80, Ok(None)),
+            (78, Ok(None)),
+            (76, Err(Misplaced::Restart)),
+        ] {
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets_with(&PLAIN)), Ok(()));
+            let mut units = vec![picture_with(I, 0x65, 0, None, 0, |head| head.put(0, 2))];
+            units.extend((1..40).map(|n| picture(REFERENCE, n % 16, None, 2 * n)));
+            units.push(picture_with(P, REFERENCE, 40 % 16, None, 80, |head| {
+                unused(head.put(0, 2))
+            }));
+            units.extend((1..40).map(|n| picture(REFERENCE, n % 16, None, 2 * n)));
+            units.push(picture_with(P, REFERENCE, 40 % 16, None, at, |head| {
+                unused(head.put(0, 2))
+            }));
+            units.extend((1..4).map(|n| picture(REFERENCE, n, None, 2 * n)));
+            for unit in units {
+                assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+            }
+            assert_eq!(placed(&numbers), expected, "{at}");
+        }
+    }
+
+    #[test]
+    fn pictures_that_ffmpeg_counts_apart_after_a_restart_can_be_misplaced() {
         const UNREFERENCED: u8 = 0x01;
-        let open = Some(LeadingPictures::Uncounted);
         for (first, after, expected) in [
             // FFmpeg counts 258 and 4, because 2 lies half a turn below 130, and 4 does not.
-            (130, &[(UNREFERENCED, 2), (REFERENCE, 4)][..], open),
+            (
+                130,
+                &[(UNREFERENCED, 2), (REFERENCE, 4)][..],
+                Err(Misplaced::Restart),
+            ),
             (
                 130,
                 &[(UNREFERENCED, 1), (UNREFERENCED, 2), (UNREFERENCED, 3)],
-                open,
+                Err(Misplaced::Restart),
             ),
             // It counts 257 and 258.
-            (130, &[(UNREFERENCED, 1), (REFERENCE, 2)], None),
-            (129, &[(UNREFERENCED, 2), (REFERENCE, 4)], None),
+            (130, &[(UNREFERENCED, 1), (REFERENCE, 2)], Ok(None)),
+            (129, &[(UNREFERENCED, 2), (REFERENCE, 4)], Ok(None)),
             // The next pictures are held against a reference picture.
             (
                 130,
                 &[(REFERENCE, 2), (UNREFERENCED, 4), (REFERENCE, 6)],
-                None,
+                Ok(None),
             ),
             // An IDR picture starts anew.
-            (130, &[(UNREFERENCED, 2), (0x65, 4)], None),
+            (130, &[(UNREFERENCED, 2), (0x65, 4)], Ok(None)),
         ] {
             let mut numbers = FrameNumbers::new(&[]);
             assert_eq!(numbers.packet(&sets_with(&PLAIN)), Ok(()));
@@ -3413,8 +3542,185 @@ mod tests {
             for unit in units {
                 assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
             }
-            assert_eq!(numbers.leading_left_out(), expected, "{first} {after:?}");
+            assert_eq!(placed(&numbers), expected, "{first} {after:?}");
         }
+    }
+
+    #[test]
+    fn a_count_that_starts_again_twice_is_held_against_the_counts_ffmpeg_reads() {
+        const UNREFERENCED: u8 = 0x01;
+        // Two P pictures start the count again, with a picture no other depends on after each. FFmpeg
+        // returns all of them in order where each P picture states the highest count so far.
+        for (second, expected) in [(4, Ok(None)), (1, Err(Misplaced::Restart))] {
+            let again = |number, count| {
+                picture_with(P, REFERENCE, number, None, count, |head| {
+                    unused(head.put(0, 2))
+                })
+            };
+            let units = [
+                picture_with(I, 0x65, 0, None, 0, |head| head.put(0, 2)),
+                picture(REFERENCE, 1, None, 4),
+                picture(UNREFERENCED, 2, None, 2),
+                again(2, 8),
+                picture(UNREFERENCED, 1, None, 2),
+                again(1, second),
+                picture(UNREFERENCED, 1, None, 2),
+                picture(REFERENCE, 1, None, 4),
+                picture(REFERENCE, 2, None, 6),
+            ];
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets_with(&PLAIN)), Ok(()));
+            for unit in units {
+                assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+            }
+            assert_eq!(placed(&numbers), expected, "{second}");
+        }
+    }
+
+    #[test]
+    fn a_count_that_starts_again_in_a_cycle_is_not_followed() {
+        for (always_zero, bottom_order_count, offsets) in [
+            (true, 0, &[][..]),
+            (true, 1, &[]),
+            (false, 0, &[3]),
+            // The offsets of the frame and of its bottom field.
+            (false, 1, &[3, 4]),
+        ] {
+            let sets = sets_with(&Fields {
+                bottom_order_count,
+                order: OrderCount::Cycle { always_zero },
+                ..PLAIN
+            });
+            let frame = |header: u8, number: u32, rest: &dyn Fn(Writer) -> Writer| {
+                let slice = if number == 0 { I } else { P };
+                let mut head = Writer::default()
+                    .unsigned(0)
+                    .unsigned(slice)
+                    .unsigned(0)
+                    .put(number, 4)
+                    .put(0, 1);
+                if header == 0x65 {
+                    head = head.unsigned(0);
+                }
+                let head = offsets
+                    .iter()
+                    .fold(head, |head, &offset| head.unsigned(offset));
+                [vec![header], rest(head).bytes()].concat()
+            };
+            let plain = |head: Writer| head.put(0, 3);
+            let again = |head: Writer| unused(head.put(0, 2));
+            for (second, expected) in [
+                (&plain as &dyn Fn(Writer) -> Writer, None),
+                (&again, Some(Misplaced::Restart)),
+            ] {
+                let mut numbers = FrameNumbers::new(&[]);
+                assert_eq!(numbers.packet(&sets), Ok(()));
+                let units = [
+                    frame(0x65, 0, &|head| head.put(0, 2)),
+                    frame(REFERENCE, 1, second),
+                ];
+                for unit in units {
+                    assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+                }
+                assert_eq!(
+                    numbers.misplaced(),
+                    expected,
+                    "{always_zero} {bottom_order_count}"
+                );
+            }
+        }
+    }
+
+    /// The head of a slice of a frame in a stream whose frame numbers decide where the pictures are
+    /// shown, and whether it marks every earlier picture as unused.
+    fn numbered(header: u8, number: u32, marks: bool) -> Vec<u8> {
+        let is_idr = header & TYPE_BITS == unit_type::IDR_SLICE;
+        let head = Writer::default()
+            .unsigned(0)
+            .unsigned(if is_idr { I } else { P })
+            .unsigned(0)
+            .put(number, 4)
+            .put(0, 1);
+        let head = if is_idr {
+            head.unsigned(0).put(0, 2)
+        } else if marks {
+            unused(head.put(0, 2))
+        } else {
+            head.put(0, 3)
+        };
+        [vec![header], head.bytes()].concat()
+    }
+
+    #[test]
+    fn frame_numbers_that_skip_the_zero_they_start_again_from_can_misplace_a_picture() {
+        const IDR: u8 = 0x65;
+        const UNREFERENCED: u8 = 0x01;
+        let skipped = Some(Misplaced::SkippedZero);
+        let numbers_of = |order, pictures: &[(u8, u32, bool)]| {
+            let sets = sets_with(&Fields {
+                order,
+                gaps_allowed: 1,
+                ..PLAIN
+            });
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets), Ok(()));
+            for &(header, number, marks) in pictures {
+                let unit = numbered(header, number, marks);
+                assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+            }
+            numbers.misplaced()
+        };
+        for order in [
+            OrderCount::DecodingOrder,
+            OrderCount::Cycle { always_zero: true },
+        ] {
+            let after_idr = |pictures: &[(u8, u32, bool)]| {
+                numbers_of(order, &[&[(IDR, 0, false)], pictures].concat())
+            };
+            for (next, expected) in [(15, None), (0, None), (1, skipped), (13, skipped)] {
+                let pictures = [(REFERENCE, 14, false), (REFERENCE, next, false)];
+                assert_eq!(after_idr(&pictures), expected, "{order:?} {next}");
+            }
+            // FFmpeg counts on from a picture that no other depends on too.
+            for (next, expected) in [(15, None), (0, None), (2, skipped)] {
+                let pictures = [(UNREFERENCED, 15, false), (REFERENCE, next, false)];
+                assert_eq!(after_idr(&pictures), expected, "{order:?} {next}");
+            }
+            // An IDR picture has the number 0 and starts the numbers again.
+            let pictures = [
+                (REFERENCE, 9, false),
+                (IDR, 0, false),
+                (REFERENCE, 3, false),
+            ];
+            assert_eq!(after_idr(&pictures), None, "{order:?}");
+        }
+        // The pictures after one that marks every earlier picture as unused count on from 0.
+        for next in [1, 3] {
+            let pictures = [
+                (IDR, 0, false),
+                (REFERENCE, 9, true),
+                (REFERENCE, next, false),
+            ];
+            assert_eq!(numbers_of(OrderCount::DecodingOrder, &pictures), None);
+        }
+    }
+
+    #[test]
+    fn stated_order_counts_need_no_frame_number() {
+        let sets = sets_with(&Fields {
+            gaps_allowed: 1,
+            ..PLAIN
+        });
+        let mut numbers = FrameNumbers::new(&[]);
+        assert_eq!(numbers.packet(&sets), Ok(()));
+        for unit in [
+            picture_with(I, 0x65, 0, None, 0, |head| head.put(0, 2)),
+            picture(REFERENCE, 14, None, 28),
+            picture(REFERENCE, 1, None, 34),
+        ] {
+            assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+        }
+        assert_eq!(numbers.misplaced(), None);
     }
 
     #[test]
@@ -3424,7 +3730,7 @@ mod tests {
             ..PLAIN
         });
         // The codes of -3 and of 3.
-        for (bottom, expected) in [(6, Some(LeadingPictures::Uncounted)), (5, None)] {
+        for (bottom, expected) in [(6, Err(Misplaced::Restart)), (5, Ok(None))] {
             let mut numbers = FrameNumbers::new(&[]);
             assert_eq!(numbers.packet(&sets), Ok(()));
             let first = picture_with(I, REFERENCE, 0, None, 60, |head| head.unsigned(0).put(0, 1));
@@ -3434,7 +3740,7 @@ mod tests {
             for unit in [first, second] {
                 assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
             }
-            assert_eq!(numbers.leading_left_out(), expected, "{bottom}");
+            assert_eq!(placed(&numbers), expected, "{bottom}");
         }
     }
 
@@ -3453,10 +3759,8 @@ mod tests {
     }
 
     #[test]
-    fn an_order_count_that_starts_again_in_a_field_is_followed() {
-        // In the first field of the first frame, and in the second, which leaves open whether FFmpeg
-        // shows the pictures after it.
-        for (at, expected) in [(0, None), (1, Some(LeadingPictures::Uncounted))] {
+    fn an_order_count_that_starts_again_in_a_field_is_followed_in_the_first_of_a_frame() {
+        for (at, expected) in [(0, Ok(None)), (1, Err(Misplaced::Restart))] {
             let mut numbers = FrameNumbers::new(&[]);
             assert_eq!(numbers.packet(&sets_with(&PLAIN)), Ok(()));
             let second_number = if at == 0 { 0 } else { 5 };
@@ -3474,7 +3778,7 @@ mod tests {
                 let unit = picture(REFERENCE, count / 2, None, count);
                 assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
             }
-            assert_eq!(numbers.leading_left_out(), expected, "{at}");
+            assert_eq!(placed(&numbers), expected, "{at}");
         }
     }
 
@@ -3566,20 +3870,19 @@ mod tests {
                 let mut numbers = FrameNumbers::new(&[]);
                 assert_eq!(numbers.packet(&sets), Ok(()));
                 assert_eq!(numbers.packet(&with_start_codes(&[head.to_vec()])), Ok(()));
-                (numbers.leading, numbers.leading_doubtful)
+                (numbers.leading, numbers.misplaced())
             };
             let counting = Leading::Counting {
                 start: 60,
                 count: 0,
                 later: 0,
-                highest: 60,
             };
             assert_eq!(
                 pictures(&restarted),
-                (Leading::Counted(0), false),
+                (Leading::Counted(0), None),
                 "{number}"
             );
-            assert_eq!(pictures(&kept), (counting, false), "{number}");
+            assert_eq!(pictures(&kept), (counting, None), "{number}");
         }
     }
 
@@ -3625,18 +3928,13 @@ mod tests {
                 None,
                 None,
             ),
-            // The first field marks every earlier picture as unused, so the second has number 0.
+            // A field with number 0 after one that does not mark every earlier picture as unused
+            // belongs to another frame. A field on each side of that border is missing.
             (
-                &[
-                    (REFERENCE, 5, TOP),
-                    (REFERENCE, 0, BOTTOM),
-                    (REFERENCE, 1, FRAME),
-                ],
-                None,
-                None,
+                &[(REFERENCE, 15, TOP), (REFERENCE, 0, BOTTOM)],
+                Some((15, false)),
+                Some((15, false)),
             ),
-            // A field no other picture depends on marks none, so the next one with number 0 belongs
-            // to another frame. A field on each side of that border is missing.
             (
                 &[(NOT_A_REFERENCE, 5, TOP), (REFERENCE, 0, BOTTOM)],
                 Some((5, false)),
@@ -3679,8 +3977,8 @@ mod tests {
                     (REFERENCE, 1, TOP),
                     (REFERENCE, 1, BOTTOM),
                 ],
-                Some((0, true)),
-                Some((0, true)),
+                Some((15, true)),
+                Some((15, true)),
             ),
             // An IDR picture never is the second field after another picture.
             (
@@ -3702,12 +4000,45 @@ mod tests {
     }
 
     #[test]
+    fn a_field_after_one_that_marks_every_earlier_picture_as_unused_has_the_number_0() {
+        for order in [PLAIN.order, OrderCount::DecodingOrder] {
+            for (second, expected) in [(0, None), (5, Some((5, false)))] {
+                let mut numbers = FrameNumbers::new(&sets_with(&Fields { order, ..PLAIN }));
+                for (parity, number) in [(0, 5), (1, second)] {
+                    let head = Writer::default()
+                        .unsigned(0)
+                        .unsigned(I)
+                        .unsigned(0)
+                        .put(number, 4)
+                        .put(1, 1)
+                        .put(parity, 1);
+                    let head = match order {
+                        OrderCount::LowBits(bits) => head.put(parity, bits),
+                        _ => head,
+                    };
+                    let head = if parity == 0 {
+                        unused(head)
+                    } else {
+                        head.put(0, 1)
+                    };
+                    let unit = [vec![REFERENCE], head.bytes()].concat();
+                    assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+                }
+                let lone = numbers
+                    .lone_field(false)
+                    .map(|LoneField(field)| (field.frame, field.bottom));
+                assert_eq!(lone, expected, "{order:?} {second}");
+            }
+        }
+    }
+
+    #[test]
     fn a_field_is_followed_in_a_stream_whose_order_count_is_a_cycle() {
         let sequence = Sequence {
             frame_number_bits: 4,
             reference_frames: 1,
             gaps_allowed: false,
-            order: OrderCount::Cycle,
+            order: OrderCount::Cycle { always_zero: true },
             grey: false,
             frames_only: Some(false),
             visible: None,
@@ -3715,12 +4046,12 @@ mod tests {
             made_up: None,
         };
         let unit = picture(REFERENCE, 3, Some(1), 0);
-        let (field, shown) = shown_at(&unit[1..], sequence, false, true).expect("a whole header");
+        let (field, shown) = shown_at(&unit[1..], sequence, false, false).expect("a whole header");
         let expected = Field {
             bottom: true,
             frame: 3,
             idr: false,
-            reference: true,
+            restarts: false,
         };
         assert_eq!(field, Some(expected));
         assert!(shown.is_none());

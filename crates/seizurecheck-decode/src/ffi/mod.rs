@@ -219,6 +219,17 @@ const GREY_B_NOT_RETURNED: &str = "FFmpeg did not return a B picture at the star
 /// `docs/adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md`.
 const AV1_STRICT_OPTION: (&str, &str) = ("strict", "strict");
 
+/// The option that makes FFmpeg's H.264 decoder hold back as many pictures as the level of the stream
+/// allows, to put them in the order they are shown in, where the stream does not say how many it
+/// needs. That is what the standard infers (ITU-T H.264 E.2.1, `max_num_reorder_frames`). Without it
+/// FFmpeg guesses from the pictures it saw, and drops one where a later picture needs more. Why:
+/// `docs/adr/0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md`.
+const H264_STRICT_OPTION: (&str, &str) = ("strict", "strict");
+
+/// Why a stream of which FFmpeg dropped or misplaced a picture gets no verdict.
+const MISPLACED_PICTURE: &str = "an H.264 stream whose pictures FFmpeg does not get into the order they \
+    are shown in, so that it drops one of them or shows it later";
+
 /// Bits of [`Layout::flags`], as FFmpeg defines them.
 pub(crate) mod flag {
     use ffmpeg_sys_next as sys;
@@ -1967,8 +1978,7 @@ impl Source {
     }
 
     /// How many pictures after the first random access picture of an H.264 or HEVC stream that
-    /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it,
-    /// or possibly because the order count of H.264 starts again near the start of the stream.
+    /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it.
     /// `None` when the stream starts at an IDR picture or nothing is left out.
     pub(crate) fn leading_pictures_left_out(&self) -> Option<LeadingPictures> {
         if !self.start.as_ref().is_some_and(StreamStart::inside) {
@@ -2150,6 +2160,11 @@ impl Source {
         }
         if let Some(message) = self.sink.take() {
             return Err(self.fault(message));
+        }
+        // After a seek the packets are sent without a rule, and pictures shown before the first of
+        // them may go.
+        if self.sink.take_misplaced() && matches!(self.packet_rule, PacketRule::H264(_)) {
+            return Err(self.not_read(MISPLACED_PICTURE.to_owned()));
         }
         if self.strays.replace(log::strays()) != self.strays.get() {
             return Err(self.fault(format!(
@@ -2532,6 +2547,9 @@ impl Source {
                          give different crops for this picture. Players can show different pixels. \
                          Export the video with one picture size and crop".to_owned(),
                     ));
+                }
+                if let Some(misplaced) = numbers.misplaced() {
+                    return Err(PacketFault::NotRead(misplaced.to_string()));
                 }
                 if multi_threaded && numbers.saw_alternative_transfer() {
                     return Err(PacketFault::NotRead(
@@ -3890,6 +3908,10 @@ unsafe fn open_decoder(
     }
     if codec_id == codec::Id::AV1 {
         let (strict, level) = AV1_STRICT_OPTION;
+        options.set(strict, level);
+    }
+    if codec_id == codec::Id::H264 {
+        let (strict, level) = H264_STRICT_OPTION;
         options.set(strict, level);
     }
     options.set(ERROR_DETECTION_OPTION, &error_detection);

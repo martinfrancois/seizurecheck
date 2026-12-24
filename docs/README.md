@@ -801,7 +801,7 @@ Platform, language and decoding:
 - [ADR 0084](adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md): the licence of the FFmpeg
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
-  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258 and ADR 0265
+  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258, ADR 0265 and ADR 0610
 - [ADR 0258](adr/0258-h264-picture-sets-retain-their-sequence-description.md): H.264 picture sets retain their
   sequence description; narrowed by ADR 0265
 - [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence
@@ -885,10 +885,13 @@ Platform, language and decoding:
 - [ADR 0443](adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md):
   an H.264 or HEVC recording that starts inside a longer stream is analysed from its first random
   access picture, and the report names the packets and leading pictures left out; narrowed by
-  ADR 0560
+  ADR 0560 and ADR 0610
 - [ADR 0560](adr/0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md): an
   H.264 stream with a field picture that has no other field of its frame beside it is refused, because
-  FFmpeg leaves the frame out
+  FFmpeg leaves the frame out; narrowed by ADR 0610
+- [ADR 0610](adr/0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): FFmpeg holds
+  back as many pictures of an H.264 stream as its level allows where the stream states no number, and a
+  stream of which it still drops or misplaces a picture gets no verdict
 - [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
   HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
   pictures FFmpeg dropped and when
