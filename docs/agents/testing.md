@@ -116,7 +116,9 @@ slices, tables. Two kinds of test hold them against something slower, on random 
 as grey openings, still pictures, flashes, ramps, held reds, cuts, fades and gaps in time.
 
 - `tests/agreement.rs` compares the complete result of each rule set across the ways: alone or
-  with the others, one frame at a time, in batches, and as the command does it.
+  with the others, one frame at a time, in batches, and as the command does it. It does so on the
+  scenes and on a second set of clips, made of still, moving, bright and dark stripes. This is
+  the only check here that reaches the patterns.
 - `src/analysis/plain.rs` holds the analyzer against a plain analysis that follows each pixel by
   itself, after every frame, and at every frame of a batch. It covers the detection of luminance
   and red changes, the start of each gradual red change, the fine-pattern test, the synchrony gate,
@@ -135,6 +137,8 @@ before, in debug and in release:
 ```console
 SEIZURECHECK_SEEDS=20000..30000 ci/run cargo test --release -p seizurecheck-core -- --ignored many_random_scenes
 ```
+
+For a change to how patterns are measured, do the same with `many_stripes`.
 
 A new fast path needs a check that a fault in it fails one of these tests. Put the fault in, see
 the test fail, and change the scenes when it doesn't. When the scenes still miss it, or show it in

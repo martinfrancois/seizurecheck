@@ -223,6 +223,14 @@ read the luminance the flash check reads and change no flash result.
 - **WHEN** Trace's test media are analysed against the six rule sets
 - **THEN** the digests of their flash results are those from before the pattern check
 
+#### Scenario: Bright stripes for half a second
+
+- **WHEN** a video at 25 frames per second turns from dark grey to still stripes whose darker
+  stripes are above 160 cd/m² and shows them for 13 frames
+- **THEN** it fails the NHK/JBA guideline for a pattern and passes ITU-R BT.1702-3
+- **AND** both results are the same for each rule set alone and for both together, on any number of
+  threads
+
 ### Requirement: A pattern's area does not depend on where it lies against the tiles
 
 A tile that fails the coherence test only because it holds a pattern's last lines SHALL count
