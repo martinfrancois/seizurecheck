@@ -10150,6 +10150,150 @@ mod tests {
         );
     }
 
+    /// What some of the stripes do in [`partly_moving_stripes`], the others stand still.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Movement {
+        None,
+        /// The lowest 8 rows jump between two positions and hold each for 24 frames.
+        Plateaus,
+        /// The lowest 8 rows are away for one frame in twelve.
+        Gaps,
+        /// The lowest 8 rows move one way for 12 frames and back for 12.
+        Reverse,
+        /// The top 8 rows move once at frame 63 and back at frame 86. The check first runs on
+        /// frame 97 and keeps the pictures from frame 66 on, so it sees half of the turn.
+        TurnStartedBefore,
+    }
+
+    /// 240 frames of 128 by 64 pixels with stripes on 31% of the picture from frame 86: over the
+    /// 25% limit for changing patterns and within the 40% limit for stationary ones. A few
+    /// stripes stand in a corner before, so that no empty picture lets the bounds start afresh.
+    fn partly_moving_stripes(movement: Movement) -> Vec<Frame> {
+        (0..240_i64)
+            .map(|pts| {
+                let step = usize::try_from(pts).expect("not negative");
+                // The rest of the picture changes on every frame, so no frame repeats.
+                let background = u8::try_from(24 + (pts % 5) * 2).expect("8 bits");
+                let (shift, away) = match movement {
+                    Movement::None => (0, false),
+                    Movement::TurnStartedBefore => {
+                        (usize::from((62..85).contains(&pts)) * 2, false)
+                    }
+                    Movement::Plateaus => (step / 24 % 2 * 4, false),
+                    Movement::Gaps => (0, step % 12 == 11),
+                    Movement::Reverse => {
+                        let turn = step % 24;
+                        (turn.min(24 - turn), false)
+                    }
+                };
+                let (columns, rows) = if pts >= 85 { (64, 40) } else { (48, 8) };
+                make_yuv8_test_frame(
+                    128,
+                    64,
+                    pts,
+                    |x, y| {
+                        let moves = match movement {
+                            Movement::TurnStartedBefore => y < 8,
+                            _ => y >= 32,
+                        };
+                        if x >= columns || y >= rows || (moves && away) {
+                            return background;
+                        }
+                        let x = if moves { x + shift } else { x };
+                        if (x / 4).is_multiple_of(2) { 24 } else { 220 }
+                    },
+                    128,
+                    128,
+                )
+            })
+            .collect()
+    }
+
+    /// The bounds pass a frame without the detailed pass only on tiles that are stationary
+    /// whatever happened before the 32 pictures they keep. The uninterrupted pass knows what
+    /// happened, so it has to read every tile with that credit as stationary too.
+    #[test]
+    fn the_bounds_credit_only_tiles_an_uninterrupted_pass_reads_as_stationary() {
+        use crate::analysis::{Offered, ParallelAnalyzer};
+        use crate::rule_set::OFCOM_ANNEX_1;
+
+        for movement in [
+            Movement::None,
+            Movement::Plateaus,
+            Movement::Gaps,
+            Movement::Reverse,
+            Movement::TurnStartedBefore,
+        ] {
+            let frames = partly_moving_stripes(movement);
+            let format = *frames[0].format();
+            let rules = [OFCOM_ANNEX_1];
+            let mut direct =
+                Analyzer::new(&rules, ViewingCondition::Default, format).expect("direct");
+            let mut stationary = Vec::new();
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
+                let detector = direct.patterns[0].detector.as_ref().expect("a detector");
+                stationary.push(detector.stationary_tiles());
+            }
+            let expected = direct.finish().expect("direct finish");
+
+            let mut parallel = ParallelAnalyzer::new(
+                &rules,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                0,
+            )
+            .expect("parallel");
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                })
+                .expect("feed");
+            let stretches = parallel.replay_stretches(None);
+
+            let bounds = parallel.primary_mut();
+            let detector = bounds.patterns[0].detector.as_ref().expect("a detector");
+            let tried = detector.tried_frames();
+            let (mut credited, mut moving) = (0, 0);
+            for frame in tried {
+                let exact = &stationary[frame.number as usize - 1];
+                for (tile, &(pixels, credit)) in frame.tiles.iter().enumerate() {
+                    if pixels > 0 {
+                        assert!(
+                            exact[tile] || !credit,
+                            "{movement:?}: frame {}, tile {tile}",
+                            frame.number
+                        );
+                        credited += u32::from(credit);
+                        moving += u32::from(!exact[tile]);
+                    }
+                }
+            }
+            assert!(
+                tried.len() > 100,
+                "{movement:?}: the check runs while they move"
+            );
+            assert!(credited > 0, "{movement:?}");
+            assert_eq!(moving > 0, movement != Movement::None, "{movement:?}");
+            // At most the last frame waits for the detailed pass, because its end is not known.
+            assert!(bounds.inconclusive_frames() <= 1, "{movement:?}");
+
+            for (first, last) in stretches {
+                for position in first..=last {
+                    let index = usize::try_from(position).expect("a position");
+                    parallel.replay(position, &frames[index]);
+                }
+            }
+            let got = parallel.finish(None).expect("finish").expect("resolved");
+            assert_eq!(got, expected, "{movement:?}");
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,

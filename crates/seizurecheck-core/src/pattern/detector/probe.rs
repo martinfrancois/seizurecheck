@@ -11,6 +11,8 @@ use super::{
     Bands, DetectorKey, MapPixel, MotionWindow, PatternDetector, Planes, Projection, Staging,
     TileRole, Tiles, Timeline,
 };
+#[cfg(test)]
+use crate::pattern::motion::Class;
 use crate::pattern::motion::{TURN_MEMORY, WINDOW};
 use crate::pattern::scan_q::BoundPlane;
 use std::collections::VecDeque;
@@ -23,6 +25,19 @@ pub(super) struct Probe {
     key: Option<DetectorKey>,
     pub(super) mature: u64,
     pub(super) on_screen: u64,
+    /// What the proof read of each tile on each frame it tried, for the tests.
+    #[cfg(test)]
+    tried: Vec<TriedFrame>,
+}
+
+/// One frame on which the proof ran, for the tests.
+#[cfg(test)]
+#[derive(Clone, Debug)]
+pub(crate) struct TriedFrame {
+    pub(crate) number: u32,
+    /// Per tile, how many of its pixels have been a pattern long enough to count, and whether
+    /// the proof found it stationary whatever the frames before its history held.
+    pub(crate) tiles: Vec<(u64, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +50,17 @@ struct State {
 }
 
 impl Probe {
+    /// Drops the retained pictures and what they proved.
+    fn forget(&mut self) {
+        #[cfg(test)]
+        let tried = core::mem::take(&mut self.tried);
+        *self = Self::default();
+        #[cfg(test)]
+        {
+            self.tried = tried;
+        }
+    }
+
     pub(super) fn ready(&self, n: u32) -> bool {
         self.history.len() == 32 && self.history.back().is_some_and(|(k, _)| *k == n)
     }
@@ -44,6 +70,21 @@ impl Probe {
 }
 
 impl PatternDetector {
+    /// The frames on which the proof ran, in order.
+    #[cfg(test)]
+    pub(crate) fn tried_frames(&self) -> &[TriedFrame] {
+        &self.probe.tried
+    }
+
+    /// Which tiles the detailed pass reads as stationary on the frame it scanned last.
+    #[cfg(test)]
+    pub(crate) fn stationary_tiles(&self) -> Vec<bool> {
+        self.classes
+            .iter()
+            .map(|class| *class == Class::Stationary)
+            .collect()
+    }
+
     pub(crate) fn begin_probe(
         &mut self,
         n: u32,
@@ -53,11 +94,11 @@ impl PatternDetector {
     ) {
         let probe = &mut self.probe;
         if !eligible || self.key.least_pairs != 6 || plane.len() > 2_100_000 {
-            *probe = Probe::default();
+            probe.forget();
             return;
         }
         if probe.key != Some(self.key) || probe.history.back().is_some_and(|(k, _)| *k + 1 != n) {
-            *probe = Probe::default();
+            probe.forget();
             probe.key = Some(self.key);
         }
         if probe
@@ -136,6 +177,11 @@ impl PatternDetector {
             }
         }
         self.probe.on_screen = on_screen(self.tiles, &self.roles, &counts);
+        #[cfg(test)]
+        self.probe.tried.push(TriedFrame {
+            number: n,
+            tiles: counts.into_iter().zip(steady).collect(),
+        });
         Some(unknown)
     }
 
