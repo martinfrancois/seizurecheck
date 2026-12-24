@@ -15,10 +15,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[cfg(test)]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Barrier, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 
 use super::pattern_async::BoundStageSnapshot;
+use super::rendezvous::Rendezvous;
 use super::rule_state::{RuleState, frame_pixels};
 use super::stages::VideoWide;
 use super::{
@@ -5938,9 +5939,7 @@ impl Analyzer {
             (worker_count >= 3 && total_threads >= 8 && half_threads > per_worker_threads)
                 .then(|| HalfPoolSlots::new(shared_bands.width(), half_threads));
         let active_workers = AtomicUsize::new(worker_count);
-        let reader_barrier = Barrier::new(worker_count);
-        let split_barrier = Barrier::new(worker_count);
-        let ready_barrier = Barrier::new(worker_count);
+        let rendezvous = Rendezvous::new(worker_count);
         let has_split_tasks = !split_tasks.is_empty();
 
         let build_stretch_plans = |verified_splits: &BTreeMap<(usize, usize), u32>,
@@ -8187,6 +8186,9 @@ impl Analyzer {
         let work_queue: Mutex<VecDeque<StretchPlan>> = Mutex::new(initial_plans);
         let outcomes = Mutex::new(Vec::with_capacity(potential_plans));
         thread::scope(|scope| {
+            // When the system starts no further thread, the workers it did start must not wait for it.
+            let _rendezvous_guard = rendezvous.guard();
+            let mut running = Vec::with_capacity(worker_count);
             for worker_idx in 0..worker_count {
                 let split_queue = &split_queue;
                 let split_results = &split_results;
@@ -8205,19 +8207,20 @@ impl Analyzer {
                 let probe_empty_gap = &probe_empty_gap;
                 let active_workers = &active_workers;
                 let half_slots = half_slots.as_ref();
-                let reader_barrier = &reader_barrier;
+                let rendezvous = &rendezvous;
                 let shared_bands_ref = &shared_bands;
                 let shared_worker_pool_ref = &shared_worker_pool;
-                let split_barrier = &split_barrier;
-                let ready_barrier = &ready_barrier;
-                scope.spawn(move || {
+                running.push(scope.spawn(move || {
+                    let _rendezvous_guard = rendezvous.guard();
                     // Declare `_active_guard` BEFORE `_priority_guard` and `worker_bands` so the
                     // worker's isolated Rayon sub-pool AND any claimed half-pool lease drop BEFORE
                     // `priority_worker_active` clears and BEFORE `active_workers` decrements,
                     // guaranteeing zero OS-thread oversubscription across all pool transitions.
                     let _active_guard = ActiveWorkerGuard(active_workers);
                     let mut reader = make_reader();
-                    reader_barrier.wait();
+                    if rendezvous.wait().is_none() {
+                        return;
+                    }
 
                     // Phase 0: Parallel mid-stretch empty-gap probing across all gaps >= 200f.
                     // Reuse the already-warm `shared_bands_ref` during Phase 0 so workers NEVER
@@ -8262,7 +8265,9 @@ impl Analyzer {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                             merge_presence_maps(&mut shared, &phase0_presence);
                         }
-                        let is_leader = split_barrier.wait().is_leader();
+                        let Some(is_leader) = rendezvous.wait() else {
+                            return;
+                        };
                         if is_leader {
                             let verified = split_results
                                 .lock()
@@ -8298,7 +8303,9 @@ impl Analyzer {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 VecDeque::from(plans);
                         }
-                        ready_barrier.wait();
+                        if rendezvous.wait().is_none() {
+                            return;
+                        }
                     }
 
                     let split_opt = priority_split.get().copied().flatten();
@@ -8500,7 +8507,12 @@ impl Analyzer {
                             }
                         }
                     }
-                });
+                }));
+            }
+            for worker in running {
+                if let Err(panic) = worker.join() {
+                    std::panic::resume_unwind(panic);
+                }
             }
         });
 
@@ -8593,16 +8605,20 @@ fn merge_sorted_stretches(a: &[(u32, u32)], b: &[(u32, u32)]) -> Vec<(u32, u32)>
 mod tests {
     use super::{Checkpoint, Entry, Ledger, PhaseState, PreScanScratch, Restart, Stretch};
     use crate::analysis::Analyzer;
+    use crate::analysis::ParallelAnalyzer;
     use crate::analysis::parallel::ReplayWindow;
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp};
     use crate::pattern::{Band, DetectorKey, Timeline};
-    use crate::rule_set::{ITU_R_BT1702_3, Interval};
+    use crate::rule_set::{ITU_R_BT1702_3, Interval, RuleSet};
     use crate::viewing_condition::ViewingCondition;
     use std::collections::{BTreeMap, VecDeque};
     use std::num::NonZeroUsize;
-    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     fn dummy_key() -> DetectorKey {
         DetectorKey {
@@ -10908,62 +10924,22 @@ mod tests {
         );
     }
 
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Wave R1 unit + differential test covering mid-trial split at gap>=500 with prefix_cost>gap/2, Phase-0 probe filtering, and LPT pipe-frame ordering"
-    )]
-    fn wave_r1_mid_trial_500_phase0_filter_and_lpt_order_match_direct() {
-        use super::{estimated_pipe_frames, gap_has_long_probe_run};
-        use crate::analysis::{Offered, ParallelAnalyzer};
+    fn all_six() -> [RuleSet; 6] {
         use crate::rule_set::{ISO_9241_391, NHK_JBA_2020, OFCOM_ANNEX_1, TRACE_2024, WCAG_2_3_1};
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        // 1. LPT sort key launches heavy active-tail stretch (`idx=10`) ahead of long-pretrial
-        //    short-tail stretch (`idx=4`) even though `idx=4` has a larger raw span.
-        let est_idx4 = estimated_pipe_frames(4_200, 100, 4_407, true);
-        let est_idx10 = estimated_pipe_frames(156_200, 155_963, 158_398, true);
-        assert!(
-            est_idx10 > est_idx4,
-            "heavy pipe tail idx=10 ({est_idx10}) must rank ahead of pretrial-heavy idx=4 ({est_idx4})"
-        );
-        let est_no_trial = estimated_pipe_frames(500, 100, 1_500, false);
-        assert_eq!(est_no_trial, 1_401);
-
-        // 2. Phase-0 gap filter skips gaps where Pass-1 witnessed non-empty frames every 16 frames
-        //    and keeps gaps with >= 48 consecutive unknown/empty frames.
-        let all6 = [
+        [
             ITU_R_BT1702_3,
             OFCOM_ANNEX_1,
             ISO_9241_391,
             NHK_JBA_2020,
             WCAG_2_3_1,
             TRACE_2024,
-        ];
+        ]
+    }
+
+    /// Two bursts of moving stripes with a gap between them that a replay tries to skip.
+    fn two_bursts_around_a_gap() -> Vec<Frame> {
         let width = 128_usize;
         let height = 64_usize;
-        let sample = make_yuv8_test_frame(width, height, 0, |_, _| 40, 128, 128);
-        let format = *sample.format();
-        let analyzer = Analyzer::new(&all6, ViewingCondition::Default, format).expect("analyzer");
-        let mut dense_witnessed = vec![0_u16; 600];
-        for k in (100..500).step_by(16) {
-            dense_witnessed[k] = 2; // stage 0 known non-empty
-        }
-        assert!(
-            !gap_has_long_probe_run(&dense_witnessed, &analyzer.patterns, 100, 500, 48),
-            "gap witnessed non-empty every 16 frames must skip Phase-0 probing"
-        );
-        let mut sparse_gap = vec![0_u16; 600];
-        sparse_gap[150] = 2;
-        assert!(
-            gap_has_long_probe_run(&sparse_gap, &analyzer.patterns, 100, 500, 48),
-            "gap with >= 48 consecutive unknown/empty frames must remain eligible for Phase-0 probing"
-        );
-
-        // 3. Differential test: mid-trial split on a `gap_len ~ 520` gap (`>= 500`) where
-        //    `prefix_cost (~354) > gap_len / 2 (~260)` AND periodic sub-area pulses break verified
-        //    restarts in the first half of the gap. Must split via `allow_mid_trial`, skip decoding
-        //    the early gap frames, and match direct `Analyzer` 100% bit-exact.
         let moving_stripes = |pts: i64| {
             let shift = usize::try_from((pts % 6) * 2).expect("shift");
             make_yuv8_test_frame(
@@ -10985,7 +10961,7 @@ mod tests {
         // gap 355..875 (~520f >= 500), Burst 2 at 875..930. Periodic sub-area pulse every 20f
         // across 360..730 blocks verified restart in the early gap, while 730..875 is clean for
         // the dist=132 mid-trial!
-        let frames: Vec<Frame> = (0..950_i64)
+        (0..950_i64)
             .map(|pts| {
                 if (300..355).contains(&pts) || (875..930).contains(&pts) {
                     moving_stripes(pts)
@@ -11010,16 +10986,16 @@ mod tests {
                     make_yuv8_test_frame(width, height, pts, |_, _| 40, 128, 128)
                 }
             })
-            .collect();
+            .collect()
+    }
 
-        let mut direct = Analyzer::new(&all6, ViewingCondition::Default, format).expect("direct");
-        for frame in &frames {
-            direct.push(frame).expect("direct push");
-        }
-        let expected = direct.finish().expect("direct finish");
-
+    /// The analysis of `frames` on 8 threads after the first pass, with everything left to replay in
+    /// one stretch.
+    fn replay_of_one_stretch(frames: &[Frame]) -> ParallelAnalyzer {
+        use crate::analysis::Offered;
+        let format = *frames[0].format();
         let mut parallel = ParallelAnalyzer::new(
-            &all6,
+            &all_six(),
             ViewingCondition::Default,
             format,
             NonZeroUsize::new(8).expect("8 threads"),
@@ -11059,6 +11035,60 @@ mod tests {
             });
             ledger.presence.fill(0);
         }
+        parallel
+    }
+
+    #[test]
+    fn wave_r1_mid_trial_500_phase0_filter_and_lpt_order_match_direct() {
+        use super::{estimated_pipe_frames, gap_has_long_probe_run};
+
+        // 1. LPT sort key launches heavy active-tail stretch (`idx=10`) ahead of long-pretrial
+        //    short-tail stretch (`idx=4`) even though `idx=4` has a larger raw span.
+        let est_idx4 = estimated_pipe_frames(4_200, 100, 4_407, true);
+        let est_idx10 = estimated_pipe_frames(156_200, 155_963, 158_398, true);
+        assert!(
+            est_idx10 > est_idx4,
+            "heavy pipe tail idx=10 ({est_idx10}) must rank ahead of pretrial-heavy idx=4 ({est_idx4})"
+        );
+        let est_no_trial = estimated_pipe_frames(500, 100, 1_500, false);
+        assert_eq!(est_no_trial, 1_401);
+
+        // 2. Phase-0 gap filter skips gaps where Pass-1 witnessed non-empty frames every 16 frames
+        //    and keeps gaps with >= 48 consecutive unknown/empty frames.
+        let all6 = all_six();
+        let width = 128_usize;
+        let height = 64_usize;
+        let sample = make_yuv8_test_frame(width, height, 0, |_, _| 40, 128, 128);
+        let format = *sample.format();
+        let analyzer = Analyzer::new(&all6, ViewingCondition::Default, format).expect("analyzer");
+        let mut dense_witnessed = vec![0_u16; 600];
+        for k in (100..500).step_by(16) {
+            dense_witnessed[k] = 2; // stage 0 known non-empty
+        }
+        assert!(
+            !gap_has_long_probe_run(&dense_witnessed, &analyzer.patterns, 100, 500, 48),
+            "gap witnessed non-empty every 16 frames must skip Phase-0 probing"
+        );
+        let mut sparse_gap = vec![0_u16; 600];
+        sparse_gap[150] = 2;
+        assert!(
+            gap_has_long_probe_run(&sparse_gap, &analyzer.patterns, 100, 500, 48),
+            "gap with >= 48 consecutive unknown/empty frames must remain eligible for Phase-0 probing"
+        );
+
+        // 3. Differential test: mid-trial split on a `gap_len ~ 520` gap (`>= 500`) where
+        //    `prefix_cost (~354) > gap_len / 2 (~260)` AND periodic sub-area pulses break verified
+        //    restarts in the first half of the gap. Must split via `allow_mid_trial`, skip decoding
+        //    the early gap frames, and match direct `Analyzer` 100% bit-exact.
+        let frames = two_bursts_around_a_gap();
+
+        let mut direct = Analyzer::new(&all6, ViewingCondition::Default, format).expect("direct");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+
+        let mut parallel = replay_of_one_stretch(&frames);
 
         let decoded = AtomicUsize::new(0);
         let handled = parallel.replay_parallel(
@@ -11094,6 +11124,59 @@ mod tests {
             got, expected,
             "Wave R1 mid-trial 500f split must match direct Analyzer 100% bit-exact"
         );
+    }
+
+    /// The words with which `replay` panics on `replay_of_one_stretch`. Fails when it still runs
+    /// after a minute, and leaves its thread behind then, so that threads that wait for ever can't
+    /// hold up the test run.
+    fn panic_of(replay: impl FnOnce(&mut ParallelAnalyzer) + Send + 'static) -> String {
+        let (ready, starts) = mpsc::channel();
+        let (sender, ended) = mpsc::channel();
+        thread::spawn(move || {
+            let mut parallel = replay_of_one_stretch(&two_bursts_around_a_gap());
+            ready.send(()).expect("the test listens");
+            let replay = std::panic::AssertUnwindSafe(|| replay(&mut parallel));
+            let _ = sender.send(std::panic::catch_unwind(replay));
+        });
+        starts.recv().expect("the first pass ends");
+        let panic = ended
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the replay waits for a thread that panicked")
+            .expect_err("the panic of a thread must reach the caller");
+        (*panic.downcast::<&str>().expect("the panic's own words")).to_owned()
+    }
+
+    /// `wave_r1_mid_trial_500_phase0_filter_and_lpt_order_match_direct` shows that a replay of the
+    /// same frames probes the gap. One worker has the gap, so the other one has nothing to probe and
+    /// waits.
+    #[test]
+    fn a_panic_during_a_probe_ends_the_replay() {
+        let words = panic_of(|parallel| {
+            parallel.replay_parallel(
+                None,
+                4,
+                || (),
+                |(), _, _, _, _, _| panic!("a mistake in the reader"),
+            );
+        });
+        assert_eq!(words, "a mistake in the reader");
+    }
+
+    #[test]
+    fn a_panic_while_one_worker_opens_its_reader_ends_the_replay() {
+        let words = panic_of(|parallel| {
+            let opened = AtomicUsize::new(0);
+            parallel.replay_parallel(
+                None,
+                4,
+                || {
+                    let before = opened.fetch_add(1, Ordering::Relaxed);
+                    assert!(before == 0, "a mistake in the second reader");
+                },
+                |(), _, _, _, _, _| {},
+            );
+        });
+        assert_eq!(words, "a mistake in the second reader");
     }
 
     #[test]

@@ -53,6 +53,7 @@ pub use pattern_async::SharedPatternScans;
 mod plain;
 mod red_cohorts;
 mod red_histories;
+mod rendezvous;
 mod replay;
 mod result;
 mod rule_state;

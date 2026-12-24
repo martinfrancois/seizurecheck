@@ -683,6 +683,8 @@ The program:
   threads and memory budgets when it is set up, in one call
 - [ADR 0581](adr/0581-an-error-leaves-its-cause-to-source.md): an error of the libraries leaves its
   cause to `source()`, and the command writes the whole chain
+- [ADR 0640](adr/0640-a-panic-in-one-replay-thread-sends-the-others-away.md): a panic in one replay
+  thread sends the others away and reaches the caller, where the check used to wait for ever
 - [ADR 0128](adr/0128-commands-that-run-side-by-side-share-the-processors-equally.md): commands
   that run side by side share the processors equally
 - [ADR 0129](adr/0129-a-test-analysis-takes-its-memory-s-share-of-the-processors.md): a test
