@@ -1478,6 +1478,9 @@ impl BoundLines {
     ///   `valid_least == least && probed == 1`) AND cannot affect any weak tile read by
     ///   `compact_presence` (`!checkerboards_exempt`, `!any_fine`, `< 2 * LEAST_PAIRS` edges on
     ///   both rules, or disjoint from Stage 0's weak mask for `dir`).
+    ///
+    /// It passes over a group of rows that nobody read. A caller that takes over a result must ask
+    /// [`Self::any_unread_row_group`] as well.
     #[inline(never)]
     #[expect(
         clippy::too_many_lines,
