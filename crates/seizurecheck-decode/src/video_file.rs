@@ -401,18 +401,17 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
     }
 }
 
-/// The tags of a picture that count as stated by its stream. FFmpeg's own ones for a stream without parameter
-/// sets do not.
+/// The tags of a picture that count as stated by its stream. Those of a set FFmpeg made up do not, and
+/// neither does the full range of an AVC-Intra stream.
 fn stated_tags(
     source: &Source,
     picture: &FrameFacts,
     position: Position,
 ) -> Result<Tags, DecodeError> {
-    if source.starts_with_a_made_up_set() {
-        colour::tags_beside_a_made_up_set(source.facts().container_colours)
-            .map_err(|reason| DecodeError::NotRead { position, reason })
-    } else {
-        Ok(picture.tags)
+    match source.avc_intra_set() {
+        Some(set) => colour::tags_of_avc_intra(set, picture.tags, source.facts().container_colours)
+            .map_err(|reason| DecodeError::NotRead { position, reason }),
+        None => Ok(picture.tags),
     }
 }
 
@@ -674,7 +673,7 @@ impl VideoFile {
             format,
             tagged,
             png_gamma_tag,
-            avc_intra_without_parameter_sets: source.starts_with_a_made_up_set(),
+            avc_intra_set: source.avc_intra_set(),
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts
@@ -1019,7 +1018,10 @@ impl VideoFile {
         let (stated, tags) = match &self.source {
             Some(source) => {
                 let stated = stated_tags(source, facts, self.here())?;
-                (stated, with_the_profiles(source, medium, stated, facts.png_gamma, self.here())?)
+                (
+                    stated,
+                    with_the_profiles(source, medium, stated, facts.png_gamma, self.here())?,
+                )
             }
             None => (facts.tags, facts.tags),
         };

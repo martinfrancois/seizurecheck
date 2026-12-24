@@ -44,6 +44,21 @@ impl Rational {
     }
 }
 
+/// The sequence parameter set that FFmpeg decodes the first picture of an AVC-Intra stream with,
+/// where it states the full range. Such sets do so although the picture has the narrow range, so
+/// [`VideoInfo::tagged`] holds the range the container states, and the frames have the narrow
+/// range where it states none. Why:
+/// `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AvcIntraSet {
+    /// FFmpeg supplies the set, because the stream carries none. Its BT.709 says nothing about
+    /// the file either, so [`VideoInfo::tagged`] holds what the container states alone.
+    SuppliedByFfmpeg,
+    /// The stream carries the set. The primaries, the transfer function and the matrix it states
+    /// count.
+    OfTheStream,
+}
+
 /// What the container, the video stream and the first decoded frame say about a video.
 ///
 /// Only [`Self::format`], [`Self::time_base`] and [`Self::shown_size`] describe the frames: the
@@ -72,11 +87,10 @@ pub struct VideoInfo {
     /// two narrow ranges of values, which a player that goes by FFmpeg's tags shows. `None` for
     /// every other value and every other file.
     pub png_gamma_tag: Option<Transfer>,
-    /// Whether FFmpeg decodes the first picture with a sequence parameter set it supplies
-    /// itself, because the H.264 stream carries none, as AVC-Intra may leave them out. That set
-    /// states the full range and BT.709, which say nothing about the file, so [`Self::tagged`]
-    /// holds what the container states alone.
-    pub avc_intra_without_parameter_sets: bool,
+    /// The sequence parameter set of an AVC-Intra stream whose full range the frames do not
+    /// have here. `None` for every other video, and for AVC-Intra whose set states the narrow
+    /// range or none.
+    pub avc_intra_set: Option<AvcIntraSet>,
     /// The time base of the timestamps of the yielded frames. It is finer than the container's
     /// when the container cannot hold the exact frame times.
     pub time_base: TimeBase,

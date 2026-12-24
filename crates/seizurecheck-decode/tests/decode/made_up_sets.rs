@@ -6,15 +6,17 @@
 //! A stream whose slices all name picture parameter sets that were read with sequence parameter
 //! sets of its own uses the made-up sets for no frame, and they do not count against its own,
 //! unless a unit comes by that FFmpeg reads otherwise than the reader. A stream without sets of its
-//! own is decoded with the made-up ones and read as one that states no colours. Why:
-//! `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md` and
-//! `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
+//! own is decoded with the made-up ones and read as one that states no colours. The full range that
+//! AVC-Intra states in sets of its own is not followed either. Why:
+//! `docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`,
+//! `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md` and
+//! `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
 
 use std::path::Path;
 
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{ColourTags, DecodeError, Options};
+use seizurecheck_decode::{AvcIntraSet, ColourTags, DecodeError, Options};
 
 use crate::{error_of, fixture, frames, once, open};
 
@@ -133,14 +135,18 @@ fn avc_intra_without_sets_of_its_own_is_read_as_a_stream_without_colour_tags() {
                 },
                 "{name}"
             );
-            assert!(info.avc_intra_without_parameter_sets, "{name}");
+            assert_eq!(
+                info.avc_intra_set,
+                Some(AvcIntraSet::SuppliedByFfmpeg),
+                "{name}"
+            );
             assert_eq!(frames(name, &options).len(), 3, "{name}");
         }
     }
 }
 
 #[test]
-fn only_a_stream_whose_first_slice_uses_a_made_up_set_is_said_to_have_none_of_its_own() {
+fn a_stream_whose_own_set_states_the_narrow_range_or_none_is_not_told_apart() {
     for name in [
         "avc-intra-100.mxf",
         "avc-intra-50.mov",
@@ -149,7 +155,7 @@ fn only_a_stream_whose_first_slice_uses_a_made_up_set_is_said_to_have_none_of_it
         "h264-420-8-full-range.mp4",
     ] {
         let video = open(name, &once());
-        assert!(!video.info().avc_intra_without_parameter_sets, "{name}");
+        assert_eq!(video.info().avc_intra_set, None, "{name}");
     }
 }
 
@@ -210,6 +216,76 @@ fn a_transfer_function_named_beside_a_made_up_set_is_not_read() {
              transfer characteristics message in it names a transfer function. seizurecheck \
              reads such a message only beside parameter sets of the stream. Export the video \
              again with parameter sets in its stream"
+                .to_owned()
+        )
+    );
+}
+
+#[test]
+fn the_full_range_avc_intra_states_in_its_own_set_is_not_followed() {
+    // The sample entry of MOV and the label in MXF name the format. The transport stream names
+    // nothing, and its set is one that FFmpeg makes up for AVC-Intra, which cameras write too.
+    let narrow = ColourTags {
+        range: Some(Range::Narrow),
+        ..NO_TAGS
+    };
+    let bt709 = ColourTags {
+        range: None,
+        ..NARROW_BT709
+    };
+    for (name, tagged) in [
+        ("avc-intra-50-full-range.mov", NO_TAGS),
+        ("avc-intra-50-full-range.mxf", NO_TAGS),
+        (
+            "avc-intra-50-full-range-in-a-narrow-range-container.mxf",
+            narrow,
+        ),
+        ("avc-intra-50-with-the-set-of-the-table.ts", bt709),
+    ] {
+        // With several threads the decoder has read packets past the first frame.
+        for decode_threads in [1, 4] {
+            let options = Options {
+                decode_threads,
+                ..once()
+            };
+            let video = open(name, &options);
+            let info = video.info();
+            assert_eq!(info.tagged, tagged, "{name}");
+            assert_eq!(info.format.colour.range, Range::Narrow, "{name}");
+            assert_eq!(info.avc_intra_set, Some(AvcIntraSet::OfTheStream), "{name}");
+            assert_eq!(frames(name, &options).len(), 3, "{name}");
+        }
+    }
+}
+
+#[test]
+fn other_h264_that_states_the_full_range_keeps_it() {
+    // The MXF file holds the same stream as the AVC-Intra files, under the label of the High 10
+    // Intra profile.
+    for name in [
+        "h264-high-10-intra-full-range.mxf",
+        "h264-420-8-full-range.mp4",
+    ] {
+        let video = open(name, &once());
+        let info = video.info();
+        assert_eq!(info.tagged.range, Some(Range::Full), "{name}");
+        assert_eq!(info.format.colour.range, Range::Full, "{name}");
+        assert_eq!(info.avc_intra_set, None, "{name}");
+    }
+}
+
+#[test]
+fn a_container_and_an_avc_intra_set_that_both_state_the_full_range_are_not_read() {
+    assert_eq!(
+        refusal("unproven-avc-intra-50-full-range-in-a-full-range-container.mxf"),
+        (
+            0,
+            0,
+            "the container states the full range, and so does the parameter set of the AVC-Intra \
+             stream, as such sets do although the picture has the narrow range. FFmpeg writes that \
+             range into copies, so the container does not show which range the picture has. Check \
+             the recording the file was copied from. Where the picture has the narrow range, as \
+             AVC-Intra has as a rule, state that in the container"
                 .to_owned()
         )
     );

@@ -304,7 +304,12 @@ The script works in three steps.
    three MXF files named after it hold the same slices, with the units of the sets marked as filler
    data: one container states no range, one the levels of the narrow range and one those of the full
    range. `unproven-avc-intra-50-without-parameter-sets-copied.mp4` is a copy of the MOV file by the
-   ffmpeg program, which writes the made-up set and its full range into the copy.
+   ffmpeg program, which writes the made-up set and its full range into the copy. The files named
+   `avc-intra-50-full-range` are the stream of `avc-intra-50.mov` with the full range flag set in
+   its own sets, in MOV and in MXF containers that state no range, the narrow range and the full
+   range, whose label is written over with that of AVC-Intra class 50.
+   `h264-high-10-intra-full-range.mxf` keeps the label of the High 10 Intra profile.
+   `avc-intra-50-with-the-set-of-the-table.ts` carries FFmpeg's made-up sets in the stream itself.
    `unproven-colour-description-after-none.mxf` joins a stream without a colour description to
    one with BT.709. `unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov` is the
    first frame of the stream of `avc-intra-50.mov` without its two sets, then the whole stream,
