@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, Mutex, Weak, mpsc};
 use std::thread;
 
 use seizurecheck_core::analysis::{Bounds, FrameTime};
@@ -155,7 +155,6 @@ fn recycle_frame(frame: Arc<Frame>, pool: Option<&PlanePool>) {
 }
 
 type PictureJob = (u64, Arc<Frame>);
-type SharedPictureRx = Arc<Mutex<mpsc::Receiver<PictureJob>>>;
 type SeekChunkResult = Result<Option<Vec<(u64, StoredStill)>>, NoVerdict>;
 
 fn drain_picture_queue(
@@ -164,6 +163,7 @@ fn drain_picture_queue(
     waiting: &WaitingPictures,
     cancel: &AtomicBool,
     pool: Option<&PlanePool>,
+    scale: fn(&Frame) -> Scaled,
 ) {
     let mut png_scratch = Vec::new();
     loop {
@@ -179,7 +179,7 @@ fn drain_picture_queue(
             continue;
         }
         let timestamp = frame.timestamp();
-        let scaled = scaled(&frame);
+        let scaled = scale(&frame);
         recycle_frame(frame, pool);
         let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting) else {
             continue;
@@ -245,13 +245,17 @@ pub(super) struct Pictures {
     seen: Arc<Mutex<HashSet<u64>>>,
     pool: Option<PlanePool>,
     tx: Option<mpsc::SyncSender<PictureJob>>,
-    rx: Option<SharedPictureRx>,
+    /// Only the workers own the receiver. When all of them have panicked it is gone, and a send
+    /// into a full queue fails instead of waiting for ever.
+    rx: Weak<Mutex<mpsc::Receiver<PictureJob>>>,
     store: Arc<Mutex<PictureStore>>,
     waiting: WaitingPictures,
     cancel: Arc<AtomicBool>,
     workers: Vec<thread::JoinHandle<()>>,
     started: bool,
     sync_scratch: Vec<u8>,
+    /// How a frame from the queue is scaled, [`scaled`] outside tests.
+    scale: fn(&Frame) -> Scaled,
     /// The position of the frame to keep for the flash maps, when the report shows any.
     pub(super) map_frame_at: Option<u64>,
 }
@@ -264,13 +268,14 @@ impl Pictures {
             seen: Arc::new(Mutex::new(HashSet::new())),
             pool: None,
             tx: None,
-            rx: None,
+            rx: Weak::new(),
             store: Arc::new(Mutex::new(PictureStore::new(bytes))),
             waiting,
             cancel: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
             started: false,
             sync_scratch: Vec::new(),
+            scale: scaled,
             map_frame_at: None,
         }
     }
@@ -315,6 +320,7 @@ impl Pictures {
             let worker_waiting = self.waiting.clone();
             let worker_cancel = Arc::clone(&self.cancel);
             let worker_pool = self.pool.clone();
+            let scale = self.scale;
             if let Ok(handle) = thread::Builder::new().spawn(move || {
                 drain_picture_queue(
                     &worker_rx,
@@ -322,6 +328,7 @@ impl Pictures {
                     &worker_waiting,
                     &worker_cancel,
                     worker_pool.as_ref(),
+                    scale,
                 );
             }) {
                 workers.push(handle);
@@ -329,7 +336,7 @@ impl Pictures {
         }
         if !workers.is_empty() {
             self.tx = Some(tx);
-            self.rx = Some(rx);
+            self.rx = Arc::downgrade(&rx);
             self.workers = workers;
         }
     }
@@ -393,13 +400,14 @@ impl Pictures {
 
     fn finish_background(&mut self) {
         self.tx = None;
-        if let Some(rx) = self.rx.take() {
+        if let Some(rx) = self.rx.upgrade() {
             drain_picture_queue(
                 &rx,
                 &self.store,
                 &self.waiting,
                 &self.cancel,
                 self.pool.as_ref(),
+                self.scale,
             );
         }
         for handle in self.workers.drain(..) {
@@ -426,7 +434,6 @@ impl Drop for Pictures {
         if !self.workers.is_empty() {
             self.cancel.store(true, Ordering::Relaxed);
             self.tx = None;
-            self.rx = None;
             for handle in self.workers.drain(..) {
                 let _ = handle.join();
             }
@@ -957,13 +964,76 @@ pub(super) fn outline_for(
 
 #[cfg(test)]
 mod tests {
-    use super::EightBits;
+    use super::{BACKGROUND_QUEUE, BACKGROUND_WORKERS, EightBits, Pictures};
     use crate::waiting::WaitingPictures;
-    use seizurecheck_core::colour::Range;
-    use seizurecheck_core::frame::BitDepth;
+    use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+    use seizurecheck_core::frame::{
+        BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+    };
+    use std::panic::catch_unwind;
+    use std::sync::{Arc, mpsc};
+    use std::thread;
+    use std::time::Duration;
 
     fn depth(bits: u8) -> BitDepth {
         BitDepth::new(bits).expect("a depth from 8 to 16 bits")
+    }
+
+    /// The words of the panic that comes when every worker panics while `capture` hands over more
+    /// frames than the workers and the queue take. Fails when that still runs after a minute, and
+    /// leaves its thread behind then, so that a send that waits for ever can't hold up the tests.
+    fn panic_of(capture: fn(&mut Pictures, u64, Arc<Frame>)) -> String {
+        let (sender, ended) = mpsc::channel();
+        thread::spawn(move || {
+            let result = catch_unwind(|| {
+                let format = FrameFormat {
+                    width: 2,
+                    height: 2,
+                    bit_depth: depth(8),
+                    colour: ColourDescription {
+                        primaries: Primaries::Bt709,
+                        transfer: Transfer::Srgb,
+                        matrix: Matrix::Identity,
+                        range: Range::Full,
+                    },
+                    field_order: FieldOrder::Progressive,
+                };
+                let time = Timestamp {
+                    pts: 0,
+                    time_base: TimeBase::new(1, 25).expect("a time base"),
+                };
+                let grey = Pixels::PackedRgb(vec![64; 12]);
+                let frame = Arc::new(Frame::new(format, time, grey).expect("a frame"));
+                let mut pictures = Pictures::new(1 << 24, WaitingPictures::default());
+                pictures.scale = |_| panic!("a mistake in a picture");
+                let frames = u64::try_from(BACKGROUND_WORKERS + BACKGROUND_QUEUE + 1).expect("few");
+                for position in 0..frames {
+                    capture(&mut pictures, position, Arc::clone(&frame));
+                }
+                pictures.finish_and_check_all(&[]);
+            });
+            let _ = sender.send(result);
+        });
+        let panic = ended
+            .recv_timeout(Duration::from_secs(60))
+            .expect("a capture waits for workers that panicked")
+            .expect_err("the panic of a worker must reach the caller");
+        (*panic.downcast::<&str>().expect("the panic's own words")).to_owned()
+    }
+
+    #[test]
+    fn a_panic_of_every_worker_ends_the_capture_and_reaches_the_caller() {
+        let words = panic_of(Pictures::capture_arc);
+        assert_eq!(words, "a mistake in a picture");
+    }
+
+    #[test]
+    fn a_panic_of_every_worker_ends_the_capture_of_a_replay() {
+        let words = panic_of(|pictures, position, frame| {
+            let capture = pictures.capture_handle().expect("a budget");
+            capture.capture_arc(position, frame);
+        });
+        assert_eq!(words, "a mistake in a picture");
     }
 
     #[test]
@@ -991,8 +1061,6 @@ mod tests {
     fn picture_capture_handle_deduplicates_across_threads_and_serves_cache() {
         use std::num::NonZeroUsize;
         use std::path::PathBuf;
-        use std::sync::Arc;
-        use std::thread;
 
         use seizurecheck_core::analysis::{Bounds, FrameTime};
         use seizurecheck_decode::{Options, Presentation, PresentedVideo};
@@ -1091,10 +1159,8 @@ mod tests {
     #[test]
     fn finish_and_check_all_joins_background_workers_and_tolerates_unrelated_eviction() {
         use std::path::PathBuf;
-        use std::sync::Arc;
 
         use seizurecheck_core::analysis::{Bounds, FrameTime};
-        use seizurecheck_core::frame::Frame;
         use seizurecheck_decode::{Options, Presentation, PresentedVideo};
         use seizurecheck_report::Time;
 
@@ -1165,7 +1231,6 @@ mod tests {
     #[test]
     fn pictures_wait_in_a_file_and_stream_the_same_data_uri() {
         use std::path::PathBuf;
-        use std::sync::Arc;
 
         use seizurecheck_core::analysis::{Bounds, FrameTime};
         use seizurecheck_decode::{Options, Presentation, PresentedVideo};
