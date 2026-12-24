@@ -3215,8 +3215,10 @@ impl Analyzer {
                 && self.countings[pi].stand_in.is_none()
                 && count_merge_froms[ci].is_none()
                 && count_merge_froms[pi].is_none()
-                && self.countings[ci].counter.is_packed_direct_only()
-                && self.countings[pi].counter.is_packed_direct_only()
+                && [ci, pi].into_iter().all(|index| {
+                    let counter = &self.countings[index].counter;
+                    counter.stays_packed(number, window_from)
+                })
                 && child_det_ready
                 && parent_det_ready;
             if !can_twin {
@@ -3719,6 +3721,11 @@ impl Analyzer {
                             && plan.tracks_hist()
                             && rings.first().is_some_and(BandRing::is_packed_direct)
                     });
+                assert_eq!(
+                    stage.twin_parent.is_some(),
+                    twin_parent_fused_pos.is_some(),
+                    "a counter that shares runs takes the frame together with its parent"
+                );
                 counting_to_fused[ci] = Some(fused_count_metas.len());
                 fused_count_metas.push(FusedCountMeta {
                     counting_idx: ci,

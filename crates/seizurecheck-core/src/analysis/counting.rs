@@ -1471,9 +1471,12 @@ impl Analyzer {
         };
         let detached = core::mem::take(&mut self.countings[ci].twin_detached);
         self.countings[ci].twin_band_synced.clear();
-        if !self.countings[ci].counter.is_initialized()
-            || !self.countings[pi].counter.is_initialized()
-        {
+        let starts = [ci, pi].map(|index| self.countings[index].counter.is_initialized());
+        assert_eq!(
+            starts[0], starts[1],
+            "both counters of a pair start together"
+        );
+        if !starts[0] {
             return;
         }
         let num_bands = self.countings[ci].counter.num_bands();
@@ -1489,6 +1492,20 @@ impl Analyzer {
                 .counter
                 .sync_twin_band_from(&parent.counter, b, band_detached, &self.bands);
         }
+    }
+
+    /// The first counter whose kept histograms differ from a recount of its runs.
+    #[cfg(test)]
+    pub(super) fn histogram_error(&self) -> Option<String> {
+        self.countings.iter().enumerate().find_map(|(ci, stage)| {
+            let parent = stage
+                .twin_parent
+                .map(|pi| (&self.countings[pi].counter, stage.twin_detached.as_slice()));
+            stage
+                .counter
+                .histogram_error(parent)
+                .map(|error| format!("counting {ci}: {error}"))
+        })
     }
 
     /// Materializes every active twin counter into a standalone counter.
@@ -1530,6 +1547,19 @@ impl Analyzer {
         }
     }
 
+    /// Whether the counting stage at `index` has recorded a run before, or its detection found
+    /// a transition in the newest frame.
+    fn has_runs_or_a_transition(&self, index: usize) -> bool {
+        let stage = &self.countings[index];
+        stage.counter.is_initialized()
+            || match stage.detection {
+                Detection::Luminance(di) => {
+                    self.detections[detection_for(&self.detections, di)].any_transition
+                }
+                Detection::Red(ri) => self.red_detections[ri].any_transition,
+            }
+    }
+
     /// Synchronizes only those bands of twin counters that will undergo pixel-level
     /// queries (`area_of`, `tier_frame`, `flashing_since`, `extended`) on frame `number`,
     /// or materializes any twin whose frame was not recorded through its twin parent.
@@ -1540,16 +1570,9 @@ impl Analyzer {
                 continue;
             };
             if self.countings[ci].fused_recorded_frame != Some(number) {
-                let det_any = match self.countings[ci].detection {
-                    Detection::Luminance(di) => {
-                        self.detections[detection_for(&self.detections, di)].any_transition
-                    }
-                    Detection::Red(ri) => self.red_detections[ri].any_transition,
-                };
-                if !self.countings[ci].counter.is_initialized()
-                    && !self.countings[pi].counter.is_initialized()
-                    && !det_any
-                {
+                // A change of the twin parent alone also ends the sharing. The twin has no such
+                // run, and a shared block would give it one.
+                if !self.has_runs_or_a_transition(ci) && !self.has_runs_or_a_transition(pi) {
                     continue;
                 }
                 self.materialize_twin(ci);

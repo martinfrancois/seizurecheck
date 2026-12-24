@@ -82,6 +82,27 @@ thread counts.
 - **THEN** each of the six results equals the result of analysing the video against that rule
   set alone
 
+#### Scenario: The first change counts for one rule set only
+
+- **WHEN** the first change of a video is the first frame with a colour, a dark red that is a
+  transition under ITU-R BT.1702-3 and none under Ofcom, and flashes follow
+- **THEN** the Ofcom result equals the result of analysing the video against Ofcom alone, in
+  batches and one frame at a time
+
+#### Scenario: A second holds fewer than nine frames
+
+- **WHEN** half of the picture of a video with 7 frames per second changes between grey and red
+  at seven frames in a row, and all six rule sets analyse it
+- **THEN** the Ofcom and the ISO 9241-391 results are a fail for red, as when the video is analysed
+  against each of them alone
+
+#### Scenario: A failure counts its balanced transitions at any width
+
+- **WHEN** all six rule sets analyse a video that is 200 pixels wide in batches, and only one of
+  two rule sets counts some of the transitions
+- **THEN** the balanced transitions of each failure are the same as when the video is analysed
+  against that rule set alone
+
 #### Scenario: WCAG counts a transition on a 720p video
 
 - **WHEN** all six rule sets analyse `bird-720p.webm` with four threads and the default

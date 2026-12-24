@@ -435,6 +435,7 @@ impl Boxes {
                 }
             } else {
                 let has = counter.has_runs_at_frame(
+                    parent,
                     place + 1,
                     target_frame,
                     target_wf,
