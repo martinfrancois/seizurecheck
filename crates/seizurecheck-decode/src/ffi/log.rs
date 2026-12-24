@@ -33,17 +33,19 @@ use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem;
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 
 use ffmpeg_sys_next as sys;
 
 use crate::mpeg_start_codes::{LOG_FORMAT, Logged, StartCode};
 
-/// The error messages of one file, and the start codes its MPEG video decoder logged.
+/// The error messages of one file, the start codes its MPEG video decoder logged, and whether its
+/// H.264 decoder dropped or misplaced a picture.
 #[derive(Debug, Default)]
 pub(crate) struct Sink {
     messages: Mutex<Vec<Message>>,
+    misplaced: AtomicBool,
     start_codes: Mutex<Logged>,
 }
 
@@ -121,6 +123,17 @@ const REFERENCE_TRACES: [&CStr; 5] = [
     c"short term list:\n",
     c"remove short %d count %d\n",
 ];
+
+/// The line FFmpeg's H.264 decoder logs at the level for debugging where a picture it was given gives
+/// no frame, either because it waits or, with [`OUT_OF_ORDER`], because the decoder dropped one that
+/// belongs before a frame it returned (`h264_select_output_frame` in `libavcodec/h264_slice.c`).
+const NO_PICTURE: &CStr = c"no picture %s\n";
+const OUT_OF_ORDER: &str = "no picture ooo";
+
+/// The line FFmpeg's H.264 decoder logs at the verbose level where a picture belongs before the last
+/// 16 it was given, so that it starts a new order at that picture and returns it after them (the same
+/// function).
+const TOO_LATE: &CStr = c"Invalid POC %d<%d\n";
 
 thread_local! {
     /// The sink of the file this thread is calling FFmpeg for, or null.
@@ -262,6 +275,11 @@ impl Sink {
         messages.retain(|message| answers.next().unwrap_or(true) && message.kind != Kind::Trace);
     }
 
+    /// Whether the H.264 decoder dropped or misplaced a picture since the last call.
+    pub(crate) fn take_misplaced(&self) -> bool {
+        self.misplaced.swap(false, Ordering::SeqCst)
+    }
+
     fn push(&self, text: String, read_ahead: bool, kind: Kind) {
         self.messages
             .lock()
@@ -340,6 +358,38 @@ type FormatLine<V> = unsafe extern "C" fn(
     *mut c_int,
 ) -> c_int;
 
+/// Notes that the decoder with `context` dropped or misplaced a picture, where seizurecheck opened it. The
+/// decoders that FFmpeg opens itself hold back too few pictures while they learn how many a stream
+/// needs.
+///
+/// # Safety
+///
+/// `context` is null or points to a struct that starts with a pointer to its `AVClass`.
+unsafe fn note_misplaced(context: *mut c_void) {
+    // SAFETY: `context` is what this function's contract asks for.
+    let Destination::Decoder(sink) = (unsafe { destination_of(context) }) else {
+        return;
+    };
+    // SAFETY: a pointer from a decoder context outlives the context, because the file that owns both
+    // drops the decoder first.
+    if let Some(sink) = unsafe { sink.as_ref() } {
+        sink.misplaced.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Notes a misplaced picture where the line with `level` and `format` is [`TOO_LATE`].
+///
+/// # Safety
+///
+/// `format` is a C string, and `context` is as [`note_misplaced`] asks for.
+unsafe fn note_too_late(context: *mut c_void, level: c_int, format: *const c_char) {
+    // SAFETY: `format` is a C string, see the function's contract.
+    if (level & 0xff) == sys::AV_LOG_VERBOSE && unsafe { CStr::from_ptr(format) } == TOO_LATE {
+        // SAFETY: `context` is what this function's contract asks for.
+        unsafe { note_misplaced(context) };
+    }
+}
+
 /// FFmpeg's log callback.
 ///
 /// `V` is C's `va_list`. Its Rust type differs from one platform to the next, so the function
@@ -363,9 +413,18 @@ unsafe extern "C" fn callback<V>(
         ((level & 0xff) == sys::AV_LOG_DEBUG).then(|| unsafe { CStr::from_ptr(format) });
     let is_start_code = debug_format == Some(LOG_FORMAT);
     let is_reference_trace = debug_format.is_some_and(|format| REFERENCE_TRACES.contains(&format));
+    let is_no_picture = debug_format == Some(NO_PICTURE);
+    // SAFETY: `context` and `format` are what FFmpeg passed, see the function's contract.
+    unsafe { note_too_late(context, level, format) };
     let is_warning = level >= 0 && (level & 0xff) == sys::AV_LOG_WARNING;
     let traced = tracing();
-    if !is_error && !is_start_code && !is_reference_trace && !is_warning && !traced {
+    if !is_error
+        && !is_start_code
+        && !is_reference_trace
+        && !is_no_picture
+        && !is_warning
+        && !traced
+    {
         return;
     }
     // SAFETY: `av_log_format_line2` takes these parameters, with the same C `va_list` in the
@@ -406,6 +465,13 @@ unsafe extern "C" fn callback<V>(
     } else {
         String::new()
     };
+    if is_no_picture {
+        if text == OUT_OF_ORDER {
+            // SAFETY: `context` is what FFmpeg passed, see the function's contract.
+            unsafe { note_misplaced(context) };
+        }
+        return;
+    }
     if text.is_empty() || (!is_error && !is_start_code && !is_reference_trace && !missing) {
         return;
     }

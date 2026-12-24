@@ -111,7 +111,7 @@ pub const ISO_9241_391: RuleSet = RuleSet {
     standard: "ISO 9241-391:2016",
     short_name: "ISO 9241-391",
     edition: "first edition of 1 February 2016",
-    analysis_version: 7,
+    analysis_version: 8,
     // Annex F, informative, gives the relation between signal voltage and
     // screen luminance as the same 31-row table as Ofcom's voltage table.
     sdr_video_display: SdrVideoDisplay::OfcomTable,

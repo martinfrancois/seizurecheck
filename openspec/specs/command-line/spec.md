@@ -1074,8 +1074,7 @@ may show them.
 ### Requirement: What was left out of an H.264 or HEVC recording that starts inside a stream is listed
 
 When the decoder left out packets before the first random access picture of an H.264 or HEVC
-video, or pictures after it that are shown before it, or may have left out a picture near the start
-of the video because the order count of H.264 starts again there, each verdict SHALL list that as the
+video, or pictures after it that are shown before it, each verdict SHALL list that as the
 interpretation `start-before-the-first-random-access-picture-left-out` or
 `leading-pictures-left-out`, with the number where it is known, and SHALL say that a player may
 show them.
@@ -1101,8 +1100,13 @@ show them.
 
 - **WHEN** the second picture of an H.264 stream that starts behind a recovery point message marks every
   earlier picture as unused for reference, and states a lower order count than the first
-- **THEN** every verdict lists `leading-pictures-left-out` without a number
-- **AND** says that FFmpeg can drop a picture near one that starts the order of the pictures again
+- **THEN** the video gets no verdict
+
+#### Scenario: An order count that starts again in a second field
+
+- **WHEN** the second field of the first frame of such a stream marks every earlier picture as unused for
+  reference
+- **THEN** the video gets no verdict
 
 ### Requirement: The summary says under its first line that the start was left out
 

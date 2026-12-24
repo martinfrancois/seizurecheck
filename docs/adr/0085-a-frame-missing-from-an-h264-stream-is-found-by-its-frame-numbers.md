@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A frame missing from an H.264 stream is found by its frame numbers
 
+Narrowed by [ADR 0610](0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): the reader looks for
+the mark after which the count starts again, and gives no verdict where it cannot read that far.
+
 Narrowed by [ADR 0258](0258-h264-picture-sets-retain-their-sequence-description.md): picture parameter sets retain the
 sequence description they resolved when read, independently of later sequence-set replacements.
 
@@ -73,7 +76,7 @@ The rule reports nothing in these cases:
   (`gaps_in_frame_num_value_allowed_flag`). Encoders that drop frames to offer a lower frame
   rate write such streams. A frame lost from one is not noticed.
 * The number found is 0 or 1. A picture can mark every earlier frame as unused, after which
-  the count starts again, and that mark lies deeper in the slice header than the reader goes.
+  the count starts again. The reader finds that mark since ADR 0610, but this rule does not use it.
   A loss right before a 0 or a 1 is not noticed.
 * As many frames are lost as the stream has numbers, or one fewer, so that the next number is
   again the last one or the one after it. A stream has 16 numbers at the least.

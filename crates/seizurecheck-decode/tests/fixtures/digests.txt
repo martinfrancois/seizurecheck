@@ -175,7 +175,9 @@ refused  damaged-h264-field-and-frame-pictures-without-the-last-field.h264
 refused  damaged-h264-field-pictures-field-lost-at-the-start.h264
 refused  damaged-h264-field-pictures-field-lost-later.h264
 refused  damaged-h264-field-pictures-top-field-lost-at-the-start.h264
+refused  damaged-h264-field-pictures-two-fields-lost-around-number-0.h264
 refused  damaged-h264-open-groups-cut-inside.ts
+refused  damaged-h264-order-count-starts-again-in-a-first-field-and-the-second-keeps-its-number.h264
 refused  damaged-invalid-motion-code.m1v
 refused  damaged-invalid-motion-code.m2v
 refused  damaged-junk-chunk-holding-a-chunk-named-as-audio.avi
@@ -376,6 +378,8 @@ refused  h264-columns-of-480x270-before-640x540.h264
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
+refused  h264-field-and-frame-pictures-before-pictures-further-out-of-order-later-without-a-limit.h264
+refused  h264-field-and-frame-pictures-before-pictures-further-out-of-order-later.h264
 1410fa87f84ea8024f69247fe81fbbc89f1611243f67b0113c2494b08184198c  h264-field-and-frame-pictures.h264
 f5021711af8be4e5724ae2621cbc6fe43f169e9cc4d63e123197f78869b0cc5b  h264-field-and-frame-pictures.mp4
 4cfdd1c5776593e1fda84749c06f114114ba3d07ab54b1744d56a03ff6156e83  h264-field-and-frame-pictures.ts
@@ -391,6 +395,8 @@ c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-pat
 6998a0da9b5b5ba0a954e8509cef4be90ffa2631d3c9bbbbc6ebfc25ba66b5a7  h264-field-pictures-from-a-recovery-point.h264
 b2c5309f714b1c832bafc4f6f7693463ec9c2ed87d8051fe11f764dda4bebd89  h264-four-open-groups-cut-at-frame-36.ts
 aa04126343b094eb14e0d4382953e0d76a26d0ed1cacda905e43640ae36f0b5c  h264-four-open-groups.ts
+refused  h264-frame-numbers-skip-the-zero.h264
+67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-frame-numbers-start-again-from-zero.h264
 b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-message-every-packet.mkv
 86427cd8b92f0d34dc45151c2f1b122ee6cdcc9893747153a30f622ae89497d3  h264-hlg-message-in-key-frames-of-two-slices.mkv
 67d6e68173f15296ac2a8c09e3b9da5c6d94054860e0972f1ce0fafde38c9934  h264-hlg-message-in-key-frames.mkv
@@ -423,6 +429,16 @@ bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-grou
 3b9c34e30ffe0d94e55af45e83b4a9f67c26ed8742df0d8def131b8c41edd80f  h264-open-groups.ts
 67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-first-picture.h264
 67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-second-picture.h264
+refused  h264-order-count-starts-again-below-a-picture-before.h264
+refused  h264-order-count-starts-again-half-a-turn-away.h264
+5a8aa708815af2232441592c179d9c075cedd0d6b305f3d69d453378beaa5acd  h264-order-count-starts-again-in-a-first-field.h264
+refused  h264-order-count-starts-again-in-a-second-field-below-a-picture-before.h264
+refused  h264-order-count-starts-again-in-a-second-field-half-a-turn-away.h264
+c719d50d84cee8e9ef9863fa15a01947b7ce1e47523dd1aa345ca5a766b93c28  h264-picture-15-places-late.h264
+refused  h264-picture-16-places-late.h264
+159659342fc796ab2f31d9384fe3d020e8039793f1894518a5b4bcfe26c24f27  h264-pictures-further-out-of-order-later-without-a-limit.h264
+159659342fc796ab2f31d9384fe3d020e8039793f1894518a5b4bcfe26c24f27  h264-pictures-further-out-of-order-later.h264
+refused  h264-pictures-further-out-of-order-than-stated.h264
 refused  h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
 refused  h264-pixel-shape-changes-before-smaller-pictures.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4

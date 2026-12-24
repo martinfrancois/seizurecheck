@@ -507,7 +507,7 @@ fn left_out_before_the_first_random_access_picture(notes: &Notes) -> Option<Inte
 }
 
 /// The pictures after the first random access picture of an H.264 or HEVC video that FFmpeg left
-/// out because they are shown before it, or possibly because the order count started again.
+/// out because they are shown before it.
 fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
     let left_out = notes.leading_pictures_left_out?;
     let applied_reading = if left_out == LeadingPictures::Uncounted {
@@ -532,8 +532,7 @@ fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
         LeadingPictures::Uncounted => "seizurecheck cannot tell how many pictures near the start \
              of the video FFmpeg left out, if any. FFmpeg does not decode pictures that are shown \
              before the first picture that decoding started at and predict from a picture before \
-             it, which the file does not hold or seizurecheck left out. In H.264 it can also drop \
-             a picture near one that starts the order of the pictures again. seizurecheck did not \
+             it, which the file does not hold or seizurecheck left out. seizurecheck did not \
              analyse such pictures. A player may show them."
             .to_owned(),
     };
@@ -1079,9 +1078,8 @@ mod tests {
                 "seizurecheck cannot tell how many pictures near the start of the video FFmpeg \
                  left out, if any. FFmpeg does not decode pictures that are shown before the first \
                  picture that decoding started at and predict from a picture before it, which the \
-                 file does not hold or seizurecheck left out. In H.264 it can also drop a picture \
-                 near one that starts the order of the pictures again. seizurecheck did not analyse \
-                 such pictures. A player may show them."
+                 file does not hold or seizurecheck left out. seizurecheck did not analyse such \
+                 pictures. A player may show them."
             )
         );
     }

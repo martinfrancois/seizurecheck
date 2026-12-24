@@ -265,15 +265,13 @@ pub struct UnstatedLength {
 }
 
 /// How many pictures after the first random access picture of an H.264 or HEVC video FFmpeg left
-/// out: those shown before it that may depend on pictures before it, and in H.264 possibly some near
-/// the start of the video, where the order count starts again there.
+/// out: those shown before it that may depend on pictures before it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadingPictures {
     /// This many, from where each picture is shown.
     Counted(u64),
     /// Possibly some, of a number seizurecheck cannot count: it does not read where one of the
-    /// pictures is shown, or one comes after a picture shown later, or the order count of H.264
-    /// starts again in a way that can make FFmpeg leave a picture out.
+    /// pictures is shown, or one comes after a picture shown later.
     Uncounted,
 }
 
