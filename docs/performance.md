@@ -1404,9 +1404,9 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Code values | R'G'B' of 3 frames, 16 bits per component, 8 bits for 8-bit video ([ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md)) | 18, 9 for 8-bit video |
 | Photometry, per photometric model | luminance of 3 frames (32 bits) and saturated-red flags of 3 frames (8 bits) | 15 |
 | Detection, per stage | transitions | 1, and 4 more for the luminance of NHK/JBA's transitions |
-| Adjacent extrema of WCAG and of the four broadcast rule sets | the lowest and highest luminance since a turn, and the direction | 12, 20 before |
+| Adjacent extrema of WCAG and of the four broadcast rule sets | the lowest and highest luminance since a turn, with the direction in their free bits | 8, 12 after ADR 0302, 20 before |
 | Gradual red of WCAG and the four broadcast rule sets, single channel | a leg: origin (16 bits), two frames (32 bits each), the channel and one byte of flags | 12, 16 before |
-| Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28 |
+| Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28, 22 for 8-bit video |
 | Gradual red, per reading, once it records a transition | the number of the pixel's list of transitions, in a table that pixels with the same list share ([ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md)) | 4 and the table, 56 before, 88 before under NHK/JBA |
 | Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
 | Admission, per counting stage | admitted transitions | 1 |
@@ -1438,9 +1438,10 @@ Since
 the four broadcast rule sets hold the adjacent extrema and both gradual red readings too, and count
 within 66 ms beside the turning points. On a still picture that is 81 bytes per pixel more under
 the four: 24 for two stages of extrema, 12 and 28 for the gradual red, 8 for more transitions and
-origins, and 9 for NHK/JBA's second relaxed tier. The pattern tests of 3840 by 2160 now peak at
-1,733,944 and 1,959,928 kB, and the whole forest clip at 3840 by 2160 at 6,887 MiB in place of
-5,242 MiB. Where pixels flash, the run rings of both readings add more: red flashes of SDR video
+origins, and 9 for NHK/JBA's second relaxed tier. With that change the pattern tests of 3840 by
+2160 peaked at 1,733,944 and 1,959,928 kB, and the whole forest clip at 3840 by 2160 at 6,887 MiB in
+place of 5,242 MiB. On 2026-12-25 the pattern tests peaked at 739,696 and 994,500 kB, and at 528,112
+and 782,892 kB without NHK/JBA ([ADR 0571](adr/0571-what-the-flash-stages-still-hold-per-pixel.md)). Where pixels flash, the run rings of both readings add more: red flashes of SDR video
 at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `analysis_speed`.
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) collects what could take it
 back.
