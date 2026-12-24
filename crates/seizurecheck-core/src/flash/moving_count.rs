@@ -554,19 +554,11 @@ impl CellCounts {
     }
 }
 
-/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None` and
-/// uniform-direction 8-pixel runs via single-word checks.
+/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None`
+/// 8-pixel runs via a single-word check.
 #[inline]
 fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
     if pixels == [None; CELL] {
-        return;
-    }
-    if pixels == [Some(Direction::Rising); CELL] {
-        *rising += 8;
-        return;
-    }
-    if pixels == [Some(Direction::Falling); CELL] {
-        *falling += 8;
         return;
     }
     let mut r = 0_u8;
@@ -749,11 +741,15 @@ impl Finder {
         let together = pixels_of(other) * 2 <= pixels;
         if together {
             let whole = Patch::around(own, columns);
+            let solid = whole.cells.iter().all(|&c| c > 0);
             // A window holds no more of a piece than of all of them.
             let Some(area) = self.area(&whole, pixels) else {
                 return;
             };
             found.push(Part::new(direction, whole, area));
+            if solid {
+                return;
+            }
         }
         let pieces = Pieces::of(own, columns);
         for piece in &pieces.found {
@@ -828,6 +824,29 @@ impl Finder {
         // How much of the patch a window holds each way, and in how many
         // places it can hold that much.
         let held = [0, 1].map(|axis| size[axis].min(patch_size[axis]));
+        if let Some(&first) = patch.cells.first()
+            && patch.cells.iter().all(|&c| c == first)
+        {
+            let pixels = u64::from(first) * (held[0] as u64) * (held[1] as u64);
+            return self.can_break(pixels).then(|| {
+                let from = [0, 1].map(|axis| patch.corner[axis].min(frame[axis] - size[axis]));
+                let [across, down] = [0, 1].map(|axis| {
+                    let long = window[axis].min(ends[axis]);
+                    let start = (from[axis] * self.side).min(ends[axis] - long);
+                    let end = start + long;
+                    [start, end]
+                });
+                (
+                    pixels,
+                    Bounds {
+                        left: u32::try_from(across[0]).expect("a frame side fits in 32 bits"),
+                        top: u32::try_from(down[0]).expect("a frame side fits in 32 bits"),
+                        right: u32::try_from(across[1]).expect("a frame side fits in 32 bits"),
+                        bottom: u32::try_from(down[1]).expect("a frame side fits in 32 bits"),
+                    },
+                )
+            });
+        }
         let places = [0, 1].map(|axis| patch_size[axis] - held[axis] + 1);
         let stride = patch.wide + 1;
         let mut sums = vec![0_u32; stride * (patch_size[1] + 1)];
@@ -2077,5 +2096,45 @@ mod tests {
             assert_eq!(got_1, expected);
             assert_eq!(got_4, expected);
         }
+    }
+
+    #[test]
+    fn finder_solid_and_uniform_windowed_fast_paths_match_general() {
+        let width = 192_usize;
+        let height = 108_usize;
+        let rule = MovingRule {
+            transition_limit: 6,
+            area: crate::rule_set::WCAG_2_3_1.luminance_flash.area,
+            region_pixels: 40 * 32,
+            window: Some((40, 32)),
+        };
+        let finder = super::Finder {
+            rule,
+            width,
+            height,
+            side: cell_side(width, height),
+        };
+        let mut cells = CellCounts::empty(width, height, finder.side);
+        let cols = cells.columns;
+        // Solid uniform 8x6 cell rectangle in the middle: triggers both `solid` Pieces skip
+        // and uniform `densest` fast path.
+        for r in 3..9 {
+            for c in 4..12 {
+                cells.rising[r * cols + c] = 64;
+            }
+        }
+        let parts = finder.find(&cells);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].direction, Direction::Rising);
+        assert_eq!(parts[0].area.pixels, 64 * 5 * 4);
+        assert_eq!(
+            parts[0].area.window,
+            Some(super::Bounds {
+                left: 32,
+                top: 24,
+                right: 72,
+                bottom: 56,
+            })
+        );
     }
 }

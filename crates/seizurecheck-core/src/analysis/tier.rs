@@ -125,6 +125,10 @@ pub(super) struct RedHistory {
 impl RedHistory {
     /// The first frame of a gradual change must still be in the window.
     /// Sampled changes are dated by the frame on which they are detected.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "hoists gradual-red source dispatch outside the per-pixel band loops"
+    )]
     pub(super) fn record_frame(
         &mut self,
         detections: &[super::stages::RedDetectionStage],
@@ -145,21 +149,96 @@ impl RedHistory {
                 crate::photometry::RedTest::Bt709 => &mut self.bt709,
             };
             bands.resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
-            for (band, events) in stage.transitions.chunks(size).enumerate() {
-                if stage.band_any_slice().is_some_and(|active| !active[band]) {
-                    continue;
-                }
-                for (offset, event) in events.iter().enumerate() {
-                    if event.is_some() {
-                        let pixel = band * size + offset;
-                        let date = match &stage.gradual {
-                            None => number,
-                            Some(GradualRed::SingleChannel(legs)) => {
-                                legs.as_slice().origin_frame(pixel)
+            let band_any = stage.band_any_slice();
+            match &stage.gradual {
+                None => {
+                    for (band, events) in stage.transitions.chunks(size).enumerate() {
+                        if band_any.is_some_and(|active| !active[band]) {
+                            continue;
+                        }
+                        let dst = &mut bands[band];
+                        if dst.dates.is_empty() {
+                            dst.dates.resize(events.len(), 0);
+                        }
+                        let mut any_in_band = false;
+                        for (slot, event) in dst.dates.iter_mut().zip(events) {
+                            if event.is_some() {
+                                *slot = (*slot).max(number);
+                                any_in_band = true;
                             }
-                            Some(GradualRed::RedShare { states, .. }) => states.origin_frame(pixel),
-                        };
-                        bands[band].record(offset, date, events.len());
+                        }
+                        if any_in_band {
+                            dst.newest = dst.newest.max(number);
+                        }
+                    }
+                }
+                Some(GradualRed::SingleChannel(legs)) => {
+                    let legs = legs.as_slice();
+                    for (band, events) in stage.transitions.chunks(size).enumerate() {
+                        if band_any.is_some_and(|active| !active[band]) {
+                            continue;
+                        }
+                        let dst = &mut bands[band];
+                        if dst.dates.is_empty() {
+                            dst.dates.resize(events.len(), 0);
+                        }
+                        let base = band * size;
+                        let mut newest = dst.newest;
+                        for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate()
+                        {
+                            if event.is_some() {
+                                let date = legs.origin_frame(base + offset);
+                                *slot = (*slot).max(date);
+                                newest = newest.max(date);
+                            }
+                        }
+                        dst.newest = newest;
+                    }
+                }
+                Some(GradualRed::RedShare { states, .. }) => {
+                    if let Some(origins) = states.origins_slice() {
+                        for (band, events) in stage.transitions.chunks(size).enumerate() {
+                            if band_any.is_some_and(|active| !active[band]) {
+                                continue;
+                            }
+                            let dst = &mut bands[band];
+                            if dst.dates.is_empty() {
+                                dst.dates.resize(events.len(), 0);
+                            }
+                            let band_origins = &origins[band * size..][..events.len()];
+                            let mut newest = dst.newest;
+                            for ((slot, event), &date) in
+                                dst.dates.iter_mut().zip(events).zip(band_origins)
+                            {
+                                if event.is_some() {
+                                    *slot = (*slot).max(date);
+                                    newest = newest.max(date);
+                                }
+                            }
+                            dst.newest = newest;
+                        }
+                    } else {
+                        for (band, events) in stage.transitions.chunks(size).enumerate() {
+                            if band_any.is_some_and(|active| !active[band]) {
+                                continue;
+                            }
+                            let dst = &mut bands[band];
+                            if dst.dates.is_empty() {
+                                dst.dates.resize(events.len(), 0);
+                            }
+                            let base = band * size;
+                            let mut newest = dst.newest;
+                            for (offset, (slot, event)) in
+                                dst.dates.iter_mut().zip(events).enumerate()
+                            {
+                                if event.is_some() {
+                                    let date = states.origin_frame(base + offset);
+                                    *slot = (*slot).max(date);
+                                    newest = newest.max(date);
+                                }
+                            }
+                            dst.newest = newest;
+                        }
                     }
                 }
             }

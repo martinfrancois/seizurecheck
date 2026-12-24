@@ -1986,6 +1986,11 @@ impl Analyzer {
         let Some(samples) = &self.samples else {
             return Levels::default();
         };
+        if self.lit_areas.iter().all(|area| {
+            self.photometries[area.photometry].same_luminance_as_before && area.is_initialized()
+        }) {
+            return Levels::default();
+        }
         let frame_px = self.frame.width * self.frame.height;
         let needed: Vec<bool> = (0..self.photometries.len())
             .map(|index| {
@@ -1996,9 +2001,6 @@ impl Analyzer {
                 })
             })
             .collect();
-        if !needed.iter().any(|&v| v) {
-            return Levels::default();
-        }
         let all_planes_ready = self
             .photometries
             .iter()
