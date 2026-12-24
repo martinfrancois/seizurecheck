@@ -54,8 +54,10 @@ cut or a missed deadline sends the check back to the earlier restart.
 
 ### Consequences
 
-The motion check starts retaining up to 32 luminance planes after 224
-pictures without a fresh restart. A plane has at most 2,100,000 pixels.
+The motion check starts retaining up to 32 luminance planes after 48
+pictures without a fresh restart (224 until
+[pull request 732](https://github.com/martinfrancois/seizurecheck/pull/732)).
+A plane has at most 2,100,000 pixels.
 At 1080p the 32 planes occupy at most 254 MiB per distinct luminance
 history. Once the same stretch already needs replay, the check saves no
 work and stops. Only the detailed detector supplies reported onsets.
@@ -63,6 +65,7 @@ work and stops. Only the detailed detector supplies reported onsets.
 ### Confirmation
 
 Run the core tests `motion_bound_only_credits_tiles_shown_stationary`,
+`the_bounds_credit_only_tiles_an_uninterrupted_pass_reads_as_stationary`,
 `shorter_replay_retries_if_a_panel_survives_the_cut` and
 `phase_checkpoint_outlives_the_256_picture_window`. Compare both reports
 and exit codes on the 384-frame excerpt with an uninterrupted detailed check.
