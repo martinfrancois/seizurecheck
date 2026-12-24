@@ -10,6 +10,7 @@
 //! for the count per pixel.
 
 use super::counting::{AdmissionRule, Arrival};
+use super::red_histories::{Arriving, Cohort, Gathered, Histories, HistoryId, Joining, NO_HISTORY};
 use super::spans::OverTheLimit;
 use super::stages::{GradualRed, RedDetectionStage};
 use crate::bands::Bands;
@@ -31,12 +32,6 @@ pub(super) struct SparseRedEvent {
     pub(super) direction: Direction,
     pub(super) origin_frame: FrameNumber,
     pub(super) continuous_from: FrameNumber,
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-struct Event {
-    date: FrameNumber,
-    origin: FrameNumber,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -228,18 +223,6 @@ pub(super) struct Settings {
     pub(super) merge_interval: Option<Interval>,
 }
 
-#[inline]
-fn blk_is_live(live_blk: &[u64], pixel: usize) -> bool {
-    let blk = pixel >> 6;
-    (live_blk[blk >> 6] >> (blk & 63)) & 1 != 0
-}
-
-#[inline]
-fn mark_blk_live(live_blk: &mut [u64], pixel: usize) {
-    let blk = pixel >> 6;
-    live_blk[blk >> 6] |= 1_u64 << (blk & 63);
-}
-
 #[derive(Debug)]
 pub(super) struct Cohorts {
     pub(super) settings: Settings,
@@ -247,19 +230,17 @@ pub(super) struct Cohorts {
     sparse_bits: [Vec<u64>; 2],
     cover_bits: [Vec<u64>; 2],
     tile_counts: Vec<u32>,
-    // One slice per pixel, most recent event first. Allocated on the first
-    // coarse excursion. Zero dates mean the pixel has fewer than cap events.
-    history: Vec<Event>,
-    // 1 bit per 64-pixel block (~4 KiB for 1080p, L1D-resident). Every pixel
-    // whose block bit is 0 has `history[i * cap + k].date <= history_stale_max_date`.
-    history_live_blk: Vec<u64>,
-    // Maximum `Event.date` that may remain in `history` inside blocks whose bit
-    // in `history_live_blk` is 0.
-    history_stale_max_date: FrameNumber,
+    /// The histories of the pixels, each kept once. The dates are those of the
+    /// frames on which enough pixels turned for a cohort.
+    histories: Histories,
+    /// The entry of `histories` for each pixel. Empty until the first such
+    /// frame.
+    ids: Vec<HistoryId>,
     // A later event starts a new history if the preceding dates have all expired.
     newest: FrameNumber,
-    stretches: Vec<Range<usize>>,
-    inline_stretches: Vec<(Range<usize>, [Event; 7])>,
+    /// The newest transitions of each part of the frame.
+    parts: Vec<Gathered>,
+    cohort: Cohort,
     selected: Vec<bool>,
     live: Vec<Certificate>,
     iso: Option<Box<Iso>>,
@@ -283,12 +264,11 @@ impl Cohorts {
             sparse_bits: [Vec::new(), Vec::new()],
             cover_bits: [Vec::new(), Vec::new()],
             tile_counts: Vec::new(),
-            history: Vec::new(),
-            history_live_blk: Vec::new(),
-            history_stale_max_date: 0,
+            histories: Histories::default(),
+            ids: Vec::new(),
             newest: 0,
-            stretches: Vec::new(),
-            inline_stretches: Vec::new(),
+            parts: Vec::new(),
+            cohort: Cohort::default(),
             selected: Vec::new(),
             live: Vec::new(),
             iso: None,
@@ -332,9 +312,8 @@ impl Cohorts {
                 merge_interval: None,
                 ..self.settings
             });
-            plain.history.clone_from(&self.history);
-            plain.history_live_blk.clone_from(&self.history_live_blk);
-            plain.history_stale_max_date = self.history_stale_max_date;
+            plain.histories.clone_from(&self.histories);
+            plain.ids.clone_from(&self.ids);
             plain.newest = self.newest;
             plain.plain_groups = Some(Vec::new());
             iso.plain = Some(Box::new(plain));
@@ -401,11 +380,10 @@ impl Cohorts {
         self.sparse_bits = [Vec::new(), Vec::new()];
         self.cover_bits = [Vec::new(), Vec::new()];
         self.tile_counts = Vec::new();
-        self.history = Vec::new();
-        self.history_live_blk = Vec::new();
-        self.history_stale_max_date = 0;
-        self.stretches = Vec::new();
-        self.inline_stretches = Vec::new();
+        self.histories = Histories::default();
+        self.ids = Vec::new();
+        self.parts = Vec::new();
+        self.cohort = Cohort::default();
         self.selected = Vec::new();
         self.live = Vec::new();
         self.iso = None;
@@ -513,14 +491,8 @@ impl Cohorts {
         }
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
-        if self.newest > 0 && self.newest < from {
-            self.history_stale_max_date = self.history_stale_max_date.max(self.newest);
-            self.history_live_blk.fill(0);
-            self.newest = 0;
-        }
-        let stale_all_expired = self.history_stale_max_date < from;
+        self.expire(from);
         if total_events > 0 {
-            let cap = self.settings.cap;
             if self.settings.exceeds(total_events) {
                 // When `merge_interval.is_none()`, every qualifying cohort at this or any later
                 // frame shares the exact `(number, origin_frame)` entry written today. Any origin
@@ -710,282 +682,52 @@ impl Cohorts {
                         self.settings.admission,
                         CohortAdmission::CoarseBlocks(filter) if filter.block > 1
                     );
-                    let use_inline = cap <= 7;
-                    self.stretches.clear();
-                    self.inline_stretches.clear();
-                    self.newest = number;
-                    self.history.resize(cap * pixels, Event::default());
-                    let blk_words = pixels.div_ceil(64).div_ceil(64);
-                    if self.history_live_blk.len() < blk_words {
-                        self.history_live_blk.resize(blk_words, 0);
-                    }
-                    if total_events >= 65_536 && slices.len() > 1 && !bands.is_single_threaded() {
-                        let mut hist_rest: &mut [Event] = &mut self.history;
-                        let mut base_px = 0_usize;
-                        let mut jobs: Vec<(&[SparseRedEvent], usize, &mut [Event])> =
-                            Vec::with_capacity(slices.len());
-                        for slice in slices {
-                            let evs = slice.as_ref();
-                            let (Some(first), Some(last)) = (evs.first(), evs.last()) else {
-                                continue;
-                            };
-                            let start_px = first.pixel;
-                            let end_px = last.pixel + 1;
-                            let (_, after_skip) =
-                                hist_rest.split_at_mut((start_px - base_px) * cap);
-                            let (chunk, rest) = after_skip.split_at_mut((end_px - start_px) * cap);
-                            hist_rest = rest;
-                            base_px = end_px;
-                            jobs.push((evs, start_px, chunk));
-                        }
-                        let cover_bits_ref = &self.cover_bits;
-                        let origin_filter_ref = &origin_filter;
-                        let live_blk_ref = self.history_live_blk.as_slice();
-                        let parts = bands.run(jobs, |(evs, start_px, hist_chunk)| {
-                            let mut local_inline: Vec<(Range<usize>, [Event; 7])> = Vec::new();
-                            let mut local_stretches: Vec<Range<usize>> = Vec::new();
-                            let mut local_dirty_blks: Vec<usize> = Vec::new();
-                            let mut last_dirty_blk = usize::MAX;
-                            let mut local_merged = false;
-                            for ev in evs {
-                                let i = ev.pixel;
-                                let local_i = i - start_px;
-                                let history = &mut hist_chunk[local_i * cap..][..cap];
-                                let origin_ok = if ev.origin_frame < from {
-                                    false
-                                } else if use_origin_filter {
-                                    let off = (ev.origin_frame - from) as usize;
-                                    off >= span || origin_filter_ref[off]
-                                } else {
-                                    true
-                                };
-                                let admitted_ok = if check_admitted {
-                                    let d = usize::from(ev.direction == Direction::Falling);
-                                    if cover_has[d] {
-                                        let row = i / frame.width;
-                                        let col = i - row * frame.width;
-                                        (cover_bits_ref[d][row * words + (col >> 6)] >> (col & 63))
-                                            & 1
-                                            != 0
-                                    } else {
-                                        false
-                                    }
-                                } else {
-                                    true
-                                };
-                                let was_live = !stale_all_expired || blk_is_live(live_blk_ref, i);
-                                if !admitted_ok || !origin_ok {
-                                    if was_live {
-                                        history.fill(Event::default());
-                                    }
-                                    continue;
-                                }
-                                if !was_live || history[0].date < ev.continuous_from.max(from) {
-                                    history[1..].fill(Event::default());
-                                } else if history.len() >= 2
-                                    && arrival
-                                        .merge_from
-                                        .is_some_and(|mfrom| history[1].date >= mfrom)
-                                {
-                                    local_merged = true;
-                                    history[1] = history[0];
-                                    history[2..].fill(Event::default());
-                                } else {
-                                    history.copy_within(..cap - 1, 1);
-                                }
-                                history[0] = Event {
-                                    date: number,
-                                    origin: ev.origin_frame,
-                                };
-                                let blk = i >> 6;
-                                if blk != last_dirty_blk {
-                                    local_dirty_blks.push(blk);
-                                    last_dirty_blk = blk;
-                                }
-                                if use_inline {
-                                    let mut key = [Event::default(); 7];
-                                    key[..cap].copy_from_slice(history);
-                                    if let Some((stretch, prev_key)) = local_inline.last_mut()
-                                        && stretch.end == i
-                                        && *prev_key == key
-                                    {
-                                        stretch.end += 1;
-                                    } else {
-                                        local_inline.push((i..i + 1, key));
-                                    }
-                                } else if let Some(stretch) = local_stretches.last_mut()
-                                    && stretch.end == i
-                                    && hist_chunk[(local_i - 1) * cap..local_i * cap]
-                                        == hist_chunk[local_i * cap..(local_i + 1) * cap]
-                                {
-                                    stretch.end += 1;
-                                } else {
-                                    local_stretches.push(i..i + 1);
-                                }
-                            }
-                            (
-                                local_merged,
-                                local_dirty_blks,
-                                local_inline,
-                                local_stretches,
-                            )
-                        });
-                        for (local_merged, local_dirty_blks, local_inline, local_stretches) in parts
-                        {
-                            self.merged |= local_merged;
-                            for blk in local_dirty_blks {
-                                self.history_live_blk[blk >> 6] |= 1_u64 << (blk & 63);
-                            }
-                            if use_inline {
-                                for (range, key) in local_inline {
-                                    if let Some((prev, prev_key)) = self.inline_stretches.last_mut()
-                                        && prev.end == range.start
-                                        && *prev_key == key
-                                    {
-                                        prev.end = range.end;
-                                    } else {
-                                        self.inline_stretches.push((range, key));
-                                    }
-                                }
-                            } else {
-                                for range in local_stretches {
-                                    if let Some(prev) = self.stretches.last_mut()
-                                        && prev.end == range.start
-                                        && self.history[(range.start - 1) * cap..range.start * cap]
-                                            == self.history
-                                                [range.start * cap..(range.start + 1) * cap]
-                                    {
-                                        prev.end = range.end;
-                                    } else {
-                                        self.stretches.push(range);
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        for slice in slices {
-                            for ev in slice.as_ref() {
-                                let i = ev.pixel;
-                                let history = &mut self.history[i * cap..][..cap];
-                                let origin_ok = if ev.origin_frame < from {
-                                    false
-                                } else if use_origin_filter {
-                                    let off = (ev.origin_frame - from) as usize;
-                                    off >= span || origin_filter[off]
-                                } else {
-                                    true
-                                };
-                                let admitted_ok = if check_admitted {
-                                    let d = usize::from(ev.direction == Direction::Falling);
-                                    if cover_has[d] {
-                                        let row = i / frame.width;
-                                        let col = i - row * frame.width;
-                                        (self.cover_bits[d][row * words + (col >> 6)] >> (col & 63))
-                                            & 1
-                                            != 0
-                                    } else {
-                                        false
-                                    }
-                                } else {
-                                    true
-                                };
-                                let was_live =
-                                    !stale_all_expired || blk_is_live(&self.history_live_blk, i);
-                                if !admitted_ok || !origin_ok {
-                                    if was_live {
-                                        history.fill(Event::default());
-                                    }
-                                    continue;
-                                }
-                                if !was_live || history[0].date < ev.continuous_from.max(from) {
-                                    history[1..].fill(Event::default());
-                                } else if history.len() >= 2
-                                    && arrival
-                                        .merge_from
-                                        .is_some_and(|mfrom| history[1].date >= mfrom)
-                                {
-                                    self.merged = true;
-                                    history[1] = history[0];
-                                    history[2..].fill(Event::default());
-                                } else {
-                                    history.copy_within(..cap - 1, 1);
-                                }
-                                history[0] = Event {
-                                    date: number,
-                                    origin: ev.origin_frame,
-                                };
-                                mark_blk_live(&mut self.history_live_blk, i);
-                                if use_inline {
-                                    let mut key = [Event::default(); 7];
-                                    key[..cap].copy_from_slice(history);
-                                    if let Some((stretch, prev_key)) =
-                                        self.inline_stretches.last_mut()
-                                        && stretch.end == i
-                                        && *prev_key == key
-                                    {
-                                        stretch.end += 1;
-                                    } else {
-                                        self.inline_stretches.push((i..i + 1, key));
-                                    }
-                                } else if let Some(stretch) = self.stretches.last_mut()
-                                    && stretch.end == i
-                                    && self.history[(i - 1) * cap..i * cap]
-                                        == self.history[i * cap..(i + 1) * cap]
-                                {
-                                    stretch.end += 1;
-                                } else {
-                                    self.stretches.push(i..i + 1);
-                                }
-                            }
-                        }
-                    }
-                    if use_inline {
-                        if self.inline_stretches.len() >= 2048 && !bands.is_single_threaded() {
-                            use rayon::prelude::ParallelSliceMut as _;
-                            bands.install(|| {
-                                self.inline_stretches
-                                    .par_sort_unstable_by(|a, b| a.1.cmp(&b.1));
-                            });
-                        } else {
-                            self.inline_stretches.sort_unstable_by_key(|a| a.1);
-                        }
-                        self.stretches
-                            .extend(self.inline_stretches.iter().map(|(r, _)| r.clone()));
-                    } else if self.stretches.len() >= 2048 && !bands.is_single_threaded() {
-                        use rayon::prelude::ParallelSliceMut as _;
-                        let hist_ref = &self.history;
-                        bands.install(|| {
-                            self.stretches.par_sort_unstable_by(|a, b| {
-                                hist_ref[a.start * cap..][..cap]
-                                    .cmp(&hist_ref[b.start * cap..][..cap])
-                            });
-                        });
-                    } else {
-                        self.stretches.sort_unstable_by(|a, b| {
-                            self.history[a.start * cap..][..cap]
-                                .cmp(&self.history[b.start * cap..][..cap])
-                        });
-                    }
-                    self.measure_groups(from, frame, bands);
-                } else if self.newest > 0 && self.newest >= from {
-                    for slice in slices {
-                        for ev in slice.as_ref() {
-                            let i = ev.pixel;
-                            if !stale_all_expired || blk_is_live(&self.history_live_blk, i) {
-                                self.history[i * cap..][..cap].fill(Event::default());
-                            }
-                        }
-                    }
+                    let cover_bits = std::mem::take(&mut self.cover_bits);
+                    let counts = |ev: &SparseRedEvent| {
+                        let origin_ok = !use_origin_filter || ev.origin_frame < from || {
+                            let off = (ev.origin_frame - from) as usize;
+                            off >= span || origin_filter[off]
+                        };
+                        let d = usize::from(ev.direction == Direction::Falling);
+                        origin_ok
+                            && (!check_admitted
+                                || cover_has[d] && {
+                                    let row = ev.pixel / frame.width;
+                                    let col = ev.pixel - row * frame.width;
+                                    (cover_bits[d][row * words + (col >> 6)] >> (col & 63)) & 1 != 0
+                                })
+                    };
+                    let counts = &counts;
+                    let parts: Vec<(Range<usize>, &[SparseRedEvent])> = slices
+                        .iter()
+                        .filter_map(|slice| {
+                            let events = slice.as_ref();
+                            let range = events.first()?.pixel..events.last()?.pixel + 1;
+                            Some((range, events))
+                        })
+                        .collect();
+                    self.record(
+                        &parts,
+                        |events| {
+                            events.iter().map(move |ev| Arriving {
+                                pixel: ev.pixel,
+                                origin: ev.origin_frame,
+                                continuous_from: ev.continuous_from,
+                                counts: counts(ev),
+                            })
+                        },
+                        pixels,
+                        number,
+                        arrival,
+                        frame,
+                        (total_events >= 65_536).then_some(bands),
+                    );
+                    self.cover_bits = cover_bits;
+                } else if self.newest > 0 {
+                    self.forget(slices);
                 }
-            } else if self.newest > 0 && self.newest >= from {
-                for slice in slices {
-                    for ev in slice.as_ref() {
-                        let i = ev.pixel;
-                        if !stale_all_expired || blk_is_live(&self.history_live_blk, i) {
-                            self.history[i * cap..][..cap].fill(Event::default());
-                        }
-                    }
-                }
+            } else if self.newest > 0 {
+                self.forget(slices);
             }
         }
         self.finish_frame(from, frame.width);
@@ -1027,155 +769,216 @@ impl Cohorts {
                 bands,
             );
         }
+        match stage
+            .gradual
+            .as_ref()
+            .expect("a stage of a gradual reading")
+        {
+            GradualRed::SingleChannel(legs) => self.advance_plane(
+                legs.as_slice(),
+                &stage.transitions,
+                total,
+                number,
+                arrival,
+                frame,
+                bands,
+            ),
+            GradualRed::RedShare { states, .. } => self.advance_plane(
+                states,
+                &stage.transitions,
+                total,
+                number,
+                arrival,
+                frame,
+                bands,
+            ),
+        }
+    }
+
+    /// Counts the newest frame: `raw` holds the transition of each pixel, and
+    /// `total` how many there are.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the newest frame's transitions, dates and size, each from another stage"
+    )]
+    fn advance_plane(
+        &mut self,
+        legs: &(impl ExcursionSource + Sync + ?Sized),
+        raw: &[Option<Direction>],
+        total: usize,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        bands: &Bands,
+    ) {
         let from = arrival.window_from;
         self.live.retain(|record| record.origin >= from);
-        if self.newest > 0 && self.newest < from {
-            self.history_stale_max_date = self.history_stale_max_date.max(self.newest);
-            self.history_live_blk.fill(0);
-            self.newest = 0;
-        }
-        let stale_all_expired = self.history_stale_max_date < from;
-        if stage.any_transition {
-            if self.settings.exceeds(stage.transition_count) {
-                let coarse = self.settings.admission.admit(
-                    &stage.transitions,
+        self.expire(from);
+        if total > 0 {
+            let counts = self.settings.exceeds(total)
+                && self.settings.admission.admit(
+                    raw,
                     frame,
                     &mut self.scratch,
                     &mut self.admitted,
                     bands,
-                );
-                let pixels = || self.admitted.iter().filter(|event| event.is_some()).count();
-                if coarse && self.settings.exceeds(pixels()) {
-                    let raw = &stage.transitions;
-                    match stage
-                        .gradual
-                        .as_ref()
-                        .expect("a stage of a gradual reading")
-                    {
-                        GradualRed::SingleChannel(legs) => {
-                            self.record(legs.as_slice(), raw, number, arrival);
-                        }
-                        GradualRed::RedShare { states, .. } => {
-                            self.record(states, raw, number, arrival);
-                        }
-                    }
-                    self.measure_groups(from, frame, bands);
-                } else if self.newest > 0 && self.newest >= from {
-                    // Even the whole picture has too few events to participate
-                    // on this date. Affected pixels begin afresh next time.
-                    for (i, (history, event)) in self
-                        .history
-                        .chunks_exact_mut(self.settings.cap)
-                        .zip(&stage.transitions)
-                        .enumerate()
-                    {
-                        if event.is_some()
-                            && (!stale_all_expired || blk_is_live(&self.history_live_blk, i))
-                        {
-                            history.fill(Event::default());
-                        }
-                    }
-                }
-            } else if self.newest > 0 && self.newest >= from {
-                // Even the whole picture has too few raw events to participate
-                // on this date. Affected pixels begin afresh next time.
-                for (i, (history, event)) in self
-                    .history
-                    .chunks_exact_mut(self.settings.cap)
-                    .zip(&stage.transitions)
-                    .enumerate()
-                {
-                    if event.is_some()
-                        && (!stale_all_expired || blk_is_live(&self.history_live_blk, i))
-                    {
-                        history.fill(Event::default());
-                    }
-                }
+                )
+                && self
+                    .settings
+                    .exceeds(self.admitted.iter().flatten().count());
+            if counts {
+                self.record_plane(legs, raw, number, arrival, frame);
+            } else if self.newest > 0 {
+                // Even the whole picture has too few transitions for a cohort
+                // on this date. The pixels that have one begin afresh next time.
+                self.forget_plane(raw);
             }
         }
         self.finish_frame(from, frame.width);
     }
 
-    fn record(
+    /// Drops what expired before `from`.
+    fn expire(&mut self, from: FrameNumber) {
+        self.histories.expire(from);
+        if self.newest < from {
+            self.newest = 0;
+        }
+    }
+
+    /// The pixels of `slices` begin afresh with their next transition.
+    fn forget<S: AsRef<[SparseRedEvent]>>(&mut self, slices: &[S]) {
+        for event in slices.iter().flat_map(AsRef::as_ref) {
+            self.ids[event.pixel] = NO_HISTORY;
+        }
+    }
+
+    /// The pixels with a transition begin afresh with their next one.
+    fn forget_plane(&mut self, transitions: &[Option<Direction>]) {
+        for (id, event) in self.ids.iter_mut().zip(transitions) {
+            if event.is_some() {
+                *id = NO_HISTORY;
+            }
+        }
+    }
+
+    /// Counts the admitted transitions of the whole frame.
+    fn record_plane(
         &mut self,
-        legs: &(impl ExcursionSource + ?Sized),
+        legs: &(impl ExcursionSource + Sync + ?Sized),
         raw: &[Option<Direction>],
         number: FrameNumber,
         arrival: Arrival,
+        frame: FrameSize,
     ) {
-        let from = arrival.window_from;
-        let stale_all_expired = self.history_stale_max_date < from;
-        self.stretches.clear();
-        let cap = self.settings.cap;
-        self.newest = number;
-        self.history.resize(cap * legs.len(), Event::default());
-        let blk_words = legs.len().div_ceil(64).div_ceil(64);
-        if self.history_live_blk.len() < blk_words {
-            self.history_live_blk.resize(blk_words, 0);
-        }
-        for (i, raw_event) in raw.iter().enumerate() {
-            if raw_event.is_none() {
-                continue;
-            }
-            let history = &mut self.history[i * cap..][..cap];
-            let was_live = !stale_all_expired || blk_is_live(&self.history_live_blk, i);
-            if self.admitted[i].is_none() || legs.origin_frame(i) < from {
-                if was_live {
-                    history.fill(Event::default());
-                }
-                continue;
-            }
-            if !was_live || history[0].date < legs.continuous_from(i).max(from) {
-                history[1..].fill(Event::default());
-            } else if history.len() >= 2
-                && arrival
-                    .merge_from
-                    .is_some_and(|from| history[1].date >= from)
-            {
-                // A fast return refreshes the earlier run. Only the last
-                // opposing leg and this return certify a fresh alternating suffix.
-                self.merged = true;
-                history[1] = history[0];
-                history[2..].fill(Event::default());
-            } else {
-                history.copy_within(..cap - 1, 1);
-            }
-            history[0] = Event {
-                date: number,
-                origin: legs.origin_frame(i),
-            };
-            mark_blk_live(&mut self.history_live_blk, i);
-            if let Some(stretch) = self.stretches.last_mut()
-                && stretch.end == i
-                && self.history[(i - 1) * cap..i * cap] == self.history[i * cap..(i + 1) * cap]
-            {
-                stretch.end += 1;
-            } else {
-                self.stretches.push(i..i + 1);
-            }
-        }
-        self.stretches.sort_unstable_by(|a, b| {
-            self.history[a.start * cap..][..cap].cmp(&self.history[b.start * cap..][..cap])
-        });
+        let admitted = std::mem::take(&mut self.admitted);
+        self.record(
+            &[(0..legs.len(), ())],
+            |()| {
+                raw.iter()
+                    .zip(&admitted)
+                    .enumerate()
+                    .filter(|(_, (event, _))| event.is_some())
+                    .map(move |(pixel, (_, admitted))| Arriving {
+                        pixel,
+                        origin: legs.origin_frame(pixel),
+                        continuous_from: legs.continuous_from(pixel),
+                        counts: admitted.is_some(),
+                    })
+            },
+            legs.len(),
+            number,
+            arrival,
+            frame,
+            None,
+        );
+        self.admitted = admitted;
     }
 
-    fn measure_groups(&mut self, from: FrameNumber, frame: FrameSize, _bands: &Bands) {
+    /// Adds the transitions of the newest frame to the histories of their
+    /// pixels and measures the cohorts they form. Each of `parts` is a range of
+    /// pixels, in the order of the pixels, with the events that `arriving`
+    /// reads. With `bands`, the parts run side by side.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the newest frame's transitions, dates and size, each from another stage"
+    )]
+    fn record<E: Copy + Send + Sync, I: Iterator<Item = Arriving>>(
+        &mut self,
+        parts: &[(Range<usize>, E)],
+        arriving: impl Fn(E) -> I + Sync,
+        pixels: usize,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        bands: Option<&Bands>,
+    ) {
+        let joining = Joining {
+            from: arrival.window_from,
+            merge_from: arrival.merge_from,
+        };
+        self.newest = number;
+        self.histories.make_room([self.ids.as_mut_slice()]);
+        self.ids.resize(pixels, NO_HISTORY);
+        let mut gathered = std::mem::take(&mut self.parts);
+        gathered.resize_with(parts.len(), Gathered::default);
+
+        let histories = &self.histories;
+        let jobs = split(&mut self.ids, parts.iter().map(|(range, _)| range))
+            .into_iter()
+            .zip(parts)
+            .zip(&mut gathered)
+            .collect();
+        run(bands, jobs, |((ids, (range, events)), part)| {
+            part.gather(histories, joining, range.start, ids, arriving(*events));
+        });
+        self.merged |= gathered.iter().any(|part| part.merged);
+
+        let mut cohort = std::mem::take(&mut self.cohort);
+        cohort.join(&self.histories, &gathered, number, self.settings.cap);
+        self.measure_groups(&mut cohort, &gathered, joining.from, frame);
+
+        let (places, lists) = cohort.keep(&mut self.histories, joining.merge_from);
+        let jobs = split(&mut self.ids, parts.iter().map(|(range, _)| range))
+            .into_iter()
+            .zip(parts)
+            .zip(gathered.iter().zip(places))
+            .collect();
+        run(bands, jobs, |((ids, (range, _)), (part, places))| {
+            part.store(places, lists, range.start, ids);
+        });
+        self.cohort = cohort;
+        self.parts = gathered;
+    }
+
+    fn measure_groups(
+        &mut self,
+        cohort: &mut Cohort,
+        parts: &[Gathered],
+        from: FrameNumber,
+        frame: FrameSize,
+    ) {
         let cap = self.settings.cap;
-        let mut measured: HashMap<(usize, usize, bool), Option<OverTheLimit>> = HashMap::new();
+        // Only pixels that share the newest transition with enough others can
+        // be part of a cohort.
+        let mut wanted = Vec::new();
+        for groups in cohort.sharing(1) {
+            let exceeds = self.settings.exceeds(cohort.pixels(&groups));
+            wanted.resize(groups.end, exceeds);
+        }
+        cohort.place_spans(parts, |at| wanted[at]);
+        let mut measured: HashMap<(Range<usize>, bool), Option<OverTheLimit>> = HashMap::new();
         for count in 1..=cap {
             let need_area = count == cap;
-            let prefix = |range: &Range<usize>| &self.history[range.start * cap..][..count];
-            let mut offset = 0;
             let mut qualified = false;
-            for spans in self.stretches.chunk_by(|a, b| prefix(a) == prefix(b)) {
-                let start = offset;
-                offset += spans.len();
-                let origin = prefix(&spans[0])[count - 1].origin;
-                if origin < from || !self.settings.exceeds(spans.iter().map(Range::len).sum()) {
+            let sharing: Vec<_> = cohort.sharing(count).collect();
+            for groups in sharing {
+                let origin = cohort.event(&groups, count - 1).origin;
+                if origin < from || !self.settings.exceeds(cohort.pixels(&groups)) {
                     continue;
                 }
+                let spans = cohort.spans(&groups);
                 let area = *measured
-                    .entry((start, offset, need_area))
+                    .entry((groups.clone(), need_area))
                     .or_insert_with(|| {
                         self.settings.measure(
                             spans,
@@ -1188,17 +991,19 @@ impl Cohorts {
                     });
                 if let Some(area) = area {
                     qualified = true;
-                    if let Some(groups) = &mut self.plain_groups {
+                    if let Some(remembered) = &mut self.plain_groups {
                         PlainGroup::remember(
-                            groups,
+                            remembered,
                             spans,
                             count,
                             origin,
                             frame.width * frame.height,
                             cap,
                         );
+                        cohort.reached(groups, count);
                         continue;
                     }
+                    cohort.reached(groups, count);
                     // Identical measurements have the same participation count
                     // and window. Only their latest expiry can affect a report.
                     if !need_area {
@@ -1226,7 +1031,8 @@ impl Cohorts {
                     }
                 }
             }
-            // Each longer history is a subset of a group at this length.
+            // Each longer history is a subset of a group at this length, and
+            // its oldest transition started no later than this one's.
             if !qualified {
                 break;
             }
@@ -1234,11 +1040,37 @@ impl Cohorts {
     }
 }
 
+/// The parts of `ids` with the pixels of `ranges`, which follow each other.
+fn split<'a>(
+    ids: &'a mut [HistoryId],
+    ranges: impl Iterator<Item = &'a Range<usize>>,
+) -> Vec<&'a mut [HistoryId]> {
+    let (mut rest, mut passed) = (ids, 0);
+    ranges
+        .map(|range| {
+            let part = std::mem::take(&mut rest);
+            let (part, after) = part[range.start - passed..].split_at_mut(range.len());
+            (rest, passed) = (after, range.end);
+            part
+        })
+        .collect()
+}
+
+/// Does `work` for each job, side by side on `bands` where there are any.
+fn run<J: Send>(bands: Option<&Bands>, jobs: Vec<J>, work: impl Fn(J) + Sync) {
+    match bands {
+        Some(bands) => {
+            bands.run(jobs, work);
+        }
+        None => jobs.into_iter().for_each(work),
+    }
+}
+
 impl Settings {
     /// Whether a count with these settings counts what one with `other`
     /// counts. Area limits that state the same share in other numbers, such
     /// as ITU-R's 25/100 and Ofcom's 1/4, count alike, so those rule sets
-    /// share one count and its history of 7 events per pixel.
+    /// share one count and its histories.
     pub(super) fn counts_like(&self, other: &Self) -> bool {
         let (mine, theirs) = (self.limit, other.limit);
         Self {
@@ -1432,10 +1264,12 @@ impl Settings {
 mod tests {
     use super::*;
     use crate::analysis::FrameTime;
+    use crate::analysis::red_histories::Event;
     use crate::frame::{TimeBase, Timestamp};
     use crate::rule_set::{BalanceLimit, Comparison};
     use crate::viewing_condition::StatedField;
     use core::num::NonZeroUsize;
+    use std::collections::BTreeMap;
 
     struct TestExcursions(Vec<(FrameNumber, FrameNumber)>);
 
@@ -1536,421 +1370,582 @@ mod tests {
         }
     }
 
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exercises interleaved admitted, rejected, merged, and expired cohort sequences across sparse, parallel, and dense paths"
-    )]
-    fn history_live_blk_and_hoisted_sparse_cover_match_unmasked_bit_exact() {
-        let width = 128_usize;
-        let height = 64_usize;
-        let pixels = width * height;
-        let frame = FrameSize { width, height };
-        let st_bands = Bands::new(width);
-        let par_bands = Bands::with_threads(width, NonZeroUsize::new(4).unwrap()).unwrap();
-        let fine_filter = FinePatternFilter {
+    /// The count with a list of transitions for each pixel, none of them shared
+    /// or shortened: what [`Cohorts`] must agree with.
+    struct Unshared {
+        settings: Settings,
+        histories: Vec<Vec<Event>>,
+        /// Every cohort over the limit whose first origin is in the window, with
+        /// its pixels.
+        found: Vec<(Certificate, Vec<Range<usize>>)>,
+        merged: bool,
+    }
+
+    impl Unshared {
+        fn new(settings: Settings, pixels: usize) -> Self {
+            Self {
+                settings,
+                histories: vec![Vec::new(); pixels],
+                found: Vec::new(),
+                merged: false,
+            }
+        }
+
+        fn advance(
+            &mut self,
+            events: &[SparseRedEvent],
+            number: FrameNumber,
+            arrival: Arrival,
+            frame: FrameSize,
+        ) -> (u32, Option<OverTheLimit>, bool) {
+            let from = arrival.window_from;
+            let cap = self.settings.cap;
+            let mut raw = vec![None; frame.width * frame.height];
+            for event in events {
+                raw[event.pixel] = Some(event.direction);
+            }
+            let mut admitted = Vec::new();
+            let coarse = self.settings.admission.admit(
+                &raw,
+                frame,
+                &mut Scratch::default(),
+                &mut admitted,
+                &Bands::new(frame.width),
+            ) && self.settings.exceeds(admitted.iter().flatten().count());
+            for event in events {
+                let history = &mut self.histories[event.pixel];
+                if !coarse || admitted[event.pixel].is_none() || event.origin_frame < from {
+                    history.clear();
+                    continue;
+                }
+                if history
+                    .first()
+                    .is_some_and(|newest| newest.date < event.continuous_from.max(from))
+                {
+                    history.clear();
+                }
+                if let (Some(second), Some(merge_from)) = (history.get(1), arrival.merge_from)
+                    && second.date >= merge_from
+                {
+                    self.merged = true;
+                    history.truncate(1);
+                }
+                history.insert(
+                    0,
+                    Event {
+                        date: number,
+                        origin: event.origin_frame,
+                    },
+                );
+                history.truncate(cap);
+            }
+            self.found.retain(|(found, _)| found.origin >= from);
+            for count in 1..=cap {
+                let mut cohorts = BTreeMap::<&[Event], Vec<Range<usize>>>::new();
+                for event in events {
+                    if let Some(newest) = self.histories[event.pixel].get(..count) {
+                        let pixels = event.pixel..event.pixel + 1;
+                        cohorts.entry(newest).or_default().push(pixels);
+                    }
+                }
+                for (newest, spans) in cohorts {
+                    let origin = newest[count - 1].origin;
+                    if origin >= from
+                        && self.settings.exceeds(spans.len())
+                        && let Some(area) = self.settings.measure(
+                            &spans,
+                            frame,
+                            count == cap,
+                            &mut Vec::new(),
+                            &mut Vec::new(),
+                            &mut Scratch::default(),
+                        )
+                    {
+                        let found = Certificate {
+                            count,
+                            origin,
+                            area,
+                        };
+                        self.found.push((found, spans));
+                    }
+                }
+            }
+            let count = self.found.iter().map(|(found, _)| found.count).max();
+            let area = self
+                .found
+                .iter()
+                .filter(|(found, _)| found.count == cap)
+                .map(|(found, _)| found.area)
+                .reduce(OverTheLimit::combine);
+            let count = u32::try_from(count.unwrap_or(0)).unwrap();
+            (count, area, self.merged)
+        }
+    }
+
+    /// Random numbers from a fixed seed, by xorshift64.
+    struct Random(u64);
+
+    impl Random {
+        fn below(&mut self, end: u32) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            u32::try_from((self.0 >> 32) % u64::from(end)).unwrap()
+        }
+
+        fn one_in(&mut self, n: u32) -> bool {
+            self.below(n) == 0
+        }
+    }
+
+    /// Settings of each kind a rule set has, on a frame of 96 by 48 pixels.
+    fn kinds_of_settings() -> [(&'static str, Settings); 5] {
+        let share = |region, numerator, denominator, comparison| AreaLimit {
+            region,
+            numerator,
+            denominator,
+            comparison,
+        };
+        let whole = share(Region::WholeFrame, 1, 16, Comparison::MoreThan);
+        let window = share(test_window_region(), 1, 8, Comparison::OrMore);
+        let every_pixel = Settings {
+            detection: 0,
+            admission: CohortAdmission::EveryPixel,
+            limit: whole,
+            window: Window::whole(96, 48),
+            cap: 7,
+            merge_interval: None,
+        };
+        let in_a_window = Settings {
+            limit: window,
+            window: Window::whole(64, 32),
+            ..every_pixel
+        };
+        let blocks = CohortAdmission::CoarseBlocks(FinePatternFilter {
             block: 4,
             balance_box: 8,
             balance: BalanceLimit::share(1, 3),
-        };
-        let configs = [
+        });
+        let merge_interval = Some(Interval::fraction(1, 15));
+        [
+            ("seven on the whole frame", every_pixel),
             (
-                "every_pixel_no_merge",
+                "eleven on the whole frame",
                 Settings {
-                    detection: 0,
-                    admission: CohortAdmission::EveryPixel,
-                    limit: AreaLimit {
-                        region: Region::WholeFrame,
-                        numerator: 1,
-                        denominator: 16,
-                        comparison: Comparison::MoreThan,
-                    },
-                    window: Window::whole(128, 64),
-                    cap: 4,
-                    merge_interval: None,
+                    cap: 11,
+                    ..every_pixel
                 },
             ),
             (
-                "every_pixel_with_merge",
+                "merged on the whole frame",
                 Settings {
-                    detection: 0,
-                    admission: CohortAdmission::EveryPixel,
-                    limit: AreaLimit {
-                        region: test_window_region(),
-                        numerator: 1,
-                        denominator: 8,
-                        comparison: Comparison::OrMore,
-                    },
-                    window: Window::whole(64, 32),
+                    merge_interval,
+                    ..every_pixel
+                },
+            ),
+            (
+                "merged in a window",
+                Settings {
+                    merge_interval,
                     cap: 5,
-                    merge_interval: Some(Interval::fraction(1, 15)),
+                    ..in_a_window
                 },
             ),
             (
-                "coarse_blocks_4x4",
+                "blocks in a window",
                 Settings {
-                    detection: 0,
-                    admission: CohortAdmission::CoarseBlocks(fine_filter),
-                    limit: AreaLimit {
-                        region: test_window_region(),
-                        numerator: 1,
-                        denominator: 8,
-                        comparison: Comparison::MoreThan,
-                    },
-                    window: Window::whole(64, 32),
-                    cap: 4,
-                    merge_interval: None,
+                    admission: blocks,
+                    ..in_a_window
                 },
             ),
-        ];
+        ]
+    }
 
-        for (label, settings) in configs {
-            let mut fast_sparse = Cohorts::new(settings);
-            let mut unmasked_sparse = Cohorts::new(settings);
-            let mut dense = Cohorts::new(settings);
-            let mut par_sparse = Cohorts::new(settings);
-            assert!(
-                !fast_sparse.is_active_at(1),
-                "{label}: fresh cohort must be inactive"
-            );
+    const RANDOM_FRAME: FrameSize = FrameSize {
+        width: 96,
+        height: 48,
+    };
 
-            for step in 1_u32..=20 {
-                let (number, from, merge_from) = match step {
-                    1..=11 => (
-                        step,
-                        1_u32,
-                        (settings.merge_interval.is_some() && step == 7).then(|| step - 2),
-                    ),
-                    12..=20 => (
-                        step + 20,
-                        step + 10,
-                        (settings.merge_interval.is_some() && step == 18).then(|| step + 18),
-                    ),
-                    _ => unreachable!(),
-                };
-                let arrival = make_arrival(u64::from(number), from, merge_from);
-                let mut band_events: Vec<Vec<SparseRedEvent>> = vec![Vec::new(); 4];
-                let mut raw_transitions = vec![None; pixels];
-                let mut legs = TestExcursions(vec![(0, 0); pixels]);
-
-                let push_px = |band_events: &mut [Vec<SparseRedEvent>],
-                               raw_transitions: &mut [Option<Direction>],
-                               legs: &mut TestExcursions,
-                               row: usize,
-                               col: usize,
-                               dir: Direction,
-                               origin_frame: FrameNumber,
-                               continuous_from: FrameNumber| {
-                    let px = row * width + col;
-                    if raw_transitions[px].is_some() {
-                        return;
-                    }
-                    raw_transitions[px] = Some(dir);
-                    legs.0[px] = (origin_frame, continuous_from);
-                    band_events[row / 16].push(SparseRedEvent {
-                        pixel: px,
-                        direction: dir,
-                        origin_frame,
-                        continuous_from,
-                    });
-                };
-
-                match step {
-                    1 | 2 => {
-                        for col in 0..40 {
-                            push_px(
-                                &mut band_events,
-                                &mut raw_transitions,
-                                &mut legs,
-                                2,
-                                col,
-                                Direction::Rising,
-                                number,
-                                from,
-                            );
-                        }
-                    }
-                    3..=8 => {
-                        let dir = if step % 2 == 1 {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        };
-                        for row in 0..24 {
-                            for col in 0..48 {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col,
-                                    dir,
-                                    number.saturating_sub(1).max(from),
-                                    from,
-                                );
-                            }
-                        }
-                        for row in 32..60 {
-                            for col in (0..64).step_by(2) {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col + (row & 1),
-                                    Direction::Falling,
-                                    from.saturating_sub(1),
-                                    from,
-                                );
-                            }
-                        }
-                    }
-                    9 => {
-                        for col in 0..20 {
-                            push_px(
-                                &mut band_events,
-                                &mut raw_transitions,
-                                &mut legs,
-                                4,
-                                col,
-                                Direction::Rising,
-                                number,
-                                from,
-                            );
-                            push_px(
-                                &mut band_events,
-                                &mut raw_transitions,
-                                &mut legs,
-                                48,
-                                col,
-                                Direction::Falling,
-                                number,
-                                from,
-                            );
-                        }
-                    }
-                    10 | 11 => {
-                        let dir = if step == 10 {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        };
-                        for row in 0..24 {
-                            for col in 0..48 {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col,
-                                    dir,
-                                    number,
-                                    from,
-                                );
-                            }
-                        }
-                    }
-                    12 => {}
-                    13..=15 => {
-                        let dir = if step % 2 == 1 {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        };
-                        for row in 32..56 {
-                            for col in 0..48 {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col,
-                                    dir,
-                                    number,
-                                    from,
-                                );
-                            }
-                        }
-                        for row in 0..16 {
-                            for col in (0..48).step_by(2) {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col + (row & 1),
-                                    Direction::Falling,
-                                    from.saturating_sub(1),
-                                    from,
-                                );
-                            }
-                        }
-                    }
-                    16..=20 => {
-                        let dir = if step % 2 == 0 {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        };
-                        for row in 0..24 {
-                            for col in 0..48 {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col,
-                                    dir,
-                                    number,
-                                    from,
-                                );
-                            }
-                        }
-                        for row in 32..56 {
-                            for col in 0..48 {
-                                push_px(
-                                    &mut band_events,
-                                    &mut raw_transitions,
-                                    &mut legs,
-                                    row,
-                                    col,
-                                    if dir == Direction::Rising {
-                                        Direction::Falling
-                                    } else {
-                                        Direction::Rising
-                                    },
-                                    number,
-                                    from,
-                                );
-                            }
-                        }
-                    }
-                    _ => unreachable!(),
-                }
-
-                for b in &mut band_events {
-                    b.sort_unstable_by_key(|e| e.pixel);
-                }
-                let total_ev: usize = band_events.iter().map(Vec::len).sum();
-                let flat_events: Vec<SparseRedEvent> =
-                    band_events.iter().flatten().copied().collect();
-
-                // Force unmasked reference to treat every block as live so it NEVER skips `.fill`.
-                unmasked_sparse.history_stale_max_date = u32::MAX;
-
-                fast_sparse.advance_sparse(&flat_events, pixels, number, arrival, frame, &st_bands);
-                unmasked_sparse.advance_sparse(
-                    &flat_events,
-                    pixels,
-                    number,
-                    arrival,
-                    frame,
-                    &st_bands,
-                );
-                par_sparse.advance_sparse_bands(
-                    &band_events,
-                    total_ev,
-                    pixels,
-                    number,
-                    arrival,
-                    frame,
-                    &par_bands,
-                );
-
-                // Exercise the dense `record` + `measure_groups` + rejection path identically to `advance`.
-                dense.live.retain(|record| record.origin >= from);
-                if dense.newest > 0 && dense.newest < from {
-                    dense.history_stale_max_date = dense.history_stale_max_date.max(dense.newest);
-                    dense.history_live_blk.fill(0);
-                    dense.newest = 0;
-                }
-                let dense_stale_expired = dense.history_stale_max_date < from;
-                if total_ev > 0 {
-                    if dense.settings.exceeds(total_ev) {
-                        let coarse = dense.settings.admission.admit(
-                            &raw_transitions,
-                            frame,
-                            &mut dense.scratch,
-                            &mut dense.admitted,
-                            &st_bands,
-                        );
-                        let adm_px = dense.admitted.iter().filter(|e| e.is_some()).count();
-                        if coarse && dense.settings.exceeds(adm_px) {
-                            dense.record(&legs, &raw_transitions, number, arrival);
-                            dense.measure_groups(from, frame, &st_bands);
-                        } else if dense.newest > 0 && dense.newest >= from {
-                            for (i, (history, event)) in dense
-                                .history
-                                .chunks_exact_mut(dense.settings.cap)
-                                .zip(&raw_transitions)
-                                .enumerate()
-                            {
-                                if event.is_some()
-                                    && (!dense_stale_expired
-                                        || blk_is_live(&dense.history_live_blk, i))
-                                {
-                                    history.fill(Event::default());
-                                }
-                            }
-                        }
-                    } else if dense.newest > 0 && dense.newest >= from {
-                        for (i, (history, event)) in dense
-                            .history
-                            .chunks_exact_mut(dense.settings.cap)
-                            .zip(&raw_transitions)
-                            .enumerate()
-                        {
-                            if event.is_some()
-                                && (!dense_stale_expired || blk_is_live(&dense.history_live_blk, i))
-                            {
-                                history.fill(Event::default());
-                            }
-                        }
-                    }
-                }
-                dense.count = 0;
-                dense.area = None;
-                for record in &dense.live {
-                    dense.count = dense
-                        .count
-                        .max(u32::try_from(record.count).expect("a rule count fits in u32"));
-                    if record.count == dense.settings.cap {
-                        dense.area = Some(
-                            dense
-                                .area
-                                .map_or(record.area, |old| old.combine(record.area)),
-                        );
-                    }
-                }
-
-                assert_eq!(
-                    (fast_sparse.count, fast_sparse.area, fast_sparse.merged),
-                    (
-                        unmasked_sparse.count,
-                        unmasked_sparse.area,
-                        unmasked_sparse.merged
-                    ),
-                    "{label} step={step}: fast_sparse vs unmasked_sparse"
-                );
-                assert_eq!(
-                    (par_sparse.count, par_sparse.area, par_sparse.merged),
-                    (
-                        unmasked_sparse.count,
-                        unmasked_sparse.area,
-                        unmasked_sparse.merged
-                    ),
-                    "{label} step={step}: par_sparse vs unmasked_sparse"
-                );
-                assert_eq!(
-                    (dense.count, dense.area, dense.merged),
-                    (
-                        unmasked_sparse.count,
-                        unmasked_sparse.area,
-                        unmasked_sparse.merged
-                    ),
-                    "{label} step={step}: dense vs unmasked_sparse"
-                );
+    /// The transitions of frame `number`: some of `patches` turn, mostly from
+    /// one origin each, and single pixels turn on their own. `crossed` holds
+    /// the frame of each pixel's newest transition, and the next one starts
+    /// there or later, as the excursions of `flash/red.rs` do.
+    fn random_events(
+        random: &mut Random,
+        patches: &[[usize; 4]],
+        crossed: &mut [FrameNumber],
+        number: FrameNumber,
+    ) -> Vec<SparseRedEvent> {
+        let mut turned = BTreeMap::new();
+        let direction = |random: &mut Random| {
+            if random.one_in(2) {
+                Direction::Rising
+            } else {
+                Direction::Falling
             }
+        };
+        for &[top, bottom, left, right] in patches {
+            if random.one_in(3) {
+                continue;
+            }
+            let way = direction(random);
+            let origin = number.saturating_sub(random.below(4)).max(1);
+            let broken = if random.one_in(12) { number - 1 } else { 0 };
+            let ragged = random.one_in(4);
+            for row in top..bottom {
+                for column in left..right {
+                    let origin = if ragged && random.one_in(3) {
+                        number.saturating_sub(random.below(3)).max(1)
+                    } else {
+                        origin
+                    };
+                    turned.insert(row * RANDOM_FRAME.width + column, (way, origin, broken));
+                }
+            }
+        }
+        for _ in 0..random.below(400) {
+            let pixel = random.below(96 * 48) as usize;
+            let origin = number.saturating_sub(random.below(6)).max(1);
+            turned.insert(pixel, (direction(random), origin, random.below(number)));
+        }
+        turned
+            .into_iter()
+            .map(
+                |(pixel, (direction, origin, continuous_from))| SparseRedEvent {
+                    pixel,
+                    direction,
+                    origin_frame: origin.max(std::mem::replace(&mut crossed[pixel], number)),
+                    continuous_from,
+                },
+            )
+            .collect()
+    }
+
+    fn random_patches(random: &mut Random) -> Vec<[usize; 4]> {
+        (0..=random.below(5))
+            .map(|_| {
+                let top = random.below(40) as usize;
+                let left = random.below(80) as usize;
+                let bottom = (top + 4 + random.below(40) as usize).min(48);
+                let right = (left + 4 + random.below(90) as usize).min(96);
+                [top, bottom, left, right]
+            })
+            .collect()
+    }
+
+    /// The proof of docs/adr/0570-pixels-that-turned-together-share-one-red-history.md,
+    /// tried on random transitions: the shared histories give the count, the
+    /// area and the merge mark of a list for each pixel, through every way the
+    /// analysis hands the transitions over. These frames are too small for
+    /// their parts to be recorded side by side.
+    #[test]
+    fn shared_histories_count_like_a_list_for_each_pixel() {
+        let frame = RANDOM_FRAME;
+        let pixels = frame.width * frame.height;
+        let alone = Bands::new(frame.width);
+        let four = Bands::with_threads(frame.width, NonZeroUsize::new(4).unwrap()).unwrap();
+        for (kind, settings) in kinds_of_settings() {
+            let mut most = 0;
+            for seed in 1..=24_u64 {
+                let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let mut unshared = Unshared::new(settings, pixels);
+                // The sparse way in one part, in one part per band, and the dense way.
+                let mut shared = [(); 3].map(|()| Cohorts::new(settings));
+                // The numbers of the entries start over in the first frames.
+                shared[1].histories = Histories::starting_at((1 << 31) - 3);
+                let mut patches = random_patches(&mut random);
+                let mut crossed = vec![0; pixels];
+                let window = 6 + random.below(20);
+                let mut number = 1;
+                let mut merge_from = 1;
+                for _ in 0..80 {
+                    // Now and then a gap that every transition falls out of.
+                    number += if random.one_in(25) { window + 2 } else { 1 };
+                    if random.one_in(15) {
+                        patches = random_patches(&mut random);
+                    }
+                    let events = if random.one_in(10) {
+                        Vec::new()
+                    } else {
+                        random_events(&mut random, &patches, &mut crossed, number)
+                    };
+                    let from = number.saturating_sub(window).max(1);
+                    merge_from = number
+                        .saturating_sub(random.below(3))
+                        .max(from)
+                        .max(merge_from);
+                    let merge_from = settings.merge_interval.map(|_| merge_from);
+                    let arrival = make_arrival(u64::from(number), from, merge_from);
+                    let expected = unshared.advance(&events, number, arrival, frame);
+                    most = most.max(expected.0);
+
+                    let mut in_bands = vec![Vec::new(); 3];
+                    let mut raw = vec![None; pixels];
+                    let mut legs = TestExcursions(vec![(0, 0); pixels]);
+                    for event in &events {
+                        in_bands[event.pixel / frame.width / 16].push(*event);
+                        raw[event.pixel] = Some(event.direction);
+                        legs.0[event.pixel] = (event.origin_frame, event.continuous_from);
+                    }
+                    let total = events.len();
+                    let [first, second, third] = &mut shared;
+                    first.advance_sparse(&events, pixels, number, arrival, frame, &alone);
+                    second.advance_sparse_bands(
+                        &in_bands, total, pixels, number, arrival, frame, &four,
+                    );
+                    third.advance_plane(&legs, &raw, total, number, arrival, frame, &alone);
+                    for (way, cohorts) in shared.iter().enumerate() {
+                        assert_eq!(
+                            (cohorts.count, cohorts.area, cohorts.merged),
+                            expected,
+                            "{kind}, seed {seed}, frame {number}, way {way}"
+                        );
+                    }
+                }
+            }
+            // The sequences reach the count that fails.
+            assert_eq!(most as usize, settings.cap, "{kind}");
+        }
+    }
+
+    /// The same on frames with 65,536 transitions and more, whose parts are
+    /// recorded side by side. Each pixel of the random frames becomes a square
+    /// of `SIDE` by `SIDE` pixels, so the lists of the small frame still give
+    /// the expected count, and its area once scaled.
+    #[test]
+    fn shared_histories_gathered_on_four_threads_count_like_lists() {
+        const SIDE: usize = 5;
+        let small = RANDOM_FRAME;
+        let large = FrameSize {
+            width: small.width * SIDE,
+            height: small.height * SIDE,
+        };
+        let pixels = large.width * large.height;
+        let four = Bands::with_threads(large.width, NonZeroUsize::new(4).unwrap()).unwrap();
+        // The kinds whose area limit is a share of the whole frame, which scales.
+        for (kind, settings) in &kinds_of_settings()[..3] {
+            let (mut most, mut side_by_side) = (0, 0);
+            for seed in 1..=6_u64 {
+                let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let mut unshared = Unshared::new(*settings, small.width * small.height);
+                let mut shared = Cohorts::new(Settings {
+                    window: Window::whole(480, 240),
+                    ..*settings
+                });
+                // The smaller patches give parts of the whole frame histories of their own.
+                let mut patches = vec![[0, small.height, 0, small.width]];
+                patches.extend(random_patches(&mut random));
+                let mut crossed = vec![0; small.width * small.height];
+                let window = 6 + random.below(20);
+                let mut merge_from = 1;
+                for number in 2..=60 {
+                    let events = random_events(&mut random, &patches, &mut crossed, number);
+                    let from = number.saturating_sub(window).max(1);
+                    merge_from = number
+                        .saturating_sub(random.below(3))
+                        .max(from)
+                        .max(merge_from);
+                    let merge_from = settings.merge_interval.map(|_| merge_from);
+                    let arrival = make_arrival(u64::from(number), from, merge_from);
+                    let (count, area, merged) = unshared.advance(&events, number, arrival, small);
+                    most = most.max(count);
+
+                    let mut in_bands = vec![Vec::new(); large.height / 16];
+                    for (row, band) in (0..large.height).map(|row| (row, row / 16)) {
+                        let first = row / SIDE * small.width;
+                        let on_row = first..first + small.width;
+                        for event in events.iter().filter(|event| on_row.contains(&event.pixel)) {
+                            let left = row * large.width + (event.pixel - first) * SIDE;
+                            in_bands[band].extend(
+                                (left..left + SIDE).map(|pixel| SparseRedEvent { pixel, ..*event }),
+                            );
+                        }
+                    }
+                    let total = events.len() * SIDE * SIDE;
+                    side_by_side += u32::from(total >= 65_536);
+                    shared.advance_sparse_bands(
+                        &in_bands, total, pixels, number, arrival, large, &four,
+                    );
+                    let scale = u32::try_from(SIDE).unwrap();
+                    let area = area.map(|area| OverTheLimit {
+                        area_pixels: area.area_pixels * u64::from(scale * scale),
+                        bounds: Bounds {
+                            left: area.bounds.left * scale,
+                            top: area.bounds.top * scale,
+                            right: area.bounds.right * scale,
+                            bottom: area.bounds.bottom * scale,
+                        },
+                        window: area.window,
+                    });
+                    assert_eq!(
+                        (shared.count, shared.area, shared.merged),
+                        (count, area, merged),
+                        "{kind}, seed {seed}, frame {number}"
+                    );
+                }
+            }
+            assert_eq!(most as usize, settings.cap, "{kind}");
+            assert!(side_by_side > 100, "{kind}: {side_by_side} frames");
+        }
+    }
+
+    /// ISO 9241-391 also counts without the merge and leaves out the pixels
+    /// with 130 or more transitions. That second count starts from a copy of
+    /// the shared histories.
+    #[test]
+    fn shared_histories_count_like_lists_under_both_iso_readings() {
+        let rule = ISO_9241_391.luminance_flash;
+        let settings = Settings {
+            detection: 0,
+            admission: CohortAdmission::EveryPixel,
+            limit: rule.area,
+            window: Window::whole(96, 48),
+            cap: 7,
+            merge_interval: rule.merge_interval,
+        };
+        let frame = RANDOM_FRAME;
+        let pixels = frame.width * frame.height;
+        let bands = Bands::new(frame.width);
+        let window = 144;
+        let (mut reached, mut left_out, mut only_plain) = (0, false, false);
+        for seed in 1..=6_u64 {
+            let mut random = Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let mut merging = Unshared::new(settings, pixels);
+            let mut plain = Unshared::new(
+                Settings {
+                    merge_interval: None,
+                    ..settings
+                },
+                pixels,
+            );
+            let mut crossings = vec![VecDeque::new(); pixels];
+            let mut cohorts = Cohorts::new(settings);
+            let mut patches = random_patches(&mut random);
+            // One patch that turns on every frame reaches the upper bound.
+            patches.push([0, 48, 0, 40]);
+            let mut crossed = vec![0; pixels];
+            let mut number = 1;
+            for step in 0..400 {
+                number += if step == 330 { window + 2 } else { 1 };
+                let mut events = random_events(&mut random, &patches[..1], &mut crossed, number);
+                events.retain(|event| event.pixel % 96 >= 40);
+                if step < 250 {
+                    events.extend((0..pixels).filter(|pixel| pixel % 96 < 40).map(|pixel| {
+                        SparseRedEvent {
+                            pixel,
+                            direction: Direction::Rising,
+                            origin_frame: number - 1,
+                            continuous_from: 1,
+                        }
+                    }));
+                    events.sort_unstable_by_key(|event| event.pixel);
+                }
+                let from = number.saturating_sub(window - 1).max(1);
+                let merge_from = Some(number.saturating_sub(2).max(1));
+                let arrival = make_arrival(u64::from(number), from, merge_from);
+                for event in &events {
+                    crossings[event.pixel].push_back(number);
+                }
+                for dates in &mut crossings {
+                    while dates.front().is_some_and(|&date| date < from) {
+                        dates.pop_front();
+                    }
+                }
+                let (mut count, area, merged) = merging.advance(&events, number, arrival, frame);
+                let mut most = area.map_or(0, |area| area.area_pixels);
+                let no_merge = Arrival {
+                    merge_from: None,
+                    ..arrival
+                };
+                plain.advance(&events, number, no_merge, frame);
+                for (found, spans) in &plain.found {
+                    let all = spans.iter().map(Range::len).sum::<usize>();
+                    let left = spans
+                        .iter()
+                        .flat_map(Clone::clone)
+                        .filter(|&pixel| crossings[pixel].len() < 130)
+                        .count();
+                    left_out |= left < all;
+                    if settings.exceeds(left) {
+                        count = count.max(u32::try_from(found.count).unwrap());
+                        if found.count == 7 {
+                            only_plain |= area.is_none();
+                            most = most.max(left as u64);
+                        }
+                    }
+                }
+                cohorts.advance_sparse(&events, pixels, number, arrival, frame, &bands);
+                let got = cohorts.area.map_or(0, |area| area.area_pixels);
+                assert_eq!(
+                    (cohorts.count, got, cohorts.merged),
+                    (count, most, merged),
+                    "seed {seed}, frame {number}"
+                );
+                reached = reached.max(count);
+            }
+        }
+        assert_eq!((reached, left_out, only_plain), (7, true, true));
+    }
+
+    /// One 4-byte number per pixel holds the history of a picture that turns
+    /// as a whole, and the table has one entry per date.
+    #[test]
+    fn pixels_that_turn_together_hold_one_history() {
+        let frame = FrameSize {
+            width: 256,
+            height: 256,
+        };
+        let pixels = frame.width * frame.height;
+        let bands = Bands::with_threads(frame.width, NonZeroUsize::new(4).unwrap()).unwrap();
+        let (_, settings) = kinds_of_settings()[0];
+        let mut cohorts = Cohorts::new(settings);
+        for number in 2..=60 {
+            // Above 65,536 transitions the parts of the frame run side by side.
+            let events: Vec<Vec<_>> = (0..16)
+                .map(|band| {
+                    (band * 4096..(band + 1) * 4096)
+                        .map(|pixel| SparseRedEvent {
+                            pixel,
+                            direction: Direction::Rising,
+                            origin_frame: number - 1,
+                            continuous_from: 1,
+                        })
+                        .collect()
+                })
+                .collect();
+            let from = number.saturating_sub(29).max(1);
+            let arrival = make_arrival(u64::from(number), from, None);
+            cohorts.advance_sparse_bands(&events, pixels, pixels, number, arrival, frame, &bands);
+        }
+        assert_eq!(cohorts.count, 7);
+        assert_eq!(size_of_val(cohorts.ids.as_slice()), 4 * pixels);
+        assert_eq!(cohorts.histories.len(), 30);
+        assert!(cohorts.ids.iter().all(|id| *id == cohorts.ids[0]));
+    }
+
+    /// Transitions that no cohort can use leave nothing in the table, however
+    /// many different histories they would make.
+    #[test]
+    fn histories_too_rare_for_a_cohort_take_no_entry() {
+        let frame = RANDOM_FRAME;
+        let pixels = frame.width * frame.height;
+        let bands = Bands::new(frame.width);
+        let (_, settings) = kinds_of_settings()[0];
+        let mut cohorts = Cohorts::new(settings);
+        for number in 100..160 {
+            let events: Vec<_> = (0..pixels)
+                .map(|pixel| SparseRedEvent {
+                    pixel,
+                    direction: Direction::Rising,
+                    // Fewer than one pixel in 16 has any one of these.
+                    origin_frame: number - u32::try_from(pixel % 29).unwrap(),
+                    continuous_from: 1,
+                })
+                .collect();
+            let arrival = make_arrival(u64::from(number), number - 29, None);
+            cohorts.advance_sparse(&events, pixels, number, arrival, frame, &bands);
+            assert_eq!(cohorts.count, 0);
+            assert_eq!(cohorts.histories.len(), 0);
         }
     }
 
