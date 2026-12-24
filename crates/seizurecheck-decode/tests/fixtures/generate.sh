@@ -1609,6 +1609,14 @@ encode damaged-missing-frame.mp4 yuv420p 64x32 9 "${only_p_frames[@]}" \
 encode damaged-missing-frame.h264 yuv420p 64x32 9 "${only_p_frames[@]}" \
   "${without_fifth_packet[@]}" -f h264
 
+# The frame numbers of four bits start again at 0 after 15. Twenty such frames without the one before the
+# number 0.
+mapfile -t repeated < <(printf '%s\n' -stream_loop 3; raw yuv420p 64x32)
+log damaged-missing-frame-before-number-0.h264
+ff "${repeated[@]}" -frames:v 20 -an -threads 1 -fflags +bitexact -flags:v +bitexact \
+  "${x264[@]}" -bf 0 -g 20 -refs 1 -x264-params scenecut=0 -bsf:v 'noise=drop=eq(n\,15)' \
+  -f h264 "$media/damaged-missing-frame-before-number-0.h264"
+
 # PPS 1 names SPS 0 but no slice uses it. Its bytes are the complete PPS 0 from
 # damaged-missing-frame.h264 (68 ef 01 af 2c), with the first ue(v) changed from 0 to 1
 # and trailing alignment adjusted: 68 5b c0 6b cb. No original byte is removed.
@@ -1638,6 +1646,12 @@ encode damaged-missing-frame-after-b-frames.h264 yuv420p 64x32 9 "${with_b_frame
 # Without the first b frame. No number shows that, and the decoder cannot notice it.
 encode unnoticed-missing-frame-nothing-depends-on.h264 yuv420p 64x32 9 "${with_b_frames[@]}" \
   -bsf:v 'noise=drop=eq(n\,2)'
+# A b frame after each P frame, without the P frame before the number 1. The stream states its order counts.
+# In one that leaves them to the frame numbers, another check would refuse the skipped 0.
+log damaged-missing-frame-before-number-1.h264
+ff "${repeated[@]}" -frames:v 36 -an -threads 1 -fflags +bitexact -flags:v +bitexact \
+  "${with_b_frames[@]}" -bf 1 -g 36 -bsf:v 'noise=drop=eq(n\,31)' \
+  "$media/damaged-missing-frame-before-number-1.h264"
 
 # A stream that starts with a picture other than an IDR picture, as a recording that begins in
 # the middle of a broadcast does: the last five frames of a stream whose second and third key

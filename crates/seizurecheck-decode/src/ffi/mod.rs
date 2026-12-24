@@ -44,7 +44,7 @@ use crate::colour::{Tag, Tags};
 use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
-use crate::h264::FrameNumbers;
+use crate::h264::{FrameNumbers, Misplaced};
 use crate::info::{Crop, LeadingPictures, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
@@ -2535,14 +2535,18 @@ impl Source {
                 if let Some(configuration) = new_extradata(packet) {
                     numbers.configure(configuration);
                 }
-                // FFmpeg would decode on with a copy of an earlier frame.
-                numbers
-                    .packet(data)
-                    .map_err(|gap| PacketFault::Damaged(gap.to_string()))?;
-                // FFmpeg would leave the frame of the field out.
+                let read = numbers.packet(data);
+                // FFmpeg would leave the frame of the field out. The error names the field, also where
+                // the picture after it shows a gap.
                 if let Some(lone) = numbers.lone_field(false) {
                     return Err(PacketFault::Damaged(lone.to_string()));
                 }
+                // After a header that could not be read so far, the numbers cannot tell a loss.
+                if let Some(unread @ Misplaced::Unread) = numbers.misplaced() {
+                    return Err(PacketFault::NotRead(unread.to_string()));
+                }
+                // FFmpeg would decode on with a copy of an earlier frame.
+                read.map_err(|gap| PacketFault::Damaged(gap.to_string()))?;
                 if numbers.conflicting_crop() {
                     return Err(PacketFault::NotRead(
                         "the H.264 picture parameter set and the replacement sequence parameter set \
@@ -4763,6 +4767,27 @@ mod tests {
 
     fn rate(numerator: i32, denominator: i32) -> Option<Rational> {
         Rational::new((numerator, denominator))
+    }
+
+    #[test]
+    fn an_h264_header_that_cannot_be_read_is_named_before_the_gap_after_it() {
+        let packet = crate::h264::tests::an_unread_field_before_the_number_0();
+        assert_eq!(
+            FrameNumbers::new(&[])
+                .packet(&packet)
+                .map_err(|gap| gap.to_string()),
+            Err(
+                "the H.264 stream goes from frame number 5 to 0, so at least one frame is missing"
+                    .to_owned()
+            )
+        );
+        let mut rule = PacketRule::H264(FrameNumbers::new(&[]));
+        let Err(PacketFault::NotRead(message)) =
+            Source::check_packet_rule(&mut rule, &Packet::copy(&packet), false)
+        else {
+            panic!("the header was read");
+        };
+        assert_eq!(message, Misplaced::Unread.to_string());
     }
 
     #[test]

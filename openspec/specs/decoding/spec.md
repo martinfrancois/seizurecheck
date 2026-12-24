@@ -607,12 +607,12 @@ the last symbol of each tile and ends the decoding with an error where they are 
 
 ### Requirement: A frame number an H.264 stream skips
 
-The decoder SHALL follow H.264 frame numbers with parameter sets it reads itself. Damaged or
-odd sets can read otherwise than in the decoding library (ADRs 0085, 0258 and 0317). It SHALL
-reject a non-IDR picture whose number is neither that of the last frame others depend on nor the
-next. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice without
-readable sets SHALL clear the count and report no gap. Changed active number properties SHALL
-restart the count (ADR 0265).
+The decoder SHALL follow H.264 frame numbers with parameter sets it reads itself, which the
+decoding library can read otherwise (ADRs 0085, 0258, 0317). It SHALL reject a non-IDR picture
+whose number is neither the last reference frame's, 0 once a frame marks all before it unused,
+nor the next. It SHALL pass over sequences permitting gaps and redundant slices with the number
+before them. A slice without readable sets SHALL clear the count silently. Changed number
+properties SHALL restart it.
 
 #### Scenario: A frame missing from an MP4 file
 
@@ -652,6 +652,32 @@ restart the count (ADR 0265).
 
 - **WHEN** that file is written without the third frame of its second half
 - **THEN** decoding ends with an error that says the stream goes from frame number 1 to 3
+
+#### Scenario: A frame missing where the numbers wrap around
+
+- **WHEN** a stream with frame numbers of four bits lacks the frame with the number 15, and another one lacks the frame
+  with the number 0 after it
+- **THEN** decoding ends with an error that says the stream goes from frame number 14 to 0, and from 15 to 1
+
+#### Scenario: Frames missing after a picture that starts the numbers again
+
+- **WHEN** a picture with the number 5 marks every earlier picture as unused, and the next picture has the number 6
+- **THEN** decoding ends with an error that says the stream goes from frame number 0 to 6
+
+#### Scenario: A whole stream that starts the numbers again
+
+- **WHEN** a picture with the number 5 marks every earlier picture as unused, and the next picture has the number 1
+- **THEN** every frame is yielded and no error
+
+#### Scenario: A redundant slice of a picture that starts the numbers again
+
+- **WHEN** that picture also has a slice of a redundant picture, which states the number 5 again
+- **THEN** every frame is yielded and no error
+
+#### Scenario: A redundant slice without its picture
+
+- **WHEN** a picture with the number 5 is followed by a slice of a redundant picture with the number 6
+- **THEN** decoding ends with an error that says the picture with the number 6 is missing
 
 ### Requirement: H.264 picture parameter sets retain sequence descriptions
 
@@ -2914,8 +2940,8 @@ a file from these checks. Why: `docs/adr/0251-flv-tags-must-fit-and-agree-with-t
 
 Receiving an H.264 parameter set SHALL NOT clear the preceding reference-frame number.
 A slice whose resolved frame-number width or gaps flag differs from that of the preceding
-count SHALL start a new count. IDR pictures, unreadable slice descriptions and the existing
-zero/one restart allowance SHALL retain their handling. ADR 0265 records this reset policy.
+count SHALL start a new count. IDR pictures and unreadable slice descriptions SHALL retain their
+handling. ADR 0265 records this reset policy.
 
 #### Scenario: An unused PPS before a missing frame
 
@@ -4521,9 +4547,9 @@ when FFmpeg drops a picture that comes after one shown later, or returns it afte
 
 ### Requirement: H.264 frame numbers that skip the number they start again from
 
-The decoder SHALL end the decoding, as for a layout it does not read, at a picture of an H.264 stream whose
-order counts have type 1 or 2 that has a lower frame number than the picture before it, is no IDR picture and
-does not have the number 0. Why:
+In an H.264 stream whose order counts have type 1 or 2, unless its frame numbers already show a missing frame,
+the decoder SHALL end the decoding, as for a layout it does not read, at a picture that has a lower frame number
+than the picture before it, is no IDR picture and does not have the number 0. Why:
 `docs/adr/0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md`.
 
 #### Scenario: Skipped numbers that pass 0

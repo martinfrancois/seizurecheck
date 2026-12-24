@@ -33,22 +33,39 @@ use crate::info::{LeadingPictures, Rational};
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 use crate::stream_start::Window;
 
-/// A frame number that does not follow the one before.
+/// A frame number that shows a missing frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Gap {
-    /// The number of the last frame that others depend on.
-    previous: u32,
-    /// The number found where `previous` or the number after it had to stand.
-    found: u32,
+pub(crate) enum Gap {
+    /// A picture whose number does not follow the one before.
+    Skipped {
+        /// The number of the last frame that others depend on.
+        previous: u32,
+        /// The number found where `previous` or the number after it had to stand.
+        found: u32,
+    },
+    /// A slice of a redundant picture that repeats another picture than the one before it.
+    Repeated {
+        /// The number of the slices before it.
+        previous: u32,
+        /// The number it states, which is that of the picture it repeats.
+        found: u32,
+    },
 }
 
 impl fmt::Display for Gap {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "the H.264 stream goes from frame number {} to {}, so at least one frame is missing",
-            self.previous, self.found
-        )
+        match self {
+            Self::Skipped { previous, found } => write!(
+                formatter,
+                "the H.264 stream goes from frame number {previous} to {found}, so at least one \
+                 frame is missing"
+            ),
+            Self::Repeated { previous, found } => write!(
+                formatter,
+                "the H.264 stream repeats a part of a picture with frame number {found} after the \
+                 number {previous}, so that picture is missing"
+            ),
+        }
     }
 }
 
@@ -331,8 +348,14 @@ pub(crate) struct FrameNumbers {
     conflicting_crop: bool,
     /// Last reference-frame number, its bit width and whether gaps were allowed.
     previous: Option<(u32, u32, bool)>,
+    /// Whether the picture read last starts the count again, which holds for the pictures after it:
+    /// its own slices all state the number it has in the count before.
+    restarted: bool,
     /// The frame number of the picture read last, as the next picture counts on from it.
     last_number: Option<u32>,
+    /// The frame number that the slices of the picture read last state, with its length in bits and
+    /// whether the numbers may have gaps.
+    stated_number: Option<(u32, u32, bool)>,
     picture: PacketPicture,
     /// How the sequence parameter sets describe the colours.
     colours: Descriptions,
@@ -410,6 +433,7 @@ impl Default for FrameNumbers {
             conflicting_crop: false,
             previous: None,
             last_number: None,
+            stated_number: None,
             picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             held_back: Some(Vec::new()),
@@ -420,6 +444,7 @@ impl Default for FrameNumbers {
             transfers: Transfers::new("H.264"),
             leading: Leading::Unstarted,
             after_restart: None,
+            restarted: false,
             highest: None,
             misplaced: None,
             first_field: None,
@@ -712,7 +737,9 @@ impl FrameNumbers {
             self.picture = PacketPicture::Unread;
             // The count starts again at the next picture others depend on.
             self.previous = None;
+            self.restarted = false;
             self.last_number = None;
+            self.stated_number = None;
             if starts_picture(head) {
                 self.first_field = None;
                 self.display_order.take_unknown();
@@ -724,7 +751,29 @@ impl FrameNumbers {
             // FFmpeg decodes this slice with a set it made up, whose colours the frame gets.
             self.colours.take(colours);
         }
-        if starts_picture(head) {
+        let stated = (number, sequence.frame_number_bits, sequence.gaps_allowed);
+        // FFmpeg leaves such a slice out before it looks for the start of a picture
+        // (`ff_h264_queue_decode_slice` in `libavcodec/h264_slice.c`). It states the number of the
+        // picture it repeats, so with another number that picture is missing. Numbers of another
+        // sequence are not compared, see
+        // `docs/adr/0265-h264-counts-follow-the-active-sequence.md`.
+        if is_redundant(head, &self.pictures, is_idr) == Some(true) {
+            let before = self
+                .stated_number
+                .filter(|&(_, bits, gaps)| (bits, gaps) == (stated.1, stated.2));
+            let (previous, ..) = *self.stated_number.insert(before.unwrap_or(stated));
+            let missing = previous != number && !sequence.gaps_allowed;
+            return if missing {
+                Err(Gap::Repeated {
+                    previous,
+                    found: number,
+                })
+            } else {
+                Ok(())
+            };
+        }
+        let starts = starts_picture(head);
+        if starts {
             // FFmpeg decodes no data partition and says so, so where one is shown does not matter.
             let restart = if kind == unit_type::SLICE && reference {
                 self.restart(payload)
@@ -733,6 +782,17 @@ impl FrameNumbers {
             };
             self.take_place(head, sequence, is_idr, reference, restart);
             self.follow_number(number, sequence, is_idr, restart);
+            self.stated_number = Some(stated);
+            if self.restarted
+                && let Some((previous, ..)) = &mut self.previous
+            {
+                *previous = 0;
+            }
+            // A header that cannot be read so far gives the stream no verdict, see [`Misplaced`].
+            self.restarted = matches!(
+                restart,
+                Restart::At(_) | Restart::Unfollowed | Restart::InOrder
+            );
         }
         if self.previous.is_some_and(|(_, bits, gaps)| {
             bits != sequence.frame_number_bits || gaps != sequence.gaps_allowed
@@ -740,8 +800,10 @@ impl FrameNumbers {
             self.previous = None;
         }
         let gap = self.gap(number, sequence).filter(|_| !is_idr);
-        if reference {
-            self.previous = Some((number, sequence.frame_number_bits, sequence.gaps_allowed));
+        // The other slices of a picture state its number again, also where the picture starts the count
+        // again.
+        if reference && starts {
+            self.previous = Some(stated);
         }
         gap.map_or(Ok(()), Err)
     }
@@ -1015,14 +1077,13 @@ impl FrameNumbers {
     /// Whether `number` skips a frame after the last frame that others depend on.
     ///
     /// A picture carries the number of that frame when it belongs to the same frame, and the
-    /// next number otherwise. The numbers 0 and 1 are never taken as a gap: after a frame that
-    /// marks every earlier frame as unused the count starts again, and this check does not ask
-    /// [`restart`] for that mark.
+    /// next number otherwise. After a frame that marks every earlier frame as unused, the pictures
+    /// count on from 0 (7.4.3 of H.264).
     fn gap(&self, number: u32, sequence: Sequence) -> Option<Gap> {
         let (previous, ..) = self.previous?;
         let after = (previous + 1) % (1 << sequence.frame_number_bits);
-        let follows = number == previous || number == after || number <= 1;
-        (!follows && !sequence.gaps_allowed).then_some(Gap {
+        let follows = number == previous || number == after;
+        (!follows && !sequence.gaps_allowed).then_some(Gap::Skipped {
             previous,
             found: number,
         })
@@ -1536,22 +1597,7 @@ fn restart(head: &[u8], pictures: &BTreeMap<u32, PictureSet>) -> Option<Restart>
     if field {
         let _bottom = bits.take(1)?;
     }
-    let offsets_follow = match sequence.order {
-        OrderCount::LowBits(count_bits) => {
-            let _order_count = bits.take(count_bits)?;
-            true
-        }
-        OrderCount::Cycle { always_zero: false } => {
-            let _offset = bits.signed()?;
-            true
-        }
-        OrderCount::Cycle { always_zero: true } | OrderCount::DecodingOrder => false,
-    };
-    let bottom_after_top = if offsets_follow && slices.bottom_order_count && !field {
-        bits.signed()?
-    } else {
-        0
-    };
+    let bottom_after_top = skip_order_count(&mut bits, sequence.order, slices, field)?;
     if slices.redundant_pictures {
         let _redundant_picture = bits.unsigned()?;
     }
@@ -1595,6 +1641,55 @@ fn restart(head: &[u8], pictures: &BTreeMap<u32, PictureSet>) -> Option<Restart>
         (true, OrderCount::Cycle { .. }) => Restart::Unfollowed,
         (true, OrderCount::DecodingOrder) => Restart::InOrder,
     })
+}
+
+/// Whether a slice belongs to a redundant coded picture, which repeats a part of the picture before it
+/// (`redundant_pic_cnt` above 0, 7.4.3 of ITU-T H.264). `None` where the header cannot be read so far.
+fn is_redundant(head: &[u8], pictures: &BTreeMap<u32, PictureSet>, is_idr: bool) -> Option<bool> {
+    let mut bits = Bits::new(head);
+    let _first_macroblock = bits.unsigned()?;
+    let _slice_type = bits.unsigned()?;
+    let &PictureSet {
+        sequence, slices, ..
+    } = pictures.get(&bits.unsigned()?)?;
+    let slices = slices?;
+    if !slices.redundant_pictures {
+        return Some(false);
+    }
+    let _frame_number = bits.take(sequence.frame_number_bits)?;
+    let field = !sequence.frames_only? && bits.take(1)? == 1;
+    if field {
+        let _bottom = bits.take(1)?;
+    }
+    if is_idr {
+        let _idr_picture = bits.unsigned()?;
+    }
+    skip_order_count(&mut bits, sequence.order, slices, field)?;
+    Some(bits.unsigned()? > 0)
+}
+
+/// Passes over what a slice header states about the order count of its picture, and gives how far the
+/// bottom field of a frame is after the top field, 0 where the header does not say.
+fn skip_order_count(
+    bits: &mut Bits,
+    order: OrderCount,
+    slices: SliceFields,
+    field: bool,
+) -> Option<i32> {
+    match order {
+        OrderCount::LowBits(count_bits) => {
+            let _order_count = bits.take(count_bits)?;
+        }
+        OrderCount::Cycle { always_zero: false } => {
+            let _offset = bits.signed()?;
+        }
+        OrderCount::Cycle { always_zero: true } | OrderCount::DecodingOrder => return Some(0),
+    }
+    if slices.bottom_order_count && !field {
+        bits.signed()
+    } else {
+        Some(0)
+    }
 }
 
 /// Passes over the changes to the order of one list of references (7.3.3.1).
@@ -1731,7 +1826,7 @@ impl<'data> Bits<'data> {
 mod differential;
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Writes header fields bit by bit, for the units the tests build.
@@ -1888,7 +1983,7 @@ mod tests {
         );
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 4)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 2,
                 found: 4
             })
@@ -1908,7 +2003,7 @@ mod tests {
         }
         assert_eq!(
             numbers.packet(&with_start_codes(&[slice(REFERENCE, 21, 8)])),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 19,
                 found: 21
             })
@@ -1939,7 +2034,7 @@ mod tests {
                 numbers.packet(&with_start_codes(&[slice_naming(
                     REFERENCE, picture, 4, bits
                 )])),
-                Err(Gap {
+                Err(Gap::Skipped {
                     previous: 2,
                     found: 4
                 })
@@ -1964,7 +2059,7 @@ mod tests {
         // The active frame-number width and gaps flag have not changed.
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 4)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 2,
                 found: 4
             })
@@ -1972,7 +2067,7 @@ mod tests {
         assert_eq!(feed(&mut numbers, &[(REFERENCE, 5)]), Ok(()));
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 7)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 5,
                 found: 7
             })
@@ -1990,7 +2085,7 @@ mod tests {
         assert_eq!(numbers.packet(&with_start_codes(&sets)), Ok(()));
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 4)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 2,
                 found: 4
             })
@@ -2004,7 +2099,7 @@ mod tests {
         }
         assert_eq!(
             numbers.packet(&with_start_codes(&[slice_naming(REFERENCE, 1, 20, 8)])),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 18,
                 found: 20
             })
@@ -2031,7 +2126,7 @@ mod tests {
         );
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 8)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 6,
                 found: 8
             })
@@ -2050,7 +2145,7 @@ mod tests {
         assert_eq!(numbers.packet(&with_start_codes(&[picture_set()])), Ok(()));
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 2), (REFERENCE, 4)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 2,
                 found: 4
             })
@@ -2094,7 +2189,7 @@ mod tests {
     fn a_number_that_skips_one_is_a_gap() {
         let mut numbers = started(BASELINE, false);
         let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 4)];
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 2,
             found: 4,
         };
@@ -2105,7 +2200,7 @@ mod tests {
     fn the_high_profile_set_is_read_too() {
         let mut numbers = started(HIGH, false);
         let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 3)];
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 1,
             found: 3,
         };
@@ -2141,7 +2236,7 @@ mod tests {
             (NOT_A_REFERENCE, 2),
             (NOT_A_REFERENCE, 3),
         ];
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 1,
             found: 3,
         };
@@ -2160,7 +2255,7 @@ mod tests {
         let mut numbers = started(BASELINE, false);
         let slices = [(IDR, 0), (REFERENCE, 14), (REFERENCE, 15), (REFERENCE, 0)];
         // 14 after 0 is a gap, and the count goes on from what was found.
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 0,
             found: 14,
         };
@@ -2173,7 +2268,7 @@ mod tests {
         let mut numbers = started(BASELINE, false);
         let slices = [(NOT_A_REFERENCE, 7), (REFERENCE, 9), (REFERENCE, 10)];
         assert_eq!(feed(&mut numbers, &slices), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 10,
             found: 12,
         };
@@ -2188,30 +2283,13 @@ mod tests {
     }
 
     #[test]
-    fn the_numbers_0_and_1_are_never_a_gap() {
-        let mut numbers = started(BASELINE, false);
-        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 3)];
-        assert_eq!(feed(&mut numbers, &slices), Ok(()));
-        assert_eq!(
-            feed(&mut numbers, &[(REFERENCE, 1), (REFERENCE, 2)]),
-            Ok(())
-        );
-        assert_eq!(
-            feed(&mut numbers, &[(REFERENCE, 3), (REFERENCE, 0)]),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn the_number_2_is_the_lowest_gap() {
-        let mut numbers = started(BASELINE, false);
-        let slices = [(IDR, 0), (REFERENCE, 1), (REFERENCE, 2), (REFERENCE, 3)];
-        assert_eq!(feed(&mut numbers, &slices), Ok(()));
-        let gap = Gap {
-            previous: 3,
-            found: 2,
-        };
-        assert_eq!(feed(&mut numbers, &[(REFERENCE, 2)]), Err(gap));
+    fn a_lower_number_is_a_gap_where_nothing_starts_the_count_again() {
+        for (previous, found) in [(3, 0), (3, 1), (3, 2), (14, 0), (15, 1)] {
+            let mut numbers = started(BASELINE, false);
+            assert_eq!(feed(&mut numbers, &[(REFERENCE, previous)]), Ok(()));
+            let gap = Gap::Skipped { previous, found };
+            assert_eq!(feed(&mut numbers, &[(REFERENCE, found)]), Err(gap));
+        }
     }
 
     #[test]
@@ -2243,7 +2321,7 @@ mod tests {
         let packet = |header, number| with_lengths(&[slice(header, number, 4)], 4);
         assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
         assert_eq!(numbers.packet(&packet(REFERENCE, 1)), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 1,
             found: 3,
         };
@@ -2261,7 +2339,7 @@ mod tests {
         let sets = [sequence_set(BASELINE, 4, false), picture_set()];
         assert_eq!(numbers.packet(&packet(&sets)), Ok(()));
         assert_eq!(numbers.packet(&packet(&[slice(IDR, 0, 4)])), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 0,
             found: 2,
         };
@@ -2452,7 +2530,7 @@ mod tests {
         // The existing PPS keeps the readable description, even though the SPS map forgets it.
         assert_eq!(
             feed(&mut numbers, &[(REFERENCE, 5)]),
-            Err(Gap {
+            Err(Gap::Skipped {
                 previous: 1,
                 found: 5
             })
@@ -2462,7 +2540,7 @@ mod tests {
         assert_eq!(numbers.packet(&with_start_codes(&[readable])), Ok(()));
         let slices = [(REFERENCE, 6), (REFERENCE, 7)];
         assert_eq!(feed(&mut numbers, &slices), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 7,
             found: 9,
         };
@@ -2476,7 +2554,7 @@ mod tests {
         // Streams repeat their sets before key frames.
         let repeated = [sequence_set(BASELINE, 4, false), picture_set()];
         assert_eq!(numbers.packet(&with_start_codes(&repeated)), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 1,
             found: 3,
         };
@@ -2487,7 +2565,7 @@ mod tests {
         let packet = |number| with_start_codes(&[slice(REFERENCE, number, 5)]);
         assert_eq!(numbers.packet(&packet(20)), Ok(()));
         assert_eq!(numbers.packet(&packet(21)), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 21,
             found: 23,
         };
@@ -2519,7 +2597,7 @@ mod tests {
         assert_eq!(numbers.packet(&packet(IDR, 0, 4)), Ok(()));
         assert_eq!(numbers.packet(&packet(REFERENCE, 1, 4)), Ok(()));
         assert_eq!(numbers.packet(&packet(REFERENCE, 2, 4)), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 2,
             found: 4,
         };
@@ -2580,7 +2658,7 @@ mod tests {
         let mut numbers = FrameNumbers::new(&shortest);
         assert_eq!(numbers.packet(&sets), Ok(()));
         assert_eq!(numbers.packet(&packet(IDR, 0)), Ok(()));
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 0,
             found: 5,
         };
@@ -2594,13 +2672,22 @@ mod tests {
 
     #[test]
     fn the_error_names_both_numbers() {
-        let gap = Gap {
+        let gap = Gap::Skipped {
             previous: 3,
             found: 5,
         };
         assert_eq!(
             gap.to_string(),
             "the H.264 stream goes from frame number 3 to 5, so at least one frame is missing"
+        );
+        let gap = Gap::Repeated {
+            previous: 5,
+            found: 6,
+        };
+        assert_eq!(
+            gap.to_string(),
+            "the H.264 stream repeats a part of a picture with frame number 6 after the number 5, so \
+             that picture is missing"
         );
     }
 
@@ -3260,6 +3347,8 @@ mod tests {
         weighted_b: u32,
         redundant_pictures: u32,
         order: OrderCount,
+        /// The length of the frame numbers.
+        number_bits: u32,
         /// `gaps_in_frame_num_value_allowed_flag`.
         gaps_allowed: u32,
     }
@@ -3273,6 +3362,7 @@ mod tests {
         weighted_b: 0,
         redundant_pictures: 0,
         order: OrderCount::LowBits(8),
+        number_bits: 4,
         gaps_allowed: 0,
     };
 
@@ -3299,7 +3389,7 @@ mod tests {
             .put(0, 8)
             .put(30, 8)
             .unsigned(0)
-            .unsigned(0);
+            .unsigned(fields.number_bits - 4);
         let ordered = match fields.order {
             OrderCount::LowBits(bits) => numbered.unsigned(0).unsigned(bits - 4),
             OrderCount::DecodingOrder => numbered.unsigned(2),
@@ -3634,6 +3724,11 @@ mod tests {
     /// The head of a slice of a frame in a stream whose frame numbers decide where the pictures are
     /// shown, and whether it marks every earlier picture as unused.
     fn numbered(header: u8, number: u32, marks: bool) -> Vec<u8> {
+        in_order(OrderCount::DecodingOrder, header, number, marks)
+    }
+
+    /// The same in a stream whose order counts are of the kind `order`, with a count or offset of 0.
+    fn in_order(order: OrderCount, header: u8, number: u32, marks: bool) -> Vec<u8> {
         let is_idr = header & TYPE_BITS == unit_type::IDR_SLICE;
         let head = Writer::default()
             .unsigned(0)
@@ -3641,8 +3736,14 @@ mod tests {
             .unsigned(0)
             .put(number, 4)
             .put(0, 1);
+        let head = if is_idr { head.unsigned(0) } else { head };
+        let head = match order {
+            OrderCount::LowBits(bits) => head.put(0, bits),
+            OrderCount::Cycle { always_zero: false } => head.unsigned(0),
+            OrderCount::Cycle { always_zero: true } | OrderCount::DecodingOrder => head,
+        };
         let head = if is_idr {
-            head.unsigned(0).put(0, 2)
+            head.put(0, 2)
         } else if marks {
             unused(head.put(0, 2))
         } else {
@@ -3702,6 +3803,229 @@ mod tests {
                 (REFERENCE, next, false),
             ];
             assert_eq!(numbers_of(OrderCount::DecodingOrder, &pictures), None);
+        }
+    }
+
+    #[test]
+    fn the_pictures_after_one_that_marks_every_earlier_picture_as_unused_count_on_from_0() {
+        const UNREFERENCED: u8 = 0x01;
+        let gap = |previous, found| Err(Gap::Skipped { previous, found });
+        for order in [
+            PLAIN.order,
+            OrderCount::Cycle { always_zero: false },
+            OrderCount::DecodingOrder,
+        ] {
+            let sets = sets_with(&Fields { order, ..PLAIN });
+            for (pictures, expected) in [
+                // The last picture is the first after the mark, and a later one.
+                (&[(REFERENCE, 5, true), (REFERENCE, 1, false)][..], Ok(())),
+                (&[(REFERENCE, 5, true), (UNREFERENCED, 1, false)], Ok(())),
+                (&[(REFERENCE, 5, true), (REFERENCE, 6, false)], gap(0, 6)),
+                (&[(REFERENCE, 5, true), (UNREFERENCED, 6, false)], gap(0, 6)),
+                (&[(REFERENCE, 1, true), (REFERENCE, 2, false)], gap(0, 2)),
+                (
+                    &[
+                        (REFERENCE, 5, true),
+                        (REFERENCE, 1, false),
+                        (REFERENCE, 2, false),
+                    ],
+                    Ok(()),
+                ),
+                (
+                    &[
+                        (REFERENCE, 5, true),
+                        (REFERENCE, 1, false),
+                        (REFERENCE, 0, false),
+                    ],
+                    gap(1, 0),
+                ),
+                // Two such pictures in a row, and one after a loss.
+                (&[(REFERENCE, 5, true), (REFERENCE, 1, true)], Ok(())),
+                (&[(REFERENCE, 5, false), (REFERENCE, 7, true)], gap(5, 7)),
+                // Without the mark.
+                (&[(REFERENCE, 5, false), (REFERENCE, 6, false)], Ok(())),
+                (&[(REFERENCE, 5, false), (REFERENCE, 1, false)], gap(5, 1)),
+            ] {
+                let mut numbers = FrameNumbers::new(&[]);
+                assert_eq!(numbers.packet(&sets), Ok(()));
+                let result = pictures.iter().try_for_each(|&(header, number, marks)| {
+                    let unit = in_order(order, header, number, marks);
+                    numbers.packet(&with_start_codes(&[unit]))
+                });
+                assert_eq!(result, expected, "{order:?} {pictures:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn each_slice_of_a_picture_that_starts_the_count_again_states_its_old_number() {
+        let sets = sets_with(&Fields {
+            order: OrderCount::DecodingOrder,
+            ..PLAIN
+        });
+        let mut numbers = FrameNumbers::new(&[]);
+        assert_eq!(numbers.packet(&sets), Ok(()));
+        let units = [
+            numbered(REFERENCE, 5, true),
+            slice_starting_at(REFERENCE, 4, 5, 4),
+            numbered(REFERENCE, 1, false),
+            slice_starting_at(REFERENCE, 4, 1, 4),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&units)), Ok(()));
+        let gap = Gap::Skipped {
+            previous: 1,
+            found: 3,
+        };
+        let unit = numbered(REFERENCE, 3, false);
+        assert_eq!(numbers.packet(&with_start_codes(&[unit])), Err(gap));
+    }
+
+    #[test]
+    fn a_slice_after_one_that_cannot_be_read_does_not_bring_the_old_number_back() {
+        let sets = sets_with(&Fields {
+            order: OrderCount::DecodingOrder,
+            ..PLAIN
+        });
+        let mut numbers = FrameNumbers::new(&[]);
+        assert_eq!(numbers.packet(&sets), Ok(()));
+        // No picture set has the number 9.
+        let unreadable = Writer::default().unsigned(4).unsigned(P).unsigned(9);
+        let units = [
+            numbered(REFERENCE, 5, true),
+            [vec![REFERENCE], unreadable.bytes()].concat(),
+            slice_starting_at(REFERENCE, 8, 5, 4),
+            numbered(REFERENCE, 1, false),
+        ];
+        assert_eq!(numbers.packet(&with_start_codes(&units)), Ok(()));
+    }
+
+    /// A slice at the first macroblock in a stream whose slices state the number `redundant` of the
+    /// repetition they belong to, 0 for the picture itself.
+    fn repeating(
+        order: OrderCount,
+        (number, bits): (u32, u32),
+        redundant: u32,
+        marks: bool,
+    ) -> Vec<u8> {
+        let head = Writer::default()
+            .unsigned(0)
+            .unsigned(P)
+            .unsigned(0)
+            .put(number, bits)
+            .put(0, 1);
+        let head = match order {
+            OrderCount::LowBits(bits) => head.put(0, bits).unsigned(0),
+            OrderCount::Cycle { .. } => head.unsigned(0).unsigned(0),
+            OrderCount::DecodingOrder => head,
+        };
+        let head = head.unsigned(redundant).put(0, 2);
+        let head = if marks { unused(head) } else { head.put(0, 1) };
+        [vec![REFERENCE], head.bytes()].concat()
+    }
+
+    #[test]
+    fn a_slice_of_a_redundant_picture_without_that_picture_shows_a_loss() {
+        let gap = |previous, found| Err(Gap::Repeated { previous, found });
+        for (gaps_allowed, slices, expected) in [
+            // The number of the slice, and which repetition it belongs to.
+            (0, &[(5, 0), (5, 1), (5, 2), (6, 0)][..], Ok(())),
+            (0, &[(5, 0), (6, 1)], gap(5, 6)),
+            (0, &[(5, 0), (6, 1), (7, 0)], gap(5, 6)),
+            (0, &[(15, 0), (0, 1)], gap(15, 0)),
+            (1, &[(5, 0), (6, 1), (7, 0)], Ok(())),
+            // A stream that starts with such a slice.
+            (0, &[(5, 1), (6, 0)], Ok(())),
+            (0, &[(5, 1), (6, 1)], gap(5, 6)),
+        ] {
+            let sets = sets_with(&Fields {
+                redundant_pictures: 1,
+                bottom_order_count: 1,
+                gaps_allowed,
+                ..PLAIN
+            });
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets), Ok(()));
+            let result = slices.iter().try_for_each(|&(number, redundant)| {
+                let unit = repeating(PLAIN.order, (number, 4), redundant, false);
+                numbers.packet(&with_start_codes(&[unit]))
+            });
+            assert_eq!(result, expected, "{gaps_allowed} {slices:?}");
+        }
+    }
+
+    #[test]
+    fn a_redundant_slice_with_numbers_of_another_kind_starts_a_new_count() {
+        // The length of the numbers and whether they may have gaps, before and after new sets.
+        for (before, after) in [((4, 0), (8, 0)), ((8, 0), (4, 0)), ((4, 1), (4, 0))] {
+            let sets = |(number_bits, gaps_allowed)| {
+                sets_with(&Fields {
+                    redundant_pictures: 1,
+                    bottom_order_count: 1,
+                    number_bits,
+                    gaps_allowed,
+                    ..PLAIN
+                })
+            };
+            let slice = |bits, number, redundant| {
+                let unit = repeating(PLAIN.order, (number, bits), redundant, false);
+                with_start_codes(&[unit])
+            };
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&sets(before)), Ok(()));
+            assert_eq!(numbers.packet(&slice(before.0, 5, 0)), Ok(()));
+            assert_eq!(numbers.packet(&sets(after)), Ok(()));
+            assert_eq!(numbers.packet(&slice(after.0, 9, 1)), Ok(()), "{after:?}");
+            assert_eq!(numbers.packet(&slice(after.0, 9, 2)), Ok(()), "{after:?}");
+            assert_eq!(
+                numbers.packet(&slice(after.0, 10, 1)),
+                Err(Gap::Repeated {
+                    previous: 9,
+                    found: 10
+                }),
+                "{after:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slice_of_a_redundant_picture_starts_no_picture() {
+        for order in [
+            PLAIN.order,
+            OrderCount::Cycle { always_zero: false },
+            OrderCount::DecodingOrder,
+        ] {
+            let sets = sets_with(&Fields {
+                order,
+                redundant_pictures: 1,
+                bottom_order_count: 1,
+                ..PLAIN
+            });
+            let slice = |number, redundant, marks| repeating(order, (number, 4), redundant, marks);
+            for (redundant, expected) in [
+                // The slice repeats the picture with the number 5, and the next picture has the number 1.
+                (1, Ok(())),
+                // The same slice as a picture of its own keeps the old number.
+                (
+                    0,
+                    Err(Gap::Skipped {
+                        previous: 0,
+                        found: 5,
+                    }),
+                ),
+            ] {
+                let mut numbers = FrameNumbers::new(&[]);
+                assert_eq!(numbers.packet(&sets), Ok(()));
+                let units = [
+                    slice(5, 0, true),
+                    slice(5, redundant, true),
+                    slice(1, 0, false),
+                ];
+                assert_eq!(
+                    numbers.packet(&with_start_codes(&units)),
+                    expected,
+                    "{order:?}"
+                );
+            }
         }
     }
 
@@ -3999,10 +4323,25 @@ mod tests {
         }
     }
 
+    /// A packet with a field that has the number 5 and an operation that does not exist, and the other
+    /// field of its frame with the number 0.
+    pub(crate) fn an_unread_field_before_the_number_0() -> Vec<u8> {
+        let first = picture_with(I, REFERENCE, 5, Some(0), 0, |head| {
+            head.put(1, 1).unsigned(7).unsigned(0)
+        });
+        let second = picture_with(I, REFERENCE, 0, Some(1), 0, |head| head.put(0, 1));
+        [sets_with(&PLAIN), with_start_codes(&[first, second])].concat()
+    }
+
     #[test]
     fn a_field_after_one_that_marks_every_earlier_picture_as_unused_has_the_number_0() {
         for order in [PLAIN.order, OrderCount::DecodingOrder] {
-            for (second, expected) in [(0, None), (5, Some((5, false)))] {
+            let kept = Gap::Skipped {
+                previous: 0,
+                found: 5,
+            };
+            for (second, read, expected) in [(0, Ok(()), None), (5, Err(kept), Some((5, false)))] {
+                let mut results = Vec::new();
                 let mut numbers = FrameNumbers::new(&sets_with(&Fields { order, ..PLAIN }));
                 for (parity, number) in [(0, 5), (1, second)] {
                     let head = Writer::default()
@@ -4022,8 +4361,9 @@ mod tests {
                         head.put(0, 1)
                     };
                     let unit = [vec![REFERENCE], head.bytes()].concat();
-                    assert_eq!(numbers.packet(&with_start_codes(&[unit])), Ok(()));
+                    results.push(numbers.packet(&with_start_codes(&[unit])));
                 }
+                assert_eq!(results, [Ok(()), read], "{order:?} {second}");
                 let lone = numbers
                     .lone_field(false)
                     .map(|LoneField(field)| (field.frame, field.bottom));

@@ -803,10 +803,15 @@ Platform, language and decoding:
 - [ADR 0084](adr/0084-the-wtfpl-of-the-ffmpeg-bindings-is-accepted.md): the licence of the FFmpeg
   bindings
 - [ADR 0085](adr/0085-a-frame-missing-from-an-h264-stream-is-found-by-its-frame-numbers.md): a
-  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258, ADR 0265 and ADR 0610
+  frame missing from an H.264 stream ends the decoding; narrowed by ADR 0258, ADR 0265, ADR 0610
+  and ADR 0619
+- [ADR 0619](adr/0619-the-frame-numbers-0-and-1-of-an-h264-stream-can-show-a-missing-frame.md): the frame
+  numbers 0 and 1 show a missing frame like any other, and the pictures after one that marks every earlier picture
+  as unused count on from 0
 - [ADR 0258](adr/0258-h264-picture-sets-retain-their-sequence-description.md): H.264 picture sets retain their
   sequence description; narrowed by ADR 0265
-- [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence
+- [ADR 0265](adr/0265-h264-counts-follow-the-active-sequence.md): H.264 counts follow the active sequence;
+  narrowed by ADR 0619
 - [ADR 0460](adr/0460-refuse-conflicting-h264-crops.md) explains why a slice with two possible crops gets no verdict.
 - [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md): how a possible flash on a moving object is found, and from which area on it draws a warning, narrowed by ADR 0465
 - [ADR 0168](adr/0168-the-frame-after-a-placed-repeated-time-may-take-its-decoding-time-too.md):
