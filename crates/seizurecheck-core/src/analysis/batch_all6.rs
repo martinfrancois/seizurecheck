@@ -311,6 +311,13 @@ pub(super) struct All6BatchPlan {
     deferred_red_photo: [bool; 2],
 }
 
+impl All6BatchPlan {
+    /// The number of the batch's last frame.
+    fn last_number(&self) -> FrameNumber {
+        self.frames.last().expect("a batch has frames").number
+    }
+}
+
 /// Reusable per-worker 2-tier `(new_start, paused_new)` bitmask buffer (2×64 words = 1 KiB).
 /// Keeping this on `All6WorkerScratch` eliminates 2 KiB of stack zeroing per tile-frame.
 struct TierWordBuf([[u64; 64]; 2]);
@@ -1412,10 +1419,14 @@ impl Analyzer {
         self.materialize_detection_stand_ins();
         for &ci in &plan.batch_counts {
             let was_bs = self.countings[ci].counter.is_bitsliced();
-            self.countings[ci]
-                .counter
-                .enable_or_convert_bitsliced(&self.bands);
+            self.countings[ci].enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
             self.countings[ci].counter.ensure_allocated(&self.bands);
+            debug_assert!(
+                !self.countings[ci].counter.is_bitsliced()
+                    || self.countings[ci]
+                        .counter
+                        .bit_slices_reach(plan.last_number())
+            );
             if !was_bs
                 && self.countings[ci].counter.is_bitsliced()
                 && let Some(pi) = self.countings[ci].twin_parent
@@ -6105,8 +6116,7 @@ impl Analyzer {
                     .all(|fp| fp.window_from == 1 || fp.hist_span >= 24);
             if hist_ok {
                 self.countings[wci]
-                    .counter
-                    .enable_or_convert_bitsliced(&self.bands);
+                    .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
                 self.countings[wci].counter.ensure_allocated(&self.bands);
                 self.countings[wci]
                     .counter
@@ -6192,8 +6202,7 @@ impl Analyzer {
                         .all(|fp| fp.window_from == 1 || fp.hist_span >= 24);
                 if hist_ok {
                     self.countings[wci]
-                        .counter
-                        .enable_or_convert_bitsliced(&self.bands);
+                        .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
                     self.countings[wci].counter.ensure_allocated(&self.bands);
                     if self.countings[wci].counter.is_spill_ready() {
                         (Some((wci, filter, wcag_win, wcag_area)), Some(ri))
@@ -6427,8 +6436,7 @@ impl Analyzer {
                     });
                 if gate_ok {
                     self.countings[tci]
-                        .counter
-                        .enable_or_convert_bitsliced(&self.bands);
+                        .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
                     self.countings[tci].counter.ensure_allocated(&self.bands);
                     self.countings[tci]
                         .counter
@@ -6470,8 +6478,7 @@ impl Analyzer {
                 });
             if gate_ok {
                 self.countings[tci]
-                    .counter
-                    .enable_or_convert_bitsliced(&self.bands);
+                    .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
                 self.countings[tci].counter.ensure_allocated(&self.bands);
                 if self.countings[tci].counter.is_spill_ready() {
                     (Some((tci, gate_win)), Some(ri))
@@ -7124,9 +7131,14 @@ impl Analyzer {
                 for &ci in &next_plan.batch_counts {
                     let was_bs = self.countings[ci].counter.is_bitsliced();
                     self.countings[ci]
-                        .counter
-                        .enable_or_convert_bitsliced(&self.bands);
+                        .enable_or_convert_bitsliced(&self.bands, next_plan.frames[0].window_from);
                     self.countings[ci].counter.ensure_allocated(&self.bands);
+                    debug_assert!(
+                        !self.countings[ci].counter.is_bitsliced()
+                            || self.countings[ci]
+                                .counter
+                                .bit_slices_reach(next_plan.last_number())
+                    );
                     if !was_bs
                         && self.countings[ci].counter.is_bitsliced()
                         && let Some(pi) = self.countings[ci].twin_parent
@@ -7907,6 +7919,7 @@ fn run_wcag_stage_p1b(
     if run_bands {
         let first_num = rec_plans_ref[0].now;
         let last_num = rec_plans_ref[k - 1].now;
+        debug_assert!(!is_bs || w_st.counter.bit_slices_reach(last_num));
         let first_wf = rec_plans_ref[0].window_from;
         let last_wf = rec_plans_ref[k - 1].window_from;
         let has_hist = w_st.counter.hist_total_at(0).is_some();
@@ -9019,6 +9032,7 @@ fn run_trace_stage_p1b(
     {
         let first_num = t_plans[0].now;
         let last_num = t_plans[t_plans.len() - 1].now;
+        debug_assert!(!trace_is_bs || counter.bit_slices_reach(last_num));
         let first_wf = t_plans[0].window_from;
         let last_wf = t_plans[t_plans.len() - 1].window_from;
         let num_bands = height.div_ceil(BAND_ROWS);
@@ -12632,6 +12646,7 @@ mod tests {
     use crate::rule_set::{RULE_SETS, RuleSetId};
     use crate::viewing_condition::ViewingCondition;
     use std::num::NonZeroUsize;
+    use std::slice::from_ref;
 
     fn test_format(width: usize, height: usize) -> FrameFormat {
         FrameFormat {
@@ -13061,6 +13076,34 @@ mod tests {
         let (batched, _) = run_in_ranges(format, frames, ranges);
         assert_eq!(batched, single, "{clip}");
         single
+    }
+
+    #[test]
+    fn grey_changes_that_left_the_window_do_not_count_after_the_first_colour() {
+        // Five changes in grey, a still picture, the first colour more than two seconds after the
+        // last of them, and six slow changes, which all rule sets allow.
+        let time_base = TimeBase::new(1, 24).expect("24 fps");
+        for width in [128, 1920] {
+            let format = test_format(width, 32);
+            for colour in [50, 56, 62] {
+                let frames: Vec<Frame> = (1..=colour + 45)
+                    .map(|n: i64| {
+                        let changes =
+                            (n - 1).clamp(0, 5) + (n - colour - 1).div_euclid(3).clamp(0, 6);
+                        let luma = if changes % 2 == 0 { 199 } else { 82 };
+                        let cr = if n >= colour { 134 } else { 128 };
+                        make_ycbcr_frame(format, n, time_base, |_, _| (luma, 128, cr))
+                    })
+                    .collect();
+                let clip = format!("width {width}, first colour at {colour}");
+                let (direct, batched, longest) =
+                    run_direct_and_in_ranges(format, &frames, from_ref(&(0..frames.len())));
+                let itu_r = direct.result(RuleSetId::ItuRBt1702).expect("ITU-R");
+                assert_eq!(itu_r.verdict, Verdict::Pass, "{clip}");
+                assert!(longest[0] >= 15, "{clip}: {longest:?}");
+                assert_eq!(batched, direct, "{clip}");
+            }
+        }
     }
 
     #[test]

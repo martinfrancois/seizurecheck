@@ -108,6 +108,31 @@ separately. Each invocation of the test binary starts with an empty cache. When 
 needs the complete local check before a push, run it with `ci/run`.
 [Local CI and platforms](local-ci.md) lists the hosted checks.
 
+## Random clips against every way of analysing them
+
+The analysis has fast paths that must not change a result: batches, runs that rule sets share, bit
+slices, tables. A test compares them on random clips that
+`tests/agreement/scenes.rs` of the core crate makes from a seed. Each clip is made of scenes, such
+as grey openings, still pictures, flashes, ramps, cuts, fades and gaps in time.
+
+- `tests/agreement.rs` compares the complete result of each rule set across the ways: alone or
+  with the others, one frame at a time, in batches, and as the command does it.
+
+For a change to how frames are detected or counted, run many more clips, with seeds nobody used
+before, in debug and in release:
+
+```console
+SEIZURECHECK_SEEDS=20000..30000 ci/run cargo test --release -p seizurecheck-core -- --ignored many_random_scenes
+```
+
+A new fast path needs a check that a fault in it fails this test. Put the fault in, see
+the test fail, and change the scenes when it doesn't. When the scenes still miss it, or show it in
+fewer than one of a hundred clips, add a fixed clip next to the code, as in
+`src/analysis/batch_all6.rs`.
+
+`crates/seizurecheck-decode/tests/footage_agreement.rs` compares the ways on the files in the
+directories that `SEIZURECHECK_FOOTAGE` and `SEIZURECHECK_BROADCASTS` name.
+
 ## Reference disagreements
 
 When an actual result differs from a reference expectation, preserve the original expected data

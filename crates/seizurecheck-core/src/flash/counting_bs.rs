@@ -6432,7 +6432,7 @@ mod tests {
                 Some(EdgeAllowance::TimeAndFrames),
             )
             .compact(&[6], false);
-            bs_ofcom.enable_or_convert_bitsliced(&bands);
+            bs_ofcom.enable_or_convert_bitsliced(&bands, 1);
             let mut bs_direct = BitSlicedBand::new(pixels);
             bs_direct.begin_batch_frames(1, 23, 1);
 
