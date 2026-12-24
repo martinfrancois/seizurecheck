@@ -641,23 +641,19 @@ pub(crate) fn pre_scan_bound_single(
     let ([bounds], [clean]) = if least_pairs == 0 {
         let mut fallback_u32 = Vec::new();
         let plane_u32 = plane.oracle.materialize_into(&mut fallback_u32);
-        (
-            [(
-                scan::covered_pixels_bounded(
-                    plane_u32,
-                    width,
-                    critical,
-                    band,
-                    least_pairs,
-                    cov_block_ranges,
-                    bands,
-                    bound_lines,
-                    exceeds,
-                ),
-                false,
-            )],
-            [None],
-        )
+        let [covered] = scan::covered_pixels_bounded(
+            plane_u32,
+            width,
+            [critical],
+            None,
+            band,
+            least_pairs,
+            cov_block_ranges,
+            bands,
+            bound_lines,
+            exceeds,
+        );
+        ([(covered, false)], [None])
     } else {
         scan::covered_union(
             plane,
@@ -765,23 +761,19 @@ pub(crate) fn exact_dropped_for_stage(
     let ([bounds], _) = if least_pairs == 0 {
         let mut fallback_u32 = Vec::new();
         let plane_u32 = plane.oracle.materialize_into(&mut fallback_u32);
-        (
-            [(
-                scan::covered_pixels_bounded(
-                    plane_u32,
-                    width,
-                    critical,
-                    band,
-                    least_pairs,
-                    cov_block_ranges,
-                    bands,
-                    bound_lines,
-                    exceeds,
-                ),
-                false,
-            )],
-            [None],
-        )
+        let [covered] = scan::covered_pixels_bounded(
+            plane_u32,
+            width,
+            [critical],
+            None,
+            band,
+            least_pairs,
+            cov_block_ranges,
+            bands,
+            bound_lines,
+            exceeds,
+        );
+        ([(covered, false)], [None])
     } else {
         scan::covered_union(
             plane,
@@ -1308,12 +1300,11 @@ pub(crate) fn pre_scan_bound_pair(
     let ((cov_a, cov_b), [clean_a, clean_b]) = if least_pairs == 0 {
         let mut fallback_u32 = Vec::new();
         let plane_u32 = plane.oracle.materialize_into(&mut fallback_u32);
-        let (a, b) = scan::covered_pixels_bounded_pair(
+        let [a, b] = scan::covered_pixels_bounded(
             plane_u32,
             width,
-            crit_a,
-            crit_b,
-            cutoff,
+            [crit_a, crit_b],
+            Some(cutoff),
             band,
             least_pairs,
             cov_block_ranges,
@@ -2046,10 +2037,11 @@ impl PatternDetector {
         let projection = Projection::find(lum, self.width, &self.band);
         let plane = projection.map_or(lum, |p| p.apply(lum, bands, &mut staging.dot_rows));
         let cov_block_ranges = projection.is_none().then_some(block_ranges.as_slice());
-        let covered_bounds = scan::covered_pixels_bounded(
+        let [covered_bounds] = scan::covered_pixels_bounded(
             plane,
             self.width,
-            critical,
+            [critical],
+            None,
             &self.band,
             self.key.least_pairs,
             cov_block_ranges,
@@ -2114,12 +2106,11 @@ impl PatternDetector {
         let projection = Projection::find(lum, first.width, &first.band);
         let plane = projection.map_or(lum, |p| p.apply(lum, bands, &mut staging.dot_rows));
         let cov_block_ranges = projection.is_none().then_some(block_ranges.as_slice());
-        let (cov_a, cov_b) = scan::covered_pixels_bounded_pair(
+        let [cov_a, cov_b] = scan::covered_pixels_bounded(
             plane,
             first.width,
-            crit_a,
-            crit_b,
-            cutoff,
+            [crit_a, crit_b],
+            Some(cutoff),
             &first.band,
             first.key.least_pairs,
             cov_block_ranges,
