@@ -1134,8 +1134,7 @@ log field-order-changes.m2v
 cat "$scratch/tff.m2v" "$scratch/bff.m2v" >"$media/field-order-changes.m2v"
 # The size and the pixel format change the same way in H.264, which FFmpeg decodes to frames
 # that show the change, for the check of each frame against the first. The colour tags go from
-# one stated set to another, and the decoder refuses the second sequence parameter set, see the
-# section on sets that describe the colours in different ways.
+# one stated set to another, which the decoder reads.
 encode "$scratch/large.h264" yuv420p 64x32 3 "${x264[@]}" -f h264
 encode "$scratch/small.h264" yuv420p 16x8 3 "${x264[@]}" -f h264
 encode "$scratch/422.h264" yuv422p 16x8 3 "${x264[@]}" -f h264
@@ -1148,6 +1147,11 @@ for parts in "large small size-changes" "small 422 pixel-format-changes" \
   log "$name.h264"
   cat "$scratch/$first_part.h264" "$scratch/$last_part.h264" >"$media/$name.h264"
 done
+# Matroska states the colours of the first part for the whole video. FFmpeg looks at so few bytes that it
+# finds those of the first part alone.
+log colour-changes-under-container-colours.mkv
+ff -probesize 1000 -fflags +genpts -i "$media/colour-changes.h264" -map_metadata -1 -c copy -fflags +bitexact \
+  "$media/colour-changes-under-container-colours.mkv"
 # The picture size changes partway, as in the recording of a live stream whose quality is switched. The
 # whole picture changes between black and grey in each frame, at 10 frames a second, so four frames of
 # one size have three transitions, which every rule set passes, and eight frames have seven, which
@@ -1303,6 +1307,30 @@ for part in "block lt(abs(X-180)\\,65)*lt(abs(Y-320)\\,65)" \
 done
 log h264-landscape-black.h264
 part_of_a_size "$media/h264-landscape-black.h264" 640x360 16 ",setsar=1/1,$bt709" "${two_seconds[@]}"
+# Parts of videos whose colours change, which the tests join: flashes between black and grey, a flash of a red
+# that is saturated in the primaries of 525 lines and not in those of BT.709, one of a red for which it is the
+# other way round, with 1.5 seconds without a change on either side, and still pictures. Each red has the luminance of
+# the blue or green next to it.
+# Arguments: output file, tags, luma, Cb, Cr, how many frames.
+part_in_colours() {
+  log "$1"
+  ff -f lavfi -i "color=s=64x48:r=10" -frames:v "$6" -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -flags:v +bitexact -vf "format=yuv444p,geq=lum='$3':cb='$4':cr='$5',setsar=1/1,$2" "${x264[@]}" \
+    -f h264 "$media/$1"
+}
+bt601="$(tags tv smpte170m smpte170m smpte170m)"
+odd="if(mod(N\\,2)"
+between="if(between(N\\,15\\,34)*mod(N\\,2)"
+log h264-bt601-landscape-black.h264
+part_of_a_size "$media/h264-bt601-landscape-black.h264" 640x360 16 ",setsar=1/1,$bt601" "${two_seconds[@]}"
+part_in_colours h264-bt601-flash-of-grey.h264 "$bt601" "$flashes" 128 128 4
+part_in_colours h264-bt709-flash-of-grey.h264 "$bt709" "$flashes" 128 128 4
+part_in_colours h264-bt601-flash-of-red.h264 "$bt601" "$odd\\,108\\,98)" "$odd\\,128\\,120)" "$odd\\,194\\,82)" 20
+part_in_colours h264-bt709-flash-of-red-between-stills.h264 "$bt709" "$between\\,111\\,121)" \
+  "$between\\,128\\,168)" "$between\\,191\\,88)" 50
+part_in_colours h264-bt601-still.h264 "$bt601" 98 120 82 20
+part_in_colours h264-bt709-still.h264 "$bt709" 121 168 88 20
+part_in_colours h264-bt2020-pq-still.h264 "$(tags tv bt2020 smpte2084 bt2020nc)" 98 128 128 4
 # MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
 # meaning. The decoder must refuse it by that number.
 log mpeg2-primaries-number-200.m2v
@@ -3341,6 +3369,10 @@ encode "$scratch/full-range.h264" yuv420p 16x8 3 -vf setparams=range=pc "${x264[
 x265=(-c:v libx265 -preset medium -x265-params "$x265_run:lossless=1" -f hevc)
 encode "$scratch/no-description.hevc" yuv420p 64x32 3 "${x265[@]}"
 encode "$scratch/description.hevc" yuv420p 64x32 3 -vf "$bt709" "${x265[@]}"
+# These two each state their colours, and their pictures are decoded in another order than shown.
+bt601="$(tags tv smpte170m smpte170m smpte170m)"
+encode "$scratch/bt709-b-pictures.hevc" yuv420p 64x32 4 -vf "$bt709" "${x265[@]}" -bf 2
+encode "$scratch/bt601-b-pictures.hevc" yuv420p 64x32 4 -vf "$bt601" "${x265[@]}" -bf 2
 for parts in \
   "no-description description h264 unproven-colour-description-after-none" \
   "description no-description h264 unproven-no-colour-description-after-one" \
@@ -3348,7 +3380,8 @@ for parts in \
   "description description h264 colour-description-twice" \
   "no-description description hevc unproven-colour-description-after-none" \
   "description no-description hevc unproven-no-colour-description-after-one" \
-  "description description hevc colour-description-twice"; do
+  "description description hevc colour-description-twice" \
+  "bt709-b-pictures bt601-b-pictures hevc colour-changes"; do
   read -r first_part last_part codec name <<<"$parts"
   log "$name.$codec"
   cat "$scratch/$first_part.$codec" "$scratch/$last_part.$codec" >"$media/$name.$codec"
@@ -3472,18 +3505,20 @@ joined() {
 encode "$scratch/no-description.obu" yuv420p 64x32 3 "${av1[@]}" "${av1_at_25[@]}" -f obu
 encode "$scratch/description.obu" yuv420p 64x32 3 -vf "$bt709" "${av1[@]}" "${av1_at_25[@]}" \
   -f obu
+encode "$scratch/bt601.obu" yuv420p 64x32 3 -vf "$bt601" "${av1[@]}" "${av1_at_25[@]}" -f obu
 for parts in \
   "no-description description unproven-colour-description-after-none" \
   "description no-description unproven-no-colour-description-after-one" \
-  "description description colour-description-twice"; do
+  "description description colour-description-twice" \
+  "description bt601 colour-changes"; do
   read -r first_part last_part name <<<"$parts"
   log "$name.obu"
   cat "$scratch/$first_part.obu" "$scratch/$last_part.obu" >"$media/$name.obu"
 done
 # FFmpeg's MPEG-4 encoder writes a visual object header without a video signal type before
-# every frame. The copy with one has each rewritten: video format 5, the narrow range, and
-# primaries, transfer function and matrix 1, then the stuffing to the next byte (ISO/IEC
-# 14496-2, 6.2.2).
+# every frame. The copies with one have each rewritten: video format 5, the narrow range, and
+# primaries, transfer function and matrix 1, or 6 each, then the stuffing to the next byte
+# (ISO/IEC 14496-2, 6.2.2).
 encode "$scratch/no-description.m4v" yuv420p 64x32 3 -c:v mpeg4 -q:v 4 -f m4v
 hex=$(hex_of "$scratch/no-description.m4v")
 without=${hex//000001b58913/}
@@ -3491,12 +3526,16 @@ if [ "${hex:0:22}" != "000001b001000001b58913" ] || [ "${without//000001b5/}" !=
   echo "the MPEG-4 encoder wrote another visual object header than the one rewritten" >&2
   exit 1
 fi
-hex=${hex//000001b58913/000001b5891d4040405f}
-# shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
-printf "$(printf '%s' "$hex" | sed 's/../\\x&/g')" >"$scratch/description.m4v"
+for part in "description 1d4040405f" "bt601 1d4181819f"; do
+  read -r name signal_type <<<"$part"
+  # shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
+  printf "$(printf '%s' "${hex//000001b58913/000001b589$signal_type}" | sed 's/../\\x&/g')" \
+    >"$scratch/$name.m4v"
+done
 joined description.m4v no-description.m4v "$media/unproven-no-colour-description-after-one.avi"
 joined no-description.m4v description.m4v "$media/unproven-colour-description-after-none.avi"
 joined description.m4v description.m4v "$media/colour-description-twice.avi"
+joined description.m4v bt601.m4v "$media/colour-changes.avi"
 # Frames before the first visual object header take the tags a later one states.
 hex=$(hex_of "$scratch/no-description.m4v")
 # shellcheck disable=SC2059 # the format string is hexadecimal escapes of the bytes
@@ -4927,6 +4966,10 @@ with_a_box_in_the_sample_entry "$scratch/display-p3.mov" \
   "00 00 00 12 63 6f 6c 72 6e 63 6c 63 00 01 00 01 00 01" "$name.mov"
 mv "$media/$name.mov" "$scratch/$name.mov"
 with_a_sample_entry_in_the_header "$scratch/display-p3.mov" "$scratch/$name.mov" "$name"
+# H.264 without colour tags from 480 to 720 lines, where the height decides the matrix and the profile the rest.
+ff -r 10 -i "$media/h264-untagged-picture-grows-to-hd.h264" -c copy -map_metadata -1 -fflags +bitexact \
+  "$scratch/grows-to-hd.mov"
+with_a_profile_in_the_track "$scratch/grows-to-hd.mov" DisplayP3-v4 h264-icc-display-p3-grows-to-hd.mov
 # FFmpeg gives such a picture the profile of the track.
 ff -framerate 25 -f image2 -c:v mjpeg -i "$scratch/part-missing-%d.jpg" -c copy -map_metadata -1 \
   -fflags +bitexact "$scratch/part-missing.mov"

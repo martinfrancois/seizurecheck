@@ -334,35 +334,10 @@ fn a_picture_of_another_shape_stands_in_black_or_fills_the_frame() {
 }
 
 #[test]
-fn a_height_that_changes_the_colours_of_an_untagged_video_ends_the_decoding() {
-    let name = "h264-untagged-picture-grows-to-hd.h264";
-    let message = "the picture size of a video without full colour tags, and with it the colours it \
-                   is read in, changes within the video: it is 32 by 480 in one picture and 48 by \
-                   720 at frame 5";
-    // The colours are those of the first picture, whatever size the frames have.
-    let larger = at_size(name, size(48, 720)).expect("the file opens");
-    for video in [
-        VideoFile::open(fixture(name)).expect("the file opens"),
-        larger,
-    ] {
-        let results: Vec<_> = video.collect();
-        assert_eq!(results.len(), 5);
-        assert!(results[..4].iter().all(Result::is_ok));
-        let error = results[4]
-            .as_ref()
-            .expect_err("the fifth picture is refused");
-        assert!(error.to_string().starts_with(message), "{error}");
-    }
-}
-
-#[test]
-fn a_height_that_changes_the_colours_is_named_where_the_shape_changes_too() {
+fn a_shape_that_changes_is_named_where_the_height_changes_the_colours_too() {
     let (before, error) = error_of("h264-untagged-picture-changes-shape-from-hd.h264");
     assert_eq!(before, 4, "{error}");
-    let message = "the picture size of a video without full colour tags, and with it the colours it \
-                   is read in, changes within the video: it is 48 by 720 in one picture and 64 by 48 \
-                   at frame 5";
-    assert!(error.to_string().starts_with(message), "{error}");
+    assert!(matches!(error, DecodeError::ShapeChanges { .. }), "{error}");
 }
 
 #[test]

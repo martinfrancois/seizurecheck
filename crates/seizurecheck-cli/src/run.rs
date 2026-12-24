@@ -29,6 +29,7 @@ use seizurecheck_report::{
 };
 use sha3::{Digest as _, Sha3_256};
 
+use crate::colours;
 use crate::decoder;
 use crate::displays;
 use crate::mapping::{self, Clock, Entry};
@@ -854,6 +855,7 @@ fn check_using(
         return Err(NoVerdict::still(path));
     }
     let (file_read, notes, kept_frame) = (read.decoded, read.notes, read.map_frame);
+    let colours = read.colours;
     if let Some(reason) = check
         .positions
         .and_then(|_| time_range::Positions::rate_not_kept(&info, &notes))
@@ -1130,7 +1132,7 @@ fn check_using(
         }
     }
     progress.step("finishing analysis", 85);
-    let Some(analysis) = file_read
+    let Some(mut analysis) = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::analysis(path, &error))?
     else {
@@ -1147,13 +1149,17 @@ fn check_using(
         );
     };
     memory::reclaim_heap();
-    // Every later reading of a video whose picture sizes change says so, and so never seeks past the headers of a
-    // part. The replay above may do so: it compares each frame with the one analysed before.
+    // Every later reading of a video whose colours or picture sizes change says so, and so never seeks past the
+    // headers of a part. The replay above may do so: it compares each frame with the one analysed before.
     let options = Options {
+        colours: colours.as_ref().map(|_| analysis.format.colour),
         sizes_change: notes.enlarged_frames.is_some() || notes.pixels_made_square.is_some(),
         ..options.clone()
     };
-    let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
+    if let Some(parts) = &colours {
+        parts.keep_own(&mut analysis);
+    }
+    let decided = every_interpretation(&info, &notes, &options, file_read.clock, colours.as_ref());
     let range_end = check.time_range.and_then(TimeRange::to);
     let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
         .map_err(NoVerdict::run)?;
@@ -1163,34 +1169,29 @@ fn check_using(
     // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
     let stated_transfer = analysis.format.colour.transfer;
     let one_display = displays::other_displays(stated_transfer, info.png_gamma_tag).is_empty();
+    let found = colours::Found::in_reading(&analysis, colours.as_ref());
+    let two_kinds_of_frame = other_reading.is_some();
     let main_entries = on_every_display(
         measured,
         &options,
         &info,
         progress,
         available,
+        &found,
         stated_entries,
     )?;
-    let in_other_frames = other_reading
-        .map(|reading| measure_other_frames(check, reading, &info, progress, available))
-        .transpose()?;
-    // One report joins both readings, so both have to hold every frame.
-    if let Some(other) = &in_other_frames
-        && other.analysis.frames != analysis.frames
+    let mut frame_entries = main_entries.clone();
+    let mut again = Vec::new();
+    for (reading, stage) in
+        further_readings(measured, &options, other_reading, &info, colours.as_ref())
     {
-        return Err(NoVerdict::unfinished(
-            path,
-            format!(
-                "it gave {} frames when it was read first and {} when it was read again",
-                analysis.frames, other.analysis.frames
-            ),
-        ));
+        let other = measure_reading(check, reading, &info, progress, available, stage)?;
+        check_the_same_frames(path, &found, &other)?;
+        let before = shapes::listed_before(&frame_entries, &other.entries);
+        frame_entries = shapes::joined(&check.rule_sets, frame_entries, &other.entries)
+            .map_err(NoVerdict::run)?;
+        again.push((other, before));
     }
-    let frame_entries = shapes::in_order(
-        &check.rule_sets,
-        main_entries.clone(),
-        in_other_frames.as_ref().map_or(&[], |other| &other.entries),
-    );
     let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
     let waiting = pictures.waiting().clone();
     let mut pictures = Some(pictures);
@@ -1227,14 +1228,14 @@ fn check_using(
     // stills are missing), Report::new, JSON serialization, and HTML streaming.
     if !is_interlaced {
         if check.pictures {
-            let wanted =
-                wanted_stills(&main_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+            let none_before = vec![0; main_entries.len()];
+            let wanted = wanted_stills(&main_entries, &none_before, file_read.clock)
+                .map_err(NoVerdict::run)?;
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
-            let plan = marks::plan(&analysis, &main_entries, one_display);
-            let no_more_reads = pics.finish_and_check_all(&wanted)
-                && !plan.reads_the_file()
-                && in_other_frames.is_none();
+            let plan = marks::plan(&analysis, &main_entries, &none_before, one_display);
+            let no_more_reads =
+                pics.finish_and_check_all(&wanted) && !plan.reads_the_file() && again.is_empty();
             if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1252,9 +1253,9 @@ fn check_using(
                 check.threads,
             )?;
             marks = plan.carry_out(&marks_source, &analysis, progress);
-            if let Some(other) = &in_other_frames {
+            for (other, before) in &again {
                 let wanted =
-                    wanted_stills(&other.entries, None, other.clock).map_err(NoVerdict::run)?;
+                    wanted_stills(&other.entries, before, other.clock).map_err(NoVerdict::run)?;
                 wants_stills |= !wanted.is_empty();
                 stills.extend(stills::read_encoded(
                     path,
@@ -1270,7 +1271,7 @@ fn check_using(
                     ..marks_source
                 };
                 marks.extend(
-                    marks::plan(&other.analysis, &other.entries, one_display).carry_out(
+                    marks::plan(&other.analysis, &other.entries, before, one_display).carry_out(
                         &source,
                         &other.analysis,
                         progress,
@@ -1353,8 +1354,9 @@ fn check_using(
         let left = memory::left(check.most_memory);
         waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
         progress.step("reading still frames", 93);
+        let none_before = vec![0; frame_entries.len()];
         let wanted =
-            wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+            wanted_stills(&frame_entries, &none_before, file_read.clock).map_err(NoVerdict::run)?;
         wants_stills = !wanted.is_empty();
         stills = stills::read_encoded_with_cache(
             path,
@@ -1366,7 +1368,8 @@ fn check_using(
             check.threads,
         )?;
         if let FieldMeasurement::Measured(fields) = &fields {
-            let wanted = wanted_stills(&fields.entries, Some(&frame_entries), fields.decoded.clock)
+            let before = shapes::listed_before(&frame_entries, &fields.entries);
+            let wanted = wanted_stills(&fields.entries, &before, fields.decoded.clock)
                 .map_err(NoVerdict::run)?;
             wants_stills |= !wanted.is_empty();
             progress.step("reading field stills", 94);
@@ -1380,7 +1383,7 @@ fn check_using(
                 check.threads,
             )?);
         }
-        marks = marks::plan(&analysis, &frame_entries, one_display).carry_out(
+        marks = marks::plan(&analysis, &frame_entries, &none_before, one_display).carry_out(
             &marks_source,
             &analysis,
             progress,
@@ -1394,7 +1397,7 @@ fn check_using(
     // Pictures that were given up leave the maps without one.
     let map_frame = match (stills.first(), kept_frame) {
         // A map lies in the frames its rule set measured, and one picture can't show both kinds.
-        _ if in_other_frames.is_some() => None,
+        _ if two_kinds_of_frame => None,
         (Some(still), _) => still
             .data
             .to_validated_uri()
@@ -1900,11 +1903,40 @@ impl FieldMeasurement {
     }
 }
 
+/// Fails where another reading of the file did not find what the `first` one did. One report joins the
+/// two, so each has to hold every frame and every change of the colours.
+fn check_the_same_frames(
+    path: &Path,
+    first: &colours::Found,
+    again: &MeasuredAgain,
+) -> Result<(), NoVerdict> {
+    let other = colours::Found::in_reading(&again.analysis, again.colours.as_ref());
+    if other.frames != first.frames {
+        return Err(NoVerdict::unfinished(
+            path,
+            format!(
+                "it gave {} frames when it was read first and {} when it was read again",
+                first.frames, other.frames
+            ),
+        ));
+    }
+    if first.has_the_changes_of(&other) {
+        Ok(())
+    } else {
+        Err(NoVerdict::unfinished(
+            path,
+            "its colours changed at other times when it was read again",
+        ))
+    }
+}
+
 /// The frames of a file measured another time.
 struct MeasuredAgain {
     /// How the file was read.
     options: Options,
     analysis: Analysis,
+    /// The parts of a video whose colours change.
+    colours: Option<colours::Parts>,
     clock: Clock,
     /// What the rule sets measured again say.
     entries: Vec<Entry>,
@@ -1946,35 +1978,95 @@ fn measure_again(
     if let Some(error) = read.refused {
         return Err(NoVerdict::unfinished(path, error));
     }
-    let analysis = read
+    let mut analysis = read
         .decoded
         .finish(analyzer)
         .map_err(|error| NoVerdict::analysis(path, &error))?
         .expect("an analysis on one thread measures patterns in full detail");
+    if let Some(parts) = &read.colours {
+        parts.keep_own(&mut analysis);
+    }
     let clock = read.decoded.clock;
     let entries = mapping::entries(
         &analysis,
         clock,
-        &decoder::interpretations(info, &read.notes, &options, clock),
+        &every_interpretation(info, &read.notes, &options, clock, read.colours.as_ref()),
         check.time_range.and_then(TimeRange::to),
     )
     .map_err(NoVerdict::run)?;
     Ok(MeasuredAgain {
         options,
         analysis,
+        colours: read.colours,
         clock,
         entries,
     })
 }
 
+/// What the decoder had to decide for the frames, as each result of the report lists it.
+fn every_interpretation(
+    info: &VideoInfo,
+    notes: &Notes,
+    options: &Options,
+    clock: Clock,
+    colours: Option<&colours::Parts>,
+) -> Vec<report::Interpretation> {
+    let mut decided = decoder::interpretations(info, notes, options, clock);
+    decided.extend(colours.and_then(|parts| parts.interpretation(clock)));
+    decided
+}
+
+/// The readings after the first, whose rule sets are those of `measured` and which read the file as
+/// `options` say, each with what the progress line says meanwhile. `other` has the rule sets that need the
+/// pictures in other frames. In a video whose colours change, both are repeated in each other colour
+/// description.
+fn further_readings(
+    measured: &Check,
+    options: &Options,
+    other: Option<shapes::Reading>,
+    info: &VideoInfo,
+    colours: Option<&colours::Parts>,
+) -> Vec<(shapes::Reading, &'static str)> {
+    let descriptions = colours.map_or_else(Vec::new, |parts| parts.others(info.format.colour));
+    let in_colours = |colour, rule_sets: &[RuleSet], options: &Options| {
+        let reading = shapes::Reading {
+            rule_sets: rule_sets.to_vec(),
+            options: Options {
+                colours: Some(colour),
+                ..options.clone()
+            },
+        };
+        (reading, "analysing in the colours of another part")
+    };
+    let mut readings: Vec<_> = descriptions
+        .into_iter()
+        .flat_map(|colour| {
+            let first = in_colours(colour, &measured.rule_sets, options);
+            let second = other
+                .as_ref()
+                .map(|other| in_colours(colour, &other.rule_sets, &other.options));
+            std::iter::once(first).chain(second)
+        })
+        .collect();
+    if let Some(mut other) = other {
+        // It names the colours of the first picture too, so its stills are never read with a seek past the
+        // headers of a part.
+        other.options.colours = colours.map(|_| info.format.colour);
+        readings.insert(0, (other, "analysing each shape as the screen shows it"));
+    }
+    readings
+}
+
 /// `stated`, what the rule sets of `check` say of the file with the file's own transfer function,
-/// together with what they say of it on each other display it is measured on.
+/// together with what they say of it on each other display it is measured on. Each of those readings has to
+/// find what the first one `found`.
 fn on_every_display(
     check: &Check,
     options: &Options,
     info: &VideoInfo,
     progress: &dyn Progress,
     available_memory: Option<u64>,
+    found: &colours::Found,
     stated: Vec<Entry>,
 ) -> Result<Vec<Entry>, NoVerdict> {
     let transfer = info.format.colour.transfer;
@@ -1987,18 +2079,15 @@ fn on_every_display(
         if rule_sets.is_empty() {
             continue;
         }
-        let again = Check {
-            rule_sets,
-            margins: None,
-            ..check.clone()
-        };
+        let again = check.of_the_same_frames(rule_sets);
         let options = Options {
             transfer: Some(display),
             ..options.clone()
         };
         let stage = displays::pass_label(display);
-        others
-            .push(measure_again(&again, options, info, progress, available_memory, stage)?.entries);
+        let measured = measure_again(&again, options, info, progress, available_memory, stage)?;
+        check_the_same_frames(&check.file, &found.on_display(display), &measured)?;
+        others.push(measured.entries);
     }
     if others.is_empty() {
         return Ok(stated);
@@ -2006,14 +2095,15 @@ fn on_every_display(
     displays::combined(&stated, &others).map_err(NoVerdict::run)
 }
 
-/// Measures the rule sets of `reading`, which need the pictures of the file in other frames than the
-/// rest of `check`. Why: [`shapes`].
-fn measure_other_frames(
+/// Measures the file as `reading` reads it, on every display, over the time range of `check`. `stage` is
+/// what the progress line says meanwhile.
+fn measure_reading(
     check: &Check,
     reading: shapes::Reading,
     info: &VideoInfo,
     progress: &dyn Progress,
     available_memory: Option<u64>,
+    stage: &'static str,
 ) -> Result<MeasuredAgain, NoVerdict> {
     let check = check.of_the_same_frames(reading.rule_sets);
     let mut measured = measure_again(
@@ -2022,15 +2112,17 @@ fn measure_other_frames(
         info,
         progress,
         available_memory,
-        "analysing each shape as the screen shows it",
+        stage,
     )?;
     let stated = std::mem::take(&mut measured.entries);
+    let found = colours::Found::in_reading(&measured.analysis, measured.colours.as_ref());
     measured.entries = on_every_display(
         &check,
         &measured.options,
         info,
         progress,
         available_memory,
+        &found,
         stated,
     )?;
     Ok(measured)
@@ -2513,6 +2605,11 @@ fn decode(
         };
     }
     Ok(Read {
+        colours: colours::Parts::of(
+            video.colour_parts(),
+            (offers.first_read.unwrap_or(offers.first), offers.last),
+            video.info().format.colour,
+        ),
         decoded: offers.decoded(
             video.end(),
             mapping::Grid::of(&notes, video.info().start_timecode.as_ref()),
@@ -2530,6 +2627,8 @@ fn decode(
 struct Read {
     decoded: Decoded,
     notes: Notes,
+    /// The parts of a video whose colours change, among the frames the analysis read.
+    colours: Option<colours::Parts>,
     /// The state of the field model, when it prepared the frames.
     presentation: Option<PresentationState>,
     /// Whether the analysis was offered a single frame, which is no video.
@@ -2824,19 +2923,16 @@ fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
 /// `docs/adr/0454-a-failure-shows-its-first-and-its-last-frame.md`.
 fn wanted_stills(
     entries: &[Entry],
-    frames_before: Option<&[Entry]>,
+    before: &[usize],
     clock: Clock,
 ) -> Result<Vec<Wanted>, mapping::MappingError> {
     let mut wanted = Vec::new();
-    for (position, entry) in entries.iter().enumerate() {
-        let offset = frames_before
-            .and_then(|before| before.get(position))
-            .map_or(0, |before| before.result.failures.len());
+    for (entry, before) in entries.iter().zip(before) {
         for (index, still) in entry.stills.iter().enumerate() {
             for frame in frames_shown(still) {
                 wanted.push(Wanted {
                     rule_set: entry.result.id.clone(),
-                    failure: offset + index,
+                    failure: before + index,
                     frame,
                     time: clock.time(frame.timestamp)?,
                     outline: still.outline,
@@ -2978,6 +3074,47 @@ mod tests {
             .expect("the fixture opens")
             .info()
             .clone()
+    }
+
+    #[test]
+    fn every_further_reading_names_its_colours_where_they_change() {
+        use seizurecheck_core::colour::{ColourDescription, Range};
+        use seizurecheck_core::frame::{TimeBase, Timestamp};
+        use seizurecheck_decode::ColourPart;
+
+        let info = fixture_info("colour-changes.h264");
+        let first = info.format.colour;
+        let another = ColourDescription {
+            range: Range::Full,
+            ..first
+        };
+        let at = |pts| Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        let parts = [(first, 0), (another, 10)].map(|(colour, pts)| ColourPart {
+            colour,
+            first: at(pts),
+        });
+        let check = whole_file(None, 1);
+        let other = || {
+            Some(crate::shapes::Reading {
+                rule_sets: check.rule_sets.clone(),
+                options: super::Options::default(),
+            })
+        };
+        let colours_of = |parts: Option<&super::colours::Parts>| -> Vec<_> {
+            super::further_readings(&check, &super::Options::default(), other(), &info, parts)
+                .into_iter()
+                .map(|(reading, _)| reading.options.colours)
+                .collect()
+        };
+        let parts = super::colours::Parts::of(&parts, (at(0), at(20)), first);
+        assert_eq!(
+            colours_of(parts.as_ref()),
+            [Some(first), Some(another), Some(another)]
+        );
+        assert_eq!(colours_of(None), [None]);
     }
 
     #[test]

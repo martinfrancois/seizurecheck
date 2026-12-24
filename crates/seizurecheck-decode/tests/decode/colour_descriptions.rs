@@ -1,9 +1,13 @@
 //! Streams whose headers describe the colours in different ways: the sequence parameter sets of
 //! H.264 and HEVC, the sequence headers of AV1, the visual object headers of MPEG-4 Part 2, the
 //! colour chunks of PNG pictures and the range comment of Motion JPEG pictures. FFmpeg can give a
-//! frame the colour tags of another header than its own, so such a stream gets no verdict. Why:
+//! frame the colour tags of another header than its own, so such a stream gets no verdict. H.264, HEVC,
+//! AV1 and MPEG-4 Part 2 headers that each state every number in which they differ are the exception, which
+//! the tests of `colour_changes` hold. Why:
 //! `docs/adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md`
-//! and `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
+//! and `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`,
+//! and for the exception
+//! `docs/adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md`.
 //! A container that states other colours than its stream gets no verdict either, because players
 //! differ in which of the two they show.
 
@@ -31,12 +35,6 @@ fn sets_that_describe_the_colours_differently_are_not_read() {
             "H.264",
             "none",
             "full range and no colours",
-        ),
-        (
-            "colour-changes.h264",
-            "H.264",
-            "narrow range, primaries 1, transfer function 1, matrix 1",
-            "narrow range, primaries 6, transfer function 6, matrix 6",
         ),
         // x265 writes a video signal type without colours where none are stated.
         (

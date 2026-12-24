@@ -16,6 +16,10 @@ Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-f
 two PNG pictures describe the colours alike only when their colour chunks also stand on the
 same side of the picture data.
 
+Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md):
+an AV1 or MPEG-4 Part 2 stream whose headers each state every number in which they differ, with one range, is
+read.
+
 ## Context and Problem Statement
 
 [ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md)

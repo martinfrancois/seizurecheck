@@ -11,6 +11,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0613](0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md),
 which gives a video whose shape changes a verdict.
 
+Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md):
+a progressive video whose colour tags change, or whose height decides its colours and crosses 576 lines, gets a
+verdict.
+
 ## Context and Problem Statement
 
 The picture size of a video can change partway. A recording of a live stream changes size where the player

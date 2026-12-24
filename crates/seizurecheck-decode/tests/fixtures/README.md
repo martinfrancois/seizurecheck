@@ -252,12 +252,15 @@ The script works in three steps.
    flat intra matrix, as a repeated header may.
    `size-changes`, `pixel-format-changes` and `colour-changes` exist as MPEG-2 joins, which the
    decoder refuses at the second sequence header, and as H.264 joins. The frames of the first two
-   show the change. The decoder refuses `colour-changes.h264` at its second sequence parameter
-   set, which describes the colours in another way, and `colour-changes.mov`, a ProRes join,
-   keeps the check of each frame's colour tags against the first. The `unproven-` files that
+   show the change. `colour-changes.h264` goes from BT.709 to BT.601, each stated by its own sequence
+   parameter set, and `colour-changes.hevc`, with pictures decoded in another order than shown,
+   `colour-changes.obu` and `colour-changes.avi`, an MPEG-4 Part 2 stream, do the same in their headers.
+   `colour-changes-under-container-colours.mkv` holds the same stream, and its container
+   states BT.709. `colour-changes.mov`, a ProRes join, is refused at the first picture with other
+   tags. The `unproven-` files that
    name a colour description join two H.264, HEVC or AV1 streams, or two MPEG-4 Part 2 streams
    in AVI, whose headers describe the colours in different ways: none and BT.709 in both
-   orders, and none and a full range alone. The MPEG-4 part with BT.709 has its visual object
+   orders, and none and a full range alone. The MPEG-4 parts with BT.709 and BT.601 have their visual object
    header rewritten, as FFmpeg's encoder writes none with colours. The `unproven-` files that
    name colour chunks join two PNG streams in Matroska, one with a `gAMA` and a `cICP` chunk and
    one without, in both orders. The files that name a `gAMA` chunk are `apng-rgb-8.apng` and
@@ -1321,7 +1324,20 @@ pixel light and eleven dark, that slant by a pixel from row to row, and then a s
 The files whose names start with `h264-portrait-with-a-flash-in-its-` hold two seconds of 360 by 640 pixels, of
 which a part flashes: a block of 129 by 129 pixels, one of 59 by 59, the top 30 %, or a block of 97 by 79 or
 105 by 73 pixels, just under and just over a quarter of the window of WCAG. The tests join them with
-`h264-landscape-black.h264`, two seconds of 640 by 360 black pixels, in both orders.
+`h264-landscape-black.h264`, two seconds of 640 by 360 black pixels, in both orders, and with
+`h264-bt601-landscape-black.h264`, the same in BT.601, which changes the shape and the colours together.
+
+Seven files are parts for videos whose colours change, 64 by 48 pixels at 10 frames per second. The tests join
+them in both orders:
+
+- `h264-bt601-flash-of-grey.h264` and `h264-bt709-flash-of-grey.h264` hold four frames that go from black to grey
+  and back, too few to fail for on their own.
+- `h264-bt601-flash-of-red.h264` goes between two colours of one luminance for two seconds, one of them a red. The red
+  is saturated in the 525-line primaries it is stored in, and not in those of BT.709.
+- `h264-bt709-flash-of-red-between-stills.h264` does so in BT.709 with a red that is not saturated there, and is
+  in the 525-line primaries. A second and a half of still pictures comes before and after it.
+- `h264-bt601-still.h264` and `h264-bt709-still.h264` hold two seconds of one colour, and
+  `h264-bt2020-pq-still.h264` four frames in BT.2020 with the PQ transfer function.
 
 The other files flash in the same way and are refused, most of them at their fifth frame:
 
@@ -1331,8 +1347,12 @@ The other files flash in the same way and are refused, most of them at their fif
   time. It is refused at the size of its last pictures, at its first frame.
 - `h264-interlaced-picture-grows-partway.h264` is interlaced. In
   `vp8-interlaced-track-picture-grows-partway.mkv` only the track says so.
-- `h264-untagged-picture-grows-to-hd.h264` states no colours and goes from 480 to 720 lines.
-  `h264-untagged-picture-changes-shape-from-hd.h264` goes from 48 by 720 to 64 by 48 pixels, another shape.
+- `h264-untagged-picture-grows-to-hd.h264` states no colours and goes from 480 to 720 lines. It is refused at the
+  new size and read at 720 lines, in the colours of either part.
+  `h264-icc-display-p3-grows-to-hd.mov` holds the same pictures and an ICC profile of Display P3, so the two parts
+  differ in the matrix alone.
+  `h264-untagged-picture-changes-shape-from-hd.h264` goes from 48 by 720 to 64 by 48 pixels, which changes the
+  shape and the colours.
 - `mjpeg-larger-pictures-with-a-pixel-shape.mkv` states in the headers of its larger pictures that their
   pixels are twice as wide as high.
 - Four files start with eight large pictures and are refused at the ninth, which is smaller. The fifth to the

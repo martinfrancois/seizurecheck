@@ -5,7 +5,8 @@ use std::fmt;
 
 use crate::pixel_shape;
 use crate::{
-    DecodeError, DisplayMatrix, Notes, Orientation, Rational, Unproved, VideoFile, VideoInfo,
+    ColourPart, DecodeError, DisplayMatrix, Notes, Orientation, Rational, Unproved, VideoFile,
+    VideoInfo,
 };
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameFormat, PlanePool, Timestamp};
 use seizurecheck_core::presentation::{
@@ -209,6 +210,12 @@ impl PresentedVideo {
     #[must_use]
     pub fn notes(&self) -> Notes {
         self.video.notes()
+    }
+
+    /// The parts of the video with one colour description each, as [`VideoFile::colour_parts`].
+    #[must_use]
+    pub fn colour_parts(&self) -> &[ColourPart] {
+        self.video.colour_parts()
     }
 
     /// Snapshot through the last emitted sample, absent for stored-picture measurement. Its

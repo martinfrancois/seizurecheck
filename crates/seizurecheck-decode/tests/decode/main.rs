@@ -15,6 +15,7 @@ mod avi_indexes;
 mod chroma;
 mod coded_alpha;
 mod coefficients;
+mod colour_changes;
 mod colour_descriptions;
 mod constant_luminance;
 mod contradictions;

@@ -1930,6 +1930,7 @@ fn a_flash_in_a_portrait_part_counts_before_and_after_a_landscape_one() {
     let directory = scratch("a_flash_in_a_portrait_part_counts_before_and_after_a_landscape_one");
     let read = |name: &str| fs::read(fixture(name)).expect("read the fixture");
     let landscape = read("h264-landscape-black.h264");
+    let in_other_colours = read("h264-bt601-landscape-black.h264");
     for (part, failing) in [
         ("block", &WINDOWS[..]),
         ("small-block", &[]),
@@ -1940,6 +1941,9 @@ fn a_flash_in_a_portrait_part_counts_before_and_after_a_landscape_one() {
             ("alone", vec![&portrait]),
             ("first", vec![&portrait, &landscape]),
             ("last", vec![&landscape, &portrait]),
+            // The colours change with the shape.
+            ("first in its colours", vec![&portrait, &in_other_colours]),
+            ("last in its colours", vec![&in_other_colours, &portrait]),
         ] {
             let video = directory.join(format!("{part}-{order}.h264"));
             let bytes: Vec<u8> = parts.into_iter().flatten().copied().collect();
@@ -2012,6 +2016,97 @@ fn a_portrait_part_keeps_the_exact_area_limit_of_wcag_beside_a_landscape_one() {
             assert_eq!(entry["verdict"], verdict, "{pixels} {order}: {summary}");
         }
     }
+}
+
+/// The names of the rule sets that fail `parts`, joined to one H.264 stream, with the report and the
+/// summary.
+fn failed_when_joined(directory: &Path, parts: &[&str]) -> (Vec<String>, Value, String) {
+    let video = directory.join(format!("{}.h264", parts.join("-and-")));
+    let bytes: Vec<u8> = parts
+        .iter()
+        .flat_map(|part| fs::read(fixture(&format!("h264-{part}.h264"))).expect("read the part"))
+        .collect();
+    fs::write(&video, bytes).expect("write the video");
+    let (_, report, _, summary) = run(directory, &video, &[]);
+    let failed = report["rule_sets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{parts:?} has rule sets: {summary}"))
+        .iter()
+        .filter(|entry| entry["verdict"] == "fail")
+        .map(|entry| entry["id"].as_str().expect("a name").to_owned())
+        .collect();
+    (failed, report, summary)
+}
+
+/// Seven changes between black and grey in 0.8 seconds fail every rule set, also where the colours of the
+/// video change after the third. Each half passes on its own. Why:
+/// `docs/adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md`.
+#[test]
+fn a_flash_across_a_change_of_the_colours_fails_every_rule_set() {
+    let directory = scratch("a_flash_across_a_change_of_the_colours_fails_every_rule_set");
+    let (sd, hd) = ("bt601-flash-of-grey", "bt709-flash-of-grey");
+    for part in [sd, hd] {
+        let (failed, _, summary) = failed_when_joined(&directory, &[part]);
+        assert_eq!(failed, [""; 0], "{part}: {summary}");
+    }
+    for parts in [[sd, hd], [hd, sd]] {
+        let (failed, report, summary) = failed_when_joined(&directory, &parts);
+        assert_eq!(failed.len(), 6, "{parts:?}: {summary}");
+        for entry in report["rule_sets"].as_array().expect("the rule sets") {
+            let ids: Vec<_> = entry["interpretations"]
+                .as_array()
+                .expect("the interpretations")
+                .iter()
+                .filter(|interpretation| {
+                    interpretation["id"] == "colours-that-change-measured-in-each-description"
+                })
+                .collect();
+            assert_eq!(ids.len(), 1, "{parts:?} {}: {summary}", entry["id"]);
+        }
+    }
+}
+
+/// A red can be saturated in the primaries of its own part and not in those of the other, and the other way
+/// round. Each part counts as it is stored, whichever comes first.
+#[test]
+fn a_part_with_other_colours_gets_the_verdicts_it_has_on_its_own() {
+    let directory = scratch("a_part_with_other_colours_gets_the_verdicts_it_has_on_its_own");
+    for (part, still, fails) in [
+        ("bt601-flash-of-red", "bt709-still", true),
+        ("bt709-flash-of-red-between-stills", "bt601-still", false),
+    ] {
+        let (alone, _, summary) = failed_when_joined(&directory, &[part]);
+        assert_eq!(!alone.is_empty(), fails, "{part}: {summary}");
+        for parts in [[part, still], [still, part]] {
+            let (joined, _, summary) = failed_when_joined(&directory, &parts);
+            assert_eq!(joined, alone, "{parts:?}: {summary}");
+        }
+        // The last second of the second part, with the margin before it.
+        let video = directory.join(format!("{still}-and-{part}.h264"));
+        let range = ["--from", "2.5", "--to", "4"];
+        let (_, report, _, summary) = run(&directory, &video, &range);
+        assert_eq!(failed(&report), alone, "{part}, a range: {summary}");
+    }
+}
+
+/// No conversion bridges two transfer functions, so there is no verdict for any rule set.
+#[test]
+fn a_change_from_sdr_to_pq_gets_no_verdict() {
+    let directory = scratch("a_change_from_sdr_to_pq_gets_no_verdict");
+    let video = directory.join("sdr-then-pq.h264");
+    let bytes = ["h264-bt709-still.h264", "h264-bt2020-pq-still.h264"]
+        .map(|part| fs::read(fixture(part)).expect("read the part"))
+        .concat();
+    fs::write(&video, bytes).expect("write the video");
+
+    let output = seizurecheck([video.as_os_str()]);
+
+    assert_eq!(output.status.code(), Some(2));
+    let message = stderr(&output);
+    assert!(
+        message.contains("the transfer function changes from "),
+        "{message}"
+    );
 }
 
 #[test]

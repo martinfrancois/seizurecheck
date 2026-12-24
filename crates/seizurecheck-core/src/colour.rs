@@ -23,6 +23,21 @@ pub struct ColourDescription {
     pub range: Range,
 }
 
+impl fmt::Display for ColourDescription {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            primaries,
+            transfer,
+            matrix,
+            range,
+        } = self;
+        write!(
+            formatter,
+            "{primaries}, the transfer function {transfer}, {matrix} and {range}"
+        )
+    }
+}
+
 /// The chromaticities of red, green and blue and their reference white.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Primaries {
@@ -39,6 +54,19 @@ pub enum Primaries {
     /// P3 with cinema white at x = 0.314, y = 0.351, H.273 code 11.
     /// This specifies neither a transfer function nor a display luminance.
     P3Cinema,
+}
+
+impl fmt::Display for Primaries {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Bt709 => "the BT.709 primaries",
+            Self::Bt601Line525 => "the BT.601 primaries of 525 lines",
+            Self::Bt601Line625 => "the BT.601 primaries of 625 lines",
+            Self::Bt2020 => "the BT.2020 primaries",
+            Self::P3D65 => "the P3 primaries with a D65 white",
+            Self::P3Cinema => "the P3 primaries with the cinema white",
+        })
+    }
 }
 
 /// The transfer function of the content, grouped by the display it is made for.
@@ -172,6 +200,7 @@ impl fmt::Display for Matrix {
 /// Conversion applies matrix weights to R'G'B' to form Y'. Photometry separately
 /// uses the weights of the primaries on linear light. Some standards give the
 /// same weights for both; FCC here supplies only conversion weights.
+#[derive(Debug)]
 pub(crate) struct LumaWeights {
     pub(crate) red: u32,
     pub(crate) blue: u32,
@@ -225,6 +254,15 @@ pub enum Range {
     Narrow,
     /// Black at 0 and white at the highest code value.
     Full,
+}
+
+impl fmt::Display for Range {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Narrow => "narrow range",
+            Self::Full => "full range",
+        })
+    }
 }
 
 impl Range {

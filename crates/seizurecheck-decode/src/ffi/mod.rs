@@ -1366,18 +1366,21 @@ enum PacketRule {
     /// the frames is not read.
     Theora,
     /// The frame numbers of an H.264 stream show a frame that is missing, its sequence
-    /// parameter sets must describe the colours alike, and every coded video sequence must carry
-    /// the same alternative transfer characteristics message or none.
-    H264(FrameNumbers),
-    /// The sequence parameter sets of an HEVC stream must describe the colours alike, and every
-    /// coded video sequence must carry the same alternative transfer characteristics message or
+    /// parameter sets must describe the colours alike or state each number in which they differ, and
+    /// every coded video sequence must carry the same alternative transfer characteristics message or
     /// none.
+    H264(FrameNumbers),
+    /// The sequence parameter sets of an HEVC stream must describe the colours alike or state each
+    /// number in which they differ, and every coded video sequence must carry the same alternative
+    /// transfer characteristics message or none.
     Hevc(hevc::ColourDescriptions),
     /// FFmpeg must return the pictures of a VVC stream in the order they are shown in.
     Vvc(vvc::PictureOrder),
-    /// The sequence headers of an AV1 stream must describe the colours alike.
+    /// The sequence headers of an AV1 stream must describe the colours alike or state each number in
+    /// which they differ.
     Av1(av1::ColourDescriptions),
-    /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike.
+    /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike or state
+    /// each number in which they differ.
     Mpeg4(mpeg4::ColourDescriptions),
     /// The pictures of a PNG stream must have the same colour chunks, and at most one `gAMA`
     /// chunk, of four bytes, before their data.
@@ -2071,6 +2074,15 @@ impl Source {
             PacketRule::Hevc(descriptions) => descriptions.hlg_over_bt2020(),
             _ => false,
         }
+    }
+
+    /// Whether every header of this codec that states colours is held against the first, so that each frame
+    /// has the tags of its own header while the packets are read in order.
+    pub(crate) fn follows_the_colour_headers(&self) -> bool {
+        matches!(
+            self.decoder.id(),
+            codec::Id::H264 | codec::Id::HEVC | codec::Id::AV1 | codec::Id::MPEG4
+        )
     }
 
     /// How long before the first frame, whose time is `first`, the packets of the video read so

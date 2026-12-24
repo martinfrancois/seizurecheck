@@ -171,7 +171,7 @@ fn one_of_several_streams(info: &VideoInfo) -> Option<Interpretation> {
 
 /// Where frames from `first` to `last` are, for the end of a clause. A time before the first frame
 /// or too large to write leaves the place out, never the note.
-fn place(clock: Clock, first: Timestamp, last: Timestamp) -> String {
+pub fn place(clock: Clock, first: Timestamp, last: Timestamp) -> String {
     let time = |timestamp| {
         let seconds = clock.seconds(timestamp).ok()?;
         Some(Time::new(seconds.numerator(), seconds.denominator()).in_words())
@@ -675,7 +675,12 @@ fn stretched_shapes(info: &VideoInfo) -> Interpretation {
 /// sentences of a report name it by. It decides which pictures the analysis reads, so its
 /// lenient reading needs the file decoded again, which seizurecheck does not do, see
 /// `docs/adr/0165-a-failure-says-which-interpretations-it-rests-on.md`.
-fn interpretation(id: &str, applied_reading: &str, title: String, record: &str) -> Interpretation {
+pub fn interpretation(
+    id: &str,
+    applied_reading: &str,
+    title: String,
+    record: &str,
+) -> Interpretation {
     Interpretation {
         id: id.to_owned(),
         title,

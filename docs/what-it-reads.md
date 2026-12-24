@@ -65,10 +65,19 @@ video gets no verdict where something else changes with the size, or where the s
 - The shape of the picture changes, a pattern rule is selected, and `--screen` with `--distance` or a large
   `--shown-at` puts the limit for wide stripes so low that stretched stripes could pass it.
 - The shape of the picture changes, and the frame that holds every picture would have more than 268,435,455 pixels.
-- The pixel format or the colour tags change, or a video without full colour tags goes from SD to HD,
-  whose height decides its colours ([issue 917](https://github.com/martinfrancois/seizurecheck/issues/917)).
-- The video is interlaced, or it is MPEG-1 or MPEG-2 video
+- The pixel format changes, or the colours change in a way that the next paragraph names.
+- The video is interlaced ([issue 941](https://github.com/martinfrancois/seizurecheck/issues/941)), or it is
+  MPEG-1 or MPEG-2 video
   ([ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md)).
+
+A video whose colour tags change partway, as where SD and HD programmes are joined, is analysed once in each of
+its colour descriptions, so two of them take about twice the time. So is a video without colour tags that goes
+from SD to HD, whose height decides its colours
+([ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md)). There is no
+verdict where the video is interlaced, where it changes between SDR and HDR, where the primaries of an HDR video
+change, or where the matrix changes to or from R'G'B', YCgCo or BT.2020 with constant luminance. The tags may change
+in H.264, HEVC, AV1 and MPEG-4 Part 2, and only where the container states no colours, as in an MPEG transport stream.
+An MP4, MOV or Matroska file that states the colours of its first part for the whole video gets no verdict.
 
 The memory grows with the pixels. At 7680 by 4320 the command estimates about 3.5 GB under the
 Trace proposal, 5.9 GB under WCAG 2.3.1 and 37.9 GB under all six rule sets when it writes a report,
