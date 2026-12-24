@@ -413,6 +413,10 @@ impl Failure {
             |one: FrameTime, other: FrameTime| if other.frame > one.frame { other } else { one };
         let earlier =
             |one: FrameTime, other: FrameTime| if other.frame < one.frame { other } else { one };
+        if self.limit == Limit::MovingFlashes {
+            // The lowest limit broken, as within one span.
+            self.transitions = self.transitions.min(other.transitions);
+        }
         let limit = match (self.limit, other.limit) {
             (
                 Limit::RelaxedDuration { since, until },
@@ -666,10 +670,11 @@ pub struct RuleSetResult {
     /// The largest flash area of luminance flashes, then of red flashes, of
     /// each kind that has one and whose area stayed within the area limit
     /// throughout. A kind with a failure has none here, because its failures
-    /// give their areas. A scene change failure gives no flash area, so the
-    /// area of luminance flashes stays beside it. `None` for a rule set that
-    /// does not measure it, because it measures its area limit in a window or
-    /// spends it on each transition.
+    /// give their areas. No luminance flash has one, also not at another time,
+    /// where one used a relaxed tier in a reported frame. A scene change
+    /// failure gives no flash area, so the area of luminance flashes stays
+    /// beside it. `None` for a rule set that does not measure it, because it
+    /// measures its area limit in a window or spends it on each transition.
     pub largest_flash_areas: Option<Vec<LargestFlashArea>>,
     /// The warnings of the flash check in the order they began. A warning
     /// never changes the verdict.

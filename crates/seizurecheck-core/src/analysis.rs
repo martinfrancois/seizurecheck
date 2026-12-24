@@ -1551,7 +1551,7 @@ impl Analyzer {
             if need_detect {
                 self.detect_transitions(number);
             }
-            self.track_whole_frame(number, at);
+            self.track_scene_changes(number, at);
             self.admit_and_count_with_extra_lazy(number, at);
             return;
         }
@@ -1562,7 +1562,7 @@ impl Analyzer {
                     if need_detect {
                         self.detect_transitions(number);
                     }
-                    self.track_whole_frame(number, at);
+                    self.track_scene_changes(number, at);
                     self.admit_and_count_with_extra_lazy(number, at);
                     return;
                 }
@@ -1586,7 +1586,7 @@ impl Analyzer {
                     if need_detect {
                         self.detect_transitions(number);
                     }
-                    self.track_whole_frame(number, at);
+                    self.track_scene_changes(number, at);
                     self.admit_and_count_with_extra_lazy(number, at);
                     return;
                 }
@@ -1622,7 +1622,7 @@ impl Analyzer {
             if need_detect {
                 self.detect_transitions(number);
             }
-            self.track_whole_frame(number, at);
+            self.track_scene_changes(number, at);
             self.admit_and_count_with_extra_lazy(number, at);
             self.drain_async_pattern_bounds(false);
             return;
@@ -1647,7 +1647,7 @@ impl Analyzer {
                 if need_detect {
                     self.detect_transitions(number);
                 }
-                self.track_whole_frame(number, at);
+                self.track_scene_changes(number, at);
                 self.admit_and_count_with_extra_lazy(number, at);
             },
             || {
@@ -1943,7 +1943,7 @@ impl Analyzer {
             frame: position,
             timestamp: frame.timestamp(),
         };
-        self.track_whole_frame(number, at);
+        self.track_scene_changes(number, at);
         // Detection and counting work on bands of rows. Admission runs between them on the
         // whole frame, so a step that needs sums over the whole frame belongs there. The
         // photometry history still holds the frame before, which every lookback reaches.
@@ -2435,8 +2435,7 @@ impl Analyzer {
     pub(super) fn release_pass1_flash_buffers(&mut self) {
         self.flush_async_pattern_bounds();
         for history in &mut self.tier_red {
-            history.bands = Vec::new();
-            history.bt709 = Vec::new();
+            history.release();
         }
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {
@@ -2488,8 +2487,7 @@ impl Analyzer {
     )]
     pub(super) fn release_pass1_buffers(&mut self) {
         for history in &mut self.tier_red {
-            history.bands = Vec::new();
-            history.bt709 = Vec::new();
+            history.release();
         }
         let mut keep_counting = vec![false; self.countings.len()];
         for (ci, stage) in self.countings.iter().enumerate() {

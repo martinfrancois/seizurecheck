@@ -487,14 +487,15 @@ larger, and a flash over 24% of the frame leaves less room for that than one ove
 draws no line between close and far, because no standard gives one.
 
 A kind of flash that fails has no such line, since its failures give their areas. Neither have
-luminance flashes under the relaxed tier, whose warning gives the area. WCAG 2.3.1 and the Trace
-Center proposal have no such line at all: WCAG measures the area in a window, and the proposal fails
-for any pixel over the count. Their `largest_flash_areas` is null in the JSON report. An empty list
+luminance flashes as soon as one of them used the relaxed tier, also not a smaller one at another
+time. The warning gives the area of the one that used the tier. WCAG 2.3.1 and the Trace Center
+proposal have no such line at all: WCAG measures the area in a window, and the proposal fails for
+any pixel over the count. Their `largest_flash_areas` is null in the JSON report. An empty list
 beside a pass without a warning means that no pixel flashed more often than the limit allows. With
-`--from` or `--to` there is one exception: luminance flashes over a quarter of the frame can break a
-limit of the relaxed tier only before or after the range. Then the range passes, and nothing in the
-report gives their area. A red flash that builds up over several frames is not included, so the area
-of red flashes can be larger than given, or missing.
+`--from` or `--to` there is one exception: a luminance flash can use the relaxed tier within the
+range and break one of its limits only in the margin around it. Then the range passes, with neither a
+line for luminance flashes nor the warning of the tier. A red flash that builds up over several
+frames is not included, so the area of red flashes can be larger than given, or missing.
 
 ### Trace display focus
 
@@ -611,8 +612,9 @@ where 0.006 sr are 3% of a 16:9 frame. State your own with `--screen` and `--dis
 ([the viewing condition](#the-viewing-condition)). A flash that also fails, or that passes through
 the relaxed tier, has no such warning, because that finding reports it. That holds too where it is over the area
 limit only on another display or only in the fields of an interlaced file. With a time range, a
-flash over the area limit draws none either when it broke a limit of the relaxed tier only outside
-the range, although nothing else reports it then.
+flash over the area limit draws none either when it broke a limit of the relaxed tier only in the
+margin around the range. Then only a flash that moves can still have a warning, the one of the next
+section.
 [ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md) has the sources.
 
 ### A possible flash on a moving object
@@ -622,6 +624,11 @@ flash limit allows, but the places that flashed that often themselves are too fe
 things look like this: an object that flashes while it moves, and lights in different places that
 flash in turn. An object whose flashes overlap by more than half fails instead. Here they do not, so
 seizurecheck can't tell which it is and gives no verdict on it. Look at the passage yourself.
+
+With `--from` or `--to` there is one more case: a flash that moves can break a limit of the relaxed
+tier only in the [margin around the range](#checking-a-time-range), while the range holds more
+changes than the flash limit allows or still counts them. The range passes, and this warning is all
+that reports the flash.
 
 The area is the most that went bright or dark at once, estimated from a sample of the pixels. ITU-R
 BT.1702-3, Ofcom, ISO 9241-391 and the NHK/JBA guideline warn above a quarter of the frame. WCAG

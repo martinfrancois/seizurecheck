@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::bands::{Bands, same};
+use crate::bands::{BAND_ROWS, Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into_grey_hint};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
@@ -17,7 +17,7 @@ use crate::flash::detection::{
     detect_with_sparse_origins, restore_turns,
 };
 use crate::flash::history::History;
-use crate::flash::moving_count::CellCounts;
+use crate::flash::moving_count::{CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{RunStrengths, StrengthBand};
@@ -982,6 +982,50 @@ impl DetectionStage {
             self.in_cells = Some((number, cells));
         }
         self.in_cells.as_ref().map(|(_, cells)| cells)
+    }
+
+    /// The parts of the newest frame, of `width` by `height` pixels, that
+    /// `finder` takes, before it marks the strong ones.
+    pub(super) fn moving_parts(
+        &mut self,
+        finder: Finder,
+        number: FrameNumber,
+        [width, height]: [usize; 2],
+        bands: &Bands,
+    ) -> Vec<Part> {
+        let too_few = |[rising, falling]: [usize; 2]| {
+            !finder.can_break(rising as u64) && !finder.can_break(falling as u64)
+        };
+        if self.dir_counts.is_some_and(too_few) {
+            return Vec::new();
+        }
+        self.cells(number, width, height, bands)
+            .map_or_else(Vec::new, |cells| finder.find(cells))
+    }
+
+    /// The transitions of the newest frame that exceed `limit` in cells, when
+    /// the stage measures its origins. `light` holds the luminance of the
+    /// frame.
+    pub(super) fn strong_cells(
+        &self,
+        light: &[u32],
+        width: usize,
+        height: usize,
+        limit: StrengthLimit,
+    ) -> CellCounts {
+        let mut cells = CellCounts::empty(width, height, cell_side(width, height));
+        let band_pixels = width * BAND_ROWS;
+        let bands = self.transitions.chunks(band_pixels);
+        let light = self
+            .origins
+            .chunks(band_pixels)
+            .zip(light.chunks(band_pixels));
+        for (band, (rows, (origins, now))) in bands.zip(light).enumerate() {
+            if self.band_any.get(band).copied().unwrap_or(true) {
+                cells.add_strong(width, band * BAND_ROWS, rows, [origins, now], limit);
+            }
+        }
+        cells
     }
 }
 

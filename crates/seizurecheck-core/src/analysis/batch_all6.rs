@@ -217,7 +217,7 @@ use crate::flash::detection::{
 };
 use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::{Levels, Samples};
-use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
+use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_of, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::flash::scene::{BandTurns, SceneChanges, StrongTurns};
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
@@ -412,6 +412,12 @@ struct All6BandFrameOut {
     /// links the flashes that move (skipped for `d_tcut`/`d_trace` and non-split
     /// `d_tall`/`d_jcut`/`d_jall`, which derive from `packed_wcag`/`packed_trace`).
     cells: [Option<BandCells>; 7],
+    /// The transitions that are too strong for the relaxed tier of a rule set,
+    /// in cells, with the place of the rule set's state.
+    strong_cells: Vec<(usize, BandCells)>,
+    /// The newest red date in each cell of the band that refuses the relaxed
+    /// tier, empty when the frame has none.
+    tier_red_cells: Vec<FrameNumber>,
     tall_differs_from_tcut: bool,
     joint_differs_from_trace: bool,
     sample_lum: [Vec<u32>; 2],
@@ -2228,6 +2234,8 @@ fn run_all6_p1_parts(
                                 scene_counts: [(0, 0); 4],
                                 strong_turns: None,
                                 cells: [const { None }; 7],
+                                strong_cells: Vec::new(),
+                                tier_red_cells: Vec::new(),
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
                                 sample_lum: [
@@ -3908,7 +3916,14 @@ fn run_all6_p1_parts(
                                         }
                                         if red_for_tier[ri] {
                                             for event in &events[first_event..] {
-                                                job.tier_red.record(event.pixel - first, event.origin_frame, len);
+                                                let pixel = event.pixel - first;
+                                                job.tier_red.record(pixel, event.origin_frame, len);
+                                                record_red_cell(
+                                                    &mut fo.tier_red_cells,
+                                                    pixel,
+                                                    event.origin_frame,
+                                                    [width, rows, cell_side(width, height)],
+                                                );
                                             }
                                         }
                                     } else if red_for_tier[ri] {
@@ -3918,6 +3933,12 @@ fn run_all6_p1_parts(
                                                 let pixel = t_px0 + block * 64 + changed.trailing_zeros() as usize;
                                                 changed &= changed - 1;
                                                 job.tier_red.record(pixel, number, len);
+                                                record_red_cell(
+                                                    &mut fo.tier_red_cells,
+                                                    pixel,
+                                                    number,
+                                                    [width, rows, cell_side(width, height)],
+                                                );
                                             }
                                         }
                                     }
@@ -5044,6 +5065,48 @@ fn run_all6_p1_parts(
                                 } else {
                                     None
                                 };
+                                let any_strong = if strong_bits_arg.is_none() {
+                                    true
+                                } else if tmeta.det_idx == d_tall {
+                                    scratch.strong_turns_dirty
+                                } else {
+                                    scratch.strong_joint_dirty
+                                };
+                                if any_strong && links_moving[tmeta.det_idx] {
+                                    let changes = [
+                                        &scratch.tr_rise[tmeta.det_idx][..t_blocks],
+                                        &scratch.tr_fall[tmeta.det_idx][..t_blocks],
+                                    ];
+                                    let measured;
+                                    let strong = if let Some(strong) = strong_bits_arg {
+                                        strong
+                                    } else {
+                                        measured = strong_bits(
+                                            changes,
+                                            org_slice,
+                                            lum_slice,
+                                            tmeta.limit,
+                                        );
+                                        &measured
+                                    };
+                                    let at = fo
+                                        .strong_cells
+                                        .iter()
+                                        .position(|&(rule, _)| rule == tmeta.rule_idx)
+                                        .unwrap_or_else(|| {
+                                            let none =
+                                                BandCells::empty(width, rows, moving_cell_side);
+                                            fo.strong_cells.push((tmeta.rule_idx, none));
+                                            fo.strong_cells.len() - 1
+                                        });
+                                    fo.strong_cells[at].1.add_strong_bits(
+                                        width,
+                                        row_off..row_off + t_rows,
+                                        changes,
+                                        strong,
+                                        has_nz64.then_some(det_nz_blocks[tmeta.det_idx]),
+                                    );
+                                }
                                 let tc = tile_counts[tmeta.batch_count_pos]
                                     .as_ref()
                                     .expect("tile count");
@@ -11048,11 +11111,18 @@ impl Analyzer {
                 scene_totals,
                 strong_turns,
                 moving,
+                tier_red_cells,
                 levels,
                 packed_last_lum_all,
                 started,
                 ..
             } = rf;
+            // The batch updates a single red history.
+            if let Some(history) = self.tier_red.first_mut() {
+                for (first_cell, dates) in tier_red_cells {
+                    history.record_cells(first_cell, &dates);
+                }
+            }
             for det_bands in packed_last_lum_all {
                 if !det_bands.is_empty() {
                     recycled_last_lum.push(det_bands);
@@ -11269,7 +11339,8 @@ impl Analyzer {
             }
 
             // Track scene changes and moving flashes (uses `scene.fused_counts` and `moving_count.found`).
-            self.track_whole_frame(number, at);
+            self.track_scene_changes(number, at);
+            self.count_moving_flashes(number, at);
 
             // Apply precomputed parallel RedCohorts results for frame `f`.
             for (c_idx, cohort) in self.red_cohorts.iter_mut().enumerate() {
@@ -11598,6 +11669,9 @@ struct ReducedBatchFrame {
     strong_turns: Option<StrongTurns>,
     /// For each rule set, the parts of the frame that its count of flashes that move takes.
     moving: Vec<Vec<Part>>,
+    /// The newest red dates of this frame that refuse a relaxed tier, in the
+    /// cells of a band from the given one on.
+    tier_red_cells: Vec<(usize, Vec<FrameNumber>)>,
     /// Sample luminances extracted L1D-hot during Phase 1 for `LitArea::advance`.
     levels: Levels,
     wcag_packed: Vec<Option<PackedBandBits>>,
@@ -11640,6 +11714,45 @@ fn collect_prescan_block_ranges(
         }
     }
     out
+}
+
+/// Notes that the pixel at `pixel` of a band of `width` by `rows` pixels changed to or from a
+/// saturated red on `date`, in cells of the side `side`.
+fn record_red_cell(
+    cells: &mut Vec<FrameNumber>,
+    pixel: usize,
+    date: FrameNumber,
+    [width, rows, side]: [usize; 3],
+) {
+    if cells.is_empty() {
+        cells.resize(width.div_ceil(side) * rows.div_ceil(side), 0);
+    }
+    let cell = &mut cells[cell_of(pixel, width, side)];
+    *cell = (*cell).max(date);
+}
+
+/// The transitions of a tile that exceed `limit` from their origin to the luminance of the frame.
+fn strong_bits(
+    [rising, falling]: [&[u64]; 2],
+    origins: &[u32],
+    light: &[u32],
+    limit: StrengthLimit,
+) -> Vec<u64> {
+    let strong = |(block, (&rising, &falling)): (usize, (&u64, &u64))| {
+        let mut left = rising | falling;
+        let mut strong = 0;
+        while left != 0 {
+            let bit = left.trailing_zeros() as usize;
+            left &= left - 1;
+            let pixel = block * 64 + bit;
+            let (origin, now) = (origins[pixel], light[pixel]);
+            if limit.is_exceeded(origin.min(now), origin.max(now)) {
+                strong |= 1 << bit;
+            }
+        }
+        strong
+    };
+    rising.iter().zip(falling).enumerate().map(strong).collect()
 }
 
 /// Folds one frame's `num_bands` band outputs directly from `&[All6BandOut]` in exact
@@ -11688,6 +11801,7 @@ fn reduce_single_frame_bands_ref(
     };
     let mut band_cells: [Vec<Option<BandCells>>; 7] = core::array::from_fn(|_| Vec::new());
     let mut cell_totals: [[u64; 2]; 7] = [[0; 2]; 7];
+    let mut strong_cells: Vec<(usize, Vec<Option<BandCells>>)> = Vec::new();
     let mut tall_band_matched = Vec::new();
     let mut joint_band_matched = Vec::new();
     let mut any_tall_diff = false;
@@ -11723,6 +11837,7 @@ fn reduce_single_frame_bands_ref(
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
         strong_turns: None,
         moving: Vec::new(),
+        tier_red_cells: Vec::new(),
         levels: Levels::default(),
         wcag_packed: Vec::with_capacity(num_bands),
         wcag_gradual: Vec::with_capacity(num_bands),
@@ -11895,6 +12010,22 @@ fn reduce_single_frame_bands_ref(
                 rf.near_present[bpos] = true;
             }
         }
+        if !f_out.tier_red_cells.is_empty() {
+            let side = cell_side(width, height);
+            let first_cell = band_idx * (BAND_ROWS / side) * width.div_ceil(side);
+            let dates = core::mem::take(&mut f_out.tier_red_cells);
+            rf.tier_red_cells.push((first_cell, dates));
+        }
+        for (rule, cells) in core::mem::take(&mut f_out.strong_cells) {
+            let at = strong_cells
+                .iter()
+                .position(|&(of, _)| of == rule)
+                .unwrap_or_else(|| {
+                    strong_cells.push((rule, (0..num_bands).map(|_| None).collect()));
+                    strong_cells.len() - 1
+                });
+            strong_cells[at].1[band_idx] = Some(cells);
+        }
         for (dst, overlap) in rf.red_overlap.iter_mut().zip(f_out.red_overlap) {
             *dst = (*dst).max(overlap);
         }
@@ -11939,7 +12070,7 @@ fn reduce_single_frame_bands_ref(
         };
         let mut built_cells: [Option<CellCounts>; 7] = [const { None }; 7];
         for (index, finder) in finders.iter().enumerate() {
-            let parts = finder.map_or_else(Vec::new, |(di, finder)| {
+            let mut parts = finder.map_or_else(Vec::new, |(di, finder)| {
                 let target_di = eff_di(di);
                 // Most rule sets ask for the same area of the same transitions.
                 let same = finders[..index].iter().position(|earlier| {
@@ -11987,6 +12118,17 @@ fn reduce_single_frame_bands_ref(
                 });
                 finder.find(cells)
             });
+            if let Some((_, finder)) = finder
+                && finder.strength().is_some()
+                && !parts.is_empty()
+            {
+                let strong = strong_cells
+                    .iter()
+                    .find(|&&(rule, _)| rule == index)
+                    .map_or(&[][..], |(_, bands)| bands);
+                let strong = CellCounts::from_band_cells(width, height, BAND_ROWS, strong, None);
+                finder.mark_strong(&mut parts, &strong);
+            }
             rf.moving.push(parts);
         }
     }
@@ -12411,7 +12553,7 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict};
+    use crate::analysis::{LenientOutcome, Limit, ParallelAnalyzer, SharedPatternScans, Verdict};
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
@@ -12607,7 +12749,6 @@ mod tests {
     }
 
     fn red_denied_spans(analysis: &crate::analysis::Analysis) -> Vec<(u64, u64)> {
-        use crate::analysis::Limit;
         use crate::rule_set::FlashKind;
 
         analysis
@@ -13263,6 +13404,68 @@ mod tests {
                 }
             }
             assert_eq!(batched, direct, "width = {width}, {levels:?}");
+        }
+    }
+
+    #[test]
+    fn a_moving_flash_uses_the_relaxed_tier_in_batches_as_in_single_frames() {
+        // Three tenths of the frame change gently at every third frame, 3 of 160 columns further
+        // on at each frame. Part of them is too strong for the tier of NHK/JBA, or saturated red
+        // for one frame. The frames are not quite grey, because grey ones are not analysed in
+        // batches.
+        const GENTLE: u8 = 146;
+        const STRONG: u8 = 200;
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        // The luma of the lit object in its upper part, how many of the 64 rows that is, the frame
+        // with red in one corner, and the changes that break the tier.
+        let cases = [
+            (GENTLE, 64, None, None),
+            (STRONG, 64, None, Some(7)),
+            // Five sixths of its rows are a quarter of the frame. 52 rows are less, and 56 more.
+            (STRONG, 52, None, None),
+            (STRONG, 56, None, Some(7)),
+            (GENTLE, 64, Some(40), Some(7)),
+            (GENTLE, 64, Some(5), None),
+        ];
+        for (width, (upper, strong_rows, red_at, broken)) in [160, 128, 640]
+            .into_iter()
+            .flat_map(|width| cases.map(|case| (width, case)))
+        {
+            let format = test_format(width, 64);
+            let frames: Vec<Frame> = (0..100)
+                .map(|pts: i64| {
+                    let changes = (pts.clamp(30, 60) - 30) / 3;
+                    let left = usize::try_from(pts).expect("a frame") * width * 3 / 160;
+                    make_ycbcr_frame(format, pts, time_base, |row, col| {
+                        let along = (col + 2 * width - left % width) % width;
+                        let inside = along < width * 3 / 10;
+                        if inside && row < 2 && (4..6).contains(&along) && red_at == Some(pts) {
+                            (81, 90, 240)
+                        } else if inside && changes % 2 == 1 {
+                            (if row < strong_rows { upper } else { GENTLE }, 128, 130)
+                        } else {
+                            (110, 128, 130)
+                        }
+                    })
+                })
+                .collect();
+            let ranges = [0..25, 25..45, 45..65, 65..85, 85..100];
+            let (direct, batched, longest) = run_direct_and_in_ranges(format, &frames, &ranges);
+            let case = format!("{width} columns, {upper}, {strong_rows} rows, red at {red_at:?}");
+            let nhk_jba = direct.result(RuleSetId::NhkJba).expect("NHK/JBA");
+            let failures: Vec<_> = nhk_jba
+                .failures
+                .iter()
+                .map(|failure| (failure.limit, failure.transitions))
+                .collect();
+            let expected: Vec<_> = broken
+                .map(|changes| (Limit::MovingFlashes, changes))
+                .into_iter()
+                .collect();
+            assert_eq!(failures, expected, "{case}");
+            assert_eq!(nhk_jba.warnings.is_empty(), broken.is_some(), "{case}");
+            assert!(longest[2] > 1, "{case}");
+            assert_eq!(batched, direct, "{case}");
         }
     }
 
@@ -14163,6 +14366,8 @@ mod tests {
                                     falling: vec![!u64::from(seed); 2],
                                 }),
                                 cells: [const { None }; 7],
+                                strong_cells: Vec::new(),
+                                tier_red_cells: Vec::new(),
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
                                 sample_lum: [Vec::new(), Vec::new()],

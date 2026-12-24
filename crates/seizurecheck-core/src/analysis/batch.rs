@@ -2879,12 +2879,13 @@ impl Analyzer {
                 self.photometries[0].recycle_lum_q(q_arc);
             }
 
-            self.track_whole_frame(number, at);
+            self.track_scene_changes(number, at);
 
             // Advance RedCohorts and RuleStates for frame `f`.
             if is_last {
                 self.admit_and_count(number, at);
             } else {
+                self.count_moving_flashes(number, at);
                 let arrival = Arrival {
                     at,
                     window_from: fp.window_from,
@@ -3533,6 +3534,73 @@ mod tests {
                 .expect("valid 8-bit 4:2:0 frame")
             })
             .collect()
+    }
+
+    /// Each frame of a batch has to reach the count of flashes that move, not only the last one.
+    #[test]
+    fn a_flash_that_moves_fails_ofcom_in_batches_as_in_single_frames() {
+        let (width, height) = (160_usize, 64_usize);
+        // Three tenths of the width change at every third frame and move 5 columns a frame.
+        let still = clean_panning_yuv8_frames(60, width, height);
+        let frames: Vec<Frame> = still
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| {
+                let lit = index.clamp(10, 40) / 3 % 2 == 0;
+                let y = (0..width * height)
+                    .map(|pixel| {
+                        let along = (pixel % width + 2 * width - index * 5 % width) % width;
+                        if lit && along < 48 { 200 } else { 40 }
+                    })
+                    .collect();
+                let chroma = |value: u8| vec![value; (width / 2) * (height / 2)];
+                let pixels = Pixels::PlanarYCbCr8 {
+                    y,
+                    cb: chroma(120),
+                    cr: chroma(136),
+                    subsampling: ChromaSubsampling::Cs420,
+                };
+                Frame::new(*frame.format(), frame.timestamp(), pixels).expect("a valid frame")
+            })
+            .collect();
+        let format = *frames[0].format();
+        let condition = ViewingCondition::Default;
+        let mut direct = Analyzer::new(&[OFCOM_ANNEX_1], condition, format).expect("direct");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let direct = direct.finish().expect("direct finish");
+
+        let threads = NonZeroUsize::new(4).expect("4 threads");
+        let mut parallel =
+            ParallelAnalyzer::new(&[OFCOM_ANNEX_1], condition, format, threads, true, 1 << 22)
+                .expect("parallel analyzer");
+        parallel.set_queue_capacity(32);
+        parallel
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        assert!(parallel.primary_mut().max_committed_band_batch > 1);
+        parallel.replay_recent(None, |_, _| {});
+        for (first, last) in parallel.replay_stretches(None) {
+            for position in first..=last {
+                let index = usize::try_from(position).expect("a position");
+                parallel.replay(position, &frames[index]);
+            }
+        }
+        let batched = parallel.finish(None).expect("finish").expect("resolved");
+
+        let limits: Vec<_> = direct.results[0]
+            .failures
+            .iter()
+            .map(|failure| failure.limit)
+            .collect();
+        assert_eq!(limits, [crate::analysis::Limit::MovingFlashes]);
+        assert_eq!(batched, direct);
     }
 
     /// Guards ADR 0398, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 Ofcom-only fast path:

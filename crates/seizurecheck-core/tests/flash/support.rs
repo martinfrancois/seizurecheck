@@ -4,7 +4,7 @@ use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::fmt::Debug;
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
@@ -21,6 +21,7 @@ use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, LuminanceTransition, Numbers, OFCOM_ANNEX_1,
     RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1,
 };
+use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::{
     ColourEncoding, Layer, Mask, PAL, Rational, Samples, THIRTY, VideoDefinition,
@@ -509,6 +510,32 @@ pub fn analyse_under(
         colour_of(definition.colour_encoding),
         rule_sets,
     )
+}
+
+/// Renders `definition` and analyses the time from `milliseconds` on against
+/// `rule_sets`, without the pattern check.
+pub fn analyse_from(
+    milliseconds: u64,
+    definition: &VideoDefinition,
+    rule_sets: &[RuleSet],
+) -> Analysis {
+    let from = Seconds::new(milliseconds, NonZeroU64::new(1_000).expect("not 0"));
+    let frames: Vec<_> = rendered(definition, colour_of(definition.colour_encoding)).collect();
+    let mut analyzer = Analyzer::with_options(
+        rule_sets,
+        ViewingCondition::Default,
+        *frames[0].format(),
+        AnalyzerOptions {
+            time_range: Some(TimeRange::new(from, None).expect("a range")),
+            ..Default::default()
+        },
+    )
+    .expect("content the rule sets can measure");
+    for (index, frame) in frames.iter().enumerate() {
+        let next = frames.get(index + 1).map(Frame::timestamp);
+        analyzer.offer(frame, next).expect("frames in order");
+    }
+    analyzer.finish().expect("frames in the range")
 }
 
 /// Renders `definition`, tags its frames with `colour` and analyses them
