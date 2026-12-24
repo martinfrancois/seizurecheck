@@ -1823,6 +1823,20 @@ pub(crate) struct CoveredBounds {
     pub(super) unsampled_exact: bool,
 }
 
+impl CoveredBounds {
+    /// No chain found, from a scan of every line.
+    fn nothing(width: usize, height: usize) -> Self {
+        Self {
+            covered: 0,
+            active_rows: vec![0; height.div_ceil(64)],
+            active_cols: vec![0; width.div_ceil(64)],
+            any_row_plateau: false,
+            skipped_candidates: false,
+            unsampled_exact: true,
+        }
+    }
+}
+
 /// Per-direction group skip masks derived from temporal pixel invariance
 /// (`last_group_changed <= last_clean`).
 #[derive(Clone, Debug)]
@@ -2050,43 +2064,46 @@ fn scan_line(
     write_chains(edges, limits, out)
 }
 
-/// Bounds the mapped area by adding the covered lengths in all four scan directions.
-/// A pixel at a crossing contributes once per direction, so the sum is an upper bound.
+/// Bounds the mapped area of each rule by adding the covered lengths in all four scan
+/// directions. A pixel at a crossing contributes once per direction, so the sum is an upper bound.
+///
+/// Two rules may share one scan when their critical differences agree below `cutoff` (for example
+/// ITU-R BT.1702-3 and NHK/JBA on BT.1886 SDR frames with bright highlights). They share the
+/// gathered lines, and the second rule reads the edges of the first on every line whose maximum
+/// luminance stays within the agreement range.
 #[expect(
     clippy::too_many_arguments,
-    reason = "plane, dimensions, contrast rule, band, block envelopes, cached lines and limit predicate"
+    reason = "plane, dimensions, contrast rules, cutoff, band, block envelopes, cached lines and limit predicate"
 )]
 #[expect(
     clippy::too_many_lines,
-    reason = "gathers the lines of each direction, scans them in parallel batches and folds the batch sums with an early exit; the steps share the band, the cached lines and the stop flag"
+    reason = "gathers the lines of each direction, scans them in parallel batches and folds the batch sums with an early exit; the steps share the band, the cached lines and the stop flags"
 )]
-pub(super) fn covered_pixels_bounded(
+pub(super) fn covered_pixels_bounded<const N: usize>(
     plane: &[u32],
     width: usize,
-    critical: CriticalDifference,
+    rules: [CriticalDifference; N],
+    cutoff: Option<u32>,
     band: &Band,
     least: u8,
     block_ranges: Option<&[(u32, u32)]>,
     bands: &Bands,
     cache: &mut Option<BoundLines>,
     exceeds: &(impl Fn(u64) -> bool + Sync),
-) -> CoveredBounds {
+) -> [CoveredBounds; N] {
     let height = plane.len() / width;
     let row_words = height.div_ceil(64);
     let col_words = width.div_ceil(64);
+    let mut results: [CoveredBounds; N] =
+        std::array::from_fn(|_| CoveredBounds::nothing(width, height));
     if least == 0 {
-        let mut active_rows = vec![0_u64; row_words];
-        let mut active_cols = vec![0_u64; col_words];
-        mark_bit_range(&mut active_rows, 0, height);
-        mark_bit_range(&mut active_cols, 0, width);
-        return CoveredBounds {
-            covered: plane.len(),
-            active_rows,
-            active_cols,
-            any_row_plateau: true,
-            skipped_candidates: false,
-            unsampled_exact: true,
-        };
+        for result in &mut results {
+            result.covered = plane.len();
+            result.any_row_plateau = true;
+            mark_bit_range(&mut result.active_rows, 0, height);
+            mark_bit_range(&mut result.active_cols, 0, width);
+        }
+        return results;
     }
     let cached = match cache {
         Some(existing) if existing.width == width && existing.height == height => existing,
@@ -2102,25 +2119,21 @@ pub(super) fn covered_pixels_bounded(
         for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
             let mut row_plateau_only = false;
             if let Some(ranges) = block_ranges {
-                let ub = match dir {
+                let most_edges = |rule| match dir {
                     Direction::Rows => {
-                        block_row_edge_ub(ranges, width, block_cols, group_index, critical)
+                        block_row_edge_ub(ranges, width, block_cols, group_index, rule)
                     }
-                    Direction::Columns => block_col_edge_ub(
-                        ranges,
-                        height,
-                        block_cols,
-                        block_rows,
-                        group_index,
-                        critical,
-                    ),
+                    Direction::Columns => {
+                        block_col_edge_ub(ranges, height, block_cols, block_rows, group_index, rule)
+                    }
                     Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
                         &cached.spans[dir.index()][group_index],
                         ranges,
                         block_cols,
-                        critical,
+                        rule,
                     ),
                 };
+                let ub = rules.map(most_edges).into_iter().max().unwrap_or(0);
                 if ub < min_interior {
                     if dir == Direction::Rows && ub >= plateau_min_interior {
                         row_plateau_only = true;
@@ -2133,17 +2146,10 @@ pub(super) fn covered_pixels_bounded(
         }
     }
     if jobs.is_empty() {
-        return CoveredBounds {
-            covered: 0,
-            active_rows: vec![0_u64; row_words],
-            active_cols: vec![0_u64; col_words],
-            any_row_plateau: false,
-            skipped_candidates: false,
-            unsampled_exact: true,
-        };
+        return results;
     }
-    let total_covered = AtomicUsize::new(0);
-    let exceeded = AtomicBool::new(false);
+    let total_covered = [const { AtomicUsize::new(0) }; N];
+    let exceeded = [const { AtomicBool::new(false) }; N];
     let band_finest = band.finest;
     // Batch up to 4 groups (64 lines) per Rayon job to reduce scheduling/epoch contention
     // on high-core-count pools.
@@ -2153,281 +2159,26 @@ pub(super) fn covered_pixels_bounded(
         .collect();
     let partials = bands.run_scratch(
         job_batches,
-        || (Vec::<Edge>::new(), Vec::<u32>::new()),
+        || ([const { Vec::<Edge>::new() }; N], Vec::<u32>::new()),
         |(edges, gathered), batch| {
-            let mut active_rows: Option<Vec<u64>> = None;
-            let mut active_cols: Option<Vec<u64>> = None;
-            let mut batch_sum = 0_usize;
-            let mut batch_row_plateau = false;
+            let mut masks: [Option<(Vec<u64>, Vec<u64>)>; N] = [const { None }; N];
+            let mut batch_sum = [0_usize; N];
+            let mut plateau = [false; N];
             for (dir, group, row_plateau_only) in batch {
-                if exceeded.load(Ordering::Relaxed) {
-                    batch_row_plateau = true;
-                    break;
-                }
-                if row_plateau_only {
-                    if !batch_row_plateau {
-                        for &line in group {
-                            let input = &plane[line.row * width..(line.row + 1) * width];
-                            if super::detector::plateau::has_possible_plateau_run(input, critical) {
-                                batch_row_plateau = true;
-                                break;
-                            }
-                        }
-                    }
-                    continue;
-                }
-                let limits = ChainLimits::new(dir, band);
-                let mut offsets = [0; BAND_ROWS];
-                let mut total = 0;
-                for (i, line) in group.iter().enumerate() {
-                    offsets[i] = total;
-                    total += line.length;
-                }
-                if dir != Direction::Rows {
-                    gathered.resize(total, 0);
-                    gather_group(dir, plane, width, group, &offsets, gathered);
-                }
-                let mut previous: Option<(&[u32], usize)> = None;
-                let mut sum = 0;
-                for (i, &line) in group.iter().enumerate() {
-                    let input = if dir == Direction::Rows {
-                        &plane[line.row * width..(line.row + 1) * width]
-                    } else {
-                        &gathered[offsets[i]..offsets[i] + line.length]
-                    };
-                    let count = if let Some((before, count)) = previous
-                        && before == input
-                    {
-                        if count > 0 {
-                            let ar = active_rows.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = active_cols.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(edges, limits, least, band_finest, dir, line, ar, ac)
-                        } else {
-                            0
-                        }
-                    } else {
-                        let (_, has_five) = find_edges_with_min(input, critical, min_edges, edges);
-                        if dir == Direction::Rows
-                            && has_five
-                            && !batch_row_plateau
-                            && super::detector::plateau::has_possible_plateau_run(input, critical)
-                        {
-                            batch_row_plateau = true;
-                        }
-                        if edges.len() < min_edges {
-                            0
-                        } else {
-                            let ar = active_rows.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = active_cols.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(edges, limits, least, band_finest, dir, line, ar, ac)
-                        }
-                    };
-                    sum += count;
-                    previous = Some((input, count));
-                }
-                if sum > 0 {
-                    batch_sum += sum;
-                    let prev = total_covered.fetch_add(sum, Ordering::Relaxed);
-                    if exceeds(prev.saturating_add(sum) as u64) {
-                        exceeded.store(true, Ordering::Relaxed);
-                    }
-                }
-            }
-            let masks = active_rows.zip(active_cols);
-            (batch_sum, masks, batch_row_plateau)
-        },
-    );
-    let mut covered = 0_usize;
-    let mut active_rows = vec![0_u64; row_words];
-    let mut active_cols = vec![0_u64; col_words];
-    let mut any_row_plateau = false;
-    for (sum, masks, row_plateau) in partials {
-        covered = covered.saturating_add(sum);
-        any_row_plateau |= row_plateau;
-        if let Some((ar, ac)) = masks {
-            for (dst, src) in active_rows.iter_mut().zip(ar) {
-                *dst |= src;
-            }
-            for (dst, src) in active_cols.iter_mut().zip(ac) {
-                *dst |= src;
-            }
-        }
-    }
-    CoveredBounds {
-        covered: covered.min(plane.len()),
-        active_rows,
-        active_cols,
-        any_row_plateau,
-        skipped_candidates: false,
-        unsampled_exact: true,
-    }
-}
-
-/// Fused [`covered_pixels_bounded`] for two detectors sharing one luminance plane
-/// whose critical differences agree below `cutoff` (e.g. ITU-R BT.1702-3 and NHK/JBA
-/// on BT.1886 SDR frames with bright highlights). Gathers non-row directions once and
-/// skips the second edge scan on every line whose maximum luminance stays within the
-/// agreement range.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shared plane, two contrast rules, cutoff, band, block envelopes, cached lines and limit"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "both rules share one gather and one edge scan per line, which is what the pair variant exists for"
-)]
-pub(super) fn covered_pixels_bounded_pair(
-    plane: &[u32],
-    width: usize,
-    critical_a: CriticalDifference,
-    critical_b: CriticalDifference,
-    cutoff: u32,
-    band: &Band,
-    least: u8,
-    block_ranges: Option<&[(u32, u32)]>,
-    bands: &Bands,
-    cache: &mut Option<BoundLines>,
-    exceeds: &(impl Fn(u64) -> bool + Sync),
-) -> (CoveredBounds, CoveredBounds) {
-    let height = plane.len() / width;
-    let row_words = height.div_ceil(64);
-    let col_words = width.div_ceil(64);
-    if least == 0 {
-        let make = || {
-            let mut active_rows = vec![0_u64; row_words];
-            let mut active_cols = vec![0_u64; col_words];
-            mark_bit_range(&mut active_rows, 0, height);
-            mark_bit_range(&mut active_cols, 0, width);
-            CoveredBounds {
-                covered: plane.len(),
-                active_rows,
-                active_cols,
-                any_row_plateau: true,
-                skipped_candidates: false,
-                unsampled_exact: true,
-            }
-        };
-        return (make(), make());
-    }
-    let cached = match cache {
-        Some(existing) if existing.width == width && existing.height == height => existing,
-        slot => slot.insert(BoundLines::new(width, height)),
-    };
-    let min_edges = 2 * usize::from(least);
-    let min_interior = min_edges.saturating_sub(2);
-    let plateau_min_interior = 2 * LEAST_PAIRS + 1;
-    let block_cols = width.div_ceil(BAND_ROWS);
-    let block_rows = height.div_ceil(BAND_ROWS);
-    let mut jobs: Vec<(Direction, &[Line], bool)> = Vec::new();
-    for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
-        for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
-            let mut row_plateau_only = false;
-            if let Some(ranges) = block_ranges {
-                let ub_a = match dir {
-                    Direction::Rows => {
-                        block_row_edge_ub(ranges, width, block_cols, group_index, critical_a)
-                    }
-                    Direction::Columns => block_col_edge_ub(
-                        ranges,
-                        height,
-                        block_cols,
-                        block_rows,
-                        group_index,
-                        critical_a,
-                    ),
-                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                        &cached.spans[dir.index()][group_index],
-                        ranges,
-                        block_cols,
-                        critical_a,
-                    ),
-                };
-                let ub_b = match dir {
-                    Direction::Rows => {
-                        block_row_edge_ub(ranges, width, block_cols, group_index, critical_b)
-                    }
-                    Direction::Columns => block_col_edge_ub(
-                        ranges,
-                        height,
-                        block_cols,
-                        block_rows,
-                        group_index,
-                        critical_b,
-                    ),
-                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                        &cached.spans[dir.index()][group_index],
-                        ranges,
-                        block_cols,
-                        critical_b,
-                    ),
-                };
-                let ub = ub_a.max(ub_b);
-                if ub < min_interior {
-                    if dir == Direction::Rows && ub >= plateau_min_interior {
-                        row_plateau_only = true;
-                    } else {
-                        continue;
-                    }
-                }
-            }
-            jobs.push((dir, group, row_plateau_only));
-        }
-    }
-    if jobs.is_empty() {
-        let empty = || CoveredBounds {
-            covered: 0,
-            active_rows: vec![0_u64; row_words],
-            active_cols: vec![0_u64; col_words],
-            any_row_plateau: false,
-            skipped_candidates: false,
-            unsampled_exact: true,
-        };
-        return (empty(), empty());
-    }
-    let total_a = AtomicUsize::new(0);
-    let total_b = AtomicUsize::new(0);
-    let exceeded_a = AtomicBool::new(false);
-    let exceeded_b = AtomicBool::new(false);
-    let band_finest = band.finest;
-    let job_batches: Vec<Vec<(Direction, &[Line], bool)>> = jobs
-        .chunks(4)
-        .map(<[(Direction, &[Line], bool)]>::to_vec)
-        .collect();
-    let partials = bands.run_scratch(
-        job_batches,
-        || (Vec::<Edge>::new(), Vec::<Edge>::new(), Vec::<u32>::new()),
-        |(edges_a, edges_b, gathered), batch| {
-            let mut rows_a: Option<Vec<u64>> = None;
-            let mut cols_a: Option<Vec<u64>> = None;
-            let mut rows_b: Option<Vec<u64>> = None;
-            let mut cols_b: Option<Vec<u64>> = None;
-            let mut batch_sum_a = 0_usize;
-            let mut batch_sum_b = 0_usize;
-            let mut plateau_a = false;
-            let mut plateau_b = false;
-            for (dir, group, row_plateau_only) in batch {
-                let done_a = exceeded_a.load(Ordering::Relaxed);
-                let done_b = exceeded_b.load(Ordering::Relaxed);
-                if done_a && done_b {
-                    plateau_a = true;
-                    plateau_b = true;
+                let done: [bool; N] = std::array::from_fn(|r| exceeded[r].load(Ordering::Relaxed));
+                if done == [true; N] {
+                    plateau = [true; N];
                     break;
                 }
                 if row_plateau_only {
                     for &line in group {
-                        if plateau_a && plateau_b {
+                        if plateau == [true; N] {
                             break;
                         }
                         let input = &plane[line.row * width..(line.row + 1) * width];
-                        if !plateau_a
-                            && super::detector::plateau::has_possible_plateau_run(input, critical_a)
-                        {
-                            plateau_a = true;
-                        }
-                        if !plateau_b
-                            && super::detector::plateau::has_possible_plateau_run(input, critical_b)
-                        {
-                            plateau_b = true;
+                        for (found, &rule) in plateau.iter_mut().zip(&rules) {
+                            *found = *found
+                                || super::detector::plateau::has_possible_plateau_run(input, rule);
                         }
                     }
                     continue;
@@ -2443,204 +2194,106 @@ pub(super) fn covered_pixels_bounded_pair(
                     gathered.resize(total, 0);
                     gather_group(dir, plane, width, group, &offsets, gathered);
                 }
-                let mut prev_a: Option<(&[u32], usize, usize, bool)> = None;
-                let mut sum_a = 0_usize;
-                let mut sum_b = 0_usize;
+                let mut previous: Option<&[u32]> = None;
+                // The rule whose edges each rule reads on this line, and the pixels they cover.
+                let mut edges_of = [0_usize; N];
+                let mut counts = [0_usize; N];
+                let mut sums = [0_usize; N];
                 for (i, &line) in group.iter().enumerate() {
                     let input = if dir == Direction::Rows {
                         &plane[line.row * width..(line.row + 1) * width]
                     } else {
                         &gathered[offsets[i]..offsets[i] + line.length]
                     };
-                    let (ca, cb, agreed) = if let Some((before, ca, cb, agreed)) = prev_a
-                        && before == input
-                    {
-                        let na = if ca > 0 && !done_a {
-                            let ar = rows_a.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = cols_a.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(
-                                edges_a,
-                                limits,
-                                least,
-                                band_finest,
-                                dir,
-                                line,
-                                ar,
-                                ac,
-                            )
-                        } else {
-                            0
-                        };
-                        let nb = if cb > 0 && !done_b {
-                            let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
-                            let src_edges = if agreed { &*edges_a } else { &*edges_b };
-                            covered_by_chains(
-                                src_edges,
-                                limits,
-                                least,
-                                band_finest,
-                                dir,
-                                line,
-                                ar,
-                                ac,
-                            )
-                        } else {
-                            0
-                        };
-                        (na, nb, agreed)
-                    } else {
-                        let (line_max, has_five_a) =
-                            find_edges_with_min(input, critical_a, min_edges, edges_a);
-                        let agreed =
-                            !critical_a.can_disagree_within(critical_b, Some(cutoff), line_max);
-                        if dir == Direction::Rows
-                            && has_five_a
-                            && !plateau_a
-                            && super::detector::plateau::has_possible_plateau_run(input, critical_a)
-                        {
-                            plateau_a = true;
-                        }
-                        let na = if edges_a.len() < min_edges || done_a {
-                            0
-                        } else {
-                            let ar = rows_a.get_or_insert_with(|| vec![0_u64; row_words]);
-                            let ac = cols_a.get_or_insert_with(|| vec![0_u64; col_words]);
-                            covered_by_chains(
-                                edges_a,
-                                limits,
-                                least,
-                                band_finest,
-                                dir,
-                                line,
-                                ar,
-                                ac,
-                            )
-                        };
-                        let nb = if agreed {
-                            if dir == Direction::Rows
-                                && has_five_a
-                                && !plateau_b
-                                && (plateau_a
-                                    || super::detector::plateau::has_possible_plateau_run(
-                                        input, critical_a,
-                                    ))
-                            {
-                                plateau_b = true;
-                            }
-                            if edges_a.len() < min_edges || done_b {
-                                0
-                            } else {
-                                let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                                let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
-                                covered_by_chains(
-                                    edges_a,
-                                    limits,
-                                    least,
-                                    band_finest,
-                                    dir,
-                                    line,
-                                    ar,
-                                    ac,
-                                )
-                            }
-                        } else {
-                            let (_, has_five_b) =
-                                find_edges_with_min(input, critical_b, min_edges, edges_b);
-                            if dir == Direction::Rows
-                                && has_five_b
-                                && !plateau_b
+                    let repeated = previous == Some(input);
+                    previous = Some(input);
+                    if !repeated {
+                        let in_rows = dir == Direction::Rows;
+                        let (line_max, has_five) =
+                            find_edges_with_min(input, rules[0], min_edges, &mut edges[0]);
+                        plateau[0] = plateau[0]
+                            || (in_rows
+                                && has_five
                                 && super::detector::plateau::has_possible_plateau_run(
-                                    input, critical_b,
-                                )
-                            {
-                                plateau_b = true;
-                            }
-                            if edges_b.len() < min_edges || done_b {
-                                0
+                                    input, rules[0],
+                                ));
+                        for r in 1..N {
+                            if rules[0].can_disagree_within(rules[r], cutoff, line_max) {
+                                edges_of[r] = r;
+                                let (_, has_five) =
+                                    find_edges_with_min(input, rules[r], min_edges, &mut edges[r]);
+                                plateau[r] = plateau[r]
+                                    || (in_rows
+                                        && has_five
+                                        && super::detector::plateau::has_possible_plateau_run(
+                                            input, rules[r],
+                                        ));
                             } else {
-                                let ar = rows_b.get_or_insert_with(|| vec![0_u64; row_words]);
-                                let ac = cols_b.get_or_insert_with(|| vec![0_u64; col_words]);
-                                covered_by_chains(
-                                    edges_b,
-                                    limits,
-                                    least,
-                                    band_finest,
-                                    dir,
-                                    line,
-                                    ar,
-                                    ac,
-                                )
+                                // The first rule has just looked for the same plateau run.
+                                edges_of[r] = 0;
+                                plateau[r] |= in_rows && has_five && plateau[0];
                             }
+                        }
+                    }
+                    for r in 0..N {
+                        let line_edges = &edges[edges_of[r]];
+                        let may_cover = if repeated {
+                            counts[r] > 0
+                        } else {
+                            line_edges.len() >= min_edges
                         };
-                        (na, nb, agreed)
-                    };
-                    sum_a += ca;
-                    sum_b += cb;
-                    prev_a = Some((input, ca, cb, agreed));
-                }
-                if sum_a > 0 {
-                    batch_sum_a += sum_a;
-                    let prev = total_a.fetch_add(sum_a, Ordering::Relaxed);
-                    if exceeds(prev.saturating_add(sum_a) as u64) {
-                        exceeded_a.store(true, Ordering::Relaxed);
+                        counts[r] = if may_cover && !done[r] {
+                            let (rows, cols) = masks[r]
+                                .get_or_insert_with(|| (vec![0; row_words], vec![0; col_words]));
+                            covered_by_chains(
+                                line_edges,
+                                limits,
+                                least,
+                                band_finest,
+                                dir,
+                                line,
+                                rows,
+                                cols,
+                            )
+                        } else {
+                            0
+                        };
+                        sums[r] += counts[r];
                     }
                 }
-                if sum_b > 0 {
-                    batch_sum_b += sum_b;
-                    let prev = total_b.fetch_add(sum_b, Ordering::Relaxed);
-                    if exceeds(prev.saturating_add(sum_b) as u64) {
-                        exceeded_b.store(true, Ordering::Relaxed);
+                for r in 0..N {
+                    if sums[r] > 0 {
+                        batch_sum[r] += sums[r];
+                        let before = total_covered[r].fetch_add(sums[r], Ordering::Relaxed);
+                        if exceeds(before.saturating_add(sums[r]) as u64) {
+                            exceeded[r].store(true, Ordering::Relaxed);
+                        }
                     }
                 }
             }
-            (
-                (batch_sum_a, rows_a.zip(cols_a), plateau_a),
-                (batch_sum_b, rows_b.zip(cols_b), plateau_b),
-            )
+            (batch_sum, masks, plateau)
         },
     );
-    let mut cov_a = CoveredBounds {
-        covered: 0,
-        active_rows: vec![0_u64; row_words],
-        active_cols: vec![0_u64; col_words],
-        any_row_plateau: false,
-        skipped_candidates: false,
-        unsampled_exact: true,
-    };
-    let mut cov_b = CoveredBounds {
-        covered: 0,
-        active_rows: vec![0_u64; row_words],
-        active_cols: vec![0_u64; col_words],
-        any_row_plateau: false,
-        skipped_candidates: false,
-        unsampled_exact: true,
-    };
-    for ((sa, ma, pa), (sb, mb, pb)) in partials {
-        cov_a.covered = cov_a.covered.saturating_add(sa);
-        cov_a.any_row_plateau |= pa;
-        if let Some((ar, ac)) = ma {
-            for (dst, src) in cov_a.active_rows.iter_mut().zip(ar) {
-                *dst |= src;
-            }
-            for (dst, src) in cov_a.active_cols.iter_mut().zip(ac) {
-                *dst |= src;
-            }
-        }
-        cov_b.covered = cov_b.covered.saturating_add(sb);
-        cov_b.any_row_plateau |= pb;
-        if let Some((ar, ac)) = mb {
-            for (dst, src) in cov_b.active_rows.iter_mut().zip(ar) {
-                *dst |= src;
-            }
-            for (dst, src) in cov_b.active_cols.iter_mut().zip(ac) {
-                *dst |= src;
+    for (batch_sum, masks, plateau) in partials {
+        for (r, (result, masks)) in results.iter_mut().zip(masks).enumerate() {
+            result.covered = result.covered.saturating_add(batch_sum[r]);
+            result.any_row_plateau |= plateau[r];
+            if let Some((rows, cols)) = masks {
+                or_bits(&mut result.active_rows, &rows);
+                or_bits(&mut result.active_cols, &cols);
             }
         }
     }
-    cov_a.covered = cov_a.covered.min(plane.len());
-    cov_b.covered = cov_b.covered.min(plane.len());
-    (cov_a, cov_b)
+    for result in &mut results {
+        result.covered = result.covered.min(plane.len());
+    }
+    results
+}
+
+fn or_bits(into: &mut [u64], bits: &[u64]) {
+    for (word, more) in into.iter_mut().zip(bits) {
+        *word |= more;
+    }
 }
 
 /// Marks bits `[from..to)` in `bits` and returns how many were clear before.
@@ -9282,12 +8935,8 @@ pub(super) fn covered_union<const N: usize>(
         std::array::from_fn(|_| record_clean.then(|| StageCleanGroups::new(width, height)));
 
     let mut results: [CoveredBounds; N] = std::array::from_fn(|_| CoveredBounds {
-        covered: 0,
-        active_rows: vec![0; height.div_ceil(64)],
-        active_cols: vec![0; width.div_ceil(64)],
-        any_row_plateau: false,
-        skipped_candidates: false,
         unsampled_exact: false,
+        ..CoveredBounds::nothing(width, height)
     });
     let mut bitmap_active = [false; N];
     let mut deferred_runs: [Vec<(Direction, usize, usize, usize)>; N] =
