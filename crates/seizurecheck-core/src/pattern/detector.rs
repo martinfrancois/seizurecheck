@@ -28,9 +28,7 @@ use super::frame_map::{
     self, BandTiles, CompactMapScratch, Dropped, MapPixel, MapRule, TileRole, TileTests, Tiles,
 };
 use super::motion::{Class, MotionPeerDiverge, MotionWindow, Planes};
-use super::scan::{
-    self, BoundLines, ChainSample, Chains, DIRECTIONS, Direction, LEAST_PAIRS, Staging,
-};
+use super::scan::{self, BoundLines, ChainSample, Chains, DIRECTIONS, LEAST_PAIRS, Staging};
 use super::scan_fast::FastLaneLimits;
 use super::scan_q::{self, ExactLuminance, FastLaneLimitsQ, FastRowMajorQ, PlaneView};
 use super::still::{GreyCodePlane, GreyCodes, Observed, StillMode, Stillness};
@@ -2822,26 +2820,17 @@ impl PatternDetector {
             };
             let mut m = Vec::with_capacity(gcount);
             for (gi, _) in lines.all[di].chunks(BAND_ROWS).enumerate() {
-                let need = match block_ranges {
-                    None => true,
-                    Some(ranges) => {
-                        let ub = match dir {
-                            Direction::Rows => {
-                                scan::block_row_edge_ub(ranges, width, block_cols, gi, wide_crit)
-                            }
-                            Direction::Columns => scan::block_col_edge_ub(
-                                ranges, height, block_cols, block_rows, gi, wide_crit,
-                            ),
-                            Direction::DownRight | Direction::DownLeft => scan::diag_group_edge_ub(
-                                &lines.spans[di][gi],
-                                ranges,
-                                block_cols,
-                                wide_crit,
-                            ),
-                        };
-                        ub >= min_int
-                    }
-                };
+                let need = scan::group_edge_ub(
+                    dir,
+                    gi,
+                    &lines.spans[di],
+                    block_ranges,
+                    width,
+                    height,
+                    block_cols,
+                    block_rows,
+                    wide_crit,
+                ) >= min_int;
                 if need {
                     any_dir[di] = true;
                 }

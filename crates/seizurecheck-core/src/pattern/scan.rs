@@ -1109,6 +1109,35 @@ pub(crate) fn mark_bit_range(bits: &mut [u64], from: usize, to: usize) {
     }
 }
 
+/// Marks the rows and the columns that a part of a line meets.
+fn mark_line_part(
+    dir: Direction,
+    line: Line,
+    from: usize,
+    to: usize,
+    active_rows: &mut [u64],
+    active_cols: &mut [u64],
+) {
+    match dir {
+        Direction::Rows => {
+            active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
+            mark_bit_range(active_cols, from, to);
+        }
+        Direction::Columns => {
+            active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
+            mark_bit_range(active_rows, from, to);
+        }
+        Direction::DownRight => {
+            mark_bit_range(active_rows, line.row + from, line.row + to);
+            mark_bit_range(active_cols, line.column + from, line.column + to);
+        }
+        Direction::DownLeft => {
+            mark_bit_range(active_rows, line.row + from, line.row + to);
+            mark_bit_range(active_cols, line.column + 1 - to, line.column + 1 - from);
+        }
+    }
+}
+
 /// The union of the parts of a line covered by chains reaching the selected pair count
 /// and coarser than `band_finest`, recording covered row/column indices into `active_rows`
 /// and `active_cols`.
@@ -1136,24 +1165,7 @@ fn covered_by_chains(
             let to = edges[end].at;
             pixels += to.saturating_sub(previous_end.max(from));
             previous_end = previous_end.max(to);
-            match dir {
-                Direction::Rows => {
-                    active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
-                    mark_bit_range(active_cols, from, to);
-                }
-                Direction::Columns => {
-                    active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
-                    mark_bit_range(active_rows, from, to);
-                }
-                Direction::DownRight => {
-                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                    mark_bit_range(active_cols, line.column + from, line.column + to);
-                }
-                Direction::DownLeft => {
-                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                    mark_bit_range(active_cols, line.column + 1 - to, line.column + 1 - from);
-                }
-            }
+            mark_line_part(dir, line, from, to, active_rows, active_cols);
         }
     });
     pixels
@@ -1395,36 +1407,7 @@ impl BoundLines {
     /// zero lines diverged between wide and peer (`peer_used == 0`), and no scanned lane
     /// in any valid group had `ambig == true`.
     pub(super) fn rm_q_pair_identical(&self) -> bool {
-        if (!self.pair_identical_valid && self.rm_q.valid_plane_ptr == 0)
-            || !self.rm_q.valid_has_peer
-            || self.rm_q.peer_used != 0
-        {
-            return false;
-        }
-        let width = self.width;
-        let height = self.height;
-        for dir in DIRECTIONS {
-            let di = dir.index();
-            let gcount = self.all[di].len().div_ceil(BAND_ROWS);
-            if self.rm_q.valid_groups[di].len() < gcount {
-                return false;
-            }
-            for gi in 0..gcount {
-                if !self.rm_q.valid_groups[di][gi] {
-                    continue;
-                }
-                let gs = gi * BAND_ROWS;
-                let ge = (gs + BAND_ROWS).min(self.all[di].len());
-                for line_index in gs..ge {
-                    let slot = dir.slot(line_index, width, height);
-                    let ambig = self.rm_q.lane(dir, slot).ambig;
-                    if ambig {
-                        return false;
-                    }
-                }
-            }
-        }
-        true
+        self.rm_q.peer_used == 0 && self.rm_q_pair_effective_identical(0)
     }
 
     /// Returns `true` iff `rm_q` was populated with a valid peer pair (`valid_has_peer`),
@@ -2036,20 +2019,19 @@ pub(super) fn covered_pixels_bounded<const N: usize>(
     for (dir_lines, dir) in cached.all.iter().zip(DIRECTIONS) {
         for (group_index, group) in dir_lines.chunks(BAND_ROWS).enumerate() {
             let mut row_plateau_only = false;
-            if let Some(ranges) = block_ranges {
-                let most_edges = |rule| match dir {
-                    Direction::Rows => {
-                        block_row_edge_ub(ranges, width, block_cols, group_index, rule)
-                    }
-                    Direction::Columns => {
-                        block_col_edge_ub(ranges, height, block_cols, block_rows, group_index, rule)
-                    }
-                    Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                        &cached.spans[dir.index()][group_index],
-                        ranges,
+            if block_ranges.is_some() {
+                let most_edges = |rule| {
+                    group_edge_ub(
+                        dir,
+                        group_index,
+                        &cached.spans[dir.index()],
+                        block_ranges,
+                        width,
+                        height,
                         block_cols,
+                        block_rows,
                         rule,
-                    ),
+                    )
                 };
                 let ub = rules.map(most_edges).into_iter().max().unwrap_or(0);
                 if ub < min_interior {
@@ -2654,7 +2636,7 @@ fn group_hits_fine_mask(
     clippy::too_many_arguments,
     reason = "direction, group index, diagonal spans, block ranges, geometry and rule"
 )]
-fn compact_group_ub(
+pub(super) fn group_edge_ub(
     dir: Direction,
     gi: usize,
     spans_all: &[Vec<DiagonalSpan>],
@@ -2677,6 +2659,35 @@ fn compact_group_ub(
             diag_group_edge_ub(&spans_all[gi], ranges, block_cols, critical)
         }
     }
+}
+
+/// The most edges that a line of each group of each direction can hold.
+fn most_edges_of_groups(
+    all: &[Vec<Line>; 4],
+    spans: &[Vec<Vec<DiagonalSpan>>; 4],
+    block_ranges: Option<&[(u32, u32)]>,
+    width: usize,
+    height: usize,
+    critical: CriticalDifference,
+) -> [Vec<usize>; 4] {
+    DIRECTIONS.map(|dir| {
+        let di = dir.index();
+        (0..all[di].len().div_ceil(BAND_ROWS))
+            .map(|gi| {
+                group_edge_ub(
+                    dir,
+                    gi,
+                    &spans[di],
+                    block_ranges,
+                    width,
+                    height,
+                    width.div_ceil(BAND_ROWS),
+                    height.div_ceil(BAND_ROWS),
+                    critical,
+                )
+            })
+            .collect()
+    })
 }
 
 /// Pre-scans all 4 directions for a peer pair `(crit_a, crit_b)` directly into `lines.rm_q`
@@ -2743,7 +2754,7 @@ pub(super) fn pre_scan_rm_q_pair(
         let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
         let mut m = Vec::with_capacity(gcount);
         for gi in 0..gcount {
-            let need = compact_group_ub(
+            let need = group_edge_ub(
                 dir,
                 gi,
                 &lines.spans[di],
@@ -3431,7 +3442,7 @@ fn compact_planes_impl(
                 let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
                 (0..gcount)
                     .map(|gi| {
-                        compact_group_ub(
+                        group_edge_ub(
                             dir,
                             gi,
                             &lines.spans[di],
@@ -3863,43 +3874,85 @@ fn compact_planes_impl(
                 }
             }
 
-            // Phase 2a (Rows & Cols weak): `!single_pass_all` only.
-            {
-                let mut miss_rc: [Vec<bool>; 2] = Default::default();
-                let mut any_miss_rc = [false; 2];
-                {
-                    let rc_mask: &[u64] = if lines.stage0_rc_pruned {
-                        &lines.rc_weak_mask
-                    } else {
-                        fine_tile_mask
-                    };
-                    for di in 0..2 {
-                        let dir = DIRECTIONS[di];
-                        let mut m = Vec::with_capacity(group_ub[di].len());
-                        for (gi, &ub) in group_ub[di].iter().enumerate() {
-                            let gs = gi * BAND_ROWS;
-                            let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                            let need = !lines.rm_q.valid_groups[di][gi]
-                                && ub >= min_weak_interior
-                                && cache.spans[di][gs..ge].iter().any(Option::is_none)
-                                && group_hits_fine_mask(
-                                    dir,
-                                    &lines.all[di][gs..ge],
+            // Phase 2 (`!single_pass_all` only): the weak runs, first of the rows and columns, then of
+            // the diagonals.
+            for dirs in [0..2, 2..4] {
+                // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
+                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
+                // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
+                if dirs.start == 2 {
+                    lines.diag_fine_mask.clear();
+                    lines.diag_fine_mask.resize(tile_words, 0);
+                    let mut any_diag_fine = false;
+                    {
+                        let rc_mask: &[u64] = if lines.stage0_rc_pruned {
+                            &lines.rc_weak_mask
+                        } else {
+                            fine_tile_mask
+                        };
+                        for (wi, &word) in rc_mask.iter().enumerate() {
+                            let mut w = word;
+                            let base_t = wi << 6;
+                            while w != 0 {
+                                let bit = w.trailing_zeros() as usize;
+                                w &= w - 1;
+                                let t = base_t + bit;
+                                if tile_needs_diag_weak(
+                                    output,
                                     width,
                                     height,
                                     side,
                                     tile_cols,
-                                    rc_mask,
-                                );
-                            if need {
-                                any_miss_rc[di] = true;
+                                    t,
+                                    min_fine_period,
+                                    false,
+                                ) {
+                                    lines.diag_fine_mask[wi] |= 1_u64 << bit;
+                                    any_diag_fine = true;
+                                }
                             }
-                            m.push(need);
                         }
-                        miss_rc[di] = m;
+                    }
+                    if !any_diag_fine {
+                        return true;
                     }
                 }
-                if any_miss_rc[0] || any_miss_rc[1] {
+
+                let tiles_to_write: &[u64] = if dirs.start == 2 {
+                    &lines.diag_fine_mask
+                } else if lines.stage0_rc_pruned {
+                    &lines.rc_weak_mask
+                } else {
+                    fine_tile_mask
+                };
+                let mut miss: [Vec<bool>; 4] = Default::default();
+                let mut any_miss = [false; 4];
+                for di in dirs.clone() {
+                    let dir = DIRECTIONS[di];
+                    let mut m = Vec::with_capacity(group_ub[di].len());
+                    for (gi, &ub) in group_ub[di].iter().enumerate() {
+                        let gs = gi * BAND_ROWS;
+                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
+                        let need = !lines.rm_q.valid_groups[di][gi]
+                            && ub >= min_weak_interior
+                            && cache.spans[di][gs..ge].iter().any(Option::is_none)
+                            && group_hits_fine_mask(
+                                dir,
+                                &lines.all[di][gs..ge],
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tiles_to_write,
+                            );
+                        if need {
+                            any_miss[di] = true;
+                        }
+                        m.push(need);
+                    }
+                    miss[di] = m;
+                }
+                if any_miss != [false; 4] {
                     super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                         scan_with_peer,
                         view,
@@ -3908,20 +3961,20 @@ fn compact_planes_impl(
                         scan_ql,
                         block_ranges,
                         block_cols,
-                        any_miss_rc[0],
-                        any_miss_rc[1],
-                        false,
-                        false,
-                        &miss_rc[0],
-                        &miss_rc[1],
-                        &[],
-                        &[],
+                        any_miss[0],
+                        any_miss[1],
+                        any_miss[2],
+                        any_miss[3],
+                        &miss[0],
+                        &miss[1],
+                        &miss[2],
+                        &miss[3],
                         true,
                         &mut lines.rm_q,
                     );
-                    for di in 0..2 {
-                        if any_miss_rc[di] {
-                            for (gi, &scanned) in miss_rc[di].iter().enumerate() {
+                    for di in dirs.clone() {
+                        if any_miss[di] {
+                            for (gi, &scanned) in miss[di].iter().enumerate() {
                                 if scanned {
                                     lines.rm_q.valid_groups[di][gi] = true;
                                 }
@@ -3929,7 +3982,7 @@ fn compact_planes_impl(
                         }
                     }
                 }
-                for di in 0..2 {
+                for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
                     let out = &mut output[di];
                     let stride = dir.stride(width);
@@ -3945,21 +3998,22 @@ fn compact_planes_impl(
                                 continue;
                             }
                             let line = lines.all[di][line_index];
-                            let (seg_mask, seg_all) = {
-                                let rc_mask: &[u64] = if lines.stage0_rc_pruned {
-                                    &lines.rc_weak_mask
-                                } else {
-                                    fine_tile_mask
-                                };
-                                line_seg_mask(dir, line, width, height, side, tile_cols, rc_mask)
-                            };
+                            let (seg_mask, seg_all) = line_seg_mask(
+                                dir,
+                                line,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tiles_to_write,
+                            );
                             if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
                                 continue;
                             }
                             let (active_lo, active_hi) =
                                 seg_mask_pixel_range(seg_mask, seg_all, line.length);
                             let first = line.pixel(dir, width, 0);
-                            let slot = line_index;
+                            let slot = dir.slot(line_index, width, height);
                             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
                                 let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                                 let (wl, wh, pl, ph) =
@@ -4018,193 +4072,6 @@ fn compact_planes_impl(
                                     w_hi,
                                 );
                             }
-                        }
-                    }
-                }
-            }
-
-            // Phase 2b (Exact Cols->DR/DL Checkerboard Pruning): `Rows` & `Cols` now hold exact
-            // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
-            // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
-            lines.diag_fine_mask.clear();
-            lines.diag_fine_mask.resize(tile_words, 0);
-            let mut any_diag_fine = false;
-            {
-                let rc_mask: &[u64] = if lines.stage0_rc_pruned {
-                    &lines.rc_weak_mask
-                } else {
-                    fine_tile_mask
-                };
-                for (wi, &word) in rc_mask.iter().enumerate() {
-                    let mut w = word;
-                    let base_t = wi << 6;
-                    while w != 0 {
-                        let bit = w.trailing_zeros() as usize;
-                        w &= w - 1;
-                        let t = base_t + bit;
-                        if tile_needs_diag_weak(
-                            output,
-                            width,
-                            height,
-                            side,
-                            tile_cols,
-                            t,
-                            min_fine_period,
-                            false,
-                        ) {
-                            lines.diag_fine_mask[wi] |= 1_u64 << bit;
-                            any_diag_fine = true;
-                        }
-                    }
-                }
-            }
-            if !any_diag_fine {
-                return true;
-            }
-
-            // Phase 2c (DR & DL exact `All` ONLY on lines hitting `diag_fine_mask`, expanded ±1px).
-            let mut miss_diag: [Vec<bool>; 2] = Default::default();
-            let mut any_miss_d = [false; 2];
-            for idx in 0..2 {
-                let di = idx + 2;
-                let dir = DIRECTIONS[di];
-                let mut m = Vec::with_capacity(group_ub[di].len());
-                for (gi, &ub) in group_ub[di].iter().enumerate() {
-                    let gs = gi * BAND_ROWS;
-                    let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                    let need = !lines.rm_q.valid_groups[di][gi]
-                        && ub >= min_weak_interior
-                        && cache.spans[di][gs..ge].iter().any(Option::is_none)
-                        && group_hits_fine_mask(
-                            dir,
-                            &lines.all[di][gs..ge],
-                            width,
-                            height,
-                            side,
-                            tile_cols,
-                            &lines.diag_fine_mask,
-                        );
-                    if need {
-                        any_miss_d[idx] = true;
-                    }
-                    m.push(need);
-                }
-                miss_diag[idx] = m;
-            }
-            if any_miss_d[0] || any_miss_d[1] {
-                super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
-                    scan_with_peer,
-                    view,
-                    width,
-                    height,
-                    scan_ql,
-                    block_ranges,
-                    block_cols,
-                    false,
-                    false,
-                    any_miss_d[0],
-                    any_miss_d[1],
-                    &[],
-                    &[],
-                    &miss_diag[0],
-                    &miss_diag[1],
-                    true,
-                    &mut lines.rm_q,
-                );
-                for idx in 0..2 {
-                    if any_miss_d[idx] {
-                        for (gi, &scanned) in miss_diag[idx].iter().enumerate() {
-                            if scanned {
-                                lines.rm_q.valid_groups[idx + 2][gi] = true;
-                            }
-                        }
-                    }
-                }
-            }
-            for idx in 0..2 {
-                let di = idx + 2;
-                let dir = DIRECTIONS[di];
-                let out = &mut output[di];
-                let stride = dir.stride(width);
-                let limits = ChainLimits::new(dir, band);
-                for (gi, &ub) in group_ub[di].iter().enumerate() {
-                    if ub < min_weak_interior {
-                        continue;
-                    }
-                    let gs = gi * BAND_ROWS;
-                    let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                    for line_index in gs..ge {
-                        if cache.spans[di][line_index].is_some() {
-                            continue;
-                        }
-                        let line = lines.all[di][line_index];
-                        let (seg_mask, seg_all) = line_seg_mask(
-                            dir,
-                            line,
-                            width,
-                            height,
-                            side,
-                            tile_cols,
-                            &lines.diag_fine_mask,
-                        );
-                        if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
-                            continue;
-                        }
-                        let (active_lo, active_hi) =
-                            seg_mask_pixel_range(seg_mask, seg_all, line.length);
-                        let first = line.pixel(dir, width, 0);
-                        let slot = match dir {
-                            Direction::DownLeft => line_index,
-                            _ => Direction::DownRight.slot(line_index, width, height),
-                        };
-                        let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                            let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
-                            let (wl, wh, pl, ph) =
-                                lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
-                            (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
-                        };
-                        let use_peer_edges = reuse_mode == RmReuse::Peer && peer_idx != u32::MAX;
-                        let (edges_q, b_q) = if use_peer_edges {
-                            (
-                                &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
-                                (p_lo, p_hi),
-                            )
-                        } else {
-                            let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
-                            (e, (w_lo, w_hi))
-                        };
-                        if !ambig {
-                            let raw_len = super::scan_q::edges_inside(edges_q, line.length);
-                            if raw_len + 1 < min_edges {
-                                continue;
-                            }
-                        }
-                        if let Some((w_lo, w_hi)) = super::scan_q::probe_q_and_write_compact_chains(
-                            edges_q,
-                            ambig,
-                            b_q,
-                            view,
-                            first,
-                            stride,
-                            line.length,
-                            change_i,
-                            dark_i,
-                            limits,
-                            weak_least,
-                            least,
-                            super::scan_q::CompactWriteMode::WeakMasked {
-                                active_lo,
-                                active_hi,
-                                seg_mask: (!seg_all).then_some(seg_mask),
-                            },
-                            &mut exact_fast_scratch,
-                            out.as_mut_slice(),
-                            first,
-                            stride,
-                            None,
-                        ) {
-                            record_s0_span(&mut lines.s0_span[di][line_index], w_lo, w_hi);
-                            mark_line_dirty_bands(&mut dirty_bands[di], dir, line.row, w_lo, w_hi);
                         }
                     }
                 }
@@ -4276,7 +4143,7 @@ fn compact_planes_impl(
                 let min_ub = min_needed_ub_dir(di, dir, gs, ge);
                 let need = !group_skipped(dir, gi, &lines.spans[di])
                     && !lines.rm_q.valid_groups[di][gi]
-                    && compact_group_ub(
+                    && group_edge_ub(
                         dir,
                         gi,
                         &lines.spans[di],
@@ -4360,7 +4227,7 @@ fn compact_planes_impl(
                 }
                 let gs = gi * BAND_ROWS;
                 let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                if compact_group_ub(
+                if group_edge_ub(
                     dir,
                     gi,
                     &lines.spans[di],
@@ -4983,11 +4850,59 @@ fn compact_planes_impl(
                     }
                 }
             }
-            // 1. Backfill Rows & Cols weak runs if Stage 0 didn't already write all 4 directions.
-            if any_new_fine {
-                let mut miss_nf: [Vec<bool>; 2] = Default::default();
-                let mut any_miss_nf = [false; 2];
-                for di in 0..2 {
+            // Backfill the weak runs that stage 0 didn't write: first of the rows and columns, on the
+            // tiles that have just become fine, then of the diagonals, on any dirty tile not yet in
+            // `lines.diag_fine_mask` that now has `fine > 0 && 2 * rows_and_columns >= strong`.
+            for dirs in [0..2, 2..4] {
+                let mut tiles_to_write = vec![0_u64; tile_words];
+                let mut any_tile = false;
+                if dirs.start == 0 {
+                    tiles_to_write.copy_from_slice(&stage1_new_fine);
+                    any_tile = any_new_fine;
+                } else {
+                    for (t, &is_dirty) in dirty.iter().enumerate() {
+                        if !is_dirty {
+                            continue;
+                        }
+                        if !lines.diag_fine_mask.is_empty()
+                            && tile_mask_bit(&lines.diag_fine_mask, t)
+                        {
+                            continue;
+                        }
+                        if tile_needs_diag_weak(
+                            output,
+                            width,
+                            height,
+                            side,
+                            tile_cols,
+                            t,
+                            min_fine_period,
+                            true,
+                        ) {
+                            tiles_to_write[t >> 6] |= 1_u64 << (t & 63);
+                            any_tile = true;
+                        }
+                    }
+                }
+                if !any_tile {
+                    continue;
+                }
+                let written = if dirs.start == 2 {
+                    Some(&mut lines.diag_fine_mask)
+                } else if lines.stage0_rc_pruned {
+                    Some(&mut lines.rc_weak_mask)
+                } else {
+                    None
+                };
+                if let Some(written) = written {
+                    if written.len() < tile_words {
+                        written.resize(tile_words, 0);
+                    }
+                    or_bits(written, &tiles_to_write);
+                }
+                let mut miss: [Vec<bool>; 4] = Default::default();
+                let mut any_miss = [false; 4];
+                for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
                     let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
                     let mut m = Vec::with_capacity(gcount);
@@ -4996,7 +4911,7 @@ fn compact_planes_impl(
                         let ge = (gs + BAND_ROWS).min(lines.all[di].len());
                         let need = !lines.rm_q.valid_groups[di][gi]
                             && !s1_missed
-                            && compact_group_ub(
+                            && group_edge_ub(
                                 dir,
                                 gi,
                                 &lines.spans[di],
@@ -5014,16 +4929,16 @@ fn compact_planes_impl(
                                 height,
                                 side,
                                 tile_cols,
-                                &stage1_new_fine,
+                                &tiles_to_write,
                             );
                         if need {
-                            any_miss_nf[di] = true;
+                            any_miss[di] = true;
                         }
                         m.push(need);
                     }
-                    miss_nf[di] = m;
+                    miss[di] = m;
                 }
-                if any_miss_nf[0] || any_miss_nf[1] {
+                if any_miss != [false; 4] {
                     any_stage1_backfill = true;
                     super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                         false,
@@ -5033,34 +4948,26 @@ fn compact_planes_impl(
                         ql,
                         block_ranges,
                         block_cols,
-                        any_miss_nf[0],
-                        any_miss_nf[1],
-                        false,
-                        false,
-                        &miss_nf[0],
-                        &miss_nf[1],
-                        &[],
-                        &[],
+                        any_miss[0],
+                        any_miss[1],
+                        any_miss[2],
+                        any_miss[3],
+                        &miss[0],
+                        &miss[1],
+                        &miss[2],
+                        &miss[3],
                         true,
                         &mut lines.rm_q,
                     );
                 }
-                if lines.stage0_rc_pruned {
-                    if lines.rc_weak_mask.len() < tile_words {
-                        lines.rc_weak_mask.resize(tile_words, 0);
-                    }
-                    for (dst, &src) in lines.rc_weak_mask.iter_mut().zip(&stage1_new_fine) {
-                        *dst |= src;
-                    }
-                }
-                for di in 0..2 {
+                for di in dirs.clone() {
                     let dir = DIRECTIONS[di];
                     let out = &mut output[di];
                     let stride = dir.stride(width);
                     let limits = ChainLimits::new(dir, band);
                     let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
                     for gi in 0..gcount {
-                        if compact_group_ub(
+                        if group_edge_ub(
                             dir,
                             gi,
                             &lines.spans[di],
@@ -5091,7 +4998,7 @@ fn compact_planes_impl(
                                 height,
                                 side,
                                 tile_cols,
-                                &stage1_new_fine,
+                                &tiles_to_write,
                             );
                             if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
                                 continue;
@@ -5099,280 +5006,7 @@ fn compact_planes_impl(
                             let (active_lo, active_hi) =
                                 seg_mask_pixel_range(seg_mask, seg_all, line.length);
                             let first = line.pixel(dir, width, 0);
-                            let slot = line_index;
-                            let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
-                                let (wl, wh, pl, ph) =
-                                    lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
-                                (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
-                            };
-                            let (edges_q, b_q) = if in_pair_rm
-                                && reuse_mode == RmReuse::Peer
-                                && !ambig
-                                && peer_idx != u32::MAX
-                            {
-                                (
-                                    &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
-                                    (p_lo, p_hi),
-                                )
-                            } else {
-                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
-                                (e, (w_lo, w_hi))
-                            };
-                            if ambig {
-                                if let Some((w_lo, w_hi)) =
-                                    super::scan_q::probe_q_and_write_compact_chains(
-                                        edges_q,
-                                        true,
-                                        b_q,
-                                        view,
-                                        first,
-                                        stride,
-                                        line.length,
-                                        change_i,
-                                        dark_i,
-                                        limits,
-                                        weak_least,
-                                        least,
-                                        super::scan_q::CompactWriteMode::All,
-                                        &mut exact_fast_scratch,
-                                        &mut updated[..line.length],
-                                        0,
-                                        1,
-                                        None,
-                                    )
-                                {
-                                    let c_lo = active_lo.max(w_lo);
-                                    let c_hi = active_hi.min(w_hi);
-                                    let mut p = first + c_lo * stride;
-                                    let mut wrote_any = false;
-                                    for (pos, &value) in (c_lo..c_hi).zip(&updated[c_lo..c_hi]) {
-                                        let c = pos >> 4;
-                                        if (seg_all
-                                            || c >= 128
-                                            || ((seg_mask[c >> 6] >> (c & 63)) & 1) != 0)
-                                            && out[p] < 32768
-                                            && out[p] != value
-                                        {
-                                            out[p] = value;
-                                            wrote_any = true;
-                                        }
-                                        p += stride;
-                                    }
-                                    if wrote_any {
-                                        if s0_spans_ok {
-                                            record_s0_span(
-                                                &mut lines.s0_span[di][line_index],
-                                                c_lo,
-                                                c_hi,
-                                            );
-                                        }
-                                        mark_line_dirty_bands(
-                                            &mut dirty_bands[di],
-                                            dir,
-                                            line.row,
-                                            c_lo,
-                                            c_hi,
-                                        );
-                                    }
-                                    updated[w_lo..w_hi].fill(0);
-                                }
-                            } else {
-                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
-                                if raw_len + 1 < min_edges {
-                                    continue;
-                                }
-                                if let Some((w_lo, w_hi)) =
-                                    super::scan_q::probe_q_and_write_compact_chains(
-                                        edges_q,
-                                        false,
-                                        b_q,
-                                        view,
-                                        first,
-                                        stride,
-                                        line.length,
-                                        change_i,
-                                        dark_i,
-                                        limits,
-                                        weak_least,
-                                        least,
-                                        super::scan_q::CompactWriteMode::WeakMasked {
-                                            active_lo,
-                                            active_hi,
-                                            seg_mask: (!seg_all).then_some(seg_mask),
-                                        },
-                                        &mut exact_fast_scratch,
-                                        out.as_mut_slice(),
-                                        first,
-                                        stride,
-                                        None,
-                                    )
-                                {
-                                    if s0_spans_ok {
-                                        record_s0_span(
-                                            &mut lines.s0_span[di][line_index],
-                                            w_lo,
-                                            w_hi,
-                                        );
-                                    }
-                                    mark_line_dirty_bands(
-                                        &mut dirty_bands[di],
-                                        dir,
-                                        line.row,
-                                        w_lo,
-                                        w_hi,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Backfill DR & DL exact `All` on any dirty tile not yet in `lines.diag_fine_mask`
-            // that now has `fine > 0 && 2 * rows_and_columns >= strong`.
-            let mut stage1_diag_backfill = vec![0_u64; tile_words];
-            let mut any_diag_backfill = false;
-            for (t, &is_dirty) in dirty.iter().enumerate() {
-                if !is_dirty {
-                    continue;
-                }
-                if !lines.diag_fine_mask.is_empty() && tile_mask_bit(&lines.diag_fine_mask, t) {
-                    continue;
-                }
-                if tile_needs_diag_weak(
-                    output,
-                    width,
-                    height,
-                    side,
-                    tile_cols,
-                    t,
-                    min_fine_period,
-                    true,
-                ) {
-                    stage1_diag_backfill[t >> 6] |= 1_u64 << (t & 63);
-                    any_diag_backfill = true;
-                }
-            }
-            if any_diag_backfill {
-                if lines.diag_fine_mask.len() < tile_words {
-                    lines.diag_fine_mask.resize(tile_words, 0);
-                }
-                for (dst, &src) in lines.diag_fine_mask.iter_mut().zip(&stage1_diag_backfill) {
-                    *dst |= src;
-                }
-                let mut miss_df: [Vec<bool>; 2] = Default::default();
-                let mut any_miss_df = [false; 2];
-                for idx in 0..2 {
-                    let di = idx + 2;
-                    let dir = DIRECTIONS[di];
-                    let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
-                    let mut m = Vec::with_capacity(gcount);
-                    for (gi, &s1_missed) in miss_s1[di].iter().enumerate().take(gcount) {
-                        let gs = gi * BAND_ROWS;
-                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                        let need = !lines.rm_q.valid_groups[di][gi]
-                            && !s1_missed
-                            && compact_group_ub(
-                                dir,
-                                gi,
-                                &lines.spans[di],
-                                block_ranges,
-                                width,
-                                height,
-                                block_cols,
-                                block_rows,
-                                critical,
-                            ) >= min_weak_interior
-                            && group_hits_fine_mask(
-                                dir,
-                                &lines.all[di][gs..ge],
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                &stage1_diag_backfill,
-                            );
-                        if need {
-                            any_miss_df[idx] = true;
-                        }
-                        m.push(need);
-                    }
-                    miss_df[idx] = m;
-                }
-                if any_miss_df[0] || any_miss_df[1] {
-                    any_stage1_backfill = true;
-                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
-                        false,
-                        view,
-                        width,
-                        height,
-                        ql,
-                        block_ranges,
-                        block_cols,
-                        false,
-                        false,
-                        any_miss_df[0],
-                        any_miss_df[1],
-                        &[],
-                        &[],
-                        &miss_df[0],
-                        &miss_df[1],
-                        true,
-                        &mut lines.rm_q,
-                    );
-                }
-                for idx in 0..2 {
-                    let di = idx + 2;
-                    let dir = DIRECTIONS[di];
-                    let out = &mut output[di];
-                    let stride = dir.stride(width);
-                    let limits = ChainLimits::new(dir, band);
-                    let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
-                    for gi in 0..gcount {
-                        if compact_group_ub(
-                            dir,
-                            gi,
-                            &lines.spans[di],
-                            block_ranges,
-                            width,
-                            height,
-                            block_cols,
-                            block_rows,
-                            critical,
-                        ) < min_weak_interior
-                        {
-                            continue;
-                        }
-                        let gs = gi * BAND_ROWS;
-                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                        let in_pair_rm = reuse_mode != RmReuse::None
-                            && lines.rm_q.valid_has_peer
-                            && lines.rm_q.valid_groups[di][gi];
-                        for line_index in gs..ge {
-                            if cache.spans[di][line_index].is_some() {
-                                continue;
-                            }
-                            let line = lines.all[di][line_index];
-                            let (seg_mask, seg_all) = line_seg_mask(
-                                dir,
-                                line,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                &stage1_diag_backfill,
-                            );
-                            if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
-                                continue;
-                            }
-                            let (active_lo, active_hi) =
-                                seg_mask_pixel_range(seg_mask, seg_all, line.length);
-                            let first = line.pixel(dir, width, 0);
-                            let slot = match dir {
-                                Direction::DownLeft => line_index,
-                                _ => Direction::DownRight.slot(line_index, width, height),
-                            };
+                            let slot = dir.slot(line_index, width, height);
                             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
                                 let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                                 let (wl, wh, pl, ph) =
@@ -8111,6 +7745,113 @@ fn eval_pre_probe_tile_bound(
 
 type All4Cand = (u8, u16, u16, u16, u16, u16, u16);
 
+/// Calls `tile` for each `16x16` tile that the part `[from..to)` of line `ln` (direction `di`)
+/// meets, with the tile's index, the part's pixels in it and its area inside the frame. Stops and
+/// returns `false` as soon as `tile` does.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a part of a line, the frame's size and what to do with each tile"
+)]
+fn each_tile_of_part(
+    di: usize,
+    ln: Line,
+    from: usize,
+    to: usize,
+    width: usize,
+    height: usize,
+    block_cols: usize,
+    mut tile: impl FnMut(usize, usize, usize) -> bool,
+) -> bool {
+    let (mut x, mut y) = match di {
+        0 => (from, ln.row),
+        1 => (ln.column, from),
+        2 => (ln.column + from, ln.row + from),
+        _ => (ln.column - from, ln.row + from),
+    };
+    let mut rest = to.saturating_sub(from);
+    while rest > 0 {
+        let (right, down) = (16 - (x & 15), 16 - (y & 15));
+        let pixels = rest.min(match di {
+            0 => right,
+            1 => down,
+            2 => right.min(down),
+            _ => down.min((x & 15) + 1),
+        });
+        let (tx, ty) = (x >> 4, y >> 4);
+        let area = BAND_ROWS.min(width - (tx << 4)) * BAND_ROWS.min(height - (ty << 4));
+        if !tile(ty * block_cols + tx, pixels, area) {
+            return false;
+        }
+        match di {
+            0 => x += pixels,
+            1 => y += pixels,
+            2 => {
+                x += pixels;
+                y += pixels;
+            }
+            // Past the left edge of the frame the part ends, and `x` is not used again.
+            _ => {
+                x = x.wrapping_sub(pixels);
+                y += pixels;
+            }
+        }
+        rest -= pixels;
+    }
+    true
+}
+
+/// Calls `part` for every pattern run found so far, and for the span of every line not yet probed
+/// that can hold one: [`strong_chain_span_bounds_tight`], or the whole line when its edges are
+/// `ambig`. Stops and returns `false` as soon as `part` does.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the runs found, the lines left, their lanes and what to do with each part"
+)]
+fn each_part_that_may_count(
+    j: usize,
+    wide: usize,
+    found_runs: &[(Direction, usize, usize, usize)],
+    remaining_buckets: &[Vec<All4Cand>],
+    rm_q: &super::scan_q::FastRowMajorQ,
+    cached_all: &[Vec<Line>; 4],
+    dir_limits: &[ChainLimits; 4],
+    least: u8,
+    mut part: impl FnMut(usize, Line, usize, usize) -> bool,
+) -> bool {
+    for &(dir, line_index, from, to) in found_runs {
+        let di = dir.index();
+        if !part(di, cached_all[di][line_index], from, to) {
+            return false;
+        }
+    }
+    for &(di_u8, _gi_u16, li_u16, slot_u16, len_u16, ub_w_u16, ub_p_u16) in
+        remaining_buckets.iter().flatten()
+    {
+        if (if j == wide { ub_w_u16 } else { ub_p_u16 }) == 0 {
+            continue;
+        }
+        let di = usize::from(di_u8);
+        let ln_len = usize::from(len_u16);
+        let lane = rm_q.lane(DIRECTIONS[di], usize::from(slot_u16));
+        let (from, to) = if lane.ambig {
+            (0, ln_len)
+        } else {
+            let edges = if j == wide || lane.peer_idx == u32::MAX {
+                &lane.edges
+            } else {
+                &rm_q.peer_pool[lane.peer_idx as usize].edges
+            };
+            strong_chain_span_bounds_tight(edges, least, dir_limits[di].longest, ln_len)
+        };
+        if from < to && !part(di, cached_all[di][usize::from(li_u16)], from, to) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Marks every `16x16` tile touched by `[from..to)` on line `ln` (direction `di`) into `mask`,
 /// incrementing `marked_px` by exact clipped tile area on `0 -> 1` bit transitions and returning
 /// `false` immediately as soon as `exceeds(*marked_px)` becomes `true`.
@@ -8135,73 +7876,32 @@ fn mark_all4_segment_tier_a(
     if from >= to {
         return true;
     }
-    match di {
-        0 => {
-            let ty = ln.row >> 4;
-            let bh = BAND_ROWS.min(height - (ty << 4)) as u64;
-            *marked_px = marked_px.saturating_add(mask.mark_row_range_px(
-                ty,
-                block_cols,
-                from >> 4,
-                (to - 1) >> 4,
-                bh,
-                last_bw,
-            ));
-            !exceeds(*marked_px)
-        }
-        1 => {
-            let tx = ln.column >> 4;
-            let bw = BAND_ROWS.min(width - (tx << 4)) as u64;
-            for ty in (from >> 4)..=((to - 1) >> 4) {
-                let bh = BAND_ROWS.min(height - (ty << 4)) as u64;
-                *marked_px = marked_px.saturating_add(mask.mark_px(ty * block_cols + tx, bw * bh));
-                if exceeds(*marked_px) {
-                    return false;
-                }
-            }
-            true
-        }
-        2 => {
-            let mut x = ln.column + from;
-            let mut y = ln.row + from;
-            let mut rem = to - from;
-            while rem > 0 {
-                let tx = x >> 4;
-                let ty = y >> 4;
-                let bw = BAND_ROWS.min(width - (tx << 4)) as u64;
-                let bh = BAND_ROWS.min(height - (ty << 4)) as u64;
-                *marked_px = marked_px.saturating_add(mask.mark_px(ty * block_cols + tx, bw * bh));
-                if exceeds(*marked_px) {
-                    return false;
-                }
-                let k = rem.min(16 - (x & 15)).min(16 - (y & 15));
-                x += k;
-                y += k;
-                rem -= k;
-            }
-            true
-        }
-        _ => {
-            let mut x = ln.column - from;
-            let mut y = ln.row + from;
-            let mut rem = to - from;
-            while rem > 0 {
-                let tx = x >> 4;
-                let ty = y >> 4;
-                let bw = BAND_ROWS.min(width - (tx << 4)) as u64;
-                let bh = BAND_ROWS.min(height - (ty << 4)) as u64;
-                *marked_px = marked_px.saturating_add(mask.mark_px(ty * block_cols + tx, bw * bh));
-                if exceeds(*marked_px) {
-                    return false;
-                }
-                let k = rem.min((x & 15) + 1).min(16 - (y & 15));
-                x = x.wrapping_sub(k);
-                y += k;
-                rem -= k;
-            }
-            true
-        }
+    if di == 0 {
+        let ty = ln.row >> 4;
+        let bh = BAND_ROWS.min(height - (ty << 4)) as u64;
+        *marked_px = marked_px.saturating_add(mask.mark_row_range_px(
+            ty,
+            block_cols,
+            from >> 4,
+            (to - 1) >> 4,
+            bh,
+            last_bw,
+        ));
+        return !exceeds(*marked_px);
     }
+    each_tile_of_part(
+        di,
+        ln,
+        from,
+        to,
+        width,
+        height,
+        block_cols,
+        |tile, _, area| {
+            *marked_px = marked_px.saturating_add(mask.mark_px(tile, area as u64));
+            !exceeds(*marked_px)
+        },
+    )
 }
 
 /// Tier A `all4_q_ready` immediate-abort `1 KiB` stack-bitmask `16x16` tile-union upper bound.
@@ -8235,67 +7935,32 @@ fn eval_all4_tile_union_tier_a(
     }
     let last_bw = (width - (block_cols - 1) * BAND_ROWS) as u64;
     let mut marked_px = 0_u64;
-    for &(r_dir, r_li, r_from, r_to) in found_runs {
-        let di = r_dir.index();
-        if !mark_all4_segment_tier_a(
-            &mut mask,
-            di,
-            cached_all[di][r_li],
-            r_from,
-            r_to,
-            width,
-            height,
-            block_cols,
-            last_bw,
-            &mut marked_px,
-            exceeds,
-        ) {
-            return None;
-        }
-    }
-    for bucket in remaining_buckets {
-        for &(di_u8, _gi_u16, li_u16, slot_u16, len_u16, ub_w_u16, ub_p_u16) in bucket {
-            let ub_j = if j == wide { ub_w_u16 } else { ub_p_u16 };
-            if ub_j == 0 {
-                continue;
-            }
-            let di = usize::from(di_u8);
-            let li = usize::from(li_u16);
-            let slot_idx = usize::from(slot_u16);
-            let ln_len = usize::from(len_u16);
-            let lane = rm_q.lane(DIRECTIONS[di], slot_idx);
-            let (lo_at, hi_at) = if lane.ambig {
-                (0, ln_len)
-            } else if j == wide || lane.peer_idx == u32::MAX {
-                strong_chain_span_bounds_tight(&lane.edges, least, dir_limits[di].longest, ln_len)
-            } else {
-                strong_chain_span_bounds_tight(
-                    &rm_q.peer_pool[lane.peer_idx as usize].edges,
-                    least,
-                    dir_limits[di].longest,
-                    ln_len,
-                )
-            };
-            if lo_at < hi_at
-                && !mark_all4_segment_tier_a(
-                    &mut mask,
-                    di,
-                    cached_all[di][li],
-                    lo_at,
-                    hi_at,
-                    width,
-                    height,
-                    block_cols,
-                    last_bw,
-                    &mut marked_px,
-                    exceeds,
-                )
-            {
-                return None;
-            }
-        }
-    }
-    Some((marked_px, mask))
+    each_part_that_may_count(
+        j,
+        wide,
+        found_runs,
+        remaining_buckets,
+        rm_q,
+        cached_all,
+        dir_limits,
+        least,
+        |di, line, from, to| {
+            mark_all4_segment_tier_a(
+                &mut mask,
+                di,
+                line,
+                from,
+                to,
+                width,
+                height,
+                block_cols,
+                last_bw,
+                &mut marked_px,
+                exceeds,
+            )
+        },
+    )
+    .then_some((marked_px, mask))
 }
 
 #[inline(always)]
@@ -8332,7 +7997,6 @@ fn add_tile_ub_16(
 #[inline]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "hot immediate-abort per-tile pixel-cap deposit across all four scan directions"
 )]
 fn add_all4_segment_tier_b(
@@ -8348,126 +8012,24 @@ fn add_all4_segment_tier_b(
     running_total: &mut u64,
     exceeds: &impl Fn(u64) -> bool,
 ) -> bool {
-    if from >= to {
-        return true;
-    }
-    match di {
-        0 => {
-            let ty = ln.row >> 4;
-            let bh = BAND_ROWS.min(height - (ty << 4));
-            let row_base = ty * block_cols;
-            let mut x = from;
-            while x < to {
-                let tx = x >> 4;
-                let x_end = ((tx + 1) << 4).min(to);
-                let bw = BAND_ROWS.min(width - (tx << 4));
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "bw*bh <= 256 and x_end-x <= 16"
-                )]
-                let (cap, seg_px) = ((bw * bh) as u16, (x_end - x) as u16);
-                add_tile_ub_16(
-                    tile_ub,
-                    tile_touched,
-                    row_base + tx,
-                    seg_px,
-                    cap,
-                    running_total,
-                );
-                if exceeds(*running_total) {
-                    return false;
-                }
-                x = x_end;
-            }
-            true
-        }
-        1 => {
-            let tx = ln.column >> 4;
-            let bw = BAND_ROWS.min(width - (tx << 4));
-            let mut y = from;
-            while y < to {
-                let ty = y >> 4;
-                let y_end = ((ty + 1) << 4).min(to);
-                let bh = BAND_ROWS.min(height - (ty << 4));
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    reason = "bw*bh <= 256 and y_end-y <= 16"
-                )]
-                let (cap, seg_px) = ((bw * bh) as u16, (y_end - y) as u16);
-                add_tile_ub_16(
-                    tile_ub,
-                    tile_touched,
-                    ty * block_cols + tx,
-                    seg_px,
-                    cap,
-                    running_total,
-                );
-                if exceeds(*running_total) {
-                    return false;
-                }
-                y = y_end;
-            }
-            true
-        }
-        2 => {
-            let mut x = ln.column + from;
-            let mut y = ln.row + from;
-            let mut rem = to - from;
-            while rem > 0 {
-                let tx = x >> 4;
-                let ty = y >> 4;
-                let k = rem.min(16 - (x & 15)).min(16 - (y & 15));
-                let bw = BAND_ROWS.min(width - (tx << 4));
-                let bh = BAND_ROWS.min(height - (ty << 4));
-                #[expect(clippy::cast_possible_truncation, reason = "bw*bh <= 256 and k <= 16")]
-                let (cap, seg_px) = ((bw * bh) as u16, k as u16);
-                add_tile_ub_16(
-                    tile_ub,
-                    tile_touched,
-                    ty * block_cols + tx,
-                    seg_px,
-                    cap,
-                    running_total,
-                );
-                if exceeds(*running_total) {
-                    return false;
-                }
-                x += k;
-                y += k;
-                rem -= k;
-            }
-            true
-        }
-        _ => {
-            let mut x = ln.column - from;
-            let mut y = ln.row + from;
-            let mut rem = to - from;
-            while rem > 0 {
-                let tx = x >> 4;
-                let ty = y >> 4;
-                let k = rem.min((x & 15) + 1).min(16 - (y & 15));
-                let bw = BAND_ROWS.min(width - (tx << 4));
-                let bh = BAND_ROWS.min(height - (ty << 4));
-                #[expect(clippy::cast_possible_truncation, reason = "bw*bh <= 256 and k <= 16")]
-                let (cap, seg_px) = ((bw * bh) as u16, k as u16);
-                add_tile_ub_16(
-                    tile_ub,
-                    tile_touched,
-                    ty * block_cols + tx,
-                    seg_px,
-                    cap,
-                    running_total,
-                );
-                if exceeds(*running_total) {
-                    return false;
-                }
-                x = x.wrapping_sub(k);
-                y += k;
-                rem -= k;
-            }
-            true
-        }
-    }
+    each_tile_of_part(
+        di,
+        ln,
+        from,
+        to,
+        width,
+        height,
+        block_cols,
+        |tile, pixels, area| {
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a tile has at most 256 pixels"
+            )]
+            let (pixels, area) = (pixels as u16, area as u16);
+            add_tile_ub_16(tile_ub, tile_touched, tile, pixels, area, running_total);
+            !exceeds(*running_total)
+        },
+    )
 }
 
 /// Tier B `all4_q_ready` immediate-abort `16 KiB` L1D-resident `u16` per-tile pixel-cap upper
@@ -8511,85 +8073,39 @@ fn eval_all4_tile_ub_tier_b(
     }
     tile_touched.clear();
     let mut running_total = 0_u64;
-    let mut aborted = false;
-    for &(r_dir, r_li, r_from, r_to) in found_runs {
-        let di = r_dir.index();
-        if !add_all4_segment_tier_b(
-            tile_ub,
-            tile_touched,
-            di,
-            cached_all[di][r_li],
-            r_from,
-            r_to,
-            width,
-            height,
-            block_cols,
-            &mut running_total,
-            exceeds,
-        ) {
-            aborted = true;
-            break;
-        }
-    }
-    if !aborted {
-        'outer: for bucket in remaining_buckets {
-            for &(di_u8, _gi_u16, li_u16, slot_u16, len_u16, ub_w_u16, ub_p_u16) in bucket {
-                let ub_j = if j == wide { ub_w_u16 } else { ub_p_u16 };
-                if ub_j == 0 {
-                    continue;
-                }
-                let di = usize::from(di_u8);
-                let li = usize::from(li_u16);
-                let slot_idx = usize::from(slot_u16);
-                let ln_len = usize::from(len_u16);
-                let lane = rm_q.lane(DIRECTIONS[di], slot_idx);
-                let (lo_at, hi_at) = if lane.ambig {
-                    (0, ln_len)
-                } else if j == wide || lane.peer_idx == u32::MAX {
-                    strong_chain_span_bounds_tight(
-                        &lane.edges,
-                        least,
-                        dir_limits[di].longest,
-                        ln_len,
-                    )
-                } else {
-                    strong_chain_span_bounds_tight(
-                        &rm_q.peer_pool[lane.peer_idx as usize].edges,
-                        least,
-                        dir_limits[di].longest,
-                        ln_len,
-                    )
-                };
-                if lo_at < hi_at
-                    && !add_all4_segment_tier_b(
-                        tile_ub,
-                        tile_touched,
-                        di,
-                        cached_all[di][li],
-                        lo_at,
-                        hi_at,
-                        width,
-                        height,
-                        block_cols,
-                        &mut running_total,
-                        exceeds,
-                    )
-                {
-                    aborted = true;
-                    break 'outer;
-                }
-            }
-        }
-    }
+    let counted_all = each_part_that_may_count(
+        j,
+        wide,
+        found_runs,
+        remaining_buckets,
+        rm_q,
+        cached_all,
+        dir_limits,
+        least,
+        |di, line, from, to| {
+            add_all4_segment_tier_b(
+                tile_ub,
+                tile_touched,
+                di,
+                line,
+                from,
+                to,
+                width,
+                height,
+                block_cols,
+                &mut running_total,
+                exceeds,
+            )
+        },
+    );
     for &t in tile_touched.iter() {
         tile_ub[t as usize] = 0;
     }
-    if aborted {
+    if !counted_all {
         tile_touched.clear();
-        None
-    } else {
-        Some(running_total)
+        return None;
     }
+    Some(running_total)
 }
 
 fn mark_touched_tiles_active_rows_cols(
@@ -8945,73 +8461,40 @@ pub(super) fn covered_union<const N: usize>(
     {
         let (a, b) = lane_params.unwrap();
         let wide = usize::from(b.1 > a.1);
-        let ub_rows_val: Vec<usize> = cached_all[Direction::Rows.index()]
-            .chunks(BAND_ROWS)
-            .enumerate()
-            .map(|(gi, _)| {
-                let Some(ranges) = block_ranges else {
-                    return usize::MAX;
-                };
-                block_row_edge_ub(ranges, width, block_cols, gi, rules[wide])
-            })
-            .collect();
-        let ub_rows: Vec<bool> = ub_rows_val.iter().map(|&u| u >= min_interior).collect();
-        for (gi, &u) in ub_rows_val.iter().enumerate() {
-            if u < min_interior && u <= 2 * LEAST_PAIRS {
-                for j in 0..N {
-                    if !finished[j]
-                        && let Some(co) = clean_out[j].as_mut()
-                    {
-                        co.full[0].set(gi);
-                    }
-                }
-            }
-        }
-        let ub_cols_val: Vec<usize> = cached_all[Direction::Columns.index()]
-            .chunks(BAND_ROWS)
-            .enumerate()
-            .map(|(gi, _)| {
-                let Some(ranges) = block_ranges else {
-                    return usize::MAX;
-                };
-                block_col_edge_ub(ranges, height, block_cols, block_rows, gi, rules[wide])
-            })
-            .collect();
-        let ub_cols: Vec<bool> = ub_cols_val.iter().map(|&u| u >= min_interior).collect();
+        let [ub_rows_val, ub_cols_val, ub_dr_val, ub_dl_val] = most_edges_of_groups(
+            cached_all,
+            cached_spans,
+            block_ranges,
+            width,
+            height,
+            rules[wide],
+        );
+        let reaches =
+            |ubs: &[usize]| -> Vec<bool> { ubs.iter().map(|&ub| ub >= min_interior).collect() };
+        let ub_rows = reaches(&ub_rows_val);
+        let ub_cols = reaches(&ub_cols_val);
+        let ub_dr = reaches(&ub_dr_val);
+        let ub_dl = reaches(&ub_dl_val);
         let any_active_col_plat = ub_cols_val.iter().any(|&u| u > 2 * LEAST_PAIRS);
-        let compute_diag_ub_active = |d: Direction| -> Vec<bool> {
-            cached_all[d.index()]
-                .chunks(BAND_ROWS)
-                .enumerate()
-                .map(|(gi, _)| {
-                    let Some(ranges) = block_ranges else {
-                        return true;
-                    };
-                    let ub = diag_group_edge_ub(
-                        &cached_spans[d.index()][gi],
-                        ranges,
-                        block_cols,
-                        rules[wide],
-                    );
-                    ub >= min_interior
-                })
-                .collect()
-        };
-        let ub_dr = compute_diag_ub_active(Direction::DownRight);
-        let ub_dl = compute_diag_ub_active(Direction::DownLeft);
-        for (odir, ub_g) in [
-            (Direction::Columns, &ub_cols),
-            (Direction::DownRight, &ub_dr),
-            (Direction::DownLeft, &ub_dl),
-        ] {
-            let di = odir.index();
-            for (gi, &u) in ub_g.iter().enumerate() {
-                if !u {
-                    for j in 0..N {
-                        if !finished[j]
-                            && let Some(co) = clean_out[j].as_mut()
-                        {
-                            co.full[di].set(gi);
+        for (di, ubs) in [&ub_rows_val, &ub_cols_val, &ub_dr_val, &ub_dl_val]
+            .into_iter()
+            .enumerate()
+        {
+            // A row with too few edges for a pattern may still hold a plateau.
+            let clean_below = if di == 0 {
+                min_interior.min(2 * LEAST_PAIRS + 1)
+            } else {
+                min_interior
+            };
+            for (gi, &ub) in ubs.iter().enumerate() {
+                if ub < clean_below {
+                    for (clean, _) in clean_out
+                        .iter_mut()
+                        .zip(finished)
+                        .filter(|&(_, done)| !done)
+                    {
+                        if let Some(clean) = clean {
+                            clean.full[di].set(gi);
                         }
                     }
                 }
@@ -9629,7 +9112,15 @@ pub(super) fn covered_union<const N: usize>(
                             lane_hi,
                             &rm_q.peer_pool,
                         );
-                        if need_wide {
+                        // Where the two rules agree on a line, the peer takes over what the wide one finds.
+                        for (peer, needed, read_by) in [
+                            (false, need_wide, [want_wide, want_peer && agrees]),
+                            (true, need_peer, [false, true]),
+                        ] {
+                            if !needed {
+                                continue;
+                            }
+
                             line_runs_scratch.clear();
                             let (has_run, spx, exact_idx) = if ambig {
                                 let eidx = rm_q.alloc_exact();
@@ -9647,7 +9138,7 @@ pub(super) fn covered_union<const N: usize>(
                                     l_stride,
                                     ln_len,
                                     ql.raw.change,
-                                    ql.raw.dark,
+                                    if peer { ql.raw.peer } else { ql.raw.dark },
                                     exact_buf,
                                 );
                                 let (hr, px) =
@@ -9657,14 +9148,18 @@ pub(super) fn covered_union<const N: usize>(
                                     );
                                 (hr, px, if hr { eidx } else { u32::MAX })
                             } else {
-                                let edges_q = &mut rm_q.lane_mut(odir, slot_idx).edges;
+                                let (edges_q, bounds) = if peer {
+                                    (&mut rm_q.peer_pool[peer_idx as usize].edges, (p_lo, p_hi))
+                                } else {
+                                    (&mut rm_q.lane_mut(odir, slot_idx).edges, (w_lo, w_hi))
+                                };
                                 let (hr, px) = super::scan_q::probe_and_collect_strong_pixels_q(
                                     edges_q,
                                     view,
                                     base,
                                     ostride,
                                     ln_len,
-                                    (w_lo, w_hi),
+                                    bounds,
                                     olimits,
                                     least,
                                     band.finest,
@@ -9672,205 +9167,55 @@ pub(super) fn covered_union<const N: usize>(
                                 );
                                 (hr, px, u32::MAX)
                             };
-                            {
-                                let lane_mut = rm_q.lane_mut(odir, slot_idx);
-                                lane_mut.set_wide_probed(if has_run { 2 } else { 1 });
-                            }
-                            if exact_idx != u32::MAX {
-                                rm_q.set_exact_idx(di_u8, u32::from(slot_u16), true, exact_idx);
-                            }
-                            if spx > 0 {
-                                let spx_u32 = u32::try_from(spx).unwrap_or(u32::MAX);
-                                let mult = 2_u64;
-                                let add = mult.saturating_mul(spx as u64);
-                                if want_wide {
-                                    grp_spx[wide][di][gi] =
-                                        grp_spx[wide][di][gi].saturating_add(spx_u32);
-                                    strong_w[wide] = strong_w[wide].saturating_add(add);
-                                    if ambig {
-                                        untracked_strong_w[wide] =
-                                            untracked_strong_w[wide].saturating_add(add);
-                                    } else if !line_runs_scratch.is_empty() {
-                                        let run_start = sampled_hit_runs[wide].len();
-                                        for &(from_u16, to_u16) in &line_runs_scratch {
-                                            sampled_hit_runs[wide]
-                                                .push((di_u8, li_u16, slot_u16, from_u16, to_u16));
-                                        }
-                                        if let (Ok(st), Ok(cnt)) = (
-                                            u32::try_from(run_start),
-                                            u16::try_from(line_runs_scratch.len()),
-                                        ) {
-                                            sampled_hit_index[wide].push((
-                                                (u32::from(di_u8) << 16) | u32::from(li_u16),
-                                                st,
-                                                cnt,
-                                            ));
-                                        }
-                                    }
-                                    if exceeds(34_u64.saturating_mul(strong_w[wide]).div_ceil(7))
-                                        && (!tile_mode_active[wide]
-                                            || strong_w[wide] >= next_tile_check_w[wide])
-                                    {
-                                        tile_mode_active[wide] = true;
-                                        refresh_tile_bound(
-                                            wide,
-                                            &sampled_hit_runs,
-                                            &mut deposited_runs,
-                                            &mut tile_init,
-                                            cached_tile_ub,
-                                            cached_tile_masks,
-                                            cached_tile_touched,
-                                            &mut tile_bound_cached,
-                                        );
-                                        next_tile_check_w[wide] =
-                                            strong_w[wide].saturating_add(16_384);
-                                        let tb = tile_bound_cached[wide].saturating_add(
-                                            34_u64
-                                                .saturating_mul(untracked_strong_w[wide])
-                                                .div_ceil(7),
-                                        );
-                                        if exceeds(tb) {
-                                            sampled_busted[wide] = true;
-                                        }
-                                    }
-                                }
-                                if want_peer && agrees {
-                                    grp_spx[1 - wide][di][gi] =
-                                        grp_spx[1 - wide][di][gi].saturating_add(spx_u32);
-                                    strong_w[1 - wide] = strong_w[1 - wide].saturating_add(add);
-                                    if ambig {
-                                        untracked_strong_w[1 - wide] =
-                                            untracked_strong_w[1 - wide].saturating_add(add);
-                                    } else if !line_runs_scratch.is_empty() {
-                                        let run_start = sampled_hit_runs[1 - wide].len();
-                                        for &(from_u16, to_u16) in &line_runs_scratch {
-                                            sampled_hit_runs[1 - wide]
-                                                .push((di_u8, li_u16, slot_u16, from_u16, to_u16));
-                                        }
-                                        if let (Ok(st), Ok(cnt)) = (
-                                            u32::try_from(run_start),
-                                            u16::try_from(line_runs_scratch.len()),
-                                        ) {
-                                            sampled_hit_index[1 - wide].push((
-                                                (u32::from(di_u8) << 16) | u32::from(li_u16),
-                                                st,
-                                                cnt,
-                                            ));
-                                        }
-                                    }
-                                    if exceeds(
-                                        34_u64.saturating_mul(strong_w[1 - wide]).div_ceil(7),
-                                    ) && (!tile_mode_active[1 - wide]
-                                        || strong_w[1 - wide] >= next_tile_check_w[1 - wide])
-                                    {
-                                        tile_mode_active[1 - wide] = true;
-                                        refresh_tile_bound(
-                                            1 - wide,
-                                            &sampled_hit_runs,
-                                            &mut deposited_runs,
-                                            &mut tile_init,
-                                            cached_tile_ub,
-                                            cached_tile_masks,
-                                            cached_tile_touched,
-                                            &mut tile_bound_cached,
-                                        );
-                                        next_tile_check_w[1 - wide] =
-                                            strong_w[1 - wide].saturating_add(16_384);
-                                        let tb = tile_bound_cached[1 - wide].saturating_add(
-                                            34_u64
-                                                .saturating_mul(untracked_strong_w[1 - wide])
-                                                .div_ceil(7),
-                                        );
-                                        if exceeds(tb) {
-                                            sampled_busted[1 - wide] = true;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if need_peer {
-                            line_runs_scratch.clear();
-                            let (has_run, spx, exact_idx) = if ambig {
-                                let eidx = rm_q.alloc_exact();
-                                let exact_buf = &mut rm_q.exact_pool[eidx as usize];
-                                let (l_plane, l_base, l_stride) = view.oracle.line_slice(
-                                    base,
-                                    ostride,
-                                    ln_len,
-                                    &mut oracle_line_buf,
-                                    &mut oracle_rgb_buf,
-                                );
-                                let eb = super::scan_q::rescan_line_exact_u32(
-                                    l_plane,
-                                    l_base,
-                                    l_stride,
-                                    ln_len,
-                                    ql.raw.change,
-                                    ql.raw.peer,
-                                    exact_buf,
-                                );
-                                let (hr, px) =
-                                    super::scan_fast::probe_and_collect_strong_pixels_fast(
-                                        exact_buf, l_plane, l_base, l_stride, ln_len, eb, olimits,
-                                        least,
-                                    );
-                                (hr, px, if hr { eidx } else { u32::MAX })
+                            let lane = rm_q.lane_mut(odir, slot_idx);
+                            let probed = if has_run { 2 } else { 1 };
+                            if peer {
+                                lane.set_peer_probed(probed);
                             } else {
-                                let (hr, px) = super::scan_q::probe_and_collect_strong_pixels_q(
-                                    &mut rm_q.peer_pool[peer_idx as usize].edges,
-                                    view,
-                                    base,
-                                    ostride,
-                                    ln_len,
-                                    (p_lo, p_hi),
-                                    olimits,
-                                    least,
-                                    band.finest,
-                                    &mut line_runs_scratch,
-                                );
-                                (hr, px, u32::MAX)
-                            };
-                            {
-                                let lane_mut = rm_q.lane_mut(odir, slot_idx);
-                                lane_mut.set_peer_probed(if has_run { 2 } else { 1 });
+                                lane.set_wide_probed(probed);
                             }
                             if exact_idx != u32::MAX {
-                                rm_q.set_exact_idx(di_u8, u32::from(slot_u16), false, exact_idx);
+                                rm_q.set_exact_idx(di_u8, u32::from(slot_u16), !peer, exact_idx);
                             }
-                            if spx > 0 {
-                                let spx_u32 = u32::try_from(spx).unwrap_or(u32::MAX);
-                                grp_spx[1 - wide][di][gi] =
-                                    grp_spx[1 - wide][di][gi].saturating_add(spx_u32);
-                                let mult = 2_u64;
-                                let add = mult.saturating_mul(spx as u64);
-                                strong_w[1 - wide] = strong_w[1 - wide].saturating_add(add);
+                            if spx == 0 {
+                                continue;
+                            }
+                            let spx_u32 = u32::try_from(spx).unwrap_or(u32::MAX);
+                            let mult = 2_u64;
+                            let add = mult.saturating_mul(spx as u64);
+                            for (j, reads) in [wide, 1 - wide].into_iter().zip(read_by) {
+                                if !reads {
+                                    continue;
+                                }
+
+                                grp_spx[j][di][gi] = grp_spx[j][di][gi].saturating_add(spx_u32);
+                                strong_w[j] = strong_w[j].saturating_add(add);
                                 if ambig {
-                                    untracked_strong_w[1 - wide] =
-                                        untracked_strong_w[1 - wide].saturating_add(add);
+                                    untracked_strong_w[j] =
+                                        untracked_strong_w[j].saturating_add(add);
                                 } else if !line_runs_scratch.is_empty() {
-                                    let run_start = sampled_hit_runs[1 - wide].len();
+                                    let run_start = sampled_hit_runs[j].len();
                                     for &(from_u16, to_u16) in &line_runs_scratch {
-                                        sampled_hit_runs[1 - wide]
+                                        sampled_hit_runs[j]
                                             .push((di_u8, li_u16, slot_u16, from_u16, to_u16));
                                     }
                                     if let (Ok(st), Ok(cnt)) = (
                                         u32::try_from(run_start),
                                         u16::try_from(line_runs_scratch.len()),
                                     ) {
-                                        sampled_hit_index[1 - wide].push((
+                                        sampled_hit_index[j].push((
                                             (u32::from(di_u8) << 16) | u32::from(li_u16),
                                             st,
                                             cnt,
                                         ));
                                     }
                                 }
-                                if exceeds(34_u64.saturating_mul(strong_w[1 - wide]).div_ceil(7))
-                                    && (!tile_mode_active[1 - wide]
-                                        || strong_w[1 - wide] >= next_tile_check_w[1 - wide])
+                                if exceeds(34_u64.saturating_mul(strong_w[j]).div_ceil(7))
+                                    && (!tile_mode_active[j] || strong_w[j] >= next_tile_check_w[j])
                                 {
-                                    tile_mode_active[1 - wide] = true;
+                                    tile_mode_active[j] = true;
                                     refresh_tile_bound(
-                                        1 - wide,
+                                        j,
                                         &sampled_hit_runs,
                                         &mut deposited_runs,
                                         &mut tile_init,
@@ -9879,15 +9224,12 @@ pub(super) fn covered_union<const N: usize>(
                                         cached_tile_touched,
                                         &mut tile_bound_cached,
                                     );
-                                    next_tile_check_w[1 - wide] =
-                                        strong_w[1 - wide].saturating_add(16_384);
-                                    let tb = tile_bound_cached[1 - wide].saturating_add(
-                                        34_u64
-                                            .saturating_mul(untracked_strong_w[1 - wide])
-                                            .div_ceil(7),
+                                    next_tile_check_w[j] = strong_w[j].saturating_add(16_384);
+                                    let tb = tile_bound_cached[j].saturating_add(
+                                        34_u64.saturating_mul(untracked_strong_w[j]).div_ceil(7),
                                     );
                                     if exceeds(tb) {
-                                        sampled_busted[1 - wide] = true;
+                                        sampled_busted[j] = true;
                                     }
                                 }
                             }
@@ -10200,73 +9542,40 @@ pub(super) fn covered_union<const N: usize>(
         // for Rows + Cols + DR + DL, populating `rm_q` for BOTH `covered_union` and `compact_planes`.
         let (a, b) = lane_params.unwrap();
         let wide = usize::from(b.1 > a.1);
-        let ub_rows_val: Vec<usize> = cached_all[Direction::Rows.index()]
-            .chunks(BAND_ROWS)
-            .enumerate()
-            .map(|(gi, _)| {
-                let Some(ranges) = block_ranges else {
-                    return usize::MAX;
-                };
-                block_row_edge_ub(ranges, width, block_cols, gi, rules[wide])
-            })
-            .collect();
-        let ub_rows: Vec<bool> = ub_rows_val.iter().map(|&u| u >= min_interior).collect();
-        for (gi, &u) in ub_rows_val.iter().enumerate() {
-            if u < min_interior && u <= 2 * LEAST_PAIRS {
-                for j in 0..N {
-                    if !finished[j]
-                        && let Some(co) = clean_out[j].as_mut()
-                    {
-                        co.full[0].set(gi);
-                    }
-                }
-            }
-        }
-        let ub_cols_val: Vec<usize> = cached_all[Direction::Columns.index()]
-            .chunks(BAND_ROWS)
-            .enumerate()
-            .map(|(gi, _)| {
-                let Some(ranges) = block_ranges else {
-                    return usize::MAX;
-                };
-                block_col_edge_ub(ranges, height, block_cols, block_rows, gi, rules[wide])
-            })
-            .collect();
-        let ub_cols: Vec<bool> = ub_cols_val.iter().map(|&u| u >= min_interior).collect();
+        let [ub_rows_val, ub_cols_val, ub_dr_val, ub_dl_val] = most_edges_of_groups(
+            cached_all,
+            cached_spans,
+            block_ranges,
+            width,
+            height,
+            rules[wide],
+        );
+        let reaches =
+            |ubs: &[usize]| -> Vec<bool> { ubs.iter().map(|&ub| ub >= min_interior).collect() };
+        let ub_rows = reaches(&ub_rows_val);
+        let ub_cols = reaches(&ub_cols_val);
+        let ub_dr = reaches(&ub_dr_val);
+        let ub_dl = reaches(&ub_dl_val);
         any_active_col_plat_all4 = ub_cols_val.iter().any(|&u| u > 2 * LEAST_PAIRS);
-        let compute_diag_ub_active = |d: Direction| -> Vec<bool> {
-            cached_all[d.index()]
-                .chunks(BAND_ROWS)
-                .enumerate()
-                .map(|(gi, _)| {
-                    let Some(ranges) = block_ranges else {
-                        return true;
-                    };
-                    let ub = diag_group_edge_ub(
-                        &cached_spans[d.index()][gi],
-                        ranges,
-                        block_cols,
-                        rules[wide],
-                    );
-                    ub >= min_interior
-                })
-                .collect()
-        };
-        let ub_dr = compute_diag_ub_active(Direction::DownRight);
-        let ub_dl = compute_diag_ub_active(Direction::DownLeft);
-        for (odir, ub_g) in [
-            (Direction::Columns, &ub_cols),
-            (Direction::DownRight, &ub_dr),
-            (Direction::DownLeft, &ub_dl),
-        ] {
-            let di = odir.index();
-            for (gi, &u) in ub_g.iter().enumerate() {
-                if !u {
-                    for j in 0..N {
-                        if !finished[j]
-                            && let Some(co) = clean_out[j].as_mut()
-                        {
-                            co.full[di].set(gi);
+        for (di, ubs) in [&ub_rows_val, &ub_cols_val, &ub_dr_val, &ub_dl_val]
+            .into_iter()
+            .enumerate()
+        {
+            // A row with too few edges for a pattern may still hold a plateau.
+            let clean_below = if di == 0 {
+                min_interior.min(2 * LEAST_PAIRS + 1)
+            } else {
+                min_interior
+            };
+            for (gi, &ub) in ubs.iter().enumerate() {
+                if ub < clean_below {
+                    for (clean, _) in clean_out
+                        .iter_mut()
+                        .zip(finished)
+                        .filter(|&(_, done)| !done)
+                    {
+                        if let Some(clean) = clean {
+                            clean.full[di].set(gi);
                         }
                     }
                 }
@@ -11244,32 +10553,7 @@ pub(super) fn covered_union<const N: usize>(
                             if from >= to {
                                 continue;
                             }
-                            match dir {
-                                Direction::Rows => {
-                                    active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
-                                    mark_bit_range(active_cols, from, to);
-                                }
-                                Direction::Columns => {
-                                    active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
-                                    mark_bit_range(active_rows, from, to);
-                                }
-                                Direction::DownRight => {
-                                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                                    mark_bit_range(
-                                        active_cols,
-                                        line.column + from,
-                                        line.column + to,
-                                    );
-                                }
-                                Direction::DownLeft => {
-                                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                                    mark_bit_range(
-                                        active_cols,
-                                        line.column + 1 - to,
-                                        line.column + 1 - from,
-                                    );
-                                }
-                            }
+                            mark_line_part(dir, line, from, to, active_rows, active_cols);
                             if bitmap_active[j] {
                                 let marks = &mut bitmaps[j];
                                 let first = line.pixel(dir, width, from);
@@ -11459,31 +10743,22 @@ pub(super) fn covered_union<const N: usize>(
                     } else {
                         let (pa, pb) = lane_params.unwrap();
                         let wide = usize::from(pb.1 > pa.1);
+                        // Wide rule's upper bound dominates peer's (larger dark cap).
                         let compute_ub_active = |dir_kind: Direction| -> Vec<bool> {
-                            cached_all[dir_kind.index()]
-                                .chunks(BAND_ROWS)
-                                .enumerate()
-                                .map(|(gi, _)| {
-                                    let Some(ranges) = block_ranges else {
-                                        return true;
-                                    };
-                                    // Wide rule's upper bound dominates peer's (larger dark cap).
-                                    let critical = rules[wide];
-                                    let ub = match dir_kind {
-                                        Direction::Columns => block_col_edge_ub(
-                                            ranges, height, block_cols, block_rows, gi, critical,
-                                        ),
-                                        Direction::DownRight | Direction::DownLeft => {
-                                            diag_group_edge_ub(
-                                                &cached_spans[dir_kind.index()][gi],
-                                                ranges,
-                                                block_cols,
-                                                critical,
-                                            )
-                                        }
-                                        Direction::Rows => unreachable!(),
-                                    };
-                                    ub >= min_interior
+                            let di = dir_kind.index();
+                            (0..cached_all[di].len().div_ceil(BAND_ROWS))
+                                .map(|gi| {
+                                    group_edge_ub(
+                                        dir_kind,
+                                        gi,
+                                        &cached_spans[di],
+                                        block_ranges,
+                                        width,
+                                        height,
+                                        block_cols,
+                                        block_rows,
+                                        rules[wide],
+                                    ) >= min_interior
                                 })
                                 .collect()
                         };
@@ -12307,31 +11582,21 @@ pub(super) fn covered_union<const N: usize>(
                     if skip.is_some_and(|s| s.full[dir.index()][group_index]) {
                         continue;
                     }
-                    if let Some(block_ranges) = block_ranges {
+                    if block_ranges.is_some() {
                         let ub = rules
                             .iter()
-                            .map(|&critical| match dir {
-                                Direction::Rows => block_row_edge_ub(
+                            .map(|&critical| {
+                                group_edge_ub(
+                                    dir,
+                                    group_index,
+                                    &cached_spans[dir.index()],
                                     block_ranges,
                                     width,
-                                    block_cols,
-                                    group_index,
-                                    critical,
-                                ),
-                                Direction::Columns => block_col_edge_ub(
-                                    block_ranges,
                                     height,
                                     block_cols,
                                     block_rows,
-                                    group_index,
                                     critical,
-                                ),
-                                Direction::DownRight | Direction::DownLeft => diag_group_edge_ub(
-                                    &cached_spans[dir.index()][group_index],
-                                    block_ranges,
-                                    block_cols,
-                                    critical,
-                                ),
+                                )
                             })
                             .max()
                             .unwrap();
@@ -13732,32 +12997,7 @@ pub(super) fn covered_union<const N: usize>(
                             if from >= to {
                                 continue;
                             }
-                            match dir {
-                                Direction::Rows => {
-                                    active_rows[line.row / 64] |= 1_u64 << (line.row % 64);
-                                    mark_bit_range(active_cols, from, to);
-                                }
-                                Direction::Columns => {
-                                    active_cols[line.column / 64] |= 1_u64 << (line.column % 64);
-                                    mark_bit_range(active_rows, from, to);
-                                }
-                                Direction::DownRight => {
-                                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                                    mark_bit_range(
-                                        active_cols,
-                                        line.column + from,
-                                        line.column + to,
-                                    );
-                                }
-                                Direction::DownLeft => {
-                                    mark_bit_range(active_rows, line.row + from, line.row + to);
-                                    mark_bit_range(
-                                        active_cols,
-                                        line.column + 1 - to,
-                                        line.column + 1 - from,
-                                    );
-                                }
-                            }
+                            mark_line_part(dir, line, from, to, active_rows, active_cols);
                             if bitmap_active[j] {
                                 let marks = &mut bitmaps[j];
                                 let first = line.pixel(dir, width, from);
