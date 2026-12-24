@@ -8,6 +8,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An interlaced file is measured as frames and as fields
 
+Narrowed by [ADR 0631](0631-the-report-says-one-thing-in-one-way.md): a report measured once has `found_in` with null.
+
 ## Context and Problem Statement
 
 [ADR 0264](0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) added a field

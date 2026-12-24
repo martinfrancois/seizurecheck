@@ -5,12 +5,13 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_report::{
-    Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
-    CountStretch, Curve, DarkerStateShare, DroppedPictures, EmptyFrameSlots, EvidenceNote, Failure,
-    FailureKind, FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement,
-    NotCovered, NotCoveredId, Number, PatternFound, PhotometricModel, Quantity, RuleSetKind,
-    RuleSetResult, Scan, Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange,
-    UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
+    Area, BalancedTransitions, CodeValueRange, ColourDescription, Comparison, CountEffect,
+    CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
+    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FrameRate, InputFile, Interpretation,
+    LenientReading, Limit, Measurement, NotCovered, NotCoveredId, Number, PatternFound,
+    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still, StillImage,
+    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning,
+    WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -53,7 +54,7 @@ pub fn video() -> Video {
             primaries: "bt709".to_owned(),
             transfer: "bt709".to_owned(),
             matrix: "bt709".to_owned(),
-            range: "limited".to_owned(),
+            range: CodeValueRange::Limited,
         },
         empty_frame_slots: None,
         unstated_length: None,
@@ -300,14 +301,14 @@ pub fn itu() -> RuleSetResult {
             CountStretch {
                 kind: FailureKind::LuminanceFlash,
                 start: time(37, 30),
-                end: time(105, 30),
+                until: time(106, 30),
                 count: 8,
                 lower_bound: false,
             },
             CountStretch {
                 kind: FailureKind::RedFlash,
                 start: time(150, 30),
-                end: time(180, 30),
+                until: time(181, 30),
                 count: 7,
                 lower_bound: false,
             },
@@ -377,7 +378,7 @@ pub fn wcag() -> RuleSetResult {
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(37, 30),
-            end: time(105, 30),
+            until: time(106, 30),
             count: 8,
             lower_bound: false,
         }],
@@ -427,7 +428,7 @@ pub fn nhk() -> RuleSetResult {
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(37, 30),
-            end: time(105, 30),
+            until: time(106, 30),
             count: 8,
             lower_bound: false,
         }],
@@ -551,8 +552,8 @@ pub fn nhk_failing() -> RuleSetResult {
             ),
             nhk_failure(
                 Limit::RelaxedDuration {
-                    since: time(2, 4),
-                    until: time(11, 4),
+                    first_transition: time(2, 4),
+                    last_transition: time(11, 4),
                 },
                 10,
                 11,
@@ -594,7 +595,7 @@ pub fn iso() -> RuleSetResult {
         transition_counts: vec![CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(0, 1),
-            end: time(6, 1),
+            until: time(6, 1),
             count: 4,
             lower_bound: false,
         }],

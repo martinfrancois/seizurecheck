@@ -23,6 +23,20 @@ pub const WHAT_A_PASS_DOES_NOT_COVER: &str = "docs/what-a-pass-does-not-cover.md
 
 /// The report of one analysis of one video file: one entry per analysed rule set, and no verdict
 /// across rule sets.
+///
+/// Every field is always there: it is null, or an empty list, where there is nothing to give. An
+/// object with a `type`, a `source` or a `status` has every field of the form that names.
+///
+/// A program can compare two kinds of text. Identifiers have hyphens: each `id`, and what refers
+/// to one, such as `rests_on` or `rule_set`. Values of a fixed list, which this schema names, have
+/// underscores. Both keep their meaning in every later release, and a release can add new ones.
+/// So do the names of the colours, most of which are FFmpeg's. The names of the codec and the
+/// container are FFmpeg's too and can change with its version. A `record` and
+/// `what_a_pass_does_not_cover` are paths in the repository at the release of `tool_version`.
+///
+/// These texts are for people, and their wording can change in any release: `name` and
+/// `short_name` of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`,
+/// `assumption` and `reason`.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[schemars(title = "seizurecheck report")]
 pub struct Report {
@@ -32,9 +46,8 @@ pub struct Report {
     pub(crate) input: InputFile,
     pub(crate) video: Video,
     /// The measurement of an interlaced file's fields, each shown on its own, next to the
-    /// measurement of its frames as decoded. Present only when the fields were measured; each
-    /// failure and warning then says in `found_in` which of the two found it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// measurement of its frames as decoded. Null when the fields were not measured. Otherwise each
+    /// failure and warning says in `found_in` which of the two found it.
     pub(crate) presentation: Option<PresentationReport>,
     /// The part of the file the verdicts cover, or null when they cover the whole file.
     pub(crate) time_range: Option<TimeRange>,
@@ -342,9 +355,9 @@ impl JsonSchema for Sha3Digest {
 /// the file.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct TimeRange {
-    /// Where the range starts.
+    /// Where the range starts. A frame that is shown from this time on is part of it.
     pub from: Time,
-    /// Where the range ends.
+    /// Where the range ends. A frame that is shown from exactly this time on is still part of it.
     pub to: Time,
     /// How long before `from` the analysis started to read, so that every window of a rule set
     /// that ends inside the range saw what it looks back over. The verdicts are those of a video
@@ -390,10 +403,12 @@ pub struct Video {
     /// after, and for a looping animated image every pass the analysis measured. Under
     /// `presentation`, the number of source pictures.
     pub frames: u64,
-    /// The length of the file, from the start of the first frame to the end of the last. For an
+    /// The length of the file, from the start of the first frame to the end of the last, or to the
+    /// start of the last where the file does not state how long that frame is shown. For an
     /// animated image it is the length of one pass, with each frame shown as long as browsers
-    /// show it; before schema version 3.0 it was the length now in `loop_duration`. Null when
-    /// decoding stopped after a time range that ended before the file, or its first pass, did.
+    /// show it. The times in the report go on through every pass, up to `loop_duration`. Before
+    /// schema version 3.0 this field held what is now in `loop_duration`. Null when decoding
+    /// stopped after a time range that ended before the file, or its first pass, did.
     pub duration: Option<Time>,
     /// How long a looping animated image was analysed: every pass, to the end of the last frame
     /// measured. Null for a file that does not loop, and when decoding stopped after a time
@@ -597,8 +612,28 @@ pub struct ColourDescription {
     pub transfer: String,
     /// Matrix from `Y'CbCr` to `R'G'B'`, for example `bt709`, or `rgb` for RGB input.
     pub matrix: String,
-    /// Code value range: `limited` or `full`.
-    pub range: String,
+    /// Which code values the video uses.
+    pub range: CodeValueRange,
+}
+
+/// The code values from black to white.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CodeValueRange {
+    /// Part of them, 16 to 235 for luma with 8 bits.
+    Limited,
+    /// All of them.
+    Full,
+}
+
+impl CodeValueRange {
+    /// The name of the range in words.
+    pub(crate) const fn in_words(self) -> &'static str {
+        match self {
+            Self::Limited => "limited",
+            Self::Full => "full",
+        }
+    }
 }
 
 /// The screen size and viewing distance the verdicts assume. Flash area under WCAG and the
@@ -699,9 +734,11 @@ impl ViewingCondition {
 /// The result of one rule set.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct RuleSetResult {
-    /// Stable identifier of the rule set, for example `itu-r-bt1702`.
+    /// Identifier of the rule set, for example `itu-r-bt1702`. It keeps its meaning in every later
+    /// release, also when the rule set follows a new edition of its text.
     pub id: String,
-    /// The standard, or the proposal, as a reader knows it.
+    /// The standard, or the proposal, as a reader knows it. For people, as `edition` and
+    /// `short_name` are; a program finds a rule set by its `id`.
     pub name: String,
     /// The edition of the text the rule set follows, such as `issue of 18 July 2017`.
     pub edition: String,
@@ -750,9 +787,8 @@ pub struct RuleSetResult {
     pub window: Option<WindowSize>,
     /// The other windows the area limit was also measured in, in pixels of the frame: on a
     /// stated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails
-    /// when it fails in any window. Present only when there are any. In the report since schema
+    /// when it fails in any window. Empty when there are none. In the report since schema
     /// version 2.0.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub other_windows: Vec<WindowSize>,
     /// How the analysis turned the stored colour values into light for this verdict: the
     /// display the file states, or the one seizurecheck assumes for it.
@@ -760,9 +796,8 @@ pub struct RuleSetResult {
     /// The displays the file was measured on besides `photometric_model`. A file that states a
     /// display gamma of 2.2 or 2.8 reaches viewers on that display and on a television, so it is
     /// measured on both, and the rule set fails when either fails; each failure and warning then
-    /// names its display in `measured_with`. Left out when the file was measured on one display.
+    /// names its display in `measured_with`. Empty when the file was measured on one display.
     /// Why: `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_measured_with: Vec<PhotometricModel>,
     /// Statements that a limit of this rule set has little published evidence behind it.
     pub evidence_notes: Vec<EvidenceNote>,
@@ -1114,7 +1149,7 @@ impl RuleSetResult {
             .chain(
                 self.transition_counts
                     .iter()
-                    .map(|stretch| (stretch.start, stretch.end)),
+                    .map(|stretch| (stretch.start, stretch.until)),
             )
     }
 
@@ -1214,11 +1249,11 @@ impl RuleSetResult {
                 .kind
                 .cmp(&second.kind)
                 .then_with(|| first.start.cmp_exact(second.start))
-                .then_with(|| first.end.cmp_exact(second.end))
+                .then_with(|| first.until.cmp_exact(second.until))
         });
         stretches
             .windows(2)
-            .any(|pair| pair[0].kind == pair[1].kind && pair[0].end.is_after(pair[1].start))
+            .any(|pair| pair[0].kind == pair[1].kind && pair[0].until.is_after(pair[1].start))
     }
 
     /// Whether each stripe period of a pattern failure gives the figure where the coarse end of
@@ -1273,7 +1308,7 @@ fn higher_counts(
         let lasting = |stretches: &[CountStretch]| -> Vec<CountStretch> {
             let mut of_kind: Vec<CountStretch> = stretches
                 .iter()
-                .filter(|stretch| stretch.kind == kind && stretch.end.is_after(stretch.start))
+                .filter(|stretch| stretch.kind == kind && stretch.until.is_after(stretch.start))
                 .cloned()
                 .collect();
             of_kind.sort_by(|a, b| a.start.cmp_exact(b.start));
@@ -1283,18 +1318,18 @@ fn higher_counts(
         let mut times: Vec<Time> = measurements
             .iter()
             .flatten()
-            .flat_map(|stretch| [stretch.start, stretch.end])
+            .flat_map(|stretch| [stretch.start, stretch.until])
             .collect();
         times.sort_by(|a, b| a.cmp_exact(*b));
         times.dedup_by(|a, b| a.cmp_exact(*b) == Ordering::Equal);
         let mut next = [0, 0];
         for pair in times.windows(2) {
-            let (start, end) = (pair[0], pair[1]);
+            let (start, until) = (pair[0], pair[1]);
             let mut holding = Vec::new();
             for (stretches, index) in measurements.iter().zip(&mut next) {
                 while stretches
                     .get(*index)
-                    .is_some_and(|stretch| !stretch.end.is_after(start))
+                    .is_some_and(|stretch| !stretch.until.is_after(start))
                 {
                     *index += 1;
                 }
@@ -1313,16 +1348,16 @@ fn higher_counts(
                 .any(|stretch| stretch.count == count && stretch.lower_bound);
             match merged.last_mut() {
                 Some(last)
-                    if last.end.cmp_exact(start) == Ordering::Equal
+                    if last.until.cmp_exact(start) == Ordering::Equal
                         && last.count == count
                         && last.lower_bound == lower_bound =>
                 {
-                    last.end = end;
+                    last.until = until;
                 }
                 _ => merged.push(CountStretch {
                     kind,
                     start,
-                    end,
+                    until,
                     count,
                     lower_bound,
                 }),
@@ -1352,7 +1387,7 @@ fn add_instants(
         .iter()
         .chain(other)
         .filter(|stretch| {
-            stretch.kind == kind && stretch.start.cmp_exact(stretch.end) == Ordering::Equal
+            stretch.kind == kind && stretch.start.cmp_exact(stretch.until) == Ordering::Equal
         })
         .collect();
     instants.sort_by(|a, b| {
@@ -1371,7 +1406,7 @@ fn add_instants(
         match starts_by
             .checked_sub(1)
             .map(|index| &merged[index])
-            .filter(|stretch| stretch.end.is_after(instant.start))
+            .filter(|stretch| stretch.until.is_after(instant.start))
         {
             None => merged.push(instant.clone()),
             Some(holder)
@@ -1398,9 +1433,8 @@ pub struct PhotometricModel {
     /// The white of an SDR curve, or the peak of an HDR one, in cd/m2.
     pub peak_cd_m2: u32,
     /// For the curve `png_gamma`: the value of the PNG's `gAMA` chunk, the gamma times 100,000.
-    /// The curve raises each sample to the power 100,000 over it. Left out for every other
+    /// The curve raises each sample to the power 100,000 over it. Null for every other
     /// curve.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub stated_gamma: Option<u32>,
 }
 
@@ -1519,7 +1553,8 @@ pub enum RedTransition {
 pub struct Failure {
     /// What failed.
     pub kind: FailureKind,
-    /// The clause of the rule set's text that the video broke.
+    /// The clause of the rule set's text that the video broke. For people; `kind` and `limit` say
+    /// for a program what failed.
     pub clause: String,
     /// True when the clause is a recommendation, as ISO 9241-391:2016 5.3 is: the text says the
     /// content should stay within it, and seizurecheck reports a breach as a failure.
@@ -1529,10 +1564,11 @@ pub struct Failure {
     /// When the failure starts: the first frame checked at which the video breaks the limit. For
     /// flashes and scene changes, the transitions or scene changes counted towards it began up to
     /// one second earlier. A duration failure starts once the flashing has gone on for too long,
-    /// and `limit.since` gives when the flashing began. With a time range, a time before the
+    /// and `limit.first_transition` gives when the flashing began. With a time range, a time before the
     /// range is given as the range's first frame.
     pub start: Time,
-    /// When the failure ends.
+    /// The last frame of the failure, which is part of it. To cut the failure out of the video, cut
+    /// after this frame, not at its time: `end` gives the time at which the frame starts to be shown.
     pub end: Time,
     /// Every measured value next to its limit.
     pub measurements: Vec<Measurement>,
@@ -1571,18 +1607,15 @@ pub struct Failure {
     /// over the flash limit. The numbers describe the failure and change nothing else of it.
     pub balanced_transitions: Option<BalancedTransitions>,
     /// The luminances at the start of a red flash failure, or why they are unavailable.
-    /// Absent for other kinds of failure.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Null for other kinds of failure.
     pub red_transition: Option<RedTransition>,
     /// Which measurement found the failure, in a report whose `presentation` says that the
-    /// fields of an interlaced file were measured as well as its frames. Left out when the frames
+    /// fields of an interlaced file were measured as well as its frames. Null when the frames
     /// as decoded were the only measurement.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub found_in: Option<FoundIn>,
     /// The display the failure was measured on, in a result whose `also_measured_with` lists
-    /// another display than `photometric_model`. Left out when the rule set measured the file on
+    /// another display than `photometric_model`. Null when the rule set measured the file on
     /// one display.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub measured_with: Option<PhotometricModel>,
 }
 
@@ -1686,9 +1719,10 @@ pub enum Limit {
     /// longer than the tier allows. The measurements give the duration against the limit.
     RelaxedDuration {
         /// The first transition of the flashing.
-        since: Time,
-        /// The latest transition of the flashing up to the end of the failure.
-        until: Time,
+        first_transition: Time,
+        /// The latest transition of the flashing up to the end of the failure, which is part of
+        /// the flashing.
+        last_transition: Time,
     },
     /// The limit on scene changes within one second. The area is the most pixels that took part
     /// in one scene change of the failure, against the share a scene change needs.
@@ -1725,7 +1759,10 @@ impl Limit {
     /// The times a duration of the relaxed tier runs between, or `None` for any other limit.
     const fn duration_span(&self) -> Option<(Time, Time)> {
         match *self {
-            Self::RelaxedDuration { since, until } => Some((since, until)),
+            Self::RelaxedDuration {
+                first_transition,
+                last_transition,
+            } => Some((first_transition, last_transition)),
             Self::FlashLimit
             | Self::RelaxedFlashes
             | Self::RelaxedStrength { .. }
@@ -1977,9 +2014,9 @@ pub struct Warning {
     pub kind: WarningKind,
     /// The clause of the rule set's text it refers to.
     pub clause: String,
-    /// When it starts.
+    /// The first frame it is about.
     pub start: Time,
-    /// When it ends.
+    /// The last frame it is about, which is part of it, as `end` of a failure is.
     pub end: Time,
     /// The largest area the warning is about within its span, against its area limit: the flash
     /// area for extended flashing and for a relaxed tier, the largest change of the lit area for a
@@ -1993,10 +2030,8 @@ pub struct Warning {
     /// for each reason. Null for any other kind.
     pub uncounted: Option<UncountedPixels>,
     /// Which measurement raised the warning, as `found_in` of a failure says.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub found_in: Option<FoundIn>,
     /// The display the warning was measured on, as `measured_with` of a failure says.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub measured_with: Option<PhotometricModel>,
 }
 
@@ -2043,9 +2078,9 @@ pub enum WarningKind {
 /// saying how to measure it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct Interpretation {
-    /// Stable identifier.
+    /// Identifier of the interpretation. It keeps its meaning in every later release.
     pub id: String,
-    /// What was chosen, in one line.
+    /// What was chosen, in one line. For people, as `applied_reading` is.
     pub title: String,
     /// The reading seizurecheck applies, in a few words that fit into a sentence, such as "sRGB
     /// curve on a screen with white at 200 cd/m2". The sentences of the HTML report and the
@@ -2090,10 +2125,17 @@ pub enum LenientReading {
 pub struct CountStretch {
     /// What was counted.
     pub kind: FailureKind,
-    /// When the stretch starts.
+    /// The first frame of the stretch.
     pub start: Time,
-    /// When it ends.
-    pub end: Time,
+    /// Where the count stops: the start of the first frame after the stretch, which is not part of
+    /// it, or at the end of the video the end of the last frame. In two places the frame at `until`
+    /// can still be part of the stretch, because the report knows no later time: where a time range
+    /// ends before the video does, and at the last frame of a file that does not state how long it
+    /// is shown. It is not part of it where another stretch of the same `kind` starts at that time.
+    /// In these two places `until` can be equal to `start`. Where the fields of a video were
+    /// measured, a count can change between the two fields of one frame, so compare the times and
+    /// not the frame numbers. A failure gives its last frame in `end` instead, which is part of it.
+    pub until: Time,
     /// The count during the stretch.
     pub count: u32,
     /// Whether the actual count is at least this value because retained history
@@ -2515,7 +2557,7 @@ pub struct SourceSample {
 /// Identities of a failure's endpoints and still frame under the explicit model.
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 pub struct PresentationFailure {
-    /// Rule-set identifier.
+    /// The `id` of the rule set.
     pub rule_set: String,
     /// Zero-based failure index within that rule set.
     pub failure: u64,
@@ -2531,7 +2573,7 @@ pub struct PresentationFailure {
 
 /// Supported explicit reconstruction models.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum PresentationModel {
     /// Repeat rows from the selected field at exact half-picture intervals.
     SpatialBobRepeat,
@@ -2539,7 +2581,7 @@ pub enum PresentationModel {
 
 /// Fixed order of a source or analysis sequence.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum PresentationOrder {
     /// One progressive picture per sample.
     Progressive,
@@ -2551,7 +2593,7 @@ pub enum PresentationOrder {
 
 /// Evidence behind each source picture's reported field order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum FieldOrderOrigin {
     /// The decoder's retained per-picture flags.
     DecoderOutput,
@@ -2559,7 +2601,7 @@ pub enum FieldOrderOrigin {
 
 /// Independent declaration establishing picture duration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum PresentationIntervalOrigin {
     /// Exact scale/rate from the selected AVI stream header.
     AviStreamHeader,
@@ -2577,7 +2619,7 @@ pub enum PresentationIntervalOrigin {
 
 /// Part of the stored picture used by one sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
+#[serde(rename_all = "snake_case")]
 pub enum PresentationField {
     /// Even stored rows, starting at row 0.
     Top,

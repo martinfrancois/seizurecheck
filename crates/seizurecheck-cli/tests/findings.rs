@@ -473,10 +473,10 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
     let long = failures(entry, "relaxed_duration");
     assert!(!long.is_empty(), "{entry}");
     let failure = long[0];
-    let since = failure["limit"]["since"]["seconds"]
+    let first = failure["limit"]["first_transition"]["seconds"]
         .as_f64()
         .expect("a time");
-    let until = failure["limit"]["until"]["seconds"]
+    let last = failure["limit"]["last_transition"]["seconds"]
         .as_f64()
         .expect("a time");
     let measurements = failure["measurements"].as_array().expect("a list");
@@ -487,7 +487,7 @@ fn flashing_too_long_for_the_relaxed_tier_gives_its_duration() {
     assert_eq!(measurements[1]["comparison"], "more_than");
     let measured = measurements[1]["measured"].as_f64().expect("a number");
     assert!(measured > 2.0, "{measured}");
-    assert!((measured - (until - since)).abs() < 1e-9, "{failure}");
+    assert!((measured - (last - first)).abs() < 1e-9, "{failure}");
     assert!(
         html.contains("Limit: the duration of the relaxed tier, flashing from 0:00."),
         "{html}"
@@ -600,7 +600,7 @@ fn failures_of_one_kind_that_overlap_split_the_count_line() {
         .collect();
     assert!(counts.contains(&7) && counts.contains(&11), "{counts:?}");
     for pair in stretches.windows(2) {
-        let end = pair[0]["end"]["seconds"].as_f64().expect("a time");
+        let end = pair[0]["until"]["seconds"].as_f64().expect("a time");
         let start = pair[1]["start"]["seconds"].as_f64().expect("a time");
         assert!(end <= start, "{} overlaps {}", pair[0], pair[1]);
     }

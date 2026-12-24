@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "seizurecheck report",
-  "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.",
+  "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.\n\nEvery field is always there: it is null, or an empty list, where there is nothing to give. An\nobject with a `type`, a `source` or a `status` has every field of the form that names.\n\nA program can compare two kinds of text. Identifiers have hyphens: each `id`, and what refers\nto one, such as `rests_on` or `rule_set`. Values of a fixed list, which this schema names, have\nunderscores. Both keep their meaning in every later release, and a release can add new ones.\nSo do the names of the colours, most of which are FFmpeg's. The names of the codec and the\ncontainer are FFmpeg's too and can change with its version. A `record` and\n`what_a_pass_does_not_cover` are paths in the repository at the release of `tool_version`.\n\nThese texts are for people, and their wording can change in any release: `name` and\n`short_name` of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`,\n`assumption` and `reason`.",
   "type": "object",
   "properties": {
     "input": {
@@ -15,7 +15,7 @@
       }
     },
     "presentation": {
-      "description": "The measurement of an interlaced file's fields, each shown on its own, next to the\nmeasurement of its frames as decoded. Present only when the fields were measured; each\nfailure and warning then says in `found_in` which of the two found it.",
+      "description": "The measurement of an interlaced file's fields, each shown on its own, next to the\nmeasurement of its frames as decoded. Null when the fields were not measured. Otherwise each\nfailure and warning says in `found_in` which of the two found it.",
       "anyOf": [
         {
           "$ref": "#/$defs/PresentationReport"
@@ -68,6 +68,8 @@
     "tool_version",
     "input",
     "video",
+    "presentation",
+    "time_range",
     "viewing_condition",
     "not_covered",
     "what_a_pass_does_not_cover",
@@ -143,6 +145,21 @@
         "share"
       ]
     },
+    "CodeValueRange": {
+      "description": "The code values from black to white.",
+      "oneOf": [
+        {
+          "description": "Part of them, 16 to 235 for luma with 8 bits.",
+          "type": "string",
+          "const": "limited"
+        },
+        {
+          "description": "All of them.",
+          "type": "string",
+          "const": "full"
+        }
+      ]
+    },
     "ColourDescription": {
       "description": "The colour description the analysis used, by the names the decoder gives.",
       "type": "object",
@@ -156,8 +173,8 @@
           "type": "string"
         },
         "range": {
-          "description": "Code value range: `limited` or `full`.",
-          "type": "string"
+          "description": "Which code values the video uses.",
+          "$ref": "#/$defs/CodeValueRange"
         },
         "transfer": {
           "description": "Transfer function, for example `bt709`, `smpte2084` (PQ) or `arib-std-b67` (HLG).",
@@ -251,10 +268,6 @@
           "format": "uint32",
           "minimum": 0
         },
-        "end": {
-          "description": "When it ends.",
-          "$ref": "#/$defs/Time"
-        },
         "kind": {
           "description": "What was counted.",
           "$ref": "#/$defs/FailureKind"
@@ -264,14 +277,18 @@
           "type": "boolean"
         },
         "start": {
-          "description": "When the stretch starts.",
+          "description": "The first frame of the stretch.",
+          "$ref": "#/$defs/Time"
+        },
+        "until": {
+          "description": "Where the count stops: the start of the first frame after the stretch, which is not part of\nit, or at the end of the video the end of the last frame. In two places the frame at `until`\ncan still be part of the stretch, because the report knows no later time: where a time range\nends before the video does, and at the last frame of a file that does not state how long it\nis shown. It is not part of it where another stretch of the same `kind` starts at that time.\nIn these two places `until` can be equal to `start`. Where the fields of a video were\nmeasured, a count can change between the two fields of one frame, so compare the times and\nnot the frame numbers. A failure gives its last frame in `end` instead, which is part of it.",
           "$ref": "#/$defs/Time"
         }
       },
       "required": [
         "kind",
         "start",
-        "end",
+        "until",
         "count",
         "lower_bound"
       ]
@@ -455,11 +472,11 @@
           ]
         },
         "clause": {
-          "description": "The clause of the rule set's text that the video broke.",
+          "description": "The clause of the rule set's text that the video broke. For people; `kind` and `limit` say\nfor a program what failed.",
           "type": "string"
         },
         "end": {
-          "description": "When the failure ends.",
+          "description": "The last frame of the failure, which is part of it. To cut the failure out of the video, cut\nafter this frame, not at its time: `end` gives the time at which the frame starts to be shown.",
           "$ref": "#/$defs/Time"
         },
         "focus": {
@@ -474,7 +491,7 @@
           ]
         },
         "found_in": {
-          "description": "Which measurement found the failure, in a report whose `presentation` says that the\nfields of an interlaced file were measured as well as its frames. Left out when the frames\nas decoded were the only measurement.",
+          "description": "Which measurement found the failure, in a report whose `presentation` says that the\nfields of an interlaced file were measured as well as its frames. Null when the frames\nas decoded were the only measurement.",
           "anyOf": [
             {
               "$ref": "#/$defs/FoundIn"
@@ -514,7 +531,7 @@
           "$ref": "#/$defs/Limit"
         },
         "measured_with": {
-          "description": "The display the failure was measured on, in a result whose `also_measured_with` lists\nanother display than `photometric_model`. Left out when the rule set measured the file on\none display.",
+          "description": "The display the failure was measured on, in a result whose `also_measured_with` lists\nanother display than `photometric_model`. Null when the rule set measured the file on\none display.",
           "anyOf": [
             {
               "$ref": "#/$defs/PhotometricModel"
@@ -547,7 +564,7 @@
           "type": "boolean"
         },
         "red_transition": {
-          "description": "The luminances at the start of a red flash failure, or why they are unavailable.\nAbsent for other kinds of failure.",
+          "description": "The luminances at the start of a red flash failure, or why they are unavailable.\nNull for other kinds of failure.",
           "anyOf": [
             {
               "$ref": "#/$defs/RedTransition"
@@ -573,7 +590,7 @@
           "type": "boolean"
         },
         "start": {
-          "description": "When the failure starts: the first frame checked at which the video breaks the limit. For\nflashes and scene changes, the transitions or scene changes counted towards it began up to\none second earlier. A duration failure starts once the flashing has gone on for too long,\nand `limit.since` gives when the flashing began. With a time range, a time before the\nrange is given as the range's first frame.",
+          "description": "When the failure starts: the first frame checked at which the video breaks the limit. For\nflashes and scene changes, the transitions or scene changes counted towards it began up to\none second earlier. A duration failure starts once the flashing has gone on for too long,\nand `limit.first_transition` gives when the flashing began. With a time range, a time before the\nrange is given as the range's first frame.",
           "$ref": "#/$defs/Time"
         }
       },
@@ -586,12 +603,18 @@
         "end",
         "measurements",
         "area",
+        "focus",
         "interpretations",
         "rests_on_interpretation",
         "rests_on",
         "removed_under_lenient_readings",
         "lenient_readings_evaluated",
-        "lenient_readings_not_evaluated"
+        "lenient_readings_not_evaluated",
+        "pattern",
+        "balanced_transitions",
+        "red_transition",
+        "found_in",
+        "measured_with"
       ]
     },
     "FailureKind": {
@@ -630,7 +653,7 @@
         {
           "description": "The decoder's retained per-picture flags.",
           "type": "string",
-          "const": "decoder-output"
+          "const": "decoder_output"
         }
       ]
     },
@@ -728,7 +751,7 @@
           "type": "string"
         },
         "id": {
-          "description": "Stable identifier.",
+          "description": "Identifier of the interpretation. It keeps its meaning in every later release.",
           "type": "string"
         },
         "lenient_reading": {
@@ -740,7 +763,7 @@
           "type": "string"
         },
         "title": {
-          "description": "What was chosen, in one line.",
+          "description": "What was chosen, in one line. For people, as `applied_reading` is.",
           "type": "string"
         }
       },
@@ -839,30 +862,31 @@
           "required": [
             "type",
             "change_cd_m2",
-            "comparison"
+            "comparison",
+            "darker_state_share"
           ]
         },
         {
           "description": "The duration limit of a relaxed tier: flashing above the flash limit that went on for\nlonger than the tier allows. The measurements give the duration against the limit.",
           "type": "object",
           "properties": {
-            "since": {
+            "first_transition": {
               "description": "The first transition of the flashing.",
+              "$ref": "#/$defs/Time"
+            },
+            "last_transition": {
+              "description": "The latest transition of the flashing up to the end of the failure, which is part of\nthe flashing.",
               "$ref": "#/$defs/Time"
             },
             "type": {
               "type": "string",
               "const": "relaxed_duration"
-            },
-            "until": {
-              "description": "The latest transition of the flashing up to the end of the failure.",
-              "$ref": "#/$defs/Time"
             }
           },
           "required": [
             "type",
-            "since",
-            "until"
+            "first_transition",
+            "last_transition"
           ]
         },
         {
@@ -1051,7 +1075,7 @@
           "minimum": 0
         },
         "stated_gamma": {
-          "description": "For the curve `png_gamma`: the value of the PNG's `gAMA` chunk, the gamma times 100,000.\nThe curve raises each sample to the power 100,000 over it. Left out for every other\ncurve.",
+          "description": "For the curve `png_gamma`: the value of the PNG's `gAMA` chunk, the gamma times 100,000.\nThe curve raises each sample to the power 100,000 over it. Null for every other\ncurve.",
           "type": [
             "integer",
             "null"
@@ -1062,7 +1086,8 @@
       },
       "required": [
         "curve",
-        "peak_cd_m2"
+        "peak_cd_m2",
+        "stated_gamma"
       ]
     },
     "PresentationFailure": {
@@ -1095,7 +1120,7 @@
           "$ref": "#/$defs/SourceSample"
         },
         "rule_set": {
-          "description": "Rule-set identifier.",
+          "description": "The `id` of the rule set.",
           "type": "string"
         },
         "still": {
@@ -1108,6 +1133,7 @@
         "failure",
         "first",
         "last",
+        "focus",
         "still"
       ]
     },
@@ -1127,7 +1153,7 @@
         {
           "description": "An unchanged progressive picture.",
           "type": "string",
-          "const": "whole-picture"
+          "const": "whole_picture"
         }
       ]
     },
@@ -1137,32 +1163,32 @@
         {
           "description": "Exact scale/rate from the selected AVI stream header.",
           "type": "string",
-          "const": "avi-stream-header"
+          "const": "avi_stream_header"
         },
         {
           "description": "Exact MPEG-2 sequence rate.",
           "type": "string",
-          "const": "mpeg2-sequence"
+          "const": "mpeg2_sequence"
         },
         {
           "description": "Two clock ticks from the active H.264 sequence's video usability information.",
           "type": "string",
-          "const": "h264-vui"
+          "const": "h264_vui"
         },
         {
           "description": "The edit rate of an MXF track, each picture one edit unit.",
           "type": "string",
-          "const": "mxf-edit-rate"
+          "const": "mxf_edit_rate"
         },
         {
           "description": "The sample table of an MP4 or MOV track, every sample of one duration.",
           "type": "string",
-          "const": "mp4-sample-table"
+          "const": "mp4_sample_table"
         },
         {
           "description": "Explicit contract supplied by a library caller.",
           "type": "string",
-          "const": "caller-declared"
+          "const": "caller_declared"
         }
       ]
     },
@@ -1172,7 +1198,7 @@
         {
           "description": "Repeat rows from the selected field at exact half-picture intervals.",
           "type": "string",
-          "const": "spatial-bob-repeat"
+          "const": "spatial_bob_repeat"
         }
       ]
     },
@@ -1187,12 +1213,12 @@
         {
           "description": "Top then bottom field.",
           "type": "string",
-          "const": "top-field-first"
+          "const": "top_field_first"
         },
         {
           "description": "Bottom then top field.",
           "type": "string",
-          "const": "bottom-field-first"
+          "const": "bottom_field_first"
         }
       ]
     },
@@ -1269,6 +1295,7 @@
         "source_pictures",
         "samples",
         "interval_origin",
+        "stopped",
         "failures"
       ]
     },
@@ -1416,7 +1443,7 @@
       "type": "object",
       "properties": {
         "also_measured_with": {
-          "description": "The displays the file was measured on besides `photometric_model`. A file that states a\ndisplay gamma of 2.2 or 2.8 reaches viewers on that display and on a television, so it is\nmeasured on both, and the rule set fails when either fails; each failure and warning then\nnames its display in `measured_with`. Left out when the file was measured on one display.\nWhy: `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.",
+          "description": "The displays the file was measured on besides `photometric_model`. A file that states a\ndisplay gamma of 2.2 or 2.8 reaches viewers on that display and on a television, so it is\nmeasured on both, and the rule set fails when either fails; each failure and warning then\nnames its display in `measured_with`. Empty when the file was measured on one display.\nWhy: `docs/adr/0433-a-file-that-states-a-display-gamma-is-also-measured-on-a-television.md`.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PhotometricModel"
@@ -1454,7 +1481,7 @@
           }
         },
         "id": {
-          "description": "Stable identifier of the rule set, for example `itu-r-bt1702`.",
+          "description": "Identifier of the rule set, for example `itu-r-bt1702`. It keeps its meaning in every later\nrelease, also when the rule set follows a new edition of its text.",
           "type": "string"
         },
         "interpretations": {
@@ -1469,11 +1496,11 @@
           "$ref": "#/$defs/RuleSetKind"
         },
         "name": {
-          "description": "The standard, or the proposal, as a reader knows it.",
+          "description": "The standard, or the proposal, as a reader knows it. For people, as `edition` and\n`short_name` are; a program finds a rule set by its `id`.",
           "type": "string"
         },
         "other_windows": {
-          "description": "The other windows the area limit was also measured in, in pixels of the frame: on a\nstated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails\nwhen it fails in any window. Present only when there are any. In the report since schema\nversion 2.0.",
+          "description": "The other windows the area limit was also measured in, in pixels of the frame: on a\nstated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails\nwhen it fails in any window. Empty when there are none. In the report since schema\nversion 2.0.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/WindowSize"
@@ -1544,7 +1571,10 @@
         "transition_counts",
         "count_limits",
         "transition_counts_scope",
+        "window",
+        "other_windows",
         "photometric_model",
+        "also_measured_with",
         "evidence_notes",
         "pattern_rule"
       ]
@@ -1632,7 +1662,8 @@
         }
       },
       "required": [
-        "certain"
+        "certain",
+        "length"
       ]
     },
     "StartTimecode": {
@@ -1664,6 +1695,7 @@
       "required": [
         "start",
         "source",
+        "frames_per_second",
         "drop_frame"
       ]
     },
@@ -1689,7 +1721,8 @@
       },
       "required": [
         "pixels",
-        "cycles_per_degree"
+        "cycles_per_degree",
+        "cycles_per_degree_at_coarse_end"
       ]
     },
     "Time": {
@@ -1747,7 +1780,10 @@
       "required": [
         "seconds",
         "numerator",
-        "denominator"
+        "denominator",
+        "frame",
+        "timecode",
+        "pass"
       ]
     },
     "TimeRange": {
@@ -1755,7 +1791,7 @@
       "type": "object",
       "properties": {
         "from": {
-          "description": "Where the range starts.",
+          "description": "Where the range starts. A frame that is shown from this time on is part of it.",
           "$ref": "#/$defs/Time"
         },
         "margin_after": {
@@ -1767,7 +1803,7 @@
           "$ref": "#/$defs/Time"
         },
         "to": {
-          "description": "Where the range ends.",
+          "description": "Where the range ends. A frame that is shown from exactly this time on is still part of it.",
           "$ref": "#/$defs/Time"
         }
       },
@@ -1833,7 +1869,10 @@
           "format": "uint64",
           "minimum": 0
         }
-      }
+      },
+      "required": [
+        "missing_at_the_end"
+      ]
     },
     "Verdict": {
       "description": "A pass or fail of the video against one rule set.",
@@ -1878,7 +1917,7 @@
           ]
         },
         "duration": {
-          "description": "The length of the file, from the start of the first frame to the end of the last. For an\nanimated image it is the length of one pass, with each frame shown as long as browsers\nshow it; before schema version 3.0 it was the length now in `loop_duration`. Null when\ndecoding stopped after a time range that ended before the file, or its first pass, did.",
+          "description": "The length of the file, from the start of the first frame to the end of the last, or to the\nstart of the last where the file does not state how long that frame is shown. For an\nanimated image it is the length of one pass, with each frame shown as long as browsers\nshow it. The times in the report go on through every pass, up to `loop_duration`. Before\nschema version 3.0 this field held what is now in `loop_duration`. Null when decoding\nstopped after a time range that ended before the file, or its first pass, did.",
           "anyOf": [
             {
               "$ref": "#/$defs/Time"
@@ -1987,11 +2026,19 @@
         "width",
         "height",
         "frames",
+        "duration",
+        "loop_duration",
+        "frame_rate",
         "scan",
         "codec",
         "container",
         "stream",
-        "colour"
+        "timecode",
+        "colour",
+        "empty_frame_slots",
+        "unstated_length",
+        "start_left_out",
+        "dropped_pictures"
       ]
     },
     "ViewingCondition": {
@@ -2073,6 +2120,7 @@
           "required": [
             "source",
             "screen",
+            "screen_diagonal_mm",
             "screen_width_mm",
             "screen_height_mm",
             "distance",
@@ -2135,7 +2183,7 @@
           "type": "string"
         },
         "end": {
-          "description": "When it ends.",
+          "description": "The last frame it is about, which is part of it, as `end` of a failure is.",
           "$ref": "#/$defs/Time"
         },
         "found_in": {
@@ -2172,7 +2220,7 @@
           ]
         },
         "start": {
-          "description": "When it starts.",
+          "description": "The first frame it is about.",
           "$ref": "#/$defs/Time"
         },
         "uncounted": {
@@ -2193,7 +2241,10 @@
         "start",
         "end",
         "area",
-        "interpretations"
+        "interpretations",
+        "uncounted",
+        "found_in",
+        "measured_with"
       ]
     },
     "WarningKind": {

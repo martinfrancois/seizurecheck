@@ -382,6 +382,35 @@ constant frame rate or the file states no timecode, and `pass`, as
 [Times of an animated image](#times-of-an-animated-image) describes, null for a file that does not
 loop. The length of a margin has none of them.
 
+### Reading the JSON report with a program
+
+- **`end` of a failure or a warning is its last frame**, which is part of it. `end.seconds` is the
+  time at which that frame starts to be shown, so cut after the frame and not at that time. With a
+  constant frame rate, the first frame you can keep is `end.frame + 1`.
+- **`until` of a count in `transition_counts` is the first frame after it**, which is not part of it, or
+  the end of the last frame. In two places the frame at `until` can still be part of the count: where a
+  time range ends before the video does, and at the last frame of a file that doesn't state how long it
+  is shown. It is not part of it where another count of the same `kind` starts at that time. Where
+  the fields of an interlaced video were measured, compare the times and not the frame numbers, because
+  a count can change between the two fields of a frame.
+- **A time range includes both `time_range.from` and `time_range.to`.**
+- **`video.duration` is the end of the last frame**, or its start where the file doesn't state how long it is
+  shown. The times of a looping animated image go on after it, up to `video.loop_duration`.
+- **Every field is always there.** Where there is nothing to give it is `null`, or an empty list. An
+  object with a `type`, a `source` or a `status` has the fields of that form: `viewing_condition` has a
+  `screen` only where its `source` is `stated`.
+- **Compare identifiers and fixed values, never sentences.** An identifier has hyphens, such as the
+  `id` of a rule set, of an interpretation or of an entry of `not_covered`. A value of a fixed list has
+  underscores, such as `luminance_flash` in `kind`. Both keep their meaning in every later release. A
+  release can add new ones, so decide what your program does with one it doesn't know. The names
+  of the colours keep theirs too. The names of the codec and the container are FFmpeg's and can change
+  with its version.
+- **These texts are for people**, and their wording can change in any release: `name` and `short_name`
+  of a rule set, `edition`, `title`, `applied_reading`, `summary`, `clause`, `text`, `assumption` and `reason`.
+
+[The schema](../crates/seizurecheck-report/schema/report.schema.json) says the same field by field. Why:
+[ADR 0631](adr/0631-the-report-says-one-thing-in-one-way.md).
+
 ### The transition-count chart
 
 Under each rule set the HTML report draws a chart of its count over the whole video, or over the
@@ -392,7 +421,9 @@ Under the Trace Center proposal one pixel is enough, since a transition counts o
 passed the proposal's test of its area. For the NHK/JBA guideline the chart counts scene changes
 as well.
 
-The chart takes each count at the start of its frame and holds it until the next frame starts.
+The chart takes each count at the start of its frame and holds it until the next frame starts. In
+the JSON report a stretch gives its first frame in `start` and the first frame after it in `until`,
+so the next stretch can start where it stops.
 Stretches where the count is 0 are left out of the JSON report and drawn at 0. Where the file
 states no end, the chart stops at the start of the last frame.
 
