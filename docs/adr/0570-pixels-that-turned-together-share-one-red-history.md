@@ -148,3 +148,24 @@ Each pixel keeps its list, with frame numbers counted from a base that moves.
 * Good, because pixels stay independent of each other.
 * Bad, because it halves the memory where the table takes 14 times less.
 * Bad, because every pixel's list needs a pass each time the base moves.
+
+## More Information
+
+Peak memory of the release build in one pass under all six rule sets, on 24 December 2026 with
+`--threads 4 --memory 3800MB --no-html --json`, at 1920 by 1080, one run each on a machine shared
+with other work. The table was taken on version 0.6.0, before its last fix, which changes the search for
+patterns only. "Before" is the program without this change, "after" also holds the changes of issues
+[824](https://github.com/martinfrancois/seizurecheck/issues/824) and
+[825](https://github.com/martinfrancois/seizurecheck/issues/825), which leave the analysis at this size
+and without a stated screen as it is. The clips are those of
+[ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md), and 3 seconds
+in which the whole picture turns red and black at every frame. The reports before and after are the
+same byte for byte.
+
+| Clip | Before | After |
+| --- | ---: | ---: |
+| red and black, 30 per second | 2,198 MiB | 1,980 MiB |
+| flashing video, 24 per second | 1,987 MiB | 1,580 MiB |
+| stripes, 10-bit, 60 per second | 3,187 MiB | 2,770 MiB |
+| meadow, 60 per second | 2,215 MiB | 2,216 MiB |
+| fast cuts, 30 per second | 1,924 MiB | 1,926 MiB |
