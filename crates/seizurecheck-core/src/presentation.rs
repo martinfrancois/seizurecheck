@@ -5,6 +5,8 @@
 
 #![deny(clippy::float_arithmetic)]
 
+use std::sync::Arc;
+
 use crate::colour::Transfer;
 use crate::frame::{
     ChromaSubsampling, FieldOrder, Frame, FrameError, FrameFormat, Pixels, TimeBase, Timestamp,
@@ -206,8 +208,7 @@ impl SpatialBobRepeat {
                 time_base: first_time.time_base,
             };
             let frame = if field == SourceField::WholePicture {
-                Frame::new(format, time, picture.frame.pixels().clone())
-                    .map_err(PresentationError::Frame)?
+                whole_picture(&picture.frame, format, time)?
             } else {
                 bob(
                     &picture.frame,
@@ -243,6 +244,22 @@ impl SpatialBobRepeat {
         self.pictures = pictures;
         self.samples = samples;
         Ok(prepared)
+    }
+}
+
+/// The picture as one sample, with its lines for the pattern check.
+fn whole_picture(
+    picture: &Frame,
+    format: FrameFormat,
+    time: Timestamp,
+) -> Result<Frame, PresentationError> {
+    let whole =
+        Frame::new(format, time, picture.pixels().clone()).map_err(PresentationError::Frame)?;
+    match picture.stripe_lines() {
+        Some(lines) => whole
+            .with_stripe_lines(Arc::clone(lines))
+            .map_err(PresentationError::Frame),
+        None => Ok(whole),
     }
 }
 
@@ -287,7 +304,9 @@ fn bob(
     chroma_layout: ChromaFieldLayout,
 ) -> Result<Frame, PresentationError> {
     let mut format = *frame.format();
-    if format.height < 2 || !format.height.is_multiple_of(2) {
+    // Lines chosen for the whole picture do not fit one of its fields.
+    let stretched = frame.stripe_lines().is_some();
+    if stretched || format.height < 2 || !format.height.is_multiple_of(2) {
         return Err(PresentationError::UnsupportedPixels);
     }
     let parity = usize::from(field == SourceField::Bottom);
@@ -460,7 +479,7 @@ impl std::fmt::Display for PresentationError {
             }
             Self::ChangedSource => "source format, field order and duration must stay fixed",
             Self::UnsupportedPixels => {
-                "field reconstruction needs even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four"
+                "field reconstruction needs a picture that is not stretched, in even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four"
             }
             Self::UnsupportedColour => {
                 "this presentation supports SDR; PQ and HLG require a separate reconstruction policy"

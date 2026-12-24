@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The picture is stretched to square pixels by repeating whole columns or rows
 
+Narrowed by [ADR 0612](0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md): which columns or
+rows are repeated.
+
 ## Context and Problem Statement
 
 [ADR 0081](0081-rotation-and-pixel-shape-are-reported-not-applied.md) reports the pixel shape a
@@ -65,9 +68,8 @@ pattern check, as the turn of ADR 0365 does.
   nothing.
 * Pixels wider than square make the picture wider, and narrower ones make it taller: a picture of
   `w` by `h` pixels of `a:b` becomes `w * a / b` by `h`, or `w` by `h * b / a`, rounded half up.
-  Each pixel of that picture is the stored pixel under its centre, so every stored pixel is shown
-  as many times in a row or a column as the shape stretches it, rounded down or up, at most 4
-  times, and none is left out. HDV becomes 1920 by 1080, with the middle one of every three
+  Every stored pixel is shown as many times in a row or a column as the shape stretches it, rounded
+  down or up, at most 4 times, and none is left out. HDV becomes 1920 by 1080, with one of every three
   stored columns shown twice.
 * `PresentedVideo` stretches each frame and then turns and mirrors it as ADR 0365 says, in one
   pass. `VideoFile` still hands out the stored frames, and `VideoInfo::shown_size` gives the size
@@ -100,7 +102,7 @@ pattern check, as the turn of ADR 0365 does.
 
 `wider_pixels_widen_the_picture_and_narrower_ones_heighten_it`,
 `square_unknown_and_far_shapes_leave_the_size_as_stored` and
-`every_stored_column_is_shown_and_none_is_left_out` in
+`every_stored_line_is_shown_near_its_place` in
 `crates/seizurecheck-decode/src/pixel_shape.rs`,
 `pixels_wider_than_square_are_shown_square_by_repeating_whole_columns` in
 `crates/seizurecheck-decode/tests/decode/orientation.rs`, and

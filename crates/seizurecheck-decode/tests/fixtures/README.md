@@ -1086,6 +1086,11 @@ decode, and the packet of the fourth frame, at byte 848, is refused.
 `fine-stripes-of-pixels-4-3.nut` and `fine-stripes-of-pixels-1-1.nut` hold 5 frames of 1440 by
 1080 at 4 frames per second, vertical stripes of two light columns and one dark one, in FFV1. NUT
 states the pixel shape exactly: 4:3 in the first, as HDV stores it, and square in the second.
+The third column of each three is dark in both. In
+`fine-stripes-of-pixels-4-3-first-column-dark.mp4` and `fine-stripes-of-pixels-4-3-second-column-dark.mp4`, in
+H.264 without loss, it is the first and the second one.
+`fine-slanted-stripes-of-pixels-4-3.mp4` holds 360 by 270 pixels of 4:3 with stripes that slant, three light and
+three dark ones in every ten pixels of a row.
 `coarse-stripes-of-pixels-10-11.nut` and `coarse-stripes-of-pixels-1-1.nut` hold 720 by 480
 pictures with stripes 88 pixels a pair, of pixels 10:11 and square. `grey-pixels-5-1.nut` is a
 grey picture of 16 by 16 pixels of 5:1, which stretches the picture more than seizurecheck does.
@@ -1306,6 +1311,12 @@ in each frame, at 10 frames a second, so only both parts together exceed three f
 in 96 by 72 pixels and then in 64 by 48. The `h264-columns-of-` files have a second of such columns before
 a second of larger grey pictures whose pixels are not square: 480 by 270 square pixels before 640 by 540 of
 3:2, and 360 by 270 before 480 by 360, both of 4:3.
+In `h264-flash-in-every-second-row-before-larger-pictures.h264` every second row of the top 60 % of 1280 by 720
+pixels flashes for two seconds, 30 % of the picture, and five black pictures of 1920 by 1080 follow. In
+`h264-flash-in-every-second-column-of-pixels-3-2.h264` every second column does so, in 1280 by 1080 pixels of
+3:2. `h264-slanted-stripes-before-larger-pictures.h264` has a second of still stripes in 320 by 180 pixels, one
+pixel light and eleven dark, that slant by a pixel from row to row, and then a second of black pictures of 480 by
+270.
 
 The other files flash in the same way and are refused, most of them at their fifth frame:
 

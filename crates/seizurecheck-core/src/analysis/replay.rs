@@ -4039,6 +4039,10 @@ impl Analyzer {
         frame: &Frame,
         kept: Option<&mut Vec<Replayed>>,
     ) -> Result<(), AnalysisError> {
+        debug_assert!(
+            frame.stripe_lines().is_none(),
+            "this pass reads patterns in the frame as it is"
+        );
         let position = self.frames;
         if *frame.format() != self.format {
             return Err(AnalysisError::FormatChanged { frame: position });

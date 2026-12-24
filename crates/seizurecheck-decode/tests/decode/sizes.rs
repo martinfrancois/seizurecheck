@@ -72,21 +72,17 @@ fn an_enlarged_picture_repeats_columns_and_mixes_none() {
         let Pixels::PlanarYCbCr8 { y, .. } = frame.pixels() else {
             panic!("the file has 8-bit Y'CbCr samples");
         };
-        // Two stored columns fill three: the second of them is shown twice.
-        let expected: [u8; 6] = if at < 4 {
-            [16, 235, 16, 235, 16, 235]
+        // Two stored columns fill three. The one shown twice is a white and a black one in turn, so
+        // each colour keeps its half of the picture, to within one column.
+        let (expected, white): ([u8; 12], usize) = if at < 4 {
+            ([16, 235, 16, 235, 16, 235, 16, 235, 16, 235, 16, 235], 48)
         } else {
-            [16, 235, 235, 16, 235, 235]
+            ([16, 235, 235, 16, 16, 235, 16, 235, 235, 16, 16, 235], 49)
         };
         for row in y.as_chunks::<96>().0 {
-            assert!(
-                row.as_chunks::<6>()
-                    .0
-                    .iter()
-                    .all(|columns| *columns == expected),
-                "frame {at}: {:?}",
-                &row[..6]
-            );
+            assert_eq!(row[..12], expected, "frame {at}");
+            let shown_white: usize = row.iter().map(|&sample| usize::from(sample == 235)).sum();
+            assert_eq!(shown_white, white, "frame {at}");
         }
     }
 }
