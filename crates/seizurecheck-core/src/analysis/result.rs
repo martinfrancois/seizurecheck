@@ -16,36 +16,66 @@ use core::fmt;
 
 use super::spans::OverTheLimit;
 
-/// A flash on an object that moves in a way the count over the whole frame
-/// does not follow: one that moves half its width or more between two
-/// changes, or that changes its colour alone. The words say that the flash
-/// moves with an object across the picture, so they don't read as "motion",
-/// which does count as flashing (issue 571). Why the report names it:
-/// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`
-/// and `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md`.
-const MOVING_FLASHES: &str = "some flashes on an object that moves across the picture";
+/// A kind of flashing that seizurecheck does not check yet in a video. A pass means the video stays
+/// within the limits the rule set checks today, and these are not among them. Remove a kind in
+/// the change that starts checking it.
+///
+/// Not `#[non_exhaustive]`: the command's report gives every kind its identifier, so a new one
+/// must stop its build, see
+/// `docs/adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotChecked {
+    /// A flash on an object that moves in a way the count over the whole frame
+    /// does not follow: one that moves half its width or more between two
+    /// changes, or that changes its colour alone. The words say that the flash
+    /// moves with an object across the picture, so they don't read as "motion",
+    /// which does count as flashing (issue 571). Why the report names it:
+    /// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`
+    /// and `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md`.
+    MovingFlashes,
+    /// A flash between the two fields of an interlaced frame: the analysis
+    /// measures the frame as decoded, both fields woven into one picture at the
+    /// frame's time, so a change from one field to the other is never a
+    /// transition. Why the report names it: the first record of [`Self::MovingFlashes`].
+    FlashesBetweenFields,
+    /// A flash that shows only when a player follows the container, which states the bottom field
+    /// first, while the fields were measured top field first.
+    BottomFieldFirst,
+    /// The same the other way round: the container states the top field first.
+    TopFieldFirst,
+}
 
-/// A flash between the two fields of an interlaced frame: the analysis
-/// measures the frame as decoded, both fields woven into one picture at the
-/// frame's time, so a change from one field to the other is never a
-/// transition. Why the report names it: the record of [`MOVING_FLASHES`].
-const FLASHES_BETWEEN_FIELDS: &str = "flashes between the two fields of an interlaced frame";
+impl NotChecked {
+    /// The kind in words a report prints next to the verdicts.
+    #[must_use]
+    pub const fn in_words(self) -> &'static str {
+        match self {
+            Self::MovingFlashes => "some flashes on an object that moves across the picture",
+            Self::FlashesBetweenFields => "flashes between the two fields of an interlaced frame",
+            Self::BottomFieldFirst => {
+                "flashes when a player shows the bottom field first as the container \
+                 states (the fields were measured top field first)"
+            }
+            Self::TopFieldFirst => {
+                "flashes when a player shows the top field first as the container \
+                 states (the fields were measured bottom field first)"
+            }
+        }
+    }
+}
 
-/// What seizurecheck does not check yet in a video, in words a report prints next
-/// to the verdicts. A pass means the video stays within the limits the rule
-/// set checks today, and these are not among them. `interlaced` says whether
-/// any frame of the video holds two fields. Remove an entry in the change
-/// that starts checking it.
+/// What seizurecheck does not check yet in a video. `between_fields` says whether a frame of the
+/// video can hold two fields that were not measured each on its own.
 #[must_use]
-pub fn not_checked(interlaced: bool) -> Vec<&'static str> {
-    let mut items = vec![MOVING_FLASHES];
-    if interlaced {
-        items.push(FLASHES_BETWEEN_FIELDS);
+pub fn not_checked(between_fields: bool) -> Vec<NotChecked> {
+    let mut items = vec![NotChecked::MovingFlashes];
+    if between_fields {
+        items.push(NotChecked::FlashesBetweenFields);
     }
     items
 }
 
-/// The item of `not_checked` for a track whose container states the other field order than the
+/// What is not checked in a track whose container states the other field order than the
 /// one the fields were measured in. A container that states no order, a progressive one or the
 /// measured one gives none. Why:
 /// `docs/adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md`.
@@ -53,17 +83,11 @@ pub fn not_checked(interlaced: bool) -> Vec<&'static str> {
 pub fn unchecked_field_order(
     container: Option<FieldOrder>,
     measured: FieldOrder,
-) -> Option<&'static str> {
+) -> Option<NotChecked> {
     use FieldOrder::{BottomFieldFirst, TopFieldFirst};
     match (container?, measured) {
-        (BottomFieldFirst, TopFieldFirst) => Some(
-            "flashes when a player shows the bottom field first as the container \
-             states (the fields were measured top field first)",
-        ),
-        (TopFieldFirst, BottomFieldFirst) => Some(
-            "flashes when a player shows the top field first as the container \
-             states (the fields were measured bottom field first)",
-        ),
+        (BottomFieldFirst, TopFieldFirst) => Some(NotChecked::BottomFieldFirst),
+        (TopFieldFirst, BottomFieldFirst) => Some(NotChecked::TopFieldFirst),
         _ => None,
     }
 }

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The pipeline example is a Node program that reads standard output
 
+Narrowed by [ADR 0630](0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): the example reads
+one list, `not_covered`, and accepts its entries by id.
+
 ## Context and Problem Statement
 
 A service that checks uploaded videos has to combine the exit code with the JSON report: a pass with

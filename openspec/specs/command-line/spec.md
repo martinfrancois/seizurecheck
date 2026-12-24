@@ -783,8 +783,8 @@ duration failure SHALL start at the range boundary when flashing began earlier (
 When the command checks a time range, the summary SHALL follow its first line with a value
 labelled "Checked" that names the range, says where the check began to read, and says that the
 verdicts say nothing about the rest of the file and that a check of the whole file can differ in
-the range. When the range ends after the end of the file, the value SHALL say that the range ends
-where the file ends, or for an animated image where the loop ends.
+the range. When the range runs to the end of the file or past it, the value SHALL say that the range
+ends where the file ends, or for an animated image where the loop ends.
 
 #### Scenario: The first line of the summary
 
@@ -795,7 +795,7 @@ where the file ends, or for an animated image where the loop ends.
 
 #### Scenario: A range that ends after the file in the summary
 
-- **WHEN** a user checks a video with `--to` after its end
+- **WHEN** a user checks a video with `--to` at or after its end, or without `--to`
 - **THEN** the value labelled "Checked" says that the range ends where the file ends
 
 #### Scenario: A range that ends after the loop of an animated image
@@ -1128,6 +1128,22 @@ decoder cannot tell whether pictures were left out, it SHALL say that some possi
 
 - **WHEN** a user checks a stream that starts with an IDR picture
 - **THEN** the summary has no line labelled "Left out"
+
+### Requirement: The summary says that a cut last picture was left out
+
+When the decoder left out the last picture of an MPEG video because the file holds only part of it, the summary
+SHALL give under its first line a value labelled "Left out" that says so, that a player may show that part, and that
+the verdicts say nothing about it. Refer to ADR 0630.
+
+#### Scenario: A recording that stops inside a picture
+
+- **WHEN** a user checks an MPEG-2 recording that is cut inside its last picture
+- **THEN** a value labelled "Left out" starts with "the last picture of the video"
+
+#### Scenario: A video that ends with a whole picture
+
+- **WHEN** a user checks a video whose last picture is whole
+- **THEN** the summary has no such line
 
 ### Requirement: The loop interpretation names the play count
 

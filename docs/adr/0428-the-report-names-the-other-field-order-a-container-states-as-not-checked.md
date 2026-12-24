@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report names the other field order a container states as not checked
 
+Narrowed by [ADR 0630](0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): the JSON report
+names the case in `not_covered`, with the id `other-field-order`.
+
 ## Context and Problem Statement
 
 [ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md) measures the fields

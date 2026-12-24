@@ -21,6 +21,7 @@ use std::fmt::Write as _;
 mod error;
 mod html;
 mod model;
+mod not_covered;
 
 pub use error::ReportError;
 pub use html::{
@@ -37,6 +38,7 @@ pub use model::{
     Time, TimeRange, Timecode, TimecodeSource, UncountedPixels, UnstatedLength, Verdict, Video,
     ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
 };
+pub use not_covered::{NotCovered, NotCoveredId};
 
 /// The address of the page that lists every known case a pass does not cover, at the release
 /// tag of a release build and on `main` for any other build, as the HTML report links it.

@@ -229,8 +229,8 @@ again with `--json -`, which prints every failure. A failure that motion may hav
 The lines after the rule sets each start with a label. "Checked" comes first, right under the
 answer, when you check a [time range](#checking-a-time-range). "Left out" is there when
 seizurecheck could not analyse the [start of a recording](#a-recording-that-starts-inside-a-stream),
-or where FFmpeg dropped pictures inside [a file that joins two
-recordings](#a-file-that-joins-two-recordings).
+where FFmpeg dropped pictures inside [a file that joins two
+recordings](#a-file-that-joins-two-recordings), or where an MPEG recording stops inside its last picture.
 "Video" gives how many frames
 seizurecheck measured and how long they last, for an animated image
 [the lengths of the file and of the loop](#times-of-an-animated-image), the frame size, the frame rate, whether the frames
@@ -282,7 +282,11 @@ can be checked. seizurecheck can't see a viewer warning, and one changes no verd
 A verdict covers only what seizurecheck checks today, under the readings it applies, on the pictures
 FFmpeg decodes. [What a pass does not cover](what-a-pass-does-not-cover.md) lists every known case
 where that falls short of a standard's text or of what a player shows, and every report links it.
-Where some kind of hazard is not checked yet, the summary and both reports name it as well:
+What a pass leaves out in your file is in the JSON report's `not_covered`: the hazards below and each part of the
+video that was not analysed. Each entry has an `id`, which never changes its meaning, and a `text` for people,
+which can change in any release. A later release can add an `id`, so have a person look at a pass with one your
+program does not know. [The ids](what-a-pass-does-not-cover.md#what-the-report-says-about-your-file) are on one
+page. Where some kind of hazard is not checked yet, the summary and the HTML report name it as well:
 
 - Some flashes on an object that moves across the picture, in every report. A patch that flashes while it moves
   fails when each change overlaps the last one by more than half, in place or where the patch has moved to. One
@@ -890,14 +894,14 @@ times and a program stream without a starting time. In an MPEG program stream th
 model requires frame pictures. A pair of separately timed field pictures does not establish
 one time for the whole frame.
 The report names flashes between the two fields as not checked, and the summary, the JSON report
-(`fields_not_measured`) and the HTML report say which condition the file does not meet, for
+(the entry `flashes-between-fields` of `not_covered`) and the HTML report say which condition the file does not meet, for
 example "the field model cannot prove the exact time of each picture", and what in the file
 showed it.
 
 When the model stops part way through the part of the file checked, for example at a picture
 without a timestamp, the failures the fields found up to there stay. The JSON report gives the
-time and the reason under `presentation.stopped`, and flashes between the two fields stay under
-not checked. When it stops before a time range starts, the fields are not measured, and the
+time and the reason under `presentation.stopped`, and flashes between the two fields stay in
+`not_covered`. When it stops before a time range starts, the fields are not measured, and the
 reports say where and why.
 
 The fields take a second pass over the file at twice the frame rate, so an interlaced file the
@@ -920,8 +924,8 @@ timecode, such as `10:00:03:19`, or `00:01:00;02` in drop frame, counted from th
 [timecode of the first frame](#timecodes-and-frame-numbers), or a frame number with `f` after it,
 such as `94f`, so you can check the frames a failure list gives. Either option can be
 left out: `--from 5:00` checks from 5 minutes to the end, `--to 30` the first 30 seconds. A `--to`
-after the end of the file checks to the end, and the summary says where the file ends, or for an
-animated image where its loop ends. A frame
+after the end of the file checks to the end. For a range that runs to the end the summary says where the
+file ends, or for an animated image where its loop ends. A frame
 counts as inside the range by the time it starts, the time the reports give it. A timecode or a
 frame number takes in its frame even when the file rounds the frame's time: the range runs from a
 quarter of a frame before the frame of `--from` to just before three quarters of a frame after

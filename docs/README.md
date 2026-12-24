@@ -381,7 +381,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0263](adr/0263-disclose-first-member-run-dating.md): disclose the prior-transition effect without claiming measured pass dependence
 - [ADR 0159](adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md):
   the report names flashes on an object that moves across the picture, and on interlaced files
-  flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364, ADR 0463 and ADR 0465
+  flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364, ADR 0463,
+  ADR 0465 and ADR 0630
 - [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425 and ADR 0426
 - [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
   times give the fields of a program stream their times in display order
@@ -390,10 +391,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   fails, and each failure names the measurement that found it
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
-  and a file it refuses names the condition it does not meet, narrowed by ADR 0428 and ADR 0414
+  and a file it refuses names the condition it does not meet, narrowed by ADR 0428, ADR 0414 and
+  ADR 0630
 - [ADR 0428](adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): when a MOV, MP4 or MXF
   track states the other field order than the one measured, the report names flashes shown in
-  that order as not checked
+  that order as not checked, narrowed by ADR 0630
 - [ADR 0425](adr/0425-h264-transport-streams-need-a-time-for-each-frame.md): H.264 frame pictures in a transport
   stream need a timestamp each and matching sequence timing
 - [ADR 0414](adr/0414-the-field-model-admits-mpeg-2-field-pictures.md): the field model admits
@@ -573,7 +575,7 @@ The program:
   runs the program itself on encoded clips of the reference set that are built into it
 - [ADR 0550](adr/0550-the-pipeline-example-is-a-node-program-that-reads-standard-output.md): the
   example of the pipeline page is a Node program that reads the report from standard output, and
-  lets only a pass with nothing left to read through without a person
+  lets only a pass with nothing left to read through without a person, narrowed by ADR 0630
 - [ADR 0520](adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader that
   stops early, as `head` does, changes neither the exit code nor the reports
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
@@ -630,6 +632,9 @@ The program:
 - [ADR 0437](adr/0437-a-time-in-the-report-gives-its-frame-and-the-file-s-timecode.md): a
   time in the reports gives its frame number on the grid of the frame rate and the timecode the
   file's start timecode counts to, and `--from` and `--to` take a timecode or a frame number
+- [ADR 0630](adr/0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): one list with an
+  id per entry names everything in a file that a pass leaves out, and the pipeline program decides
+  by it
 - [ADR 0491](adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md):
   `video.duration` is one pass of an animated image, `video.loop_duration` the loop it was analysed
   as, and each time names its pass

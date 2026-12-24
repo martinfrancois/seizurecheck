@@ -22,7 +22,7 @@ use std::fmt::Write as _;
 
 use anstyle::{AnsiColor, Style};
 use seizurecheck_cli::{Checked, terminal};
-use seizurecheck_report::{RuleSetResult, Verdict, ViewingCondition};
+use seizurecheck_report::{NotCoveredId, RuleSetResult, Verdict, ViewingCondition};
 
 /// The width the summary fits where its words allow: lines wrap before it, each continuation
 /// under the start of its column. A web address or a long file name is not broken.
@@ -96,6 +96,11 @@ pub fn text(checked: &Checked, full_report: &FullReport) -> String {
     }
     if let Some(dropped) = video.dropped_pictures {
         let words = dropped.in_words(time_range.is_some());
+        labelled(&mut text, "Left out", &words);
+    }
+    let mut entries = report.not_covered().iter();
+    if let Some(last) = entries.find(|entry| entry.id() == NotCoveredId::LastPictureLeftOut) {
+        let words = format!("{}, and the verdicts say nothing about it.", last.text());
         labelled(&mut text, "Left out", &words);
     }
     text.push('\n');

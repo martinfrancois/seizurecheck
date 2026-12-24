@@ -279,30 +279,30 @@ fn the_example_asks_for_attention_when_a_pass_left_something_out() {
         &example(),
         &fixture("mpeg2-field-patch-missing-pts.ts"),
         &[
-            "not checked: flashes between the two fields of an interlaced frame",
-            "the fields were not measured: ",
-            "the file does not state its length",
+            "not covered: flashes-between-fields: flashes between the two fields of an \
+             interlaced frame. The fields were not measured: ",
+            "not covered: unstated-length: ",
         ],
     );
     attention(
         &example(),
         &fixture("cut-before-a-group-header.mkv"),
-        &["the start of the video was left out"],
+        &["not covered: start-left-out: the first 0:00.12 of the video, "],
     );
     attention(
         &example(),
         &fixture("hevc-joined-behind-the-end-of-the-edit.mp4"),
-        &["pictures were dropped inside the video: 2"],
+        &["not covered: dropped-pictures: 2 pictures that FFmpeg dropped "],
     );
 
-    let gaps = directory.join("a gap.png");
-    write_passing_video(&gaps);
-    // Nobody has read what this pass leaves out.
-    let gap = "'some flashes on an object that moves across the picture'";
+    let passing = directory.join("a pass.png");
+    write_passing_video(&passing);
+    // The program does not know this identifier, as one that an update adds.
+    let accepted = "'moving-flashes'";
     attention(
-        &example_with(gap, ""),
-        &gaps,
-        &["not checked: some flashes on an object that moves across the picture"],
+        &example_with(accepted, ""),
+        &passing,
+        &["not covered: moving-flashes: some flashes on an object that moves across the picture"],
     );
 }
 

@@ -64,10 +64,15 @@ _Avoid_: Motion, which counts as flashing in the count per pixel; moving picture
 
 **Not checked**:
 Said of a kind of flashing that seizurecheck does not look for yet, such as some flashes on an object
-that moves across the picture. Every report names what is not checked in the video, and a pass says nothing about it.
-It is one group of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md`
-lists in full.
+that moves across the picture. Every report names what is not checked in the video as not covered. It is one group
+of the cases a pass does not cover, which `docs/what-a-pass-does-not-cover.md` lists in full.
 _Avoid_: Unsupported, out of scope, the whole list of what a pass leaves out
+
+**Not covered**:
+Said of what a pass says nothing about: a kind of flashing that is not checked, or a part of the video that was not
+analysed, such as a start that was left out. The JSON report lists what is not covered in the file in
+`not_covered`, each entry with an id that keeps its meaning.
+_Avoid_: Gap, blind spot, skipped
 
 **Not read**:
 Said of a video seizurecheck cannot read correctly because of its layout or reconstruction arithmetic.
