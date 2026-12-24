@@ -274,9 +274,9 @@ fn luma(frame: &Frame) -> &[u8] {
 }
 
 /// A file of 16 by 8 pixels of 4:3 that asks for a turn by 90 degrees counter-clockwise. Its
-/// pixels made square give a picture of 21 by 8, which the turn shows as 8 by 21. Each pixel of
-/// that picture is the stored pixel under its centre, so the stored columns 1, 4, 8, 11 and 14
-/// are shown twice and no sample changes. Why:
+/// pixels made square give a picture of 21 by 8, which the turn shows as 8 by 21. The
+/// stored columns 1, 5, 8, 11 and 14 are shown twice, two even ones and three odd ones, and no
+/// sample changes. Why:
 /// `docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`.
 #[test]
 fn pixels_wider_than_square_are_shown_square_by_repeating_whole_columns() {
@@ -289,13 +289,9 @@ fn pixels_wider_than_square_are_shown_square_by_repeating_whole_columns() {
 
     assert_eq!(shown.len(), stored.len());
     assert_ne!(shown.len(), 0);
-    let columns: Vec<usize> = (0..21).map(|column| (2 * column + 1) * 16 / 42).collect();
-    assert_eq!(
-        columns,
-        [
-            0, 1, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 14, 14, 15
-        ]
-    );
+    let columns = [
+        0, 1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 8, 9, 10, 11, 11, 12, 13, 14, 14, 15,
+    ];
     for (shown, stored) in shown.iter().zip(&stored) {
         assert_eq!((shown.format().width, shown.format().height), (8, 21));
         let shown = &planes(shown)[0];

@@ -35,13 +35,15 @@ how does a picture of another size get there?
 ## Decision Outcome
 
 Chosen option: "Enlarge every picture to the largest one, and refuse a change of the shape", because each
-part then keeps its windows and its stripes, and the share of the picture of every area many pixels wide and
-high. So a part fails in the whole file as it does on its own, except for a flash in single rows or columns,
-which can count with two thirds of its share from 720 to 1080 lines (see the consequences).
+part then keeps its windows, the periods of its stripes and nearly the share of the picture of every area,
+[also of one in single rows or columns](0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md). So a
+part fails in the whole file as it does on its own, but for a share within a few percent of a limit and for
+stripes of a few pixels, whose periods and slant are rounded to whole pixels.
 
-* A picture is enlarged by repeating whole columns and rows, each pixel being the stored one under its
-  centre, as [ADR 0436](0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md)
-  makes pixels square. No sample is mixed with another, so stripes keep their contrast. A mean of the
+* A picture is enlarged by repeating whole columns and rows, as
+  [ADR 0436](0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md) makes
+  pixels square. Which ones are repeated follows
+  [ADR 0612](0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md). No sample is mixed with another, so stripes keep their contrast. A mean of the
   samples would turn stripes one pixel wide into grey when 1280 columns become 1366.
 * The sizes count in square pixels, and each stored picture is brought to the size of the largest one in one
   step. A picture of pixels that are not square is not enlarged first and stretched after: rounding twice
@@ -87,13 +89,6 @@ reading, as no standard speaks of it.
 * Good, because recorded live streams get a verdict.
 * Bad, because the browser recording of a resized window still gets none.
 * Bad, because a file whose size grows is read up to three times.
-* Bad, because repeated rows and columns weigh more than the others. From 720 to 1080 lines every second row
-  is shown twice, so a flash in the other rows alone covers a third of the area it is spread over, and not
-  half. One that covers up to 37 % of a picture on its own stays under a limit of 25 % then. A flash in
-  every second row of the top 60 % of a picture covers 30 % of it on its own, which ITU-R fails, and 20 % in
-  the whole file, which passes. ADR 0436 has the same effect for pixels that are not square.
-  [Issue 930](https://github.com/martinfrancois/seizurecheck/issues/930) keeps the ways to end it. Refusing
-  such factors would refuse the switch between 720 and 1080 lines, the case this record is for.
 * Neutral, because the analysis versions stay: every file this changes had no verdict.
 
 ### Confirmation
@@ -115,8 +110,7 @@ pixels are not square.
 Each frame has the size of the largest picture, and a smaller picture of the same shape fills it with repeated
 columns and rows.
 
-* Good, because each part keeps its windows, its stripes, and its shares of the picture but for those of
-  single rows and columns.
+* Good, because each part keeps its windows, the periods of its stripes and nearly its shares of the picture.
 * Bad, because the largest size is known only once it comes, and a change of the shape gets no verdict.
 
 ### Stretch every picture to fill the largest one, whatever its shape

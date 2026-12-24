@@ -350,7 +350,10 @@ d2bcd1fc65469c5e97df4e86774d7ec827ea5721e548204812ee6d2496c76381  ffv1-untagged-
 refused  ffv1-ycgco-no-primaries.mkv
 f2a39998693d0f85bccf18d0f3e0b98fe80733f0cd001e4ee7c5560882e2bc43  ffv1-ycgco-video.mkv
 7b226df211905b86340110e0e7d67c0b0f8f055f7aca7fba500ae9a397fcc612  field-order-changes.m2v
+9a9dae7ffde811f2e218676a6195cbf2eccac07880108a6fe604fccab2d1372c  fine-slanted-stripes-of-pixels-4-3.mp4
 f6d2618db5757f801bbb2a1c33f3d8c6bb31bccdfca50ff2ab4dfae140ee1f59  fine-stripes-of-pixels-1-1.nut
+3496fbe44569d23ae9007b0b94a5550b4f9a005867ddb53b7c11e7f9444b473f  fine-stripes-of-pixels-4-3-first-column-dark.mp4
+7cd97aa79d909edbd5b3afcb87c65a4e553d2702fbdca59469bb3df73df1f2d4  fine-stripes-of-pixels-4-3-second-column-dark.mp4
 f6d2618db5757f801bbb2a1c33f3d8c6bb31bccdfca50ff2ab4dfae140ee1f59  fine-stripes-of-pixels-4-3.nut
 30be21fcd5a3fd4b3cd3e9af4cea3bb8ff514872d300f0f5921266c392f7b679  flashing-border.mkv
 e539b40b790d4e3c6e8f2ca3b1cb38010bd1138a2fe5eb20f484588c66931474  flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv
@@ -386,7 +389,7 @@ d92a5edea7e47e159839ff7bebe49a625f726118fc7f8c5f884c6250d456d3da  h264-bursts-at
 4bef7dba83838f2c128b602d73300f7a18511ca7df8b44c16fb9442521194787  h264-closed-groups.ts
 refused  h264-columns-of-360x270-before-480x360.h264
 refused  h264-columns-of-480x270-before-640x540.h264
-36329836c55771ff30b11db5dd5fe9a2faa97bbbf97d920aebd8b37a343dab40  h264-columns-shrink-partway.h264
+d4f12aa06245b33ea41d32704df99e079ce97990cae98e996b9035d48024f0e4  h264-columns-shrink-partway.h264
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
@@ -405,6 +408,8 @@ c15769902213dfb815ffadabffcdf82948d1e18297e5677404c24f7bc1b8b398  h264-field-pat
 1079c55f1c3927a1036e2354c9e9bb39dd8dc6dc42bf6af4f7c0c1405ce16d16  h264-field-patch-tff.mp4
 46bccfd8305dacc742f77e1dd1dec54ec3639cd0639c1e4d064c2a47725b0b3c  h264-field-patch-tff.ts
 6998a0da9b5b5ba0a954e8509cef4be90ffa2631d3c9bbbbc6ebfc25ba66b5a7  h264-field-pictures-from-a-recovery-point.h264
+34ac1b4f36f2a2fef27f195042351736c866c2e0e05fade587e1fcd06b862e74  h264-flash-in-every-second-column-of-pixels-3-2.h264
+refused  h264-flash-in-every-second-row-before-larger-pictures.h264
 b2c5309f714b1c832bafc4f6f7693463ec9c2ed87d8051fe11f764dda4bebd89  h264-four-open-groups-cut-at-frame-36.ts
 aa04126343b094eb14e0d4382953e0d76a26d0ed1cacda905e43640ae36f0b5c  h264-four-open-groups.ts
 refused  h264-frame-numbers-skip-the-zero.h264
@@ -454,6 +459,7 @@ refused  h264-pictures-further-out-of-order-than-stated.h264
 refused  h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
 refused  h264-pixel-shape-changes-before-smaller-pictures.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
+refused  h264-slanted-stripes-before-larger-pictures.h264
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
 239cd13586515d8dcf09c5c9ce67df87c6896ad7efe6653c6bee4928d0f96758  h264-strobe-1080i25.mov
 625a289ca98a65c7d6b23390c1e1c871736aabcb1174e3cb67f732f2f9885f7b  h264-strobe-1080i25.mxf

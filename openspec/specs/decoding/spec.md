@@ -881,7 +881,7 @@ and SHALL count later frames whose field order differs. This is an interpretatio
 - **THEN** the display matrix is reported as a transpose with the columns reversed, and the pixel
   shape as 4:3
 - **AND** the stored frames are 16 by 8 pixels
-- **AND** `PresentedVideo` yields frames of 8 by 21 pixels, in which the stored columns 1, 4, 8,
+- **AND** `PresentedVideo` yields frames of 8 by 21 pixels, in which the stored columns 1, 5, 8,
   11 and 14 are shown twice and every sample is a stored one
 
 #### Scenario: Each turn and mirror stated in the pictures
@@ -4985,7 +4985,7 @@ the size SHALL end the decoding. Why:
 #### Scenario: Columns one pixel wide
 
 - **WHEN** columns that are black and white in turn go from 96 by 72 pixels to 64 by 48
-- **THEN** each enlarged row repeats one black and two white columns, and no column is grey
+- **THEN** each enlarged row has as many white pixels as black ones, to within one column, and no column is grey
 
 #### Scenario: A picture that grows
 
@@ -5026,3 +5026,35 @@ the size SHALL end the decoding. Why:
 - **WHEN** eight pictures of one size, of which the last four are interlaced or have another pixel shape than
   the first four, come before smaller ones
 - **THEN** eight frames are yielded and then an error that says why
+
+### Requirement: Repeated rows and columns keep the share of single ones
+
+Where the decoder repeats whole rows or columns, it SHALL show each stored one as many times as the others or
+once more, and near its place. It SHALL choose those shown once more so that every second stored row, and every
+third up to every eighth, keeps nearly the share of the picture that it has as stored, and columns alike.
+The pattern check SHALL read the picture in which each pixel is the stored one under its centre. This is an
+interpretation, recorded in ADR 0612.
+
+#### Scenario: A flash in every second row before larger pictures
+
+- **WHEN** every second row of the top 60 % of a picture of 1280 by 720 pixels flashes ten times a second for
+  two seconds, and pictures of 1920 by 1080 follow
+- **THEN** ITU-R BT.1702-3 gives a fail for a flash over 30 % of the picture
+
+#### Scenario: A flash in every second column of pixels of 3:2
+
+- **WHEN** every second column of the top 60 % of a picture of 1280 by 1080 pixels of 3:2 does so
+- **THEN** ITU-R BT.1702-3 gives a fail for a flash over 30 % of the picture
+
+#### Scenario: Fine stripes in pixels of 4:3
+
+- **WHEN** a picture of 1440 by 1080 pixels of 4:3 is full of stripes of two light columns and a dark one, with
+  the first, the second or the third of each three columns dark
+- **THEN** ITU-R BT.1702-3 gives a fail for a stationary pattern in each of the three
+
+#### Scenario: Fine stripes that slant
+
+- **WHEN** a picture of 360 by 270 pixels of 4:3 is full of stripes that slant, three light and three dark ones in
+  every ten pixels of a row, or a picture of 320 by 180 pixels full of stripes that slant by a pixel from row to
+  row comes before larger pictures
+- **THEN** ITU-R BT.1702-3 gives a fail for a stationary pattern
