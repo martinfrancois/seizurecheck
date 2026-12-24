@@ -36,8 +36,8 @@ does a pin prove that the helper's workflow built the archives from its tagged c
 Chosen option: "Verify the build provenance attestation when the pin moves". The steps in
 [Dependencies](../agents/dependencies.md#moving-to-another-ffmpeg-build) run
 `gh attestation verify` on `checksums.txt` and every archive the pin names, for the helper's
-repository and the tag of the release, and only then take the digests. The pull request shows the
-output. A release without attestations is not pinned.
+repository, its workflow `build.yml` and the tag of the release, and only then take the digests. The
+pull request shows the output. A release without attestations is not pinned.
 
 ### Consequences
 
@@ -45,15 +45,13 @@ output. A release without attestations is not pinned.
   from a workflow run of the helper for that tag.
 * Bad, because it does not help against a bad commit in the helper that was tagged and built as
   usual. Reviewing the helper's changes stays necessary.
-* Bad, because the releases up to v9.0.3-3 have no attestation. The current pin rests on
-  its digests alone, and the rule needs the helper's release job to attest what it uploads before
-  the next pin.
+* Neutral, because the releases up to v9.0.3-3 have no attestation. The helper attests every
+  file since v9.0.3-4.
 
 ### Confirmation
 
-The command confirmed every file of seizurecheck's own v0.4.0 that its release workflow attests,
-with `--source-ref refs/heads/main` because that workflow runs on `main` and not on a tag. It fails
-with "Not Found" for the `checksums.txt` of the helper's v9.0.3-3.
+The command confirmed `checksums.txt` and the eight archives of the helper's v9.0.3-4. It fails with
+"Not Found" for the `checksums.txt` of v9.0.3-3.
 
 ## Pros and Cons of the Options
 
