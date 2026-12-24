@@ -42,6 +42,57 @@ fn a_dnxhr_file_that_flashes_fails_every_rule_set_at_the_seventh_transition() {
     }
 }
 
+/// The failure is frame 26 alone, so it ends there. Its count holds until frame 27 is shown. A cut
+/// at the wrong one of the two leaves the failing frame in. ADR 0631.
+#[test]
+fn a_count_goes_to_the_frame_after_the_last_failing_one() {
+    let output = seizurecheck([
+        fixture("dnxhr-lb-flash.mxf").as_os_str(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let rule_set = &report["rule_sets"][0];
+    let failure = &rule_set["failures"][0];
+    assert_eq!(failure["start"]["frame"], 26, "{failure}");
+    assert_eq!(failure["end"]["frame"], 26, "{failure}");
+    let over_the_limit = rule_set["transition_counts"]
+        .as_array()
+        .expect("the counts")
+        .iter()
+        .find(|stretch| stretch["start"]["frame"] == 26)
+        .expect("a count at the failing frame");
+    assert_eq!(over_the_limit["until"]["frame"], 27, "{over_the_limit}");
+    assert_eq!(over_the_limit.get("end"), None);
+}
+
+/// A range that ends with the failing frame says nothing about the frame after it, so the count
+/// stops at the end of the range, inside the failing frame.
+#[test]
+fn a_count_that_goes_on_at_the_end_of_a_range_stops_at_that_end() {
+    let output = seizurecheck([
+        fixture("dnxhr-lb-flash.mxf").as_os_str(),
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
+        "--to".as_ref(),
+        "26f".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = json(&output);
+    let rule_set = &report["rule_sets"][0];
+    assert_eq!(rule_set["failures"][0]["end"]["frame"], 26, "{rule_set}");
+    let counts = rule_set["transition_counts"].as_array().expect("a list");
+    let last = counts.last().expect("a count at the failing frame");
+    assert_eq!(last["start"]["frame"], 26, "{last}");
+    assert_eq!(last["until"], report["time_range"]["to"]);
+    assert_eq!(last["until"]["frame"], 26, "{last}");
+}
+
 /// `FFmpeg` logs an error for the first picture of this file while it opens it, once in a process,
 /// so the test runs the command and not the library.
 #[test]

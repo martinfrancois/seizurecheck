@@ -18,6 +18,8 @@
 
 use std::fmt::Write as _;
 
+use schemars::generate::SchemaSettings;
+
 mod error;
 mod html;
 mod model;
@@ -29,14 +31,15 @@ pub use html::{
     ValidatedPngDataUri, verdict_counts_in_words,
 };
 pub use model::{
-    Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
-    CountStretch, Curve, DarkerStateShare, DroppedPictures, EmptyFrameSlots, EvidenceNote, Failure,
-    FailureKind, FieldsStopped, FoundIn, FrameRate, InputFile, Interpretation, LenientReading,
-    Limit, Measurement, Number, PatternFound, PhotometricModel, PresentationFailure,
-    PresentationReport, Quantity, RedTransition, Region, Report, RuleSetKind, RuleSetResult,
-    SCHEMA_VERSION, Scan, Sha3Digest, SourceSample, StartLeftOut, StartTimecode, StripePeriod,
-    Time, TimeRange, Timecode, TimecodeSource, UncountedPixels, UnstatedLength, Verdict, Video,
-    ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER, Warning, WarningKind, Window, WindowSize,
+    Area, BalancedTransitions, CodeValueRange, ColourDescription, Comparison, CountEffect,
+    CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
+    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FieldsStopped, FoundIn, FrameRate,
+    InputFile, Interpretation, LenientReading, Limit, Measurement, Number, PatternFound,
+    PhotometricModel, PresentationFailure, PresentationReport, Quantity, RedTransition, Region,
+    Report, RuleSetKind, RuleSetResult, SCHEMA_VERSION, Scan, Sha3Digest, SourceSample,
+    StartLeftOut, StartTimecode, StripePeriod, Time, TimeRange, Timecode, TimecodeSource,
+    UncountedPixels, UnstatedLength, Verdict, Video, ViewingCondition, WHAT_A_PASS_DOES_NOT_COVER,
+    Warning, WarningKind, Window, WindowSize,
 };
 pub use not_covered::{NotCovered, NotCoveredId};
 
@@ -83,7 +86,12 @@ pub fn fixing_a_failure_url() -> String {
 /// `crates/seizurecheck-report/schema/report.schema.json`.
 #[must_use]
 pub fn json_schema() -> String {
-    let schema = schemars::schema_for!(Report);
+    // The report is written and never read here, so the schema describes what is written: every
+    // field is there, null where it has nothing to say.
+    let schema = SchemaSettings::draft2020_12()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<Report>();
     pretty_json(&schema)
 }
 

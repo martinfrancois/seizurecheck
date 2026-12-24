@@ -13,6 +13,11 @@ is 1.0 at the first release and goes up from there. Until that release it stays 
 to the report updates the schema only. A number that a record written before the restart names
 counts no released version.
 
+Narrowed by [ADR 0631](0631-the-report-says-one-thing-in-one-way.md): no field is optional any more.
+Each is always in the report, null or an empty list where it has nothing to give, so an addition is a
+new field that is always there. The meaning of an identifier counts as part of the contract, and the
+wording of a text for people does not.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) fixed what the JSON report holds. CI

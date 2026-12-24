@@ -27,7 +27,7 @@ every JSON report SHALL be valid against it.
 
 - **WHEN** a report describes fields measured at the rate in the H.264 video usability
   information
-- **THEN** the JSON interval origin is `h264-vui`
+- **THEN** the JSON interval origin is `h264_vui`
 - **AND** the HTML report names the H.264 sequence timing
 
 ### Requirement: Schema changes are versioned
@@ -40,7 +40,7 @@ ignore fields and enumeration values they don't know.
 
 #### Scenario: A field is added
 
-- **WHEN** a release adds an optional field to the report
+- **WHEN** a release adds a field to the report
 - **THEN** `schema_version` goes from `1.0` to `1.1`
 
 #### Scenario: A field is renamed
@@ -208,7 +208,7 @@ tier, the count above which the tier applies.
 #### Scenario: A stretch of flashing
 
 - **WHEN** the count of luminance transitions is 4 from 1 s to 2 s and zero elsewhere
-- **THEN** the entry lists one luminance stretch from 1 s to 2 s with the count 4
+- **THEN** the entry lists one luminance stretch with `start` 1 s, `until` 2 s and the count 4
 
 #### Scenario: The limit of a passing rule set
 
@@ -497,7 +497,7 @@ with the rule set. Refer to ADR 0069
 ### Requirement: The window of a rule set
 
 A rule set's entry SHALL give its main window in frame pixels, or none for the whole frame.
-It SHALL list extra windows of a stated screen in `other_windows`, omitted when empty.
+It SHALL list extra windows of a stated screen in `other_windows`, which is empty where there are none.
 Each window SHALL give its 10 degree field's area in whole pixels as `field_pixels`. The
 area limit SHALL express the rule's share of that field as a share of the window's pixels.
 HTML SHALL give each window's size and the pixel count of its field.
@@ -1272,7 +1272,7 @@ linked to its decision record; its evidence notes; and the warnings.
 In a report of a file measured as frames and as fields, every failure and every warning SHALL
 name the measurement that found it, the frames or the fields: the JSON report as `found_in`, the
 HTML report in a sentence under the failure. A report of a file measured once SHALL name none,
-and its JSON report SHALL not hold `found_in`. A rule set SHALL fail when either measurement
+and `found_in` SHALL be null in its JSON report. A rule set SHALL fail when either measurement
 fails.
 
 #### Scenario: A failure in each measurement
@@ -1448,7 +1448,7 @@ the decoder's order.
 In an entry that lists another display in `also_measured_with`, every failure and every warning
 SHALL name the display it was measured on: the JSON report as `measured_with`, the HTML report in
 a sentence under the failure or at the end of the warning. An entry measured on one display SHALL
-name none, and its JSON SHALL hold neither `also_measured_with` nor `measured_with`. The JSON
+name none: in its JSON `also_measured_with` SHALL be empty and each `measured_with` null. The JSON
 report keeps these fields from ADR 0433 in schema version 2.0.
 
 #### Scenario: A failure on each display
@@ -1710,7 +1710,7 @@ list of what is not checked.
 
 The HTML and JSON reports SHALL give both endpoint luminances in cd/m² for a red
 flash failure with an identified pair. Otherwise they SHALL say why no pair is given.
-The JSON field `red_transition` SHALL appear only for red flash failures.
+The JSON field `red_transition` SHALL be null for every other failure.
 
 #### Scenario: One unit above black
 
@@ -1900,3 +1900,48 @@ of ids. The page of what a pass does not cover SHALL explain each `id`. Refer to
 
 - **WHEN** the example of the page for automatic pipelines reads a pass with an `id` its service has not accepted
 - **THEN** its outcome is `pass that needs attention`, with the `id` and the text as the reason
+
+### Requirement: The report says which frame an end is
+
+In the JSON report `end` SHALL be the last frame of a failure or a warning, which is part of it. A stretch of
+a count SHALL give the first frame after it in `until`, or the end of the last frame of the video. Where a stretch
+goes on at the end of a time range, `until` SHALL be that end. Both ends of a time range SHALL be part of it. The
+schema SHALL say in which cases the frame at `until` can be part of the stretch.
+
+#### Scenario: A failure in one frame
+
+- **WHEN** a video of 30 frames fails at its frame 26 alone
+- **THEN** `start` and `end` of the failure are frame 26
+- **AND** the count goes from `start` 26 to `until` 27
+
+#### Scenario: A range that ends in a failing frame
+
+- **WHEN** the same video is checked with `--to 26f`
+- **THEN** the last count starts at frame 26, and its `until` is the end of the range, which is in frame 26
+
+#### Scenario: Flashing over the duration limit of the relaxed tier
+
+- **WHEN** a failure of the NHK/JBA guideline is for flashing that went on for too long
+- **THEN** its limit gives the time of the first transition in `first_transition` and of the last in `last_transition`
+
+### Requirement: Every field is in every report
+
+Every field SHALL be in every JSON report: null, or an empty list, where there is nothing to give. An object that
+comes in several forms SHALL have every field of the form that its `type`, `source` or `status` names. The schema
+SHALL require each one.
+
+#### Scenario: A file measured in its frames alone
+
+- **WHEN** a progressive file is checked
+- **THEN** `presentation` is null and each failure has `found_in` with null
+
+### Requirement: Names that a program can compare
+
+The values of a fixed list SHALL be spelled with underscores, and identifiers of rule sets, interpretations and
+entries of `not_covered` with hyphens. From version 1.0.0 on both SHALL keep their meaning in every later
+release. The schema SHALL say which texts are identifiers, which are FFmpeg's names and which are for people.
+
+#### Scenario: The field order of an interlaced file
+
+- **WHEN** the fields of a file whose top field comes first are measured
+- **THEN** `video.scan` and `presentation.source_field_order` are both `top_field_first`

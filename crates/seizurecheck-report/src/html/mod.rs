@@ -1013,10 +1013,10 @@ mod tests {
     use std::sync::Arc;
 
     use crate::model::{
-        Area, ColourDescription, Comparison, CountEffect, CountLimit, CountScope, CountStretch,
-        Curve, Failure, FailureKind, FrameRate, InputFile, Limit, Measurement, Number,
-        PhotometricModel, Quantity, Report, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Time,
-        Verdict, Video, ViewingCondition, Window,
+        Area, CodeValueRange, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
+        CountStretch, Curve, Failure, FailureKind, FrameRate, InputFile, Limit, Measurement,
+        Number, PhotometricModel, Quantity, Report, RuleSetKind, RuleSetResult, Scan, Sha3Digest,
+        Time, Verdict, Video, ViewingCondition, Window,
     };
     use crate::{ReportError, Still, StillImage};
 
@@ -1093,7 +1093,7 @@ mod tests {
             transition_counts: vec![CountStretch {
                 kind: FailureKind::LuminanceFlash,
                 start: time(0, 24),
-                end: time(24, 24),
+                until: time(24, 24),
                 count: 7,
                 lower_bound: false,
             }],
@@ -1126,7 +1126,7 @@ mod tests {
                     primaries: "bt709".to_owned(),
                     transfer: "bt709".to_owned(),
                     matrix: "bt709".to_owned(),
-                    range: "limited".to_owned(),
+                    range: CodeValueRange::Limited,
                 },
                 empty_frame_slots: None,
                 unstated_length: None,

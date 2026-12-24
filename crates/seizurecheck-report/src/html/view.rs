@@ -730,10 +730,13 @@ pub(crate) fn limit(failure: &Failure) -> Option<String> {
             }
             Some(text)
         }
-        Limit::RelaxedDuration { since, until } => Some(format!(
+        Limit::RelaxedDuration {
+            first_transition,
+            last_transition,
+        } => Some(format!(
             "Limit: the duration of the relaxed tier, flashing from {} to {}",
-            format::time(*since),
-            format::time(*until)
+            format::time(*first_transition),
+            format::time(*last_transition)
         )),
     }
 }
@@ -1736,9 +1739,9 @@ fn step_points(
             }
             None => points.push(format!("{start},{base}")),
         }
-        let end = coordinate(x_of(stretch.end, drawn));
+        let end = coordinate(x_of(stretch.until, drawn));
         points.extend([format!("{start},{height}"), format!("{end},{height}")]);
-        previous_end = Some(stretch.end);
+        previous_end = Some(stretch.until);
     }
     if let Some(end) = previous_end {
         points.push(format!("{},{base}", coordinate(x_of(end, drawn))));
@@ -1807,7 +1810,7 @@ fn highest(stretches: &[CountStretch]) -> String {
             stretch.count,
             counted(stretch.kind),
             format::time(stretch.start),
-            format::time(stretch.end)
+            format::time(stretch.until)
         ),
         None => "Nothing was counted.".to_owned(),
     }
@@ -1917,7 +1920,10 @@ fn about(report: &Report) -> Vec<Fact> {
             label: "Colour",
             value: format!(
                 "primaries {}, transfer {}, matrix {}, {} range",
-                colour.primaries, colour.transfer, colour.matrix, colour.range
+                colour.primaries,
+                colour.transfer,
+                colour.matrix,
+                colour.range.in_words()
             ),
         },
         Fact {

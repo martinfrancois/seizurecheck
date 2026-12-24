@@ -76,7 +76,7 @@ fn stretch(start: (u64, u64), end: (u64, u64), count: u32, lower_bound: bool) ->
     CountStretch {
         kind: FailureKind::LuminanceFlash,
         start: support::time(start.0, start.1),
-        end: support::time(end.0, end.1),
+        until: support::time(end.0, end.1),
         count,
         lower_bound,
     }
@@ -446,8 +446,9 @@ fn a_report_measured_one_way_names_no_measurement() {
     )
     .unwrap()
     .to_json();
-    assert!(!json.contains("found_in"));
-    assert!(!json.contains("presentation"));
+    assert!(json.contains("\"found_in\": null"));
+    assert!(!json.contains("\"found_in\": \""));
+    assert!(json.contains("\"presentation\": null"));
 }
 
 #[test]
@@ -640,11 +641,11 @@ fn the_field_measurement_satisfies_the_schema_and_fixed_names_reject_typos() {
     let mut errors = vec![];
     schema_check::check(&schema, &schema, &json, "", &mut errors);
     assert_eq!(errors, [] as [String; 0]);
-    json["presentation"]["model"] = serde_json::json!("spatial-bob-repeet");
+    json["presentation"]["model"] = serde_json::json!("spatial_bob_repeet");
     schema_check::check(&schema, &schema, &json, "", &mut errors);
     assert_ne!(errors, [] as [String; 0]);
     errors.clear();
-    json["presentation"]["model"] = serde_json::json!("spatial-bob-repeat");
+    json["presentation"]["model"] = serde_json::json!("spatial_bob_repeat");
     json["rule_sets"][0]["failures"][0]["found_in"] = serde_json::json!("field");
     schema_check::check(&schema, &schema, &json, "", &mut errors);
     assert_ne!(errors, [] as [String; 0]);
