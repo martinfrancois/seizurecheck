@@ -510,6 +510,36 @@ pub(super) struct FastRowMajorScratch {
     peer_used: usize,
 }
 
+impl FastRowMajorScratch {
+    /// The lanes of one direction. The rows have none here.
+    #[inline]
+    pub(super) fn lanes(&self, dir: Direction) -> &[HotLane] {
+        match dir {
+            Direction::Rows => unreachable!("rows are scanned one at a time"),
+            Direction::Columns => &self.col_lanes,
+            Direction::DownRight => &self.dr_lanes,
+            Direction::DownLeft => &self.dl_lanes,
+        }
+    }
+
+    /// The lane at a slot, the lowest and the highest value since its last edge, and the lanes of
+    /// the narrower rule.
+    #[inline]
+    pub(super) fn lane_and_bounds(
+        &mut self,
+        dir: Direction,
+        slot: usize,
+    ) -> (&mut HotLane, i32, i32, &mut [PeerLane]) {
+        let (lanes, lo, hi) = match dir {
+            Direction::Rows => unreachable!("rows are scanned one at a time"),
+            Direction::Columns => (&mut self.col_lanes, &self.col_lo, &self.col_hi),
+            Direction::DownRight => (&mut self.dr_lanes, &self.dr_lo, &self.dr_hi),
+            Direction::DownLeft => (&mut self.dl_lanes, &self.dl_lo, &self.dl_hi),
+        };
+        (&mut lanes[slot], lo[slot], hi[slot], &mut self.peer_pool)
+    }
+}
+
 #[inline(always)]
 #[expect(
     clippy::inline_always,
