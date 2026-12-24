@@ -9,8 +9,8 @@ to make a moving flash fail.
 
 What came out:
 
-- The rule texts limit the area that changes at the same time and how often it changes. None of the five that
-  could be read says that each change must hit the same place. The ISO text could not be read.
+- The rule texts limit the area that changes at the same time and how often it changes. None of the six says
+  that each change must hit the same place.
 - **The frames of issue 300 should fail.** A flashing patch and a sheet under steady light give the same
   frames, and the texts judge what the screen shows.
 - **Linking changes that overlap by more than half** finds an object that stays visible and one that
@@ -29,7 +29,8 @@ built](#what-was-built) has its results. The tables before that section are thos
 
 ## What the rule texts say
 
-Read on 2026-12-23 in the sources that [sources](sources.md) lists. The clauses are restated here.
+Read on 2026-12-23, and ISO on 2026-12-24, in the sources that [sources](sources.md) lists. The clauses are
+restated here.
 
 | Rule set | Concurrent area | A flash that moves | Motion compensation |
 |---|---|---|---|
@@ -38,10 +39,7 @@ Read on 2026-12-23 in the sources that [sources](sources.md) lists. The clauses 
 | WCAG 2.2, 2.3.1 | The threshold is on the area that flashes at the same time inside any 10 degree field. The Understanding page speaks of a contiguous area | Silent | Silent |
 | Trace 2024 proposal | A transition counts when the areas that change within 20 ms of each other add up to a quarter of a window. The sentence does not ask for the same place each time | Silent | Silent |
 | NHK/JBA 2020 | Rule 1 (2) limits the area that flashes at the same time to a quarter | Silent | Silent |
-| ISO 9241-391:2016 | 5.2.1 limits the area that flashes at the same time, as this project's [digest](../standards/iso-9241-391-2016.md) restates it | The digest records nothing | The digest records nothing |
-
-The ISO text is sold, and this work had no copy. Its flow charts (Figures 1 and 2) were not checked for a word on
-motion.
+| ISO 9241-391:2016 | 5.2.1 b) limits the area that flashes at the same time to a quarter of the screen. The example flow chart in Figure 2 asks first whether a pair of opposing changes covers more than a quarter, and last how many flashes fall in a second. Neither asks for the same place each time | Silent. Motion comes up only for patterns, in clause 4 and in 5.3 | Silent. Figure 1 goes from the pixels of the picture straight to the analysis of flashes and patterns |
 
 Two consequences:
 
@@ -74,7 +72,7 @@ The two histories were generated again and are equal byte for byte. Their SHA3-2
 `fe058d3b58992d044b32cf507cd39147c0b467c9f2774c3ea6056546b42f2c86`, as the issue says. No count can tell
 them apart, so the question is only what the frames get.
 
-They should fail ITU-R, Ofcom, ISO (provisional) and NHK/JBA. Each change covers 30% of the screen at once,
+They should fail ITU-R, Ofcom, ISO and NHK/JBA. Each change covers 30% of the screen at once,
 against a limit of 25%, and 11 changes follow in 0.77 s, where at most six may fall in a second. No text, list or published
 method read for this page settles the case. Two short searches found no study of a flash that moves over the retina. So
 the stricter reading applies ([ADR 0015](../adr/0015-four-step-procedure-for-interpretations.md)). The scene is 4 pixels high, so it stays
@@ -276,9 +274,9 @@ Failures the count adds, out of the scenes that pass without it, for ITU-R / WCA
 
 ## What was not checked
 
-- The text of ISO 9241-391:2016.
 - Verdicts of Harding FPA or another analyser on these scenes.
 - PQ and HLG, interlaced fields, and the scenes at any rate other than 30 frames a second. The tests of seizurecheck
   hold the limit of one second at nine rates.
 - Whether a moving flash is as hazardous as one that stands still. The two searches were short and do not show that
-  no study exists.
+  no study exists. A search by keyword on 2026-12-24 through the studies and books at hand found tests of gratings that
+  drift or swing ([Binnie et al. 1985](https://doi.org/10.1016/0013-4694(85)91065-x)), and none of a flash that moves.
