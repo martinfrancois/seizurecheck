@@ -88,23 +88,28 @@ struct BatchWorkerScratch {
     dep_scratch: TwinDepScratch,
 }
 
+/// What the loop over the pixels of a band found at one frame, besides the transitions.
 #[expect(
     clippy::struct_excessive_bools,
     reason = "per-band per-frame summary flags mirror the single-frame fused band output"
 )]
-struct BatchBandFrameOut {
+struct BandMeasured {
     same_code: bool,
-    min_lum: u32,
-    max_lum: u32,
     any_red: bool,
     deferred_red_popcount: u32,
     deferred_red_w0: usize,
     deferred_red_bits: Vec<u64>,
     same_lum: bool,
     block_changed: [u64; 4],
-    det_any: [bool; 2],
     det_gradual: bool,
     red_detected: Vec<red::Detected>,
+}
+
+struct BatchBandFrameOut {
+    measured: BandMeasured,
+    min_lum: u32,
+    max_lum: u32,
+    det_any: [bool; 2],
     red_counts: Vec<[usize; 2]>,
     count_recorded: Vec<Option<Recorded>>,
     near_areas: Vec<Option<FlashArea>>,
@@ -114,6 +119,272 @@ struct BatchBandFrameOut {
     sparse_red: Vec<Vec<SparseRedEvent>>,
     /// The runs that start, for each stage with a map of the flashes.
     started: Vec<Started>,
+}
+
+/// The transitions of one detector in one band at one frame, as the loop over the pixels wrote
+/// them. The end of the frame reads both forms alike, so a rule about transitions stands once.
+#[derive(Clone, Copy)]
+enum BandTransitions<'a> {
+    /// A bit for each pixel that rose and one for each that fell.
+    Bits { rise: &'a [u64], fall: &'a [u64] },
+    /// The direction of each pixel. `masks` has a bit for each pixel with a direction.
+    Directions {
+        each: &'a [Option<Direction>],
+        masks: Option<&'a [u64]>,
+    },
+}
+
+impl BandTransitions<'_> {
+    /// The number of pixels that rose and that fell.
+    fn count(self) -> [usize; 2] {
+        match self {
+            Self::Bits { rise, fall } => {
+                [rise, fall].map(|bits| bits.iter().map(|word| word.count_ones() as usize).sum())
+            }
+            Self::Directions { each, .. } => count_directions(each),
+        }
+    }
+
+    /// Gives `take` each pixel with a transition, in order.
+    fn for_each(self, mut take: impl FnMut(usize, Direction)) {
+        match self {
+            Self::Bits { rise, fall } => {
+                for (block, (&rise, &fall)) in rise.iter().zip(fall).enumerate() {
+                    let mut changed = rise | fall;
+                    while changed != 0 {
+                        let bit = changed.trailing_zeros() as usize;
+                        changed &= changed - 1;
+                        let direction = if (rise >> bit) & 1 != 0 {
+                            Direction::Rising
+                        } else {
+                            Direction::Falling
+                        };
+                        take(block * 64 + bit, direction);
+                    }
+                }
+            }
+            Self::Directions { each, .. } => {
+                for (pixel, &direction) in each.iter().enumerate() {
+                    if let Some(direction) = direction {
+                        take(pixel, direction);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Takes the transitions into the runs of a map of the flashes.
+    fn start_runs(self, runs: &mut BandRuns, grid: Grid, band: usize, frame: MapFrame) -> Started {
+        match self {
+            // The rows start at a word each, because the loop that writes bits only takes widths
+            // of whole words.
+            Self::Bits { rise, fall } => runs.take_rows(grid, band, [rise, fall], frame),
+            Self::Directions { each, .. } => runs.take_each(grid, band, each, frame),
+        }
+    }
+
+    /// Takes the transitions into the run ring of a count.
+    fn record(
+        self,
+        ring: &mut BandRing<'_>,
+        plan: BandRecordPlan,
+        dep_scratch: &mut TwinDepScratch,
+    ) -> Option<Recorded> {
+        match self {
+            Self::Bits { rise, fall } => {
+                let mut recorded = None;
+                ring.record_bits_into_nz(rise, fall, None, plan, &mut recorded, dep_scratch);
+                recorded
+            }
+            Self::Directions { each, masks } => Some(ring.record(each, masks, plan)),
+        }
+    }
+
+    /// The transitions in cells, for a moving count.
+    fn cells(self, width: usize, height: usize, rows: usize) -> BandCells {
+        let mut cells = BandCells::empty(width, rows, cell_side(width, height));
+        match self {
+            Self::Bits { rise, fall } => cells.add_bits_nz(width, 0..rows, rise, fall, None),
+            Self::Directions { each, masks } => {
+                let masks = masks.expect("a luminance detector marks its transitions");
+                cells.add_changed(width, each, masks);
+            }
+        }
+        cells
+    }
+}
+
+/// What the end of a frame needs that is the same for every band and frame of a batch.
+struct BandFrameEnd<'a> {
+    width: usize,
+    height: usize,
+    plan: &'a BatchPlan,
+    map_grid: Grid,
+    /// The counts with a map of the flashes.
+    map_stages: &'a [usize],
+    count_detections: &'a [Detection],
+    near_count_flags: &'a [bool],
+    red_is_gradual: &'a [bool],
+    links_moving: [bool; 2],
+}
+
+/// The transitions one band has at one frame, `None` for a detector without any.
+struct BandFrameTransitions<'a> {
+    long: Option<BandTransitions<'a>>,
+    short: Option<BandTransitions<'a>>,
+    reds: Vec<Option<BandTransitions<'a>>>,
+}
+
+/// The state of a band that the end of a frame reads and changes.
+struct BandFrameState<'a, 'b> {
+    reds: &'a [(&'b mut [Option<Direction>], BatchRedSlice<'b>)],
+    counts: &'a mut [BandRing<'b>],
+    map_runs: &'a mut [&'b mut BandRuns],
+    near_newest: &'a mut [FrameNumber],
+    dep_scratch: &'a mut TwinDepScratch,
+}
+
+impl BandFrameEnd<'_> {
+    /// The number of red changes in each direction, where a rule set needs it, and the gradual
+    /// ones one by one on every frame but the last, whose state stays for the next batch.
+    fn red_changes(
+        &self,
+        first_row: usize,
+        is_last: bool,
+        transitions: &BandFrameTransitions<'_>,
+        reds: &[(&mut [Option<Direction>], BatchRedSlice<'_>)],
+    ) -> (Vec<[usize; 2]>, Vec<Vec<SparseRedEvent>>) {
+        let num_reds = transitions.reds.len();
+        let mut red_counts = vec![[0_usize; 2]; num_reds];
+        let mut sparse_red = vec![Vec::new(); num_reds];
+        for (ri, &red) in transitions.reds.iter().enumerate() {
+            let Some(red) = red else { continue };
+            if self.plan.red_needs_count[ri] {
+                red_counts[ri] = red.count();
+            }
+            if !is_last && self.red_is_gradual[ri] {
+                let first = first_row * self.width;
+                let events = &mut sparse_red[ri];
+                let mut event = |pixel, direction, origin_frame, continuous_from| {
+                    events.push(SparseRedEvent {
+                        pixel: first + pixel,
+                        direction,
+                        origin_frame,
+                        continuous_from,
+                    });
+                };
+                match &reds[ri].1 {
+                    BatchRedSlice::SingleChannel { legs, .. } => red.for_each(|i, direction| {
+                        let leg = &legs[i];
+                        event(i, direction, leg.origin_frame(), leg.continuous_from());
+                    }),
+                    BatchRedSlice::RedShare8 { origins, cold, .. } => {
+                        red.for_each(|i, direction| {
+                            event(i, direction, origins[i], cold[i].continuous_from);
+                        });
+                    }
+                    BatchRedSlice::Sampled | BatchRedSlice::Deferred => {}
+                }
+            }
+        }
+        (red_counts, sparse_red)
+    }
+
+    /// Takes the transitions of frame `f` of the batch into the counts, the maps and the near
+    /// areas of band `band`, and puts together what the band says about the frame.
+    fn finish(
+        &self,
+        [band, f]: [usize; 2],
+        measured: BandMeasured,
+        blocks: &[(u32, u32)],
+        sample_lum: Vec<u32>,
+        transitions: &BandFrameTransitions<'_>,
+        state: BandFrameState<'_, '_>,
+    ) -> BatchBandFrameOut {
+        let fp = &self.plan.frames[f];
+        let is_last = f + 1 == self.plan.frames.len();
+        let first_row = band * BAND_ROWS;
+        let rows = BAND_ROWS.min(self.height - first_row);
+        let (min_lum, max_lum) = blocks
+            .iter()
+            .fold((u32::MAX, 0), |(low, high), &(block_low, block_high)| {
+                (low.min(block_low), high.max(block_high))
+            });
+
+        let BandFrameState {
+            reds,
+            counts,
+            map_runs,
+            near_newest,
+            dep_scratch,
+        } = state;
+        let (red_counts, sparse_red) = self.red_changes(first_row, is_last, transitions, reds);
+
+        // Record into L2-hot BandRings and compute near_area when active on intermediate frames.
+        let rec_plan = BandRecordPlan::for_packed(fp.number, fp.window_from, fp.hist_span);
+        let num_counts = counts.len();
+        let mut count_recorded = Vec::with_capacity(num_counts);
+        let mut near_areas = vec![None; num_counts];
+        let mut started = vec![Started::default(); self.map_stages.len()];
+        for (ci, ring) in counts.iter_mut().enumerate() {
+            let found = match self.count_detections[ci] {
+                Detection::Luminance(di) if di == self.plan.long_det => transitions.long,
+                Detection::Luminance(di) if di == self.plan.short_det => transitions.short,
+                Detection::Red(ri) => transitions.reds[ri],
+                Detection::Luminance(_) => unreachable!(),
+            };
+            if let Some(found) = found
+                && let Some(slot) = self.map_stages.iter().position(|&stage| stage == ci)
+            {
+                let frame = MapFrame {
+                    number: fp.number,
+                    window_from: fp.window_from,
+                    reported: true,
+                };
+                started[slot] = found.start_runs(map_runs[slot], self.map_grid, band, frame);
+            }
+            let recorded = found.and_then(|found| found.record(ring, rec_plan, dep_scratch));
+            if let Some(recorded) = &recorded
+                && let Some(near) = self.plan.near_place
+                && self.near_count_flags[ci]
+            {
+                near_newest[ci] = near_newest[ci].max(recorded.newest_at(near));
+            }
+            if !is_last
+                && self.plan.need_near_area[ci][f]
+                && let Some(near) = self.plan.near_place
+                && near_newest[ci] >= fp.window_from
+            {
+                near_areas[ci] = Some(ring.area_of(near, fp.window_from, self.width, first_row));
+            }
+            count_recorded.push(recorded);
+        }
+
+        let mut det_any = [false; 2];
+        let mut cells = [None, None];
+        for (di, found) in [
+            (self.plan.long_det, transitions.long),
+            (self.plan.short_det, transitions.short),
+        ] {
+            det_any[di] = found.is_some();
+            if self.links_moving[di] {
+                cells[di] = found.map(|found| found.cells(self.width, self.height, rows));
+            }
+        }
+        BatchBandFrameOut {
+            measured,
+            min_lum,
+            max_lum,
+            det_any,
+            red_counts,
+            count_recorded,
+            near_areas,
+            cells,
+            sample_lum,
+            sparse_red,
+            started,
+        }
+    }
 }
 
 struct BatchBandOut {
@@ -1138,9 +1409,6 @@ impl Analyzer {
         }
 
         let plan_frames = &plan.frames;
-        let long_det_id = plan.long_det;
-        let short_det_id = plan.short_det;
-        let red_needs_count = &plan.red_needs_count;
         let pre_older_code_ref: &[[u8; 3]] = &pre_older_code;
         let pre_prev_code_ref: &[[u8; 3]] = &pre_prev_code;
         let pre_older_lum_ref: &[u32] = &pre_older_lum;
@@ -1153,14 +1421,20 @@ impl Analyzer {
         let prev_short_band_any_ref: &[bool] = &prev_short_band_any;
         let prev_red_band_any_ref: &[Vec<bool>] = &prev_red_band_any;
         let red_distances_ref = &red_distances;
-        let red_is_gradual_ref = &red_is_gradual;
-        let count_detections_ref = &count_detections;
-        let map_stages_ref = &map_stages;
-        let near_count_flags_ref = &near_count_flags;
-        let need_near_area_ref = &plan.need_near_area;
         let samples_ref = self.samples.as_deref();
         let sample_photo_read = self.lit_areas.iter().any(|area| area.photometry == 0);
         let sc_lut_ref = &sc_lut;
+        let frame_end = BandFrameEnd {
+            width,
+            height,
+            plan: &plan,
+            map_grid,
+            map_stages: &map_stages,
+            count_detections: &count_detections,
+            near_count_flags: &near_count_flags,
+            red_is_gradual: &red_is_gradual,
+            links_moving,
+        };
         let prev_frame_0_ref = prev_frame_0.as_deref();
 
         let band_results = self.bands.run_scratch_fine(
@@ -1688,160 +1962,25 @@ impl Analyzer {
                             }
                         }
 
-                        let mut min_lum = u32::MAX;
-                        let mut max_lum = 0_u32;
-                        for &(blo, bhi) in block_row.iter() {
-                            min_lum = min_lum.min(blo);
-                            max_lum = max_lum.max(bhi);
-                        }
-
-                        let mut red_counts = vec![[0_usize; 2]; num_reds];
-                        let mut sparse_red = vec![Vec::new(); num_reds];
-                        for ri in 0..num_reds {
-                            if !red_detected[ri].any {
-                                continue;
-                            }
-                            let rr = &scratch.red_rise[ri][..band_blocks];
-                            let rf = &scratch.red_fall[ri][..band_blocks];
-                            if red_needs_count[ri] {
-                                let mut r_c = 0_usize;
-                                let mut f_c = 0_usize;
-                                for (&rw, &fw) in rr.iter().zip(rf) {
-                                    r_c += rw.count_ones() as usize;
-                                    f_c += fw.count_ones() as usize;
-                                }
-                                red_counts[ri] = [r_c, f_c];
-                            }
-                            if !is_last
-                                && red_is_gradual_ref[ri]
-                                && let BatchRedSlice::SingleChannel { legs, .. } = &job.reds[ri].1
-                            {
-                                let events = &mut sparse_red[ri];
-                                for (blk_i, (&rw, &fw)) in rr.iter().zip(rf).enumerate() {
-                                    let mut w = rw | fw;
-                                    if w == 0 {
-                                        continue;
-                                    }
-                                    let base = blk_i * 64;
-                                    while w != 0 {
-                                        let off = w.trailing_zeros() as usize;
-                                        w &= w - 1;
-                                        let i = base + off;
-                                        let direction = if ((rw >> off) & 1) != 0 {
-                                            Direction::Rising
-                                        } else {
-                                            Direction::Falling
-                                        };
-                                        events.push(SparseRedEvent {
-                                            pixel: first + i,
-                                            direction,
-                                            origin_frame: legs[i].origin_frame(),
-                                            continuous_from: legs[i].continuous_from(),
-                                        });
-                                    }
-                                }
-                            }
-                        }
-
-                        let rec_plan =
-                            BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
-                        let mut count_recorded = Vec::with_capacity(num_counts);
-                        let mut near_areas = vec![None; num_counts];
-                        let mut started = vec![Started::default(); map_stages_ref.len()];
-                        for (ci, ring) in job.counts.iter_mut().enumerate() {
-                            let (has_tr, rise_bits, fall_bits): (bool, &[u64], &[u64]) =
-                                match count_detections_ref[ci] {
-                                    Detection::Luminance(di) if di == long_det_id => (
-                                        long_any,
-                                        &scratch.tr_rise_long[..band_blocks],
-                                        &scratch.tr_fall_long[..band_blocks],
-                                    ),
-                                    Detection::Luminance(di) if di == short_det_id => (
-                                        short_any,
-                                        &scratch.tr_rise_short[..band_blocks],
-                                        &scratch.tr_fall_short[..band_blocks],
-                                    ),
-                                    Detection::Red(ri) => (
-                                        red_detected[ri].any,
-                                        &scratch.red_rise[ri][..band_blocks],
-                                        &scratch.red_fall[ri][..band_blocks],
-                                    ),
-                                    Detection::Luminance(_) => unreachable!(),
-                                };
-                            if has_tr
-                                && let Some(slot) =
-                                    map_stages_ref.iter().position(|&stage| stage == ci)
-                            {
-                                let frame = MapFrame {
-                                    number,
-                                    window_from: fp.window_from,
-                                    reported: true,
-                                };
-                                // The rows start at a word each, because this loop only takes
-                                // widths of whole words.
-                                started[slot] = job.map_runs[slot].take_rows(
-                                    map_grid,
-                                    band,
-                                    [rise_bits, fall_bits],
-                                    frame,
-                                );
-                            }
-                            let rec = if has_tr {
-                                let mut slot = None;
-                                ring.record_bits_into_nz(
-                                    rise_bits,
-                                    fall_bits,
-                                    None,
-                                    rec_plan,
-                                    &mut slot,
-                                    &mut scratch.dep_scratch,
-                                );
-                                if let Some(ref r) = slot
-                                    && let Some(np) = near_place
-                                    && near_count_flags_ref[ci]
-                                {
-                                    near_newest[ci] = near_newest[ci].max(r.newest_at(np));
-                                }
-                                slot
-                            } else {
-                                None
-                            };
-                            if !is_last
-                                && need_near_area_ref[ci][f]
-                                && let Some(np) = near_place
-                                && near_newest[ci] >= fp.window_from
-                            {
-                                near_areas[ci] =
-                                    Some(ring.area_of(np, fp.window_from, width, first_row));
-                            }
-                            count_recorded.push(rec);
-                        }
-
-                        let mut cells = [None, None];
-                        if long_any && links_moving[long_det_id] {
-                            let mut c = BandCells::empty(width, rows, cell_side(width, height));
-                            c.add_bits_nz(
-                                width,
-                                0..rows,
-                                &scratch.tr_rise_long[..band_blocks],
-                                &scratch.tr_fall_long[..band_blocks],
-                                None,
-                            );
-                            cells[long_det_id] = Some(c);
-                        }
-                        if short_any && links_moving[short_det_id] {
-                            let mut c = BandCells::empty(width, rows, cell_side(width, height));
-                            c.add_bits_nz(
-                                width,
-                                0..rows,
-                                &scratch.tr_rise_short[..band_blocks],
-                                &scratch.tr_fall_short[..band_blocks],
-                                None,
-                            );
-                            cells[short_det_id] = Some(c);
-                        }
-
-                        let sample_lum = if sample_photo_read && !band_samples.is_empty() {
+                        let transitions = BandFrameTransitions {
+                            long: long_any.then(|| BandTransitions::Bits {
+                                rise: &scratch.tr_rise_long[..band_blocks],
+                                fall: &scratch.tr_fall_long[..band_blocks],
+                            }),
+                            short: short_any.then(|| BandTransitions::Bits {
+                                rise: &scratch.tr_rise_short[..band_blocks],
+                                fall: &scratch.tr_fall_short[..band_blocks],
+                            }),
+                            reds: (0..num_reds)
+                                .map(|ri| {
+                                    red_detected[ri].any.then(|| BandTransitions::Bits {
+                                        rise: &scratch.red_rise[ri][..band_blocks],
+                                        fall: &scratch.red_fall[ri][..band_blocks],
+                                    })
+                                })
+                                .collect(),
+                        };
+                        let sample_lum = if sample_photo_read {
                             band_samples
                                 .iter()
                                 .map(|&(px, _)| lum_now_slice[px])
@@ -1849,30 +1988,31 @@ impl Analyzer {
                         } else {
                             Vec::new()
                         };
-                        let mut det_any = [false; 2];
-                        det_any[long_det_id] = long_any;
-                        det_any[short_det_id] = short_any;
-                        frame_outs.push(BatchBandFrameOut {
+                        let measured = BandMeasured {
                             same_code: band_same_code,
-                            min_lum,
-                            max_lum,
                             any_red: band_any_red,
                             deferred_red_popcount: band_deferred_red_pop,
                             deferred_red_w0: band_px_w0,
                             deferred_red_bits: band_deferred_red_bits,
                             same_lum: band_same_lum,
                             block_changed,
-                            det_any,
                             det_gradual: long_gradual,
                             red_detected,
-                            red_counts,
-                            count_recorded,
-                            near_areas,
-                            cells,
+                        };
+                        frame_outs.push(frame_end.finish(
+                            [band, f],
+                            measured,
+                            block_row,
                             sample_lum,
-                            sparse_red,
-                            started,
-                        });
+                            &transitions,
+                            BandFrameState {
+                                reds: &job.reds,
+                                counts: &mut job.counts,
+                                map_runs: &mut job.map_runs,
+                                near_newest: &mut near_newest,
+                                dep_scratch: &mut scratch.dep_scratch,
+                            },
+                        ));
                     }
 
                     return BatchBandOut { frames: frame_outs };
@@ -2351,142 +2491,29 @@ impl Analyzer {
                         }
                     }
 
-                    // Band min/max luminance from `block_row`.
-                    let mut min_lum = u32::MAX;
-                    let mut max_lum = 0_u32;
-                    for &(blo, bhi) in block_row.iter() {
-                        min_lum = min_lum.min(blo);
-                        max_lum = max_lum.max(bhi);
-                    }
-
-                    // Count red transitions and capture sparse gradual events on intermediate frames.
-                    let mut red_counts = vec![[0_usize; 2]; num_reds];
-                    let mut sparse_red = vec![Vec::new(); num_reds];
-                    for ri in 0..num_reds {
-                        if !red_detected[ri].any {
-                            continue;
-                        }
-                        let tr_slice: &[Option<Direction>] = if is_last {
-                            &*job.reds[ri].0
-                        } else {
-                            &scratch.tr_reds[ri][..len]
-                        };
-                        if red_needs_count[ri] {
-                            red_counts[ri] = count_directions(tr_slice);
-                        }
-                        if !is_last && red_is_gradual_ref[ri] {
-                            let events = &mut sparse_red[ri];
-                            match &job.reds[ri].1 {
-                                BatchRedSlice::SingleChannel { legs, .. } => {
-                                    for (i, &ev) in tr_slice.iter().enumerate() {
-                                        if let Some(direction) = ev {
-                                            events.push(SparseRedEvent {
-                                                pixel: first + i,
-                                                direction,
-                                                origin_frame: legs[i].origin_frame(),
-                                                continuous_from: legs[i].continuous_from(),
-                                            });
-                                        }
-                                    }
-                                }
-                                BatchRedSlice::RedShare8 { origins, cold, .. } => {
-                                    for (i, &ev) in tr_slice.iter().enumerate() {
-                                        if let Some(direction) = ev {
-                                            events.push(SparseRedEvent {
-                                                pixel: first + i,
-                                                direction,
-                                                origin_frame: origins[i],
-                                                continuous_from: cold[i].continuous_from,
-                                            });
-                                        }
-                                    }
-                                }
-                                BatchRedSlice::Sampled | BatchRedSlice::Deferred => {}
-                            }
-                        }
-                    }
-
-                    // Record into L2-hot BandRings and compute near_area when active on intermediate frames.
-                    let rec_plan = BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
-                    let mut count_recorded = Vec::with_capacity(num_counts);
-                    let mut near_areas = vec![None; num_counts];
-                    let mut started = vec![Started::default(); map_stages_ref.len()];
-                    for (ci, ring) in job.counts.iter_mut().enumerate() {
-                        let (has_tr, tr_slice, tr_masks): (
-                            bool,
-                            &[Option<Direction>],
-                            Option<&[u64]>,
-                        ) = match count_detections_ref[ci] {
-                            Detection::Luminance(di) if di == long_det_id => (
-                                long_any,
-                                &*long_tr_out,
-                                Some(&scratch.tr_masks_long[..band_blocks]),
-                            ),
-                            Detection::Luminance(di) if di == short_det_id => (
-                                short_any,
-                                &*short_tr_out,
-                                Some(&scratch.tr_masks_short[..band_blocks]),
-                            ),
-                            Detection::Red(ri) => {
-                                let slice: &[Option<Direction>] = if is_last {
-                                    &*job.reds[ri].0
-                                } else {
-                                    &scratch.tr_reds[ri][..len]
-                                };
-                                (red_detected[ri].any, slice, None)
-                            }
-                            Detection::Luminance(_) => unreachable!(),
-                        };
-                        if has_tr
-                            && let Some(slot) = map_stages_ref.iter().position(|&stage| stage == ci)
-                        {
-                            let frame = MapFrame {
-                                number,
-                                window_from: fp.window_from,
-                                reported: true,
-                            };
-                            started[slot] =
-                                job.map_runs[slot].take_each(map_grid, band, tr_slice, frame);
-                        }
-                        let rec = if has_tr {
-                            let r = ring.record(tr_slice, tr_masks, rec_plan);
-                            if let Some(np) = near_place
-                                && near_count_flags_ref[ci]
-                            {
-                                near_newest[ci] = near_newest[ci].max(r.newest_at(np));
-                            }
-                            Some(r)
-                        } else {
-                            None
-                        };
-                        if !is_last
-                            && need_near_area_ref[ci][f]
-                            && let Some(np) = near_place
-                            && near_newest[ci] >= fp.window_from
-                        {
-                            near_areas[ci] =
-                                Some(ring.area_of(np, fp.window_from, width, first_row));
-                        }
-                        count_recorded.push(rec);
-                    }
-
-                    let in_cells = |di: usize, transitions: &[Option<Direction>], masks: &[u64]| {
-                        links_moving[di].then(|| {
-                            let mut cells = BandCells::empty(width, rows, cell_side(width, height));
-                            cells.add_changed(width, transitions, &masks[..band_blocks]);
-                            cells
-                        })
+                    let transitions = BandFrameTransitions {
+                        long: long_any.then(|| BandTransitions::Directions {
+                            each: &*long_tr_out,
+                            masks: Some(&scratch.tr_masks_long[..band_blocks]),
+                        }),
+                        short: short_any.then(|| BandTransitions::Directions {
+                            each: &*short_tr_out,
+                            masks: Some(&scratch.tr_masks_short[..band_blocks]),
+                        }),
+                        reds: (0..num_reds)
+                            .map(|ri| {
+                                red_detected[ri].any.then(|| BandTransitions::Directions {
+                                    each: if is_last {
+                                        &*job.reds[ri].0
+                                    } else {
+                                        &scratch.tr_reds[ri][..len]
+                                    },
+                                    masks: None,
+                                })
+                            })
+                            .collect(),
                     };
-                    let mut cells = [None, None];
-                    if long_any {
-                        cells[long_det_id] =
-                            in_cells(long_det_id, &*long_tr_out, &scratch.tr_masks_long);
-                    }
-                    if short_any {
-                        cells[short_det_id] =
-                            in_cells(short_det_id, &*short_tr_out, &scratch.tr_masks_short);
-                    }
-                    let sample_lum = if sample_photo_read && !band_samples.is_empty() {
+                    let sample_lum = if sample_photo_read {
                         band_samples
                             .iter()
                             .map(|&(px, _)| lum_now_slice[px])
@@ -2494,30 +2521,31 @@ impl Analyzer {
                     } else {
                         Vec::new()
                     };
-                    let mut det_any = [false; 2];
-                    det_any[long_det_id] = long_any;
-                    det_any[short_det_id] = short_any;
-                    frame_outs.push(BatchBandFrameOut {
+                    let measured = BandMeasured {
                         same_code: band_same_code,
-                        min_lum,
-                        max_lum,
                         any_red: band_any_red,
                         deferred_red_popcount: band_deferred_red_pop,
                         deferred_red_w0: band_px_w0,
                         deferred_red_bits: band_deferred_red_bits,
                         same_lum: band_same_lum,
                         block_changed: [0; 4],
-                        det_any,
                         det_gradual: long_gradual,
                         red_detected,
-                        red_counts,
-                        count_recorded,
-                        near_areas,
-                        cells,
+                    };
+                    frame_outs.push(frame_end.finish(
+                        [band, f],
+                        measured,
+                        block_row,
                         sample_lum,
-                        sparse_red,
-                        started,
-                    });
+                        &transitions,
+                        BandFrameState {
+                            reds: &job.reds,
+                            counts: &mut job.counts,
+                            map_runs: &mut job.map_runs,
+                            near_newest: &mut near_newest,
+                            dep_scratch: &mut scratch.dep_scratch,
+                        },
+                    ));
                 }
 
                 BatchBandOut { frames: frame_outs }
@@ -2649,29 +2677,29 @@ impl Analyzer {
                 for (all, cells) in in_cells.iter_mut().zip(bo.cells.iter_mut()) {
                     all.push(cells.take());
                 }
-                all_same_code &= bo.same_code;
+                all_same_code &= bo.measured.same_code;
                 min_lum = min_lum.min(bo.min_lum);
                 max_lum = max_lum.max(bo.max_lum);
-                any_red |= bo.any_red;
-                deferred_red_popcount += bo.deferred_red_popcount;
-                if !bo.deferred_red_bits.is_empty() {
+                any_red |= bo.measured.any_red;
+                deferred_red_popcount += bo.measured.deferred_red_popcount;
+                if !bo.measured.deferred_red_bits.is_empty() {
                     deferred_red_bands.push(super::lazy_red_share::RedBitBand {
-                        w0: bo.deferred_red_w0,
-                        words: bo.deferred_red_bits,
+                        w0: bo.measured.deferred_red_w0,
+                        words: bo.measured.deferred_red_bits,
                     });
                 }
-                same_lum &= bo.same_lum;
+                same_lum &= bo.measured.same_lum;
                 band_max.push(bo.max_lum);
-                band_red.push(bo.any_red);
+                band_red.push(bo.measured.any_red);
                 if use_soa_bits && block_cols <= 256 {
-                    frame_block_changed.push(bo.block_changed);
+                    frame_block_changed.push(bo.measured.block_changed);
                 }
                 det_band_any[0][band_idx] = bo.det_any[0];
                 det_band_any[1][band_idx] = bo.det_any[1];
-                det_band_gradual[band_idx] = bo.det_gradual;
+                det_band_gradual[band_idx] = bo.measured.det_gradual;
                 for ri in 0..num_reds {
-                    red_band_any[ri][band_idx] = bo.red_detected[ri].any;
-                    red_summary[ri].include(bo.red_detected[ri]);
+                    red_band_any[ri][band_idx] = bo.measured.red_detected[ri].any;
+                    red_summary[ri].include(bo.measured.red_detected[ri]);
                     red_total_counts[ri][0] += bo.red_counts[ri][0];
                     red_total_counts[ri][1] += bo.red_counts[ri][1];
                     if !bo.sparse_red[ri].is_empty() {
