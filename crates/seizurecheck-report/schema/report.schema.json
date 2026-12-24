@@ -1500,7 +1500,7 @@
           "type": "string"
         },
         "other_windows": {
-          "description": "The other windows the area limit was also measured in, in pixels of the frame: on a\nstated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails\nwhen it fails in any window. Empty when there are none. In the report since schema\nversion 2.0.",
+          "description": "The other windows the area limit was also measured in, in pixels of the frame: on a\nstated screen, a rectangle as tall as the 10 degree circle and of its area, and for a range\nof distances every window seen from the farthest distance. A frame fails when it fails in\nany window. Empty when there are none. In the report since schema version 2.0.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/WindowSize"
@@ -1704,11 +1704,11 @@
       "type": "object",
       "properties": {
         "cycles_per_degree": {
-          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, at\nthe fine end of the band. This uses the stated picture and distance or the nearest\ndefault distance. When the page stretches the picture, the direction in which it draws\na pixel larger gives a lower bound for the stripes in their own direction.",
+          "description": "The same period in cycles per degree of the viewer's vision, in steps of 1/1000, at\nthe fine end of the band. This uses the stated picture and the stated distance or the\nnearest of a stated range, or the nearest default distance. When the page stretches the\npicture, the direction in which it draws a pixel larger gives a lower bound for the\nstripes in their own direction.",
           "type": "number"
         },
         "cycles_per_degree_at_coarse_end": {
-          "description": "The same at the coarse end of the band, from the farthest default viewing distance\nor on a 16:9 screen of the stated diagonal turned the other way. When the page\nstretches the picture, the direction in which it draws a pixel smaller gives an upper\nbound. Null for a screen stated by width and height, whose one picture and distance\ngive both ends.",
+          "description": "The same at the coarse end of the band, from the farthest default viewing distance or\nthe farthest of a stated range, and for a stated diagonal on a 16:9 screen of it turned\nthe other way. When the page stretches the picture, the direction in which it draws a\npixel smaller gives an upper bound. Null for a screen stated by width and height and seen\nfrom one distance, whose one viewing gives both ends.",
           "type": [
             "number",
             "null"
@@ -2086,8 +2086,15 @@
           "type": "object",
           "properties": {
             "distance": {
-              "description": "The viewing distance as the user gave it, with its unit, such as `70cm`.",
+              "description": "The viewing distance as the user gave it, with its unit, such as `70cm`, or the range\nof distances, such as `50cm..150cm`.",
               "type": "string"
+            },
+            "farthest_viewing_distance_mm": {
+              "description": "The farthest distance of a range, in the same way, or null for one distance. Patterns\nare checked from every distance between the two, and the flash windows are measured\nfrom the two ends\n(`docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`).\nIn the report since schema version 4.0.",
+              "type": [
+                "number",
+                "null"
+              ]
             },
             "screen": {
               "description": "The screen as the user gave it, with its unit: a diagonal such as `27in`, or the\nwidth and height of its picture such as `509x286mm`.",
@@ -2113,7 +2120,7 @@
               "const": "stated"
             },
             "viewing_distance_mm": {
-              "description": "Distance from the viewer's eyes to the screen in millimetres, to the micrometre.",
+              "description": "Distance from the viewer's eyes to the screen in millimetres, to the micrometre. For a\nrange of distances, the nearest one.",
               "type": "number"
             }
           },
@@ -2124,7 +2131,8 @@
             "screen_width_mm",
             "screen_height_mm",
             "distance",
-            "viewing_distance_mm"
+            "viewing_distance_mm",
+            "farthest_viewing_distance_mm"
           ]
         },
         {

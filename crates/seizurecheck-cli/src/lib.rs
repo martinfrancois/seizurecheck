@@ -70,7 +70,7 @@ pub use no_verdict::{EXIT_FAIL, EXIT_PASS, EXIT_REFUSED, EXIT_UNFINISHED, NoVerd
 pub use run::{CheckOptions, Checked, HtmlWriter, check, check_with};
 pub use seizurecheck_core::rule_set::RuleSetId;
 pub use seizurecheck_core::viewing_condition::{
-    Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
+    Distance, Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
 };
 pub use seizurecheck_report::{self as report, Report, ReportError, Verdict};
 #[doc(hidden)]

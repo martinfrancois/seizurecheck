@@ -133,6 +133,7 @@ fn records_a_stated_viewing_condition() {
         screen_height_mm: 680.into(),
         distance: "2.5m".to_owned(),
         viewing_distance_mm: 2500.into(),
+        farthest_viewing_distance_mm: None,
     };
     let report = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
         .expect("consistent");
@@ -146,7 +147,8 @@ fn records_a_stated_viewing_condition() {
             "screen_width_mm": 1210,
             "screen_height_mm": 680,
             "distance": "2.5m",
-            "viewing_distance_mm": 2500
+            "viewing_distance_mm": 2500,
+            "farthest_viewing_distance_mm": null
         })
     );
 }
@@ -1445,6 +1447,20 @@ fn stated_by_its_diagonal() -> ViewingCondition {
         screen_height_mm: Number::new(273.958).expect("a number"),
         distance: "864mm".to_owned(),
         viewing_distance_mm: 864.into(),
+        farthest_viewing_distance_mm: None,
+    }
+}
+
+/// The screen of 480 by 270 mm seen from 500 to 864 mm.
+fn over_a_range() -> ViewingCondition {
+    ViewingCondition::Stated {
+        screen: "480x270mm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 480.into(),
+        screen_height_mm: 270.into(),
+        distance: "500mm..864mm".to_owned(),
+        viewing_distance_mm: 500.into(),
+        farthest_viewing_distance_mm: Some(864.into()),
     }
 }
 
@@ -1467,6 +1483,7 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         screen_height_mm: 270.into(),
         distance: "864mm".to_owned(),
         viewing_distance_mm: 864.into(),
+        farthest_viewing_distance_mm: None,
     };
     let shown_at = || ViewingCondition::ShownAt {
         shown_width_css_px: NonZeroU32::new(300).expect("above 0"),
@@ -1503,6 +1520,11 @@ fn refuses_stripe_periods_that_do_not_fit_the_viewing_condition() {
         (stated(), ShortestOnly, false),
         (stated(), LongestOnly, false),
         (stated(), Both, false),
+        // A range of distances takes the coarse end from its farthest one.
+        (over_a_range(), Both, true),
+        (over_a_range(), ShortestOnly, false),
+        (over_a_range(), LongestOnly, false),
+        (over_a_range(), Neither, false),
         // A diagonal takes the coarse end from a second picture.
         (stated_by_its_diagonal(), Both, true),
         (stated_by_its_diagonal(), ShortestOnly, false),

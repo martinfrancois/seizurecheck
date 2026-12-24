@@ -454,10 +454,10 @@ symbol and a word, so the summary reads the same without styles.
 ### Requirement: A stated viewing condition
 
 The command SHALL take a stated viewing condition as `--screen <size>` together with
-`--distance <length>`. A size SHALL be a diagonal, one number, or the picture's width and height,
-two numbers joined by `x`; a length SHALL be one number. Under "Screen" the summary SHALL give the
-stated condition, or what a rule set with a window or a pattern rule assumed and an example of
-both options. Refer to ADRs 0021, 0070, 0339 and 0369.
+`--distance <length>` or `--distance <nearest>..<farthest>`. A size SHALL be a diagonal, one
+number, or the picture's width and height, two numbers joined by `x`. Under "Screen" the summary
+SHALL give the stated condition, or what a rule set with a window or a pattern rule assumed and an
+example of both options. Refer to ADRs 0021, 0070, 0339, 0369 and 0590.
 
 #### Scenario: A stated screen
 
@@ -490,6 +490,12 @@ both options. Refer to ADRs 0021, 0070, 0339 and 0369.
 - **THEN** the exit code is 3 and the message is "seizurecheck: --screen needs --distance, the
   distance from the viewer's eyes to the screen, such as --distance 70cm. Run seizurecheck
   --help for the options."
+
+#### Scenario: A range of distances
+
+- **WHEN** a user runs `seizurecheck --screen 509x286mm --distance 50cm..1.5m video.mp4`
+- **THEN** the value labelled "Screen" is "509x286mm, seen from 50cm..1.5m (500–1500 mm), as you
+  stated"
 
 ### Requirement: Reports on request
 
@@ -2311,3 +2317,21 @@ number. Any other reason, such as a range after the end of the file, SHALL be th
 
 - **WHEN** a program checks the same video through the library with a limit of 1,000,000 bytes
 - **THEN** the reason starts with the path of the file and says that the memory limit allows 0.0 GB
+
+### Requirement: A range of distances is written from the nearest to the farthest
+
+`--distance` SHALL take a range as `<nearest>..<farthest>`, each end with its own unit. A range with
+one end missing, with a value that `--distance` refuses alone, with equal ends or with the farthest
+distance first SHALL end the run with exit code 3 and a message that says what is wrong and gives
+an example. Refer to ADR 0590.
+
+#### Scenario: A range that starts at the farther distance
+
+- **WHEN** a user states the distance as `1.5m..50cm`
+- **THEN** the exit code is 3 and the message includes "1.5m..50cm starts at the farther distance;
+  write the nearest first, such as 50cm..1.5m"
+
+#### Scenario: A range with one unit
+
+- **WHEN** a user states the distance as `50..150cm`
+- **THEN** the exit code is 3 and the message includes "50 has no unit"

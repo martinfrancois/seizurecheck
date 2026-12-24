@@ -779,6 +779,7 @@ fn shows_a_stated_viewing_condition_without_a_warning() {
         screen_height_mm: 680.into(),
         distance: "2.5m".to_owned(),
         viewing_distance_mm: 2500.into(),
+        farthest_viewing_distance_mm: None,
     };
     let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
         .expect("consistent")
@@ -791,6 +792,36 @@ fn shows_a_stated_viewing_condition_without_a_warning() {
         )
     );
     assert!(!html.contains("class=\"viewing-warning\""));
+}
+
+#[test]
+fn shows_a_range_of_distances_as_given_and_in_millimetres() {
+    for (distance, expected) in [
+        (
+            "2.5m..4m",
+            "seen from 2.5m..4m (2500–4000 mm), as you stated",
+        ),
+        ("2500mm..4000mm", "seen from 2500mm..4000mm, as you stated"),
+    ] {
+        let stated = ViewingCondition::Stated {
+            screen: "1210x680mm".to_owned(),
+            screen_diagonal_mm: None,
+            screen_width_mm: 1210.into(),
+            screen_height_mm: 680.into(),
+            distance: distance.to_owned(),
+            viewing_distance_mm: 2500.into(),
+            farthest_viewing_distance_mm: Some(4000.into()),
+        };
+        let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![itu()])
+            .expect("consistent")
+            .to_html(&[])
+            .expect("no stills");
+
+        assert!(
+            html.contains(&format!("a screen of 1210x680mm, {expected}")),
+            "{distance}"
+        );
+    }
 }
 
 #[test]
@@ -1040,6 +1071,7 @@ fn shows_the_other_windows_a_rule_set_measured_in_on_a_stated_screen() {
             screen_height_mm: 286.into(),
             distance: "711mm".to_owned(),
             viewing_distance_mm: 711.into(),
+            farthest_viewing_distance_mm: None,
         },
         not_covered(),
         vec![stated],
@@ -1217,6 +1249,7 @@ fn gives_one_figure_in_cycles_per_degree_under_a_stated_viewing_condition() {
         screen_height_mm: 270.into(),
         distance: "864mm".to_owned(),
         viewing_distance_mm: 864.into(),
+        farthest_viewing_distance_mm: None,
     };
     let html = Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![result])
         .expect("consistent")
@@ -1359,6 +1392,7 @@ fn a_screen_in_two_units_is_followed_by_its_millimetres() {
         screen_height_mm: 500.into(),
         distance: "2m".to_owned(),
         viewing_distance_mm: 2000.into(),
+        farthest_viewing_distance_mm: None,
     };
     assert_eq!(
         mixed.in_words(),
@@ -1425,6 +1459,7 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
         screen_height_mm: 286.into(),
         distance: "711mm".to_owned(),
         viewing_distance_mm: 711.into(),
+        farthest_viewing_distance_mm: None,
     };
     assert_eq!(
         millimetres.in_words(),
@@ -1439,6 +1474,7 @@ fn a_summary_can_print_values_in_the_words_of_the_report() {
         screen_height_mm: Number::new(286.411).expect("a number"),
         distance: "71cm".to_owned(),
         viewing_distance_mm: 710.into(),
+        farthest_viewing_distance_mm: None,
     };
     assert_eq!(
         diagonal.in_words(),

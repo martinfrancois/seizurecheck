@@ -21,6 +21,10 @@ Narrowed by [ADR 0369](0369-a-screen-and-a-distance-are-stated-with-their-units.
 and the distance are stated with their units, to the micrometre, and a screen can be stated by
 its diagonal, taken in the video's own shape.
 
+Narrowed by [ADR 0590](0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md):
+the distance can be a range. Patterns are then checked from every distance in it, and the windows
+of the flash check are measured from its two ends.
+
 ## Context and Problem Statement
 
 martinfrancois decided that a user can state the screen size and the viewing distance, and that

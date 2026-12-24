@@ -1500,11 +1500,18 @@ pub fn viewing_condition(
                 screen_diagonal_mm: diagonal,
                 screen_width_mm: millimetres("screen width", width)?,
                 screen_height_mm: millimetres("screen height", height)?,
-                distance: quantity::given(stated.distance()),
+                distance: quantity::given_distance(stated.distance()),
                 viewing_distance_mm: millimetres(
                     "viewing distance",
-                    stated.distance().micrometres(),
+                    stated.distance().nearest().micrometres(),
                 )?,
+                farthest_viewing_distance_mm: stated
+                    .distance()
+                    .farthest_of_a_range()
+                    .map(|farthest| {
+                        millimetres("farthest viewing distance", farthest.micrometres())
+                    })
+                    .transpose()?,
             })
         }
     }

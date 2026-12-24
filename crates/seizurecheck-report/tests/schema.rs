@@ -149,6 +149,7 @@ fn reports_are_valid_against_the_schema() {
         screen_height_mm: 680.into(),
         distance: "2.5m".to_owned(),
         viewing_distance_mm: 2500.into(),
+        farthest_viewing_distance_mm: None,
     };
     // A diagonal of 55 inches on a 16:9 picture.
     let diagonal = ViewingCondition::Stated {
@@ -158,6 +159,16 @@ fn reports_are_valid_against_the_schema() {
         screen_height_mm: Number::new(684.895).expect("a number"),
         distance: "2.5m".to_owned(),
         viewing_distance_mm: 2500.into(),
+        farthest_viewing_distance_mm: None,
+    };
+    let over_a_range = ViewingCondition::Stated {
+        screen: "121x68cm".to_owned(),
+        screen_diagonal_mm: None,
+        screen_width_mm: 1210.into(),
+        screen_height_mm: 680.into(),
+        distance: "2.5m..4m".to_owned(),
+        viewing_distance_mm: 2500.into(),
+        farthest_viewing_distance_mm: Some(4000.into()),
     };
     let reports = [
         Report::new(
@@ -178,6 +189,7 @@ fn reports_are_valid_against_the_schema() {
         ),
         Report::new("0.1.0", input(), video(), stated, Vec::new(), vec![]),
         Report::new("0.1.0", input(), video(), diagonal, Vec::new(), vec![]),
+        Report::new("0.1.0", input(), video(), over_a_range, Vec::new(), vec![]),
     ];
 
     for report in reports {

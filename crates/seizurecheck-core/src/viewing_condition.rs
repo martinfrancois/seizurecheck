@@ -249,11 +249,54 @@ impl Screen {
     }
 }
 
-/// A screen and the distance it is seen from.
+/// How far the viewers' eyes are from the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Distance {
+    /// Every viewer sits at one distance.
+    One(Length),
+    /// The viewers sit at any distance between two, see
+    /// `docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`.
+    Range {
+        /// The nearest distance.
+        nearest: Length,
+        /// The farthest distance, longer than the nearest.
+        farthest: Length,
+    },
+}
+
+impl Distance {
+    /// The one distance, or the nearest of a range.
+    #[must_use]
+    pub const fn nearest(self) -> Length {
+        match self {
+            Self::One(distance)
+            | Self::Range {
+                nearest: distance, ..
+            } => distance,
+        }
+    }
+
+    /// The farthest distance of a range, or `None` for one distance.
+    #[must_use]
+    pub const fn farthest_of_a_range(self) -> Option<Length> {
+        match self {
+            Self::One(_) => None,
+            Self::Range { farthest, .. } => Some(farthest),
+        }
+    }
+}
+
+impl From<Length> for Distance {
+    fn from(distance: Length) -> Self {
+        Self::One(distance)
+    }
+}
+
+/// A screen and the distance, or the range of distances, it is seen from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatedViewingCondition {
     screen: Screen,
-    distance: Length,
+    distance: Distance,
 }
 
 impl StatedViewingCondition {
@@ -263,9 +306,9 @@ impl StatedViewingCondition {
         self.screen
     }
 
-    /// The distance between the viewer's eyes and the screen.
+    /// The distance between the viewers' eyes and the screen, or the range of distances.
     #[must_use]
-    pub const fn distance(self) -> Length {
+    pub const fn distance(self) -> Distance {
         self.distance
     }
 
@@ -388,6 +431,8 @@ pub enum ViewingConditionError {
     EmptyScreen,
     /// The viewing distance is zero.
     NoDistance,
+    /// The farthest distance of a range is not longer than the nearest.
+    FarthestNotFarther,
     /// A length is longer than [`LONGEST_LENGTH_MICROMETRES`].
     TooLong,
     /// A size shown at has no width or no height.
@@ -399,6 +444,9 @@ impl fmt::Display for ViewingConditionError {
         formatter.write_str(match self {
             Self::EmptyScreen => "the screen needs a size above 0 mm",
             Self::NoDistance => "the viewing distance must be above 0 mm",
+            Self::FarthestNotFarther => {
+                "the farthest viewing distance of a range must be longer than the nearest"
+            }
             Self::TooLong => "a screen or a viewing distance can be at most 1 km",
             Self::EmptyShownSize => {
                 "the size shown at needs a width and a height above 0 CSS pixels"
@@ -656,13 +704,20 @@ fn at_least_one_pixel(width: u32, height: u32) -> Window {
 
 impl ViewingCondition {
     /// A stated viewing condition: the screen and the distance of the
-    /// viewer's eyes from it.
+    /// viewer's eyes from it, one [`Length`] or a range of distances.
     ///
     /// # Errors
     ///
     /// [`ViewingConditionError`] when a length is 0 or longer than
-    /// [`LONGEST_LENGTH_MICROMETRES`].
-    pub fn stated(screen: Screen, distance: Length) -> Result<Self, ViewingConditionError> {
+    /// [`LONGEST_LENGTH_MICROMETRES`], or when the farthest distance of a
+    /// range is not longer than the nearest.
+    pub fn stated(
+        screen: Screen,
+        distance: impl Into<Distance>,
+    ) -> Result<Self, ViewingConditionError> {
+        let distance = distance.into();
+        let nearest = distance.nearest();
+        let farthest = distance.farthest_of_a_range();
         let lengths = match screen {
             Screen::Diagonal(diagonal) => [diagonal, diagonal],
             Screen::Picture { width, height } => [width, height],
@@ -670,15 +725,19 @@ impl ViewingCondition {
         if lengths.iter().any(|length| length.micrometres == 0) {
             return Err(ViewingConditionError::EmptyScreen);
         }
-        if distance.micrometres == 0 {
+        if nearest.micrometres == 0 || farthest.is_some_and(|length| length.micrometres == 0) {
             return Err(ViewingConditionError::NoDistance);
         }
         if !lengths
             .iter()
-            .chain([&distance])
+            .chain([&nearest])
+            .chain(&farthest)
             .all(|length| length.in_range())
         {
             return Err(ViewingConditionError::TooLong);
+        }
+        if farthest.is_some_and(|farthest| farthest.micrometres <= nearest.micrometres) {
+            return Err(ViewingConditionError::FarthestNotFarther);
         }
         Ok(Self::Stated(StatedViewingCondition { screen, distance }))
     }
@@ -699,6 +758,19 @@ impl ViewingCondition {
     #[must_use]
     pub const fn is_stated(self) -> bool {
         matches!(self, Self::Stated(_))
+    }
+
+    /// For a stated range of distances, the same screen seen from the
+    /// farthest one alone. `None` under any other viewing condition.
+    pub(crate) fn at_the_farthest_distance(self) -> Option<Self> {
+        let Self::Stated(StatedViewingCondition { screen, distance }) = self else {
+            return None;
+        };
+        let farthest = distance.farthest_of_a_range()?;
+        Some(Self::Stated(StatedViewingCondition {
+            screen,
+            distance: farthest.into(),
+        }))
     }
 
     /// How many pixels of a frame one unit of the screen holds: CSS pixels
@@ -738,7 +810,8 @@ impl ViewingCondition {
     /// `css_height` CSS pixels, scaled to the frame from the display as far
     /// as the frame's shape allows; at a size shown at the same estimate,
     /// scaled in each direction on its own. With a stated viewing
-    /// condition it is the rule set's `stated` field on the stated screen.
+    /// condition it is the rule set's `stated` field on the stated screen,
+    /// seen from the one distance or the nearest of a range.
     pub(crate) fn field(
         self,
         css_width: u32,
@@ -773,7 +846,7 @@ impl ViewingCondition {
         let length = |per_distance: u64| {
             (
                 scale,
-                u128::from(per_distance) * u128::from(screen.distance.micrometres),
+                u128::from(per_distance) * u128::from(screen.distance.nearest().micrometres),
             )
         };
         Field::of(
@@ -803,7 +876,7 @@ impl ViewingCondition {
     ///
     /// A 10 degree field is `css_field_width` CSS pixels wide by default and
     /// at a size shown at, the width of the rule set's own estimate, and `width_per_distance`
-    /// times the viewing distance on a stated screen.
+    /// times the viewing distance on a stated screen, for a range of distances the nearest.
     pub(crate) fn pixels_of_angle(
         self,
         angle: VisualAngle,
@@ -816,7 +889,7 @@ impl ViewingCondition {
         let (field, units) = match self {
             Self::Default | Self::ShownAt(_) => (u128::from(css_field_width), 1),
             Self::Stated(screen) => (
-                u128::from(width_per_distance) * u128::from(screen.distance.micrometres),
+                u128::from(width_per_distance) * u128::from(screen.distance.nearest().micrometres),
                 GEOMETRY_UNITS,
             ),
         };

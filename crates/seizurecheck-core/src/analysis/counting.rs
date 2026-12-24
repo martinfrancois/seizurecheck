@@ -141,11 +141,33 @@ pub(super) fn window_of(
     }
 }
 
-/// The windows of the other fields `limit` uses on a stated screen, on
-/// frames of `format`, see
-/// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
+/// The other windows `limit` uses on a stated screen, on frames of `format`,
+/// each with the viewing condition it belongs to, whose distance also sizes
+/// the angles of the state that measures in it: those of the rule set's
+/// other fields, see
+/// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`,
+/// and for a range of distances every window from the farthest one too, so
+/// that a range fails what a check of either end fails, see
+/// `docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`.
 /// None under any other viewing condition.
 pub(super) fn other_windows_of(
+    limit: &AreaLimit,
+    viewing_condition: ViewingCondition,
+    format: &FrameFormat,
+) -> Vec<(Window, ViewingCondition)> {
+    let mut windows = windows_of_other_fields(limit, viewing_condition, format);
+    let mut seen_from = vec![viewing_condition; windows.len()];
+    if let Some(from_farthest) = viewing_condition.at_the_farthest_distance() {
+        windows.extend(window_of(limit, from_farthest, format));
+        windows.extend(windows_of_other_fields(limit, from_farthest, format));
+        seen_from.resize(windows.len(), from_farthest);
+    }
+    windows.into_iter().zip(seen_from).collect()
+}
+
+/// The windows of the other fields `limit` uses on a stated screen, from its
+/// one distance or the nearest of a range.
+fn windows_of_other_fields(
     limit: &AreaLimit,
     viewing_condition: ViewingCondition,
     format: &FrameFormat,

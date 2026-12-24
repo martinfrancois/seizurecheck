@@ -236,6 +236,7 @@ on Linux or macOS, or `.\seizurecheck.exe` in Windows PowerShell.
 seizurecheck video.mp4                                   # every rule set, summary on screen, HTML report
 seizurecheck --rule-set wcag-2-3-1,trace video.mp4       # only these rule sets
 seizurecheck --screen 27in --distance 70cm video.mp4     # a known screen, seen from 70 cm
+seizurecheck --screen 55in --distance 2m..5m video.mp4   # viewers from 2 to 5 m away
 seizurecheck --shown-at 300x200px banner.gif             # a GIF a web page shows at 300 by 200 CSS pixels
 seizurecheck --shown-at 640x360px hero.mp4               # a banner video with no full-screen control
 seizurecheck --no-html video.mp4                         # no HTML report
@@ -284,7 +285,7 @@ check uploads in a service, [read the exit code and the report](docs/automatic-p
 | --- | --- |
 | `--rule-set <ID>` | Check only these [rule sets](#rule-sets), in upper or lower case. Separate several with commas, or give the option more than once. |
 | `--screen <SIZE>` | The screen's diagonal, such as `27in`, or its picture's width and height, such as `509x286mm`, in `mm`, `cm`, `m` or `in` ([ADR 0369](docs/adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md)). Needs `--distance`. |
-| `--distance <LENGTH>` | The distance from the viewer's eyes to the screen, such as `70cm`. Needs `--screen`. |
+| `--distance <LENGTH>` | The distance from the viewer's eyes to the screen, such as `70cm`, or the nearest and the farthest of several viewers, such as `50cm..150cm` ([ADR 0590](docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md)). Needs `--screen`. |
 | `--shown-at <SIZE>` | The size in CSS pixels at which a web page draws the file's picture, such as `300x200px` for a GIF or `640x360px` for a banner video ([ADR 0370](docs/adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md), [which size to state](docs/reading-the-output.md#checking-content-of-a-web-page)). Not with `--screen` or `--distance`. |
 | `--html <PATH>` | Write the HTML report to PATH instead of the default name. |
 | `--no-html` | Write no HTML report. Can't be given with `--html`. |

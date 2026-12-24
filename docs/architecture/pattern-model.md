@@ -180,6 +180,9 @@ w', h'     = a 16:9 screen of diagonal D turned the other way from the frame, ea
              rounded down to a micrometre: 9 * D / sqrt(337) by 16 * D / sqrt(337) when
              width >= height, else 16 * D / sqrt(337) by 9 * D / sqrt(337)
 ppd_far    = as for a stated screen of w' by h'
+range      either screen seen from d to e millimetres (ADR 0590)
+ppd        = as above from d
+ppd_far    = as above from e
 pmin256    = floor(256 * ppd / 18.5 + 0.5)              # shortest period, in 1/256 pixel
 pmax256    = floor(256 * ppd_far / 0.41 + 0.5)          # longest period
 pmaxw256   = ceil(pmax256 * 277 / 256)                  # longest period along a scan line
@@ -195,6 +198,7 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
 | 1080 x 1920 | 100.53 | 301.59 | 1,391 | 188,312 | 203,760 | 5.43 to 735.6 | 28 |
 | 1920 x 1080 on a screen of 480 x 270 mm seen from 432 mm | 30.16 | 30.16 | 417 | 18,831 | 20,376 | 1.63 to 73.6 | 16 |
 | 1920 x 1080 on the same screen seen from 1,728 mm | 120.64 | 120.64 | 1,669 | 75,325 | 81,505 | 6.52 to 294.2 | 16 |
+| 1920 x 1080 on the same screen seen from 432 to 1,728 mm | 30.16 | 120.64 | 417 | 75,325 | 81,505 | 1.63 to 294.2 | 16 |
 | 1080 x 1920 on a screen with a diagonal of 27 in seen from 700 mm | 39.24 | 69.77 | 543 | 43,562 | 47,136 | 2.12 to 170.2 | 28 |
 
 - Without a stated viewing condition the fine end comes from 3 picture heights and the
@@ -246,6 +250,10 @@ tile       = max(8, (2 * width + 120) div 240, (4 * height + 135) div 270)
   other 16:9 screen of that diagonal. A failure gives its periods in cycles per degree on both
   pictures, and the result lists `pattern-coarse-end-on-a-16-9-screen`
   ([ADR 0442](../adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md)).
+- A range of distances, `--distance 50cm..150cm`, takes the fine end from the nearest and the
+  coarse end from the farthest, as the default does. A failure gives its periods in cycles per
+  degree from both, and the result lists `pattern-band-over-a-range-of-distances`
+  ([ADR 0590](../adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md)).
 
 ## Scan
 

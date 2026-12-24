@@ -17,13 +17,14 @@
 use seizurecheck_core::analysis::{AnalysisError, Analyzer, RuleSetResult, Verdict, Window};
 use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, TRACE_2024, WCAG_2_3_1};
 use seizurecheck_core::viewing_condition::{
-    Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
+    Distance, Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
 };
 use seizurecheck_testgen::VideoDefinition;
 
 use crate::support::{
     BLACK, BROADCAST, Fail, Pass, WHITE, WINDOWED, WindowedVerdicts, analyse, analyse_under,
-    checkerboard, flashing_block, format_of, verdicts_of,
+    checkerboard, flashing_block, format_of, layered, mask, seven_transitions, toggling,
+    verdicts_of,
 };
 
 /// A screen of 23 inches across at 16:9, seen from 711 mm: the screen the
@@ -115,6 +116,150 @@ fn a_screen_needs_a_size_and_a_distance() {
     );
 }
 
+/// The square metre of [`square_metre`] seen from `nearest` to `farthest` millimetres.
+fn square_metre_over(nearest: u32, farthest: u32) -> ViewingCondition {
+    ViewingCondition::stated(
+        Screen::millimetres(1_000, 1_000),
+        Distance::Range {
+            nearest: Length::millimetres(nearest),
+            farthest: Length::millimetres(farthest),
+        },
+    )
+    .expect("a screen and a range of distances")
+}
+
+#[test]
+fn a_range_of_distances_goes_from_the_nearest_to_a_farther_one() {
+    let over = |nearest, farthest| {
+        ViewingCondition::stated(
+            Screen::millimetres(509, 286),
+            Distance::Range {
+                nearest: Length::millimetres(nearest),
+                farthest: Length::millimetres(farthest),
+            },
+        )
+        .map(ViewingCondition::is_stated)
+    };
+    assert_eq!(over(500, 501), Ok(true));
+    assert_eq!(
+        over(500, 500),
+        Err(ViewingConditionError::FarthestNotFarther)
+    );
+    assert_eq!(
+        over(500, 499),
+        Err(ViewingConditionError::FarthestNotFarther)
+    );
+    assert_eq!(over(0, 500), Err(ViewingConditionError::NoDistance));
+    assert_eq!(over(500, 0), Err(ViewingConditionError::NoDistance));
+    assert_eq!(over(500, 1_000_001), Err(ViewingConditionError::TooLong));
+    assert_eq!(
+        ViewingConditionError::FarthestNotFarther.to_string(),
+        "the farthest viewing distance of a range must be longer than the nearest"
+    );
+}
+
+/// Two white columns of 65 columns over the whole height of a black 1000 by 1000 frame, 288
+/// columns apart, with seven transitions within a quarter of a second.
+fn two_columns() -> VideoDefinition {
+    let columns = mask(1_000, 1_000, |column, _| {
+        (100..165).contains(&column) || (453..518).contains(&column)
+    });
+    layered((30, 1), vec![(columns, seven_transitions())])
+}
+
+#[test]
+fn a_range_of_distances_fails_a_flash_that_only_its_farthest_end_fails() {
+    // At one pixel per millimetre no window from 2,000 mm is over 350 columns wide, so none holds
+    // much of both columns. The most is 65 of the standing window's 350 rows, 22,750 pixels,
+    // below WCAG's 22,842 and Trace's 24,047. From 2,400 mm WCAG's window is 419 by 315 and
+    // Trace's lying window 420 by 330, and both hold both columns: 40,950 and 42,900 pixels,
+    // more than a quarter of their fields, 32,892 and 34,627.
+    let video = two_columns();
+    assert_eq!(windowed(square_metre(), &video), [Pass, Pass]);
+    let from_the_farthest = ViewingCondition::stated(
+        Screen::millimetres(1_000, 1_000),
+        Length::millimetres(2_400),
+    )
+    .expect("a screen and a distance");
+    assert_eq!(windowed(from_the_farthest, &video), [Fail, Fail]);
+    assert_eq!(
+        windowed(square_metre_over(2_000, 2_400), &video),
+        [Fail, Fail]
+    );
+}
+
+/// The angles of WCAG's fine patterns come from the distance of each window. From 1,800 mm the
+/// box of 0.2 degree in which rises and falls balance is 6 pixels a side, two bars, and no
+/// transition counts. From 2,600 mm it is 9 pixels a side. Around the middle of a bar it holds
+/// two bars of one direction and one of the other, so a third of the transitions counts, over
+/// the limit of a quarter of the field.
+#[test]
+fn a_range_of_distances_fails_fine_bars_that_only_its_farthest_end_fails() {
+    let bars = |first| mask(1_000, 1_000, move |column, _| (column / 3) % 2 == first);
+    let video = layered(
+        (30, 1),
+        vec![
+            (bars(0), seven_transitions()),
+            (bars(1), toggling(WHITE, BLACK, &[2, 3, 4, 5, 6, 7, 8], 12)),
+        ],
+    );
+    let from = |distance: Distance| {
+        let viewing = ViewingCondition::stated(Screen::millimetres(1_000, 1_000), distance)
+            .expect("a screen and a distance");
+        verdicts_of(viewing, &video, &[WCAG_2_3_1])
+    };
+    let [near, far] = [1_800, 2_600].map(Length::millimetres);
+    assert_eq!(from(near.into()), [Pass]);
+    assert_eq!(from(far.into()), [Fail]);
+    let range = Distance::Range {
+        nearest: near,
+        farthest: far,
+    };
+    assert_eq!(from(range), [Fail]);
+}
+
+#[test]
+fn a_range_of_distances_measures_no_window_between_its_ends() {
+    // The columns fail from 2,400 mm. From 4,000 mm a window holds both columns, over 524 rows
+    // under WCAG and 550 of Trace's lying window, 700 columns wide, and up to 700 rows of its
+    // standing one, 91,000 pixels at most, below the 91,368 and 96,186 of the limits. So a range
+    // over 2,400 mm passes, a limit that docs/what-a-pass-does-not-cover.md names.
+    assert_eq!(
+        windowed(square_metre_over(2_000, 4_000), &two_columns()),
+        [Pass, Pass]
+    );
+}
+
+#[test]
+fn a_range_of_distances_measures_the_windows_of_both_ends() {
+    let definition = flashing_block((1_000, 1_000), (100, 100), 155, 1);
+    let sizes = |viewing_condition| {
+        let analysis = analyse_under(viewing_condition, &definition, &WINDOWED);
+        [0, 1].map(|index| {
+            let result = &analysis.results[index];
+            result
+                .window
+                .iter()
+                .chain(&result.other_windows)
+                .map(|window| (window.width, window.height, window.field_pixels()))
+                .collect::<Vec<_>>()
+        })
+    };
+    let from_four_metres = ViewingCondition::stated(
+        Screen::millimetres(1_000, 1_000),
+        Length::millimetres(4_000),
+    )
+    .expect("a screen and a distance");
+    let [near, far] = [sizes(square_metre()), sizes(from_four_metres)];
+    let over = sizes(square_metre_over(2_000, 4_000));
+    for index in [0, 1] {
+        assert_eq!(
+            over[index],
+            [near[index].clone(), far[index].clone()].concat()
+        );
+    }
+}
+
 #[test]
 fn a_length_can_be_one_kilometre_at_most() {
     let metres = |micrometres| Length::new(micrometres, LengthUnit::Metre);
@@ -125,7 +270,7 @@ fn a_length_can_be_one_kilometre_at_most() {
     };
     assert_eq!(
         distance_of(ViewingCondition::stated(screen, metres(1_000_000_000))),
-        Some(metres(1_000_000_000))
+        Some(metres(1_000_000_000).into())
     );
     assert_eq!(
         ViewingCondition::stated(screen, metres(1_000_000_001)),
@@ -187,7 +332,7 @@ fn the_result_records_the_viewing_condition() {
         panic!("a stated viewing condition expected");
     };
     assert_eq!(screen.screen(), Screen::millimetres(509, 286));
-    assert_eq!(screen.distance(), Length::millimetres(711));
+    assert_eq!(screen.distance(), Distance::One(Length::millimetres(711)));
 }
 
 /// A 23-inch screen stated by its diagonal, 584.2 mm, seen from 711 mm.
@@ -598,6 +743,13 @@ fn a_verdict_says_which_viewing_condition_sized_its_window() {
             "red-on-linear-light-counted-apart",
         ]
     );
+    for rule_set in [WCAG_2_3_1, TRACE_2024] {
+        let both_ends = "flash-windows-from-both-ends-of-a-range";
+        assert!(
+            interpretation_ids(square_metre_over(2_000, 4_000), &rule_set).contains(&both_ends)
+        );
+        assert!(!interpretation_ids(square_metre(), &rule_set).contains(&both_ends));
+    }
     assert!(
         interpretation_ids(ViewingCondition::Default, &WCAG_2_3_1)
             .contains(&"window-scales-with-the-frame")

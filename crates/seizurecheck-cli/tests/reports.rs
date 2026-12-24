@@ -2174,6 +2174,15 @@ fn a_stated_viewing_condition_is_recorded() {
         "711mm".as_ref(),
         video.as_os_str(),
     ]);
+    let range = seizurecheck([
+        "--json".as_ref(),
+        "-".as_ref(),
+        "--screen".as_ref(),
+        "509x286mm".as_ref(),
+        "--distance".as_ref(),
+        "50cm..1.5m".as_ref(),
+        video.as_os_str(),
+    ]);
     let default = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
 
     // 23 inches are 584.2 mm. A 64 by 36 frame has the shape 16:9, so its picture is 584.2 mm
@@ -2189,6 +2198,7 @@ fn a_stated_viewing_condition_is_recorded() {
             "screen_height_mm": 286.411,
             "distance": "71.1cm",
             "viewing_distance_mm": 711,
+            "farthest_viewing_distance_mm": null,
         })
     );
     assert_eq!(
@@ -2201,6 +2211,20 @@ fn a_stated_viewing_condition_is_recorded() {
             "screen_height_mm": 286,
             "distance": "711mm",
             "viewing_distance_mm": 711,
+            "farthest_viewing_distance_mm": null,
+        })
+    );
+    assert_eq!(
+        json(&range)["viewing_condition"],
+        serde_json::json!({
+            "source": "stated",
+            "screen": "509x286mm",
+            "screen_diagonal_mm": null,
+            "screen_width_mm": 509,
+            "screen_height_mm": 286,
+            "distance": "50cm..1.5m",
+            "viewing_distance_mm": 500,
+            "farthest_viewing_distance_mm": 1500,
         })
     );
     assert_eq!(
