@@ -48,7 +48,7 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 
-use super::FrameNumbers;
+use super::{FrameNumbers, Gap};
 use crate::ffi::h264_oracle::{self, Failure, Reading};
 
 /// The stream whose sets the variants derive from: nine pictures, one slice each, the first
@@ -193,6 +193,12 @@ enum Outcome {
 
 /// The first gap the reader reported: the packet, counted from 0, and the two numbers.
 type FirstGap = (usize, u32, u32);
+
+/// The number before the gap and the number found.
+fn numbers_of(gap: Gap) -> (u32, u32) {
+    let (Gap::Skipped { previous, found } | Gap::Repeated { previous, found }) = gap;
+    (previous, found)
+}
 
 #[test]
 fn where_the_reader_reads_otherwise_than_ffmpeg_for_a_variant_of_the_sets_is_pinned() {
@@ -613,7 +619,10 @@ fn check_data_partition(
         .iter()
         .enumerate()
         .find_map(|(index, packet)| Some((index, reader.packet(packet).err()?)))
-        .map(|(index, gap)| (index, gap.found, gap.previous));
+        .map(|(index, gap)| {
+            let (previous, found) = numbers_of(gap);
+            (index, found, previous)
+        });
     if ffmpeg.error.is_some() {
         // seizurecheck reads a packet before FFmpeg does, so a gap the reader reports up to
         // the packet of FFmpeg's error ends the decoding first.
@@ -825,7 +834,8 @@ fn outcome(seed: &SeedStream, variant: &Variant, place: Place) -> Outcome {
     let mut first_gap = None;
     for (index, packet) in stream.packets.iter().enumerate() {
         if let Err(gap) = reader.packet(packet) {
-            first_gap.get_or_insert((index, gap.previous, gap.found));
+            let (previous, found) = numbers_of(gap);
+            first_gap.get_or_insert((index, previous, found));
         }
         read.extend(reader.read.drain(..).map(|number| (index, number)));
     }

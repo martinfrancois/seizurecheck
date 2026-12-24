@@ -568,6 +568,23 @@ fn a_frame_missing_from_an_h264_stream_is_damage() {
 }
 
 #[test]
+fn a_frame_missing_where_the_h264_frame_numbers_start_again_is_damage() {
+    for (name, step) in [
+        (
+            "damaged-missing-frame-before-number-0.h264",
+            "from frame number 14 to 0",
+        ),
+        (
+            "damaged-missing-frame-before-number-1.h264",
+            "from frame number 15 to 1",
+        ),
+    ] {
+        let message = damage(name);
+        assert!(message.contains(step), "{name}: {message}");
+    }
+}
+
+#[test]
 fn an_unused_picture_set_does_not_hide_a_missing_h264_frame() {
     let (decoded, error) = error_of("damaged-missing-frame-after-unused-pps.h264");
     let DecodeError::Damaged { position, message } = error else {
