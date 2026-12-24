@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The field model reads the clock of MXF, MP4 and MOV files
 
+Narrowed by [ADR 0630](0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): the reason that
+the fields were not measured ends the entry `flashes-between-fields` of `not_covered`, and
+`fields_not_measured` is gone.
+
 Narrowed by [ADR 0428](0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): where the track states the other field order, the
 report names flashes shown in that order as not checked.
 

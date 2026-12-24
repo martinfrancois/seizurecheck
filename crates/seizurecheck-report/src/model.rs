@@ -9,6 +9,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Serialize, Serializer};
 
 use crate::ReportError;
+use crate::not_covered::{self, FieldsMeasured, NotCovered};
 
 /// The version of the JSON report's schema, `MAJOR.MINOR`. A breaking change raises the major
 /// number and an addition the minor number; the rule is in
@@ -35,21 +36,17 @@ pub struct Report {
     /// failure and warning then says in `found_in` which of the two found it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) presentation: Option<PresentationReport>,
-    /// Why the fields of an interlaced file were not measured: the condition of the field model
-    /// the file does not show and what in the file showed it, or why the analysis of the fields
-    /// did not run. Present only for an interlaced file whose fields were not measured; its
-    /// verdicts then rest on the frames as decoded alone, and `not_checked` names flashes
-    /// between the two fields.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) fields_not_measured: Option<String>,
     /// The part of the file the verdicts cover, or null when they cover the whole file.
     pub(crate) time_range: Option<TimeRange>,
     pub(crate) viewing_condition: ViewingCondition,
-    /// What seizurecheck does not check yet, for example flashes on an object that moves across
-    /// the picture. A pass says nothing about these. They are some of the cases a pass does not
-    /// cover, and
-    /// `what_a_pass_does_not_cover` names the page that lists all of them.
-    pub(crate) not_checked: Vec<String>,
+    /// Everything in this file that a pass says nothing about, one entry each: a kind of flashing
+    /// seizurecheck does not look for yet, such as flashes on an object that moves across the
+    /// picture, or a part of the video it did not analyse. Decide once which `id` you accept in a
+    /// pass, and have a person look at a pass with any other, also one that a later release adds.
+    /// An `id` appears once at most. Some rule sets have no limit on patterns, which
+    /// `pattern_rule` says. `what_a_pass_does_not_cover` names the page of every known case, also
+    /// of those that hold for any file.
+    pub(crate) not_covered: Vec<NotCovered>,
     /// The page that lists every known case a pass does not cover, as a path in the seizurecheck
     /// repository at the release of `tool_version`, for example
     /// `docs/what-a-pass-does-not-cover.md`.
@@ -77,14 +74,16 @@ impl Report {
     /// the default viewing condition, a size shown at or a screen stated by its diagonal, or
     /// gives one for a screen stated by its width and height, two stretches of
     /// one kind overlap, a rule set gives two count limits with one kind and effect, a rule
-    /// set appears twice, or a failure or warning names the measurement that found it, which
-    /// only [`Report::measured_both_ways`] takes.
+    /// set appears twice, a failure or warning names the measurement that found it, which
+    /// only [`Report::measured_both_ways`] takes, or `not_covered` contradicts the video: a field
+    /// that names a part left out is set without an entry for it, an entry stands without its field, or the
+    /// video is interlaced and flashes between its fields have no entry.
     pub fn new(
         tool_version: impl Into<String>,
         input: InputFile,
         video: Video,
         viewing_condition: ViewingCondition,
-        not_checked: Vec<String>,
+        not_covered: Vec<NotCovered>,
         rule_sets: Vec<RuleSetResult>,
     ) -> Result<Self, ReportError> {
         if rule_sets
@@ -101,8 +100,9 @@ impl Report {
             input,
             video,
             viewing_condition,
-            not_checked,
+            not_covered,
             rule_sets,
+            FieldsMeasured::No,
         )
     }
 
@@ -121,7 +121,7 @@ impl Report {
         input: InputFile,
         video: Video,
         viewing_condition: ViewingCondition,
-        not_checked: Vec<String>,
+        not_covered: Vec<NotCovered>,
         rule_sets: Vec<RuleSetResult>,
         presentation: PresentationReport,
     ) -> Result<Self, ReportError> {
@@ -130,8 +130,13 @@ impl Report {
             input,
             video,
             viewing_condition,
-            not_checked,
+            not_covered,
             rule_sets,
+            if presentation.stopped.is_some() {
+                FieldsMeasured::InPart
+            } else {
+                FieldsMeasured::ToTheEnd
+            },
         )?;
         presentation.check(&report)?;
         report.presentation = Some(presentation);
@@ -144,12 +149,14 @@ impl Report {
         input: InputFile,
         video: Video,
         viewing_condition: ViewingCondition,
-        not_checked: Vec<String>,
+        not_covered: Vec<NotCovered>,
         rule_sets: Vec<RuleSetResult>,
+        fields: FieldsMeasured,
     ) -> Result<Self, ReportError> {
         if input.name.contains(['/', '\\']) {
             return Err(ReportError::NameHoldsDirectory { name: input.name });
         }
+        not_covered::check(&not_covered, &video, fields)?;
         let two_viewings = viewing_condition.has_a_second_viewing_for_patterns();
         let mut seen = std::collections::BTreeSet::new();
         for rule_set in &rule_sets {
@@ -171,37 +178,16 @@ impl Report {
             input,
             video,
             presentation: None,
-            fields_not_measured: None,
             viewing_condition,
-            not_checked,
+            not_covered,
             what_a_pass_does_not_cover: WHAT_A_PASS_DOES_NOT_COVER.to_owned(),
             rule_sets,
             time_range: None,
         })
     }
 
-    /// The same report of an interlaced file whose fields were not measured, with the reason.
-    ///
-    /// # Errors
-    ///
-    /// [`ReportError::Presentation`] when the report holds the measurement of the fields, or the
-    /// reason is empty.
-    pub fn with_fields_not_measured(mut self, reason: String) -> Result<Self, ReportError> {
-        if self.presentation.is_some() {
-            return Err(ReportError::Presentation {
-                reason: "a report whose fields were measured gives no reason they were not",
-            });
-        }
-        if reason.trim().is_empty() {
-            return Err(ReportError::Presentation {
-                reason: "the fields were not measured, and the reason is empty",
-            });
-        }
-        self.fields_not_measured = Some(reason);
-        Ok(self)
-    }
-
-    /// The same report, with verdicts that cover `range` of the file only.
+    /// The same report, with verdicts that cover `range` of the file only. The list of what a pass
+    /// says nothing about gets an entry for the rest of the file.
     ///
     /// # Errors
     ///
@@ -222,6 +208,7 @@ impl Report {
                 });
             }
         }
+        self.not_covered.extend(not_covered::outside(&range));
         self.time_range = Some(range);
         Ok(self)
     }
@@ -244,10 +231,23 @@ impl Report {
         &self.viewing_condition
     }
 
-    /// What seizurecheck does not check yet in this file. A pass says nothing about these.
+    /// Everything in this file that a pass says nothing about.
     #[must_use]
-    pub fn not_checked(&self) -> &[String] {
-        &self.not_checked
+    pub fn not_covered(&self) -> &[NotCovered] {
+        &self.not_covered
+    }
+
+    /// The kinds of flashing among [`Report::not_covered`] that seizurecheck does not check yet in
+    /// this file, in words. Public for the summary of the command alone: it leaves out every other
+    /// entry, so a program reads [`Report::not_covered`].
+    #[doc(hidden)]
+    #[must_use]
+    pub fn not_checked(&self) -> Vec<&str> {
+        self.not_covered
+            .iter()
+            .filter(|entry| entry.id().is_not_checked())
+            .map(NotCovered::what)
+            .collect()
     }
 
     /// The part of the file the verdicts cover, or `None` for the whole file.
@@ -355,7 +355,7 @@ pub struct TimeRange {
     /// How long after `to` the analysis went on reading, for the rule sets that decide a frame
     /// only once the frames after it are known. Nothing found there is reported.
     pub margin_after: Time,
-    /// Whether `to` is where the file ends rather than a time the user stated, so that the
+    /// Whether `to` is where the file ends rather than a time before that, so that the
     /// summary and the HTML report can say "where the file ends". For an animated image it is
     /// where the loop ends that the image was analysed as. The JSON report leaves it out: its
     /// `to` already is that end.
@@ -2178,6 +2178,11 @@ impl Pass {
 }
 
 impl Time {
+    /// Whether this is the start of the first frame.
+    pub(crate) const fn is_the_start(self) -> bool {
+        self.numerator == 0
+    }
+
     /// The time `numerator / denominator` seconds, for example a frame's presentation timestamp
     /// times its stream's time base, with no frame and no timecode.
     #[must_use]
@@ -2478,7 +2483,7 @@ pub struct PresentationReport {
     pub interval_origin: PresentationIntervalOrigin,
     /// Where and why the model stopped before the end of the file or of the time range, or null
     /// when it measured the fields to the end. The fields after that time are not measured, and
-    /// `not_checked` names flashes between the fields.
+    /// `not_covered` has the entry `flashes-between-fields`.
     pub stopped: Option<FieldsStopped>,
     /// The source picture and field of each failure found in the fields.
     pub failures: Vec<PresentationFailure>,

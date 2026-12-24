@@ -1,6 +1,7 @@
 use std::fmt;
 
 use crate::model::FailureKind;
+use crate::not_covered::NotCoveredId;
 
 /// Why a report was refused. Each case is a contradiction in what the caller passed, so the
 /// report would mislead a reader if it were written.
@@ -122,6 +123,13 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// The list of what a pass says nothing about contradicts the rest of the report.
+    NotCovered {
+        /// The entry that is missing or wrong.
+        id: NotCoveredId,
+        /// What is wrong with it.
+        reason: &'static str,
+    },
     /// A time range does not end after it starts.
     EmptyTimeRange,
     /// A failure, a warning or a stretch of the transition count reaches outside the time range
@@ -133,6 +141,10 @@ pub enum ReportError {
 }
 
 impl fmt::Display for ReportError {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm for each variant, and a few lines of words in each"
+    )]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Presentation { reason } => write!(
@@ -223,6 +235,10 @@ impl fmt::Display for ReportError {
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,
                 "rule set {rule_set} gives more than one count limit with one kind and effect"
+            ),
+            Self::NotCovered { id, reason } => write!(
+                formatter,
+                "the list of what a pass does not cover is wrong about {id}: {reason}"
             ),
             Self::EmptyTimeRange => {
                 formatter.write_str("the time range does not end after it starts")

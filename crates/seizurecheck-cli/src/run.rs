@@ -13,7 +13,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, FrameTime, Offered, not_checked, unchecked_field_order,
+    Analysis, AnalysisError, FrameTime, NotChecked, Offered, not_checked, unchecked_field_order,
 };
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions};
 use seizurecheck_core::colour::Transfer;
@@ -1039,17 +1039,7 @@ fn check_using(
         .map_err(NoVerdict::run)?;
     let empty_frame_slots = video.empty_frame_slots;
     let unstated_length = video.unstated_length;
-    let mut unchecked = match &fields {
-        FieldMeasurement::Measured(fields) if fields.stopped.is_none() => {
-            not_checked(false).into_iter().map(str::to_owned).collect()
-        }
-        _ => unchecked(&info, &notes),
-    };
-    if let FieldMeasurement::Measured(fields) = &fields
-        && let Some(limit) = unchecked_field_order(fields.container_order, fields.state.field_order)
-    {
-        unchecked.push(limit.to_owned());
-    }
+    let not_covered = not_covered(&info, &notes, &fields, &video, limited.is_some());
     let inconsistent = |error| NoVerdict::run(format!("the report is inconsistent: {error}"));
     let results = entries.iter().map(|entry| entry.result.clone()).collect();
     let tool_version = env!("CARGO_PKG_VERSION");
@@ -1059,7 +1049,7 @@ fn check_using(
             input.clone(),
             video,
             viewing_condition,
-            unchecked,
+            not_covered,
             results,
             crate::presentation::report(
                 fields.state,
@@ -1078,16 +1068,11 @@ fn check_using(
             input.clone(),
             video,
             viewing_condition,
-            unchecked,
+            not_covered,
             results,
         ),
     }
     .map_err(inconsistent)?;
-    if let FieldMeasurement::NotMeasured(reason) = &fields {
-        report = report
-            .with_fields_not_measured(reason.clone())
-            .map_err(inconsistent)?;
-    }
     let from_counts_frames = check
         .positions
         .is_some_and(time_range::Positions::starts_at_a_frame);
@@ -1153,11 +1138,37 @@ fn check_using(
     Ok((checked, unchanged))
 }
 
-/// What seizurecheck does not check yet in this file.
-fn unchecked(info: &VideoInfo, notes: &Notes) -> Vec<String> {
-    not_checked(decoder::has_interlaced_frames(info, notes))
+/// Everything in this file that a pass says nothing about, but for what lies outside a time range,
+/// which [`Report::of_time_range`] adds.
+fn not_covered(
+    info: &VideoInfo,
+    notes: &Notes,
+    fields: &FieldMeasurement,
+    video: &report::Video,
+    of_a_time_range: bool,
+) -> Vec<report::NotCovered> {
+    let measured = match fields {
+        FieldMeasurement::Measured(fields) => Some(fields),
+        FieldMeasurement::NotInterlaced | FieldMeasurement::NotMeasured(_) => None,
+    };
+    let between_fields = measured.map_or_else(
+        || decoder::has_interlaced_frames(info, notes),
+        |fields| fields.stopped.is_some(),
+    );
+    let mut not_checked = not_checked(between_fields);
+    not_checked.extend(measured.and_then(|fields| {
+        unchecked_field_order(fields.container_order, fields.state.field_order)
+    }));
+    not_checked
         .into_iter()
-        .map(str::to_owned)
+        .map(|kind| match (kind, fields.incomplete()) {
+            (NotChecked::FlashesBetweenFields, Some(reason)) => {
+                mapping::not_checked(kind).because(reason)
+            }
+            _ => mapping::not_checked(kind),
+        })
+        .chain(video.not_covered(of_a_time_range))
+        .chain(decoder::not_analysed(info, notes))
         .collect()
 }
 
@@ -1419,21 +1430,29 @@ impl FieldMeasurement {
     /// What the summary says about the fields.
     fn notices(&self) -> Vec<String> {
         match self {
-            Self::NotInterlaced => Vec::new(),
-            Self::NotMeasured(reason) => vec![format!("The fields were not measured: {reason}.")],
-            Self::Measured(fields) => std::iter::once(format!(
+            Self::NotInterlaced | Self::NotMeasured(_) => self.incomplete().into_iter().collect(),
+            Self::Measured(_) => std::iter::once(format!(
                 "Measured on the frames as decoded and on the fields, each on its own; a rule set \
                  fails when either fails. {}",
                 crate::presentation::ASSUMPTION
             ))
-            .chain(fields.stopped.as_ref().map(|stopped| {
+            .chain(self.incomplete())
+            .collect(),
+        }
+    }
+
+    /// Why the fields of an interlaced file were not measured, or not to the end.
+    fn incomplete(&self) -> Option<String> {
+        match self {
+            Self::NotInterlaced => None,
+            Self::NotMeasured(reason) => Some(format!("The fields were not measured: {reason}.")),
+            Self::Measured(fields) => fields.stopped.as_ref().map(|stopped| {
                 format!(
                     "The fields were measured up to {} only, where the model stopped: {}.",
                     stopped.at.in_words(),
                     stopped.reason
                 )
-            }))
-            .collect(),
+            }),
         }
     }
 }

@@ -367,8 +367,9 @@ fn the_html_report_of_a_time_range_says_so() {
     // context from the beginning of the input.
     assert!(
         page.contains(
-            "Only part of the file was checked: from 0:09.00 to 0:11.00. seizurecheck read from \
-             0:00.00, so that the flashes and patterns just before the range count."
+            "Only part of the file was checked: from 0:09.00 to 0:11.00, where the loop ends. \
+             seizurecheck read from 0:00.00, so that the flashes and patterns just before the \
+             range count."
         ),
         "{page}"
     );

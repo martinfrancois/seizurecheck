@@ -71,7 +71,7 @@ match a range from the same start without `--to`, that `time_range.to` is the vi
 and that the summary says where the file ends, and
 `a_time_range_the_file_does_not_have_gets_no_verdict` checks that a `--from` at or after the end
 still gives no verdict. The unit test
-`a_range_that_ends_after_the_file_is_stated_as_ending_where_the_file_does` in
+`a_range_to_the_end_or_after_it_is_stated_as_ending_where_the_file_does` in
 `crates/seizurecheck-cli/src/time_range.rs` covers the stated range.
 
 ## Pros and Cons of the Options

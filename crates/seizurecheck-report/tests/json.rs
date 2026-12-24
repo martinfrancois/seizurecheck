@@ -11,7 +11,7 @@ use seizurecheck_report::{
 };
 use support::{
     default_viewing_condition, dropped_pictures, input, iso, itu, itu_pattern,
-    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked, number,
+    itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_covered, number,
     one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
 };
 
@@ -21,7 +21,7 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
-        not_checked(),
+        not_covered(),
         vec![wcag(), itu_with_a_pattern_warning(), nhk()],
     )
     .expect("the example report is consistent")
@@ -70,7 +70,7 @@ fn has_no_overall_verdict() {
         keys,
         [
             "input",
-            "not_checked",
+            "not_covered",
             "rule_sets",
             "schema_version",
             "time_range",
@@ -780,10 +780,13 @@ fn never_calls_a_video_safe() {
 }
 
 #[test]
-fn lists_what_seizurecheck_does_not_check_yet() {
+fn lists_what_a_pass_does_not_cover_with_an_id_and_a_text() {
     assert_eq!(
-        json_value(&example())["not_checked"],
-        serde_json::json!(["some flashes on an object that moves across the picture"])
+        json_value(&example())["not_covered"],
+        serde_json::json!([{
+            "id": "moving-flashes",
+            "text": "some flashes on an object that moves across the picture"
+        }])
     );
 }
 
@@ -808,12 +811,13 @@ fn states_whether_the_file_states_no_length_and_what_a_hole_leaves_out() {
     ] {
         let mut video = video();
         video.unstated_length = Some(UnstatedLength { missing_at_the_end });
+        let entries = video.not_covered(false);
         let report = Report::new(
             "0.1.0",
             input(),
             video,
             default_viewing_condition(),
-            Vec::new(),
+            entries,
             vec![itu()],
         )
         .expect("consistent");
@@ -829,12 +833,13 @@ fn states_the_pictures_dropped_inside_the_video() {
     assert!(json_value(&example())["video"]["dropped_pictures"].is_null());
     let mut video = video();
     video.dropped_pictures = Some(dropped_pictures(3, 1));
+    let entries = video.not_covered(false);
     let report = Report::new(
         "0.1.0",
         input(),
         video,
         default_viewing_condition(),
-        Vec::new(),
+        entries,
         vec![itu()],
     )
     .expect("consistent");
@@ -851,12 +856,13 @@ fn states_the_start_of_the_video_that_was_left_out() {
     let given = |certain, length| {
         let mut video = video();
         video.start_left_out = Some(StartLeftOut { certain, length });
+        let entries = video.not_covered(false);
         let report = Report::new(
             "0.1.0",
             input(),
             video,
             default_viewing_condition(),
-            Vec::new(),
+            entries,
             vec![itu()],
         )
         .expect("consistent");
@@ -880,12 +886,13 @@ fn states_the_slots_of_the_frame_rate_that_hold_no_frame() {
     assert!(json_value(&example())["video"]["empty_frame_slots"].is_null());
     let mut video = video();
     video.empty_frame_slots = Some(nine_empty_slots());
+    let entries = video.not_covered(false);
     let report = Report::new(
         "0.1.0",
         input(),
         video,
         default_viewing_condition(),
-        Vec::new(),
+        entries,
         vec![itu()],
     )
     .expect("consistent");
@@ -942,7 +949,7 @@ fn gives_the_other_windows_of_a_rule_set_only_when_it_has_any() {
         input(),
         video(),
         default_viewing_condition(),
-        not_checked(),
+        not_covered(),
         vec![stated, nhk()],
     )
     .expect("the report is consistent");

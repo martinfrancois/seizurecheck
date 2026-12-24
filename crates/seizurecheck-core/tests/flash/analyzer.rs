@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, Analyzer, Bounds, Failure, FrameTime, Verdict,
+    Analysis, AnalysisError, Analyzer, Bounds, Failure, FrameTime, NotChecked, Verdict,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
@@ -963,7 +963,10 @@ fn a_change_after_a_pause_longer_than_the_counting_window_still_counts() {
 #[test]
 fn every_report_names_flashes_on_a_moving_object_as_not_checked() {
     assert_eq!(
-        seizurecheck_core::analysis::not_checked(false),
+        seizurecheck_core::analysis::not_checked(false)
+            .into_iter()
+            .map(NotChecked::in_words)
+            .collect::<Vec<_>>(),
         ["some flashes on an object that moves across the picture"]
     );
 }
@@ -971,7 +974,10 @@ fn every_report_names_flashes_on_a_moving_object_as_not_checked() {
 #[test]
 fn a_report_of_interlaced_frames_also_names_flashes_between_their_fields() {
     assert_eq!(
-        seizurecheck_core::analysis::not_checked(true),
+        seizurecheck_core::analysis::not_checked(true)
+            .into_iter()
+            .map(NotChecked::in_words)
+            .collect::<Vec<_>>(),
         [
             "some flashes on an object that moves across the picture",
             "flashes between the two fields of an interlaced frame"

@@ -20,6 +20,7 @@ use crate::model::{
     SCHEMA_VERSION, StartLeftOut, StripePeriod, Time, TimeRange, UncountedPixels, UnstatedLength,
     Verdict, Video, ViewingCondition, Warning, WarningKind, WindowSize,
 };
+use crate::not_covered::{NotCovered, NotCoveredId};
 
 /// The Git reference the links into the repository point at, so the report can link each
 /// interpretation to its record and every report to the page of what a pass does not cover. `cargo xtask dist` sets `SEIZURECHECK_RECORDS_AT` to the release tag
@@ -75,7 +76,7 @@ pub(crate) struct Page {
     dropped_pictures: Option<String>,
     empty_frame_slots: Option<String>,
     unstated_length: Option<String>,
-    not_covered: NotCovered,
+    not_covered: PassLimits,
     summary: Vec<SummaryRow>,
     viewing: Viewing,
     rule_sets: Vec<RuleSetView>,
@@ -91,7 +92,7 @@ pub(crate) struct Page {
 
 /// What a pass does not cover: what seizurecheck does not check yet, and the page that lists every
 /// known case.
-struct NotCovered {
+struct PassLimits {
     /// What seizurecheck does not check yet, as one sentence, or nothing when it checks everything.
     not_checked: Option<String>,
     /// The address of the page.
@@ -296,10 +297,11 @@ impl Page {
                 .as_ref()
                 .map(presentation_note)
                 .or_else(|| {
-                    report
-                        .fields_not_measured
-                        .as_ref()
-                        .map(|reason| format!("The fields were not measured: {reason}."))
+                    let mut entries = report.not_covered.iter();
+                    entries
+                        .find(|entry| entry.id() == NotCoveredId::FlashesBetweenFields)
+                        .and_then(NotCovered::reason)
+                        .map(str::to_owned)
                 }),
             counts: counts(&report.rule_sets),
             flashes: TRANSITIONS_MAKE_FLASHES,
@@ -324,8 +326,8 @@ impl Page {
                 .unstated_length
                 .as_ref()
                 .map(unstated_length_note),
-            not_covered: NotCovered {
-                not_checked: not_checked(&report.not_checked),
+            not_covered: PassLimits {
+                not_checked: not_checked(&report.not_checked()),
                 url: repository_url(&report.what_a_pass_does_not_cover),
             },
             summary: report.rule_sets.iter().map(summary_row).collect(),
@@ -520,10 +522,10 @@ pub(crate) fn unstated_length_note(unstated: &UnstatedLength) -> String {
 }
 
 /// What seizurecheck does not check yet, as one sentence, or nothing when it checks everything.
-fn not_checked(items: &[String]) -> Option<String> {
+fn not_checked(items: &[&str]) -> Option<String> {
     let (last, rest) = items.split_last()?;
     let named = if rest.is_empty() {
-        last.clone()
+        (*last).to_owned()
     } else {
         format!("{} and {last}", rest.join(", "))
     };
@@ -898,6 +900,16 @@ pub(crate) fn time_range_sentences(range: &TimeRange) -> [String; 4] {
             .to_owned(),
         "A check of the whole file can give another result in this time range.".to_owned(),
     ]
+}
+
+/// The part of the file that `range` leaves out, for the list of what a pass does not cover.
+pub(crate) fn outside_the_time_range(range: &TimeRange) -> String {
+    format!(
+        "the file outside the time range that was checked, {} to {}{}",
+        format::time(range.from),
+        format::time(range.to),
+        range.end_in_words()
+    )
 }
 
 /// The viewing condition in words, for the first screen and for the facts at the end.

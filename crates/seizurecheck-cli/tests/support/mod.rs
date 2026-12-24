@@ -580,6 +580,41 @@ pub fn rule_set_ids(report: &Value) -> Vec<String> {
         .collect()
 }
 
+/// The identifiers of what a JSON report says a pass does not cover, in its order.
+pub fn not_covered_ids(report: &Value) -> Vec<&str> {
+    not_covered(report)
+        .map(|entry| entry["id"].as_str().expect("an identifier"))
+        .collect()
+}
+
+/// What a JSON report says of `id` in the list of what a pass does not cover.
+pub fn not_covered_text<'a>(report: &'a Value, id: &str) -> &'a str {
+    not_covered(report)
+        .find(|entry| entry["id"] == id)
+        .unwrap_or_else(|| panic!("no entry for {id}: {}", report["not_covered"]))["text"]
+        .as_str()
+        .expect("a text")
+}
+
+/// The kinds of flashing a JSON report names as not checked.
+pub fn not_checked(report: &Value) -> Vec<&str> {
+    let kinds = [
+        "moving-flashes",
+        "flashes-between-fields",
+        "other-field-order",
+    ];
+    let mut ids = not_covered_ids(report);
+    ids.retain(|id| kinds.contains(id));
+    ids
+}
+
+fn not_covered(report: &Value) -> impl Iterator<Item = &Value> {
+    report["not_covered"]
+        .as_array()
+        .expect("a list of what a pass does not cover")
+        .iter()
+}
+
 /// The entry of `id` in a JSON report.
 pub fn rule_set<'a>(report: &'a Value, id: &str) -> &'a Value {
     report["rule_sets"]

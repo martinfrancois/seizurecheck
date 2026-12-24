@@ -50,7 +50,7 @@ fn check_keywords(
     let schema = schema.as_object().expect("a schema is an object");
     for (keyword, argument) in schema {
         match keyword.as_str() {
-            "$schema" | "title" | "description" | "format" | "$defs" => {}
+            "$schema" | "title" | "description" | "format" | "examples" | "$defs" => {}
             "$ref" => {
                 let target = resolve(root, argument.as_str().expect("a reference"));
                 check_keywords(root, target, value, path, errors);
