@@ -767,6 +767,49 @@ fn a_stationary_pattern_fails_every_rule_set_with_a_pattern_rule() {
 }
 
 #[test]
+fn a_pattern_under_a_range_of_distances_gives_a_figure_from_each_end() {
+    let directory = scratch("a_pattern_under_a_range_of_distances_gives_a_figure_from_each_end");
+    let video = directory.join("stripes.apng");
+    write_apng(&video, 20, vec![stripes(); 20].iter());
+
+    // The 640 pixel wide frame has 11.64 pixels per degree on 480 mm from 500 mm and 20.11 from
+    // 864 mm. On a diagonal of 24 inches it has 7.36 from 35 cm on the picture of its own shape,
+    // and 26.16 from 70 cm on a 16:9 screen standing upright.
+    for (screen, distance, figures, words) in [
+        (
+            "480x270mm",
+            "500mm..864mm",
+            [1.164, 2.011],
+            "1.16 cycles per degree from the nearest viewing distance, 2.01 from the farthest",
+        ),
+        (
+            "24in",
+            "35cm..70cm",
+            [0.736, 2.616],
+            "0.74 cycles per degree from the nearest viewing distance on the picture of the \
+             video&#39;s shape, 2.62 from the farthest distance on a 16:9 screen turned the other \
+             way",
+        ),
+    ] {
+        let options = ["--screen", screen, "--distance", distance];
+        let (code, report, html, summary) = run(&directory, &video, &options);
+        assert_eq!(code, Some(1), "{summary}");
+        let failure = &failures(rule_set(&report, "itu-r-bt1702"), "pattern_area")[0];
+        let period = &failure["pattern"]["shortest_period"];
+        assert_eq!(
+            ["cycles_per_degree", "cycles_per_degree_at_coarse_end"]
+                .map(|field| period[field].as_f64()),
+            figures.map(Some),
+            "{period}"
+        );
+        assert!(
+            html.contains(&format!("<li>Stripe period: 10 pixels, {words}</li>")),
+            "{distance}: {html}"
+        );
+    }
+}
+
+#[test]
 fn a_pattern_on_a_screen_stated_by_its_diagonal_gives_both_figures() {
     let directory = scratch("a_pattern_on_a_screen_stated_by_its_diagonal_gives_both_figures");
     let video = directory.join("stripes.apng");

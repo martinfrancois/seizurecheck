@@ -79,6 +79,8 @@ pub enum ReliedOn {
     StatedViewingCondition,
     /// When the caller stated the screen by its diagonal.
     ScreenDiagonal,
+    /// When the caller stated a range of viewing distances.
+    DistanceRange,
     /// When the caller stated the size in CSS pixels at which a web page
     /// shows the video.
     ShownAt,
@@ -822,6 +824,16 @@ pub(super) const TEN_DEGREE_FIELD_ALSO_AS_TALL_AS_THE_CIRCLE: Interpretation = I
     applies_to: Findings::FLASHES,
 };
 
+pub(super) const FLASH_WINDOWS_FROM_BOTH_ENDS_OF_A_RANGE: Interpretation = Interpretation {
+    id: "flash-windows-from-both-ends-of-a-range",
+    summary: "With a stated range of viewing distances the area limit holds in the windows of a 10 degree field seen from the nearest distance and in those seen from the farthest, and a frame fails when it fails in any of them. Each window takes an angle, such as the 0.1 degree of WCAG's fine patterns, from its own distance. No window is measured from a distance between the two.",
+    applied_reading: "the windows from the nearest and from the farthest distance",
+    record: "docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md",
+    relied_on: ReliedOn::DistanceRange,
+    lenient: Lenient::NeedsASecondStage(Stage::WindowSearch),
+    applies_to: Findings::FLASHES,
+};
+
 pub(super) const FINE_BALANCED_PATTERNS_DO_NOT_COUNT: Interpretation = Interpretation {
     id: "fine-balanced-patterns-do-not-count",
     summary: "A transition did not count because it lies in no square of 0.1 degree that changes in one direction and the rising and falling transitions within 0.2 degree around it differ by a quarter of their number or less. The limit of a quarter has no published source: with every transition counted the verdict could be a fail.",
@@ -1022,6 +1034,16 @@ pub(super) const PATTERN_COARSE_END_ON_A_16_9_SCREEN: Interpretation = Interpret
     applied_reading: "coarse end on a 16:9 screen turned the other way",
     record: "docs/adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md",
     relied_on: ReliedOn::ScreenDiagonal,
+    lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
+    applies_to: Findings::PATTERNS,
+};
+
+pub(super) const PATTERN_BAND_OVER_A_RANGE_OF_DISTANCES: Interpretation = Interpretation {
+    id: "pattern-band-over-a-range-of-distances",
+    summary: "With a stated range of viewing distances the fine end of the pattern band is taken from the nearest distance and the coarse end from the farthest, so a stripe pair counts when it lies in the band from any distance between the two.",
+    applied_reading: "every distance of the stated range",
+    record: "docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md",
+    relied_on: ReliedOn::DistanceRange,
     lenient: Lenient::NeedsASecondStage(Stage::PatternCheck),
     applies_to: Findings::PATTERNS,
 };
@@ -1271,6 +1293,7 @@ pub(super) const PATTERN_INTERPRETATIONS: &[Interpretation] = &[
     PATTERN_DEFAULT_VIEWING_DISTANCE,
     PATTERN_DISTANCE_AT_A_SIZE_SHOWN_AT,
     PATTERN_COARSE_END_ON_A_16_9_SCREEN,
+    PATTERN_BAND_OVER_A_RANGE_OF_DISTANCES,
     PATTERN_BAND_ENDS_WIDENED,
     PATTERNS_ARE_CHAINS_OF_EDGES,
     PERIODS_MAY_DIFFER_BY_3_8,

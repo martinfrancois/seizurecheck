@@ -791,6 +791,11 @@ fn a_stated_screen_replaces_the_default() {
             "711mm",
             "509x286mm, seen from 711mm, as you stated",
         ),
+        (
+            "509x286mm",
+            "50cm..1.5m",
+            "509x286mm, seen from 50cm..1.5m (500–1500 mm), as you stated",
+        ),
     ] {
         let output = seizurecheck([
             "--no-html",
@@ -946,6 +951,17 @@ const REFUSED_VALUES: &[(&str, &str, &str)] = &[
         "--distance",
         "70x80cm",
         "a distance is one length, such as 70cm",
+    ),
+    (
+        "--distance",
+        "1.5m..50cm",
+        "1.5m..50cm starts at the farther distance; write the nearest first, such as 50cm..1.5m",
+    ),
+    (
+        "--distance",
+        "50cm..",
+        "50cm.. is not a range of distances; write its nearest and its farthest distance, such as \
+         50cm..150cm",
     ),
     (
         "--distance",

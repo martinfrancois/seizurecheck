@@ -561,8 +561,9 @@ pub struct RuleSetResult {
     /// The other windows the area limit was measured in on a stated screen,
     /// in pixels of the frame: the rectangles 10 degrees high with the area
     /// of a 10 degree circle that the rule set also takes for its field, see
-    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
-    /// A failure was measured in [`Self::window`] or in one of these. Empty
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`,
+    /// and for a range of distances every window from the farthest one. A
+    /// failure was measured in [`Self::window`] or in one of these. Empty
     /// without a stated screen.
     pub other_windows: Vec<Window>,
 }

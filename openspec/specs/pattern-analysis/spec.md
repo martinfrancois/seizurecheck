@@ -930,7 +930,7 @@ Under seizurecheck’s interpretation in ADR 0285, a held two-tone panel SHALL c
 Without a stated viewing condition the analysis core SHALL take the fine end of the band from
 3 picture heights of the 1920 by 1080 display and the coarse end from 9 picture heights, so
 that a stripe pair counts when it is between 0.41 and 18.5 cycles per degree from some distance
-between the two. Under a stated viewing condition both ends SHALL come from the stated distance.
+between the two. On a screen seen from one stated distance both ends SHALL come from that distance.
 This is an interpretation, recorded in ADR 0339 for the coarse end and in ADR 0431 for the fine
 end.
 
@@ -995,9 +995,9 @@ end.
 
 A stripe period SHALL carry its cycles per degree where the fine end of the band is taken and,
 where the coarse end comes from another viewing, there as well: the nearest and the farthest
-default distance, or for a screen stated by its diagonal the picture of the video's own shape and
-the 16:9 screen turned the other way. A screen stated by its width and height SHALL give one
-figure.
+distance, of the default or of a stated range, or for a screen stated by its diagonal the picture
+of the video's own shape and the 16:9 screen turned the other way. A screen stated by its width and
+height and seen from one distance SHALL give one figure.
 
 #### Scenario: Stripes of 10 pixels a pair in a 640 by 360 frame
 
@@ -1008,6 +1008,12 @@ figure.
 - **AND** with a screen of 480 by 270 mm stated at 864 mm it has the 2.011 alone
 - **AND** with a screen stated as 24 inches seen from 70 cm it is 1.472 cycles per degree on the
   picture of the video's shape and 2.616 on the 16:9 screen turned the other way
+
+#### Scenario: Stripes of 10 pixels a pair over a range of distances
+
+- **WHEN** the same stripes are found on a screen of 480 by 270 mm seen from 500 to 864 mm
+- **THEN** the period is 1.164 cycles per degree from the nearest distance and 2.011 from the
+  farthest
 
 ### Requirement: A screen stated by its diagonal takes the coarse end from a 16:9 screen turned the other way
 
@@ -1154,3 +1160,30 @@ this.
   frames, and jump a pixel and back every 15 frames
 - **THEN** the video passes under the four rule sets: across the stripes they lie about 7.8
   pixels apart, finer than the band
+
+### Requirement: The band covers every distance of a stated range
+
+Under a stated range of distances the analysis core SHALL take the fine end of the band from the
+nearest distance and the coarse end from the farthest, so that a stripe pair counts when it is
+between 0.41 and 18.5 cycles per degree from some distance of the range. For a screen stated by its
+diagonal the coarse end SHALL come from the farthest distance on the 16:9 screen turned the other
+way. This is an interpretation, recorded in ADR 0590.
+
+#### Scenario: A pattern found only between the two ends
+
+- **WHEN** still upright black and white stripes of 20 pixels a pair fill a 1920 by 1080 frame for
+  16 frames, on a screen of 480 by 270 mm
+- **THEN** ITU-R, Ofcom, ISO and NHK/JBA each pass from 100 mm and from 6 m
+- **AND** each fails over the range from 100 mm to 6 m, and from 1 m alone
+
+#### Scenario: The band of a range in pixels
+
+- **WHEN** the band is set up for a 1920 by 1080 frame on a screen of 480 by 270 mm seen from 432
+  to 1728 mm
+- **THEN** it reaches from 417/256 to 75,325/256 pixels a pair, and to 81,505/256 along a scan line
+- **AND** for a diagonal of 685.8 mm seen from 350 to 700 mm it reaches from 272/256 to 43,562/256
+
+#### Scenario: The reading is named
+
+- **WHEN** a pattern is checked under a range of distances
+- **THEN** the result lists `pattern-band-over-a-range-of-distances`

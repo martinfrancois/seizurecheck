@@ -9,7 +9,7 @@
 //! `docs/adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md`.
 
 use seizurecheck_core::viewing_condition::{
-    LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen, ViewingCondition,
+    Distance, LONGEST_LENGTH_MICROMETRES, Length, LengthUnit, Screen, ViewingCondition,
 };
 
 use crate::memory::{GIGABYTE, MEGABYTE};
@@ -332,14 +332,47 @@ pub fn screen(text: &str) -> Result<Screen, String> {
     }
 }
 
-/// Reads `--distance`: one length above 0 and at most 1 km, in whole micrometres.
+/// What joins the two ends of a range of distances, such as `50cm..150cm`.
+const RANGE: &str = "..";
+
+/// Reads `--distance`: one length, or the nearest and the farthest joined by `..`, each with its
+/// own unit, above 0 and at most 1 km, in whole micrometres. Why a range:
+/// `docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`.
 ///
 /// # Errors
 ///
-/// Why `text` is not one, in words for the user, with an example of the right form.
-pub fn distance(text: &str) -> Result<Length, String> {
+/// Why `text` is neither, in words for the user, with an example of the right form.
+pub fn distance(text: &str) -> Result<Distance, String> {
+    let Some((nearest, farthest)) = text.split_once(RANGE) else {
+        return one_distance(text).map(Distance::One);
+    };
+    if nearest.is_empty() || farthest.is_empty() {
+        return Err(format!(
+            "{text} is not a range of distances; write its nearest and its farthest distance, such \
+             as 50cm..150cm"
+        ));
+    }
+    let (nearest, farthest) = (one_distance(nearest)?, one_distance(farthest)?);
+    if farthest.micrometres() == nearest.micrometres() {
+        return Err(format!(
+            "both ends of {text} are the same distance; write it once, such as {}",
+            given(nearest)
+        ));
+    }
+    if farthest.micrometres() < nearest.micrometres() {
+        return Err(format!(
+            "{text} starts at the farther distance; write the nearest first, such as {}{RANGE}{}",
+            given(farthest),
+            given(nearest)
+        ));
+    }
+    Ok(Distance::Range { nearest, farthest })
+}
+
+/// Reads one distance of `--distance`.
+fn one_distance(text: &str) -> Result<Length, String> {
     let form = Form {
-        accepts: |text| distance(text).is_ok(),
+        accepts: |text| one_distance(text).is_ok(),
         units: &LengthUnit::ALL,
         example: "70cm",
         example_of_one: Some("cm"),
@@ -511,6 +544,16 @@ pub(crate) fn given(length: Length) -> String {
     format!("{}{}", number(length), length.unit().symbol())
 }
 
+/// `distance` as it was given, such as `70cm` or `50cm..150cm`.
+pub(crate) fn given_distance(distance: Distance) -> String {
+    match distance {
+        Distance::One(distance) => given(distance),
+        Distance::Range { nearest, farthest } => {
+            format!("{}{RANGE}{}", given(nearest), given(farthest))
+        }
+    }
+}
+
 /// The number of `length` in its unit, as [`given`] writes it without the symbol.
 pub(crate) fn number(length: Length) -> String {
     exact(length.micrometres(), length.unit().micrometres())
@@ -541,9 +584,9 @@ fn exact(numerator: u64, denominator: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use seizurecheck_core::viewing_condition::{Length, LengthUnit, Screen};
+    use seizurecheck_core::viewing_condition::{Distance, Length, LengthUnit, Screen};
 
-    use super::{distance, given, memory, screen};
+    use super::{distance, given_distance, memory, screen};
 
     fn micrometres(length: Length) -> (u64, LengthUnit) {
         (length.micrometres(), length.unit())
@@ -570,7 +613,80 @@ mod tests {
                 (1_000_000, LengthUnit::Metre),
             ),
         ] {
-            assert_eq!(distance(text).map(micrometres), Ok(expected), "{text}");
+            assert_eq!(
+                distance(text).map(|distance| (
+                    micrometres(distance.nearest()),
+                    distance.farthest_of_a_range()
+                )),
+                Ok((expected, None)),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_range_of_distances_takes_a_unit_at_each_end() {
+        let Ok(Distance::Range { nearest, farthest }) = distance("50.5cm..1.5m") else {
+            panic!("a range");
+        };
+        assert_eq!(micrometres(nearest), (505_000, LengthUnit::Centimetre));
+        assert_eq!(micrometres(farthest), (1_500_000, LengthUnit::Metre));
+    }
+
+    #[test]
+    fn a_range_of_distances_with_a_mistake_is_refused_with_an_example() {
+        for (text, reason) in [
+            (
+                "50..150cm",
+                "50 has no unit; write one of mm, cm, m or in right after the number, such as 50cm",
+            ),
+            (
+                "50cm..150",
+                "150 has no unit; write one of mm, cm, m or in right after the number, such as \
+                 150cm",
+            ),
+            (
+                "50cm..",
+                "50cm.. is not a range of distances; write its nearest and its farthest distance, \
+                 such as 50cm..150cm",
+            ),
+            (
+                "..150cm",
+                "..150cm is not a range of distances; write its nearest and its farthest \
+                 distance, such as 50cm..150cm",
+            ),
+            (
+                "1.5m..50cm",
+                "1.5m..50cm starts at the farther distance; write the nearest first, such as \
+                 50cm..1.5m",
+            ),
+            (
+                "70cm..0.7m",
+                "both ends of 70cm..0.7m are the same distance; write it once, such as 70cm",
+            ),
+            (
+                "50cm...150cm",
+                ".150cm is not a number with a unit, such as 70cm",
+            ),
+            (
+                "50cm..100cm..150cm",
+                "100cm..150cm is not a number with a unit, such as 70cm",
+            ),
+            (
+                "50cm-150cm",
+                "50cm-150cm is not a number with a unit, such as 70cm",
+            ),
+            (
+                "50cm .. 150cm",
+                "write the unit right after the number, with no space, such as 50cm",
+            ),
+            ("0cm..150cm", "0cm: a length must be above 0, such as 70cm"),
+            (
+                "50cm..1001m",
+                "1001m is longer than 1000m, the longest length seizurecheck reads",
+            ),
+        ] {
+            assert_eq!(distance(text).err().as_deref(), Some(reason), "{text}");
         }
     }
 
@@ -831,10 +947,24 @@ mod tests {
             "23.125in",
             "0.005in",
         ] {
-            assert_eq!(distance(text).map(given).as_deref(), Ok(text), "{text}");
+            assert_eq!(
+                distance(text).map(given_distance).as_deref(),
+                Ok(text),
+                "{text}"
+            );
         }
         // Zeros that say nothing are left out.
-        assert_eq!(distance("70.0cm").map(given).as_deref(), Ok("70cm"));
-        assert_eq!(distance("070cm").map(given).as_deref(), Ok("70cm"));
+        assert_eq!(
+            distance("70.0cm").map(given_distance).as_deref(),
+            Ok("70cm")
+        );
+        assert_eq!(distance("070cm").map(given_distance).as_deref(), Ok("70cm"));
+        for text in ["50cm..150cm", "0.5m..60in"] {
+            assert_eq!(
+                distance(text).map(given_distance).as_deref(),
+                Ok(text),
+                "{text}"
+            );
+        }
     }
 }
