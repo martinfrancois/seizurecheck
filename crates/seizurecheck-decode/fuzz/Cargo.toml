@@ -3,7 +3,7 @@
 # repository root never build libFuzzer.
 [package]
 name = "seizurecheck-decode-fuzz"
-version = "0.4.0" # x-release-please-version
+version = "0.5.0" # x-release-please-version
 publish = false
 edition = "2024"
 
