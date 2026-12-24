@@ -1529,8 +1529,8 @@ pub(super) struct FastRowMajorQ {
     pub(super) valid_least: u8,
     pub(super) valid_groups: [Vec<bool>; 4],
     /// Groups of columns and diagonals of which the last scan read only the lines between the
-    /// sampled ones, because the sampled lines were known to hold no whole pattern. Empty when
-    /// it read each group whole or not at all.
+    /// sampled ones, because the sampled lines were known to hold no whole pattern. Only for a
+    /// group that is not in `valid_groups`: an entry can stay after the group was read whole.
     pub(super) half_read_groups: [Vec<bool>; 4],
 }
 

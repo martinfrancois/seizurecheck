@@ -4699,8 +4699,8 @@ mod tests {
     /// holds the same bars between two bright states, which only NHK/JBA sees. That line is the
     /// last of a group of 16, so no sampled line. The bars are level and `lines` counts columns,
     /// or upright and it counts rows. Two single dark columns with level bars stand on the
-    /// right, too thin for a pattern. `more` changes the dark bars and leaves the bright line as
-    /// it is.
+    /// right, too thin for a pattern. Without them the scan of one rule set alone gives no map to
+    /// compare. `more` changes the dark bars and leaves the bright line as it is.
     fn bars_with_a_bright_edge(
         (width, height): (usize, usize),
         upright: bool,
