@@ -1096,7 +1096,9 @@ How the work is run:
 - [ADR 0470](adr/0470-a-draft-pull-request-is-checked-on-linux-only.md): a draft pull request is
   checked on Linux only
 - [ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md): a release that
-  changes only the version runs no part
+  changes only the version runs no part, narrowed by ADR 0641
+- [ADR 0641](adr/0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md): the own run of a
+  release pull request skips the parts too
 - [ADR 0373](adr/0373-the-hosted-jobs-run-the-checks-in-parts-side-by-side.md): the hosted jobs
   run the checks in parts side by side, and `Check on <os>` passes when every part passed,
   narrowed by ADR 0411 and ADR 0464

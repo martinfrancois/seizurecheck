@@ -128,25 +128,43 @@ numbers, which a release never changes.
    the maintainer holds. It can pass with every entry skipped. Investigate any missing recording
    or failed comparison before merging. Keep the recordings and their
    [pins](reference-set/README.md) off GitHub.
-4. Start CI on the release pull request yourself, because GitHub starts no workflow for a pull
-   request that a workflow opened:
+4. Get the pull request's own CI run to pass. GitHub creates that run and holds it, because a workflow
+   opened the pull request. Until the run has passed, the pull request is blocked, whatever a run by
+   hand says. Read the changes, then approve the run of the current head.
+   `gh pr list --head release-please--branches--main--components--seizurecheck` gives the number:
 
    ```sh
-   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck
+   head="$(gh pr view <number> --json headRefOid --jq .headRefOid)"
+   gh run list --workflow ci.yml --event pull_request --commit "$head" \
+     --json databaseId,status,conclusion
+   gh api -X POST repos/martinfrancois/seizurecheck/actions/runs/<databaseId>/approve
    ```
 
-   It passes in about a minute when only the version and the changelog changed and a run passed the
-   commit of `main` below on every platform. Otherwise it runs every part, for example after a
-   merge that changed only Markdown
-   ([ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)). When there was
-   no integration pull request, or code reached `main` after the commit of steps 2 and 3, add
-   `-f footage=all` and do both steps on the release pull request's commit. Require all three
-   platform checks to pass.
+   Only a run with the conclusion `action_required` waits for an approval. It passes in about a minute
+   when only the version and the changelog changed and a run passed the commit of `main` below on
+   every platform. Otherwise it runs every part, for example after a merge that changed only Markdown
+   ([ADR 0471](adr/0471-a-release-that-changes-only-the-version-runs-no-part.md),
+   [ADR 0641](adr/0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md)).
+
+   When there was no integration pull request, or code reached `main` after the commit of steps 2
+   and 3, also do both steps on the release pull request's commit. Start its footage run by hand:
+
+   ```sh
+   gh workflow run ci.yml --ref release-please--branches--main--components--seizurecheck -f footage=all
+   ```
+
+   Wait for both runs, and open the footage run itself to read its result. The pull request doesn't
+   show it reliably, so it can look ready while that run is still going or has failed.
 5. Do a dry run of the release build on the branch, see below. Before the first release it is
    required, and [issue 43](https://github.com/martinfrancois/seizurecheck/issues/43) lists what
    it must confirm. After that it is optional.
-6. Check the head again. If it moved, repeat step 4 on the new commit.
-   Merge the release pull request by rebase once martinfrancois has said to release.
+6. Check the head again. If release-please moved it, repeat step 4 on the new commit. If `main` moved
+   and the pull request is behind it, run `gh pr update-branch <number> --rebase`. The new run then
+   starts without an approval and has to pass. If code reached `main` after the commit of steps 2 and
+   3, do both again as step 4 says.
+   Once martinfrancois has said to release, run `gh pr merge <number> --auto --rebase`. It merges when
+   the required checks have passed. An administrator can bypass the ruleset, so never use `--admin` or
+   merge through the API while GitHub shows the pull request as blocked or behind.
    An agent merges it only when he says so in the current task
    ([ADR 0416](adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)).
    The push to `main` runs release-please, which creates a draft release with its tag and calls

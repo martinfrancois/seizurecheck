@@ -6,9 +6,9 @@ name: Release please
 # tag, and the second job calls release.yml to build, check and publish it.
 #
 # The release build is called from here rather than started by the release event, because
-# GitHub starts no workflow for an event that a workflow's own token caused. The same rule means
-# that CI does not run on the release pull request by itself: docs/releasing.md says how to start
-# it. The reasons are in
+# GitHub starts no workflow for an event that a workflow's own token caused. On the release pull
+# request GitHub creates the CI run and holds it: docs/releasing.md says how to approve it. The
+# reasons are in
 # docs/adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md
 
 on:

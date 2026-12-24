@@ -7,8 +7,8 @@ on:
     # `ready_for_review` starts the run on every platform that a draft goes without.
     types: [opened, synchronize, reopened, ready_for_review]
   # On demand for a branch: `gh workflow run ci.yml --ref <branch>` runs all
-  # three platforms there, and the results attach to the branch head, so they
-  # show on its pull request.
+  # three platforms there. The results attach to the branch head. A release pull request whose own
+  # run waits for approval doesn't show them.
   workflow_dispatch:
     inputs:
       # The real footage each platform checks after the other checks, against the verdicts and
@@ -102,11 +102,13 @@ jobs:
 
   version-only:
     # A release pull request changes the version and the changelog alone, on a tree of main that
-    # every platform already passed, so neither its run by hand nor its push to main runs a part. A
-    # run by hand that asks for footage runs everything. See
-    # docs/adr/0471-a-release-that-changes-only-the-version-runs-no-part.md
+    # every platform already passed, so neither its own run, nor its run by hand, nor its push to
+    # main runs a part. A run by hand that asks for footage runs everything. See
+    # docs/adr/0471-a-release-that-changes-only-the-version-runs-no-part.md and
+    # docs/adr/0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md
+    # A pull request onto another branch runs every part, for the reason `docs-only` gives.
     name: Find out whether only the version changed
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') && inputs.footage == 'none'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') && inputs.footage == 'none' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       actions: read
       contents: read
@@ -314,7 +316,7 @@ jobs:
 
       - name: Say that only the version changed
         if: ${{ needs.version-only.outputs.version_only == 'true' }}
-        run: echo "Only the version changed, on a tree that every platform passed. See ADR 0471."
+        run: echo "Only the version changed, on a tree that every platform passed. See ADR 0471 and ADR 0641."
 
       # Every part that `ci/check.sh parts` names must have passed on this platform, in the
       # latest attempt of each job. A part missing from the matrix above fails here too. On a

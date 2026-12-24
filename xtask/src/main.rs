@@ -1199,7 +1199,8 @@ mod tests {
     fn a_release_that_changes_only_the_version_runs_no_part() {
         // The required checks pass without a part and record no tree, so such a run never counts as
         // one that checked the tree. See
-        // docs/adr/0471-a-release-that-changes-only-the-version-runs-no-part.md
+        // docs/adr/0471-a-release-that-changes-only-the-version-runs-no-part.md and
+        // docs/adr/0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md
         let text = fs::read_to_string(repository().join(".github/workflows/ci.yml"))
             .expect("the CI workflow is readable");
         let workflow = &YamlLoader::load_from_str(&text).expect("the workflow is YAML")[0];
@@ -1207,7 +1208,7 @@ mod tests {
         assert_eq!(
             jobs["version-only"]["if"].as_str(),
             Some(
-                "github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') && inputs.footage == 'none'"
+                "github.event_name == 'push' || github.event_name == 'workflow_dispatch' && startsWith(github.ref_name, 'release-please--') && inputs.footage == 'none' || github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') && github.event.pull_request.base.ref == github.event.repository.default_branch && github.event.pull_request.head.repo.full_name == github.repository"
             )
         );
         let skipped = "needs.version-only.outputs.version_only != 'true'";

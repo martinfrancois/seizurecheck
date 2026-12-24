@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A release that changes only the version runs no part
 
+Narrowed by [ADR 0641](0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md): the job that
+finds this out also runs for the release pull request's own run, not only by hand and on the push.
+
 ## Context and Problem Statement
 
 release-please opens a pull request that raises the version of seizurecheck's own packages and writes

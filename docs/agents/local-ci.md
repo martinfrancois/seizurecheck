@@ -227,11 +227,13 @@ The repository is public, so GitHub runs these jobs at no cost:
   draft, and leave it one.
   [ADR 0470](../adr/0470-a-draft-pull-request-is-checked-on-linux-only.md)
 - A release that changes only the version of seizurecheck's own packages and the changelog runs no
-  part, neither when you start the workflow on the release branch nor on the push to `main`
-  (martinfrancois's request of 2026-12-23). `ci/version-only.sh` compares every changed line and
-  asks for a run that passed the commit of `main` below. Anything else runs every part, and so does
-  a run with `footage` set to `harmless` or `all`.
-  [ADR 0471](../adr/0471-a-release-that-changes-only-the-version-runs-no-part.md)
+  part: not in the release pull request's own run, not when you start the workflow on the release
+  branch and not on the push to `main` (martinfrancois's request of 2026-12-23).
+  `ci/version-only.sh` compares every changed line and asks for a run that passed the commit of
+  `main` below. Anything else runs every part, and so does a run with `footage` set to `harmless`
+  or `all`.
+  [ADR 0471](../adr/0471-a-release-that-changes-only-the-version-runs-no-part.md),
+  [ADR 0641](../adr/0641-the-own-run-of-a-release-pull-request-skips-the-parts-too.md)
 - A push to `main` first looks for a run of a pull request, or a run by hand, that passed all
   three platforms on the same tree. `ci/passed-run.sh` finds it through the artifact
   `passed-<os>-<tree>` that each passing `Check on <os>` job saves. When one exists, the push
