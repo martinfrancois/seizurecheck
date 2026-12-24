@@ -608,13 +608,13 @@ impl Mapping<'_> {
     }
 
     /// The transitions that the flash that moves of `failure` may have in one
-    /// second. A relaxed tier allows more, as long as it holds
+    /// second. A relaxed tier allows a luminance flash more, as long as it holds
     /// (`docs/adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md`).
     fn moving_flash_limit(&self, failure: &Failure) -> u32 {
         self.rule_set
             .relaxed_tier
             .map(|tier| tier.transition_limit())
-            .filter(|&limit| failure.transitions > limit)
+            .filter(|&limit| failure.kind == FlashKind::Luminance && failure.transitions > limit)
             .unwrap_or(self.rule_set.luminance_flash.transition_limit())
     }
 
@@ -658,8 +658,8 @@ impl Mapping<'_> {
                 ],
                 self.flash_area(failure)?,
             ),
-            (FlashKind::Luminance, Limit::MovingFlashes) => (
-                report::FailureKind::LuminanceFlash,
+            (FlashKind::Luminance | FlashKind::Red, Limit::MovingFlashes) => (
+                flash_kind(failure.kind),
                 report::Limit::MovingFlashes,
                 vec![transitions(self.moving_flash_limit(failure))?],
                 self.flash_area(failure)?,
@@ -681,12 +681,10 @@ impl Mapping<'_> {
                 Limit::RelaxedFlashes
                 | Limit::RelaxedStrength
                 | Limit::RelaxedDuration { .. }
-                | Limit::SceneChanges
-                | Limit::MovingFlashes,
+                | Limit::SceneChanges,
             ) => {
                 return Err(error(format!(
-                    "a red flash of {} breaks a limit other than the flash limit, which red \
-                     flashes alone have",
+                    "a red flash of {} breaks a limit that red flashes do not have",
                     self.standard()
                 )));
             }

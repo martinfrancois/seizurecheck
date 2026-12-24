@@ -171,6 +171,11 @@ transitions the duration runs between.
 - **WHEN** a failure was found by the count over the whole frame alone
 - **THEN** the JSON report names its limit `moving_flashes`, with the transitions in one second and the area
 
+#### Scenario: A red flash that moves
+
+- **WHEN** the count over the whole frame found a red flash
+- **THEN** the JSON report gives a failure of kind `red_flash` with the limit `moving_flashes`
+
 ### Requirement: End before start is refused
 
 The report SHALL refuse to be written when a failure, a warning or a stretch of the transition

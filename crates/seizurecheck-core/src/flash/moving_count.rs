@@ -79,6 +79,17 @@ impl BandCells {
         }
     }
 
+    /// The `transitions` of a band of whole rows, of `width` pixels each.
+    pub(crate) fn of(width: usize, side: usize, transitions: &[Option<Direction>]) -> Self {
+        let mut cells = CellCounts::empty(width, transitions.len() / width, side);
+        cells.add(width, 0, transitions);
+        Self {
+            rising: pixels_of(&cells.rising),
+            falling: pixels_of(&cells.falling),
+            cells,
+        }
+    }
+
     /// Adds a tile's packed rising/falling bitsets, using `nz_blocks` when present to skip all-zero
     /// 64-pixel blocks and accumulating `(rising, falling)` totals simultaneously.
     pub(crate) fn add_bits_nz(

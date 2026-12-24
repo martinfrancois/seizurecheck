@@ -489,7 +489,12 @@ impl Analyzer {
                 .map(|kind| &kind.spans)
                 .chain(rule.scene.iter().map(|scene| &scene.spans))
                 .chain(rule.tier.iter().flat_map(tier::TierState::failures))
-                .chain(rule.moving_count.iter().map(|moving| &moving.spans))
+                .chain(
+                    rule.moving_counts
+                        .iter()
+                        .flatten()
+                        .map(|moving| &moving.spans),
+                )
         })
     }
 

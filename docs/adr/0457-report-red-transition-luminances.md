@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Report the luminance at each end of a red transition
 
+Narrowed by [ADR 0601](0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md): a red flash that
+moves has a failure of its own now, and that failure gives the luminances of its transition too.
+
 ## Context and Problem Statement
 
 [Issue 426](https://github.com/martinfrancois/seizurecheck/issues/426) gives

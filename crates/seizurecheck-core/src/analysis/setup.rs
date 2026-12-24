@@ -509,7 +509,7 @@ impl Analyzer {
         if let Some(tier) = rule_set.relaxed_tier {
             let red_history = self.tier_red_history(first);
             for state in &mut self.rules[first..] {
-                if let Some(moving) = &mut state.moving_count {
+                if let [Some(moving), _] = &mut state.moving_counts {
                     moving.tier = Some(MovingTierUses::new(tier, red_history));
                 }
                 if state.red_test == RedTest::Own {
@@ -615,13 +615,11 @@ impl Analyzer {
             window,
             pixels,
         );
-        // Each red test has its gradual readings once in each field: the
+        // Each red test is read once in each field, beside the count per pixel: the
         // state that joins for its reading of luminance transitions shares
         // the red test of the state before it.
-        let reads_gradual_red =
-            !reading.joins || reading.red_test == RedTest::Bt709 || reading.other_field;
-        if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| reads_gradual_red)
-        {
+        let reads_red = !reading.joins || reading.red_test == RedTest::Bt709 || reading.other_field;
+        if let Some(cohort_admission) = CohortAdmission::of(admission).filter(|_| reads_red) {
             kinds[1].cohorts = self.gradual_red_cohorts(
                 photometry,
                 rule_set,
@@ -642,9 +640,13 @@ impl Analyzer {
                     numbers,
                 )
             });
-        // The second red test adds no luminance transitions to link.
-        let moving_count = (reading.red_test == RedTest::Own)
-            .then(|| self.moving_count_state(rule_set, numbers, window));
+        // The second red test adds no luminance transitions to link. Each red
+        // test links its own changes, once in each field.
+        let moving_counts = [
+            (reading.red_test == RedTest::Own)
+                .then(|| self.moving_count_state(FlashKind::Luminance, rule_set, numbers, window)),
+            reads_red.then(|| self.moving_count_state(FlashKind::Red, rule_set, numbers, window)),
+        ];
         let evaluated: Vec<_> = rule_set.evaluated().map(|(_, reading)| reading).collect();
         let pattern = rule_set.pattern.filter(|_| !reading.joins).map(|pattern| {
             let detector =
@@ -670,9 +672,9 @@ impl Analyzer {
             kinds,
             tier: None,
             scene,
-            moving_count,
+            moving_counts,
             pattern,
-            extended: extended_states(rule_set, reading, reads_gradual_red, region),
+            extended: extended_states(rule_set, reading, reads_red, region),
             moving,
             evaluated,
             marking: None,
@@ -904,15 +906,21 @@ impl Analyzer {
         }
     }
 
-    /// The state that links the changes of the whole frame, for the flashes
-    /// that move, under the numbers of `rule_set`.
+    /// The state that links the changes of the whole frame, for the flashes of
+    /// `kind` that move, under the numbers of `rule_set`. A red flash is held
+    /// to the limits of a luminance flash, and no relaxed tier allows it more.
     fn moving_count_state(
         &self,
+        kind: FlashKind,
         rule_set: &RuleSet,
         numbers: Numbers,
         window: Option<Window>,
     ) -> MovingCountState {
         let rule = &rule_set.luminance_flash;
+        let (clause, relaxed_tier) = match kind {
+            FlashKind::Luminance => (rule.clause, rule_set.relaxed_tier),
+            FlashKind::Red => (rule_set.red_flash.clause, None),
+        };
         let side = |pixels: u32| usize::try_from(pixels).expect("a frame side fits in usize");
         let changes = |limit: u32| usize::try_from(limit).expect("a limit of a few flashes");
         let moving_rule = MovingRule {
@@ -920,15 +928,14 @@ impl Analyzer {
             area: rule.area,
             region_pixels: window.map_or(frame_pixels(self.frame), Window::field_pixels),
             window: window.map(|window| (side(window.width), side(window.height))),
-            tier: rule_set.relaxed_tier.map(|tier| MovingTier {
+            tier: relaxed_tier.map(|tier| MovingTier {
                 transition_limit: changes(tier.transition_limit()),
                 strength: tier.strength_for(numbers),
             }),
         };
         MovingCountState {
-            clause: rule_set
-                .relaxed_tier
-                .map_or(rule.clause, |tier| tier.clause),
+            kind,
+            clause: relaxed_tier.map_or(clause, |tier| tier.clause),
             merge_interval: rule.merge_interval,
             flashes: MovingFlashes::new(moving_rule, self.frame.width, self.frame.height),
             found: None,
@@ -1078,15 +1085,15 @@ impl Analyzer {
 /// The warnings for extended flashing of the state that takes `reading`: of luminance flashes,
 /// then of red flashes. The state of the second red test has the warning of its red flashes
 /// alone. A state that joins for its reading of luminance transitions shares the red flashes of
-/// the state before it, as it shares the gradual readings, so `reads_gradual_red` is false for
+/// the state before it, as it shares the gradual readings, so `reads_red` is false for
 /// it. The state of another field has no warning.
 fn extended_states(
     rule_set: &RuleSet,
     reading: Reading,
-    reads_gradual_red: bool,
+    reads_red: bool,
     region: u64,
 ) -> [Option<ExtendedFlashingState>; 2] {
-    [reading.red_test == RedTest::Own, reads_gradual_red].map(|judges| {
+    [reading.red_test == RedTest::Own, reads_red].map(|judges| {
         rule_set
             .extended_flashing
             .filter(|_| judges && !reading.other_field)

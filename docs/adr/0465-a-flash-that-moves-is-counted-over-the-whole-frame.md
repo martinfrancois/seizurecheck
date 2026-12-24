@@ -9,7 +9,9 @@ informed: [Future maintainers and coding agents working on this repository]
 # A flash that moves is counted over the whole frame
 
 Narrowed by [ADR 0600](0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md): under the NHK/JBA
-guideline, more than six changes a second pass only within every limit of the relaxed tier.
+guideline, more than six changes a second pass only within every limit of the relaxed tier. Narrowed by
+[ADR 0601](0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md): red transitions are linked too, in a count
+of their own.
 
 ## Context and Problem Statement
 

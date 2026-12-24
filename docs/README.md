@@ -346,7 +346,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0456](adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md): ISO counts short bursts and merges fast flashes
 - [ADR 0048](adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md): red flashes on linear light, counted apart from luminance, narrowed by ADR 0334 and ADR 0457
 - [ADR 0457](adr/0457-report-red-transition-luminances.md) gives the luminances of a red transition
-  and keeps the red test independent of luminance
+  and keeps the red test independent of luminance, narrowed by ADR 0601
 - [ADR 0334](adr/0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md):
   a saturated red has a red share of 0.8 or more in the content's own primaries or in BT.709
   primaries, and the red rule is read under each of the two tests apart, so that a red that
@@ -377,7 +377,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   holds PQ and HLG content that stays at or below 200 cd/m2 to the numbers for SDR content, narrowed by ADR 0325
 - [ADR 0051](adr/0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md): the level and span of the extended-flashing warning, narrowed by ADR 0448 and ADR 0472
 - [ADR 0448](adr/0448-extended-flashing-times-red-flashes-apart-from-luminance-flashes.md):
-  red flashes count toward the extended-flashing warning, timed apart from luminance flashes
+  red flashes count toward the extended-flashing warning, timed apart from luminance flashes, narrowed by ADR 0601
 - [ADR 0472](adr/0472-extended-flashing-counts-small-areas-over-the-count-limit.md):
   flashing over the count limit on more than 1.5% of the frame counts toward the extended-flashing
   warning too
@@ -396,8 +396,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0495](adr/0495-fine-balanced-changes-stay-in-the-count-along-the-motion.md): leaving fine balanced changes out of the count along the motion is not adopted, and neither is the motion limit that the maker of the Harding FPA published in 2004
 - [ADR 0496](adr/0496-no-note-gives-the-share-of-a-failure-that-looks-like-motion.md): a failure doesn't name the share that looks like motion, because a laser grid reads higher than a harmless pan
 - [ADR 0462](adr/0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md): proposes how a flash that moves gets counted. It changes no verdict; superseded by ADR 0465
-- [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits, narrowed by ADR 0600
+- [ADR 0465](adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md): a flash on an object that moves fails when changes that overlap by more than half follow each other over the area and transition limits, narrowed by ADR 0600 and ADR 0601
 - [ADR 0600](adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md): under the NHK/JBA guideline, a flash that moves passes above three flashes a second only while it is gentle, short and without vivid red
+- [ADR 0601](adr/0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md): red transitions of the whole frame are linked in a count of their own, so a flash between a saturated red and an equally bright colour fails when it moves
 - [ADR 0158](adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md): a luminance flash failure says how many of its transitions balance, and names that motion counts as flashing from an eighth on, narrowed by ADR 0166 and ADR 0289
 - [ADR 0165](adr/0165-a-failure-says-which-interpretations-it-rests-on.md): a failure says which interpretations it rests on, for the lenient readings seizurecheck evaluates, and names the ones it does not evaluate, narrowed by ADR 0166, ADR 0355, ADR 0449 and ADR 0453
 - [ADR 0166](adr/0166-report-sentences-name-an-interpretation-by-its-reading.md): a report sentence names an interpretation by the reading seizurecheck applies, with its identifier in parentheses, and the words of the motion note, narrowed by ADR 0289 and ADR 0355
