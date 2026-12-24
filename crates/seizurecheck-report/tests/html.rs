@@ -13,7 +13,7 @@ use seizurecheck_report::{
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
     itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_covered,
-    number, one_to_seven_seconds, still, time, video, wcag,
+    number, one_to_seven_seconds, sharing_an_interpretation, still, time, video, wcag,
 };
 
 fn example() -> Report {
@@ -960,23 +960,7 @@ fn never_calls_a_video_safe() {
 /// many rule sets rest on it.
 #[test]
 fn counts_the_interpretations_the_verdicts_rest_on_once_each() {
-    // WCAG rests on one interpretation of the three of ITU-R and on one of its own: 4 in all.
-    let mut own = itu().interpretations[1].clone();
-    own.id = "an-interpretation-of-wcag-alone".to_owned();
-    let mut shared = wcag();
-    shared.interpretations = vec![itu().interpretations[0].clone(), own];
-
-    let html = Report::new(
-        "0.1.0",
-        input(),
-        video(),
-        default_viewing_condition(),
-        Vec::new(),
-        vec![shared, itu()],
-    )
-    .expect("consistent")
-    .to_html(&[])
-    .expect("no stills");
+    let html = sharing_an_interpretation().to_html(&[]).expect("no stills");
 
     assert!(
         html.contains("The verdicts rest on 4 interpretations, each listed under its rule set."),

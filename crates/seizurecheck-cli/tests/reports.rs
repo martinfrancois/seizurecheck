@@ -2731,6 +2731,8 @@ fn reports_of(directory: &Path, file: &str, options: &[&str]) -> (Value, Option<
 /// lenient verdict was not evaluated.
 fn as_upright(mut report: Value, file: &str) -> Value {
     report["input"] = Value::Null;
+    let interpretations = report["interpretation_count"].as_u64().expect("a count");
+    report["interpretation_count"] = (interpretations - 1).into();
     for entry in report["rule_sets"].as_array_mut().expect("a list") {
         let id = entry["id"].clone();
         let interpretations = entry["interpretations"].as_array_mut().expect("a list");

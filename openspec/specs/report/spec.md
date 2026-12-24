@@ -2031,3 +2031,13 @@ report's flash map SHALL hold the largest number of any measurement.
 
 - **WHEN** a cell has 5 transitions in the frames and 3 in the fields
 - **THEN** the report gives 5 for it
+
+### Requirement: The count of the interpretations
+
+The JSON report SHALL give as `interpretation_count` how many different interpretations its verdicts
+rely on, each counted once however many rule sets list it. It is the number the HTML report prints.
+
+#### Scenario: Two rule sets that share an interpretation
+
+- **WHEN** two rule sets list the same interpretation and each lists one more
+- **THEN** `interpretation_count` is 3
