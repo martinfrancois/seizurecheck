@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A stated field is also a rectangle as tall as the 10 degree circle
 
+Narrowed by [ADR 0574](0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the
+memory estimates count the extra windows.
+
 ## Context and Problem Statement
 
 On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176

@@ -1131,8 +1131,8 @@ the same for every N, in every run and on any number of processors.
 
 Most of the memory the analysis holds is planes of the frame's size, which stay the same however
 long the file is; the times of the frames and the failures found so far add a little with every
-frame. How much it holds depends on the picture size, the selected rule sets, the frame rate and
-how much of the picture flashes.
+frame. How much it holds depends on the picture size, the selected rule sets, the frame rate, whether
+a screen and a distance are stated, and how much of the picture flashes.
 
 Before the analysis starts, seizurecheck makes two estimates and compares them with the memory the
 system has available, or with what a control group of the process allows:
@@ -1152,6 +1152,10 @@ Under all six rule sets, at up to 60 frames per second, in a run that writes a r
 
 [The flash maps](#the-flash-map) are up to 60 bytes per pixel of it, 0.1 GB at 1920 by 1080 and 0.5 GB
 at 3840 by 2160. A run with `--no-html` and without `--json` makes none.
+
+With `--screen` and `--distance`, WCAG 2.3.1 is measured in two 10 degree fields and the Trace
+proposal in three, for a range of distances from both ends, and the estimates count each
+([ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md)).
 
 Each frame per second above 60 adds 4 bytes per pixel to the first estimate and 10 to the second. At
 120 frames per second that is 0.5 and 1.3 GB more at 1920 by 1080, and 2.0 and 5.0 GB more at 3840 by

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A range of distances checks patterns over the range and flashes from its ends
 
+Narrowed by [ADR 0574](0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the
+memory estimates count the extra windows of a stated screen, those from the farthest distance too.
+
 ## Context and Problem Statement
 
 [ADR 0070](0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) states a
