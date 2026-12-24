@@ -4,7 +4,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::bands::{BAND_ROWS, Bands, same};
+use crate::bands::{Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
@@ -14,7 +14,7 @@ use crate::flash::detection::{
     detect_extrema_band_sparse, detect_turns, detect_with_sparse_origins, restore_turns,
 };
 use crate::flash::history::History;
-use crate::flash::moving_count::{CellCounts, cell_side};
+use crate::flash::moving_count::CellCounts;
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{RunStrengths, StrengthBand};
@@ -926,17 +926,19 @@ impl DetectionStage {
         number: FrameNumber,
         width: usize,
         height: usize,
+        bands: &Bands,
     ) -> Option<&CellCounts> {
         if !self.any_transition {
             return None;
         }
         if self.in_cells.as_ref().is_none_or(|(of, _)| *of != number) {
-            let mut cells = CellCounts::empty(width, height, cell_side(width, height));
-            for (band, rows) in self.transitions.chunks(width * BAND_ROWS).enumerate() {
-                if self.band_any.get(band).copied().unwrap_or(true) {
-                    cells.add(width, band * BAND_ROWS, rows);
-                }
-            }
+            let cells = CellCounts::from_transitions(
+                width,
+                height,
+                &self.transitions,
+                &self.band_any,
+                bands,
+            );
             self.in_cells = Some((number, cells));
         }
         self.in_cells.as_ref().map(|(_, cells)| cells)

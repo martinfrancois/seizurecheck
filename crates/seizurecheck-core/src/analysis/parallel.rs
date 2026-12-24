@@ -486,7 +486,7 @@ impl ParallelAnalyzer {
             // cap the number of full-frame scratch buffers on larger machines.
             let pattern_workers = if count >= 16 {
                 (count / 3).clamp(4, 8)
-            } else if count >= 8 {
+            } else if count >= 4 {
                 2
             } else {
                 1

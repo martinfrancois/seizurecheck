@@ -1186,6 +1186,11 @@ impl Analyzer {
     fn count_moving_flashes(&mut self, number: FrameNumber, at: FrameTime) {
         let frame_pixels = frame_pixels(self.frame);
         let FrameSize { width, height } = self.frame;
+        let mut cached_parts: Vec<(
+            usize,
+            crate::flash::moving_count::Finder,
+            Vec<crate::flash::moving_count::Part>,
+        )> = Vec::new();
         for rule in &mut self.rules {
             let Some(moving) = &mut rule.moving_count else {
                 continue;
@@ -1200,11 +1205,31 @@ impl Analyzer {
                     .merge_interval
                     .map_or(number, |span| self.clock.oldest_within(span, Edge::Inside)),
             };
+            let finder = moving.flashes.finder();
             let parts = match moving.found.take() {
                 Some((of, parts)) if of == number => parts,
-                _ => detection
-                    .cells(number, width, height)
-                    .map_or_else(Vec::new, |cells| moving.flashes.finder().find(cells)),
+                _ if !detection.any_transition
+                    || detection.dir_counts.is_some_and(|[r, f]| {
+                        !finder.can_break(r as u64) && !finder.can_break(f as u64)
+                    }) =>
+                {
+                    Vec::new()
+                }
+                _ => {
+                    if let Some((_, _, parts)) =
+                        cached_parts.iter().find(|&&(det_i, prev_finder, _)| {
+                            det_i == index && finder.finds_as(prev_finder)
+                        })
+                    {
+                        parts.clone()
+                    } else {
+                        let found_parts = detection
+                            .cells(number, width, height, &self.bands)
+                            .map_or_else(Vec::new, |cells| finder.find(cells));
+                        cached_parts.push((index, finder, found_parts.clone()));
+                        found_parts
+                    }
+                }
             };
             let found = moving.flashes.record(parts, now);
             let failure = found.map(|area| {

@@ -6294,6 +6294,280 @@ fn scan_row_slice_step8_core_q<const PAIR: bool, const SAMPLE_KIND: u8>(
     }
 }
 
+/// Compacted stride-2 column 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel
+/// (`MODE == 1` even columns `x = 2k`, `MODE == 2` odd columns `x = 2k + 1`).
+/// Gathers 8 live columns per row from a contiguous 15-pixel L1D-hot slice
+/// (`[s[0], s[2], ..., s[14]]`) and runs with 100% live SIMD lanes and zero masking.
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "compacted stride-2 8-lane SSE2 column Tier-1 kernel with zero dead lanes"
+)]
+fn scan_col_step8_stride2_q<const PAIR: bool>(
+    view: PlaneView<'_>,
+    plane_base: usize,
+    plane_stride: usize,
+    strip_q: &[i16],
+    base: usize,
+    strip_stride: usize,
+    first_dx: usize,
+    n_live: usize,
+    lo: &mut [i16],
+    hi: &mut [i16],
+    watch: &mut [u8],
+    lanes: &mut [HotLaneQ],
+    peer_pool: &mut Vec<PeerLaneQ>,
+    peer_used: &mut usize,
+    limits: FastLaneLimitsQ,
+    y_val: usize,
+) {
+    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
+    let c_m1 = limits.change_m1_i16;
+    let dark_q = limits.dark_q;
+    let peer_q = limits.peer_q;
+    let chunks = n_live / 8;
+    let n8 = chunks * 8;
+    let ctx = Step8Ctx {
+        view,
+        plane_base,
+        plane_stride,
+        strip_q,
+        strip_base: base,
+        strip_stride,
+        limits,
+        at0_base: y_val,
+        at0_mode: 0,
+        y_val,
+        lane_stride: 2,
+    };
+    if chunks > 0 {
+        let span = chunks * 16 - 1;
+        let b0 = base + first_dx;
+        let r0s = &strip_q[b0..b0 + span];
+        let r1s = &strip_q[b0 + strip_stride..b0 + strip_stride + span];
+        let r2s = &strip_q[b0 + 2 * strip_stride..b0 + 2 * strip_stride + span];
+        let r3s = &strip_q[b0 + 3 * strip_stride..b0 + 3 * strip_stride + span];
+        let r4s = &strip_q[b0 + 4 * strip_stride..b0 + 4 * strip_stride + span];
+        let r5s = &strip_q[b0 + 5 * strip_stride..b0 + 5 * strip_stride + span];
+        let r6s = &strip_q[b0 + 6 * strip_stride..b0 + 6 * strip_stride + span];
+        let r7s = &strip_q[b0 + 7 * strip_stride..b0 + 7 * strip_stride + span];
+        let los = &mut lo[..n8];
+        let his = &mut hi[..n8];
+        let watchs = &mut watch[..n8];
+        let gather2 = |row: &[i16], d_off: usize| -> [i16; 8] {
+            let s: &[i16; 15] = row[d_off..d_off + 15].try_into().unwrap();
+            [s[0], s[2], s[4], s[6], s[8], s[10], s[12], s[14]]
+        };
+        macro_rules! run_chunks {
+            ($no_dark:expr) => {{
+                for chunk in 0..chunks {
+                    let off = chunk * 8;
+                    let d_off = chunk * 16;
+                    let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
+                    let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
+                    let r0 = gather2(r0s, d_off);
+                    let r1 = gather2(r1s, d_off);
+                    let r2 = gather2(r2s, d_off);
+                    let r3 = gather2(r3s, d_off);
+                    let r4 = gather2(r4s, d_off);
+                    let r5 = gather2(r5s, d_off);
+                    let r6 = gather2(r6s, d_off);
+                    let r7 = gather2(r7s, d_off);
+                    let mut lows = [0_i16; 8];
+                    let mut out_lo = [0_i16; 8];
+                    let mut out_hi = [0_i16; 8];
+                    let mut raw_v = [0_i16; 8];
+                    for k in 0..8 {
+                        let l01 = r0[k].min(r1[k]);
+                        let h01 = r0[k].max(r1[k]);
+                        let l23 = r2[k].min(r3[k]);
+                        let h23 = r2[k].max(r3[k]);
+                        let l45 = r4[k].min(r5[k]);
+                        let h45 = r4[k].max(r5[k]);
+                        let l67 = r6[k].min(r7[k]);
+                        let h67 = r6[k].max(r7[k]);
+                        let l03 = l01.min(l23);
+                        let h03 = h01.max(h23);
+                        let l47 = l45.min(l67);
+                        let h47 = h45.max(h67);
+                        let smin = l03.min(l47);
+                        let smax = h03.max(h47);
+                        let nl = init_lo[k].min(smin);
+                        let nh = init_hi[k].max(smax);
+                        lows[k] = nl;
+                        let is_s1 = init_lo[k] == i16::MAX;
+                        let is_s2 = init_hi[k] == i16::MIN;
+                        out_lo[k] = if is_s1 { i16::MAX } else { nl };
+                        out_hi[k] = if is_s2 { i16::MIN } else { nh };
+                        let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
+                        let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
+                        let c = if $no_dark {
+                            (eff_hi.saturating_sub(c_m1) > eff_lo)
+                                | (h47.saturating_sub(c_m1) > l47)
+                        } else {
+                            ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
+                                | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
+                        };
+                        raw_v[k] = if c { -1_i16 } else { 0_i16 };
+                    }
+                    let mut wake_mask = 0_u32;
+                    if PAIR {
+                        let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
+                        if u64::from_le_bytes(wb) != 0 {
+                            let mut flags = [false; 16];
+                            for k in 0..8 {
+                                flags[k] = (wb[k] & 2) != 0;
+                                flags[8 + k] = (wb[k] & 1) != 0;
+                            }
+                            let packed = pack_16_bools(flags);
+                            let w2 = packed & 0xFF;
+                            let w1 = packed >> 8;
+                            wake_mask = w2;
+                            if w1 != 0 {
+                                let mut le_v = [0_i16; 8];
+                                for k in 0..8 {
+                                    le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
+                                }
+                                wake_mask |= w1 & pack_i16_mask8(&le_v);
+                            }
+                        }
+                    }
+                    let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
+                    let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
+                    *lo8 = out_lo;
+                    *hi8 = out_hi;
+                    if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
+                        let raw_mask = pack_i16_mask8(&raw_v);
+                        let active_mask = raw_mask | wake_mask;
+                        let ilo = init_lo;
+                        let ihi = init_hi;
+                        let rows8 = [&r0, &r1, &r2, &r3, &r4, &r5, &r6, &r7];
+                        let r1_m = raw_mask & raw_mask.wrapping_sub(1);
+                        if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
+                            handle_crossings_1or2_step8_q::<PAIR>(
+                                &ctx,
+                                &rows8,
+                                first_dx + d_off,
+                                active_mask,
+                                &ilo,
+                                &ihi,
+                                lo8,
+                                hi8,
+                                (&mut watchs[off..off + 8]).try_into().unwrap(),
+                                lanes,
+                                peer_pool,
+                                peer_used,
+                            );
+                        } else {
+                            tier2_crossings_step8_q::<PAIR, $no_dark>(
+                                &ctx,
+                                &rows8,
+                                first_dx + d_off,
+                                &ilo,
+                                &ihi,
+                                raw_mask,
+                                wake_mask,
+                                lo8,
+                                hi8,
+                                (&mut watchs[off..off + 8]).try_into().unwrap(),
+                                lanes,
+                                peer_pool,
+                                peer_used,
+                            );
+                        }
+                    }
+                }
+            }};
+        }
+        if no_dark_cap {
+            run_chunks!(true);
+        } else {
+            run_chunks!(false);
+        }
+    }
+    if n8 < n_live {
+        scan_col_step8_stride2_tail_q::<PAIR>(
+            &ctx, first_dx, n8, n_live, lo, hi, watch, lanes, peer_pool, peer_used,
+        );
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "outlined <8-live-column scalar tail keeps scan_col_step8_stride2_q compact in L1I"
+)]
+fn scan_col_step8_stride2_tail_q<const PAIR: bool>(
+    ctx: &Step8Ctx<'_>,
+    first_dx: usize,
+    tail_start: usize,
+    n_live: usize,
+    lo: &mut [i16],
+    hi: &mut [i16],
+    watch: &mut [u8],
+    lanes: &mut [HotLaneQ],
+    peer_pool: &mut Vec<PeerLaneQ>,
+    peer_used: &mut usize,
+) {
+    let strip_q = ctx.strip_q;
+    let strip_stride = ctx.strip_stride;
+    let view = ctx.view;
+    let plane_stride = ctx.plane_stride;
+    let limits = ctx.limits;
+    let at0 = ctx.at0_base;
+    for ci in tail_start..n_live {
+        let idx = first_dx + ci * 2;
+        let lane = &mut lanes[idx];
+        if lane.ambig {
+            continue;
+        }
+        let col_base = ctx.strip_base + idx;
+        let plane_lane_base = ctx.plane_base + idx;
+        let mut prev = if at0 > 0 {
+            view.get_q(plane_lane_base - plane_stride)
+        } else {
+            strip_q[col_base]
+        };
+        for t in 0..8 {
+            let v = strip_q[col_base + t * strip_stride];
+            if PAIR {
+                lane.take_pair(
+                    at0 + t,
+                    v,
+                    prev,
+                    &mut lo[ci],
+                    &mut hi[ci],
+                    &mut watch[ci],
+                    peer_pool,
+                    peer_used,
+                    view,
+                    plane_lane_base + t * plane_stride,
+                    plane_stride,
+                    limits,
+                );
+            } else {
+                lane.take_single(
+                    at0 + t,
+                    v,
+                    prev,
+                    &mut lo[ci],
+                    &mut hi[ci],
+                    view,
+                    plane_lane_base + t * plane_stride,
+                    plane_stride,
+                    limits,
+                );
+            }
+            if lane.ambig {
+                break;
+            }
+            prev = v;
+        }
+    }
+}
+
 /// Compacted stride-3 complement diagonal 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel
 /// (`DIAG_SAMPLE = 4`, `d % 3 == 2` in `COV_COMP`).
 /// Gathers 8 live `d % 3 == 2` pixels per row from a contiguous 22-pixel L1D-hot slice
@@ -6860,6 +7134,9 @@ fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
             };
             fail |= if ok { 0 } else { -1 };
         }
+        if fail != 0 {
+            break;
+        }
     }
     if fail == 0 {
         for (&l, &h) in lo_rem.iter().zip(hi_rem.iter()) {
@@ -7200,15 +7477,16 @@ fn scan_cd_prologue_q<const PAIR: bool, const MODE: u8>(
                     if !keep_col(x) {
                         continue;
                     }
+                    let ci = if MODE != 0 { x >> 1 } else { x };
                     let v = row_slice[x];
                     if PAIR {
                         col_lanes[x].take_pair(
                             y,
                             v,
                             prev_row[x],
-                            &mut c_lo[x],
-                            &mut c_hi[x],
-                            &mut c_watch[x],
+                            &mut c_lo[ci],
+                            &mut c_hi[ci],
+                            &mut c_watch[ci],
                             peer_pool,
                             peer_used,
                             view,
@@ -7221,8 +7499,8 @@ fn scan_cd_prologue_q<const PAIR: bool, const MODE: u8>(
                             y,
                             v,
                             prev_row[x],
-                            &mut c_lo[x],
-                            &mut c_hi[x],
+                            &mut c_lo[ci],
+                            &mut c_hi[ci],
                             view,
                             y * width + x,
                             width,
@@ -8195,15 +8473,16 @@ fn scan_cd_epilogue_q<const PAIR: bool, const MODE: u8, const ROW_MODE: u8>(
                     if !keep_col(x) {
                         continue;
                     }
+                    let ci = if MODE != 0 { x >> 1 } else { x };
                     let v = row_slice[x];
                     if PAIR {
                         col_lanes[x].take_pair(
                             y,
                             v,
                             prev_row[x],
-                            &mut c_lo[x],
-                            &mut c_hi[x],
-                            &mut c_watch[x],
+                            &mut c_lo[ci],
+                            &mut c_hi[ci],
+                            &mut c_watch[ci],
                             peer_pool,
                             peer_used,
                             view,
@@ -8216,8 +8495,8 @@ fn scan_cd_epilogue_q<const PAIR: bool, const MODE: u8, const ROW_MODE: u8>(
                             y,
                             v,
                             prev_row[x],
-                            &mut c_lo[x],
-                            &mut c_hi[x],
+                            &mut c_lo[ci],
+                            &mut c_hi[ci],
                             view,
                             y * width + x,
                             width,
@@ -8523,7 +8802,14 @@ fn scan_cols_and_diags_q<
         exact_index.clear();
     }
 
-    let (c_lo, c_hi, c_watch) = if MODE == 2 {
+    let compact_col2 = MODE != 0;
+    let col_first_dx = usize::from(MODE == 2);
+    let n_col_2 = if MODE == 1 {
+        width.div_ceil(2)
+    } else {
+        width / 2
+    };
+    let (c_lo, c_hi, c_watch) = if compact_col2 {
         (&mut *comp_col_lo, &mut *comp_col_hi, &mut *comp_col_watch)
     } else {
         (&mut *col_lo, &mut *col_hi, &mut *col_watch)
@@ -8578,34 +8864,55 @@ fn scan_cols_and_diags_q<
     }
 
     if do_cols {
-        c_lo.resize(width, i16::MIN);
-        c_hi.resize(width, i16::MAX);
-        if MODE != 0 {
-            c_lo[..width].fill(i16::MIN);
-            c_hi[..width].fill(i16::MAX);
-        }
-        c_watch.resize(width, 0);
-        if !preserve_existing {
-            c_watch[..width].fill(0);
-        }
         if col_lanes.len() < width {
             col_lanes.resize_with(width, HotLaneQ::default);
         }
-        for (bx, &active) in col_groups.iter().enumerate() {
-            if !active {
-                continue;
-            }
-            let x0 = bx * BAND_ROWS;
-            let x1 = (x0 + BAND_ROWS).min(width);
-            if preserve_existing {
-                c_watch[x0..x1].fill(0);
-            }
-            for x in x0..x1 {
-                if keep_col(x) {
+        if compact_col2 {
+            c_lo.resize(n_col_2, i16::MIN);
+            c_hi.resize(n_col_2, i16::MAX);
+            c_lo[..n_col_2].fill(i16::MIN);
+            c_hi[..n_col_2].fill(i16::MAX);
+            c_watch.resize(n_col_2, 0);
+            c_watch[..n_col_2].fill(0);
+            for (bx, &active) in col_groups.iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let x0 = bx * BAND_ROWS + col_first_dx;
+                let x1 = ((bx + 1) * BAND_ROWS).min(width);
+                let mut x = x0;
+                while x < x1 {
+                    let cx = x >> 1;
                     let v = row0_q[x];
-                    c_lo[x] = v;
-                    c_hi[x] = v;
+                    c_lo[cx] = v;
+                    c_hi[cx] = v;
                     col_lanes[x].reset_if_dirty();
+                    x += 2;
+                }
+            }
+        } else {
+            c_lo.resize(width, i16::MIN);
+            c_hi.resize(width, i16::MAX);
+            c_watch.resize(width, 0);
+            if !preserve_existing {
+                c_watch[..width].fill(0);
+            }
+            for (bx, &active) in col_groups.iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let x0 = bx * BAND_ROWS;
+                let x1 = (x0 + BAND_ROWS).min(width);
+                if preserve_existing {
+                    c_watch[x0..x1].fill(0);
+                }
+                for x in x0..x1 {
+                    if keep_col(x) {
+                        let v = row0_q[x];
+                        c_lo[x] = v;
+                        c_hi[x] = v;
+                        col_lanes[x].reset_if_dirty();
+                    }
                 }
             }
         }
@@ -8992,22 +9299,47 @@ fn scan_cols_and_diags_q<
                     }
                     let x0 = bx * BAND_ROWS;
                     let x1 = (x0 + BAND_ROWS).min(width);
-                    let skip = row_blocks_q.is_some_and(|rb| {
-                        if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
-                            return false;
+                    if compact_col2 {
+                        let cx0 = bx * (BAND_ROWS / 2);
+                        let cx1 = if MODE == 1 { x1.div_ceil(2) } else { x1 >> 1 };
+                        if cx0 >= cx1 {
+                            continue;
                         }
-                        let (bmin_q, bmax_q) = rb[bx];
-                        can_skip_slice_q_preq::<PAIR, false>(
-                            bmin_q,
-                            bmax_q,
-                            &mut c_lo[x0..x1],
-                            &mut c_hi[x0..x1],
-                            &c_watch[x0..x1],
-                            limits,
-                        )
-                    });
-                    if !skip {
-                        col_todo |= 1_u16 << (bx - bx_start);
+                        let skip = row_blocks_q.is_some_and(|rb| {
+                            if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
+                                return false;
+                            }
+                            let (bmin_q, bmax_q) = rb[bx];
+                            can_skip_slice_q_preq::<PAIR, true>(
+                                bmin_q,
+                                bmax_q,
+                                &mut c_lo[cx0..cx1],
+                                &mut c_hi[cx0..cx1],
+                                &c_watch[cx0..cx1],
+                                limits,
+                            )
+                        });
+                        if !skip {
+                            col_todo |= 1_u16 << (bx - bx_start);
+                        }
+                    } else {
+                        let skip = row_blocks_q.is_some_and(|rb| {
+                            if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
+                                return false;
+                            }
+                            let (bmin_q, bmax_q) = rb[bx];
+                            can_skip_slice_q_preq::<PAIR, false>(
+                                bmin_q,
+                                bmax_q,
+                                &mut c_lo[x0..x1],
+                                &mut c_hi[x0..x1],
+                                &c_watch[x0..x1],
+                                limits,
+                            )
+                        });
+                        if !skip {
+                            col_todo |= 1_u16 << (bx - bx_start);
+                        }
                     }
                 }
             }
@@ -9378,26 +9710,51 @@ fn scan_cols_and_diags_q<
                         } else {
                             (tile_q.as_slice(), x0 - tx, TILE_STRIDE)
                         };
-                    scan_row_slice_step8_masked_q::<PAIR, COL_SAMPLE>(
-                        view,
-                        y * width + x0,
-                        width,
-                        src_q,
-                        s_base,
-                        s_stride,
-                        x1 - x0,
-                        &mut c_lo[x0..x1],
-                        &mut c_hi[x0..x1],
-                        &mut c_watch[x0..x1],
-                        &mut col_lanes[x0..x1],
-                        peer_pool,
-                        peer_used,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        0,
-                    );
+                    if compact_col2 {
+                        let cx0 = bx0 * (BAND_ROWS / 2);
+                        let cx1 = if MODE == 1 { x1.div_ceil(2) } else { x1 >> 1 };
+                        if cx0 < cx1 {
+                            scan_col_step8_stride2_q::<PAIR>(
+                                view,
+                                y * width + x0,
+                                width,
+                                src_q,
+                                s_base,
+                                s_stride,
+                                col_first_dx,
+                                cx1 - cx0,
+                                &mut c_lo[cx0..cx1],
+                                &mut c_hi[cx0..cx1],
+                                &mut c_watch[cx0..cx1],
+                                &mut col_lanes[x0..x1],
+                                peer_pool,
+                                peer_used,
+                                limits,
+                                y,
+                            );
+                        }
+                    } else {
+                        scan_row_slice_step8_masked_q::<PAIR, COL_SAMPLE>(
+                            view,
+                            y * width + x0,
+                            width,
+                            src_q,
+                            s_base,
+                            s_stride,
+                            x1 - x0,
+                            &mut c_lo[x0..x1],
+                            &mut c_hi[x0..x1],
+                            &mut c_watch[x0..x1],
+                            &mut col_lanes[x0..x1],
+                            peer_pool,
+                            peer_used,
+                            limits,
+                            y,
+                            0,
+                            y,
+                            0,
+                        );
+                    }
                 }
             }
             if dr_todo != 0 {
@@ -9705,17 +10062,33 @@ fn scan_cols_and_diags_q<
         );
     }
 
-    if MODE == 2 {
-        if do_cols {
-            col_lo.resize(width, 0);
-            col_hi.resize(width, 0);
-            let mut x = 1_usize;
-            while x < width {
-                col_lo[x] = comp_col_lo[x];
-                col_hi[x] = comp_col_hi[x];
-                x += 2;
+    if compact_col2 && do_cols {
+        col_lo.resize(width, 0);
+        col_hi.resize(width, 0);
+        if preserve_existing {
+            for (bx, &active) in col_groups.iter().enumerate() {
+                if !active {
+                    continue;
+                }
+                let x0 = bx * BAND_ROWS + col_first_dx;
+                let x1 = ((bx + 1) * BAND_ROWS).min(width);
+                let mut x = x0;
+                while x < x1 {
+                    let cx = x >> 1;
+                    col_lo[x] = comp_col_lo[cx];
+                    col_hi[x] = comp_col_hi[cx];
+                    x += 2;
+                }
+            }
+        } else {
+            for cx in 0..n_col_2 {
+                let x = (cx << 1) + col_first_dx;
+                col_lo[x] = comp_col_lo[cx];
+                col_hi[x] = comp_col_hi[cx];
             }
         }
+    }
+    if MODE == 2 {
         if compact_diag3 {
             if do_dr {
                 dr_lo.resize(n_diag, 0);

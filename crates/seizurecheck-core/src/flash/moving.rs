@@ -114,6 +114,25 @@ impl Samples {
         }
     }
 
+    /// Reads the luminance of every sample directly from already-measured full-frame luminance
+    /// planes (`row * width + col`), avoiding redundant RGB conversion and photometry lookups.
+    pub(crate) fn read_from_planes(&self, planes: &[Option<&[u32]>]) -> Levels {
+        let width = self.frame.width;
+        Levels {
+            luminance: planes
+                .iter()
+                .map(|plane| {
+                    plane.map_or_default(|lum| {
+                        self.places
+                            .iter()
+                            .map(|&(col, row)| lum[row * width + col])
+                            .collect()
+                    })
+                })
+                .collect(),
+        }
+    }
+
     /// The pixels `samples` samples stand for.
     fn pixels(&self, samples: u64) -> u64 {
         let pixels = u128::from(self.frame_pixels()) * u128::from(samples);
@@ -248,6 +267,18 @@ impl LitArea {
             turned_up: None,
             turned_down: None,
         }
+    }
+
+    /// Whether the first frame has initialized per-sample extrema.
+    pub(crate) fn is_initialized(&self) -> bool {
+        !self.lowest.is_empty()
+    }
+
+    /// Advances a frame whose sample luminances are identical to the previous frame.
+    /// Once initialized, no sample can reach a new extremum or turn on an unchanged frame.
+    pub(crate) fn repeat(&mut self) {
+        self.turned_up = None;
+        self.turned_down = None;
     }
 
     /// Takes the frame `number` with the luminance `levels` of `samples`.
@@ -540,5 +571,59 @@ mod tests {
         assert_eq!(gathered, expected);
         let levels = Levels::from_luminance(vec![gathered]);
         assert_eq!(levels.luminance[0], expected);
+    }
+
+    #[test]
+    fn read_from_planes_and_repeat_match_advance_exactly() {
+        let width = 192_usize;
+        let height = 108_usize;
+        let samples = Samples::of(FrameSize { width, height });
+        let plane0: Vec<u32> = (0..width * height)
+            .map(|i| u32::try_from((i % 200) * 65_536).expect("fits u32"))
+            .collect();
+        let plane1: Vec<u32> = (0..width * height)
+            .map(|i| u32::try_from(((i * 7) % 200) * 65_536).expect("fits u32"))
+            .collect();
+        let levels0 = samples.read_from_planes(&[Some(&plane0), None]);
+        let levels1 = samples.read_from_planes(&[Some(&plane1), None]);
+        assert_eq!(levels0.luminance[1], [] as [u32; 0]);
+        assert_eq!(levels0.luminance[0].len(), samples.count());
+
+        let crit = crate::rule_set::ITU_R_BT1702_3
+            .luminance_flash
+            .critical_difference;
+        let mut fast = LitArea::new(0, crit, 4);
+        let mut ref_area = LitArea::new(0, crit, 4);
+        assert!(!fast.is_initialized());
+        fast.advance(&samples, &levels0, 1);
+        ref_area.advance(&samples, &levels0, 1);
+        assert!(fast.is_initialized());
+
+        // Repeated frame 2: `repeat()` must match `advance(&levels0, 2)` bit-for-bit.
+        fast.repeat();
+        ref_area.advance(&samples, &levels0, 2);
+        assert_eq!(fast.lit, ref_area.lit);
+        assert_eq!(fast.lowest, ref_area.lowest);
+        assert_eq!(fast.highest, ref_area.highest);
+        assert_eq!(fast.can_rise, ref_area.can_rise);
+        assert_eq!(fast.can_fall, ref_area.can_fall);
+        assert_eq!(fast.turns, ref_area.turns);
+        assert_eq!(fast.oldest, ref_area.oldest);
+        assert!(fast.turned_up.is_none() && ref_area.turned_up.is_none());
+        assert!(fast.turned_down.is_none() && ref_area.turned_down.is_none());
+
+        // Changed frame 3, then repeated frame 4.
+        fast.advance(&samples, &levels1, 3);
+        ref_area.advance(&samples, &levels1, 3);
+        assert_eq!(fast.lit, ref_area.lit);
+        assert_eq!(fast.turns, ref_area.turns);
+        fast.repeat();
+        ref_area.advance(&samples, &levels1, 4);
+        assert_eq!(fast.lit, ref_area.lit);
+        assert_eq!(fast.lowest, ref_area.lowest);
+        assert_eq!(fast.highest, ref_area.highest);
+        assert_eq!(fast.turns, ref_area.turns);
+        assert!(fast.turned_up.is_none() && ref_area.turned_up.is_none());
+        assert!(fast.turned_down.is_none() && ref_area.turned_down.is_none());
     }
 }

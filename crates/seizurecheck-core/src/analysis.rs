@@ -1947,10 +1947,7 @@ impl Analyzer {
             self.measure(frame, number, keep_from);
         }
         self.drop_the_sdr_numbers_once_exceeded();
-        let levels = self
-            .levels_of(core::iter::once(frame))
-            .pop()
-            .unwrap_or_default();
+        let levels = self.levels_of_current(frame);
         if self.pass == MeasurementPass::FlashAndBounds && !self.patterns.is_empty() {
             let at = FrameTime {
                 frame: position,
@@ -1983,23 +1980,47 @@ impl Analyzer {
         Ok(())
     }
 
-    /// For each of `frames`, the luminance of the samples the lit areas read.
-    fn levels_of<'a>(&self, frames: impl Iterator<Item = &'a Frame>) -> Vec<Levels> {
+    /// Luminance of the lit-area samples for the newest frame, reusing already-measured
+    /// photometry planes and skipping photometries whose luminance did not change.
+    fn levels_of_current(&self, frame: &Frame) -> Levels {
         let Some(samples) = &self.samples else {
-            return frames.map(|_| Levels::default()).collect();
+            return Levels::default();
         };
-        let photometers: Vec<Option<&Photometer>> = self
-            .photometries
-            .iter()
-            .enumerate()
-            .map(|(index, stage)| {
-                let is_read = self.lit_areas.iter().any(|area| area.photometry == index);
-                is_read.then_some(&*stage.photometer)
+        let frame_px = self.frame.width * self.frame.height;
+        let needed: Vec<bool> = (0..self.photometries.len())
+            .map(|index| {
+                self.lit_areas.iter().any(|area| {
+                    area.photometry == index
+                        && !(self.photometries[index].same_luminance_as_before
+                            && area.is_initialized())
+                })
             })
             .collect();
-        self.bands.run(frames.collect(), |frame| {
+        if !needed.iter().any(|&v| v) {
+            return Levels::default();
+        }
+        let all_planes_ready = self
+            .photometries
+            .iter()
+            .zip(&needed)
+            .all(|(stage, &need)| !need || stage.luminance.now().len() == frame_px);
+        if all_planes_ready {
+            let planes: Vec<Option<&[u32]>> = self
+                .photometries
+                .iter()
+                .zip(&needed)
+                .map(|(stage, &need)| need.then(|| stage.luminance.now()))
+                .collect();
+            samples.read_from_planes(&planes)
+        } else {
+            let photometers: Vec<Option<&Photometer>> = self
+                .photometries
+                .iter()
+                .zip(&needed)
+                .map(|(stage, &need)| need.then_some(&*stage.photometer))
+                .collect();
             samples.measure(frame, &photometers)
-        })
+        }
     }
 
     /// Takes the newest frame, whose samples have the luminance `levels`,
@@ -2009,7 +2030,13 @@ impl Analyzer {
             return;
         };
         for lit_area in &mut self.lit_areas {
-            lit_area.advance(samples, levels, number);
+            if self.photometries[lit_area.photometry].same_luminance_as_before
+                && lit_area.is_initialized()
+            {
+                lit_area.repeat();
+            } else {
+                lit_area.advance(samples, levels, number);
+            }
         }
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         let gate = self.gate;

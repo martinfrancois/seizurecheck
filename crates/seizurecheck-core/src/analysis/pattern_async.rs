@@ -1082,9 +1082,13 @@ impl AsyncPatternBounds {
     pub(super) fn new(max_concurrent: usize, width: usize, bands: Arc<Bands>) -> Self {
         let threads = bands.thread_count();
         let max_concurrent = max_concurrent.max(1);
-        let max_burst = threads
-            .saturating_sub(max_concurrent + 2)
-            .min((threads / 3).max(2));
+        let max_burst = if threads == 4 && max_concurrent == 2 {
+            1
+        } else {
+            threads
+                .saturating_sub(max_concurrent + 2)
+                .min((threads / 3).max(2))
+        };
         // When the analyzer thread blocks inside `take_next_blocking` (no flash work running),
         // let up to `threads - 1` Rayon workers run alongside `caller_scratch` so low-core
         // pools (e.g. 4 threads: 1 steady + 2 burst + 1 caller) keep all cores busy without

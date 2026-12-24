@@ -7887,11 +7887,13 @@ fn filter_nonred_one_soa(
     let mut def_fail = [0_u8; 64];
     let mut any_fast_ok = 0_u8;
     let mut any_def_fail = 0_u8;
+    let mut max_rgb = 0_u8;
     for k in 0..64 {
         let r = r64[k];
         let g = g64[k];
         let bl = b64[k];
         let gb = g.max(bl);
+        max_rgb = max_rgb.max(r.max(gb));
         let q = r_blk[k] & !SHARE_WAS_TURNING_BIT;
         let cur_ge_gb = r >= gb;
         let cur_gt_gb = r > gb;
@@ -7922,10 +7924,6 @@ fn filter_nonred_one_soa(
     let mut ok_mask = ok_fast_mask;
     if lut_mask != 0 {
         if is_dense_u64(lut_mask) {
-            let mut max_rgb = 0_u8;
-            for k in 0..64 {
-                max_rgb = max_rgb.max(r64[k].max(g64[k]).max(b64[k]));
-            }
             let (lo_use, hi_use) = if u16::from(max_rgb) < dark_exact_limit {
                 (band.table, band.table)
             } else {
