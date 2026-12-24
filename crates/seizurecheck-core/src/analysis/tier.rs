@@ -5,6 +5,7 @@ use crate::bands::Bands;
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, FrameNumber};
 use crate::flash::counting::{BatchOverSnap, Bounds, Counter, FlashArea, RunReadings};
+use crate::flash::detection::Direction;
 use crate::flash::tier::RunStrengths;
 use crate::frame::Timestamp;
 use crate::rule_set::{FlashKind, FlashRule, LenientReading, Readings, RelaxedTier, StrengthLimit};
@@ -126,10 +127,6 @@ pub(super) struct RedHistory {
 impl RedHistory {
     /// The first frame of a gradual change must still be in the window.
     /// Sampled changes are dated by the frame on which they are detected.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "hoists gradual-red source dispatch outside the per-pixel band loops"
-    )]
     pub(super) fn record_frame(
         &mut self,
         detections: &[super::stages::RedDetectionStage],
@@ -150,112 +147,57 @@ impl RedHistory {
                 crate::photometry::RedTest::Bt709 => &mut self.bt709,
             };
             bands.resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
-            let band_any = stage.band_any_slice();
+            let any = stage.band_any_slice();
+            let events = &stage.transitions;
+            // Each arm is a loop of its own, so that no pixel asks where its date comes from.
             match &stage.gradual {
-                None => {
-                    for (band, events) in stage.transitions.chunks(size).enumerate() {
-                        if band_any.is_some_and(|active| !active[band]) {
-                            continue;
-                        }
-                        let dst = &mut bands[band];
-                        if dst.dates.is_empty() {
-                            if band_any.is_none() && !events.iter().any(Option::is_some) {
-                                continue;
-                            }
-                            dst.dates.resize(events.len(), 0);
-                        }
-                        let mut any_in_band = false;
-                        for (slot, event) in dst.dates.iter_mut().zip(events) {
-                            if event.is_some() {
-                                *slot = (*slot).max(number);
-                                any_in_band = true;
-                            }
-                        }
-                        if any_in_band {
-                            dst.newest = dst.newest.max(number);
-                        }
-                    }
-                }
+                None => record_dates(bands, events, any, size, |_| number),
                 Some(GradualRed::SingleChannel(legs)) => {
                     let legs = legs.as_slice();
-                    for (band, events) in stage.transitions.chunks(size).enumerate() {
-                        if band_any.is_some_and(|active| !active[band]) {
-                            continue;
-                        }
-                        let dst = &mut bands[band];
-                        if dst.dates.is_empty() {
-                            if band_any.is_none() && !events.iter().any(Option::is_some) {
-                                continue;
-                            }
-                            dst.dates.resize(events.len(), 0);
-                        }
-                        let base = band * size;
-                        let mut newest = dst.newest;
-                        for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate()
-                        {
-                            if event.is_some() {
-                                let date = legs.origin_frame(base + offset);
-                                *slot = (*slot).max(date);
-                                newest = newest.max(date);
-                            }
-                        }
-                        dst.newest = newest;
-                    }
+                    record_dates(bands, events, any, size, |pixel| legs.origin_frame(pixel));
                 }
-                Some(GradualRed::RedShare { states, .. }) => {
-                    if let Some(origins) = states.origins_slice() {
-                        for (band, events) in stage.transitions.chunks(size).enumerate() {
-                            if band_any.is_some_and(|active| !active[band]) {
-                                continue;
-                            }
-                            let dst = &mut bands[band];
-                            if dst.dates.is_empty() {
-                                if band_any.is_none() && !events.iter().any(Option::is_some) {
-                                    continue;
-                                }
-                                dst.dates.resize(events.len(), 0);
-                            }
-                            let band_origins = &origins[band * size..][..events.len()];
-                            let mut newest = dst.newest;
-                            for ((slot, event), &date) in
-                                dst.dates.iter_mut().zip(events).zip(band_origins)
-                            {
-                                if event.is_some() {
-                                    *slot = (*slot).max(date);
-                                    newest = newest.max(date);
-                                }
-                            }
-                            dst.newest = newest;
-                        }
-                    } else {
-                        for (band, events) in stage.transitions.chunks(size).enumerate() {
-                            if band_any.is_some_and(|active| !active[band]) {
-                                continue;
-                            }
-                            let dst = &mut bands[band];
-                            if dst.dates.is_empty() {
-                                if band_any.is_none() && !events.iter().any(Option::is_some) {
-                                    continue;
-                                }
-                                dst.dates.resize(events.len(), 0);
-                            }
-                            let base = band * size;
-                            let mut newest = dst.newest;
-                            for (offset, (slot, event)) in
-                                dst.dates.iter_mut().zip(events).enumerate()
-                            {
-                                if event.is_some() {
-                                    let date = states.origin_frame(base + offset);
-                                    *slot = (*slot).max(date);
-                                    newest = newest.max(date);
-                                }
-                            }
-                            dst.newest = newest;
-                        }
+                Some(GradualRed::RedShare { states, .. }) => match states.origins_slice() {
+                    Some(origins) => record_dates(bands, events, any, size, |pixel| origins[pixel]),
+                    None => {
+                        record_dates(bands, events, any, size, |pixel| states.origin_frame(pixel));
                     }
-                }
+                },
             }
         }
+    }
+}
+
+/// Keeps the newest date of each pixel with a red change in `events`, where `date` gives the date
+/// of a pixel's change. `any` says which bands have a change, if the detector noted it.
+#[inline]
+fn record_dates(
+    bands: &mut [RedBand],
+    events: &[Option<Direction>],
+    any: Option<&[bool]>,
+    size: usize,
+    date: impl Fn(usize) -> FrameNumber,
+) {
+    for (band, events) in events.chunks(size).enumerate() {
+        if any.is_some_and(|active| !active[band]) {
+            continue;
+        }
+        let dst = &mut bands[band];
+        if dst.dates.is_empty() {
+            if any.is_none() && !events.iter().any(Option::is_some) {
+                continue;
+            }
+            dst.dates.resize(events.len(), 0);
+        }
+        let base = band * size;
+        let mut newest = dst.newest;
+        for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate() {
+            if event.is_some() {
+                let date = date(base + offset);
+                *slot = (*slot).max(date);
+                newest = newest.max(date);
+            }
+        }
+        dst.newest = newest;
     }
 }
 
