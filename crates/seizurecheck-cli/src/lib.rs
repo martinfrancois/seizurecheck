@@ -44,6 +44,7 @@
 //! }
 //! ```
 
+mod colours;
 mod decoder;
 mod displays;
 mod mapping;

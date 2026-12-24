@@ -111,6 +111,21 @@ impl fmt::Display for Tags {
     }
 }
 
+impl Tags {
+    /// Whether `other` leaves the same properties unstated.
+    pub(crate) fn state_the_properties_of(self, other: Self) -> bool {
+        let stated = |tags: Self| {
+            [
+                tags.primaries != Tag::Named(color::Primaries::Unspecified),
+                tags.transfer != Tag::Named(color::TransferCharacteristic::Unspecified),
+                tags.space != Tag::Named(color::Space::Unspecified),
+                tags.range != Tag::Named(color::Range::Unspecified),
+            ]
+        };
+        stated(self) == stated(other)
+    }
+}
+
 /// The enumerator of a tag. A number without one is refused as that number.
 fn named<T>(property: ColourProperty, tag: Tag<T>) -> Result<T, DecodeError> {
     match tag {
@@ -497,6 +512,39 @@ mod tests {
         space: Tag::Named(color::Space::BT709),
         range: Tag::Named(color::Range::MPEG),
     };
+
+    #[test]
+    fn tags_state_the_same_properties_where_none_is_open_in_one_alone() {
+        let ntsc = Tags {
+            primaries: Tag::Named(color::Primaries::SMPTE170M),
+            transfer: Tag::Named(color::TransferCharacteristic::SMPTE170M),
+            space: Tag::Named(color::Space::SMPTE170M),
+            range: Tag::Named(color::Range::MPEG),
+        };
+        assert!(ntsc.state_the_properties_of(BT709));
+        assert!(UNTAGGED.state_the_properties_of(UNTAGGED));
+        for open in [
+            Tags {
+                primaries: UNTAGGED.primaries,
+                ..ntsc
+            },
+            Tags {
+                transfer: UNTAGGED.transfer,
+                ..ntsc
+            },
+            Tags {
+                space: UNTAGGED.space,
+                ..ntsc
+            },
+            Tags {
+                range: UNTAGGED.range,
+                ..ntsc
+            },
+        ] {
+            assert!(!open.state_the_properties_of(BT709), "{open}");
+            assert!(!BT709.state_the_properties_of(open), "{open}");
+        }
+    }
 
     /// Why a file whose container states `container` and whose first frame carries `frames` gets
     /// no verdict, if it gets none.

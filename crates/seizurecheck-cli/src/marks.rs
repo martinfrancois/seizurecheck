@@ -58,12 +58,18 @@ pub(super) struct Plan {
 }
 
 /// Plans a mark for each failure that `analysis` found in the frames as decoded, which `entries`
-/// holds in the report's words. `one_display` says whether the file was measured with the light of
+/// holds in the report's words. The report lists `before` failures of each rule set ahead of them.
+/// `one_display` says whether the file was measured with the light of
 /// one display.
-pub(super) fn plan(analysis: &Analysis, entries: &[Entry], one_display: bool) -> Plan {
+pub(super) fn plan(
+    analysis: &Analysis,
+    entries: &[Entry],
+    before: &[usize],
+    one_display: bool,
+) -> Plan {
     let mut marks = Vec::new();
     let mut wanted = Vec::new();
-    for (result, entry) in analysis.results.iter().zip(entries) {
+    for ((result, entry), before) in analysis.results.iter().zip(entries).zip(before) {
         let mut marked = 0;
         for (index, still) in entry.stills.iter().enumerate() {
             let reason = if one_display {
@@ -95,7 +101,7 @@ pub(super) fn plan(analysis: &Analysis, entries: &[Entry], one_display: bool) ->
             };
             marks.push(Mark {
                 rule_set: entry.result.id.clone(),
-                failure: index,
+                failure: before + index,
                 picture: Err(reason),
             });
         }
@@ -199,7 +205,7 @@ fn stretches(mut wanted: Vec<Wanted>, first: Timestamp) -> Vec<Stretch> {
 }
 
 /// `seconds` in ticks of the time base of `at`, rounded up.
-fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
+pub(super) fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
     let ticks = u128::from(seconds.numerator()) * u128::from(at.time_base.denominator());
     let per_second = u128::from(seconds.denominator().get()) * u128::from(at.time_base.numerator());
     i64::try_from(ticks.div_ceil(per_second)).unwrap_or(i64::MAX)

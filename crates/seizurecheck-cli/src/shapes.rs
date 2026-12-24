@@ -157,16 +157,51 @@ fn has_a_window(rule_set: &RuleSet) -> bool {
     matches!(rule_set.luminance_flash.area.region, Region::Window { .. })
 }
 
-/// The entries of both readings, in the order of `rule_sets`.
-pub(crate) fn in_order(rule_sets: &[RuleSet], first: Vec<Entry>, second: &[Entry]) -> Vec<Entry> {
-    let mut entries = first;
-    entries.extend_from_slice(second);
+/// `entries` with those of another reading, in the order of `rule_sets`. Where both measured a rule set,
+/// the other reading had the pictures in other colours, and its failures follow.
+///
+/// # Errors
+///
+/// When the report refuses to combine two results of a rule set.
+pub(crate) fn joined(
+    rule_sets: &[RuleSet],
+    mut entries: Vec<Entry>,
+    other: &[Entry],
+) -> Result<Vec<Entry>, String> {
+    for more in other {
+        let Some(entry) = entries
+            .iter_mut()
+            .find(|entry| entry.result.id == more.result.id)
+        else {
+            entries.push(more.clone());
+            continue;
+        };
+        entry.result = entry
+            .result
+            .clone()
+            .measured_in_other_colours(more.result.clone())
+            .map_err(|error| format!("the report is inconsistent: {error}"))?;
+        entry.stills.extend_from_slice(&more.stills);
+    }
     entries.sort_by_key(|entry| {
         rule_sets
             .iter()
             .position(|rule_set| rule_set.id.as_str() == entry.result.id)
     });
-    entries
+    Ok(entries)
+}
+
+/// How many failures `entries` list for each rule set of `other`.
+pub(crate) fn listed_before(entries: &[Entry], other: &[Entry]) -> Vec<usize> {
+    other
+        .iter()
+        .map(|more| {
+            entries
+                .iter()
+                .find(|entry| entry.result.id == more.result.id)
+                .map_or(0, |entry| entry.result.failures.len())
+        })
+        .collect()
 }
 
 #[cfg(test)]

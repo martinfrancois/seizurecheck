@@ -4,9 +4,8 @@
 //! [`VideoFile`] is the whole interface. Opening a file gives a [`VideoInfo`] with what the
 //! container and the stream say, and iterating gives each frame as a
 //! [`seizurecheck_core::frame::Frame`] with an exact integer timestamp and the colour description
-//! the samples are stored with. The samples are the decoder's own: nothing here converts a
-//! colour. Where the pictures of a video differ in size, the smaller ones are enlarged by repeating
-//! whole columns and rows, and no other size changes.
+//! the samples are stored with. The samples are the decoder's own, but for a video whose picture size or
+//! colours change partway: see [`Options::picture_size`] and [`Options::colours`].
 //!
 //! Decoding is done by FFmpeg, built without encoders and linked into the program. No type of
 //! FFmpeg appears in this interface, and all the unsafe code that calls it is in one private
@@ -71,6 +70,7 @@ mod mpeg_video;
 mod mxf;
 mod orientation;
 mod picture;
+mod picture_colours;
 mod picture_metadata;
 mod picture_profiles;
 mod picture_size;
@@ -99,6 +99,7 @@ pub use info::{
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;
+pub use picture_colours::ColourPart;
 pub use picture_metadata::{DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved};
 pub use picture_size::{PictureSize, PictureSizes};
 pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
