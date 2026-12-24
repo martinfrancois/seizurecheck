@@ -703,6 +703,9 @@ The program:
 - [ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the memory
   estimates count a rule set once for each 10 degree field it measures on a stated screen; narrows
   ADR 0445, ADR 0572 and ADR 0590
+- [ADR 0575](adr/0575-each-rule-set-alone-stays-below-the-second-estimate-at-240-frames-per-second.md): the
+  second memory estimate keeps 10 bytes per pixel for each frame per second above 60, measured under
+  each rule set at 240 frames per second
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input.
 

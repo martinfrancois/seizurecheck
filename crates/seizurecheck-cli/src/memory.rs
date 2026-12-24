@@ -532,6 +532,30 @@ mod tests {
         );
     }
 
+    /// The highest peak of each rule set:
+    /// `docs/adr/0575-each-rule-set-alone-stays-below-the-second-estimate-at-240-frames-per-second.md`.
+    #[test]
+    fn the_second_estimate_covers_the_peaks_measured_at_240_frames_per_second() {
+        const MEBIBYTE: u64 = 1_048_576;
+        for (id, peak) in [
+            ("itu-r-bt1702", 1662),
+            ("ofcom", 1724),
+            ("wcag-2-3-1", 1099),
+            ("iso-9241-391", 1531),
+            ("trace", 764),
+            ("nhk-jba", 1757),
+        ] {
+            let at_most = needed_at_most(1920, 1080, Some(240), &only(id), true);
+            assert!(
+                at_most >= peak * MEBIBYTE,
+                "{id}: {at_most} under {peak} MiB"
+            );
+        }
+        // All six were measured at 1280 by 720.
+        let at_most = needed_at_most(1280, 720, Some(240), &offered_rule_sets(), true);
+        assert!(at_most >= 2273 * MEBIBYTE, "{at_most}");
+    }
+
     #[test]
     fn the_estimate_for_video_that_flashes_over_the_whole_frame_has_its_own_figures() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
