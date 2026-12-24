@@ -1796,6 +1796,131 @@ impl Counter {
         self
     }
 
+    /// What the kept histograms say that a recount of the runs doesn't, or nothing when the
+    /// counter keeps none any more. A block that is not in `detached` of a counter with a
+    /// `parent` has its runs there.
+    #[cfg(test)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one recount in every layout of the rings, held against each histogram"
+    )]
+    pub(crate) fn histogram_error(&self, parent: Option<(&Self, &[Vec<u64>])>) -> Option<String> {
+        if !self.hist_valid {
+            return None;
+        }
+        let from = self.hist_window_from;
+        let band_pixels = self.width as usize * crate::bands::BAND_ROWS;
+        let num_bands = self.pixels.div_ceil(band_pixels);
+        let ring = self.ring;
+        let newest = parent.map_or(0, |(parent, _)| parent.last_recorded_frame);
+        let newest = newest.max(self.last_recorded_frame).max(from);
+        let span = (newest - from) as usize + 1;
+        let mut starts = vec![0_u64; num_bands * ring * span];
+        let mut totals = vec![0_u64; num_bands * ring];
+        let mut paused = 0_u64;
+        for pixel in 0..self.pixels {
+            let (band, in_band) = (pixel / band_pixels, pixel % band_pixels);
+            let block = in_band / RING_BLOCK;
+            let of = match parent {
+                Some((parent, detached))
+                    if (detached[band][block >> 6] >> (block & 63)) & 1 == 0 =>
+                {
+                    parent
+                }
+                _ => self,
+            };
+            if let Some(bits) = of.bs.get(band) {
+                let mask = 1_u64 << (in_band % RING_BLOCK);
+                let runs = (from..=bits.last_now)
+                    .filter(|&frame| bits.starts_at(frame, block) & mask != 0)
+                    .count();
+                for total in &mut totals[band * ring..][..runs.min(ring)] {
+                    *total += 1;
+                }
+                let marked = bits.paused_in_win_mask(block, bits.last_now, from);
+                paused += u64::from(marked & mask != 0);
+                continue;
+            }
+            if of.heads.is_empty() {
+                continue;
+            }
+            let pixel = of.representative(pixel);
+            for place in 0..ring {
+                let run = if place < of.ring {
+                    of.run_at(pixel, place)
+                } else {
+                    let slot = of.heads[pixel];
+                    unpack_run(slot.head, slot.last, place)
+                };
+                if run == Run::NONE || run.frame() < from {
+                    break;
+                }
+                starts[(band * ring + place) * span + (run.frame() - from) as usize] += 1;
+                totals[band * ring + place] += 1;
+                paused += u64::from(run.started_after_a_pause());
+            }
+        }
+        for place in 0..ring {
+            let total: u64 = (0..num_bands).map(|band| totals[band * ring + place]).sum();
+            if self.hist_total[place] != total {
+                return Some(format!(
+                    "place {place}: total {} for {total} pixels",
+                    self.hist_total[place]
+                ));
+            }
+        }
+        if !self.band_hist_total.is_empty() {
+            for (at, &total) in totals.iter().enumerate() {
+                if u64::from(self.band_hist_total[at]) != total {
+                    return Some(format!(
+                        "band {} place {}: total {} for {total} pixels",
+                        at / ring,
+                        at % ring,
+                        self.band_hist_total[at]
+                    ));
+                }
+            }
+        }
+        if self.hist_paused_total < paused {
+            return Some(format!(
+                "{} runs after a pause for {paused}",
+                self.hist_paused_total
+            ));
+        }
+        if !self.bs.is_empty() || parent.is_some_and(|(parent, _)| !parent.bs.is_empty()) {
+            return None;
+        }
+        let mask = self.hist_cap - 1;
+        for age in 0..span {
+            let slot = (from as usize + age) & mask;
+            for place in 0..ring {
+                let of_band = |band: usize| starts[(band * ring + place) * span + age];
+                let count: u64 = (0..num_bands).map(of_band).sum();
+                let kept = self.hist_counts[place * self.hist_cap + slot];
+                if kept != count {
+                    let frame = from as usize + age;
+                    return Some(format!(
+                        "place {place} frame {frame}: {kept} for {count} pixels"
+                    ));
+                }
+                if self.band_hist_counts.is_empty() {
+                    continue;
+                }
+                for band in 0..num_bands {
+                    let at = (band * ring + place) * self.hist_cap + slot;
+                    if u64::from(self.band_hist_counts[at]) != of_band(band) {
+                        return Some(format!(
+                            "band {band} place {place} age {age}: {} for {} pixels",
+                            self.band_hist_counts[at],
+                            of_band(band)
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     fn is_direct(&self, place: usize) -> bool {
         self.direct == 0 || (self.direct & (1 << place)) != 0
     }
@@ -2483,10 +2608,7 @@ impl Counter {
             "leading edges are kept only where no run merges"
         );
         let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
-        let keep_floor = match edge_frames {
-            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
-            None => window_from,
-        };
+        let keep_floor = self.keep_floor(now, window_from);
         let track_hist =
             if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
                 let span = (now - window_from) as usize + 1;
@@ -2611,6 +2733,24 @@ impl Counter {
         self.direct == 1 && self.hist_valid && (self.ring == 7 || self.ring == 11)
     }
 
+    /// Whether the leading edges and the window let this counter record frame `now` in the packed
+    /// `HeadSlot`s. Leading edges closer than some number of frames need older runs once the
+    /// counting window holds fewer frames than that, and the counter then unpacks its runs. A
+    /// merge interval unpacks them too, which the caller has to rule out.
+    pub(crate) fn stays_packed(&self, now: FrameNumber, window_from: FrameNumber) -> bool {
+        self.is_packed_direct_only()
+            && window_from >= self.hist_window_from
+            && self.keep_floor(now, window_from) == window_from
+    }
+
+    /// The oldest frame whose runs matter when frame `now` is recorded.
+    fn keep_floor(&self, now: FrameNumber, window_from: FrameNumber) -> FrameNumber {
+        match self.edges.as_ref().and_then(LeadingEdges::pair_frames) {
+            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
+            None => window_from,
+        }
+    }
+
     /// Whether this counter's 41-frame `spill` extension is valid for zero-rollback historical
     /// batch queries (`direct == 1`, `hist_valid`, `spill_valid`).
     pub(crate) fn is_spill_ready(&self) -> bool {
@@ -2618,6 +2758,12 @@ impl Counter {
             && self.hist_valid
             && self.spill_valid
             && (!self.spill.is_empty() || !self.bs.is_empty())
+    }
+
+    /// Whether the packed runs can answer for the counting window of `target_frame`. An earlier
+    /// frame needs the runs that have left the window since. The newest one doesn't.
+    fn answers_at(&self, target_frame: FrameNumber) -> bool {
+        self.is_spill_ready() || (self.direct == 1 && target_frame >= self.last_recorded_frame)
     }
 
     /// Whether this counter will have a valid 41-frame `spill` extension once allocated.
@@ -2651,11 +2797,18 @@ impl Counter {
         detached: &[u64],
         bands: &Bands,
     ) {
-        if !self.bs.is_empty() && !parent.bs.is_empty() {
+        assert!(
+            self.direct == 1
+                && parent.direct == 1
+                && self.bs.is_empty() == parent.bs.is_empty()
+                && self.heads.is_empty() == parent.heads.is_empty(),
+            "counters share runs only while both keep them packed in the same way"
+        );
+        if !self.bs.is_empty() {
             self.bs[band_idx].sync_attached_blocks_from(&parent.bs[band_idx], detached);
             return;
         }
-        if self.heads.is_empty() || parent.heads.is_empty() {
+        if self.heads.is_empty() {
             return;
         }
         let band_pixels = bands.width() * crate::bands::BAND_ROWS;
@@ -3330,10 +3483,7 @@ impl Counter {
             }
         }
         let edge_frames = self.edges.as_ref().and_then(LeadingEdges::pair_frames);
-        let keep_floor = match edge_frames {
-            Some(frames) => window_from.min(now.saturating_sub(frames).saturating_add(1)),
-            None => window_from,
-        };
+        let keep_floor = self.keep_floor(now, window_from);
         let track_hist =
             if self.hist_valid && now >= window_from && window_from >= self.hist_window_from {
                 let span = (now - window_from) as usize + 1;
@@ -12940,28 +13090,36 @@ impl Counter {
     /// Exact per-pixel predicate answering whether pixel `(x, y)` had at least `runs` runs
     /// inside `[target_wf, target_frame]` under `readings` (`target_frame <= now`), using the
     /// 39-frame `(heads, spill)` arrays for zero-rollback historical `WCAG Phase 1b` evaluation.
-    pub(crate) fn has_runs_at_frame(
-        &self,
+    /// A block that this counter shares with `parent` is read there.
+    pub(crate) fn has_runs_at_frame<'a>(
+        &'a self,
+        parent: Option<(&'a Self, &'a [Vec<u64>])>,
         runs: usize,
         target_frame: FrameNumber,
         target_wf: FrameNumber,
         readings: RunReadings,
-    ) -> impl Fn(usize, usize) -> bool + Sync + '_ {
-        debug_assert!(self.is_spill_ready());
+    ) -> impl Fn(usize, usize) -> bool + Sync + 'a {
+        debug_assert!(self.answers_at(target_frame));
         let place = runs - 1;
         let width = usize::try_from(self.width).expect("width fits usize");
         let band_pixels = width * crate::bands::BAND_ROWS;
         let check_pause = readings.direction_never_expires;
         move |x: usize, y: usize| -> bool {
             let band = y / crate::bands::BAND_ROWS;
-            if self.band_newest[band][place] < target_wf {
-                return false;
-            }
             let local_px = (y - band * crate::bands::BAND_ROWS) * width + x;
             let blk = local_px / RING_BLOCK;
-            if !self.bs.is_empty() {
+            let of = match parent {
+                Some((parent, detached)) if (detached[band][blk >> 6] >> (blk & 63)) & 1 == 0 => {
+                    parent
+                }
+                _ => self,
+            };
+            if of.band_newest[band][place] < target_wf {
+                return false;
+            }
+            if !of.bs.is_empty() {
                 let bit = local_px & 63;
-                let bs = &self.bs[band];
+                let bs = &of.bs[band];
                 let cnt = bs.cnt_at_frame_block(blk, target_frame, target_wf);
                 let active = super::counting_bs::cnt_ge_mask(&cnt, runs);
                 if (active >> bit) & 1 == 0 {
@@ -12976,18 +13134,17 @@ impl Counter {
                 }
                 return (super::counting_bs::cnt_ge_mask(&cnt, runs + 1) >> bit) & 1 != 0;
             }
-            let p = if self.uniform[band][blk] {
+            let p = if of.uniform[band][blk] {
                 band * band_pixels + blk * RING_BLOCK
             } else {
                 y * width + x
             };
-            let sp = if self.spill_active[band][blk] != 0 {
-                self.spill[p]
+            let sp = if of.spill_active[band][blk] != 0 {
+                of.spill[p]
             } else {
                 0
             };
-            let (in_win, paused) =
-                starts_in_win_at_frame(self.heads[p], sp, target_frame, target_wf);
+            let (in_win, paused) = starts_in_win_at_frame(of.heads[p], sp, target_frame, target_wf);
             if in_win == 0 {
                 return false;
             }
@@ -13042,7 +13199,7 @@ impl Counter {
             Option<super::counting_bs::BandDeltaPlan>,
         ),
     ) -> u64 {
-        debug_assert!(self.is_spill_ready());
+        debug_assert!(self.answers_at(target_frame));
         if cand_mask == 0 {
             return 0;
         }

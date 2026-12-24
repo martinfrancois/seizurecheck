@@ -1025,12 +1025,17 @@ impl Analyzer {
         let mut twin_parent_pos: Vec<Option<usize>> = vec![None; batch_counts.len()];
         for (bpos, &ci) in batch_counts.iter().enumerate() {
             let stage = &self.countings[ci];
-            if let Some(pi) = stage.twin_parent
-                && let Some(ppos) = ci_to_batch[pi]
-                && stage.counter.is_packed_direct_only()
-                && self.countings[pi].counter.is_packed_direct_only()
-            {
-                twin_parent_pos[bpos] = Some(ppos);
+            if let Some(pi) = stage.twin_parent {
+                // A pair that shares runs takes a batch together and in one layout, or not at
+                // all.
+                let (counter, parent) = (&stage.counter, &self.countings[pi].counter);
+                if !counter.is_packed_direct_only()
+                    || !parent.is_packed_direct_only()
+                    || counter.can_enable_bitsliced() != parent.can_enable_bitsliced()
+                {
+                    return None;
+                }
+                twin_parent_pos[bpos] = Some(ci_to_batch[pi]?);
             }
         }
 
@@ -12859,6 +12864,17 @@ mod tests {
         for frame in frames {
             direct.push(frame).expect("direct push");
         }
+        let (batched, longest) = run_in_ranges(format, frames, ranges);
+        (direct.finish().expect("direct finish"), batched, longest)
+    }
+
+    /// The analysis of `frames` in batches when they come in `ranges`, with the frames of the
+    /// longest batch in each range. Recounts the runs of every counter after each range.
+    fn run_in_ranges(
+        format: FrameFormat,
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+    ) -> (super::super::Analysis, Vec<usize>) {
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
             ViewingCondition::Default,
@@ -12881,6 +12897,8 @@ mod tests {
                 })
                 .expect("feed");
             longest.push(parallel.primary_mut().max_committed_all6_batch);
+            let error = parallel.primary_mut().histogram_error();
+            assert_eq!(error, None, "after {range:?}");
         }
         parallel.replay_recent(None, |_, _| {});
         for (first, last) in parallel.replay_stretches(None) {
@@ -12888,11 +12906,311 @@ mod tests {
                 parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
             }
         }
-        (
-            direct.finish().expect("direct finish"),
-            parallel.finish(None).expect("finish").expect("resolved"),
-            longest,
-        )
+        let analysis = parallel.finish(None).expect("finish").expect("resolved");
+        (analysis, longest)
+    }
+
+    /// A clip that `seed` alone decides, with the ranges in which its frames come.
+    ///
+    /// It has 100 frames of 64 to 200 by 32 or 48 pixels at 5 to 240 frames per second, with
+    /// even times, uneven times, a slower part or gaps of up to two seconds. The picture has
+    /// cells of 32 pixels: cuts, fades, flashes in grey and in red, and pauses of 26 frames or
+    /// more.
+    fn random_clip(seed: u64) -> (FrameFormat, Vec<Frame>, Vec<std::ops::Range<usize>>, String) {
+        const CELL: usize = 32;
+        const FRAMES: usize = 100;
+        const RATES: [u32; 16] = [
+            5, 7, 8, 9, 10, 12, 15, 24, 25, 30, 50, 60, 100, 120, 144, 240,
+        ];
+        const BLACK: (u8, u8, u8) = (16, 128, 128);
+        // A saturated red, a dimmer one, and one so dark that only some rule sets count it.
+        const REDS: [(u8, u8, u8); 3] = [(81, 90, 240), (55, 105, 190), (24, 122, 140)];
+        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut below = move |limit: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) % limit
+        };
+        let small = |value: u64| u8::try_from(value).expect("8 bits");
+        let index = |value: u64| usize::try_from(value).expect("an index");
+        let (width, height) = (
+            [64, 128, 160, 192, 200][index(below(5))],
+            [32, 48][index(below(2))],
+        );
+        let format = test_format(width, height);
+        let rate = RATES[index(below(16))];
+        let times = ["even", "uneven", "slower", "gaps"][index(below(4))];
+        let time_base = TimeBase::new(1, rate * 12).expect("a rate");
+        let columns = width.div_ceil(CELL);
+        let rows = height.div_ceil(CELL);
+        let mut cells = vec![BLACK; columns * rows];
+        let mut frames = Vec::new();
+        let mut pts = 0;
+        while frames.len() < FRAMES {
+            let scene = below(7);
+            let luma = small(30 + below(200));
+            let tint = [128, 130, 134][index(below(3))];
+            let red = REDS[index(below(3))];
+            let (step, share) = (1 + below(5), 1 + below(3));
+            let lit: Vec<bool> = cells.iter().map(|_| below(share) == 0).collect();
+            let length = match scene {
+                0 => 26 + below(8),
+                1 => 1,
+                _ => 5 + below(30),
+            };
+            for frame in 0..length {
+                let high = frame / step % 2 == 0;
+                match scene {
+                    // A cut to one colour.
+                    1 => cells.fill((luma, 128, tint)),
+                    // A fade of the whole picture, up or down.
+                    2 => cells.iter_mut().for_each(|cell| {
+                        cell.0 = if step % 2 == 0 {
+                            cell.0.saturating_add(6).min(235)
+                        } else {
+                            cell.0.saturating_sub(6).max(16)
+                        };
+                    }),
+                    // Flashes of some cells in grey, or between grey and red.
+                    3..=5 if frame % step == 0 => {
+                        for (cell, _) in cells.iter_mut().zip(&lit).filter(|&(_, &lit)| lit) {
+                            *cell = match (scene, high) {
+                                (3, true) => (luma, 128, tint),
+                                (3, false) => (luma / 3 + 16, 128, tint),
+                                (_, true) => red,
+                                (_, false) => (luma, 128, tint),
+                            };
+                        }
+                    }
+                    // Cells of red that come and go one at a time.
+                    6 if frame % step == 0 => {
+                        let cell = index(below(cells.len() as u64));
+                        cells[cell] = if below(2) == 0 {
+                            red
+                        } else {
+                            (luma, 128, tint)
+                        };
+                    }
+                    // A pause, or a frame between two changes.
+                    _ => {}
+                }
+                frames.push(make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    cells[row / CELL * columns + col / CELL]
+                }));
+                let longer = match times {
+                    "uneven" => below(24),
+                    "slower" if (30..70).contains(&frames.len()) => 24,
+                    "gaps" if below(20) == 0 => below(24 * u64::from(rate)),
+                    _ => 11,
+                };
+                pts += i64::try_from(1 + longer).expect("a time");
+            }
+        }
+        let mut ranges = Vec::new();
+        let mut from = 0;
+        while from < frames.len() {
+            let longest = if below(3) == 0 { 2 } else { 60 };
+            let to = frames.len().min(from + 1 + index(below(longest)));
+            ranges.push(from..to);
+            from = to;
+        }
+        let clip = format!("seed {seed}: {width} by {height}, {rate} fps, {times} times");
+        (format, frames, ranges, clip)
+    }
+
+    /// Analyses `frames` one at a time and recounts the runs of every counter after each.
+    fn recounted(
+        rule_sets: &[crate::rule_set::RuleSet],
+        format: FrameFormat,
+        frames: &[Frame],
+        clip: &str,
+    ) -> super::super::Analysis {
+        let mut analyzer =
+            Analyzer::new(rule_sets, ViewingCondition::Default, format).expect("an analyzer");
+        for (i, frame) in frames.iter().enumerate() {
+            analyzer.push(frame).expect("a frame");
+            assert_eq!(analyzer.histogram_error(), None, "{clip}, frame {i}");
+        }
+        analyzer.finish().expect("a result")
+    }
+
+    /// Holds the results of `frames` against all rule sets together, one at a time and in
+    /// batches when they come in `ranges`, against the result of each rule set alone, and
+    /// recounts the runs of every counter on the way.
+    fn assert_together_as_alone(
+        format: FrameFormat,
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+        clip: &str,
+    ) -> super::super::Analysis {
+        let single = recounted(&RULE_SETS, format, frames, clip);
+        for rule_set in &RULE_SETS {
+            let alone = recounted(std::slice::from_ref(rule_set), format, frames, clip);
+            assert_eq!(
+                single.result(rule_set.id),
+                alone.result(rule_set.id),
+                "{clip}"
+            );
+        }
+        let (batched, _) = run_in_ranges(format, frames, ranges);
+        assert_eq!(batched, single, "{clip}");
+        single
+    }
+
+    #[test]
+    fn each_rule_set_gets_its_own_result_on_random_clips() {
+        // Two clips more: with other code, a batch read an out-of-date copy of shared runs.
+        for seed in (1..=60).chain([2754, 6335]) {
+            let (format, frames, ranges, clip) = random_clip(seed);
+            assert_together_as_alone(format, &frames, &ranges, &clip);
+        }
+    }
+
+    #[test]
+    #[ignore = "the test before it on 6,000 other clips, for a change to counters that share runs"]
+    fn each_rule_set_gets_its_own_result_on_many_random_clips() {
+        let next = std::sync::atomic::AtomicU64::new(1_000);
+        let (failed, verdicts) = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..4)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let (mut failed, mut verdicts) = (Vec::new(), [[0_u32; 2]; 6]);
+                        loop {
+                            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            if seed >= 7_000 {
+                                return (failed, verdicts);
+                            }
+                            let (format, frames, ranges, clip) = random_clip(seed);
+                            let result = std::panic::catch_unwind(|| {
+                                assert_together_as_alone(format, &frames, &ranges, &clip)
+                            });
+                            let Ok(result) = result else {
+                                failed.push(clip);
+                                continue;
+                            };
+                            for (rule_set, count) in RULE_SETS.iter().zip(&mut verdicts) {
+                                let of_rule_set = result.result(rule_set.id).expect("a result");
+                                count[usize::from(of_rule_set.verdict == Verdict::Fail)] += 1;
+                            }
+                        }
+                    })
+                })
+                .collect();
+            let mut all = (Vec::new(), [[0_u32; 2]; 6]);
+            for worker in workers {
+                let (failed, verdicts) = worker.join().expect("a worker");
+                all.0.extend(failed);
+                for (sum, of_worker) in all.1.iter_mut().zip(verdicts) {
+                    sum[0] += of_worker[0];
+                    sum[1] += of_worker[1];
+                }
+            }
+            all
+        });
+        for (rule_set, [passes, fails]) in RULE_SETS.iter().zip(verdicts) {
+            println!("{:?}: {passes} passes, {fails} fails", rule_set.id);
+        }
+        assert!(failed.is_empty(), "{} clips: {failed:#?}", failed.len());
+    }
+
+    #[test]
+    fn a_second_of_fewer_than_nine_frames_gives_each_rule_set_its_own_result() {
+        // Half of the frame changes between grey and red at each of some frames. A second holds
+        // seven or eight frames, in the last two clips only after the fourth frame. Ofcom and
+        // ISO 9241-391 then keep the runs of nine frames, and ITU-R doesn't.
+        let clips = [(7, 3, 7), (8, 2, 8), (100, 3, 12), (100, 7, 6)];
+        for width in [128, 160] {
+            let format = test_format(width, 64);
+            for (rate, first, changes) in clips {
+                let time_base = TimeBase::new(1, rate).expect("a rate");
+                let frames: Vec<Frame> = (0..30)
+                    .map(|frame: i64| {
+                        let pts = match rate {
+                            100 => frame.min(3) * 4 + (frame - 3).max(0) * 13,
+                            _ => frame,
+                        };
+                        let change = (frame - first + 1).clamp(0, changes);
+                        make_ycbcr_frame(format, pts, time_base, |_, col| {
+                            if col >= width / 2 || change % 2 == 0 {
+                                (131, 128, 130)
+                            } else {
+                                (81, 90, 240)
+                            }
+                        })
+                    })
+                    .collect();
+                let clip = format!("width {width}, rate {rate}, {changes} changes from {first}");
+                let result = assert_together_as_alone(format, &frames, &[0..2, 2..30], &clip);
+                if rate == 7 {
+                    for id in [RuleSetId::OfcomAnnex1, RuleSetId::Iso9241_391] {
+                        let verdict = result.result(id).expect("a result").verdict;
+                        assert_eq!(verdict, Verdict::Fail, "{clip}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_red_that_one_rule_set_counts_adds_no_change_to_another() {
+        // The first colour is a red too dark for a change under Ofcom, but not under ITU-R.
+        // Then red and a grey of its luminance take turns, seven changes in all. Those from
+        // frame 7 pass under Ofcom, and those from 10 fail at the seventh change alone. With
+        // the dark red counted too, both verdicts would be the other way round.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        for width in [128, 160] {
+            let format = test_format(width, 64);
+            for (first, step, verdict) in [(7, 3, Verdict::Pass), (10, 4, Verdict::Fail)] {
+                let frames: Vec<Frame> = (0..60)
+                    .map(|pts: i64| {
+                        make_ycbcr_frame(format, pts, time_base, |_, col| {
+                            if col >= width / 2 || pts == 0 {
+                                (16, 128, 128)
+                            } else if pts < 7 {
+                                (24, 122, 140)
+                            } else if pts < first {
+                                (16, 128, 128)
+                            } else if ((pts - first) / step).min(6) % 2 == 0 {
+                                (81, 90, 240)
+                            } else {
+                                (131, 128, 128)
+                            }
+                        })
+                    })
+                    .collect();
+                let clip = format!("width {width}, first change at {first}");
+                let result = assert_together_as_alone(format, &frames, &[0..2, 2..60], &clip);
+                let ofcom = result.result(RuleSetId::OfcomAnnex1).expect("Ofcom");
+                assert_eq!(ofcom.verdict, verdict, "{clip}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_slow_change_that_one_counter_counts_adds_none_to_another() {
+        // Half of the frame gets slowly brighter. The change is complete at frame 14, which
+        // is the first with a colour, and only the counter of slow changes takes it.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        for width in [128, 160] {
+            let format = test_format(width, 64);
+            let frames: Vec<Frame> = (0..60)
+                .map(|pts: i64| {
+                    let slow = u8::try_from(100 + 2 * pts.min(14)).expect("8 bits");
+                    let up = pts >= 20 && ((pts - 20) / 3).min(6) % 2 == 0;
+                    let cr = if pts >= 14 { 130 } else { 128 };
+                    make_ycbcr_frame(format, pts, time_base, |_, col| {
+                        if col >= width / 2 {
+                            (100, 128, cr)
+                        } else {
+                            (if up { slow + 60 } else { slow }, 128, cr)
+                        }
+                    })
+                })
+                .collect();
+            let clip = format!("width {width}");
+            assert_together_as_alone(format, &frames, &[0..15, 15..60], &clip);
+        }
     }
 
     #[test]
