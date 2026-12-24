@@ -33,7 +33,7 @@
 //! - a file with fewer than two frames;
 //! - a file that changes while it is read.
 //!
-//! `seizurecheck_cli::check` applies them all, reads a file with a larger picture again, and is what
+//! `seizurecheck::check` applies them all, reads a file with a larger picture again, and is what
 //! a program calls that wants the verdicts of the command. Why: `docs/adr/0582-one-library-function-checks-a-file.md`.
 //!
 //! The crate replaces FFmpeg's log callback for the whole process, so nothing is printed to

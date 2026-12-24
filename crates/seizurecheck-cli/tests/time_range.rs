@@ -447,7 +447,7 @@ fn an_empty_reversed_or_unreadable_time_range_is_refused() {
         &directory,
         &video,
         &["--from", "3", "--to", "2.9"],
-        "ends before it starts",
+        "seizurecheck: --from and --to: the time range ends before it starts",
     );
     assert_range_not_checked(&directory, &video, &["--from", "1:5"], "is not a time");
     assert_range_not_checked(&directory, &video, &["--to=-1"], "is not a time");
@@ -500,7 +500,7 @@ fn a_timecode_or_frame_the_file_cannot_place_gets_no_verdict() {
         &directory,
         &fixture("timecode-10h-flash.mxf"),
         &["--from", "09:59:59:00"],
-        "the timecode lies before the timecode of the first frame, 10:00:00:00",
+        ": --from and --to: the timecode lies before the timecode of the first frame, 10:00:00:00",
     );
     assert_range_not_checked(
         &directory,
@@ -513,7 +513,7 @@ fn a_timecode_or_frame_the_file_cannot_place_gets_no_verdict() {
         &directory,
         &fixture("h264-vfr.mkv"),
         &["--from", "1f"],
-        "frame rate",
+        ": --from and --to: the time range counts frames",
     );
 }
 

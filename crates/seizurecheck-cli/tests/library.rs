@@ -6,8 +6,8 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use seizurecheck_cli::report::Failure;
-use seizurecheck_cli::{
+use seizurecheck::report::Failure;
+use seizurecheck::{
     CheckOptions, NoVerdict, Progress, RequestedRange, RuleSetId, Verdict, check, check_with,
 };
 use support::{
@@ -22,7 +22,7 @@ fn refusal(file: &Path) -> String {
     let output = seizurecheck_as_given(["--no-html".as_ref(), file.as_os_str()]);
     assert_eq!(error.exit_code(), 2);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(stderr(&output), format!("{error}\n"));
+    assert_eq!(stderr(&output), format!("seizurecheck: {error}\n"));
     error.to_string()
 }
 
@@ -149,11 +149,11 @@ fn a_selection_without_a_rule_set_or_with_one_twice_gets_no_verdict() {
 
     assert_eq!(
         reason(Vec::new()),
-        "seizurecheck: no rule set is selected. Nothing was checked. There is no verdict."
+        "no rule set is selected. Nothing was checked. There is no verdict."
     );
     assert_eq!(
         reason(vec![RuleSetId::Wcag2_3_1; 2]),
-        "seizurecheck: the rule set WCAG 2.3.1 is selected more than once. Nothing was checked. \
+        "the rule set WCAG 2.3.1 is selected more than once. Nothing was checked. \
          There is no verdict."
     );
 }
@@ -178,7 +178,41 @@ fn a_time_range_gives_the_report_of_the_command() {
     assert_eq!(checked.report.to_json(), stdout(&output));
     let refused = |from, to| unfinished(&RequestedRange::between(from, to).expect_err("no range"));
     assert!(refused(Some("noon"), None).contains("noon is not a time"));
-    assert!(refused(Some("2"), Some("1")).contains("--from and --to"));
+    let reversed = refused(Some("2"), Some("1"));
+    assert!(
+        reversed.contains("the time range ends before it starts"),
+        "{reversed}"
+    );
+}
+
+/// A front end has no options, so a message names the setting. The command's own words are in
+/// `cli.rs`.
+#[test]
+fn a_message_names_a_setting_and_no_option_of_the_command() {
+    let path = flashing(&scratch("library-names-settings"));
+    let reason = |set: fn(&mut CheckOptions)| {
+        let mut options = CheckOptions::default();
+        set(&mut options);
+        unfinished(&check(&path, &options).expect_err("no verdict"))
+    };
+
+    let memory = reason(|options| options.memory = Some(1_000_000));
+    let timecode = reason(|options| {
+        options.time_range = RequestedRange::between(Some("10:00:00:00"), None).expect("a range");
+    });
+
+    assert!(
+        memory.contains("the memory limit allows 0.0 GB"),
+        "{memory}"
+    );
+    assert!(
+        timecode.contains("a timecode needs a file that states the timecode of its first frame"),
+        "{timecode}"
+    );
+    for words in [memory, timecode] {
+        assert!(words.starts_with(&path.display().to_string()), "{words}");
+        assert!(!words.contains("--"), "{words}");
+    }
 }
 
 /// Writes other bytes into the file at one step of the check.

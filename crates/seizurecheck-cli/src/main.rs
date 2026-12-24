@@ -17,7 +17,7 @@ use std::io::Write as _;
 use std::panic::{self, UnwindSafe};
 use std::process::ExitCode;
 
-use seizurecheck_cli::EXIT_UNFINISHED;
+use seizurecheck::EXIT_UNFINISHED;
 
 fn main() -> ExitCode {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();

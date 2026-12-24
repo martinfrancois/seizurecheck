@@ -11,6 +11,8 @@
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use sysinfo::{ProcessesToUpdate, System};
 
+use crate::setting_names::SettingNames;
+
 /// Bytes of a megabyte, `MB` in the value of `--memory`.
 pub const MEGABYTE: u64 = 1_000_000;
 
@@ -193,26 +195,30 @@ pub fn fit(
     frames_per_second: Option<u64>,
     rule_sets: &[RuleSet],
     allowed: Allowed,
+    names: SettingNames,
 ) -> Fit {
     let has = match allowed {
-        Allowed::Stated(bytes) => format!("--memory allows {}", gigabytes_down(bytes)),
+        Allowed::Stated(bytes) => {
+            format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
+        }
         Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
     };
+    let fewer = names.fewer_rule_sets();
     let needed = needed(width, height, frames_per_second, rule_sets);
     let at_most = needed_at_most(width, height, frames_per_second, rule_sets);
     if needed > allowed.bytes() {
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
-                "Allow more with --memory, such as --memory {}, or select fewer rule sets with \
-                 --rule-set",
+                "Allow more{}, such as {}, or {fewer}",
+                names
+                    .memory
+                    .map_or_else(String::new, |name| format!(" with {name}")),
                 // The higher estimate, so that the next run does not ask for more again.
-                enough(at_most)
+                names.memory_limit_of(&enough(at_most))
             ),
-            Allowed::Available(_) => {
-                "Check the file on a machine with more memory, close other programs, or select \
-                 fewer rule sets with --rule-set"
-                    .to_owned()
-            }
+            Allowed::Available(_) => format!(
+                "Check the file on a machine with more memory, close other programs, or {fewer}"
+            ),
         };
         return Fit::Short(format!(
             "the analysis of pictures of {width} by {height} pixels needs about {} of memory \
@@ -223,8 +229,11 @@ pub fn fit(
     if at_most > allowed.bytes() {
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
-                "raise the memory limit and --memory with it, such as --memory {}",
-                enough(at_most)
+                "raise the memory limit{}, such as {}",
+                names
+                    .memory
+                    .map_or_else(String::new, |name| format!(" and {name} with it")),
+                names.memory_limit_of(&enough(at_most))
             ),
             Allowed::Available(_) => "close other programs".to_owned(),
         };
@@ -233,7 +242,7 @@ pub fn fit(
              under the selected rule sets, about {} if the video flashes over much of the frame, \
              and {has}. The analysis starts; if memory runs short, the system may end it with no \
              verdict, no report and no message from seizurecheck. To make that less likely, \
-             {remedy}, or select fewer rule sets with --rule-set",
+             {remedy}, or {fewer}",
             gigabytes_up(needed),
             gigabytes_up(at_most)
         ));
@@ -241,7 +250,7 @@ pub fn fit(
     Fit::Enough
 }
 
-/// A value of `--memory` that allows `bytes`: whole gigabytes, as they are easy to type.
+/// A memory limit that allows `bytes`: whole gigabytes, as they are easy to type.
 fn enough(bytes: u64) -> String {
     format!("{}GB", bytes.div_ceil(GIGABYTE))
 }
@@ -267,6 +276,14 @@ mod tests {
 
     use super::{Allowed, Fit, fit, may_hold, needed, needed_at_most};
     use crate::mapping::offered_rule_sets;
+    use crate::setting_names::SettingNames;
+
+    /// The names of the command.
+    const OPTIONS: SettingNames = SettingNames {
+        time_range: Some("--from and --to"),
+        memory: Some("--memory"),
+        rule_sets: Some("--rule-set"),
+    };
 
     fn only(id: &str) -> Vec<RuleSet> {
         offered_rule_sets()
@@ -366,7 +383,16 @@ mod tests {
     fn an_analysis_starts_when_typical_video_fits_and_warns_when_flashing_video_may_not() {
         // WCAG alone at 1920 by 1080 needs 471,040,000 bytes, and up to 740,608,000.
         let rule_sets = only("wcag-2-3-1");
-        let at = |bytes| fit(1920, 1080, None, &rule_sets, Allowed::Available(bytes));
+        let at = |bytes| {
+            fit(
+                1920,
+                1080,
+                None,
+                &rule_sets,
+                Allowed::Available(bytes),
+                OPTIONS,
+            )
+        };
 
         assert!(matches!(at(471_039_999), Fit::Short(_)));
         assert!(matches!(at(471_040_000), Fit::Perhaps(_)));
@@ -379,7 +405,14 @@ mod tests {
         let rule_sets = only("wcag-2-3-1");
 
         assert_eq!(
-            fit(1920, 1080, None, &rule_sets, Allowed::Stated(471_039_999)),
+            fit(
+                1920,
+                1080,
+                None,
+                &rule_sets,
+                Allowed::Stated(471_039_999),
+                OPTIONS
+            ),
             Fit::Short(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
                  under the selected rule sets, and --memory allows 0.4 GB. Allow more with \
@@ -393,7 +426,8 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
-                Allowed::Available(100_000_000)
+                Allowed::Available(100_000_000),
+                OPTIONS
             ),
             Fit::Short(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
@@ -406,11 +440,45 @@ mod tests {
     }
 
     #[test]
+    fn a_library_caller_reads_no_option_of_the_command() {
+        let rule_sets = only("wcag-2-3-1");
+        let names = SettingNames::default();
+        let fit = |allowed| fit(1920, 1080, None, &rule_sets, allowed, names);
+
+        assert_eq!(
+            fit(Allowed::Stated(471_039_999)),
+            Fit::Short(
+                "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
+                 under the selected rule sets, and the memory limit allows 0.4 GB. Allow more, \
+                 such as 1GB, or select fewer rule sets"
+                    .to_owned()
+            )
+        );
+        for allowed in [
+            Allowed::Available(100_000_000),
+            Allowed::Available(600_000_000),
+            Allowed::Stated(500_000_000),
+        ] {
+            let (Fit::Short(words) | Fit::Perhaps(words)) = fit(allowed) else {
+                panic!("{allowed:?} is enough");
+            };
+            assert!(!words.contains("--"), "{words}");
+        }
+    }
+
+    #[test]
     fn the_warning_names_both_needs_what_is_there_and_that_the_system_can_end_the_run() {
         let rule_sets = only("wcag-2-3-1");
 
         assert_eq!(
-            fit(1920, 1080, None, &rule_sets, Allowed::Stated(500_000_000)),
+            fit(
+                1920,
+                1080,
+                None,
+                &rule_sets,
+                Allowed::Stated(500_000_000),
+                OPTIONS
+            ),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
                  under the selected rule sets, about 0.8 GB if the video flashes over much of the \
@@ -427,7 +495,8 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
-                Allowed::Available(600_000_000)
+                Allowed::Available(600_000_000),
+                OPTIONS
             ),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
