@@ -189,6 +189,7 @@ follow:
      --pattern 'ffmpeg-decode-static-*.tar.xz'
    for file in *; do
      gh attestation verify "$file" --repo "$repo" --source-ref "refs/tags/$tag" \
+       --signer-workflow "$repo/.github/workflows/build.yml" \
        && echo "verified: $file" || echo "FAILED: $file"
    done
    cksum --check --ignore-missing checksums.txt   # GNU coreutils 9.8 or newer
@@ -210,7 +211,7 @@ follow:
    archives. Say in the pull request what ran.
 
 The crates `ffmpeg-next` and `ffmpeg-sys-next` must fit the FFmpeg version of the build. The
-release notes of the build say which crate version it was tested with.
+`smoke-test/Cargo.toml` of the helper repository names the crate version the build was tested with.
 
 ### musl's notice
 
