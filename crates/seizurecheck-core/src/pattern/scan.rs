@@ -1366,6 +1366,7 @@ pub(crate) struct BoundLines {
 impl BoundLines {
     pub(super) fn invalidate_rm_q(&mut self) {
         self.rm_q.valid_plane_ptr = 0;
+        self.rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
         self.pair_identical_valid = false;
         self.diag_fine_mask.clear();
         self.rc_weak_mask.clear();
@@ -1525,6 +1526,9 @@ impl BoundLines {
     /// - no scanned lane in any valid group had `ambig == true`,
     /// - when `require_valid_on_weak_mask` is true (`!crit_b_subset_of_a`), no unscanned group
     ///   (`!valid_groups[di][gi]`) intersects Stage 0's weak tile mask,
+    /// - of a group whose sampled lines were known to hold no whole pattern (`half_read_groups`),
+    ///   the lines between them pass the test below too. They can hold a pattern that only one of
+    ///   the two rule sets sees,
     /// - every diverged lane (`peer_idx != u32::MAX`) either has bit-identical `EdgeQ`s and final
     ///   bounds, or emits zero strong runs on BOTH wide and peer (`raw + 1 < 2 * least` or
     ///   `valid_least == least && probed == 1`) AND cannot affect any weak tile read by
@@ -1654,7 +1658,8 @@ impl BoundLines {
             for gi in 0..gcount {
                 let gs = gi * BAND_ROWS;
                 let ge = (gs + BAND_ROWS).min(self.all[di].len());
-                if !self.rm_q.valid_groups[di][gi] {
+                let valid = self.rm_q.valid_groups[di][gi];
+                if !valid {
                     if require_valid_on_weak_mask
                         && dir_mask_has_any
                         && self.all[di][gs..ge]
@@ -1663,9 +1668,19 @@ impl BoundLines {
                     {
                         return false;
                     }
-                    continue;
+                    if !self.rm_q.half_read_groups[di]
+                        .get(gi)
+                        .is_some_and(|&read| read)
+                    {
+                        continue;
+                    }
                 }
                 for line_index in gs..ge {
+                    // The sampled lines of a half read group hold no whole pattern for either rule
+                    // set, and their lanes are of an earlier frame. The lines between them were read.
+                    if !valid && is_sampled_line(dir, line_index, width, height) {
+                        continue;
+                    }
                     let slot = match dir {
                         Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
                         Direction::DownRight => {
@@ -1739,6 +1754,12 @@ impl BoundLines {
             }
         }
         true
+    }
+
+    /// Whether a group of 16 rows that `rm_q` does not hold satisfies `may_hold_a_pattern`.
+    pub(super) fn any_unread_row_group(&self, may_hold_a_pattern: impl Fn(usize) -> bool) -> bool {
+        let groups = &self.rm_q.valid_groups[0];
+        (0..groups.len()).any(|group| !groups[group] && may_hold_a_pattern(group))
     }
 
     pub(super) fn new(width: usize, height: usize) -> Self {
@@ -3761,6 +3782,7 @@ fn compact_planes_impl(
                 let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
                 lines.rm_q.valid_groups[di].clear();
                 lines.rm_q.valid_groups[di].resize(gcount, false);
+                lines.rm_q.half_read_groups[di].clear();
             }
             lines.rm_q.valid_plane_ptr = plane_ptr;
             lines.pair_identical_valid = false;
@@ -10914,6 +10936,12 @@ pub(super) fn covered_union<const N: usize>(
                         cols.iter().zip(&cols_s).map(|(&x, &s)| x && s).collect();
                     rm_q.valid_groups[2] = dr.iter().zip(&dr_s).map(|(&x, &s)| x && s).collect();
                     rm_q.valid_groups[3] = dl.iter().zip(&dl_s).map(|(&x, &s)| x && s).collect();
+                    rm_q.half_read_groups[1] =
+                        cols.iter().zip(&cols_s).map(|(&x, &s)| x && !s).collect();
+                    rm_q.half_read_groups[2] =
+                        dr.iter().zip(&dr_s).map(|(&x, &s)| x && !s).collect();
+                    rm_q.half_read_groups[3] =
+                        dl.iter().zip(&dl_s).map(|(&x, &s)| x && !s).collect();
                     any_row_group_missing_from_rm_q = ub_rows.iter().enumerate().any(|(gi, &u)| {
                         u && !skip.is_some_and(|s| s.full[0][gi]) && !rows_comp[gi]
                     });
@@ -11146,6 +11174,7 @@ pub(super) fn covered_union<const N: usize>(
         rm_q.valid_groups[1].clone_from(&cols);
         rm_q.valid_groups[2].clone_from(&dr);
         rm_q.valid_groups[3].clone_from(&dl);
+        rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
         rows_full_scanned = true;
         full_all4_scanned = true;
         rm_used_q = true;
@@ -12967,6 +12996,7 @@ pub(super) fn covered_union<const N: usize>(
                                     rm_q.valid_groups[1].clone_from(&cols);
                                     rm_q.valid_groups[2].clone_from(&dr);
                                     rm_q.valid_groups[3].clone_from(&dl);
+                                    rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
                                 }
                                 let active_lists = [&cols, &dr, &dl];
                                 let sampled_lists = [&cols_s, &dr_s, &dl_s];

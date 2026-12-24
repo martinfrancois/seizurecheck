@@ -1414,7 +1414,19 @@ pub(crate) fn pre_scan_bound_pair(
                 usize::try_from(band.tile).unwrap_or(usize::MAX),
                 fine_mask.as_slice(),
                 !crit_b_subset_of_a,
-            )
+            ) && !bl.any_unread_row_group(|group| {
+                // Nobody has compared these rows. Bright stripes in them can be a pattern for one
+                // of the two rule sets only.
+                let columns = width.div_ceil(crate::bands::BAND_ROWS);
+                let blocks = &block_ranges[group * columns..(group + 1) * columns];
+                let wider = if crit_b_subset_of_a { crit_a } else { crit_b };
+                let edges = scan::block_row_edge_ub(block_ranges, width, columns, group, wider);
+                blocks
+                    .iter()
+                    .any(|&(_, max)| max >= cutoff.saturating_add(change_units))
+                    && edges + 2 >= 2 * usize::from(least_pairs)
+                    && !skip.is_some_and(|skip| skip.full[0][group])
+            })
         });
         if compact_identical {
             if crit_b_subset_of_a
@@ -4534,35 +4546,51 @@ mod tests {
         (blocks, range)
     }
 
-    #[test]
-    fn nhk_jba_counts_its_own_pattern_when_the_lines_that_differ_did_not_change() {
-        use crate::bands::Bands;
-        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
-        use crate::rule_set::CriticalDifference;
-        use crate::viewing_condition::ViewingCondition;
-
-        let itu_r = CriticalDifference {
+    /// ITU-R BT.1702-3 and NHK/JBA on SDR video. Only NHK/JBA compares two bright stripes.
+    fn itu_r_and_nhk_jba() -> [crate::rule_set::CriticalDifference; 2] {
+        let itu_r = crate::rule_set::CriticalDifference {
             least_change_cd_m2: 20,
             darker_state_below_cd_m2: Some(160),
             bright_state_contrast: None,
         };
-        let nhk_jba = CriticalDifference {
+        let nhk_jba = crate::rule_set::CriticalDifference {
             darker_state_below_cd_m2: None,
             ..itu_r
         };
-        // A tile of this size is too large for the compact planes.
-        let (width, height) = (4096, 1440);
-        let band = crate::pattern::Band::new(ViewingCondition::Default, 4096, 1440);
-        assert!(band.tile > 32);
-        let bands = Bands::new(width);
-        let exceeds = |count: u64| count > 4096 * 1440 / 4;
-        let alone = |picture: &[u32], critical| {
-            let (blocks, range) = block_ranges(picture, width);
+        [itu_r, nhk_jba]
+    }
+
+    /// How [`Scans`] reads a picture: its width, the band of its size, and the area limit.
+    struct Scans {
+        width: usize,
+        band: crate::pattern::Band,
+        limit: u64,
+        sampled: bool,
+    }
+
+    impl Scans {
+        /// Scans of a frame of this size, with a quarter of its pixels as the area limit.
+        fn new(width: u32, height: u32, sampled: bool) -> Self {
+            let viewing_condition = crate::viewing_condition::ViewingCondition::Default;
+            Self {
+                width: usize::try_from(width).expect("small"),
+                band: crate::pattern::Band::new(viewing_condition, width, height),
+                limit: u64::from(width) * u64::from(height) / 4,
+                sampled,
+            }
+        }
+
+        fn alone(
+            &self,
+            picture: &[u32],
+            critical: crate::rule_set::CriticalDifference,
+        ) -> PreScanned {
+            let (blocks, range) = block_ranges(picture, self.width);
             pre_scan_bound_single(
                 &crate::pattern::BoundPlane::Exact(Arc::new(picture.to_vec())),
-                width,
+                self.width,
                 critical,
-                &band,
+                &self.band,
                 6,
                 true,
                 &blocks,
@@ -4571,39 +4599,72 @@ mod tests {
                 false,
                 false,
                 None,
-                &bands,
+                &crate::bands::Bands::new(self.width),
                 &mut PreScanScratch::default(),
-                &exceeds,
+                &|count| count > self.limit,
             )
             .0
-        };
-        let shared = |picture: &[u32], skip: Option<&scan::GroupSkipMasks>| {
-            let (blocks, range) = block_ranges(picture, width);
-            pre_scan_bound_pair(
+        }
+
+        /// One scan for both, with the groups of lines that each finds clean.
+        fn shared(
+            &self,
+            picture: &[u32],
+            [first, second]: [crate::rule_set::CriticalDifference; 2],
+            skip: Option<&scan::GroupSkipMasks>,
+        ) -> ([PreScanned; 2], [scan::StageCleanGroups; 2]) {
+            let (blocks, range) = block_ranges(picture, self.width);
+            let (first, second, first_clean, second_clean) = pre_scan_bound_pair(
                 &crate::pattern::BoundPlane::Exact(Arc::new(picture.to_vec())),
-                width,
-                itu_r,
-                nhk_jba,
-                160 * LUMINANCE_UNITS_PER_CD_M2,
-                &band,
+                self.width,
+                first,
+                second,
+                160 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2,
+                &self.band,
                 6,
                 true,
                 true,
                 &blocks,
                 range,
                 false,
-                false,
+                self.sampled,
                 false,
                 skip,
-                &bands,
+                &crate::bands::Bands::new(self.width),
                 &mut PreScanScratch::default(),
                 false,
-                &exceeds,
+                &|count| count > self.limit,
+            );
+            let clean = [first_clean, second_clean];
+            (
+                [first, second],
+                clean.map(|clean| clean.expect("a scan with known groups")),
             )
-        };
+        }
+
+        /// One scan for both that leaves out what it knows from the frame `before`.
+        fn shared_after(
+            &self,
+            before: &[u32],
+            picture: &[u32],
+            criticals: [crate::rule_set::CriticalDifference; 2],
+        ) -> [PreScanned; 2] {
+            let (_, clean) = self.shared(before, criticals, None);
+            let skip = unchanged_groups(before, picture, self.width, &clean);
+            self.shared(picture, criticals, Some(&skip)).0
+        }
+    }
+
+    #[test]
+    fn nhk_jba_counts_its_own_pattern_when_the_lines_that_differ_did_not_change() {
+        let (width, height) = (4096, 1440);
+        let scans = Scans::new(4096, 1440, false);
+        // A tile of this size is too large for the compact planes.
+        assert!(scans.band.tile > 32);
 
         let picture = crossed_light_bars(width, height);
-        let expected = [itu_r, nhk_jba].map(|critical| marked(&alone(&picture, critical)));
+        let criticals = itu_r_and_nhk_jba();
+        let expected = criticals.map(|critical| marked(&scans.alone(&picture, critical)));
         assert!(
             expected[0].is_some() && expected[1].is_some() && expected[0] != expected[1],
             "the rule sets must differ here"
@@ -4616,14 +4677,88 @@ mod tests {
                 *value += 1;
             }
         }
-        let (_, _, first, second) = shared(&before, None);
-        let clean = [first, second].map(|clean| clean.expect("a scan with known groups"));
-        let skip = unchanged_groups(&before, &picture, width, &clean);
-        for skip in [None, Some(&skip)] {
-            let (first, second, _, _) = shared(&picture, skip);
-            let found = [marked(&first), marked(&second)];
-            assert!(found[0] == expected[0], "ITU-R, skip {}", skip.is_some());
-            assert!(found[1] == expected[1], "NHK/JBA, skip {}", skip.is_some());
+        let results = [
+            (false, scans.shared(&picture, criticals, None).0),
+            (true, scans.shared_after(&before, &picture, criticals)),
+        ];
+        for (skip, found) in results {
+            let found = found.map(|result| marked(&result));
+            assert!(found[0] == expected[0], "ITU-R, skip {skip}");
+            assert!(found[1] == expected[1], "NHK/JBA, skip {skip}");
+        }
+    }
+
+    /// Bars over exactly a quarter of the frame, which both rule sets see. The line before them
+    /// holds the same bars between two bright states, which only NHK/JBA sees. That line is the
+    /// last of a group of 16, so no sampled line. The bars are level and `lines` counts columns,
+    /// or upright and it counts rows. Two single dark columns with level bars stand on the
+    /// right, too thin for a pattern. `more` changes the dark bars and leaves the bright line as
+    /// it is.
+    fn bars_with_a_bright_edge(
+        (width, height): (usize, usize),
+        upright: bool,
+        (first, lines, length): (usize, usize, usize),
+        more: u32,
+    ) -> Vec<u32> {
+        // 15 bars over `length` in the middle of `all`: whether the one at `at` is a light one.
+        let light = |at: usize, all: usize, length: usize| {
+            let at = at.checked_sub((all - length) / 2)?;
+            (at < length).then_some(at / (length / 15) % 2 == 1)
+        };
+        let mut picture = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (line, bar) = if upright {
+                    (y, light(x, width, length))
+                } else {
+                    (x, light(y, height, length))
+                };
+                let alone = (0..2).any(|index| x + 17 + index * 32 == width);
+                let (cd, more) = match (bar, light(y, height, height / 3 * 2)) {
+                    (Some(light), _) if (first..first + lines).contains(&line) => {
+                        (if light { 80 } else { 20 }, more)
+                    }
+                    (Some(light), _) if line + 1 == first => (if light { 190 } else { 166 }, 0),
+                    (_, Some(light)) if alone => (if light { 80 } else { 20 }, more),
+                    _ => (178, 0),
+                };
+                picture.push(cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2 + more);
+            }
+        }
+        picture
+    }
+
+    #[test]
+    fn a_shared_scan_counts_a_bright_edge_between_the_sampled_lines() {
+        let [itu_r, nhk_jba] = itu_r_and_nhk_jba();
+        for (width, height, upright, bars) in [
+            (640, 360, false, (48, 192, 300)),
+            (640, 360, true, (48, 192, 300)),
+            (1920, 1080, false, (96, 640, 810)),
+            (1920, 1080, true, (96, 640, 810)),
+        ] {
+            let scans = Scans::new(width, height, true);
+            assert_eq!((bars.1 * bars.2) as u64, scans.limit);
+            let size = (scans.width, usize::try_from(height).expect("small"));
+            let picture = bars_with_a_bright_edge(size, upright, bars, 0);
+            let before = bars_with_a_bright_edge(size, upright, bars, 1);
+            for criticals in [[itu_r, nhk_jba], [nhk_jba, itu_r]] {
+                let found = scans.shared_after(&before, &picture, criticals);
+                for (critical, found) in criticals.into_iter().zip(found) {
+                    let bright = critical == nhk_jba;
+                    let label = format!(
+                        "{width} x {height}, upright {upright}, NHK/JBA {bright}, first {}",
+                        critical == criticals[0]
+                    );
+                    let expected = marked(&scans.alone(&picture, critical)).expect("a map");
+                    let pixels: u64 = expected
+                        .iter()
+                        .map(|word| u64::from(word.count_ones()))
+                        .sum();
+                    assert_eq!(pixels > scans.limit, bright, "{label}, {pixels} alone");
+                    assert!(marked(&found) == Some(expected), "{label}");
+                }
+            }
         }
     }
 }
