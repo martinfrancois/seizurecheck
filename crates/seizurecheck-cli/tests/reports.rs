@@ -1515,12 +1515,130 @@ fn an_animated_webp_or_avif_with_an_unsupported_icc_profile_gets_no_verdict() {
         (&[(b"rICC", linear)][..], named),
         (
             &[(b"rICC", srgb), (b"prof", srgb)][..],
-            "the image has more than one ICC profile",
+            "the file has more than one ICC profile",
         ),
     ] {
         let avif = dir.join("linear.avif");
         avif_with_colours(&avif, colours);
         assert_refused_because(&avif, reason, &format!("{} colr", colours.len()));
+    }
+}
+
+/// Writes a copy of a video fixture whose sample entry holds a `colr` box for each of `colours`, a type
+/// and its data. The `moov` box of the fixture stands after its pictures, so no place in it changes, and
+/// its first track is the video.
+fn video_with_colours(target: &Path, fixture_name: &str, colours: &[(&[u8; 4], &[u8])]) {
+    /// The version, the flags and the count of an `stsd` box.
+    const BEFORE_THE_ENTRY: usize = 8;
+
+    let mut file = fs::read(fixture(fixture_name)).expect("read the fixture");
+    let size_at = |file: &[u8], at: usize| {
+        u32::from_be_bytes(file[at..at + 4].try_into().expect("four bytes"))
+    };
+    let end_of =
+        |file: &[u8], at: usize| at + usize::try_from(size_at(file, at)).expect("a short box");
+    let mut around = Vec::new();
+    let mut inside = 0..file.len();
+    for kind in [b"moov", b"trak", b"mdia", b"minf", b"stbl", b"stsd"] {
+        let mut at = inside.start;
+        while file[at + 4..at + 8] != *kind {
+            at = end_of(&file, at);
+            assert!(at < inside.end, "no box {}", kind.escape_ascii());
+        }
+        around.push(at);
+        inside = at + 8..end_of(&file, at);
+    }
+    around.push(inside.start + BEFORE_THE_ENTRY);
+    let end_of_entry = end_of(&file, inside.start + BEFORE_THE_ENTRY);
+    let added: Vec<u8> = colours
+        .iter()
+        .flat_map(|(kind, data)| {
+            let length = u32::try_from(12 + data.len()).expect("a short box");
+            [&length.to_be_bytes()[..], b"colr", &kind[..], data].concat()
+        })
+        .collect();
+    let longer = u32::try_from(added.len()).expect("a few boxes");
+    for at in around {
+        let size = size_at(&file, at) + longer;
+        file[at..at + 4].copy_from_slice(&size.to_be_bytes());
+    }
+    file.splice(end_of_entry..end_of_entry, added);
+    fs::write(target, file).expect("write the copy");
+}
+
+/// The matrix and the range of the two files, which hold no colour tags, come from the rule for videos.
+/// The MPEG-2 file states its range.
+#[test]
+fn a_video_is_measured_with_the_colours_of_its_icc_profile() {
+    let dir = scratch("a_video_is_measured_with_the_colours_of_its_icc_profile");
+    for (name, left_out) in [
+        ("times-flash-before-a-repeat.mp4", "matrix and range"),
+        ("timecode-10h-flash.mov", "matrix"),
+    ] {
+        for (chunk, primaries) in [(SRGB_PROFILE, "bt709"), (P3_PROFILE, "smpte432")] {
+            for kind in [b"prof", b"rICC"] {
+                let video = dir.join(name);
+                video_with_colours(&video, name, &[(kind, profile_in(chunk))]);
+                let case = format!("{primaries} in {}, {}", kind.escape_ascii(), name);
+                let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+                let report = json(&output);
+                assert_eq!(
+                    report["video"]["colour"],
+                    serde_json::json!({
+                        "primaries": primaries,
+                        "transfer": "iec61966-2-1",
+                        "matrix": "bt601",
+                        "range": "limited",
+                    }),
+                    "{case}: {}",
+                    stderr(&output)
+                );
+                for rule_set in report["rule_sets"].as_array().expect("a list") {
+                    let note = rule_set["interpretations"]
+                        .as_array()
+                        .expect("a list")
+                        .iter()
+                        .find(|interpretation| interpretation["id"] == "colour-without-a-tag")
+                        .map(|interpretation| interpretation["title"].as_str().expect("a title"))
+                        .expect("a note");
+                    let start = format!("The file does not state its colour {left_out}, so ");
+                    assert!(note.starts_with(&start), "{case}: {note}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_video_with_an_icc_profile_that_does_not_settle_its_colours_gets_no_verdict() {
+    let dir = scratch("a_video_with_an_icc_profile_that_does_not_settle_its_colours");
+    let untagged = "times-flash-before-a-repeat.mp4";
+    // Its stream and its `colr` box state BT.709.
+    let tagged = "portrait-flash-stored-upright.mp4";
+    let [srgb, p3, linear] = [SRGB_PROFILE, P3_PROFILE, LINEAR_PROFILE].map(profile_in);
+    let other = "and its container states other colours: ";
+    for (name, colours, reason) in [
+        (
+            untagged,
+            &[(b"prof", linear)][..],
+            "the video has an unsupported ICC profile named \"cRGB\"",
+        ),
+        (
+            tagged,
+            &[(b"rICC", linear)][..],
+            "the video has an unsupported ICC profile named \"cRGB\"",
+        ),
+        (tagged, &[(b"prof", p3)][..], other),
+        (tagged, &[(b"prof", srgb)][..], other),
+        (
+            untagged,
+            &[(b"prof", srgb), (b"rICC", srgb)][..],
+            "the file has more than one ICC profile",
+        ),
+    ] {
+        let video = dir.join("profile.mp4");
+        video_with_colours(&video, name, colours);
+        assert_refused_because(&video, reason, name);
     }
 }
 

@@ -287,7 +287,9 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   for an animated WebP and an AVIF
 - [ADR 0611](adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md):
   an animated WebP or AVIF with an ICC profile is measured with the colours of the profile, and gets no
-  verdict where seizurecheck does not recognise it
+  verdict where seizurecheck does not recognise it; narrowed by ADR 0617
+- [ADR 0617](adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): an MP4 or MOV video
+  with an ICC profile follows the same rule
 - [ADR 0435](adr/0435-a-screen-recording-states-the-srgb-curve-through-its-transfer-tag.md):
   a screen recording of a web page gets the sRGB curve by changing its transfer tag, as the
   recording guide shows, not through an option or a summary pointer
@@ -769,7 +771,7 @@ Platform, language and decoding:
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
-  ADR 0440 and ADR 0562
+  ADR 0440, ADR 0562 and ADR 0617
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
