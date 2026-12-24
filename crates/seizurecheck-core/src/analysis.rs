@@ -2421,6 +2421,55 @@ impl Analyzer {
     /// every field read by replay setup and [`Self::finish`] (`levels`, `rules`, `has_merged`,
     /// `against_black`, `red_cohorts[*].merged`/`count`/`area`, `patterns[*].band`/`key`,
     /// `timeline`, and any pending end-of-stream counting stages).
+    /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
+    /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
+    /// and `timeline` intact for in-window pattern replay.
+    pub(super) fn release_pass1_flash_buffers(&mut self) {
+        self.flush_async_pattern_bounds();
+        for history in &mut self.tier_red {
+            history.bands = Vec::new();
+            history.bt709 = Vec::new();
+        }
+        let mut keep_counting = vec![false; self.countings.len()];
+        for (ci, stage) in self.countings.iter().enumerate() {
+            if stage.is_pending_for_end() {
+                keep_counting[ci] = true;
+                if let Some(parent) = stage.twin_parent {
+                    keep_counting[parent] = true;
+                }
+                if let Some(stand_in) = stage.stand_in {
+                    keep_counting[stand_in] = true;
+                }
+            }
+        }
+        let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
+        self.async_pattern = None;
+        self.code_values.clear();
+        for photo in &mut self.photometries {
+            photo.lum_q_spares = Vec::new();
+        }
+        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+        self.all6_static = None;
+        self.last_batch_frame = None;
+        self.packed_u64_pool = Vec::new();
+        self.scratch = Scratch::default();
+        for (ci, stage) in self.countings.iter_mut().enumerate() {
+            if !keep_counting[ci] {
+                stage.release_pass1_buffers();
+            }
+        }
+        for det in &mut self.detections {
+            det.release_pass1_buffers(clear_transitions);
+        }
+        for red in &mut self.red_detections {
+            red.release_pass1_buffers(clear_transitions);
+        }
+        for cohort in &mut self.red_cohorts {
+            cohort.release_pass1_buffers();
+        }
+        crate::flash::admission::drain_sync_scratch_pool();
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "parallelizes deallocation of every independent Pass-1 subsystem before replay"

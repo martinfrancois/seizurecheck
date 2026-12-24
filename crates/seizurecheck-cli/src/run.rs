@@ -275,6 +275,7 @@ pub fn check_with<T>(
     progress: &dyn Progress,
     then: impl FnOnce(Checked) -> T,
 ) -> Result<T, NoVerdict> {
+    memory::configure_allocator();
     let check = Check::new(file, options);
     refuse_unusable_rule_sets(&check.rule_sets)?;
     let (checked, unchanged) = measure(&check, progress, memory::available)?;
@@ -702,6 +703,9 @@ fn check_using(
         return Err(NoVerdict::unfinished(path, reason));
     }
     progress.step("checking recent frames", 65);
+    if analyzer.release_pass1_flash_buffers() {
+        memory::reclaim_heap();
+    }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
     });
