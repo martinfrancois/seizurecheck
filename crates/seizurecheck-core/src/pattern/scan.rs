@@ -3113,6 +3113,7 @@ fn compact_group_ub(
 /// SDR `rm_q` path ran cleanly, or `false` if the caller should fall back to `covered_union`.
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "shared plane, geometry, peer pair limits, block ranges and reusable BoundLines"
 )]
 pub(super) fn pre_scan_rm_q_pair(
@@ -3204,7 +3205,8 @@ pub(super) fn pre_scan_rm_q_pair(
         dst.clone_from(src);
     }
     if any_dir.iter().any(|&v| v) {
-        super::scan_q::scan_all4_full_q::<true>(
+        super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+            true,
             view,
             width,
             height,
@@ -3892,45 +3894,25 @@ fn compact_planes_impl(
             }
             if any_miss.iter().any(|&v| v) {
                 let preserve = reuse_mode != RmReuse::None;
-                if scan_with_peer {
-                    super::scan_q::scan_all4_full_q::<true>(
-                        view,
-                        width,
-                        height,
-                        scan_ql,
-                        block_ranges,
-                        block_cols,
-                        any_miss[0],
-                        any_miss[1],
-                        any_miss[2],
-                        any_miss[3],
-                        &miss_strong[0],
-                        &miss_strong[1],
-                        &miss_strong[2],
-                        &miss_strong[3],
-                        preserve,
-                        &mut lines.rm_q,
-                    );
-                } else {
-                    super::scan_q::scan_all4_full_q::<false>(
-                        view,
-                        width,
-                        height,
-                        ql,
-                        block_ranges,
-                        block_cols,
-                        any_miss[0],
-                        any_miss[1],
-                        any_miss[2],
-                        any_miss[3],
-                        &miss_strong[0],
-                        &miss_strong[1],
-                        &miss_strong[2],
-                        &miss_strong[3],
-                        preserve,
-                        &mut lines.rm_q,
-                    );
-                }
+                super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                    scan_with_peer,
+                    view,
+                    width,
+                    height,
+                    scan_ql,
+                    block_ranges,
+                    block_cols,
+                    any_miss[0],
+                    any_miss[1],
+                    any_miss[2],
+                    any_miss[3],
+                    &miss_strong[0],
+                    &miss_strong[1],
+                    &miss_strong[2],
+                    &miss_strong[3],
+                    preserve,
+                    &mut lines.rm_q,
+                );
                 for di in 0..4 {
                     if !any_miss[di] {
                         continue;
@@ -4388,45 +4370,25 @@ fn compact_planes_impl(
                     }
                 }
                 if any_miss_rc[0] || any_miss_rc[1] {
-                    if scan_with_peer {
-                        super::scan_q::scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            scan_ql,
-                            block_ranges,
-                            block_cols,
-                            any_miss_rc[0],
-                            any_miss_rc[1],
-                            false,
-                            false,
-                            &miss_rc[0],
-                            &miss_rc[1],
-                            &[],
-                            &[],
-                            true,
-                            &mut lines.rm_q,
-                        );
-                    } else {
-                        super::scan_q::scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            block_ranges,
-                            block_cols,
-                            any_miss_rc[0],
-                            any_miss_rc[1],
-                            false,
-                            false,
-                            &miss_rc[0],
-                            &miss_rc[1],
-                            &[],
-                            &[],
-                            true,
-                            &mut lines.rm_q,
-                        );
-                    }
+                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                        scan_with_peer,
+                        view,
+                        width,
+                        height,
+                        scan_ql,
+                        block_ranges,
+                        block_cols,
+                        any_miss_rc[0],
+                        any_miss_rc[1],
+                        false,
+                        false,
+                        &miss_rc[0],
+                        &miss_rc[1],
+                        &[],
+                        &[],
+                        true,
+                        &mut lines.rm_q,
+                    );
                     for di in 0..2 {
                         if any_miss_rc[di] {
                             for (gi, &scanned) in miss_rc[di].iter().enumerate() {
@@ -4619,45 +4581,25 @@ fn compact_planes_impl(
                 miss_diag[idx] = m;
             }
             if any_miss_d[0] || any_miss_d[1] {
-                if scan_with_peer {
-                    super::scan_q::scan_all4_full_q::<true>(
-                        view,
-                        width,
-                        height,
-                        scan_ql,
-                        block_ranges,
-                        block_cols,
-                        false,
-                        false,
-                        any_miss_d[0],
-                        any_miss_d[1],
-                        &[],
-                        &[],
-                        &miss_diag[0],
-                        &miss_diag[1],
-                        true,
-                        &mut lines.rm_q,
-                    );
-                } else {
-                    super::scan_q::scan_all4_full_q::<false>(
-                        view,
-                        width,
-                        height,
-                        ql,
-                        block_ranges,
-                        block_cols,
-                        false,
-                        false,
-                        any_miss_d[0],
-                        any_miss_d[1],
-                        &[],
-                        &[],
-                        &miss_diag[0],
-                        &miss_diag[1],
-                        true,
-                        &mut lines.rm_q,
-                    );
-                }
+                super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                    scan_with_peer,
+                    view,
+                    width,
+                    height,
+                    scan_ql,
+                    block_ranges,
+                    block_cols,
+                    false,
+                    false,
+                    any_miss_d[0],
+                    any_miss_d[1],
+                    &[],
+                    &[],
+                    &miss_diag[0],
+                    &miss_diag[1],
+                    true,
+                    &mut lines.rm_q,
+                );
                 for idx in 0..2 {
                     if any_miss_d[idx] {
                         for (gi, &scanned) in miss_diag[idx].iter().enumerate() {
@@ -4868,62 +4810,32 @@ fn compact_planes_impl(
         }
         let scanned_any_s1 = any_miss_s1.iter().any(|&v| v);
         if scanned_any_s1 {
-            if scan_with_peer {
-                super::scan_q::scan_all4_full_q::<true>(
-                    view,
-                    width,
-                    height,
-                    scan_ql,
-                    block_ranges,
-                    block_cols,
-                    any_miss_s1[0],
-                    any_miss_s1[1],
-                    any_miss_s1[2],
-                    any_miss_s1[3],
-                    &miss_s1[0],
-                    &miss_s1[1],
-                    &miss_s1[2],
-                    &miss_s1[3],
-                    true,
-                    &mut lines.rm_q,
-                );
-                for di in 0..4 {
-                    if !any_miss_s1[di] {
-                        continue;
-                    }
-                    for (gi, &scanned) in miss_s1[di].iter().enumerate() {
-                        if scanned {
-                            lines.rm_q.valid_groups[di][gi] = true;
-                        }
-                    }
+            super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                scan_with_peer,
+                view,
+                width,
+                height,
+                scan_ql,
+                block_ranges,
+                block_cols,
+                any_miss_s1[0],
+                any_miss_s1[1],
+                any_miss_s1[2],
+                any_miss_s1[3],
+                &miss_s1[0],
+                &miss_s1[1],
+                &miss_s1[2],
+                &miss_s1[3],
+                reuse_mode != RmReuse::None,
+                &mut lines.rm_q,
+            );
+            for di in 0..4 {
+                if !any_miss_s1[di] {
+                    continue;
                 }
-            } else {
-                super::scan_q::scan_all4_full_q::<false>(
-                    view,
-                    width,
-                    height,
-                    ql,
-                    block_ranges,
-                    block_cols,
-                    any_miss_s1[0],
-                    any_miss_s1[1],
-                    any_miss_s1[2],
-                    any_miss_s1[3],
-                    &miss_s1[0],
-                    &miss_s1[1],
-                    &miss_s1[2],
-                    &miss_s1[3],
-                    reuse_mode != RmReuse::None,
-                    &mut lines.rm_q,
-                );
-                for di in 0..4 {
-                    if !any_miss_s1[di] {
-                        continue;
-                    }
-                    for (gi, &scanned) in miss_s1[di].iter().enumerate() {
-                        if scanned {
-                            lines.rm_q.valid_groups[di][gi] = true;
-                        }
+                for (gi, &scanned) in miss_s1[di].iter().enumerate() {
+                    if scanned {
+                        lines.rm_q.valid_groups[di][gi] = true;
                     }
                 }
             }
@@ -5673,7 +5585,8 @@ fn compact_planes_impl(
                 }
                 if any_miss_nf[0] || any_miss_nf[1] {
                     any_stage1_backfill = true;
-                    super::scan_q::scan_all4_full_q::<false>(
+                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                        false,
                         view,
                         width,
                         height,
@@ -5968,7 +5881,8 @@ fn compact_planes_impl(
                 }
                 if any_miss_df[0] || any_miss_df[1] {
                     any_stage1_backfill = true;
-                    super::scan_q::scan_all4_full_q::<false>(
+                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                        false,
                         view,
                         width,
                         height,
@@ -9507,8 +9421,8 @@ pub(super) fn covered_union<const N: usize>(
     // Using ONLY `block_ranges` and `cached_spans` (zero pixel reads), bound the 4-direction
     // union of `16x16` blocks that can hold any valid strong chain (`least >= 4`). When the
     // exact block-union area does not exceed the area limit (and `!needs_empty_proof`, or
-    // `union_px == 0` which proves empty unconditionally), skip `scan_all4_sampled_q`,
-    // `cov.probe`, and `scan_all4_full_q` completely.
+    // `union_px == 0` which proves empty unconditionally), skip the sampled pass,
+    // `cov.probe`, and the full pass completely.
     if let Some(ranges) = block_ranges
         && usize::from(least) >= 4
     {
@@ -9810,43 +9724,25 @@ pub(super) fn covered_union<const N: usize>(
             let scan_left = dl.iter().any(|&v| v);
             let need_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
             if scan_rows_s || scan_cols_s || scan_right_s || scan_left_s {
-                if need_peer {
-                    super::scan_q::scan_all4_sampled_q::<true>(
-                        view,
-                        width,
-                        height,
-                        ql,
-                        block_ranges,
-                        block_cols,
-                        scan_rows_s,
-                        scan_cols_s,
-                        scan_right_s,
-                        scan_left_s,
-                        &rows_s,
-                        &cols_s,
-                        &dr_s,
-                        &dl_s,
-                        rm_q,
-                    );
-                } else {
-                    super::scan_q::scan_all4_sampled_q::<false>(
-                        view,
-                        width,
-                        height,
-                        ql,
-                        block_ranges,
-                        block_cols,
-                        scan_rows_s,
-                        scan_cols_s,
-                        scan_right_s,
-                        scan_left_s,
-                        &rows_s,
-                        &cols_s,
-                        &dr_s,
-                        &dl_s,
-                        rm_q,
-                    );
-                }
+                super::scan_q::scan_all4_q::<super::scan_q::SampledPass>(
+                    need_peer,
+                    view,
+                    width,
+                    height,
+                    ql,
+                    block_ranges,
+                    block_cols,
+                    scan_rows_s,
+                    scan_cols_s,
+                    scan_right_s,
+                    scan_left_s,
+                    &rows_s,
+                    &cols_s,
+                    &dr_s,
+                    &dl_s,
+                    false,
+                    rm_q,
+                );
             }
             let mut cand_w = [0_u64; N];
             let mut buckets: [Vec<SampledBucketCand>; 7] = Default::default();
@@ -10882,43 +10778,25 @@ pub(super) fn covered_union<const N: usize>(
                         .collect();
                     let scan_rows_comp = rows_comp.iter().any(|&v| v);
                     if scan_rows_comp || scan_cols || scan_right || scan_left {
-                        if comp_peer {
-                            super::scan_q::scan_cols_and_diags_complement_q::<true>(
-                                view,
-                                width,
-                                height,
-                                ql,
-                                block_ranges,
-                                block_cols,
-                                scan_rows_comp,
-                                scan_cols,
-                                scan_right,
-                                scan_left,
-                                &rows_comp,
-                                &cols,
-                                &dr,
-                                &dl,
-                                rm_q,
-                            );
-                        } else {
-                            super::scan_q::scan_cols_and_diags_complement_q::<false>(
-                                view,
-                                width,
-                                height,
-                                ql,
-                                block_ranges,
-                                block_cols,
-                                scan_rows_comp,
-                                scan_cols,
-                                scan_right,
-                                scan_left,
-                                &rows_comp,
-                                &cols,
-                                &dr,
-                                &dl,
-                                rm_q,
-                            );
-                        }
+                        super::scan_q::scan_all4_q::<super::scan_q::ComplementPass>(
+                            comp_peer,
+                            view,
+                            width,
+                            height,
+                            ql,
+                            block_ranges,
+                            block_cols,
+                            scan_rows_comp,
+                            scan_cols,
+                            scan_right,
+                            scan_left,
+                            &rows_comp,
+                            &cols,
+                            &dr,
+                            &dl,
+                            false,
+                            rm_q,
+                        );
                     }
                     let (plane_ptr, plane_is_q) = view.cache_key();
                     rm_q.valid_plane_ptr = plane_ptr;
@@ -11026,7 +10904,7 @@ pub(super) fn covered_union<const N: usize>(
         && sdr_all4_eligible
         && let Some(ql) = q_limits_opt
     {
-        // Single-pass fused full all-4 SDR scan (`ROW_MODE = 1`): reads & quantizes `plane` ONCE
+        // Single-pass fused full all-4 SDR scan: reads & quantizes `plane` ONCE
         // for Rows + Cols + DR + DL, populating `rm_q` for BOTH `covered_union` and `compact_planes`.
         let (a, b) = lane_params.unwrap();
         let wide = usize::from(b.1 > a.1);
@@ -11119,45 +10997,25 @@ pub(super) fn covered_union<const N: usize>(
         let scan_left = dl.iter().any(|&v| v);
         let need_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
         if scan_rows || scan_cols || scan_right || scan_left {
-            if need_peer {
-                super::scan_q::scan_all4_full_q::<true>(
-                    view,
-                    width,
-                    height,
-                    ql,
-                    block_ranges,
-                    block_cols,
-                    scan_rows,
-                    scan_cols,
-                    scan_right,
-                    scan_left,
-                    &rows,
-                    &cols,
-                    &dr,
-                    &dl,
-                    false,
-                    rm_q,
-                );
-            } else {
-                super::scan_q::scan_all4_full_q::<false>(
-                    view,
-                    width,
-                    height,
-                    ql,
-                    block_ranges,
-                    block_cols,
-                    scan_rows,
-                    scan_cols,
-                    scan_right,
-                    scan_left,
-                    &rows,
-                    &cols,
-                    &dr,
-                    &dl,
-                    false,
-                    rm_q,
-                );
-            }
+            super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                need_peer,
+                view,
+                width,
+                height,
+                ql,
+                block_ranges,
+                block_cols,
+                scan_rows,
+                scan_cols,
+                scan_right,
+                scan_left,
+                &rows,
+                &cols,
+                &dr,
+                &dl,
+                false,
+                rm_q,
+            );
         }
         let (plane_ptr, plane_is_q) = view.cache_key();
         rm_q.valid_plane_ptr = plane_ptr;
@@ -12530,7 +12388,7 @@ pub(super) fn covered_union<const N: usize>(
                         let scan_right_s = dr_s.iter().any(|&v| v);
                         let scan_left_s = dl_s.iter().any(|&v| v);
                         // Sampled-Line Coherence fallback for non-SDR (`q_limits.is_none()`); SDR
-                        // (`q_limits.is_some()`) already ran single-pass fused `scan_all4_sampled_q`.
+                        // (`q_limits.is_some()`) already ran the sampled pass.
                         if !sampled_layout
                             && allow_sampled
                             && q_limits.is_none()
@@ -12945,41 +12803,25 @@ pub(super) fn covered_union<const N: usize>(
                                 if !sampled_layout && !full_all4_scanned {
                                     let need_peer_cd =
                                         lane_limits.peer < lane_limits.dark && !finished[1 - wide];
-                                    if need_peer_cd {
-                                        super::scan_q::scan_cols_and_diags_row_major_q::<true>(
-                                            view,
-                                            width,
-                                            height,
-                                            ql,
-                                            block_ranges,
-                                            block_cols,
-                                            scan_cols,
-                                            scan_right,
-                                            scan_left,
-                                            &cols,
-                                            &dr,
-                                            &dl,
-                                            false,
-                                            rm_q,
-                                        );
-                                    } else {
-                                        super::scan_q::scan_cols_and_diags_row_major_q::<false>(
-                                            view,
-                                            width,
-                                            height,
-                                            ql,
-                                            block_ranges,
-                                            block_cols,
-                                            scan_cols,
-                                            scan_right,
-                                            scan_left,
-                                            &cols,
-                                            &dr,
-                                            &dl,
-                                            false,
-                                            rm_q,
-                                        );
-                                    }
+                                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                                        need_peer_cd,
+                                        view,
+                                        width,
+                                        height,
+                                        ql,
+                                        block_ranges,
+                                        block_cols,
+                                        false,
+                                        scan_cols,
+                                        scan_right,
+                                        scan_left,
+                                        &[],
+                                        &cols,
+                                        &dr,
+                                        &dl,
+                                        false,
+                                        rm_q,
+                                    );
                                     let (plane_ptr, plane_is_q) = view.cache_key();
                                     rm_q.valid_plane_ptr = plane_ptr;
                                     *pair_identical_valid = true;

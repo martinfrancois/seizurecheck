@@ -5760,7 +5760,8 @@ mod tests {
                 rm_q.valid_groups[1] = g1.clone();
                 rm_q.valid_groups[2] = g2.clone();
                 rm_q.valid_groups[3] = g3.clone();
-                scan_q::scan_all4_full_q::<true>(
+                scan_q::scan_all4_q::<scan_q::FullPass>(
+                    true,
                     view,
                     width,
                     height,

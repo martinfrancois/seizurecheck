@@ -25,6 +25,8 @@
 //!   and `2*u(s) + 2 <= S` proves `2*s < before+after`; any `2*u(s) in {S, S+1}` tie or candidate
 //!   run returns `ProbeQ::NeedExact` to run exact `u32` refinement on that single line.
 
+use std::borrow::Borrow;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
@@ -1019,6 +1021,58 @@ impl HotLaneQ {
         );
     }
 
+    /// Reads one sample of the line, for two rules when `PAIR` and for one otherwise.
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        clippy::too_many_arguments,
+        reason = "picks the step at compile time"
+    )]
+    fn take<const PAIR: bool>(
+        &mut self,
+        at: usize,
+        value: i16,
+        prev: i16,
+        lo: &mut i16,
+        hi: &mut i16,
+        watch: &mut u8,
+        peer_pool: &mut Vec<PeerLaneQ>,
+        peer_used: &mut usize,
+        view: PlaneView<'_>,
+        plane_cur: usize,
+        plane_stride: usize,
+        limits: FastLaneLimitsQ,
+    ) {
+        if PAIR {
+            self.take_pair(
+                at,
+                value,
+                prev,
+                lo,
+                hi,
+                watch,
+                peer_pool,
+                peer_used,
+                view,
+                plane_cur,
+                plane_stride,
+                limits,
+            );
+        } else {
+            self.take_single(
+                at,
+                value,
+                prev,
+                lo,
+                hi,
+                view,
+                plane_cur,
+                plane_stride,
+                limits,
+            );
+        }
+    }
+
     #[inline]
     #[expect(
         clippy::too_many_arguments,
@@ -1390,7 +1444,7 @@ pub(super) struct OddPlatState {
 
 #[derive(Debug, Default)]
 pub(super) struct FastRowMajorQ {
-    /// Prologue/tail quantization scratch (`max(8, 2) * width`), used only when `plane_q` is `None`.
+    /// One quantized row outside the strips, used only when `plane_q` is `None`.
     strip_q: Vec<i16>,
     /// 4 KiB L1D horizontal tile scratch (`8 * 256`), used only when `plane_q` is `None`.
     tile_q: Vec<i16>,
@@ -1410,7 +1464,7 @@ pub(super) struct FastRowMajorQ {
     pub(super) dl_hi: Vec<i16>,
     dl_watch: Vec<u8>,
     pub(super) dl_lanes: Vec<HotLaneQ>,
-    /// Lazy scratch bounds for complement-only pass so Pass-1 sampled `(lo, hi)` stay intact.
+    /// The bounds of a pass that leaves lines out, or that must keep those of an earlier one.
     comp_col_lo: Vec<i16>,
     comp_col_hi: Vec<i16>,
     comp_col_watch: Vec<u8>,
@@ -1420,14 +1474,6 @@ pub(super) struct FastRowMajorQ {
     comp_dl_lo: Vec<i16>,
     comp_dl_hi: Vec<i16>,
     comp_dl_watch: Vec<u8>,
-    /// Compacted stride-3 complement diagonal bounds/watch (`n_diag / 3` entries, 1/3 L1D
-    /// footprint) used by `DIAG_SAMPLE = 4` (`d % 3 == 2` in `COV_COMP`) for 100% live SIMD lanes.
-    comp_dr_lo_3: Vec<i16>,
-    comp_dr_hi_3: Vec<i16>,
-    comp_dr_watch_3: Vec<u8>,
-    comp_dl_lo_3: Vec<i16>,
-    comp_dl_hi_3: Vec<i16>,
-    comp_dl_watch_3: Vec<u8>,
     dr_prefix: Vec<u32>,
     dl_prefix: Vec<u32>,
     pub(super) rb_q: Vec<(i16, i16)>,
@@ -1442,7 +1488,7 @@ pub(super) struct FastRowMajorQ {
     pub(super) row_lane: HotLaneQ,
     pub(super) row_peer_pool: Vec<PeerLaneQ>,
     /// Per-odd-row 2-level flat-plateau streak tracker (`max_streak >= 11` or `255` = needs exact
-    /// check) populated directly from L1D-hot `tile_q` during `ROW_MODE == 2` sampled passes.
+    /// check) populated directly from L1D-hot `tile_q` during the sampled pass.
     pub(super) odd_row_plat: Vec<OddPlatState>,
     /// Validity metadata for `rm_q` reuse between `covered_union` and `compact_planes`.
     pub(super) valid_plane_ptr: usize,
@@ -5326,23 +5372,175 @@ fn resolve_d_eq_change_q(
     }
 }
 
-const OFF_STRIDE1: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
-const OFF_STRIDE2: [u8; 8] = [0, 2, 4, 6, 8, 10, 12, 14];
-const OFF_STRIDE3: [u8; 8] = [0, 3, 6, 9, 12, 15, 18, 21];
-const OFF_KEEP2_EVEN: [u8; 8] = [0, 1, 3, 4, 6, 7, 9, 10];
-const OFF_KEEP2_ODD: [u8; 8] = [0, 2, 3, 5, 6, 8, 9, 11];
-
-/// Maps diagonal index `d` to the count of `d' < d` with `d' % 3 != 2` (bijection for kept diagonals).
-#[inline]
-const fn diag_to_k2(d: usize) -> usize {
-    d - d / 3
+/// The lines of one direction that a pass reads: columns, or diagonals counted from the corner. A
+/// pass that leaves lines out keeps the state of the ones it reads without gaps, so that no lane
+/// of a vector is idle.
+pub(super) trait Lines {
+    /// How many neighbouring lines hold eight that the pass reads.
+    const SPAN: usize;
+    /// Whether the pass leaves lines out.
+    const PACKED: bool;
+    /// How many of the lines before `line` the pass reads, and so the place of a line it reads.
+    fn place(line: usize) -> usize;
+    /// The line at a place.
+    fn line(place: usize) -> usize;
+    /// Where the lines lie in a row.
+    type Lanes: Lanes;
+    /// Where they lie from a line on that is the second of two neighbours.
+    type LanesFromSecond: Lanes;
+    /// Whether a line the pass reads is the second of two neighbours, the next one being left out.
+    #[inline]
+    fn is_second_of_two(_line: usize) -> bool {
+        false
+    }
 }
 
-/// Inverse of [`diag_to_k2`] for compact index `dc` -> diagonal `d` with `d % 3 != 2`.
-#[inline]
-const fn k2_to_diag(dc: usize) -> usize {
-    (dc >> 1) * 3 + (dc & 1)
+pub(super) struct EveryLine;
+impl Lines for EveryLine {
+    type Lanes = Neighbours;
+    type LanesFromSecond = Neighbours;
+    const SPAN: usize = 8;
+    const PACKED: bool = false;
+    #[inline]
+    fn place(line: usize) -> usize {
+        line
+    }
+    #[inline]
+    fn line(place: usize) -> usize {
+        place
+    }
 }
+
+/// `line % 2 == 0`.
+pub(super) struct EvenLines;
+impl Lines for EvenLines {
+    type Lanes = EverySecond;
+    type LanesFromSecond = EverySecond;
+    const SPAN: usize = 16;
+    const PACKED: bool = true;
+    #[inline]
+    fn place(line: usize) -> usize {
+        line.div_ceil(2)
+    }
+    #[inline]
+    fn line(place: usize) -> usize {
+        2 * place
+    }
+}
+
+/// `line % 2 == 1`.
+pub(super) struct OddLines;
+impl Lines for OddLines {
+    type Lanes = EverySecond;
+    type LanesFromSecond = EverySecond;
+    const SPAN: usize = 16;
+    const PACKED: bool = true;
+    #[inline]
+    fn place(line: usize) -> usize {
+        line / 2
+    }
+    #[inline]
+    fn line(place: usize) -> usize {
+        2 * place + 1
+    }
+}
+
+/// `line % 3 != 2`.
+pub(super) struct TwoOfThree;
+impl Lines for TwoOfThree {
+    type Lanes = TwoThenGap;
+    type LanesFromSecond = OneThenGap;
+    #[inline]
+    fn is_second_of_two(line: usize) -> bool {
+        line % 3 == 1
+    }
+    const SPAN: usize = 12;
+    const PACKED: bool = true;
+    #[inline]
+    fn place(line: usize) -> usize {
+        line - line / 3
+    }
+    #[inline]
+    fn line(place: usize) -> usize {
+        place / 2 * 3 + place % 2
+    }
+}
+
+/// `line % 3 == 2`.
+pub(super) struct LastOfThree;
+impl Lines for LastOfThree {
+    type Lanes = EveryThird;
+    type LanesFromSecond = EveryThird;
+    const SPAN: usize = 24;
+    const PACKED: bool = true;
+    #[inline]
+    fn place(line: usize) -> usize {
+        line / 3
+    }
+    #[inline]
+    fn line(place: usize) -> usize {
+        3 * place + 2
+    }
+}
+
+/// Where the eight lanes of a vector lie in a row, counted from the first one.
+pub(super) trait Lanes {
+    /// The distance to the next eight.
+    const SPAN: usize;
+    /// The pixels from the first lane to the last one.
+    const READ: usize;
+    const OFFSETS: [u8; 8];
+    /// Borrowed when the lanes are neighbours, so that they are not copied.
+    type Eight<'a>: Borrow<[i16; 8]>;
+    fn read(row: &[i16], at: usize) -> Self::Eight<'_>;
+}
+
+pub(super) struct Neighbours;
+impl Lanes for Neighbours {
+    const SPAN: usize = 8;
+    const READ: usize = 8;
+    const OFFSETS: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
+    type Eight<'a> = &'a [i16; 8];
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "hot 8-lane load")]
+    fn read(row: &[i16], at: usize) -> &[i16; 8] {
+        row[at..at + 8].try_into().unwrap()
+    }
+}
+
+macro_rules! lanes_apart {
+    ($(#[$doc:meta])* $name:ident, $span:literal, $read:literal, [$($offset:literal),*]) => {
+        $(#[$doc])*
+        pub(super) struct $name;
+        impl Lanes for $name {
+            const SPAN: usize = $span;
+            const READ: usize = $read;
+            const OFFSETS: [u8; 8] = [$($offset),*];
+            type Eight<'a> = [i16; 8];
+            #[inline(always)]
+            fn read(row: &[i16], at: usize) -> [i16; 8] {
+                let eight: &[i16; $read] = row[at..at + $read].try_into().unwrap();
+                [$(eight[$offset]),*]
+            }
+        }
+    };
+}
+lanes_apart!(EverySecond, 16, 15, [0, 2, 4, 6, 8, 10, 12, 14]);
+lanes_apart!(EveryThird, 24, 22, [0, 3, 6, 9, 12, 15, 18, 21]);
+lanes_apart!(
+    /// Two lines of three, from the first of the two on.
+    TwoThenGap,
+    12,
+    11,
+    [0, 1, 3, 4, 6, 7, 9, 10]
+);
+lanes_apart!(
+    /// Two lines of three, from the second of the two on.
+    OneThenGap,
+    12,
+    12,
+    [0, 2, 3, 5, 6, 8, 9, 11]
+);
 
 struct Step8Ctx<'a> {
     view: PlaneView<'a>,
@@ -5355,7 +5553,18 @@ struct Step8Ctx<'a> {
     at0_base: usize,
     at0_mode: u8,
     y_val: usize,
-    lane_offsets: [u8; 8],
+}
+
+impl Step8Ctx<'_> {
+    /// The scan line's index of a lane's first pixel.
+    #[inline]
+    fn at0(&self, lane: usize) -> usize {
+        match self.at0_mode {
+            0 => self.at0_base,
+            1 => (self.at0_base + lane).min(self.y_val),
+            _ => self.y_val.min(self.at0_base - lane),
+        }
+    }
 }
 
 #[inline(always)]
@@ -5685,6 +5894,7 @@ fn handle_crossings_step8_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
     rows: &[&[i16; 8]; 8],
     off: usize,
+    offsets: [u8; 8],
     t2: &Tier2Step8,
     mut mask: u32,
     lo8: &mut [i16; 8],
@@ -5699,11 +5909,10 @@ fn handle_crossings_step8_q<const PAIR: bool>(
     let dark_q = limits.dark_q;
     let peer_q = limits.peer_q;
     let single_mask = t2.single_mask;
-    let lane_offsets = ctx.lane_offsets;
     while mask != 0 {
         let k = (mask.trailing_zeros() as usize) & 7;
         mask &= mask - 1;
-        let idx = off + usize::from(lane_offsets[k]);
+        let idx = off + usize::from(offsets[k]);
         let lane = &mut lanes[idx];
         if lane.ambig {
             continue;
@@ -5711,11 +5920,7 @@ fn handle_crossings_step8_q<const PAIR: bool>(
         let mut lower = t2.init_lo[k];
         let mut upper = t2.init_hi[k];
         let plane_lane_base = ctx.plane_base + idx;
-        let at0 = match ctx.at0_mode {
-            0 => ctx.at0_base,
-            1 => (ctx.at0_base + idx).min(ctx.y_val),
-            _ => ctx.y_val.min(ctx.at0_base - idx),
-        };
+        let at0 = ctx.at0(idx);
         if PAIR && !lane.is_synced() {
             let vals = [
                 rows[0][k], rows[1][k], rows[2][k], rows[3][k], rows[4][k], rows[5][k], rows[6][k],
@@ -5853,7 +6058,6 @@ fn handle_crossings_step8_q<const PAIR: bool>(
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::similar_names,
     reason = "outlined 1-2-lane scalar crossing handler bypasses 8-lane Tier-2 SIMD extractor"
 )]
@@ -5861,6 +6065,7 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
     rows: &[&[i16; 8]; 8],
     off: usize,
+    offsets: [u8; 8],
     mut mask: u32,
     init_lo: &[i16; 8],
     init_hi: &[i16; 8],
@@ -5875,11 +6080,10 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
     let change_q = limits.change_q;
     let dark_q = limits.dark_q;
     let peer_q = limits.peer_q;
-    let lane_offsets = ctx.lane_offsets;
     while mask != 0 {
         let k = (mask.trailing_zeros() as usize) & 7;
         mask &= mask - 1;
-        let idx = off + usize::from(lane_offsets[k]);
+        let idx = off + usize::from(offsets[k]);
         let lane = &mut lanes[idx];
         if lane.ambig {
             continue;
@@ -5891,11 +6095,7 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
             rows[7][k],
         ];
         let plane_lane_base = ctx.plane_base + idx;
-        let at0 = match ctx.at0_mode {
-            0 => ctx.at0_base,
-            1 => (ctx.at0_base + idx).min(ctx.y_val),
-            _ => ctx.y_val.min(ctx.at0_base - idx),
-        };
+        let at0 = ctx.at0(idx);
         if PAIR && !lane.is_synced() {
             if !lane.is_dormant_peer() {
                 let smin = vals[0]
@@ -5990,6 +6190,7 @@ fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
     ctx: &Step8Ctx<'_>,
     rows: &[&[i16; 8]; 8],
     off: usize,
+    offsets: [u8; 8],
     init_lo: &[i16; 8],
     init_hi: &[i16; 8],
     raw_mask: u32,
@@ -6080,1316 +6281,278 @@ fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
             single_mask: pack_i16_mask8(&single_v) & seen_mask,
         };
         handle_crossings_step8_q::<PAIR>(
-            ctx, rows, off, &t2, exact_mask, lo8, hi8, watch8, lanes, peer_pool, peer_used,
+            ctx, rows, off, offsets, &t2, exact_mask, lo8, hi8, watch8, lanes, peer_pool, peer_used,
         );
     }
 }
 
-/// Compact contiguous 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel collapsed to 3
-/// `SAMPLE_KIND` monomorphizations (`0` = full, `1` = fixed even/odd col mask, `2` = 3-phase
-/// diagonal keep/complement mask) with outlined 1–2-lane scalar fast path and outlined 8-lane
-/// Tier-2 extractor so Tier-1 fits comfortably in E-core L1I without register spilling.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "compact contiguous SSE2 8-lane strip Tier-1 kernel with outlined crossing handlers"
-)]
-fn scan_row_slice_step8_core_q<const PAIR: bool, const SAMPLE_KIND: u8>(
-    view: PlaneView<'_>,
-    plane_base: usize,
-    plane_stride: usize,
-    strip_q: &[i16],
-    base: usize,
-    strip_stride: usize,
-    len: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-    limits: FastLaneLimitsQ,
-    at0_base: usize,
-    at0_mode: u8,
-    y_val: usize,
-    phase0: usize,
-    masks_v: &[[i16; 8]; 3],
-    masks_u32: [u32; 3],
-    tail_sample: u8,
-) {
-    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
-    let c_m1 = limits.change_m1_i16;
-    let dark_q = limits.dark_q;
-    let peer_q = limits.peer_q;
-    let chunks = len / 8;
-    let n8 = chunks * 8;
-    let r0s = &strip_q[base..base + n8];
-    let r1s = &strip_q[base + strip_stride..base + strip_stride + n8];
-    let r2s = &strip_q[base + 2 * strip_stride..base + 2 * strip_stride + n8];
-    let r3s = &strip_q[base + 3 * strip_stride..base + 3 * strip_stride + n8];
-    let r4s = &strip_q[base + 4 * strip_stride..base + 4 * strip_stride + n8];
-    let r5s = &strip_q[base + 5 * strip_stride..base + 5 * strip_stride + n8];
-    let r6s = &strip_q[base + 6 * strip_stride..base + 6 * strip_stride + n8];
-    let r7s = &strip_q[base + 7 * strip_stride..base + 7 * strip_stride + n8];
-    let los = &mut lo[..n8];
-    let his = &mut hi[..n8];
-    let watchs = &mut watch[..n8];
-    let laness = &mut lanes[..n8];
-    let ctx = Step8Ctx {
-        view,
-        plane_base,
-        plane_stride,
-        strip_q,
-        strip_base: base,
-        strip_stride,
-        limits,
-        at0_base,
-        at0_mode,
-        y_val,
-        lane_offsets: OFF_STRIDE1,
-    };
-    let fixed_mask_v = masks_v[0];
-    let fixed_mask_u32 = masks_u32[0];
-    macro_rules! run_chunks {
-        ($no_dark:expr) => {{
-            let mut phase = phase0;
-            for chunk in 0..chunks {
-                let off = chunk * 8;
-                let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
-                let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
-                let r0: &[i16; 8] = r0s[off..off + 8].try_into().unwrap();
-                let r1: &[i16; 8] = r1s[off..off + 8].try_into().unwrap();
-                let r2: &[i16; 8] = r2s[off..off + 8].try_into().unwrap();
-                let r3: &[i16; 8] = r3s[off..off + 8].try_into().unwrap();
-                let r4: &[i16; 8] = r4s[off..off + 8].try_into().unwrap();
-                let r5: &[i16; 8] = r5s[off..off + 8].try_into().unwrap();
-                let r6: &[i16; 8] = r6s[off..off + 8].try_into().unwrap();
-                let r7: &[i16; 8] = r7s[off..off + 8].try_into().unwrap();
-                let smask_v: [i16; 8] = if SAMPLE_KIND == 1 {
-                    fixed_mask_v
-                } else if SAMPLE_KIND == 2 {
-                    masks_v[phase]
-                } else {
-                    [-1; 8]
-                };
-                let mut lows = [0_i16; 8];
-                let mut out_lo = [0_i16; 8];
-                let mut out_hi = [0_i16; 8];
-                let mut raw_v = [0_i16; 8];
-                for k in 0..8 {
-                    let l01 = r0[k].min(r1[k]);
-                    let h01 = r0[k].max(r1[k]);
-                    let l23 = r2[k].min(r3[k]);
-                    let h23 = r2[k].max(r3[k]);
-                    let l45 = r4[k].min(r5[k]);
-                    let h45 = r4[k].max(r5[k]);
-                    let l67 = r6[k].min(r7[k]);
-                    let h67 = r6[k].max(r7[k]);
-                    let l03 = l01.min(l23);
-                    let h03 = h01.max(h23);
-                    let l47 = l45.min(l67);
-                    let h47 = h45.max(h67);
-                    let smin = l03.min(l47);
-                    let smax = h03.max(h47);
-                    let nl = init_lo[k].min(smin);
-                    let nh = init_hi[k].max(smax);
-                    lows[k] = nl;
-                    let is_s1 = init_lo[k] == i16::MAX;
-                    let is_s2 = init_hi[k] == i16::MIN;
-                    out_lo[k] = if is_s1 { i16::MAX } else { nl };
-                    out_hi[k] = if is_s2 { i16::MIN } else { nh };
-                    let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
-                    let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
-                    let c = if $no_dark {
-                        (eff_hi.saturating_sub(c_m1) > eff_lo) | (h47.saturating_sub(c_m1) > l47)
-                    } else {
-                        ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
-                            | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
-                    };
-                    let cm = if c { -1_i16 } else { 0_i16 };
-                    raw_v[k] = if SAMPLE_KIND == 0 {
-                        cm
-                    } else {
-                        cm & smask_v[k]
-                    };
-                }
-                let mut wake_mask = 0_u32;
-                if PAIR {
-                    let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
-                    if u64::from_le_bytes(wb) != 0 {
-                        let sm = if SAMPLE_KIND == 1 {
-                            fixed_mask_u32
-                        } else if SAMPLE_KIND == 2 {
-                            masks_u32[phase]
-                        } else {
-                            0xFF
-                        };
-                        let mut flags = [false; 16];
-                        for k in 0..8 {
-                            flags[k] = (wb[k] & 2) != 0;
-                            flags[8 + k] = (wb[k] & 1) != 0;
-                        }
-                        let packed = pack_16_bools(flags);
-                        let w2 = (packed & 0xFF) & sm;
-                        let w1 = (packed >> 8) & sm;
-                        wake_mask = w2;
-                        if w1 != 0 {
-                            let mut le_v = [0_i16; 8];
-                            for k in 0..8 {
-                                le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
-                            }
-                            wake_mask |= w1 & pack_i16_mask8(&le_v);
-                        }
-                    }
-                }
-                let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
-                let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
-                *lo8 = out_lo;
-                *hi8 = out_hi;
-                if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
-                    let raw_mask = pack_i16_mask8(&raw_v);
-                    let active_mask = raw_mask | wake_mask;
-                    let ilo = init_lo;
-                    let ihi = init_hi;
-                    let rows8 = [r0, r1, r2, r3, r4, r5, r6, r7];
-                    let r1 = raw_mask & raw_mask.wrapping_sub(1);
-                    if raw_mask == 0 || (r1 & r1.wrapping_sub(1)) == 0 {
-                        handle_crossings_1or2_step8_q::<PAIR>(
-                            &ctx,
-                            &rows8,
-                            off,
-                            active_mask,
-                            &ilo,
-                            &ihi,
-                            lo8,
-                            hi8,
-                            (&mut watchs[off..off + 8]).try_into().unwrap(),
-                            laness,
-                            peer_pool,
-                            peer_used,
-                        );
-                    } else {
-                        tier2_crossings_step8_q::<PAIR, $no_dark>(
-                            &ctx,
-                            &rows8,
-                            off,
-                            &ilo,
-                            &ihi,
-                            raw_mask,
-                            wake_mask,
-                            lo8,
-                            hi8,
-                            (&mut watchs[off..off + 8]).try_into().unwrap(),
-                            laness,
-                            peer_pool,
-                            peer_used,
-                        );
-                    }
-                }
-                if SAMPLE_KIND == 2 {
-                    phase = if phase == 0 { 2 } else { phase - 1 };
-                }
-            }
-        }};
-    }
-    if no_dark_cap {
-        run_chunks!(true);
-    } else {
-        run_chunks!(false);
-    }
-    let tail_start = n8;
-    if tail_start < len {
-        scan_row_slice_step8_tail_q::<PAIR>(
-            &ctx,
-            tail_start,
-            len,
-            lo,
-            hi,
-            watch,
-            lanes,
-            peer_pool,
-            peer_used,
-            tail_sample,
-            phase0,
-        );
-    }
-}
-
-/// Compacted stride-2 column 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel
-/// (`MODE == 1` even columns `x = 2k`, `MODE == 2` odd columns `x = 2k + 1`).
-/// Gathers 8 live columns per row from a contiguous 15-pixel L1D-hot slice
-/// (`[s[0], s[2], ..., s[14]]`) and runs with 100% live SIMD lanes and zero masking.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "compacted stride-2 8-lane SSE2 column Tier-1 kernel with zero dead lanes"
-)]
-fn scan_col_step8_stride2_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    plane_base: usize,
-    plane_stride: usize,
-    strip_q: &[i16],
-    base: usize,
-    strip_stride: usize,
-    first_dx: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-    limits: FastLaneLimitsQ,
-    y_val: usize,
-) {
-    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
-    let c_m1 = limits.change_m1_i16;
-    let dark_q = limits.dark_q;
-    let peer_q = limits.peer_q;
-    let chunks = n_live / 8;
-    let n8 = chunks * 8;
-    let ctx = Step8Ctx {
-        view,
-        plane_base,
-        plane_stride,
-        strip_q,
-        strip_base: base,
-        strip_stride,
-        limits,
-        at0_base: y_val,
-        at0_mode: 0,
-        y_val,
-        lane_offsets: OFF_STRIDE2,
-    };
-    if chunks > 0 {
-        let span = chunks * 16 - 1;
-        let b0 = base + first_dx;
-        let r0s = &strip_q[b0..b0 + span];
-        let r1s = &strip_q[b0 + strip_stride..b0 + strip_stride + span];
-        let r2s = &strip_q[b0 + 2 * strip_stride..b0 + 2 * strip_stride + span];
-        let r3s = &strip_q[b0 + 3 * strip_stride..b0 + 3 * strip_stride + span];
-        let r4s = &strip_q[b0 + 4 * strip_stride..b0 + 4 * strip_stride + span];
-        let r5s = &strip_q[b0 + 5 * strip_stride..b0 + 5 * strip_stride + span];
-        let r6s = &strip_q[b0 + 6 * strip_stride..b0 + 6 * strip_stride + span];
-        let r7s = &strip_q[b0 + 7 * strip_stride..b0 + 7 * strip_stride + span];
-        let los = &mut lo[..n8];
-        let his = &mut hi[..n8];
-        let watchs = &mut watch[..n8];
-        let gather2 = |row: &[i16], d_off: usize| -> [i16; 8] {
-            let s: &[i16; 15] = row[d_off..d_off + 15].try_into().unwrap();
-            [s[0], s[2], s[4], s[6], s[8], s[10], s[12], s[14]]
-        };
-        macro_rules! run_chunks {
-            ($no_dark:expr) => {{
-                for chunk in 0..chunks {
-                    let off = chunk * 8;
-                    let d_off = chunk * 16;
-                    let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
-                    let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
-                    let r0 = gather2(r0s, d_off);
-                    let r1 = gather2(r1s, d_off);
-                    let r2 = gather2(r2s, d_off);
-                    let r3 = gather2(r3s, d_off);
-                    let r4 = gather2(r4s, d_off);
-                    let r5 = gather2(r5s, d_off);
-                    let r6 = gather2(r6s, d_off);
-                    let r7 = gather2(r7s, d_off);
-                    let mut lows = [0_i16; 8];
-                    let mut out_lo = [0_i16; 8];
-                    let mut out_hi = [0_i16; 8];
-                    let mut raw_v = [0_i16; 8];
-                    for k in 0..8 {
-                        let l01 = r0[k].min(r1[k]);
-                        let h01 = r0[k].max(r1[k]);
-                        let l23 = r2[k].min(r3[k]);
-                        let h23 = r2[k].max(r3[k]);
-                        let l45 = r4[k].min(r5[k]);
-                        let h45 = r4[k].max(r5[k]);
-                        let l67 = r6[k].min(r7[k]);
-                        let h67 = r6[k].max(r7[k]);
-                        let l03 = l01.min(l23);
-                        let h03 = h01.max(h23);
-                        let l47 = l45.min(l67);
-                        let h47 = h45.max(h67);
-                        let smin = l03.min(l47);
-                        let smax = h03.max(h47);
-                        let nl = init_lo[k].min(smin);
-                        let nh = init_hi[k].max(smax);
-                        lows[k] = nl;
-                        let is_s1 = init_lo[k] == i16::MAX;
-                        let is_s2 = init_hi[k] == i16::MIN;
-                        out_lo[k] = if is_s1 { i16::MAX } else { nl };
-                        out_hi[k] = if is_s2 { i16::MIN } else { nh };
-                        let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
-                        let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
-                        let c = if $no_dark {
-                            (eff_hi.saturating_sub(c_m1) > eff_lo)
-                                | (h47.saturating_sub(c_m1) > l47)
-                        } else {
-                            ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
-                                | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
-                        };
-                        raw_v[k] = if c { -1_i16 } else { 0_i16 };
-                    }
-                    let mut wake_mask = 0_u32;
-                    if PAIR {
-                        let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
-                        if u64::from_le_bytes(wb) != 0 {
-                            let mut flags = [false; 16];
-                            for k in 0..8 {
-                                flags[k] = (wb[k] & 2) != 0;
-                                flags[8 + k] = (wb[k] & 1) != 0;
-                            }
-                            let packed = pack_16_bools(flags);
-                            let w2 = packed & 0xFF;
-                            let w1 = packed >> 8;
-                            wake_mask = w2;
-                            if w1 != 0 {
-                                let mut le_v = [0_i16; 8];
-                                for k in 0..8 {
-                                    le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
-                                }
-                                wake_mask |= w1 & pack_i16_mask8(&le_v);
-                            }
-                        }
-                    }
-                    let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
-                    let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
-                    *lo8 = out_lo;
-                    *hi8 = out_hi;
-                    if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
-                        let raw_mask = pack_i16_mask8(&raw_v);
-                        let active_mask = raw_mask | wake_mask;
-                        let ilo = init_lo;
-                        let ihi = init_hi;
-                        let rows8 = [&r0, &r1, &r2, &r3, &r4, &r5, &r6, &r7];
-                        let r1_m = raw_mask & raw_mask.wrapping_sub(1);
-                        if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
-                            handle_crossings_1or2_step8_q::<PAIR>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                active_mask,
-                                &ilo,
-                                &ihi,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        } else {
-                            tier2_crossings_step8_q::<PAIR, $no_dark>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                &ilo,
-                                &ihi,
-                                raw_mask,
-                                wake_mask,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        }
-                    }
-                }
-            }};
-        }
-        if no_dark_cap {
-            run_chunks!(true);
-        } else {
-            run_chunks!(false);
-        }
-    }
-    if n8 < n_live {
-        scan_col_step8_stride2_tail_q::<PAIR>(
-            &ctx, first_dx, n8, n_live, lo, hi, watch, lanes, peer_pool, peer_used,
-        );
-    }
-}
-
-#[cold]
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "outlined <8-live-column scalar tail keeps scan_col_step8_stride2_q compact in L1I"
-)]
-fn scan_col_step8_stride2_tail_q<const PAIR: bool>(
-    ctx: &Step8Ctx<'_>,
-    first_dx: usize,
-    tail_start: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-) {
-    let strip_q = ctx.strip_q;
-    let strip_stride = ctx.strip_stride;
-    let view = ctx.view;
-    let plane_stride = ctx.plane_stride;
-    let limits = ctx.limits;
-    let at0 = ctx.at0_base;
-    for ci in tail_start..n_live {
-        let idx = first_dx + ci * 2;
-        let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let col_base = ctx.strip_base + idx;
-        let plane_lane_base = ctx.plane_base + idx;
-        let mut prev = if at0 > 0 {
-            view.get_q(plane_lane_base - plane_stride)
-        } else {
-            strip_q[col_base]
-        };
-        for t in 0..8 {
-            let v = strip_q[col_base + t * strip_stride];
-            if PAIR {
-                lane.take_pair(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    &mut watch[ci],
-                    peer_pool,
-                    peer_used,
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            } else {
-                lane.take_single(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            }
-            if lane.ambig {
-                break;
-            }
-            prev = v;
-        }
-    }
-}
-
-/// Compacted keep-2 sampled diagonal 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel
-/// (`DIAG_SAMPLE = 2`, `d % 3 != 2` in `scan_all4_sampled_q`).
-/// Gathers 8 live diagonals per row from a contiguous 11- or 12-pixel L1D-hot slice and runs
-/// with 100% live SIMD lanes, zero masking, and constant phase across every chunk.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "compacted keep-2 8-lane SSE2 sampled diagonal Tier-1 kernel with zero dead lanes"
-)]
-fn scan_diag_step8_keep2_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    plane_base: usize,
-    plane_stride: usize,
-    strip_q: &[i16],
-    base: usize,
-    strip_stride: usize,
-    phase0: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-    limits: FastLaneLimitsQ,
-    at0_base: usize,
-    at0_mode: u8,
-    y_val: usize,
-) {
-    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
-    let c_m1 = limits.change_m1_i16;
-    let dark_q = limits.dark_q;
-    let peer_q = limits.peer_q;
-    let first_dx = usize::from(phase0 == 2);
-    let odd_phase = phase0 == 1;
-    let chunks = n_live / 8;
-    let n8 = chunks * 8;
-    let ctx = Step8Ctx {
-        view,
-        plane_base,
-        plane_stride,
-        strip_q,
-        strip_base: base,
-        strip_stride,
-        limits,
-        at0_base,
-        at0_mode,
-        y_val,
-        lane_offsets: if odd_phase {
-            OFF_KEEP2_ODD
-        } else {
-            OFF_KEEP2_EVEN
-        },
-    };
-    if chunks > 0 {
-        let span = if odd_phase {
-            chunks * 12
-        } else {
-            chunks * 12 - 1
-        };
-        let b0 = base + first_dx;
-        let r0s = &strip_q[b0..b0 + span];
-        let r1s = &strip_q[b0 + strip_stride..b0 + strip_stride + span];
-        let r2s = &strip_q[b0 + 2 * strip_stride..b0 + 2 * strip_stride + span];
-        let r3s = &strip_q[b0 + 3 * strip_stride..b0 + 3 * strip_stride + span];
-        let r4s = &strip_q[b0 + 4 * strip_stride..b0 + 4 * strip_stride + span];
-        let r5s = &strip_q[b0 + 5 * strip_stride..b0 + 5 * strip_stride + span];
-        let r6s = &strip_q[b0 + 6 * strip_stride..b0 + 6 * strip_stride + span];
-        let r7s = &strip_q[b0 + 7 * strip_stride..b0 + 7 * strip_stride + span];
-        let los = &mut lo[..n8];
-        let his = &mut hi[..n8];
-        let watchs = &mut watch[..n8];
-        let gather_even = |row: &[i16], d_off: usize| -> [i16; 8] {
-            let s: &[i16; 11] = row[d_off..d_off + 11].try_into().unwrap();
-            [s[0], s[1], s[3], s[4], s[6], s[7], s[9], s[10]]
-        };
-        let gather_odd = |row: &[i16], d_off: usize| -> [i16; 8] {
-            let s: &[i16; 12] = row[d_off..d_off + 12].try_into().unwrap();
-            [s[0], s[2], s[3], s[5], s[6], s[8], s[9], s[11]]
-        };
-        macro_rules! run_chunks {
-            ($no_dark:expr, $gather:ident) => {{
-                for chunk in 0..chunks {
-                    let off = chunk * 8;
-                    let d_off = chunk * 12;
-                    let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
-                    let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
-                    let r0 = $gather(r0s, d_off);
-                    let r1 = $gather(r1s, d_off);
-                    let r2 = $gather(r2s, d_off);
-                    let r3 = $gather(r3s, d_off);
-                    let r4 = $gather(r4s, d_off);
-                    let r5 = $gather(r5s, d_off);
-                    let r6 = $gather(r6s, d_off);
-                    let r7 = $gather(r7s, d_off);
-                    let mut lows = [0_i16; 8];
-                    let mut out_lo = [0_i16; 8];
-                    let mut out_hi = [0_i16; 8];
-                    let mut raw_v = [0_i16; 8];
-                    for k in 0..8 {
-                        let l01 = r0[k].min(r1[k]);
-                        let h01 = r0[k].max(r1[k]);
-                        let l23 = r2[k].min(r3[k]);
-                        let h23 = r2[k].max(r3[k]);
-                        let l45 = r4[k].min(r5[k]);
-                        let h45 = r4[k].max(r5[k]);
-                        let l67 = r6[k].min(r7[k]);
-                        let h67 = r6[k].max(r7[k]);
-                        let l03 = l01.min(l23);
-                        let h03 = h01.max(h23);
-                        let l47 = l45.min(l67);
-                        let h47 = h45.max(h67);
-                        let smin = l03.min(l47);
-                        let smax = h03.max(h47);
-                        let nl = init_lo[k].min(smin);
-                        let nh = init_hi[k].max(smax);
-                        lows[k] = nl;
-                        let is_s1 = init_lo[k] == i16::MAX;
-                        let is_s2 = init_hi[k] == i16::MIN;
-                        out_lo[k] = if is_s1 { i16::MAX } else { nl };
-                        out_hi[k] = if is_s2 { i16::MIN } else { nh };
-                        let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
-                        let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
-                        let c = if $no_dark {
-                            (eff_hi.saturating_sub(c_m1) > eff_lo)
-                                | (h47.saturating_sub(c_m1) > l47)
-                        } else {
-                            ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
-                                | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
-                        };
-                        raw_v[k] = if c { -1_i16 } else { 0_i16 };
-                    }
-                    let mut wake_mask = 0_u32;
-                    if PAIR {
-                        let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
-                        if u64::from_le_bytes(wb) != 0 {
-                            let mut flags = [false; 16];
-                            for k in 0..8 {
-                                flags[k] = (wb[k] & 2) != 0;
-                                flags[8 + k] = (wb[k] & 1) != 0;
-                            }
-                            let packed = pack_16_bools(flags);
-                            let w2 = packed & 0xFF;
-                            let w1 = packed >> 8;
-                            wake_mask = w2;
-                            if w1 != 0 {
-                                let mut le_v = [0_i16; 8];
-                                for k in 0..8 {
-                                    le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
-                                }
-                                wake_mask |= w1 & pack_i16_mask8(&le_v);
-                            }
-                        }
-                    }
-                    let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
-                    let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
-                    *lo8 = out_lo;
-                    *hi8 = out_hi;
-                    if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
-                        let raw_mask = pack_i16_mask8(&raw_v);
-                        let active_mask = raw_mask | wake_mask;
-                        let ilo = init_lo;
-                        let ihi = init_hi;
-                        let rows8 = [&r0, &r1, &r2, &r3, &r4, &r5, &r6, &r7];
-                        let r1_m = raw_mask & raw_mask.wrapping_sub(1);
-                        if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
-                            handle_crossings_1or2_step8_q::<PAIR>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                active_mask,
-                                &ilo,
-                                &ihi,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        } else {
-                            tier2_crossings_step8_q::<PAIR, $no_dark>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                &ilo,
-                                &ihi,
-                                raw_mask,
-                                wake_mask,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        }
-                    }
-                }
-            }};
-        }
-        match (no_dark_cap, odd_phase) {
-            (true, false) => run_chunks!(true, gather_even),
-            (true, true) => run_chunks!(true, gather_odd),
-            (false, false) => run_chunks!(false, gather_even),
-            (false, true) => run_chunks!(false, gather_odd),
-        }
-    }
-    if n8 < n_live {
-        scan_diag_step8_keep2_tail_q::<PAIR>(
-            &ctx, first_dx, odd_phase, n8, n_live, lo, hi, watch, lanes, peer_pool, peer_used,
-        );
-    }
-}
-
-#[cold]
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "outlined <8-live-diagonal scalar tail keeps scan_diag_step8_keep2_q compact in L1I"
-)]
-fn scan_diag_step8_keep2_tail_q<const PAIR: bool>(
-    ctx: &Step8Ctx<'_>,
-    first_dx: usize,
-    odd_phase: bool,
-    tail_start: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-) {
-    let strip_q = ctx.strip_q;
-    let strip_stride = ctx.strip_stride;
-    let view = ctx.view;
-    let plane_stride = ctx.plane_stride;
-    let limits = ctx.limits;
-    for ci in tail_start..n_live {
-        let idx = first_dx
-            + if odd_phase {
-                (ci >> 1) * 3 + (ci & 1) * 2
-            } else {
-                k2_to_diag(ci)
-            };
-        let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let col_base = ctx.strip_base + idx;
-        let plane_lane_base = ctx.plane_base + idx;
-        let at0 = match ctx.at0_mode {
-            0 => ctx.at0_base,
-            1 => (ctx.at0_base + idx).min(ctx.y_val),
-            _ => ctx.y_val.min(ctx.at0_base - idx),
-        };
-        let mut prev = if at0 > 0 {
-            view.get_q(plane_lane_base - plane_stride)
-        } else {
-            strip_q[col_base]
-        };
-        for t in 0..8 {
-            let v = strip_q[col_base + t * strip_stride];
-            if PAIR {
-                lane.take_pair(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    &mut watch[ci],
-                    peer_pool,
-                    peer_used,
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            } else {
-                lane.take_single(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            }
-            if lane.ambig {
-                break;
-            }
-            prev = v;
-        }
-    }
-}
-
-/// Compacted stride-3 complement diagonal 8-lane 3-state SSE2 `PMINSW/PMAXSW` 8-row strip kernel
-/// (`DIAG_SAMPLE = 4`, `d % 3 == 2` in `COV_COMP`).
-/// Gathers 8 live `d % 3 == 2` pixels per row from a contiguous 22-pixel L1D-hot slice
-/// (`[s[0], s[3], ..., s[21]]`) and runs with 100% live SIMD lanes and zero masking.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "compacted stride-3 8-lane SSE2 complement diagonal Tier-1 kernel with zero dead lanes"
-)]
-fn scan_diag_step8_stride3_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    plane_base: usize,
-    plane_stride: usize,
-    strip_q: &[i16],
-    base: usize,
-    strip_stride: usize,
-    phase0: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-    limits: FastLaneLimitsQ,
-    at0_base: usize,
-    at0_mode: u8,
-    y_val: usize,
-) {
-    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
-    let c_m1 = limits.change_m1_i16;
-    let dark_q = limits.dark_q;
-    let peer_q = limits.peer_q;
-    let first_dx = 2 - phase0;
-    let chunks = n_live / 8;
-    let n8 = chunks * 8;
-    let ctx = Step8Ctx {
-        view,
-        plane_base,
-        plane_stride,
-        strip_q,
-        strip_base: base,
-        strip_stride,
-        limits,
-        at0_base,
-        at0_mode,
-        y_val,
-        lane_offsets: OFF_STRIDE3,
-    };
-    if chunks > 0 {
-        let span = chunks * 24 - 2;
-        let b0 = base + first_dx;
-        let r0s = &strip_q[b0..b0 + span];
-        let r1s = &strip_q[b0 + strip_stride..b0 + strip_stride + span];
-        let r2s = &strip_q[b0 + 2 * strip_stride..b0 + 2 * strip_stride + span];
-        let r3s = &strip_q[b0 + 3 * strip_stride..b0 + 3 * strip_stride + span];
-        let r4s = &strip_q[b0 + 4 * strip_stride..b0 + 4 * strip_stride + span];
-        let r5s = &strip_q[b0 + 5 * strip_stride..b0 + 5 * strip_stride + span];
-        let r6s = &strip_q[b0 + 6 * strip_stride..b0 + 6 * strip_stride + span];
-        let r7s = &strip_q[b0 + 7 * strip_stride..b0 + 7 * strip_stride + span];
-        let los = &mut lo[..n8];
-        let his = &mut hi[..n8];
-        let watchs = &mut watch[..n8];
-        let gather3 = |row: &[i16], d_off: usize| -> [i16; 8] {
-            let s: &[i16; 22] = row[d_off..d_off + 22].try_into().unwrap();
-            [s[0], s[3], s[6], s[9], s[12], s[15], s[18], s[21]]
-        };
-        macro_rules! run_chunks {
-            ($no_dark:expr) => {{
-                for chunk in 0..chunks {
-                    let off = chunk * 8;
-                    let d_off = chunk * 24;
-                    let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
-                    let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
-                    let r0 = gather3(r0s, d_off);
-                    let r1 = gather3(r1s, d_off);
-                    let r2 = gather3(r2s, d_off);
-                    let r3 = gather3(r3s, d_off);
-                    let r4 = gather3(r4s, d_off);
-                    let r5 = gather3(r5s, d_off);
-                    let r6 = gather3(r6s, d_off);
-                    let r7 = gather3(r7s, d_off);
-                    let mut lows = [0_i16; 8];
-                    let mut out_lo = [0_i16; 8];
-                    let mut out_hi = [0_i16; 8];
-                    let mut raw_v = [0_i16; 8];
-                    for k in 0..8 {
-                        let l01 = r0[k].min(r1[k]);
-                        let h01 = r0[k].max(r1[k]);
-                        let l23 = r2[k].min(r3[k]);
-                        let h23 = r2[k].max(r3[k]);
-                        let l45 = r4[k].min(r5[k]);
-                        let h45 = r4[k].max(r5[k]);
-                        let l67 = r6[k].min(r7[k]);
-                        let h67 = r6[k].max(r7[k]);
-                        let l03 = l01.min(l23);
-                        let h03 = h01.max(h23);
-                        let l47 = l45.min(l67);
-                        let h47 = h45.max(h67);
-                        let smin = l03.min(l47);
-                        let smax = h03.max(h47);
-                        let nl = init_lo[k].min(smin);
-                        let nh = init_hi[k].max(smax);
-                        lows[k] = nl;
-                        let is_s1 = init_lo[k] == i16::MAX;
-                        let is_s2 = init_hi[k] == i16::MIN;
-                        out_lo[k] = if is_s1 { i16::MAX } else { nl };
-                        out_hi[k] = if is_s2 { i16::MIN } else { nh };
-                        let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
-                        let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
-                        let c = if $no_dark {
-                            (eff_hi.saturating_sub(c_m1) > eff_lo)
-                                | (h47.saturating_sub(c_m1) > l47)
-                        } else {
-                            ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
-                                | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
-                        };
-                        raw_v[k] = if c { -1_i16 } else { 0_i16 };
-                    }
-                    let mut wake_mask = 0_u32;
-                    if PAIR {
-                        let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
-                        if u64::from_le_bytes(wb) != 0 {
-                            let mut flags = [false; 16];
-                            for k in 0..8 {
-                                flags[k] = (wb[k] & 2) != 0;
-                                flags[8 + k] = (wb[k] & 1) != 0;
-                            }
-                            let packed = pack_16_bools(flags);
-                            let w2 = packed & 0xFF;
-                            let w1 = packed >> 8;
-                            wake_mask = w2;
-                            if w1 != 0 {
-                                let mut le_v = [0_i16; 8];
-                                for k in 0..8 {
-                                    le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
-                                }
-                                wake_mask |= w1 & pack_i16_mask8(&le_v);
-                            }
-                        }
-                    }
-                    let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
-                    let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
-                    *lo8 = out_lo;
-                    *hi8 = out_hi;
-                    if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
-                        let raw_mask = pack_i16_mask8(&raw_v);
-                        let active_mask = raw_mask | wake_mask;
-                        let ilo = init_lo;
-                        let ihi = init_hi;
-                        let rows8 = [&r0, &r1, &r2, &r3, &r4, &r5, &r6, &r7];
-                        let r1_m = raw_mask & raw_mask.wrapping_sub(1);
-                        if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
-                            handle_crossings_1or2_step8_q::<PAIR>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                active_mask,
-                                &ilo,
-                                &ihi,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        } else {
-                            tier2_crossings_step8_q::<PAIR, $no_dark>(
-                                &ctx,
-                                &rows8,
-                                first_dx + d_off,
-                                &ilo,
-                                &ihi,
-                                raw_mask,
-                                wake_mask,
-                                lo8,
-                                hi8,
-                                (&mut watchs[off..off + 8]).try_into().unwrap(),
-                                lanes,
-                                peer_pool,
-                                peer_used,
-                            );
-                        }
-                    }
-                }
-            }};
-        }
-        if no_dark_cap {
-            run_chunks!(true);
-        } else {
-            run_chunks!(false);
-        }
-    }
-    if n8 < n_live {
-        scan_diag_step8_stride3_tail_q::<PAIR>(
-            &ctx, first_dx, n8, n_live, lo, hi, watch, lanes, peer_pool, peer_used,
-        );
-    }
-}
-
-#[cold]
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "outlined <8-live-diagonal scalar tail keeps scan_diag_step8_stride3_q compact in L1I"
-)]
-fn scan_diag_step8_stride3_tail_q<const PAIR: bool>(
-    ctx: &Step8Ctx<'_>,
-    first_dx: usize,
-    tail_start: usize,
-    n_live: usize,
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &mut [u8],
-    lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
-) {
-    let strip_q = ctx.strip_q;
-    let strip_stride = ctx.strip_stride;
-    let view = ctx.view;
-    let plane_stride = ctx.plane_stride;
-    let limits = ctx.limits;
-    for ci in tail_start..n_live {
-        let idx = first_dx + ci * 3;
-        let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let col_base = ctx.strip_base + idx;
-        let plane_lane_base = ctx.plane_base + idx;
-        let at0 = match ctx.at0_mode {
-            0 => ctx.at0_base,
-            1 => (ctx.at0_base + idx).min(ctx.y_val),
-            _ => ctx.y_val.min(ctx.at0_base - idx),
-        };
-        let mut prev = if at0 > 0 {
-            view.get_q(plane_lane_base - plane_stride)
-        } else {
-            strip_q[col_base]
-        };
-        for t in 0..8 {
-            let v = strip_q[col_base + t * strip_stride];
-            if PAIR {
-                lane.take_pair(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    &mut watch[ci],
-                    peer_pool,
-                    peer_used,
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            } else {
-                lane.take_single(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[ci],
-                    &mut hi[ci],
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            }
-            if lane.ambig {
-                break;
-            }
-            prev = v;
-        }
-    }
-}
-
-/// Thin dispatcher mapping uncompacted sampling modes (`0` = full, `1` = even cols,
-/// `2` = kept diags, `3` = odd cols) onto the 3 compact `SAMPLE_KIND` kernels (`0` = full,
-/// `1` = even/odd cols, `2` = kept diags).
+/// Reads the lines `L` over the eight rows of a strip, from line `first_line` on, which lies at
+/// the start of `ctx.strip_base`. The bounds hold only the lines it reads, `lanes` every line.
 #[inline(always)]
 #[expect(
+    clippy::inline_always,
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "zero-cost const SAMPLE dispatcher into 3 compact SAMPLE_KIND kernels"
+    reason = "picks the kernel at compile time"
 )]
-fn scan_row_slice_step8_masked_q<const PAIR: bool, const SAMPLE: u8>(
-    view: PlaneView<'_>,
-    plane_base: usize,
-    plane_stride: usize,
-    strip_q: &[i16],
-    base: usize,
-    strip_stride: usize,
-    len: usize,
+fn scan_lines_step8_q<const PAIR: bool, L: Lines>(
+    ctx: &Step8Ctx<'_>,
+    first_line: usize,
     lo: &mut [i16],
     hi: &mut [i16],
     watch: &mut [u8],
     lanes: &mut [HotLaneQ],
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
-    limits: FastLaneLimitsQ,
-    at0_base: usize,
-    at0_mode: u8,
-    y_val: usize,
-    phase0: usize,
 ) {
-    const V_ALL3: [[i16; 8]; 3] = [[-1; 8]; 3];
-    const V_EVEN3: [[i16; 8]; 3] = [[-1, 0, -1, 0, -1, 0, -1, 0]; 3];
-    const V_ODD3: [[i16; 8]; 3] = [[0, -1, 0, -1, 0, -1, 0, -1]; 3];
-    const V_DIAG_KEEP: [[i16; 8]; 3] = [
-        [-1, -1, 0, -1, -1, 0, -1, -1],
-        [-1, 0, -1, -1, 0, -1, -1, 0],
-        [0, -1, -1, 0, -1, -1, 0, -1],
-    ];
-    const DIAG_KEEP: [u32; 3] = [0xDB, 0x6D, 0xB6];
-    match SAMPLE {
-        0 => scan_row_slice_step8_core_q::<PAIR, 0>(
-            view,
-            plane_base,
-            plane_stride,
-            strip_q,
-            base,
-            strip_stride,
-            len,
-            lo,
-            hi,
-            watch,
-            lanes,
-            peer_pool,
-            peer_used,
-            limits,
-            at0_base,
-            at0_mode,
-            y_val,
-            phase0,
-            &V_ALL3,
-            [0xFF; 3],
-            0,
-        ),
-        1 => scan_row_slice_step8_core_q::<PAIR, 1>(
-            view,
-            plane_base,
-            plane_stride,
-            strip_q,
-            base,
-            strip_stride,
-            len,
-            lo,
-            hi,
-            watch,
-            lanes,
-            peer_pool,
-            peer_used,
-            limits,
-            at0_base,
-            at0_mode,
-            y_val,
-            phase0,
-            &V_EVEN3,
-            [0x55; 3],
-            1,
-        ),
-        3 => scan_row_slice_step8_core_q::<PAIR, 1>(
-            view,
-            plane_base,
-            plane_stride,
-            strip_q,
-            base,
-            strip_stride,
-            len,
-            lo,
-            hi,
-            watch,
-            lanes,
-            peer_pool,
-            peer_used,
-            limits,
-            at0_base,
-            at0_mode,
-            y_val,
-            phase0,
-            &V_ODD3,
-            [0xAA; 3],
-            3,
-        ),
-        _ => scan_row_slice_step8_core_q::<PAIR, 2>(
-            view,
-            plane_base,
-            plane_stride,
-            strip_q,
-            base,
-            strip_stride,
-            len,
-            lo,
-            hi,
-            watch,
-            lanes,
-            peer_pool,
-            peer_used,
-            limits,
-            at0_base,
-            at0_mode,
-            y_val,
-            phase0,
-            &V_DIAG_KEEP,
-            DIAG_KEEP,
-            2,
-        ),
+    if lo.is_empty() {
+        return;
+    }
+    let read = L::line(L::place(first_line));
+    let first = read - first_line;
+    if L::is_second_of_two(read) {
+        scan_step8_q::<PAIR, L::LanesFromSecond>(
+            ctx, first, lo, hi, watch, lanes, peer_pool, peer_used,
+        );
+    } else {
+        scan_step8_q::<PAIR, L::Lanes>(ctx, first, lo, hi, watch, lanes, peer_pool, peer_used);
     }
 }
 
+/// 8-lane 3-state SSE2 `PMINSW/PMAXSW` kernel over the eight rows of a strip, compiled once for
+/// each arrangement of the lanes. The scalar path for 1 or 2 lanes and the 8-lane Tier-2
+/// extractor are outlined, so Tier-1 fits comfortably in E-core L1I without register spilling.
+#[inline(never)]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "compact SSE2 8-lane strip Tier-1 kernel with outlined crossing handlers"
+)]
+fn scan_step8_q<const PAIR: bool, A: Lanes>(
+    ctx: &Step8Ctx<'_>,
+    first: usize,
+    lo: &mut [i16],
+    hi: &mut [i16],
+    watch: &mut [u8],
+    lanes: &mut [HotLaneQ],
+    peer_pool: &mut Vec<PeerLaneQ>,
+    peer_used: &mut usize,
+) {
+    let limits = ctx.limits;
+    let no_dark_cap = PAIR && limits.dark_q == i16::MAX;
+    let c_m1 = limits.change_m1_i16;
+    let dark_q = limits.dark_q;
+    let peer_q = limits.peer_q;
+    let chunks = lo.len() / 8;
+    let n8 = chunks * 8;
+    if chunks > 0 {
+        let strip_q = ctx.strip_q;
+        let strip_stride = ctx.strip_stride;
+        let span = (chunks - 1) * A::SPAN + A::READ;
+        let b0 = ctx.strip_base + first;
+        let r0s = &strip_q[b0..b0 + span];
+        let r1s = &strip_q[b0 + strip_stride..b0 + strip_stride + span];
+        let r2s = &strip_q[b0 + 2 * strip_stride..b0 + 2 * strip_stride + span];
+        let r3s = &strip_q[b0 + 3 * strip_stride..b0 + 3 * strip_stride + span];
+        let r4s = &strip_q[b0 + 4 * strip_stride..b0 + 4 * strip_stride + span];
+        let r5s = &strip_q[b0 + 5 * strip_stride..b0 + 5 * strip_stride + span];
+        let r6s = &strip_q[b0 + 6 * strip_stride..b0 + 6 * strip_stride + span];
+        let r7s = &strip_q[b0 + 7 * strip_stride..b0 + 7 * strip_stride + span];
+        let los = &mut lo[..n8];
+        let his = &mut hi[..n8];
+        let watchs = &mut watch[..n8];
+        macro_rules! run_chunks {
+            ($no_dark:expr) => {{
+                for chunk in 0..chunks {
+                    let off = chunk * 8;
+                    let d_off = chunk * A::SPAN;
+                    let init_lo: [i16; 8] = los[off..off + 8].try_into().unwrap();
+                    let init_hi: [i16; 8] = his[off..off + 8].try_into().unwrap();
+                    let eights = [
+                        A::read(r0s, d_off),
+                        A::read(r1s, d_off),
+                        A::read(r2s, d_off),
+                        A::read(r3s, d_off),
+                        A::read(r4s, d_off),
+                        A::read(r5s, d_off),
+                        A::read(r6s, d_off),
+                        A::read(r7s, d_off),
+                    ];
+                    let rows8 = eights.each_ref().map(Borrow::borrow);
+                    let [r0, r1, r2, r3, r4, r5, r6, r7] = rows8;
+                    let mut lows = [0_i16; 8];
+                    let mut out_lo = [0_i16; 8];
+                    let mut out_hi = [0_i16; 8];
+                    let mut raw_v = [0_i16; 8];
+                    for k in 0..8 {
+                        let l01 = r0[k].min(r1[k]);
+                        let h01 = r0[k].max(r1[k]);
+                        let l23 = r2[k].min(r3[k]);
+                        let h23 = r2[k].max(r3[k]);
+                        let l45 = r4[k].min(r5[k]);
+                        let h45 = r4[k].max(r5[k]);
+                        let l67 = r6[k].min(r7[k]);
+                        let h67 = r6[k].max(r7[k]);
+                        let l03 = l01.min(l23);
+                        let h03 = h01.max(h23);
+                        let l47 = l45.min(l67);
+                        let h47 = h45.max(h67);
+                        let smin = l03.min(l47);
+                        let smax = h03.max(h47);
+                        let nl = init_lo[k].min(smin);
+                        let nh = init_hi[k].max(smax);
+                        lows[k] = nl;
+                        let is_s1 = init_lo[k] == i16::MAX;
+                        let is_s2 = init_hi[k] == i16::MIN;
+                        out_lo[k] = if is_s1 { i16::MAX } else { nl };
+                        out_hi[k] = if is_s2 { i16::MIN } else { nh };
+                        let eff_hi = if is_s1 { init_hi[k].max(h03) } else { nh };
+                        let eff_lo = if is_s2 { init_lo[k].min(l03) } else { nl };
+                        let c = if $no_dark {
+                            (eff_hi.saturating_sub(c_m1) > eff_lo)
+                                | (h47.saturating_sub(c_m1) > l47)
+                        } else {
+                            ((eff_hi.saturating_sub(c_m1) > eff_lo) & (eff_lo <= dark_q))
+                                | ((h47.saturating_sub(c_m1) > l47) & (l47 <= dark_q))
+                        };
+                        raw_v[k] = if c { -1_i16 } else { 0_i16 };
+                    }
+                    let mut wake_mask = 0_u32;
+                    if PAIR {
+                        let wb: [u8; 8] = watchs[off..off + 8].try_into().unwrap();
+                        if u64::from_le_bytes(wb) != 0 {
+                            let mut flags = [false; 16];
+                            for k in 0..8 {
+                                flags[k] = (wb[k] & 2) != 0;
+                                flags[8 + k] = (wb[k] & 1) != 0;
+                            }
+                            let packed = pack_16_bools(flags);
+                            let w2 = packed & 0xFF;
+                            let w1 = packed >> 8;
+                            wake_mask = w2;
+                            if w1 != 0 {
+                                let mut le_v = [0_i16; 8];
+                                for k in 0..8 {
+                                    le_v[k] = if lows[k] <= peer_q { -1_i16 } else { 0_i16 };
+                                }
+                                wake_mask |= w1 & pack_i16_mask8(&le_v);
+                            }
+                        }
+                    }
+                    let lo8: &mut [i16; 8] = (&mut los[off..off + 8]).try_into().unwrap();
+                    let hi8: &mut [i16; 8] = (&mut his[off..off + 8]).try_into().unwrap();
+                    *lo8 = out_lo;
+                    *hi8 = out_hi;
+                    if raw_v != [0_i16; 8] || (PAIR && wake_mask != 0) {
+                        let raw_mask = pack_i16_mask8(&raw_v);
+                        let r1_m = raw_mask & raw_mask.wrapping_sub(1);
+                        if raw_mask == 0 || (r1_m & r1_m.wrapping_sub(1)) == 0 {
+                            handle_crossings_1or2_step8_q::<PAIR>(
+                                ctx,
+                                &rows8,
+                                first + d_off,
+                                A::OFFSETS,
+                                raw_mask | wake_mask,
+                                &init_lo,
+                                &init_hi,
+                                lo8,
+                                hi8,
+                                (&mut watchs[off..off + 8]).try_into().unwrap(),
+                                lanes,
+                                peer_pool,
+                                peer_used,
+                            );
+                        } else {
+                            tier2_crossings_step8_q::<PAIR, $no_dark>(
+                                ctx,
+                                &rows8,
+                                first + d_off,
+                                A::OFFSETS,
+                                &init_lo,
+                                &init_hi,
+                                raw_mask,
+                                wake_mask,
+                                lo8,
+                                hi8,
+                                (&mut watchs[off..off + 8]).try_into().unwrap(),
+                                lanes,
+                                peer_pool,
+                                peer_used,
+                            );
+                        }
+                    }
+                }
+            }};
+        }
+        if no_dark_cap {
+            run_chunks!(true);
+        } else {
+            run_chunks!(false);
+        }
+    }
+    if n8 < lo.len() {
+        let rest = first + chunks * A::SPAN;
+        scan_step8_tail_q::<PAIR>(
+            ctx,
+            rest,
+            A::OFFSETS,
+            &mut lo[n8..],
+            &mut hi[n8..],
+            &mut watch[n8..],
+            lanes,
+            peer_pool,
+            peer_used,
+        );
+    }
+}
+
+/// The last lanes, fewer than eight, which start at lane `rest`.
 #[cold]
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "outlined <8-pixel scalar tail keeps scan_row_slice_step8_core_q compact in L1I"
+    reason = "outlined scalar tail keeps scan_step8_q compact in L1I"
 )]
-fn scan_row_slice_step8_tail_q<const PAIR: bool>(
+fn scan_step8_tail_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
-    tail_start: usize,
-    len: usize,
+    rest: usize,
+    offsets: [u8; 8],
     lo: &mut [i16],
     hi: &mut [i16],
     watch: &mut [u8],
     lanes: &mut [HotLaneQ],
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
-    sample: u8,
-    phase0: usize,
 ) {
-    let strip_q = ctx.strip_q;
-    let strip_stride = ctx.strip_stride;
-    let view = ctx.view;
-    let plane_stride = ctx.plane_stride;
-    let limits = ctx.limits;
-    for idx in tail_start..len {
-        let keep = match sample {
-            0 => true,
-            1 => (idx & 1) == 0,
-            2 => (phase0 + idx) % 3 != 2,
-            3 => (idx & 1) == 1,
-            _ => (phase0 + idx) % 3 == 2,
-        };
-        if !keep {
-            continue;
-        }
+    for (k, offset) in offsets.into_iter().enumerate().take(lo.len()) {
+        let idx = rest + usize::from(offset);
         let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let col_base = ctx.strip_base + idx;
+        let strip_lane_base = ctx.strip_base + idx;
         let plane_lane_base = ctx.plane_base + idx;
-        let at0 = match ctx.at0_mode {
-            0 => ctx.at0_base,
-            1 => (ctx.at0_base + idx).min(ctx.y_val),
-            _ => ctx.y_val.min(ctx.at0_base - idx),
-        };
+        let at0 = ctx.at0(idx);
         let mut prev = if at0 > 0 {
-            view.get_q(plane_lane_base - plane_stride)
+            ctx.view.get_q(plane_lane_base - ctx.plane_stride)
         } else {
-            strip_q[col_base]
+            ctx.strip_q[strip_lane_base]
         };
         for t in 0..8 {
-            let v = strip_q[col_base + t * strip_stride];
-            if PAIR {
-                lane.take_pair(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[idx],
-                    &mut hi[idx],
-                    &mut watch[idx],
-                    peer_pool,
-                    peer_used,
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            } else {
-                lane.take_single(
-                    at0 + t,
-                    v,
-                    prev,
-                    &mut lo[idx],
-                    &mut hi[idx],
-                    view,
-                    plane_lane_base + t * plane_stride,
-                    plane_stride,
-                    limits,
-                );
-            }
             if lane.ambig {
                 break;
             }
+            let v = ctx.strip_q[strip_lane_base + t * ctx.strip_stride];
+            lane.take::<PAIR>(
+                at0 + t,
+                v,
+                prev,
+                &mut lo[k],
+                &mut hi[k],
+                &mut watch[k],
+                peer_pool,
+                peer_used,
+                ctx.view,
+                plane_lane_base + t * ctx.plane_stride,
+                ctx.plane_stride,
+                ctx.limits,
+            );
             prev = v;
         }
     }
@@ -7400,7 +6563,7 @@ fn scan_row_slice_step8_tail_q<const PAIR: bool>(
     clippy::needless_bitwise_bool,
     reason = "branchless SSE2 8-lane 3-state skip test across 8-16 lanes"
 )]
-fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
+fn can_skip_slice_q_preq<const PAIR: bool, L: Lines>(
     bmin_q: i16,
     bmax_q: i16,
     lo_slice: &mut [i16],
@@ -7450,7 +6613,7 @@ fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
             let active_ok = (bmin_q >= eff_l)
                 & (bmax_q <= eff_h)
                 & ((eff_h.saturating_sub(c_m1) <= eff_l) | (eff_l > dark_q));
-            let ok = if ALL_ACTIVE {
+            let ok = if L::PACKED {
                 active_ok
             } else {
                 ((l == i16::MIN) & (h == i16::MAX)) | active_ok
@@ -7463,7 +6626,7 @@ fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
     }
     if fail == 0 {
         for (&l, &h) in lo_rem.iter().zip(hi_rem.iter()) {
-            if !ALL_ACTIVE && l == i16::MIN && h == i16::MAX {
+            if !L::PACKED && l == i16::MIN && h == i16::MAX {
                 continue;
             }
             let eff_l = if l == i16::MAX { bmin_q } else { l };
@@ -7482,7 +6645,7 @@ fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
     }
     if bmin_q == bmax_q {
         for (&l, &h) in lo_slice.iter().zip(hi_slice.iter()) {
-            if !ALL_ACTIVE && l == i16::MIN && h == i16::MAX {
+            if !L::PACKED && l == i16::MIN && h == i16::MAX {
                 continue;
             }
             let nl = l.min(bmin_q);
@@ -7504,22 +6667,22 @@ fn can_skip_slice_q_preq<const PAIR: bool, const ALL_ACTIVE: bool>(
     false
 }
 
-/// Computes the 30-bit (or fewer) active sub-slice bitmask for `DR` (`bx0_off = 1, bx1_off = 7`)
-/// or `DL` (`bx0_off = 0, bx1_off = 6`) across one 8×`t_mid` tile.
+/// Computes the bitmask of the active stretches of `L::SPAN` diagonals (at most 30) for `DR`
+/// (`bx0_off = 1, bx1_off = 7`) or `DL` (`bx0_off = 0, bx1_off = 6`) across one 8×`t_mid` tile.
 ///
 /// 100%-sound tile-level pre-checks:
 /// 1. Empty `prefix` range -> `0` immediately.
 /// 2. When the entire tile's `(tile_min_q, tile_max_q)` cannot self-trigger (`tile_can_skip`),
-///    runs a single contiguous 8-wide SSE2 `can_skip_slice_q_preq` across all `t_mid` lanes; if
-///    all lanes pass, skips all `<= 30` sub-slice loops at once.
+///    runs a single contiguous 8-wide SSE2 `can_skip_slice_q_preq` across all lanes of the tile;
+///    if all lanes pass, skips all stretches at once.
 /// 3. When every block in the tile is hot (`tile_all_hot`) or `row_blocks_q` is `None`, skips
-///    all per-sub-slice `rb_hot` / `can_skip_slice_q_preq` checks.
+///    all per-stretch `rb_hot` / `can_skip_slice_q_preq` checks.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "shared tile-wide + per-sub-slice DR/DL skip pre-check shrinks scan_cols_and_diags_q in L1I"
+    reason = "shared tile-wide + per-stretch DR/DL skip pre-check shrinks scan_frame_q in L1I"
 )]
-fn diag_tile_todo_q<const PAIR: bool>(
+fn diag_tile_todo_q<const PAIR: bool, L: Lines>(
     tx: usize,
     t_mid: usize,
     d_tile: usize,
@@ -7537,334 +6700,144 @@ fn diag_tile_todo_q<const PAIR: bool>(
     watch: &[u8],
     limits: FastLaneLimitsQ,
 ) -> u32 {
-    const SUB: usize = 8;
-    let active_lanes = prefix[d_tile + t_mid] - prefix[d_tile];
+    let tile = L::place(d_tile)..L::place(d_tile + t_mid);
+    let active_lanes = (prefix[tile.end] - prefix[tile.start]) as usize;
     if active_lanes == 0 {
         return 0;
     }
     if tile_can_skip
-        && can_skip_slice_q_preq::<PAIR, false>(
+        && can_skip_slice_q_preq::<PAIR, L>(
             tile_min_q,
             tile_max_q,
-            &mut lo[d_tile..d_tile + t_mid],
-            &mut hi[d_tile..d_tile + t_mid],
-            &watch[d_tile..d_tile + t_mid],
+            &mut lo[tile.clone()],
+            &mut hi[tile.clone()],
+            &watch[tile.clone()],
             limits,
         )
     {
         return 0;
     }
-    let Some(rb) = row_blocks_q.filter(|_| !tile_all_hot) else {
-        if active_lanes as usize == t_mid {
-            let n_subs = t_mid.div_ceil(SUB);
-            return if n_subs >= 32 {
-                !0_u32
-            } else {
-                (1_u32 << n_subs) - 1
-            };
-        }
-        let mut todo = 0_u32;
-        let mut s_idx = 0_usize;
-        let mut local_off = 0_usize;
-        while local_off < t_mid {
-            let slen = SUB.min(t_mid - local_off);
-            let d0 = d_tile + local_off;
-            if prefix[d0 + slen] != prefix[d0] {
-                todo |= 1_u32 << s_idx;
-            }
-            local_off += slen;
-            s_idx += 1;
-        }
-        return todo;
-    };
+    let row_blocks_q = row_blocks_q.filter(|_| !tile_all_hot);
+    if row_blocks_q.is_none() && active_lanes == tile.len() {
+        let stretches = t_mid.div_ceil(L::SPAN);
+        return if stretches >= 32 {
+            !0_u32
+        } else {
+            (1_u32 << stretches) - 1
+        };
+    }
     let mut todo = 0_u32;
-    let mut s_idx = 0_usize;
-    let mut local_off = 0_usize;
-    while local_off < t_mid {
-        let slen = SUB.min(t_mid - local_off);
-        let sub_off = tx + local_off;
+    for (s_idx, local_off) in (0..t_mid).step_by(L::SPAN).enumerate() {
+        let slen = L::SPAN.min(t_mid - local_off);
         let d0 = d_tile + local_off;
-        if prefix[d0 + slen] != prefix[d0] {
-            let bx0 = (bx0_off + sub_off) / BAND_ROWS;
-            let bx1 = (sub_off + slen + bx1_off) / BAND_ROWS;
-            let hot = ((rb_hot[bx0 >> 6] >> (bx0 & 63)) & 1) != 0
-                || ((rb_hot[bx1 >> 6] >> (bx1 & 63)) & 1) != 0;
-            let skip = if hot {
-                false
-            } else {
-                let (lo0, hi0) = rb[bx0];
-                let (bmin_q, bmax_q) = if bx1 == bx0 {
-                    (lo0, hi0)
-                } else {
-                    let (lo1, hi1) = rb[bx1];
-                    (lo0.min(lo1), hi0.max(hi1))
-                };
-                can_skip_slice_q_preq::<PAIR, false>(
-                    bmin_q,
-                    bmax_q,
-                    &mut lo[d0..d0 + slen],
-                    &mut hi[d0..d0 + slen],
-                    &watch[d0..d0 + slen],
-                    limits,
-                )
-            };
-            if !skip {
-                todo |= 1_u32 << s_idx;
-            }
+        let places = L::place(d0)..L::place(d0 + slen);
+        if prefix[places.end] == prefix[places.start] {
+            continue;
         }
-        local_off += slen;
-        s_idx += 1;
-    }
-    todo
-}
-
-/// Computes the 20-bit (or fewer) active 12-diagonal (= 8 live `d % 3 != 2` diagonals) sub-slice
-/// bitmask for `DR` (`bx0_off = 1, bx1_off = 7`) or `DL` (`bx0_off = 0, bx1_off = 6`) across one
-/// 8×`t_mid` tile on compacted keep-2 diagonal scratch arrays (`n_diag - n_diag / 3` entries, 100% live).
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "compacted keep-2 sampled diagonal tile/sub-slice skip pre-check (12 diag = 8 live)"
-)]
-fn diag_tile_todo_keep2_q<const PAIR: bool>(
-    tx: usize,
-    t_mid: usize,
-    d_tile: usize,
-    bx0_off: usize,
-    bx1_off: usize,
-    tile_can_skip: bool,
-    tile_all_hot: bool,
-    tile_min_q: i16,
-    tile_max_q: i16,
-    row_blocks_q: Option<&[(i16, i16)]>,
-    rb_hot: &[u64],
-    prefix: &[u32],
-    lo: &mut [i16],
-    hi: &mut [i16],
-    watch: &[u8],
-    limits: FastLaneLimitsQ,
-) -> u32 {
-    const SUB_K2: usize = 12;
-    let comp_start = diag_to_k2(d_tile);
-    let comp_end = diag_to_k2(d_tile + t_mid);
-    let active_lanes = prefix[comp_end] - prefix[comp_start];
-    if active_lanes == 0 {
-        return 0;
-    }
-    if tile_can_skip
-        && can_skip_slice_q_preq::<PAIR, true>(
-            tile_min_q,
-            tile_max_q,
-            &mut lo[comp_start..comp_end],
-            &mut hi[comp_start..comp_end],
-            &watch[comp_start..comp_end],
-            limits,
-        )
-    {
-        return 0;
-    }
-    let Some(rb) = row_blocks_q.filter(|_| !tile_all_hot) else {
-        if active_lanes as usize == comp_end - comp_start {
-            let n_subs = t_mid.div_ceil(SUB_K2);
-            return if n_subs >= 32 {
-                !0_u32
-            } else {
-                (1_u32 << n_subs) - 1
-            };
-        }
-        let mut todo = 0_u32;
-        let mut s_idx = 0_usize;
-        let mut local_off = 0_usize;
-        while local_off < t_mid {
-            let slen = SUB_K2.min(t_mid - local_off);
-            let d0 = d_tile + local_off;
-            let dc0 = diag_to_k2(d0);
-            let dc1 = diag_to_k2(d0 + slen);
-            if prefix[dc1] != prefix[dc0] {
-                todo |= 1_u32 << s_idx;
-            }
-            local_off += slen;
-            s_idx += 1;
-        }
-        return todo;
-    };
-    let mut todo = 0_u32;
-    let mut s_idx = 0_usize;
-    let mut local_off = 0_usize;
-    while local_off < t_mid {
-        let slen = SUB_K2.min(t_mid - local_off);
-        let sub_off = tx + local_off;
-        let d0 = d_tile + local_off;
-        let dc0 = diag_to_k2(d0);
-        let dc1 = diag_to_k2(d0 + slen);
-        if prefix[dc1] != prefix[dc0] {
-            let bx0 = (bx0_off + sub_off) / BAND_ROWS;
-            let bx1 = (sub_off + slen + bx1_off) / BAND_ROWS;
-            let mut hot = false;
+        let skip = row_blocks_q.is_some_and(|rb| {
+            let bx0 = (bx0_off + tx + local_off) / BAND_ROWS;
+            let bx1 = (tx + local_off + slen + bx1_off) / BAND_ROWS;
             let mut bmin_q = i16::MAX;
             let mut bmax_q = i16::MIN;
             for bx in bx0..=bx1 {
                 if ((rb_hot[bx >> 6] >> (bx & 63)) & 1) != 0 {
-                    hot = true;
-                    break;
+                    return false;
                 }
                 let (lo_b, hi_b) = rb[bx];
                 bmin_q = bmin_q.min(lo_b);
                 bmax_q = bmax_q.max(hi_b);
             }
-            let skip = if hot {
-                false
-            } else {
-                can_skip_slice_q_preq::<PAIR, true>(
-                    bmin_q,
-                    bmax_q,
-                    &mut lo[dc0..dc1],
-                    &mut hi[dc0..dc1],
-                    &watch[dc0..dc1],
-                    limits,
-                )
-            };
-            if !skip {
-                todo |= 1_u32 << s_idx;
-            }
+            can_skip_slice_q_preq::<PAIR, L>(
+                bmin_q,
+                bmax_q,
+                &mut lo[places.clone()],
+                &mut hi[places.clone()],
+                &watch[places],
+                limits,
+            )
+        });
+        if !skip {
+            todo |= 1_u32 << s_idx;
         }
-        local_off += slen;
-        s_idx += 1;
     }
     todo
 }
 
-/// Computes the 10-bit (or fewer) active 24-diagonal (= 8 live `d % 3 == 2` diagonals) sub-slice
-/// bitmask for `DR` (`bx0_off = 1, bx1_off = 7`) or `DL` (`bx0_off = 0, bx1_off = 6`) across one
-/// 8×`t_mid` tile on compacted stride-3 diagonal scratch arrays (`n_diag / 3` entries, 100% live).
-#[inline(never)]
+/// Reads the diagonals through the pixels `xs` of row `y` one by one, down and to the right when
+/// `DOWN_RIGHT` and down and to the left otherwise. The row before is `y - 1`.
+#[inline]
 #[expect(
     clippy::too_many_arguments,
-    reason = "compacted stride-3 complement diagonal tile/sub-slice skip pre-check (24 diag = 8 live)"
+    reason = "scalar step of the diagonals outside the strips"
 )]
-fn diag_tile_todo_stride3_q<const PAIR: bool>(
-    tx: usize,
-    t_mid: usize,
-    d_tile: usize,
-    bx0_off: usize,
-    bx1_off: usize,
-    tile_can_skip: bool,
-    tile_all_hot: bool,
-    tile_min_q: i16,
-    tile_max_q: i16,
-    row_blocks_q: Option<&[(i16, i16)]>,
-    rb_hot: &[u64],
+fn take_diags_q<const PAIR: bool, L: Lines, const DOWN_RIGHT: bool>(
+    view: PlaneView<'_>,
+    width: usize,
+    y: usize,
+    first_diag: usize,
+    xs: Range<usize>,
+    limits: FastLaneLimitsQ,
     prefix: &[u32],
     lo: &mut [i16],
     hi: &mut [i16],
-    watch: &[u8],
-    limits: FastLaneLimitsQ,
-) -> u32 {
-    const SUB_3: usize = 24;
-    let comp_start = d_tile / 3;
-    let comp_end = (d_tile + t_mid) / 3;
-    let active_lanes = prefix[comp_end] - prefix[comp_start];
-    if active_lanes == 0 {
-        return 0;
-    }
-    if tile_can_skip
-        && can_skip_slice_q_preq::<PAIR, true>(
-            tile_min_q,
-            tile_max_q,
-            &mut lo[comp_start..comp_end],
-            &mut hi[comp_start..comp_end],
-            &watch[comp_start..comp_end],
+    watch: &mut [u8],
+    lanes: &mut [HotLaneQ],
+    peer_pool: &mut Vec<PeerLaneQ>,
+    peer_used: &mut usize,
+) {
+    for place in L::place(first_diag + xs.start)..L::place(first_diag + xs.end) {
+        if prefix[place + 1] == prefix[place] {
+            continue;
+        }
+        let d = L::line(place);
+        let x = d - first_diag;
+        let at = y * width + x;
+        let (from_edge, stride) = if DOWN_RIGHT {
+            (x, width + 1)
+        } else {
+            (width - 1 - x, width - 1)
+        };
+        lanes[d].take::<PAIR>(
+            y.min(from_edge),
+            view.get_q(at),
+            view.get_q(at - stride),
+            &mut lo[place],
+            &mut hi[place],
+            &mut watch[place],
+            peer_pool,
+            peer_used,
+            view,
+            at,
+            stride,
             limits,
-        )
-    {
-        return 0;
+        );
     }
-    let Some(rb) = row_blocks_q.filter(|_| !tile_all_hot) else {
-        if active_lanes as usize == comp_end - comp_start {
-            let n_subs = t_mid.div_ceil(SUB_3);
-            return if n_subs >= 32 {
-                !0_u32
-            } else {
-                (1_u32 << n_subs) - 1
-            };
-        }
-        let mut todo = 0_u32;
-        let mut s_idx = 0_usize;
-        let mut local_off = 0_usize;
-        while local_off < t_mid {
-            let slen = SUB_3.min(t_mid - local_off);
-            let d0 = d_tile + local_off;
-            let dc0 = d0 / 3;
-            let dc1 = (d0 + slen) / 3;
-            if prefix[dc1] != prefix[dc0] {
-                todo |= 1_u32 << s_idx;
-            }
-            local_off += slen;
-            s_idx += 1;
-        }
-        return todo;
-    };
-    let mut todo = 0_u32;
-    let mut s_idx = 0_usize;
-    let mut local_off = 0_usize;
-    while local_off < t_mid {
-        let slen = SUB_3.min(t_mid - local_off);
-        let sub_off = tx + local_off;
-        let d0 = d_tile + local_off;
-        let dc0 = d0 / 3;
-        let dc1 = (d0 + slen) / 3;
-        if prefix[dc1] != prefix[dc0] {
-            let bx0 = (bx0_off + sub_off) / BAND_ROWS;
-            let bx1 = (sub_off + slen + bx1_off) / BAND_ROWS;
-            let mut hot = false;
-            let mut bmin_q = i16::MAX;
-            let mut bmax_q = i16::MIN;
-            for bx in bx0..=bx1 {
-                if ((rb_hot[bx >> 6] >> (bx & 63)) & 1) != 0 {
-                    hot = true;
-                    break;
-                }
-                let (lo_b, hi_b) = rb[bx];
-                bmin_q = bmin_q.min(lo_b);
-                bmax_q = bmax_q.max(hi_b);
-            }
-            let skip = if hot {
-                false
-            } else {
-                can_skip_slice_q_preq::<PAIR, true>(
-                    bmin_q,
-                    bmax_q,
-                    &mut lo[dc0..dc1],
-                    &mut hi[dc0..dc1],
-                    &watch[dc0..dc1],
-                    limits,
-                )
-            };
-            if !skip {
-                todo |= 1_u32 << s_idx;
-            }
-        }
-        local_off += slen;
-        s_idx += 1;
-    }
-    todo
 }
 
+/// Starts the diagonal whose first pixel has the value `value`.
+#[inline]
+fn start_diag_q<L: Lines>(diag: usize, value: i16, lo: &mut [i16], hi: &mut [i16]) {
+    let place = L::place(diag);
+    if L::line(place) == diag {
+        lo[place] = value;
+        hi[place] = value;
+    }
+}
+
+/// Reads the columns and diagonals of row `y`, which is not the first one, pixel by pixel.
 #[cold]
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::similar_names,
-    reason = "outlined scalar prologue (y=1..align_end) keeps scan_cols_and_diags_q compact in L1I"
+    reason = "outlined scalar rows outside the strips keep scan_frame_q compact in L1I"
 )]
-fn scan_cd_prologue_q<const PAIR: bool, const MODE: u8>(
+fn scan_cd_row_q<const PAIR: bool, S: Pass>(
     view: PlaneView<'_>,
     width: usize,
     height: usize,
-    align_end: usize,
+    y: usize,
     limits: FastLaneLimitsQ,
-    strip_q: &[i16],
     do_cols: bool,
     do_dr: bool,
     do_dl: bool,
@@ -7886,345 +6859,76 @@ fn scan_cd_prologue_q<const PAIR: bool, const MODE: u8>(
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
 ) {
-    let keep_col = |x: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => (x & 1) == 0,
-            _ => (x & 1) == 1,
-        }
-    };
-    let keep_diag = |d: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => d % 3 != 2,
-            _ => d % 3 == 2,
-        }
-    };
-    for y in 1..align_end {
-        let (prev_row, row_slice) = {
-            let (a, b) = strip_q.split_at(y * width);
-            (&a[(y - 1) * width..], &b[..width])
-        };
-        if do_cols {
-            for (bx, &active) in col_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let x0 = bx * BAND_ROWS;
-                let x1 = (x0 + BAND_ROWS).min(width);
-                for x in x0..x1 {
-                    if !keep_col(x) {
-                        continue;
-                    }
-                    let ci = if MODE != 0 { x >> 1 } else { x };
-                    let v = row_slice[x];
-                    if PAIR {
-                        col_lanes[x].take_pair(
-                            y,
-                            v,
-                            prev_row[x],
-                            &mut c_lo[ci],
-                            &mut c_hi[ci],
-                            &mut c_watch[ci],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            y * width + x,
-                            width,
-                            limits,
-                        );
-                    } else {
-                        col_lanes[x].take_single(
-                            y,
-                            v,
-                            prev_row[x],
-                            &mut c_lo[ci],
-                            &mut c_hi[ci],
-                            view,
-                            y * width + x,
-                            width,
-                            limits,
-                        );
-                    }
-                }
-            }
-        }
-        if do_dr {
-            let d0 = height - 1 - y;
-            if MODE == 2 {
-                if d0 % 3 == 2 {
-                    let dc = d0 / 3;
-                    let v0 = row_slice[0];
-                    r_lo[dc] = v0;
-                    r_hi[dc] = v0;
-                }
-                let mut x = 3 - ((d0 + 1) % 3);
-                while x < width {
-                    let d = d0 + x;
-                    let dc = d / 3;
-                    if dr_prefix[dc + 1] != dr_prefix[dc] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dr_lanes[d].take_pair(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[dc],
-                                &mut r_hi[dc],
-                                &mut r_watch[dc],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        } else {
-                            dr_lanes[d].take_single(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[dc],
-                                &mut r_hi[dc],
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        }
-                    }
-                    x += 3;
-                }
-            } else if MODE == 1 {
-                if d0 % 3 != 2 {
-                    let dc = diag_to_k2(d0);
-                    let v0 = row_slice[0];
-                    r_lo[dc] = v0;
-                    r_hi[dc] = v0;
-                }
-                for x in 1..width {
-                    let d = d0 + x;
-                    if d % 3 != 2 {
-                        let dc = diag_to_k2(d);
-                        if dr_prefix[dc + 1] != dr_prefix[dc] {
-                            let v = row_slice[x];
-                            if PAIR {
-                                dr_lanes[d].take_pair(
-                                    x.min(y),
-                                    v,
-                                    prev_row[x - 1],
-                                    &mut r_lo[dc],
-                                    &mut r_hi[dc],
-                                    &mut r_watch[dc],
-                                    peer_pool,
-                                    peer_used,
-                                    view,
-                                    y * width + x,
-                                    width + 1,
-                                    limits,
-                                );
-                            } else {
-                                dr_lanes[d].take_single(
-                                    x.min(y),
-                                    v,
-                                    prev_row[x - 1],
-                                    &mut r_lo[dc],
-                                    &mut r_hi[dc],
-                                    view,
-                                    y * width + x,
-                                    width + 1,
-                                    limits,
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                if keep_diag(d0) {
-                    let v0 = row_slice[0];
-                    r_lo[d0] = v0;
-                    r_hi[d0] = v0;
-                }
-                for x in 1..width {
-                    let d = d0 + x;
-                    if dr_prefix[d + 1] != dr_prefix[d] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dr_lanes[d].take_pair(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[d],
-                                &mut r_hi[d],
-                                &mut r_watch[d],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        } else {
-                            dr_lanes[d].take_single(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[d],
-                                &mut r_hi[d],
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if do_dl {
-            let d0 = y;
-            let dlast = d0 + width - 1;
-            if MODE == 2 {
-                if dlast % 3 == 2 {
-                    let dc = dlast / 3;
-                    let vlast = row_slice[width - 1];
-                    l_lo[dc] = vlast;
-                    l_hi[dc] = vlast;
-                }
-                let mut x = 2 - (d0 % 3);
-                while x + 1 < width {
-                    let d = d0 + x;
-                    let dc = d / 3;
-                    if dl_prefix[dc + 1] != dl_prefix[dc] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dl_lanes[d].take_pair(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[dc],
-                                &mut l_hi[dc],
-                                &mut l_watch[dc],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        } else {
-                            dl_lanes[d].take_single(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[dc],
-                                &mut l_hi[dc],
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        }
-                    }
-                    x += 3;
-                }
-            } else if MODE == 1 {
-                if dlast % 3 != 2 {
-                    let dc = diag_to_k2(dlast);
-                    let vlast = row_slice[width - 1];
-                    l_lo[dc] = vlast;
-                    l_hi[dc] = vlast;
-                }
-                for x in 0..width - 1 {
-                    let d = d0 + x;
-                    if d % 3 != 2 {
-                        let dc = diag_to_k2(d);
-                        if dl_prefix[dc + 1] != dl_prefix[dc] {
-                            let v = row_slice[x];
-                            if PAIR {
-                                dl_lanes[d].take_pair(
-                                    y.min(width - 1 - x),
-                                    v,
-                                    prev_row[x + 1],
-                                    &mut l_lo[dc],
-                                    &mut l_hi[dc],
-                                    &mut l_watch[dc],
-                                    peer_pool,
-                                    peer_used,
-                                    view,
-                                    y * width + x,
-                                    width - 1,
-                                    limits,
-                                );
-                            } else {
-                                dl_lanes[d].take_single(
-                                    y.min(width - 1 - x),
-                                    v,
-                                    prev_row[x + 1],
-                                    &mut l_lo[dc],
-                                    &mut l_hi[dc],
-                                    view,
-                                    y * width + x,
-                                    width - 1,
-                                    limits,
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                if keep_diag(dlast) {
-                    let vlast = row_slice[width - 1];
-                    l_lo[dlast] = vlast;
-                    l_hi[dlast] = vlast;
-                }
-                for x in 0..width - 1 {
-                    let d = d0 + x;
-                    if dl_prefix[d + 1] != dl_prefix[d] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dl_lanes[d].take_pair(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[d],
-                                &mut l_hi[d],
-                                &mut l_watch[d],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        } else {
-                            dl_lanes[d].take_single(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[d],
-                                &mut l_hi[d],
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        }
-                    }
-                }
+    let row = y * width;
+    if do_cols {
+        for places in active_places::<S::Cols>(col_groups, width) {
+            for place in places {
+                let x = S::Cols::line(place);
+                col_lanes[x].take::<PAIR>(
+                    y,
+                    view.get_q(row + x),
+                    view.get_q(row + x - width),
+                    &mut c_lo[place],
+                    &mut c_hi[place],
+                    &mut c_watch[place],
+                    peer_pool,
+                    peer_used,
+                    view,
+                    row + x,
+                    width,
+                    limits,
+                );
             }
         }
     }
+    if do_dr {
+        let first = height - 1 - y;
+        start_diag_q::<S::Diags>(first, view.get_q(row), r_lo, r_hi);
+        take_diags_q::<PAIR, S::Diags, true>(
+            view,
+            width,
+            y,
+            first,
+            1..width,
+            limits,
+            dr_prefix,
+            r_lo,
+            r_hi,
+            r_watch,
+            dr_lanes,
+            peer_pool,
+            peer_used,
+        );
+    }
+    if do_dl {
+        start_diag_q::<S::Diags>(y + width - 1, view.get_q(row + width - 1), l_lo, l_hi);
+        take_diags_q::<PAIR, S::Diags, false>(
+            view,
+            width,
+            y,
+            y,
+            0..width - 1,
+            limits,
+            dl_prefix,
+            l_lo,
+            l_hi,
+            l_watch,
+            dl_lanes,
+            peer_pool,
+            peer_used,
+        );
+    }
 }
 
+/// Reads the triangles at both sides of the eight rows from `y` on, which the diagonals of the
+/// strip leave out.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::similar_names,
-    reason = "outlined diagonal border triangles keeps scan_cols_and_diags_q compact in L1I"
+    reason = "outlined diagonal border triangles keep scan_frame_q compact in L1I"
 )]
-fn scan_cd_diag_borders_q<const PAIR: bool, const MODE: u8>(
+fn scan_cd_diag_borders_q<const PAIR: bool, L: Lines>(
     view: PlaneView<'_>,
     width: usize,
     height: usize,
@@ -8246,197 +6950,26 @@ fn scan_cd_diag_borders_q<const PAIR: bool, const MODE: u8>(
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
 ) {
-    let keep_diag = |d: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => d % 3 != 2,
-            _ => d % 3 == 2,
-        }
-    };
-    let diag_bi = |d: usize| -> usize {
-        match MODE {
-            1 => diag_to_k2(d),
-            2 => d / 3,
-            _ => d,
-        }
-    };
     for t in 0..8 {
         let row_y = y + t;
-        let row_plane = row_y * width;
-        let prev_plane = (row_y - 1) * width;
+        let row = row_y * width;
         if do_dr {
-            let d0 = height - 1 - row_y;
-            if keep_diag(d0) {
-                let bi = diag_bi(d0);
-                let v0 = view.get_q(row_plane);
-                r_lo[bi] = v0;
-                r_hi[bi] = v0;
-            }
-            for x in 1..=t {
-                let d = d0 + x;
-                if !keep_diag(d) {
-                    continue;
-                }
-                let bi = diag_bi(d);
-                if dr_prefix[bi + 1] != dr_prefix[bi] {
-                    let v = view.get_q(row_plane + x);
-                    let pv = view.get_q(prev_plane + x - 1);
-                    if PAIR {
-                        dr_lanes[d].take_pair(
-                            x.min(row_y),
-                            v,
-                            pv,
-                            &mut r_lo[bi],
-                            &mut r_hi[bi],
-                            &mut r_watch[bi],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            row_plane + x,
-                            width + 1,
-                            limits,
-                        );
-                    } else {
-                        dr_lanes[d].take_single(
-                            x.min(row_y),
-                            v,
-                            pv,
-                            &mut r_lo[bi],
-                            &mut r_hi[bi],
-                            view,
-                            row_plane + x,
-                            width + 1,
-                            limits,
-                        );
-                    }
-                }
-            }
-            for x in (mid_len + 1 + t)..width {
-                let d = d0 + x;
-                if !keep_diag(d) {
-                    continue;
-                }
-                let bi = diag_bi(d);
-                if dr_prefix[bi + 1] != dr_prefix[bi] {
-                    let v = view.get_q(row_plane + x);
-                    let pv = view.get_q(prev_plane + x - 1);
-                    if PAIR {
-                        dr_lanes[d].take_pair(
-                            x.min(row_y),
-                            v,
-                            pv,
-                            &mut r_lo[bi],
-                            &mut r_hi[bi],
-                            &mut r_watch[bi],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            row_plane + x,
-                            width + 1,
-                            limits,
-                        );
-                    } else {
-                        dr_lanes[d].take_single(
-                            x.min(row_y),
-                            v,
-                            pv,
-                            &mut r_lo[bi],
-                            &mut r_hi[bi],
-                            view,
-                            row_plane + x,
-                            width + 1,
-                            limits,
-                        );
-                    }
-                }
+            let first = height - 1 - row_y;
+            start_diag_q::<L>(first, view.get_q(row), r_lo, r_hi);
+            for xs in [1..t + 1, mid_len + 1 + t..width] {
+                take_diags_q::<PAIR, L, true>(
+                    view, width, row_y, first, xs, limits, dr_prefix, r_lo, r_hi, r_watch,
+                    dr_lanes, peer_pool, peer_used,
+                );
             }
         }
         if do_dl {
-            let d0 = row_y;
-            let dlast = d0 + width - 1;
-            if keep_diag(dlast) {
-                let bi = diag_bi(dlast);
-                let vlast = view.get_q(row_plane + width - 1);
-                l_lo[bi] = vlast;
-                l_hi[bi] = vlast;
-            }
-            for x in 0..(7 - t) {
-                let d = d0 + x;
-                if !keep_diag(d) {
-                    continue;
-                }
-                let bi = diag_bi(d);
-                if dl_prefix[bi + 1] != dl_prefix[bi] {
-                    let v = view.get_q(row_plane + x);
-                    let pv = view.get_q(prev_plane + x + 1);
-                    if PAIR {
-                        dl_lanes[d].take_pair(
-                            row_y.min(width - 1 - x),
-                            v,
-                            pv,
-                            &mut l_lo[bi],
-                            &mut l_hi[bi],
-                            &mut l_watch[bi],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            row_plane + x,
-                            width - 1,
-                            limits,
-                        );
-                    } else {
-                        dl_lanes[d].take_single(
-                            row_y.min(width - 1 - x),
-                            v,
-                            pv,
-                            &mut l_lo[bi],
-                            &mut l_hi[bi],
-                            view,
-                            row_plane + x,
-                            width - 1,
-                            limits,
-                        );
-                    }
-                }
-            }
-            for x in (width - 1 - t)..(width - 1) {
-                let d = d0 + x;
-                if !keep_diag(d) {
-                    continue;
-                }
-                let bi = diag_bi(d);
-                if dl_prefix[bi + 1] != dl_prefix[bi] {
-                    let v = view.get_q(row_plane + x);
-                    let pv = view.get_q(prev_plane + x + 1);
-                    if PAIR {
-                        dl_lanes[d].take_pair(
-                            row_y.min(width - 1 - x),
-                            v,
-                            pv,
-                            &mut l_lo[bi],
-                            &mut l_hi[bi],
-                            &mut l_watch[bi],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            row_plane + x,
-                            width - 1,
-                            limits,
-                        );
-                    } else {
-                        dl_lanes[d].take_single(
-                            row_y.min(width - 1 - x),
-                            v,
-                            pv,
-                            &mut l_lo[bi],
-                            &mut l_hi[bi],
-                            view,
-                            row_plane + x,
-                            width - 1,
-                            limits,
-                        );
-                    }
-                }
+            start_diag_q::<L>(row_y + width - 1, view.get_q(row + width - 1), l_lo, l_hi);
+            for xs in [0..7 - t, width - 1 - t..width - 1] {
+                take_diags_q::<PAIR, L, false>(
+                    view, width, row_y, row_y, xs, limits, dl_prefix, l_lo, l_hi, l_watch,
+                    dl_lanes, peer_pool, peer_used,
+                );
             }
         }
     }
@@ -8842,496 +7375,280 @@ fn accum_unquant_odd_plat(
     }
 }
 
-#[cold]
+/// Which lines one pass over a frame reads.
+pub(super) trait Pass {
+    type Cols: Lines;
+    type Diags: Lines;
+    /// The rows are every `ROW_STEP`th one from `FIRST_ROW` on.
+    const FIRST_ROW: usize;
+    const ROW_STEP: usize;
+    /// Whether the pass looks for the plateaus of the rows it leaves out.
+    const WATCHES_ODD_ROWS: bool;
+    /// Whether the pass adds to the lines of an earlier one.
+    const ADDS: bool;
+}
+
+/// Every row, column and diagonal.
+pub(super) struct FullPass;
+impl Pass for FullPass {
+    type Cols = EveryLine;
+    type Diags = EveryLine;
+    const FIRST_ROW: usize = 0;
+    const ROW_STEP: usize = 1;
+    const WATCHES_ODD_ROWS: bool = false;
+    const ADDS: bool = false;
+}
+
+/// Even rows (`y % 2 == 0`) and columns, and two of three diagonals (`d % 3 != 2`).
+pub(super) struct SampledPass;
+impl Pass for SampledPass {
+    type Cols = EvenLines;
+    type Diags = TwoOfThree;
+    const FIRST_ROW: usize = 0;
+    const ROW_STEP: usize = 2;
+    const WATCHES_ODD_ROWS: bool = true;
+    const ADDS: bool = false;
+}
+
+/// The lines that [`SampledPass`] left out, whose results it keeps.
+pub(super) struct ComplementPass;
+impl Pass for ComplementPass {
+    type Cols = OddLines;
+    type Diags = LastOfThree;
+    const FIRST_ROW: usize = 1;
+    const ROW_STEP: usize = 2;
+    const WATCHES_ODD_ROWS: bool = false;
+    const ADDS: bool = true;
+}
+
+/// The places of the lines that a pass reads in each active group of 16 lines.
+fn active_places<L: Lines>(groups: &[bool], lines: usize) -> impl Iterator<Item = Range<usize>> {
+    groups
+        .iter()
+        .enumerate()
+        .filter(|&(_, &active)| active)
+        .map(move |(group, _)| {
+            let first = group * BAND_ROWS;
+            L::place(first.min(lines))..L::place((first + BAND_ROWS).min(lines))
+        })
+}
+
+/// The diagonals of the active groups, which count down and to the right from the top left corner
+/// along the top row, and then down the left side.
+fn active_down_right(groups: &[bool], width: usize, height: usize) -> impl Iterator<Item = usize> {
+    active_places::<EveryLine>(groups, width + height - 1)
+        .flatten()
+        .map(move |line_index| {
+            if line_index < width {
+                height - 1 + line_index
+            } else {
+                height - 2 - (line_index - width)
+            }
+        })
+}
+
+/// Clears the bounds of `diags` diagonals, starts the ones through the first row, and counts the
+/// `active` ones before each place in `prefix`. `first` is the diagonal through the first pixel.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::fn_params_excessive_bools,
-    clippy::similar_names,
-    reason = "outlined scalar epilogue (<8 bottom rows) keeps scan_cols_and_diags_q compact in L1I"
+    reason = "outlined once-per-frame setup shared by both directions"
 )]
-fn scan_cd_epilogue_q<const PAIR: bool, const MODE: u8, const ROW_MODE: u8>(
+fn start_diags_q<L: Lines>(
     view: PlaneView<'_>,
     width: usize,
-    height: usize,
-    mut y: usize,
-    limits: FastLaneLimitsQ,
-    block_ranges: Option<&[(u32, u32)]>,
-    block_cols: usize,
-    strip_q: &mut [i16],
-    rb_q: &mut [(i16, i16)],
-    rb_hot: &mut [u64],
-    cached_by: &mut usize,
-    do_rows: bool,
-    do_cols: bool,
-    do_dr: bool,
-    do_dl: bool,
-    row_groups: &[bool],
-    col_groups: &[bool],
-    dr_prefix: &[u32],
-    dl_prefix: &[u32],
-    row_lo: &mut [i16],
-    row_hi: &mut [i16],
-    row_watch: &mut [u8],
-    row_lanes: &mut [HotLaneQ],
-    odd_row_plat: &mut [OddPlatState],
-    c_lo: &mut [i16],
-    c_hi: &mut [i16],
-    c_watch: &mut [u8],
-    col_lanes: &mut [HotLaneQ],
-    r_lo: &mut [i16],
-    r_hi: &mut [i16],
-    r_watch: &mut [u8],
-    dr_lanes: &mut [HotLaneQ],
-    l_lo: &mut [i16],
-    l_hi: &mut [i16],
-    l_watch: &mut [u8],
-    dl_lanes: &mut [HotLaneQ],
-    peer_pool: &mut Vec<PeerLaneQ>,
-    peer_used: &mut usize,
+    diags: usize,
+    first: usize,
+    active: impl Iterator<Item = usize>,
+    preserve_existing: bool,
+    prefix: &mut Vec<u32>,
+    lo: &mut Vec<i16>,
+    hi: &mut Vec<i16>,
+    watch: &mut Vec<u8>,
+    lanes: &mut Vec<HotLaneQ>,
 ) {
-    let keep_col = |x: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => (x & 1) == 0,
-            _ => (x & 1) == 1,
-        }
-    };
-    let keep_diag = |d: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => d % 3 != 2,
-            _ => d % 3 == 2,
-        }
-    };
-    if view.plane_q.is_none() && y > 0 && (do_cols || do_dr || do_dl) {
-        let ExactLuminance::Plane(plane) = view.oracle else {
-            unreachable!();
-        };
-        quantize_row(&plane[(y - 1) * width..y * width], &mut strip_q[..width]);
+    if lanes.len() < diags {
+        lanes.resize_with(diags, HotLaneQ::default);
     }
-    while y < height {
-        let need_row =
-            ((ROW_MODE == 1) || (ROW_MODE == 2 && (y & 1) == 0) || (ROW_MODE == 3 && (y & 1) == 1))
-                && do_rows
-                && row_groups[y / BAND_ROWS];
-        let need_odd_plat = ROW_MODE == 2
-            && view.plane_q.is_none()
-            && do_rows
-            && (y & 1) == 1
-            && row_groups[y / BAND_ROWS];
-        if !(do_cols || do_dr || do_dl || need_row) {
-            if need_odd_plat {
-                odd_row_plat[y] = OddPlatState {
-                    max_streak: 255,
-                    ..OddPlatState::default()
-                };
-            }
-            y += 1;
-            continue;
+    let places = L::place(diags);
+    lo.clear();
+    lo.resize(places, i16::MIN);
+    hi.clear();
+    hi.resize(places, i16::MAX);
+    watch.clear();
+    watch.resize(places, 0);
+    prefix.clear();
+    prefix.resize(places + 1, 0);
+    if !preserve_existing {
+        for place in 0..places {
+            lanes[L::line(place)].reset_if_dirty();
         }
-        let (prev_row, row_slice): (&[i16], &[i16]) = if let Some(pq) = view.plane_q {
-            let prev = if y > 0 {
-                &pq[(y - 1) * width..y * width]
-            } else {
-                &pq[..width]
-            };
-            (prev, &pq[y * width..(y + 1) * width])
-        } else {
-            let ExactLuminance::Plane(plane) = view.oracle else {
-                unreachable!();
-            };
-            quantize_row(
-                &plane[y * width..(y + 1) * width],
-                &mut strip_q[width..2 * width],
-            );
-            let (p, r) = strip_q.split_at(width);
-            (p, &r[..width])
-        };
-        if need_odd_plat {
-            odd_row_plat[y] = OddPlatState::default();
-            scan_odd_plat_slice_q(
-                &mut odd_row_plat[y],
-                row_slice[0],
-                row_slice,
-                true,
-                limits.change_m1_i16,
-                limits.dark_q,
-            );
-        }
-        if need_row {
-            let by = y / BAND_ROWS;
-            if *cached_by != by {
-                *cached_by = by;
-                if let Some(r) = block_ranges {
-                    let src = &r[by * block_cols..(by + 1) * block_cols];
-                    rb_hot.fill(0);
-                    for (bx, &(lo_u, hi_u)) in src.iter().enumerate() {
-                        let lo_q = to_q(lo_u);
-                        let hi_q = to_q(hi_u);
-                        rb_q[bx] = (lo_q, hi_q);
-                        if hi_q.wrapping_sub(lo_q).cast_unsigned() >= limits.change_q
-                            && lo_q <= limits.dark_q
-                        {
-                            rb_hot[bx >> 6] |= 1_u64 << (bx & 63);
-                        }
-                    }
-                }
-            }
-            let row_blocks_q = block_ranges.map(|_| &rb_q[..block_cols]);
-            row_lanes[y].reset_if_dirty();
-            scan_row_tile_q::<PAIR>(
-                view,
-                y * width,
-                row_slice,
-                0,
-                row_blocks_q,
-                limits,
-                &mut row_lo[y],
-                &mut row_hi[y],
-                &mut row_watch[y],
-                &mut row_lanes[y],
-                peer_pool,
-                peer_used,
-            );
-        }
-        if do_cols {
-            for (bx, &active) in col_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let x0 = bx * BAND_ROWS;
-                let x1 = (x0 + BAND_ROWS).min(width);
-                for x in x0..x1 {
-                    if !keep_col(x) {
-                        continue;
-                    }
-                    let ci = if MODE != 0 { x >> 1 } else { x };
-                    let v = row_slice[x];
-                    if PAIR {
-                        col_lanes[x].take_pair(
-                            y,
-                            v,
-                            prev_row[x],
-                            &mut c_lo[ci],
-                            &mut c_hi[ci],
-                            &mut c_watch[ci],
-                            peer_pool,
-                            peer_used,
-                            view,
-                            y * width + x,
-                            width,
-                            limits,
-                        );
-                    } else {
-                        col_lanes[x].take_single(
-                            y,
-                            v,
-                            prev_row[x],
-                            &mut c_lo[ci],
-                            &mut c_hi[ci],
-                            view,
-                            y * width + x,
-                            width,
-                            limits,
-                        );
-                    }
-                }
+    }
+    for d in active {
+        let place = L::place(d);
+        if L::line(place) == d {
+            prefix[place + 1] = 1;
+            if preserve_existing {
+                lanes[d].reset_if_dirty();
             }
         }
-        if do_dr {
-            let d0 = height - 1 - y;
-            if MODE == 2 {
-                if d0 % 3 == 2 {
-                    let dc = d0 / 3;
-                    let v0 = row_slice[0];
-                    r_lo[dc] = v0;
-                    r_hi[dc] = v0;
-                }
-                let mut x = 3 - ((d0 + 1) % 3);
-                while x < width {
-                    let d = d0 + x;
-                    let dc = d / 3;
-                    if dr_prefix[dc + 1] != dr_prefix[dc] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dr_lanes[d].take_pair(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[dc],
-                                &mut r_hi[dc],
-                                &mut r_watch[dc],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        } else {
-                            dr_lanes[d].take_single(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[dc],
-                                &mut r_hi[dc],
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        }
-                    }
-                    x += 3;
-                }
-            } else if MODE == 1 {
-                if d0 % 3 != 2 {
-                    let dc = diag_to_k2(d0);
-                    let v0 = row_slice[0];
-                    r_lo[dc] = v0;
-                    r_hi[dc] = v0;
-                }
-                for x in 1..width {
-                    let d = d0 + x;
-                    if d % 3 != 2 {
-                        let dc = diag_to_k2(d);
-                        if dr_prefix[dc + 1] != dr_prefix[dc] {
-                            let v = row_slice[x];
-                            if PAIR {
-                                dr_lanes[d].take_pair(
-                                    x.min(y),
-                                    v,
-                                    prev_row[x - 1],
-                                    &mut r_lo[dc],
-                                    &mut r_hi[dc],
-                                    &mut r_watch[dc],
-                                    peer_pool,
-                                    peer_used,
-                                    view,
-                                    y * width + x,
-                                    width + 1,
-                                    limits,
-                                );
-                            } else {
-                                dr_lanes[d].take_single(
-                                    x.min(y),
-                                    v,
-                                    prev_row[x - 1],
-                                    &mut r_lo[dc],
-                                    &mut r_hi[dc],
-                                    view,
-                                    y * width + x,
-                                    width + 1,
-                                    limits,
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                if keep_diag(d0) {
-                    let v0 = row_slice[0];
-                    r_lo[d0] = v0;
-                    r_hi[d0] = v0;
-                }
-                for x in 1..width {
-                    let d = d0 + x;
-                    if dr_prefix[d + 1] != dr_prefix[d] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dr_lanes[d].take_pair(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[d],
-                                &mut r_hi[d],
-                                &mut r_watch[d],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        } else {
-                            dr_lanes[d].take_single(
-                                x.min(y),
-                                v,
-                                prev_row[x - 1],
-                                &mut r_lo[d],
-                                &mut r_hi[d],
-                                view,
-                                y * width + x,
-                                width + 1,
-                                limits,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if do_dl {
-            let d0 = y;
-            let dlast = d0 + width - 1;
-            if MODE == 2 {
-                if dlast % 3 == 2 {
-                    let dc = dlast / 3;
-                    let vlast = row_slice[width - 1];
-                    l_lo[dc] = vlast;
-                    l_hi[dc] = vlast;
-                }
-                let mut x = 2 - (d0 % 3);
-                while x + 1 < width {
-                    let d = d0 + x;
-                    let dc = d / 3;
-                    if dl_prefix[dc + 1] != dl_prefix[dc] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dl_lanes[d].take_pair(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[dc],
-                                &mut l_hi[dc],
-                                &mut l_watch[dc],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        } else {
-                            dl_lanes[d].take_single(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[dc],
-                                &mut l_hi[dc],
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        }
-                    }
-                    x += 3;
-                }
-            } else if MODE == 1 {
-                if dlast % 3 != 2 {
-                    let dc = diag_to_k2(dlast);
-                    let vlast = row_slice[width - 1];
-                    l_lo[dc] = vlast;
-                    l_hi[dc] = vlast;
-                }
-                for x in 0..width - 1 {
-                    let d = d0 + x;
-                    if d % 3 != 2 {
-                        let dc = diag_to_k2(d);
-                        if dl_prefix[dc + 1] != dl_prefix[dc] {
-                            let v = row_slice[x];
-                            if PAIR {
-                                dl_lanes[d].take_pair(
-                                    y.min(width - 1 - x),
-                                    v,
-                                    prev_row[x + 1],
-                                    &mut l_lo[dc],
-                                    &mut l_hi[dc],
-                                    &mut l_watch[dc],
-                                    peer_pool,
-                                    peer_used,
-                                    view,
-                                    y * width + x,
-                                    width - 1,
-                                    limits,
-                                );
-                            } else {
-                                dl_lanes[d].take_single(
-                                    y.min(width - 1 - x),
-                                    v,
-                                    prev_row[x + 1],
-                                    &mut l_lo[dc],
-                                    &mut l_hi[dc],
-                                    view,
-                                    y * width + x,
-                                    width - 1,
-                                    limits,
-                                );
-                            }
-                        }
-                    }
-                }
-            } else {
-                if keep_diag(dlast) {
-                    let vlast = row_slice[width - 1];
-                    l_lo[dlast] = vlast;
-                    l_hi[dlast] = vlast;
-                }
-                for x in 0..width - 1 {
-                    let d = d0 + x;
-                    if dl_prefix[d + 1] != dl_prefix[d] {
-                        let v = row_slice[x];
-                        if PAIR {
-                            dl_lanes[d].take_pair(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[d],
-                                &mut l_hi[d],
-                                &mut l_watch[d],
-                                peer_pool,
-                                peer_used,
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        } else {
-                            dl_lanes[d].take_single(
-                                y.min(width - 1 - x),
-                                v,
-                                prev_row[x + 1],
-                                &mut l_lo[d],
-                                &mut l_hi[d],
-                                view,
-                                y * width + x,
-                                width - 1,
-                                limits,
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        if view.plane_q.is_none() {
-            strip_q.copy_within(width..2 * width, 0);
-        }
-        y += 1;
+    }
+    for place in 0..places {
+        prefix[place + 1] += prefix[place];
+    }
+    for place in L::place(first)..L::place(first + width) {
+        let v = view.get_q(L::line(place) - first);
+        lo[place] = v;
+        hi[place] = v;
     }
 }
 
-/// Unified horizontally-tiled (1.66 KiB L1D `tile_q`, zero `strip_q` halo, lazy tile quantization)
-/// row-major `i16` scanner with 1:1 direct lane indexing for all modes:
-/// - `MODE == 0`: Full scan
-/// - `MODE == 1`: Sampled Pass 1 (`x % 2 == 0` cols, `d % 3 != 2` diagonals; plus `y % 2 == 0`
-///   rows when `FUSED_EVEN_ROWS == true`)
-/// - `MODE == 2`: Complement Pass 2 (`x % 2 == 1` cols, `d % 3 == 2` diagonals; preserves Pass 1)
+/// Writes the bounds of the lines a pass read to where every line has its place.
+fn spread<L: Lines>(lines: usize, from: &[i16], to: &mut Vec<i16>) {
+    to.resize(lines, 0);
+    for (place, &bound) in from[..L::place(lines)].iter().enumerate() {
+        to[L::line(place)] = bound;
+    }
+}
+
+/// Quantizes the ranges of the blocks in band `by`, and marks the blocks that can hold an edge.
+#[inline]
+fn prequant_band_q(
+    block_ranges: Option<&[(u32, u32)]>,
+    block_cols: usize,
+    by: usize,
+    limits: FastLaneLimitsQ,
+    cached_by: &mut usize,
+    rb_q: &mut [(i16, i16)],
+    rb_hot: &mut [u64],
+) {
+    if *cached_by == by {
+        return;
+    }
+    *cached_by = by;
+    let Some(r) = block_ranges else {
+        return;
+    };
+    let src = &r[by * block_cols..(by + 1) * block_cols];
+    rb_hot.fill(0);
+    for (bx, &(lo_u, hi_u)) in src.iter().enumerate() {
+        let lo_q = to_q(lo_u);
+        let hi_q = to_q(hi_u);
+        rb_q[bx] = (lo_q, hi_q);
+        if hi_q.wrapping_sub(lo_q).cast_unsigned() >= limits.change_q && lo_q <= limits.dark_q {
+            rb_hot[bx >> 6] |= 1_u64 << (bx & 63);
+        }
+    }
+}
+
+/// Reads the diagonals of the stretches `todo` of one tile, down and to the right when
+/// `DOWN_RIGHT` and down and to the left otherwise. `d_tile` is the first diagonal of the tile.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::too_many_arguments,
+    reason = "part of the tile loop, once for each direction"
+)]
+fn scan_diag_tile_q<const PAIR: bool, L: Lines, const DOWN_RIGHT: bool>(
+    view: PlaneView<'_>,
+    width: usize,
+    y: usize,
+    tx: usize,
+    t_mid: usize,
+    mut todo: u32,
+    d_tile: usize,
+    tile_q: &[i16],
+    limits: FastLaneLimitsQ,
+    prefix: &[u32],
+    preserve_existing: bool,
+    lo: &mut [i16],
+    hi: &mut [i16],
+    watch: &mut [u8],
+    lanes: &mut [HotLaneQ],
+    peer_pool: &mut Vec<PeerLaneQ>,
+    peer_used: &mut usize,
+) {
+    let mut scan = |local_off: usize, len: usize| {
+        let sub_off = tx + local_off;
+        let d0 = d_tile + local_off;
+        let (x, stride, tile_stride) = if DOWN_RIGHT {
+            (1, width + 1, TILE_STRIDE + 1)
+        } else {
+            (7, width - 1, TILE_STRIDE - 1)
+        };
+        let plane_base = y * width + x + sub_off;
+        let (strip_q, strip_base, strip_stride) = match view.plane_q {
+            Some(pq) => (pq, plane_base, stride),
+            None => (tile_q, x + local_off, tile_stride),
+        };
+        let (at0_base, at0_mode) = if DOWN_RIGHT {
+            (sub_off + 1, 1)
+        } else {
+            (width - 8 - sub_off, 2)
+        };
+        let places = L::place(d0)..L::place(d0 + len);
+        scan_lines_step8_q::<PAIR, L>(
+            &Step8Ctx {
+                view,
+                plane_base,
+                plane_stride: stride,
+                strip_q,
+                strip_base,
+                strip_stride,
+                limits,
+                at0_base,
+                at0_mode,
+                y_val: y,
+            },
+            d0,
+            &mut lo[places.clone()],
+            &mut hi[places.clone()],
+            &mut watch[places],
+            &mut lanes[d0..d0 + len],
+            peer_pool,
+            peer_used,
+        );
+    };
+    while todo != 0 {
+        let s_idx = todo.trailing_zeros() as usize;
+        let run = (todo >> s_idx).trailing_ones() as usize;
+        todo &= if run >= 32 {
+            0
+        } else {
+            !(((1_u32 << run) - 1) << s_idx)
+        };
+        let local_off = s_idx * L::SPAN;
+        let slen = (run * L::SPAN).min(t_mid - local_off);
+        let d0 = d_tile + local_off;
+        if L::PACKED || !preserve_existing || (prefix[d0 + slen] - prefix[d0]) as usize == slen {
+            scan(local_off, slen);
+            continue;
+        }
+        // The lines of an earlier pass lie between: only the active ones are read.
+        let active = |delta: usize| prefix[d0 + delta + 1] != prefix[d0 + delta];
+        let mut delta = 0;
+        while let Some(from) = (delta..slen).find(|&at| active(at)) {
+            delta = (from..slen).find(|&at| !active(at)).unwrap_or(slen);
+            scan(local_off + from, delta - from);
+        }
+    }
+}
+
+/// The width of a tile: 15 blocks, and a whole number of the stretches of every pass.
+const TILE_W: usize = 240;
+/// `TILE_W` and the 8 pixels its diagonals reach over fit; 8 rows are 4.0 KiB and stay in L1D.
+const TILE_STRIDE: usize = 256;
+
+/// Reads the lines of the pass `S` over a frame, for two rules when `pair` and for one otherwise.
+/// With `preserve_existing`, the lines of inactive groups keep the results of the pass before.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::fn_params_excessive_bools,
     clippy::similar_names,
-    reason = "unified horizontally-tiled 1.66 KiB L1D row-major i16 scanner for Full/Sampled/Complement"
+    reason = "the lines of four directions"
 )]
-fn scan_cols_and_diags_q<
-    const PAIR: bool,
-    const MODE: u8,
-    const COL_SAMPLE: u8,
-    const DIAG_SAMPLE: u8,
-    const ROW_MODE: u8,
->(
+pub(super) fn scan_all4_q<S: Pass>(
+    pair: bool,
     view: PlaneView<'_>,
     width: usize,
     height: usize,
@@ -9349,38 +7666,60 @@ fn scan_cols_and_diags_q<
     preserve_existing: bool,
     scratch: &mut FastRowMajorQ,
 ) {
-    const SUB: usize = 8;
-    const SUB_K2: usize = 12;
-    const SUB_3: usize = 24;
-    const TILE_W: usize = 240; // 15 * BAND_ROWS(16) = 30 * SUB(8) = 20 * SUB_K2(12) = 10 * SUB_3(24); +8 = 248 <= TILE_STRIDE=256 (4.0 KiB L1D)
-    const TILE_STRIDE: usize = 256;
-    let compact_diag3 = DIAG_SAMPLE == 4;
-    let compact_diag_k2 = DIAG_SAMPLE == 2;
-    let diag_sub = if compact_diag3 {
-        SUB_3
-    } else if compact_diag_k2 {
-        SUB_K2
+    let scan = if pair {
+        scan_frame_q::<true, S>
     } else {
-        SUB
+        scan_frame_q::<false, S>
     };
-    let keep_col = |x: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => (x & 1) == 0,
-            _ => (x & 1) == 1,
-        }
-    };
-    let keep_diag = |d: usize| -> bool {
-        match MODE {
-            0 => true,
-            1 => d % 3 != 2,
-            _ => d % 3 == 2,
-        }
-    };
+    scan(
+        view,
+        width,
+        height,
+        limits,
+        block_ranges,
+        block_cols,
+        do_rows,
+        do_cols,
+        do_dr,
+        do_dl,
+        row_groups,
+        col_groups,
+        dr_groups,
+        dl_groups,
+        preserve_existing,
+        scratch,
+    );
+}
 
+/// Row-major `i16` scanner over the rows, columns and diagonals of the pass `S`, in horizontal
+/// tiles of eight rows.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::fn_params_excessive_bools,
+    clippy::similar_names,
+    reason = "horizontally-tiled 4.0 KiB L1D row-major i16 scanner of all directions"
+)]
+fn scan_frame_q<const PAIR: bool, S: Pass>(
+    view: PlaneView<'_>,
+    width: usize,
+    height: usize,
+    limits: FastLaneLimitsQ,
+    block_ranges: Option<&[(u32, u32)]>,
+    block_cols: usize,
+    do_rows: bool,
+    do_cols: bool,
+    do_dr: bool,
+    do_dl: bool,
+    row_groups: &[bool],
+    col_groups: &[bool],
+    dr_groups: &[bool],
+    dl_groups: &[bool],
+    preserve_existing: bool,
+    scratch: &mut FastRowMajorQ,
+) {
+    debug_assert!(!(preserve_existing && S::Cols::PACKED));
     let n_diag = width + height - 1;
-    let n_diag_3 = n_diag / 3;
-    let n_diag_k2 = diag_to_k2(n_diag);
     let FastRowMajorQ {
         strip_q,
         tile_q,
@@ -9409,12 +7748,6 @@ fn scan_cols_and_diags_q<
         comp_dl_lo,
         comp_dl_hi,
         comp_dl_watch,
-        comp_dr_lo_3,
-        comp_dr_hi_3,
-        comp_dr_watch_3,
-        comp_dl_lo_3,
-        comp_dl_hi_3,
-        comp_dl_watch_3,
         dr_prefix,
         dl_prefix,
         rb_q,
@@ -9427,488 +7760,147 @@ fn scan_cols_and_diags_q<
         ..
     } = scratch;
 
-    if MODE != 2 && !preserve_existing {
+    if !S::ADDS && !preserve_existing {
         *peer_used = 0;
         *exact_used = 0;
         exact_index.clear();
     }
 
-    let compact_col2 = MODE != 0;
-    let col_first_dx = usize::from(MODE == 2);
-    let n_col_2 = if MODE == 1 {
-        width.div_ceil(2)
-    } else {
-        width / 2
-    };
-    let (c_lo, c_hi, c_watch) = if compact_col2 {
+    let (c_lo, c_hi, c_watch) = if S::Cols::PACKED {
         (&mut *comp_col_lo, &mut *comp_col_hi, &mut *comp_col_watch)
     } else {
         (&mut *col_lo, &mut *col_hi, &mut *col_watch)
     };
-    let (r_lo, r_hi, r_watch) = if compact_diag3 {
-        (
-            &mut *comp_dr_lo_3,
-            &mut *comp_dr_hi_3,
-            &mut *comp_dr_watch_3,
-        )
-    } else if compact_diag_k2 || MODE == 2 || preserve_existing {
+    let diags_apart = S::Diags::PACKED || preserve_existing;
+    let (r_lo, r_hi, r_watch) = if diags_apart {
         (&mut *comp_dr_lo, &mut *comp_dr_hi, &mut *comp_dr_watch)
     } else {
         (&mut *dr_lo, &mut *dr_hi, &mut *dr_watch)
     };
-    let (l_lo, l_hi, l_watch) = if compact_diag3 {
-        (
-            &mut *comp_dl_lo_3,
-            &mut *comp_dl_hi_3,
-            &mut *comp_dl_watch_3,
-        )
-    } else if compact_diag_k2 || MODE == 2 || preserve_existing {
+    let (l_lo, l_hi, l_watch) = if diags_apart {
         (&mut *comp_dl_lo, &mut *comp_dl_hi, &mut *comp_dl_watch)
     } else {
         (&mut *dl_lo, &mut *dl_hi, &mut *dl_watch)
     };
 
-    let align_end = height.min(8);
-    let fused_rows = ROW_MODE != 0 && do_rows;
-    let row0_q: &[i16] = if let Some(pq) = view.plane_q {
-        &pq[..width]
-    } else {
-        let ExactLuminance::Plane(plane) = view.oracle else {
-            unreachable!();
-        };
-        strip_q.resize(align_end.max(2) * width, 0);
-        if do_cols || do_dr || do_dl || (fused_rows && ROW_MODE != 3 && row_groups[0]) {
-            quantize_row(&plane[..width], &mut strip_q[..width]);
-        }
-        &strip_q[..width]
-    };
-    if fused_rows {
+    if do_rows {
         row_lo.resize(height, 0);
         row_hi.resize(height, 0);
         row_watch.resize(height, 0);
-        if ROW_MODE == 2 && view.plane_q.is_none() {
+        if S::WATCHES_ODD_ROWS && view.plane_q.is_none() {
             odd_row_plat.resize(height, OddPlatState::default());
         }
         if row_lanes.len() < height {
             row_lanes.resize_with(height, HotLaneQ::default);
         }
     }
-
     if do_cols {
         if col_lanes.len() < width {
             col_lanes.resize_with(width, HotLaneQ::default);
         }
-        if compact_col2 {
-            c_lo.resize(n_col_2, i16::MIN);
-            c_hi.resize(n_col_2, i16::MAX);
-            c_lo[..n_col_2].fill(i16::MIN);
-            c_hi[..n_col_2].fill(i16::MAX);
-            c_watch.resize(n_col_2, 0);
-            c_watch[..n_col_2].fill(0);
-            for (bx, &active) in col_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let x0 = bx * BAND_ROWS + col_first_dx;
-                let x1 = ((bx + 1) * BAND_ROWS).min(width);
-                let mut x = x0;
-                while x < x1 {
-                    let cx = x >> 1;
-                    let v = row0_q[x];
-                    c_lo[cx] = v;
-                    c_hi[cx] = v;
-                    col_lanes[x].reset_if_dirty();
-                    x += 2;
-                }
-            }
-        } else {
-            c_lo.resize(width, i16::MIN);
-            c_hi.resize(width, i16::MAX);
-            c_watch.resize(width, 0);
-            if !preserve_existing {
-                c_watch[..width].fill(0);
-            }
-            for (bx, &active) in col_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let x0 = bx * BAND_ROWS;
-                let x1 = (x0 + BAND_ROWS).min(width);
-                if preserve_existing {
-                    c_watch[x0..x1].fill(0);
-                }
-                for x in x0..x1 {
-                    if keep_col(x) {
-                        let v = row0_q[x];
-                        c_lo[x] = v;
-                        c_hi[x] = v;
-                        col_lanes[x].reset_if_dirty();
-                    }
-                }
-            }
+        if !preserve_existing {
+            c_lo.clear();
+            c_hi.clear();
+            c_watch.clear();
+        }
+        let places = S::Cols::place(width);
+        c_lo.resize(places, i16::MIN);
+        c_hi.resize(places, i16::MAX);
+        c_watch.resize(places, 0);
+        for place in active_places::<S::Cols>(col_groups, width).flatten() {
+            let x = S::Cols::line(place);
+            let v = view.get_q(x);
+            c_lo[place] = v;
+            c_hi[place] = v;
+            c_watch[place] = 0;
+            col_lanes[x].reset_if_dirty();
         }
     }
     if do_dr {
-        if dr_lanes.len() < n_diag {
-            dr_lanes.resize_with(n_diag, HotLaneQ::default);
-        }
-        if compact_diag3 {
-            r_lo.resize(n_diag_3, i16::MIN);
-            r_hi.resize(n_diag_3, i16::MAX);
-            r_lo[..n_diag_3].fill(i16::MIN);
-            r_hi[..n_diag_3].fill(i16::MAX);
-            r_watch.resize(n_diag_3, 0);
-            r_watch[..n_diag_3].fill(0);
-            dr_prefix.clear();
-            dr_prefix.resize(n_diag_3 + 1, 0_u32);
-            if !preserve_existing {
-                for dc in 0..n_diag_3 {
-                    dr_lanes[3 * dc + 2].reset_if_dirty();
-                }
-            }
-            for (gi, &active) in dr_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    let d = if line_index < width {
-                        height - 1 + line_index
-                    } else {
-                        height - 2 - (line_index - width)
-                    };
-                    if d % 3 == 2 {
-                        dr_prefix[d / 3 + 1] = 1;
-                        if preserve_existing {
-                            dr_lanes[d].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for dc in 0..n_diag_3 {
-                dr_prefix[dc + 1] += dr_prefix[dc];
-            }
-            let d0 = height - 1;
-            let mut x = 2 - (d0 % 3);
-            while x < width {
-                let dc = (d0 + x) / 3;
-                let v = row0_q[x];
-                r_lo[dc] = v;
-                r_hi[dc] = v;
-                x += 3;
-            }
-        } else if compact_diag_k2 {
-            r_lo.resize(n_diag_k2, i16::MIN);
-            r_hi.resize(n_diag_k2, i16::MAX);
-            r_lo[..n_diag_k2].fill(i16::MIN);
-            r_hi[..n_diag_k2].fill(i16::MAX);
-            r_watch.resize(n_diag_k2, 0);
-            r_watch[..n_diag_k2].fill(0);
-            dr_prefix.clear();
-            dr_prefix.resize(n_diag_k2 + 1, 0_u32);
-            if !preserve_existing {
-                for dc in 0..n_diag_k2 {
-                    dr_lanes[k2_to_diag(dc)].reset_if_dirty();
-                }
-            }
-            for (gi, &active) in dr_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    let d = if line_index < width {
-                        height - 1 + line_index
-                    } else {
-                        height - 2 - (line_index - width)
-                    };
-                    if d % 3 != 2 {
-                        dr_prefix[diag_to_k2(d) + 1] = 1;
-                        if preserve_existing {
-                            dr_lanes[d].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for dc in 0..n_diag_k2 {
-                dr_prefix[dc + 1] += dr_prefix[dc];
-            }
-            let d0 = height - 1;
-            for (x, &v) in row0_q.iter().enumerate() {
-                let d = d0 + x;
-                if d % 3 != 2 {
-                    let dc = diag_to_k2(d);
-                    r_lo[dc] = v;
-                    r_hi[dc] = v;
-                }
-            }
-        } else {
-            r_lo.resize(n_diag, i16::MIN);
-            r_hi.resize(n_diag, i16::MAX);
-            r_lo[..n_diag].fill(i16::MIN);
-            r_hi[..n_diag].fill(i16::MAX);
-            r_watch.resize(n_diag, 0);
-            r_watch[..n_diag].fill(0);
-            dr_prefix.clear();
-            dr_prefix.resize(n_diag + 1, 0_u32);
-            if !preserve_existing {
-                for (d, lane) in dr_lanes[..n_diag].iter_mut().enumerate() {
-                    if keep_diag(d) {
-                        lane.reset_if_dirty();
-                    }
-                }
-            }
-            for (gi, &active) in dr_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    let d = if line_index < width {
-                        height - 1 + line_index
-                    } else {
-                        height - 2 - (line_index - width)
-                    };
-                    if keep_diag(d) {
-                        dr_prefix[d + 1] = 1;
-                        if preserve_existing {
-                            dr_lanes[d].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for d in 0..n_diag {
-                dr_prefix[d + 1] += dr_prefix[d];
-            }
-            let d0 = height - 1;
-            for (x, &v) in row0_q.iter().enumerate() {
-                let d = d0 + x;
-                if keep_diag(d) {
-                    r_lo[d] = v;
-                    r_hi[d] = v;
-                }
-            }
-        }
+        start_diags_q::<S::Diags>(
+            view,
+            width,
+            n_diag,
+            height - 1,
+            active_down_right(dr_groups, width, height),
+            preserve_existing,
+            dr_prefix,
+            r_lo,
+            r_hi,
+            r_watch,
+            dr_lanes,
+        );
     }
     if do_dl {
-        if dl_lanes.len() < n_diag {
-            dl_lanes.resize_with(n_diag, HotLaneQ::default);
-        }
-        if compact_diag3 {
-            l_lo.resize(n_diag_3, i16::MIN);
-            l_hi.resize(n_diag_3, i16::MAX);
-            l_lo[..n_diag_3].fill(i16::MIN);
-            l_hi[..n_diag_3].fill(i16::MAX);
-            l_watch.resize(n_diag_3, 0);
-            l_watch[..n_diag_3].fill(0);
-            dl_prefix.clear();
-            dl_prefix.resize(n_diag_3 + 1, 0_u32);
-            if !preserve_existing {
-                for dc in 0..n_diag_3 {
-                    dl_lanes[3 * dc + 2].reset_if_dirty();
-                }
-            }
-            for (gi, &active) in dl_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    if line_index % 3 == 2 {
-                        dl_prefix[line_index / 3 + 1] = 1;
-                        if preserve_existing {
-                            dl_lanes[line_index].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for dc in 0..n_diag_3 {
-                dl_prefix[dc + 1] += dl_prefix[dc];
-            }
-            let mut x = 2_usize;
-            while x < width {
-                let dc = x / 3;
-                let v = row0_q[x];
-                l_lo[dc] = v;
-                l_hi[dc] = v;
-                x += 3;
-            }
-        } else if compact_diag_k2 {
-            l_lo.resize(n_diag_k2, i16::MIN);
-            l_hi.resize(n_diag_k2, i16::MAX);
-            l_lo[..n_diag_k2].fill(i16::MIN);
-            l_hi[..n_diag_k2].fill(i16::MAX);
-            l_watch.resize(n_diag_k2, 0);
-            l_watch[..n_diag_k2].fill(0);
-            dl_prefix.clear();
-            dl_prefix.resize(n_diag_k2 + 1, 0_u32);
-            if !preserve_existing {
-                for dc in 0..n_diag_k2 {
-                    dl_lanes[k2_to_diag(dc)].reset_if_dirty();
-                }
-            }
-            for (gi, &active) in dl_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    if line_index % 3 != 2 {
-                        dl_prefix[diag_to_k2(line_index) + 1] = 1;
-                        if preserve_existing {
-                            dl_lanes[line_index].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for dc in 0..n_diag_k2 {
-                dl_prefix[dc + 1] += dl_prefix[dc];
-            }
-            for (x, &v) in row0_q.iter().enumerate() {
-                if x % 3 != 2 {
-                    let dc = diag_to_k2(x);
-                    l_lo[dc] = v;
-                    l_hi[dc] = v;
-                }
-            }
-        } else {
-            l_lo.resize(n_diag, i16::MIN);
-            l_hi.resize(n_diag, i16::MAX);
-            l_lo[..n_diag].fill(i16::MIN);
-            l_hi[..n_diag].fill(i16::MAX);
-            l_watch.resize(n_diag, 0);
-            l_watch[..n_diag].fill(0);
-            dl_prefix.clear();
-            dl_prefix.resize(n_diag + 1, 0_u32);
-            if !preserve_existing {
-                for (d, lane) in dl_lanes[..n_diag].iter_mut().enumerate() {
-                    if keep_diag(d) {
-                        lane.reset_if_dirty();
-                    }
-                }
-            }
-            for (gi, &active) in dl_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    if keep_diag(line_index) {
-                        dl_prefix[line_index + 1] = 1;
-                        if preserve_existing {
-                            dl_lanes[line_index].reset_if_dirty();
-                        }
-                    }
-                }
-            }
-            for d in 0..n_diag {
-                dl_prefix[d + 1] += dl_prefix[d];
-            }
-            for (x, &v) in row0_q.iter().enumerate() {
-                if keep_diag(x) {
-                    l_lo[x] = v;
-                    l_hi[x] = v;
-                }
-            }
-        }
+        start_diags_q::<S::Diags>(
+            view,
+            width,
+            n_diag,
+            0,
+            active_places::<EveryLine>(dl_groups, n_diag).flatten(),
+            preserve_existing,
+            dl_prefix,
+            l_lo,
+            l_hi,
+            l_watch,
+            dl_lanes,
+        );
     }
 
     let mut cached_by = usize::MAX;
-    let hot_words = block_cols.div_ceil(64);
     if block_ranges.is_some() {
         rb_q.resize(block_cols, (0, 0));
-        rb_hot.resize(hot_words, 0);
+        rb_hot.resize(block_cols.div_ceil(64), 0);
     }
-    let prequant_band =
-        |by: usize, cached_by: &mut usize, rb_q: &mut [(i16, i16)], rb_hot: &mut [u64]| {
-            if *cached_by == by {
-                return;
-            }
-            *cached_by = by;
-            if let Some(r) = block_ranges {
-                let src = &r[by * block_cols..(by + 1) * block_cols];
-                rb_hot.fill(0);
-                for (bx, &(lo_u, hi_u)) in src.iter().enumerate() {
-                    let lo_q = to_q(lo_u);
-                    let hi_q = to_q(hi_u);
-                    rb_q[bx] = (lo_q, hi_q);
-                    if hi_q.wrapping_sub(lo_q).cast_unsigned() >= limits.change_q
-                        && lo_q <= limits.dark_q
-                    {
-                        rb_hot[bx >> 6] |= 1_u64 << (bx & 63);
+    let do_cd = do_cols || do_dr || do_dl;
+    // A row outside the strips, pixel by pixel: the first eight and what the strips leave at the
+    // bottom.
+    macro_rules! scan_loose_row {
+        ($y:expr) => {{
+            let y = $y;
+            let active = do_rows && row_groups[y / BAND_ROWS];
+            let reads_row = active && y % S::ROW_STEP == S::FIRST_ROW;
+            let watches_row = active && S::WATCHES_ODD_ROWS && y % 2 == 1 && view.plane_q.is_none();
+            if reads_row || watches_row {
+                let row_q: &[i16] = match (view.plane_q, view.oracle) {
+                    (Some(pq), _) => &pq[y * width..(y + 1) * width],
+                    (None, ExactLuminance::Plane(plane)) => {
+                        strip_q.resize(width, 0);
+                        quantize_row(&plane[y * width..(y + 1) * width], strip_q);
+                        strip_q
                     }
-                }
-            }
-        };
-
-    let row_start: usize = usize::from(ROW_MODE == 3);
-    let row_step: usize = if ROW_MODE == 2 || ROW_MODE == 3 { 2 } else { 1 };
-    let mut y = 1_usize;
-    let need_prologue = do_cols || do_dr || do_dl || (fused_rows && row_groups[0]);
-    if need_prologue {
-        let prologue_q: &[i16] = if let Some(pq) = view.plane_q {
-            &pq[..align_end * width]
-        } else {
-            let ExactLuminance::Plane(plane) = view.oracle else {
-                unreachable!();
-            };
-            if do_cols || do_dr || do_dl || ROW_MODE == 1 {
-                for row in 1..align_end {
-                    quantize_row(
-                        &plane[row * width..(row + 1) * width],
-                        &mut strip_q[row * width..(row + 1) * width],
+                    (None, ExactLuminance::Frame { .. }) => unreachable!(),
+                };
+                if reads_row {
+                    prequant_band_q(
+                        block_ranges,
+                        block_cols,
+                        y / BAND_ROWS,
+                        limits,
+                        &mut cached_by,
+                        rb_q,
+                        rb_hot,
                     );
-                }
-            } else if ROW_MODE == 3 {
-                for row in (1..align_end).step_by(2) {
-                    quantize_row(
-                        &plane[row * width..(row + 1) * width],
-                        &mut strip_q[row * width..(row + 1) * width],
+                    row_lanes[y].reset_if_dirty();
+                    scan_row_tile_q::<PAIR>(
+                        view,
+                        y * width,
+                        row_q,
+                        0,
+                        block_ranges.map(|_| &rb_q[..block_cols]),
+                        limits,
+                        &mut row_lo[y],
+                        &mut row_hi[y],
+                        &mut row_watch[y],
+                        &mut row_lanes[y],
+                        peer_pool,
+                        peer_used,
                     );
-                }
-            } else {
-                for row in (2..align_end).step_by(2) {
-                    quantize_row(
-                        &plane[row * width..(row + 1) * width],
-                        &mut strip_q[row * width..(row + 1) * width],
-                    );
-                }
-            }
-            &strip_q[..align_end * width]
-        };
-        if fused_rows && row_groups[0] {
-            prequant_band(0, &mut cached_by, rb_q, rb_hot);
-            let row_blocks_0 = block_ranges.map(|_| &rb_q[..block_cols]);
-            for ry in (row_start..align_end).step_by(row_step) {
-                row_lanes[ry].reset_if_dirty();
-                scan_row_tile_q::<PAIR>(
-                    view,
-                    ry * width,
-                    &prologue_q[ry * width..(ry + 1) * width],
-                    0,
-                    row_blocks_0,
-                    limits,
-                    &mut row_lo[ry],
-                    &mut row_hi[ry],
-                    &mut row_watch[ry],
-                    &mut row_lanes[ry],
-                    peer_pool,
-                    peer_used,
-                );
-            }
-            if ROW_MODE == 2 && view.plane_q.is_none() {
-                for ry in (1..align_end).step_by(2) {
-                    odd_row_plat[ry] = OddPlatState::default();
-                    if do_cols || do_dr || do_dl {
-                        let row_q = &prologue_q[ry * width..(ry + 1) * width];
+                } else {
+                    odd_row_plat[y] = OddPlatState::default();
+                    if do_cd {
                         scan_odd_plat_slice_q(
-                            &mut odd_row_plat[ry],
+                            &mut odd_row_plat[y],
                             row_q[0],
                             row_q,
                             true,
@@ -9916,24 +7908,22 @@ fn scan_cols_and_diags_q<
                             limits.dark_q,
                         );
                     } else {
-                        odd_row_plat[ry].max_streak = 255;
+                        odd_row_plat[y].max_streak = 255;
                     }
                 }
             }
-        }
-        if !(do_cols || do_dr || do_dl) {
-            y = align_end;
-        }
-        if y < align_end {
-            scan_cd_prologue_q::<PAIR, MODE>(
-                view, width, height, align_end, limits, prologue_q, do_cols, do_dr, do_dl,
-                col_groups, dr_prefix, dl_prefix, c_lo, c_hi, c_watch, col_lanes, r_lo, r_hi,
-                r_watch, dr_lanes, l_lo, l_hi, l_watch, dl_lanes, peer_pool, peer_used,
-            );
-            y = align_end;
-        }
-    } else {
-        y = align_end;
+            if do_cd && y > 0 {
+                scan_cd_row_q::<PAIR, S>(
+                    view, width, height, y, limits, do_cols, do_dr, do_dl, col_groups, dr_prefix,
+                    dl_prefix, c_lo, c_hi, c_watch, col_lanes, r_lo, r_hi, r_watch, dr_lanes, l_lo,
+                    l_hi, l_watch, dl_lanes, peer_pool, peer_used,
+                );
+            }
+        }};
+    }
+    let mut y = height.min(8);
+    for loose in 0..y {
+        scan_loose_row!(loose);
     }
 
     if view.plane_q.is_none() && y + 8 <= height && width >= 16 {
@@ -9941,17 +7931,25 @@ fn scan_cols_and_diags_q<
     }
     while y + 8 <= height && width >= 16 {
         let mid_len = width - 8;
-        let d_dr_base = height - 1 - y + 1;
+        let d_dr_base = height - y;
         let d_dl_base = y + 7;
         let by = y / BAND_ROWS;
-        prequant_band(by, &mut cached_by, rb_q, rb_hot);
+        prequant_band_q(
+            block_ranges,
+            block_cols,
+            by,
+            limits,
+            &mut cached_by,
+            rb_q,
+            rb_hot,
+        );
         let row_blocks_q = block_ranges.map(|_| &rb_q[..block_cols]);
-        let rows_active_strip = fused_rows && row_groups[by];
+        let rows_active_strip = do_rows && row_groups[by];
         if rows_active_strip {
-            for t in (row_start..8).step_by(row_step) {
+            for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
                 row_lanes[y + t].reset_if_dirty();
             }
-            if ROW_MODE == 2 && view.plane_q.is_none() {
+            if S::WATCHES_ODD_ROWS && view.plane_q.is_none() {
                 for t in (1..8).step_by(2) {
                     odd_row_plat[y + t] = OddPlatState::default();
                 }
@@ -10013,173 +8011,71 @@ fn scan_cols_and_diags_q<
                     if !col_groups[bx] {
                         continue;
                     }
-                    let x0 = bx * BAND_ROWS;
-                    let x1 = (x0 + BAND_ROWS).min(width);
-                    if compact_col2 {
-                        let cx0 = bx * (BAND_ROWS / 2);
-                        let cx1 = if MODE == 1 { x1.div_ceil(2) } else { x1 >> 1 };
-                        if cx0 >= cx1 {
-                            continue;
+                    let places = S::Cols::place(bx * BAND_ROWS)
+                        ..S::Cols::place(((bx + 1) * BAND_ROWS).min(width));
+                    if places.is_empty() {
+                        continue;
+                    }
+                    let skip = row_blocks_q.is_some_and(|rb| {
+                        if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
+                            return false;
                         }
-                        let skip = row_blocks_q.is_some_and(|rb| {
-                            if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
-                                return false;
-                            }
-                            let (bmin_q, bmax_q) = rb[bx];
-                            can_skip_slice_q_preq::<PAIR, true>(
-                                bmin_q,
-                                bmax_q,
-                                &mut c_lo[cx0..cx1],
-                                &mut c_hi[cx0..cx1],
-                                &c_watch[cx0..cx1],
-                                limits,
-                            )
-                        });
-                        if !skip {
-                            col_todo |= 1_u16 << (bx - bx_start);
-                        }
-                    } else {
-                        let skip = row_blocks_q.is_some_and(|rb| {
-                            if (rb_hot[bx >> 6] >> (bx & 63)) & 1 != 0 {
-                                return false;
-                            }
-                            let (bmin_q, bmax_q) = rb[bx];
-                            can_skip_slice_q_preq::<PAIR, false>(
-                                bmin_q,
-                                bmax_q,
-                                &mut c_lo[x0..x1],
-                                &mut c_hi[x0..x1],
-                                &c_watch[x0..x1],
-                                limits,
-                            )
-                        });
-                        if !skip {
-                            col_todo |= 1_u16 << (bx - bx_start);
-                        }
+                        let (bmin_q, bmax_q) = rb[bx];
+                        can_skip_slice_q_preq::<PAIR, S::Cols>(
+                            bmin_q,
+                            bmax_q,
+                            &mut c_lo[places.clone()],
+                            &mut c_hi[places.clone()],
+                            &c_watch[places],
+                            limits,
+                        )
+                    });
+                    if !skip {
+                        col_todo |= 1_u16 << (bx - bx_start);
                     }
                 }
             }
             let dr_todo = if do_dr {
-                if compact_diag3 {
-                    diag_tile_todo_stride3_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dr_base + tx,
-                        1,
-                        7,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dr_prefix,
-                        r_lo,
-                        r_hi,
-                        r_watch,
-                        limits,
-                    )
-                } else if compact_diag_k2 {
-                    diag_tile_todo_keep2_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dr_base + tx,
-                        1,
-                        7,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dr_prefix,
-                        r_lo,
-                        r_hi,
-                        r_watch,
-                        limits,
-                    )
-                } else {
-                    diag_tile_todo_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dr_base + tx,
-                        1,
-                        7,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dr_prefix,
-                        r_lo,
-                        r_hi,
-                        r_watch,
-                        limits,
-                    )
-                }
+                diag_tile_todo_q::<PAIR, S::Diags>(
+                    tx,
+                    t_mid,
+                    d_dr_base + tx,
+                    1,
+                    7,
+                    diag_tile_can_skip,
+                    diag_all_hot,
+                    diag_tbmin_q,
+                    diag_tbmax_q,
+                    row_blocks_q,
+                    rb_hot,
+                    dr_prefix,
+                    r_lo,
+                    r_hi,
+                    r_watch,
+                    limits,
+                )
             } else {
                 0
             };
             let dl_todo = if do_dl {
-                if compact_diag3 {
-                    diag_tile_todo_stride3_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dl_base + tx,
-                        0,
-                        6,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dl_prefix,
-                        l_lo,
-                        l_hi,
-                        l_watch,
-                        limits,
-                    )
-                } else if compact_diag_k2 {
-                    diag_tile_todo_keep2_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dl_base + tx,
-                        0,
-                        6,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dl_prefix,
-                        l_lo,
-                        l_hi,
-                        l_watch,
-                        limits,
-                    )
-                } else {
-                    diag_tile_todo_q::<PAIR>(
-                        tx,
-                        t_mid,
-                        d_dl_base + tx,
-                        0,
-                        6,
-                        diag_tile_can_skip,
-                        diag_all_hot,
-                        diag_tbmin_q,
-                        diag_tbmax_q,
-                        row_blocks_q,
-                        rb_hot,
-                        dl_prefix,
-                        l_lo,
-                        l_hi,
-                        l_watch,
-                        limits,
-                    )
-                }
+                diag_tile_todo_q::<PAIR, S::Diags>(
+                    tx,
+                    t_mid,
+                    d_dl_base + tx,
+                    0,
+                    6,
+                    diag_tile_can_skip,
+                    diag_all_hot,
+                    diag_tbmin_q,
+                    diag_tbmax_q,
+                    row_blocks_q,
+                    rb_hot,
+                    dl_prefix,
+                    l_lo,
+                    l_hi,
+                    l_watch,
+                    limits,
+                )
             } else {
                 0
             };
@@ -10190,7 +8086,7 @@ fn scan_cols_and_diags_q<
                     let tbmin_q = row_tbmin_q;
                     let tbmax_q = row_tbmax_q;
                     let mut need = false;
-                    for t in (row_start..8).step_by(row_step) {
+                    for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
                         let ry = y + t;
                         let lo = row_lo[ry];
                         let hi = row_hi[ry];
@@ -10222,7 +8118,7 @@ fn scan_cols_and_diags_q<
 
             let cd_todo = u32::from(col_todo) | dr_todo | dl_todo;
             if !rows_need_tile && cd_todo == 0 {
-                if ROW_MODE == 2 && view.plane_q.is_none() && rows_active_strip {
+                if S::WATCHES_ODD_ROWS && view.plane_q.is_none() && rows_active_strip {
                     if let Some(rb) = row_blocks_q {
                         accum_unquant_odd_plat(
                             view,
@@ -10247,7 +8143,7 @@ fn scan_cols_and_diags_q<
                 continue;
             }
             if cd_todo == 0 {
-                for t in (row_start..8).step_by(row_step) {
+                for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
                     let ry = y + t;
                     let row_q: &[i16] = if let Some(pq) = view.plane_q {
                         &pq[ry * width + tx..][..row_seg_len]
@@ -10276,7 +8172,7 @@ fn scan_cols_and_diags_q<
                         peer_used,
                     );
                 }
-                if ROW_MODE == 2 && view.plane_q.is_none() && rows_active_strip {
+                if S::WATCHES_ODD_ROWS && view.plane_q.is_none() && rows_active_strip {
                     if let Some(rb) = row_blocks_q {
                         accum_unquant_odd_plat(
                             view,
@@ -10314,14 +8210,14 @@ fn scan_cols_and_diags_q<
                 if dr_todo != 0 {
                     let lo_s = dr_todo.trailing_zeros() as usize;
                     let hi_s = 31 - dr_todo.leading_zeros() as usize;
-                    qs = qs.min(1 + lo_s * diag_sub);
-                    qe = qe.max((1 + (hi_s + 1) * diag_sub + 7).min(t_span));
+                    qs = qs.min(1 + lo_s * S::Diags::SPAN);
+                    qe = qe.max((1 + (hi_s + 1) * S::Diags::SPAN + 7).min(t_span));
                 }
                 if dl_todo != 0 {
                     let lo_s = dl_todo.trailing_zeros() as usize;
                     let hi_s = 31 - dl_todo.leading_zeros() as usize;
-                    qs = qs.min(lo_s * diag_sub);
-                    qe = qe.max((7 + (hi_s + 1) * diag_sub).min(t_span));
+                    qs = qs.min(lo_s * S::Diags::SPAN);
+                    qe = qe.max((7 + (hi_s + 1) * S::Diags::SPAN).min(t_span));
                 }
                 let qs = qs & !7;
                 let qe = t_span.min((qe + 7) & !7);
@@ -10339,7 +8235,7 @@ fn scan_cols_and_diags_q<
                     );
                 }
             }
-            if ROW_MODE == 2 && view.plane_q.is_none() && rows_active_strip {
+            if S::WATCHES_ODD_ROWS && view.plane_q.is_none() && rows_active_strip {
                 let cover_end = q_end.min(row_seg_len);
                 if q_start == 0 && cover_end == row_seg_len {
                     for t in (1..8).step_by(2) {
@@ -10421,7 +8317,7 @@ fn scan_cols_and_diags_q<
                 }
             }
             if rows_need_tile {
-                for t in (row_start..8).step_by(row_step) {
+                for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
                     let ry = y + t;
                     let row_q = if let Some(pq) = view.plane_q {
                         &pq[ry * width + tx..][..row_seg_len]
@@ -10464,730 +8360,118 @@ fn scan_cols_and_diags_q<
                         } else {
                             (tile_q.as_slice(), x0 - tx, TILE_STRIDE)
                         };
-                    if compact_col2 {
-                        let cx0 = bx0 * (BAND_ROWS / 2);
-                        let cx1 = if MODE == 1 { x1.div_ceil(2) } else { x1 >> 1 };
-                        if cx0 < cx1 {
-                            scan_col_step8_stride2_q::<PAIR>(
-                                view,
-                                y * width + x0,
-                                width,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                col_first_dx,
-                                cx1 - cx0,
-                                &mut c_lo[cx0..cx1],
-                                &mut c_hi[cx0..cx1],
-                                &mut c_watch[cx0..cx1],
-                                &mut col_lanes[x0..x1],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                y,
-                            );
-                        }
-                    } else {
-                        scan_row_slice_step8_masked_q::<PAIR, COL_SAMPLE>(
+                    let places = S::Cols::place(x0)..S::Cols::place(x1);
+                    scan_lines_step8_q::<PAIR, S::Cols>(
+                        &Step8Ctx {
                             view,
-                            y * width + x0,
-                            width,
-                            src_q,
-                            s_base,
-                            s_stride,
-                            x1 - x0,
-                            &mut c_lo[x0..x1],
-                            &mut c_hi[x0..x1],
-                            &mut c_watch[x0..x1],
-                            &mut col_lanes[x0..x1],
-                            peer_pool,
-                            peer_used,
+                            plane_base: y * width + x0,
+                            plane_stride: width,
+                            strip_q: src_q,
+                            strip_base: s_base,
+                            strip_stride: s_stride,
                             limits,
-                            y,
-                            0,
-                            y,
-                            0,
-                        );
-                    }
+                            at0_base: y,
+                            at0_mode: 0,
+                            y_val: y,
+                        },
+                        x0,
+                        &mut c_lo[places.clone()],
+                        &mut c_hi[places.clone()],
+                        &mut c_watch[places],
+                        &mut col_lanes[x0..x1],
+                        peer_pool,
+                        peer_used,
+                    );
                 }
             }
             if dr_todo != 0 {
-                let mut m = dr_todo;
-                while m != 0 {
-                    let s_idx = m.trailing_zeros() as usize;
-                    let run = (m >> s_idx).trailing_ones() as usize;
-                    let clear_mask = if run >= 32 {
-                        u32::MAX
-                    } else {
-                        ((1_u32 << run) - 1) << s_idx
-                    };
-                    m &= !clear_mask;
-                    let local_off = s_idx * diag_sub;
-                    let slen = (run * diag_sub).min(t_mid - local_off);
-                    let sub_off = tx + local_off;
-                    let d0 = d_dr_base + sub_off;
-                    if compact_diag3 {
-                        let dc0 = d0 / 3;
-                        let dc1 = (d0 + slen) / 3;
-                        if dc0 < dc1 {
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 1 + sub_off, width + 1)
-                                } else {
-                                    (tile_q.as_slice(), 1 + local_off, TILE_STRIDE + 1)
-                                };
-                            scan_diag_step8_stride3_q::<PAIR>(
-                                view,
-                                y * width + 1 + sub_off,
-                                width + 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                d0 % 3,
-                                dc1 - dc0,
-                                &mut r_lo[dc0..dc1],
-                                &mut r_hi[dc0..dc1],
-                                &mut r_watch[dc0..dc1],
-                                &mut dr_lanes[d0..d0 + slen],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                sub_off + 1,
-                                1,
-                                y,
-                            );
-                        }
-                        continue;
-                    }
-                    if compact_diag_k2 {
-                        let dc0 = diag_to_k2(d0);
-                        let dc1 = diag_to_k2(d0 + slen);
-                        if dc0 < dc1 {
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 1 + sub_off, width + 1)
-                                } else {
-                                    (tile_q.as_slice(), 1 + local_off, TILE_STRIDE + 1)
-                                };
-                            scan_diag_step8_keep2_q::<PAIR>(
-                                view,
-                                y * width + 1 + sub_off,
-                                width + 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                d0 % 3,
-                                dc1 - dc0,
-                                &mut r_lo[dc0..dc1],
-                                &mut r_hi[dc0..dc1],
-                                &mut r_watch[dc0..dc1],
-                                &mut dr_lanes[d0..d0 + slen],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                sub_off + 1,
-                                1,
-                                y,
-                            );
-                        }
-                        continue;
-                    }
-                    let active_in_run = (dr_prefix[d0 + slen] - dr_prefix[d0]) as usize;
-                    if !preserve_existing || active_in_run == slen {
-                        let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                            if let Some(pq) = view.plane_q {
-                                (pq, y * width + 1 + sub_off, width + 1)
-                            } else {
-                                (tile_q.as_slice(), 1 + local_off, TILE_STRIDE + 1)
-                            };
-                        scan_row_slice_step8_masked_q::<PAIR, DIAG_SAMPLE>(
-                            view,
-                            y * width + 1 + sub_off,
-                            width + 1,
-                            src_q,
-                            s_base,
-                            s_stride,
-                            slen,
-                            &mut r_lo[d0..d0 + slen],
-                            &mut r_hi[d0..d0 + slen],
-                            &mut r_watch[d0..d0 + slen],
-                            &mut dr_lanes[d0..d0 + slen],
-                            peer_pool,
-                            peer_used,
-                            limits,
-                            sub_off + 1,
-                            1,
-                            y,
-                            d0 % 3,
-                        );
-                    } else {
-                        let mut delta = 0_usize;
-                        while delta < slen {
-                            while delta < slen && dr_prefix[d0 + delta + 1] == dr_prefix[d0 + delta]
-                            {
-                                delta += 1;
-                            }
-                            if delta >= slen {
-                                break;
-                            }
-                            let start_d = delta;
-                            while delta < slen && dr_prefix[d0 + delta + 1] != dr_prefix[d0 + delta]
-                            {
-                                delta += 1;
-                            }
-                            let sub_len = delta - start_d;
-                            let d_sub = d0 + start_d;
-                            let sub_off_s = sub_off + start_d;
-                            let local_off_s = local_off + start_d;
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 1 + sub_off_s, width + 1)
-                                } else {
-                                    (tile_q.as_slice(), 1 + local_off_s, TILE_STRIDE + 1)
-                                };
-                            scan_row_slice_step8_masked_q::<PAIR, DIAG_SAMPLE>(
-                                view,
-                                y * width + 1 + sub_off_s,
-                                width + 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                sub_len,
-                                &mut r_lo[d_sub..d_sub + sub_len],
-                                &mut r_hi[d_sub..d_sub + sub_len],
-                                &mut r_watch[d_sub..d_sub + sub_len],
-                                &mut dr_lanes[d_sub..d_sub + sub_len],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                sub_off_s + 1,
-                                1,
-                                y,
-                                d_sub % 3,
-                            );
-                        }
-                    }
-                }
+                scan_diag_tile_q::<PAIR, S::Diags, true>(
+                    view,
+                    width,
+                    y,
+                    tx,
+                    t_mid,
+                    dr_todo,
+                    d_dr_base + tx,
+                    tile_q,
+                    limits,
+                    dr_prefix,
+                    preserve_existing,
+                    r_lo,
+                    r_hi,
+                    r_watch,
+                    dr_lanes,
+                    peer_pool,
+                    peer_used,
+                );
             }
             if dl_todo != 0 {
-                let mut m = dl_todo;
-                while m != 0 {
-                    let s_idx = m.trailing_zeros() as usize;
-                    let run = (m >> s_idx).trailing_ones() as usize;
-                    let clear_mask = if run >= 32 {
-                        u32::MAX
-                    } else {
-                        ((1_u32 << run) - 1) << s_idx
-                    };
-                    m &= !clear_mask;
-                    let local_off = s_idx * diag_sub;
-                    let slen = (run * diag_sub).min(t_mid - local_off);
-                    let sub_off = tx + local_off;
-                    let d0 = d_dl_base + sub_off;
-                    if compact_diag3 {
-                        let dc0 = d0 / 3;
-                        let dc1 = (d0 + slen) / 3;
-                        if dc0 < dc1 {
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 7 + sub_off, width - 1)
-                                } else {
-                                    (tile_q.as_slice(), 7 + local_off, TILE_STRIDE - 1)
-                                };
-                            scan_diag_step8_stride3_q::<PAIR>(
-                                view,
-                                y * width + 7 + sub_off,
-                                width - 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                d0 % 3,
-                                dc1 - dc0,
-                                &mut l_lo[dc0..dc1],
-                                &mut l_hi[dc0..dc1],
-                                &mut l_watch[dc0..dc1],
-                                &mut dl_lanes[d0..d0 + slen],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                width - 8 - sub_off,
-                                2,
-                                y,
-                            );
-                        }
-                        continue;
-                    }
-                    if compact_diag_k2 {
-                        let dc0 = diag_to_k2(d0);
-                        let dc1 = diag_to_k2(d0 + slen);
-                        if dc0 < dc1 {
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 7 + sub_off, width - 1)
-                                } else {
-                                    (tile_q.as_slice(), 7 + local_off, TILE_STRIDE - 1)
-                                };
-                            scan_diag_step8_keep2_q::<PAIR>(
-                                view,
-                                y * width + 7 + sub_off,
-                                width - 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                d0 % 3,
-                                dc1 - dc0,
-                                &mut l_lo[dc0..dc1],
-                                &mut l_hi[dc0..dc1],
-                                &mut l_watch[dc0..dc1],
-                                &mut dl_lanes[d0..d0 + slen],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                width - 8 - sub_off,
-                                2,
-                                y,
-                            );
-                        }
-                        continue;
-                    }
-                    let active_in_run = (dl_prefix[d0 + slen] - dl_prefix[d0]) as usize;
-                    if !preserve_existing || active_in_run == slen {
-                        let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                            if let Some(pq) = view.plane_q {
-                                (pq, y * width + 7 + sub_off, width - 1)
-                            } else {
-                                (tile_q.as_slice(), 7 + local_off, TILE_STRIDE - 1)
-                            };
-                        scan_row_slice_step8_masked_q::<PAIR, DIAG_SAMPLE>(
-                            view,
-                            y * width + 7 + sub_off,
-                            width - 1,
-                            src_q,
-                            s_base,
-                            s_stride,
-                            slen,
-                            &mut l_lo[d0..d0 + slen],
-                            &mut l_hi[d0..d0 + slen],
-                            &mut l_watch[d0..d0 + slen],
-                            &mut dl_lanes[d0..d0 + slen],
-                            peer_pool,
-                            peer_used,
-                            limits,
-                            width - 8 - sub_off,
-                            2,
-                            y,
-                            d0 % 3,
-                        );
-                    } else {
-                        let mut delta = 0_usize;
-                        while delta < slen {
-                            while delta < slen && dl_prefix[d0 + delta + 1] == dl_prefix[d0 + delta]
-                            {
-                                delta += 1;
-                            }
-                            if delta >= slen {
-                                break;
-                            }
-                            let start_d = delta;
-                            while delta < slen && dl_prefix[d0 + delta + 1] != dl_prefix[d0 + delta]
-                            {
-                                delta += 1;
-                            }
-                            let sub_len = delta - start_d;
-                            let d_sub = d0 + start_d;
-                            let sub_off_s = sub_off + start_d;
-                            let local_off_s = local_off + start_d;
-                            let (src_q, s_base, s_stride): (&[i16], usize, usize) =
-                                if let Some(pq) = view.plane_q {
-                                    (pq, y * width + 7 + sub_off_s, width - 1)
-                                } else {
-                                    (tile_q.as_slice(), 7 + local_off_s, TILE_STRIDE - 1)
-                                };
-                            scan_row_slice_step8_masked_q::<PAIR, DIAG_SAMPLE>(
-                                view,
-                                y * width + 7 + sub_off_s,
-                                width - 1,
-                                src_q,
-                                s_base,
-                                s_stride,
-                                sub_len,
-                                &mut l_lo[d_sub..d_sub + sub_len],
-                                &mut l_hi[d_sub..d_sub + sub_len],
-                                &mut l_watch[d_sub..d_sub + sub_len],
-                                &mut dl_lanes[d_sub..d_sub + sub_len],
-                                peer_pool,
-                                peer_used,
-                                limits,
-                                width - 8 - sub_off_s,
-                                2,
-                                y,
-                                d_sub % 3,
-                            );
-                        }
-                    }
-                }
+                scan_diag_tile_q::<PAIR, S::Diags, false>(
+                    view,
+                    width,
+                    y,
+                    tx,
+                    t_mid,
+                    dl_todo,
+                    d_dl_base + tx,
+                    tile_q,
+                    limits,
+                    dl_prefix,
+                    preserve_existing,
+                    l_lo,
+                    l_hi,
+                    l_watch,
+                    dl_lanes,
+                    peer_pool,
+                    peer_used,
+                );
             }
             tx += t_mid;
         }
 
         if do_dr || do_dl {
-            scan_cd_diag_borders_q::<PAIR, MODE>(
+            scan_cd_diag_borders_q::<PAIR, S::Diags>(
                 view, width, height, y, mid_len, limits, do_dr, do_dl, dr_prefix, dl_prefix, r_lo,
                 r_hi, r_watch, dr_lanes, l_lo, l_hi, l_watch, dl_lanes, peer_pool, peer_used,
             );
         }
         y += 8;
     }
-
-    if y < height {
-        scan_cd_epilogue_q::<PAIR, MODE, ROW_MODE>(
-            view,
-            width,
-            height,
-            y,
-            limits,
-            block_ranges,
-            block_cols,
-            strip_q,
-            rb_q,
-            rb_hot,
-            &mut cached_by,
-            do_rows,
-            do_cols,
-            do_dr,
-            do_dl,
-            row_groups,
-            col_groups,
-            dr_prefix,
-            dl_prefix,
-            row_lo,
-            row_hi,
-            row_watch,
-            row_lanes,
-            odd_row_plat,
-            c_lo,
-            c_hi,
-            c_watch,
-            col_lanes,
-            r_lo,
-            r_hi,
-            r_watch,
-            dr_lanes,
-            l_lo,
-            l_hi,
-            l_watch,
-            dl_lanes,
-            peer_pool,
-            peer_used,
-        );
+    for loose in y..height {
+        scan_loose_row!(loose);
     }
 
-    if compact_col2 && do_cols {
-        col_lo.resize(width, 0);
-        col_hi.resize(width, 0);
-        if preserve_existing {
-            for (bx, &active) in col_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let x0 = bx * BAND_ROWS + col_first_dx;
-                let x1 = ((bx + 1) * BAND_ROWS).min(width);
-                let mut x = x0;
-                while x < x1 {
-                    let cx = x >> 1;
-                    col_lo[x] = comp_col_lo[cx];
-                    col_hi[x] = comp_col_hi[cx];
-                    x += 2;
-                }
-            }
-        } else {
-            for cx in 0..n_col_2 {
-                let x = (cx << 1) + col_first_dx;
-                col_lo[x] = comp_col_lo[cx];
-                col_hi[x] = comp_col_hi[cx];
-            }
-        }
+    if S::Cols::PACKED && do_cols {
+        spread::<S::Cols>(width, comp_col_lo, col_lo);
+        spread::<S::Cols>(width, comp_col_hi, col_hi);
     }
-    if compact_diag_k2 {
+    if S::Diags::PACKED {
         if do_dr {
-            dr_lo.resize(n_diag, 0);
-            dr_hi.resize(n_diag, 0);
-            for dc in 0..n_diag_k2 {
-                let d = k2_to_diag(dc);
-                dr_lo[d] = comp_dr_lo[dc];
-                dr_hi[d] = comp_dr_hi[dc];
-            }
+            spread::<S::Diags>(n_diag, comp_dr_lo, dr_lo);
+            spread::<S::Diags>(n_diag, comp_dr_hi, dr_hi);
         }
         if do_dl {
-            dl_lo.resize(n_diag, 0);
-            dl_hi.resize(n_diag, 0);
-            for dc in 0..n_diag_k2 {
-                let d = k2_to_diag(dc);
-                dl_lo[d] = comp_dl_lo[dc];
-                dl_hi[d] = comp_dl_hi[dc];
-            }
-        }
-    } else if MODE == 2 {
-        if compact_diag3 {
-            if do_dr {
-                dr_lo.resize(n_diag, 0);
-                dr_hi.resize(n_diag, 0);
-                for dc in 0..n_diag_3 {
-                    let d = 3 * dc + 2;
-                    dr_lo[d] = comp_dr_lo_3[dc];
-                    dr_hi[d] = comp_dr_hi_3[dc];
-                }
-            }
-            if do_dl {
-                dl_lo.resize(n_diag, 0);
-                dl_hi.resize(n_diag, 0);
-                for dc in 0..n_diag_3 {
-                    let d = 3 * dc + 2;
-                    dl_lo[d] = comp_dl_lo_3[dc];
-                    dl_hi[d] = comp_dl_hi_3[dc];
-                }
-            }
-        } else {
-            if do_dr {
-                dr_lo.resize(n_diag, 0);
-                dr_hi.resize(n_diag, 0);
-                let mut d = 2_usize;
-                while d < n_diag {
-                    dr_lo[d] = comp_dr_lo[d];
-                    dr_hi[d] = comp_dr_hi[d];
-                    d += 3;
-                }
-            }
-            if do_dl {
-                dl_lo.resize(n_diag, 0);
-                dl_hi.resize(n_diag, 0);
-                let mut d = 2_usize;
-                while d < n_diag {
-                    dl_lo[d] = comp_dl_lo[d];
-                    dl_hi[d] = comp_dl_hi[d];
-                    d += 3;
-                }
-            }
+            spread::<S::Diags>(n_diag, comp_dl_lo, dl_lo);
+            spread::<S::Diags>(n_diag, comp_dl_hi, dl_hi);
         }
     } else if preserve_existing {
         if do_dr {
             dr_lo.resize(n_diag, 0);
             dr_hi.resize(n_diag, 0);
-            for (gi, &active) in dr_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    let d = if line_index < width {
-                        height - 1 + line_index
-                    } else {
-                        height - 2 - (line_index - width)
-                    };
-                    if keep_diag(d) {
-                        dr_lo[d] = comp_dr_lo[d];
-                        dr_hi[d] = comp_dr_hi[d];
-                    }
-                }
+            for d in active_down_right(dr_groups, width, height) {
+                dr_lo[d] = comp_dr_lo[d];
+                dr_hi[d] = comp_dr_hi[d];
             }
         }
         if do_dl {
             dl_lo.resize(n_diag, 0);
             dl_hi.resize(n_diag, 0);
-            for (gi, &active) in dl_groups.iter().enumerate() {
-                if !active {
-                    continue;
-                }
-                let start = gi * BAND_ROWS;
-                let end = (start + BAND_ROWS).min(n_diag);
-                for line_index in start..end {
-                    if keep_diag(line_index) {
-                        dl_lo[line_index] = comp_dl_lo[line_index];
-                        dl_hi[line_index] = comp_dl_hi[line_index];
-                    }
-                }
+            for d in active_places::<EveryLine>(dl_groups, n_diag).flatten() {
+                dl_lo[d] = comp_dl_lo[d];
+                dl_hi[d] = comp_dl_hi[d];
             }
         }
     }
-}
-
-/// Full row-major L1D-strip `i16` scanner (used by `frame_map_cached` and non-sampled `covered_union`).
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::similar_names,
-    reason = "thin wrapper dispatching MODE=0"
-)]
-pub(super) fn scan_cols_and_diags_row_major_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    width: usize,
-    height: usize,
-    limits: FastLaneLimitsQ,
-    block_ranges: Option<&[(u32, u32)]>,
-    block_cols: usize,
-    do_cols: bool,
-    do_dr: bool,
-    do_dl: bool,
-    col_groups: &[bool],
-    dr_groups: &[bool],
-    dl_groups: &[bool],
-    preserve_existing: bool,
-    scratch: &mut FastRowMajorQ,
-) {
-    scan_cols_and_diags_q::<PAIR, 0, 0, 0, 0>(
-        view,
-        width,
-        height,
-        limits,
-        block_ranges,
-        block_cols,
-        false,
-        do_cols,
-        do_dr,
-        do_dl,
-        &[],
-        col_groups,
-        dr_groups,
-        dl_groups,
-        preserve_existing,
-        scratch,
-    );
-}
-
-/// Single-pass fused full all-4 L1D-strip `i16` scanner (ALL rows + cols + DR + DL).
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::similar_names,
-    reason = "thin wrapper dispatching MODE=0 fused all-4"
-)]
-pub(super) fn scan_all4_full_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    width: usize,
-    height: usize,
-    limits: FastLaneLimitsQ,
-    block_ranges: Option<&[(u32, u32)]>,
-    block_cols: usize,
-    do_rows: bool,
-    do_cols: bool,
-    do_dr: bool,
-    do_dl: bool,
-    row_groups: &[bool],
-    col_groups: &[bool],
-    dr_groups: &[bool],
-    dl_groups: &[bool],
-    preserve_existing: bool,
-    scratch: &mut FastRowMajorQ,
-) {
-    scan_cols_and_diags_q::<PAIR, 0, 0, 0, 1>(
-        view,
-        width,
-        height,
-        limits,
-        block_ranges,
-        block_cols,
-        do_rows,
-        do_cols,
-        do_dr,
-        do_dl,
-        row_groups,
-        col_groups,
-        dr_groups,
-        dl_groups,
-        preserve_existing,
-        scratch,
-    );
-}
-
-/// Single-pass fused sampled L1D-strip `i16` scanner (`y % 2 == 0` rows, `x % 2 == 0` cols,
-/// `d % 3 != 2` diagonals).
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::similar_names,
-    reason = "thin wrapper dispatching MODE=1 fused all-4"
-)]
-pub(super) fn scan_all4_sampled_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    width: usize,
-    height: usize,
-    limits: FastLaneLimitsQ,
-    block_ranges: Option<&[(u32, u32)]>,
-    block_cols: usize,
-    do_rows: bool,
-    do_cols: bool,
-    do_dr: bool,
-    do_dl: bool,
-    row_groups: &[bool],
-    col_groups: &[bool],
-    dr_groups: &[bool],
-    dl_groups: &[bool],
-    scratch: &mut FastRowMajorQ,
-) {
-    scan_cols_and_diags_q::<PAIR, 1, 1, 2, 2>(
-        view,
-        width,
-        height,
-        limits,
-        block_ranges,
-        block_cols,
-        do_rows,
-        do_cols,
-        do_dr,
-        do_dl,
-        row_groups,
-        col_groups,
-        dr_groups,
-        dl_groups,
-        false,
-        scratch,
-    );
-}
-
-/// Complement L1D-strip `i16` scanner (`y % 2 == 1` odd rows, `x % 2 == 1` cols,
-/// `d % 3 == 2` diagonals). Preserves even rows (`y % 2 == 0`) from the sampled pass.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::similar_names,
-    reason = "thin wrapper dispatching MODE=2 ROW_MODE=3"
-)]
-pub(super) fn scan_cols_and_diags_complement_q<const PAIR: bool>(
-    view: PlaneView<'_>,
-    width: usize,
-    height: usize,
-    limits: FastLaneLimitsQ,
-    block_ranges: Option<&[(u32, u32)]>,
-    block_cols: usize,
-    do_rows: bool,
-    do_cols: bool,
-    do_dr: bool,
-    do_dl: bool,
-    row_groups: &[bool],
-    col_groups: &[bool],
-    dr_groups: &[bool],
-    dl_groups: &[bool],
-    scratch: &mut FastRowMajorQ,
-) {
-    scan_cols_and_diags_q::<PAIR, 2, 3, 4, 3>(
-        view,
-        width,
-        height,
-        limits,
-        block_ranges,
-        block_cols,
-        do_rows,
-        do_cols,
-        do_dr,
-        do_dl,
-        row_groups,
-        col_groups,
-        dr_groups,
-        dl_groups,
-        false,
-        scratch,
-    );
 }
 
 /// Dispatches `frame_map_cached` directly on `EdgeQ` (ZERO rescan for `!ambig`!), falling back
@@ -12267,13 +9551,11 @@ mod tests {
     fn step8_1or2_lane_fast_path_matches_reference_bit_for_bit() {
         // Exercises 0, 1, 2, 3, 4, and 8 crossing lanes per 8-pixel chunk, single & multi
         // crossings, exact `d == change_q` ties, Tier-1 false-positive ramps, and diverged
-        // peer wakes across PAIR={false,true}, no_dark={false,true}, all 5 SAMPLE modes,
-        // all 3 phase0 values, and non-multiple-of-8 tail lengths.
+        // peer wakes across PAIR={false,true}, no_dark={false,true}, every choice of lines,
+        // every start among them, and non-multiple-of-8 tail lengths.
         let width = 61_usize; // 7 full 8-pixel chunks + 5-pixel tail
         let height = 41_usize; // row 0 init + 5 full 8-row strips
         let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
-        let dark_cap = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
-        let peer_cap = 150 * LUMINANCE_UNITS_PER_CD_M2 - 1;
 
         let mut plane = vec![40_u32 << 16; width * height];
         for y in 0..height {
@@ -12388,358 +9670,130 @@ mod tests {
             plane_q: Some(&pq),
         };
 
-        let check_case = |pair: bool, dark: u32, peer: u32, sample: u8, phase0: usize| {
-            let limits = FastLaneLimitsQ::try_new(
-                FastLaneLimits::new(change, dark, peer),
-                width,
-                height,
-                true,
-            )
-            .unwrap();
-            let keep = |x: usize| -> bool {
-                match sample {
-                    0 => true,
-                    1 => (x & 1) == 0,
-                    2 => (phase0 + x) % 3 != 2,
-                    3 => (x & 1) == 1,
-                    _ => (phase0 + x) % 3 == 2,
-                }
-            };
+        let limits = |dark: u32, peer: u32| {
+            FastLaneLimitsQ::try_new(FastLaneLimits::new(change, dark, peer), width, height, true)
+                .unwrap()
+        };
+        for first_line in 0..6 {
+            strips_match_single_samples::<EveryLine>(view, width, first_line, limits);
+            strips_match_single_samples::<EvenLines>(view, width, first_line, limits);
+            strips_match_single_samples::<OddLines>(view, width, first_line, limits);
+            strips_match_single_samples::<TwoOfThree>(view, width, first_line, limits);
+            strips_match_single_samples::<LastOfThree>(view, width, first_line, limits);
+        }
+    }
 
-            let compact_diag = sample == 4;
-            let n_fast = if compact_diag {
-                (phase0 + width) / 3
-            } else {
-                width
-            };
-            let mut lo_fast = vec![i16::MIN; n_fast];
-            let mut hi_fast = vec![i16::MAX; n_fast];
-            let mut watch_fast = vec![0_u8; n_fast];
-            let mut lanes_fast: Vec<HotLaneQ> = (0..width)
+    /// Reads five strips of columns, of which the first is line `first_line`, once with the kernel
+    /// and once sample by sample.
+    fn strips_match_single_samples<L: Lines>(
+        view: PlaneView<'_>,
+        width: usize,
+        first_line: usize,
+        limits: impl Fn(u32, u32) -> FastLaneLimitsQ,
+    ) {
+        let dark_cap = 160 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        let peer_cap = 150 * LUMINANCE_UNITS_PER_CD_M2 - 1;
+        strips_match::<false, L>(view, width, first_line, limits(dark_cap, u32::MAX));
+        strips_match::<true, L>(view, width, first_line, limits(u32::MAX, dark_cap));
+        strips_match::<true, L>(view, width, first_line, limits(dark_cap, peer_cap));
+    }
+
+    fn strips_match<const PAIR: bool, L: Lines>(
+        view: PlaneView<'_>,
+        width: usize,
+        first_line: usize,
+        limits: FastLaneLimitsQ,
+    ) {
+        struct State {
+            lo: Vec<i16>,
+            hi: Vec<i16>,
+            watch: Vec<u8>,
+            lanes: Vec<HotLaneQ>,
+            peers: Vec<PeerLaneQ>,
+            peers_used: usize,
+        }
+        let pq = view.plane_q.unwrap();
+        let first_place = L::place(first_line);
+        let columns: Vec<usize> = (first_place..L::place(first_line + width))
+            .map(|place| L::line(place) - first_line)
+            .collect();
+        let start = || State {
+            lo: columns.iter().map(|&x| pq[x]).collect(),
+            hi: columns.iter().map(|&x| pq[x]).collect(),
+            watch: vec![0; columns.len()],
+            lanes: (0..width)
                 .map(|_| {
-                    let mut l = HotLaneQ::default();
-                    l.reset();
-                    l
+                    let mut lane = HotLaneQ::default();
+                    lane.reset();
+                    lane
                 })
-                .collect();
-            let mut peers_fast = Vec::new();
-            let mut peer_count_fast = 0_usize;
-
-            let mut lo_ref = vec![i16::MIN; width];
-            let mut hi_ref = vec![i16::MAX; width];
-            let mut watch_ref = vec![0_u8; width];
-            let mut lanes_ref: Vec<HotLaneQ> = (0..width)
-                .map(|_| {
-                    let mut l = HotLaneQ::default();
-                    l.reset();
-                    l
-                })
-                .collect();
-            let mut peers_ref = Vec::new();
-            let mut peer_count_ref = 0_usize;
-
-            for x in 0..width {
-                if keep(x) {
-                    let v0 = pq[x];
-                    let fi = if compact_diag { (phase0 + x) / 3 } else { x };
-                    lo_fast[fi] = v0;
-                    hi_fast[fi] = v0;
-                    lo_ref[x] = v0;
-                    hi_ref[x] = v0;
-                }
-            }
-
-            for strip in 0..5 {
-                let y = 1 + strip * 8;
-                match (pair, sample) {
-                    (false, 0) => scan_row_slice_step8_masked_q::<false, 0>(
+                .collect(),
+            peers: Vec::new(),
+            peers_used: 0,
+        };
+        let (mut fast, mut single) = (start(), start());
+        for y in (1..41).step_by(8) {
+            scan_lines_step8_q::<PAIR, L>(
+                &Step8Ctx {
+                    view,
+                    plane_base: y * width,
+                    plane_stride: width,
+                    strip_q: pq,
+                    strip_base: y * width,
+                    strip_stride: width,
+                    limits,
+                    at0_base: y,
+                    at0_mode: 0,
+                    y_val: y,
+                },
+                first_line,
+                &mut fast.lo,
+                &mut fast.hi,
+                &mut fast.watch,
+                &mut fast.lanes,
+                &mut fast.peers,
+                &mut fast.peers_used,
+            );
+            for (place, &x) in columns.iter().enumerate() {
+                for row in y..y + 8 {
+                    let at = row * width + x;
+                    single.lanes[x].take::<PAIR>(
+                        row,
+                        pq[at],
+                        pq[at - width],
+                        &mut single.lo[place],
+                        &mut single.hi[place],
+                        &mut single.watch[place],
+                        &mut single.peers,
+                        &mut single.peers_used,
                         view,
-                        y * width,
+                        at,
                         width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
                         limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (false, 1) => scan_row_slice_step8_masked_q::<false, 1>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (false, 2) => scan_row_slice_step8_masked_q::<false, 2>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (false, 3) => scan_row_slice_step8_masked_q::<false, 3>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (false, _) => scan_diag_step8_stride3_q::<false>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        phase0,
-                        n_fast,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                    ),
-                    (true, 0) => scan_row_slice_step8_masked_q::<true, 0>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (true, 1) => scan_row_slice_step8_masked_q::<true, 1>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (true, 2) => scan_row_slice_step8_masked_q::<true, 2>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (true, 3) => scan_row_slice_step8_masked_q::<true, 3>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        width,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                        phase0,
-                    ),
-                    (true, _) => scan_diag_step8_stride3_q::<true>(
-                        view,
-                        y * width,
-                        width,
-                        &pq,
-                        y * width,
-                        width,
-                        phase0,
-                        n_fast,
-                        &mut lo_fast,
-                        &mut hi_fast,
-                        &mut watch_fast,
-                        &mut lanes_fast,
-                        &mut peers_fast,
-                        &mut peer_count_fast,
-                        limits,
-                        y,
-                        0,
-                        y,
-                    ),
-                }
-
-                // Reference per-sample scan over the exact same 8 rows
-                for x in 0..width {
-                    if !keep(x) {
-                        continue;
-                    }
-                    for t in 0..8 {
-                        let ry = y + t;
-                        let v = pq[ry * width + x];
-                        let pv = pq[(ry - 1) * width + x];
-                        if pair {
-                            lanes_ref[x].take_pair(
-                                ry,
-                                v,
-                                pv,
-                                &mut lo_ref[x],
-                                &mut hi_ref[x],
-                                &mut watch_ref[x],
-                                &mut peers_ref,
-                                &mut peer_count_ref,
-                                view,
-                                ry * width + x,
-                                width,
-                                limits,
-                            );
-                        } else {
-                            lanes_ref[x].take_single(
-                                ry,
-                                v,
-                                pv,
-                                &mut lo_ref[x],
-                                &mut hi_ref[x],
-                                view,
-                                ry * width + x,
-                                width,
-                                limits,
-                            );
-                        }
-                    }
-                }
-            }
-
-            for x in 0..width {
-                if !keep(x) {
-                    continue;
-                }
-                let fi = if compact_diag { (phase0 + x) / 3 } else { x };
-                let fb_fast = lanes_fast[x].final_bounds(lo_fast[fi], hi_fast[fi], &peers_fast);
-                let fb_ref = lanes_ref[x].final_bounds(lo_ref[x], hi_ref[x], &peers_ref);
-                assert_eq!(
-                    fb_fast, fb_ref,
-                    "final_bounds mismatch x={x} pair={pair} dark={dark} sample={sample} phase0={phase0}"
-                );
-                assert_eq!(
-                    lanes_fast[x].edges, lanes_ref[x].edges,
-                    "wide edges mismatch x={x} pair={pair} dark={dark} sample={sample} phase0={phase0}"
-                );
-                if pair {
-                    let peer_edges_fast: &[EdgeQ] = if lanes_fast[x].peer_idx == u32::MAX {
-                        &lanes_fast[x].edges
-                    } else {
-                        &peers_fast[lanes_fast[x].peer_idx as usize].edges
-                    };
-                    let peer_edges_ref: &[EdgeQ] = if lanes_ref[x].peer_idx == u32::MAX {
-                        &lanes_ref[x].edges
-                    } else {
-                        &peers_ref[lanes_ref[x].peer_idx as usize].edges
-                    };
-                    assert_eq!(
-                        peer_edges_fast, peer_edges_ref,
-                        "peer edges mismatch x={x} pair={pair} dark={dark} sample={sample} phase0={phase0}"
                     );
                 }
             }
-        };
-
-        for sample in 0..5_u8 {
-            let phases: &[usize] = if sample == 2 || sample == 4 {
-                &[0, 1, 2]
-            } else {
-                &[0]
+        }
+        let lines = std::any::type_name::<L>();
+        for (place, &x) in columns.iter().enumerate() {
+            let result = |state: &State| {
+                let lane = &state.lanes[x];
+                let peer = if lane.peer_idx == u32::MAX {
+                    lane.edges.clone()
+                } else {
+                    state.peers[lane.peer_idx as usize].edges.clone()
+                };
+                (
+                    lane.final_bounds(state.lo[place], state.hi[place], &state.peers),
+                    lane.edges.clone(),
+                    peer,
+                )
             };
-            for &phase0 in phases {
-                check_case(false, dark_cap, u32::MAX, sample, phase0);
-                check_case(true, u32::MAX, dark_cap, sample, phase0);
-                check_case(true, dark_cap, peer_cap, sample, phase0);
-            }
+            assert_eq!(
+                result(&fast),
+                result(&single),
+                "column {x} of {lines}, pair={PAIR}, first line {first_line}"
+            );
         }
     }
 
@@ -12873,81 +9927,44 @@ mod tests {
                 for dg in [&diag_groups_all, &diag_groups_partial] {
                     let mut fast = FastRowMajorQ::default();
                     let mut reference = FastRowMajorQ::default();
-                    if pair {
-                        scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            limits,
-                            Some(&ranges),
-                            block_cols,
-                            true,
-                            true,
-                            true,
-                            true,
-                            &row_groups,
-                            &col_groups,
-                            dg,
-                            dg,
-                            false,
-                            &mut fast,
-                        );
-                        scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            limits,
-                            None,
-                            block_cols,
-                            true,
-                            true,
-                            true,
-                            true,
-                            &row_groups,
-                            &col_groups,
-                            dg,
-                            dg,
-                            false,
-                            &mut reference,
-                        );
-                    } else {
-                        scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            limits,
-                            Some(&ranges),
-                            block_cols,
-                            true,
-                            true,
-                            true,
-                            true,
-                            &row_groups,
-                            &col_groups,
-                            dg,
-                            dg,
-                            false,
-                            &mut fast,
-                        );
-                        scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            limits,
-                            None,
-                            block_cols,
-                            true,
-                            true,
-                            true,
-                            true,
-                            &row_groups,
-                            &col_groups,
-                            dg,
-                            dg,
-                            false,
-                            &mut reference,
-                        );
-                    }
+                    scan_all4_q::<FullPass>(
+                        pair,
+                        view,
+                        width,
+                        height,
+                        limits,
+                        Some(&ranges),
+                        block_cols,
+                        true,
+                        true,
+                        true,
+                        true,
+                        &row_groups,
+                        &col_groups,
+                        dg,
+                        dg,
+                        false,
+                        &mut fast,
+                    );
+                    scan_all4_q::<FullPass>(
+                        pair,
+                        view,
+                        width,
+                        height,
+                        limits,
+                        None,
+                        block_cols,
+                        true,
+                        true,
+                        true,
+                        true,
+                        &row_groups,
+                        &col_groups,
+                        dg,
+                        dg,
+                        false,
+                        &mut reference,
+                    );
 
                     for y in 0..height {
                         assert_eq!(
@@ -13084,117 +10101,63 @@ mod tests {
 
                     let mut ref_rm = FastRowMajorQ::default();
                     let mut split_rm = FastRowMajorQ::default();
-                    if pair {
-                        scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_all,
-                            &dl_all,
-                            false,
-                            &mut ref_rm,
-                        );
-                        scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_a,
-                            &dl_a,
-                            false,
-                            &mut split_rm,
-                        );
-                        scan_all4_full_q::<true>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_b,
-                            &dl_b,
-                            true,
-                            &mut split_rm,
-                        );
-                    } else {
-                        scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_all,
-                            &dl_all,
-                            false,
-                            &mut ref_rm,
-                        );
-                        scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_a,
-                            &dl_a,
-                            false,
-                            &mut split_rm,
-                        );
-                        scan_all4_full_q::<false>(
-                            view,
-                            width,
-                            height,
-                            ql,
-                            Some(&block_ranges),
-                            block_cols,
-                            false,
-                            false,
-                            true,
-                            true,
-                            &[],
-                            &[],
-                            &dr_b,
-                            &dl_b,
-                            true,
-                            &mut split_rm,
-                        );
-                    }
+                    scan_all4_q::<FullPass>(
+                        pair,
+                        view,
+                        width,
+                        height,
+                        ql,
+                        Some(&block_ranges),
+                        block_cols,
+                        false,
+                        false,
+                        true,
+                        true,
+                        &[],
+                        &[],
+                        &dr_all,
+                        &dl_all,
+                        false,
+                        &mut ref_rm,
+                    );
+                    scan_all4_q::<FullPass>(
+                        pair,
+                        view,
+                        width,
+                        height,
+                        ql,
+                        Some(&block_ranges),
+                        block_cols,
+                        false,
+                        false,
+                        true,
+                        true,
+                        &[],
+                        &[],
+                        &dr_a,
+                        &dl_a,
+                        false,
+                        &mut split_rm,
+                    );
+                    scan_all4_q::<FullPass>(
+                        pair,
+                        view,
+                        width,
+                        height,
+                        ql,
+                        Some(&block_ranges),
+                        block_cols,
+                        false,
+                        false,
+                        true,
+                        true,
+                        &[],
+                        &[],
+                        &dr_b,
+                        &dl_b,
+                        true,
+                        &mut split_rm,
+                    );
 
                     for d in 0..n_diag {
                         assert_eq!(
@@ -13917,9 +10880,9 @@ mod tests {
             let col_g = vec![true; width.div_ceil(BAND_ROWS)];
             let diag_g = vec![true; (width + height - 1).div_ceil(BAND_ROWS)];
             let mut rm = FastRowMajorQ::default();
-            scan_all4_full_q::<true>(
-                view, width, height, ql, None, 0, true, true, true, true, &row_g, &col_g, &diag_g,
-                &diag_g, false, &mut rm,
+            scan_all4_q::<FullPass>(
+                true, view, width, height, ql, None, 0, true, true, true, true, &row_g, &col_g,
+                &diag_g, &diag_g, false, &mut rm,
             );
 
             // Compare every column's wide & peer edges against scalar `scan_row_q::<true>`.
@@ -14166,113 +11129,63 @@ mod tests {
                         for &use_blocks in br_modes {
                             let br = use_blocks.then_some(block_ranges.as_slice());
                             let bc = if use_blocks { block_cols } else { 0 };
-                            if pair {
-                                scan_all4_full_q::<true>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    false,
-                                    &mut ref_rm,
-                                );
-                                scan_all4_sampled_q::<true>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    &mut split_rm,
-                                );
-                                scan_cols_and_diags_complement_q::<true>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    &mut split_rm,
-                                );
-                            } else {
-                                scan_all4_full_q::<false>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    false,
-                                    &mut ref_rm,
-                                );
-                                scan_all4_sampled_q::<false>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    &mut split_rm,
-                                );
-                                scan_cols_and_diags_complement_q::<false>(
-                                    view,
-                                    width,
-                                    height,
-                                    ql,
-                                    br,
-                                    bc,
-                                    false,
-                                    false,
-                                    true,
-                                    true,
-                                    &[],
-                                    &[],
-                                    dr_g,
-                                    dl_g,
-                                    &mut split_rm,
-                                );
-                            }
+                            scan_all4_q::<FullPass>(
+                                pair,
+                                view,
+                                width,
+                                height,
+                                ql,
+                                br,
+                                bc,
+                                false,
+                                false,
+                                true,
+                                true,
+                                &[],
+                                &[],
+                                dr_g,
+                                dl_g,
+                                false,
+                                &mut ref_rm,
+                            );
+                            scan_all4_q::<SampledPass>(
+                                pair,
+                                view,
+                                width,
+                                height,
+                                ql,
+                                br,
+                                bc,
+                                false,
+                                false,
+                                true,
+                                true,
+                                &[],
+                                &[],
+                                dr_g,
+                                dl_g,
+                                false,
+                                &mut split_rm,
+                            );
+                            scan_all4_q::<ComplementPass>(
+                                pair,
+                                view,
+                                width,
+                                height,
+                                ql,
+                                br,
+                                bc,
+                                false,
+                                false,
+                                true,
+                                true,
+                                &[],
+                                &[],
+                                dr_g,
+                                dl_g,
+                                false,
+                                &mut split_rm,
+                            );
 
                             for d in 0..n_diag {
                                 if dr_active[d] {
