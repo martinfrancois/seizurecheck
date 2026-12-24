@@ -1,5 +1,80 @@
 # Changelog
 
+## [0.6.0](https://github.com/martinfrancois/seizurecheck/compare/v0.5.0...v0.6.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* a warning of the JSON report can have the new kind large_in_view, in schema version 4.0, and every warning has the new field solid_angle. It gives how much of the view the flash covers and the most that is not large, in steradians, and is null for every other kind. No verdict changes. A reader that refuses unknown fields or kinds must accept both, and Rust code that builds a Warning of seizurecheck-report must set the field.
+* each rule set of the JSON report has the new field largest_flash_areas, in schema version 4.0. It is null where the rule set does not measure this area, as under WCAG 2.3.1 and the Trace Center 2024 proposal, and otherwise a list with at most one entry for luminance flashes and one for red flashes. The schema says which flashing the list leaves out. A reader that refuses unknown fields must accept the field, and Rust code that builds a RuleSetResult of seizurecheck-report must set it.
+* **core:** a video that passed the NHK/JBA guideline can now fail it. Inversions of the picture count toward the limit for scene changes however long each one takes, where they had to be as quick as a cut before. The rule set lists this reading as the interpretation an-inversion-counts-however-long-it-takes, and a failure that rests on it names it. No failure turns into a pass, and the other rule sets keep their verdicts.
+* in seizurecheck-report the RuleSetResult has the new field flash_map, and the functions that write the HTML report take the frame of the maps.
+* in the Rust crates StatedViewingCondition::distance returns a Distance, which is one length or a range, and ViewingCondition::Stated of the report has the new field farthest_viewing_distance_mm.
+* **cli:** the library of the package seizurecheck-cli is called `seizurecheck`, and the text of `NoVerdict` no longer starts with the name of the program.
+* **report:** the JSON report has other names and always every field. A program that reads one of these has to change:
+    - In `transition_counts`, `end` is now `until`.
+    - In a `relaxed_duration` limit, `since` is `first_transition` and `until` is `last_transition`.
+    - `presentation`, `other_windows`, `also_measured_with`, `stated_gamma`, `red_transition`, `found_in` and `measured_with` are always there, null or empty where they were left out.
+    - Under `presentation`, `spatial-bob-repeat` is now `spatial_bob_repeat`.
+    - Under `presentation`, `top-field-first` is now `top_field_first`.
+    - Under `presentation`, `bottom-field-first` is now `bottom_field_first`.
+    - Under `presentation`, `decoder-output` is now `decoder_output`.
+    - Under `presentation`, `avi-stream-header` is now `avi_stream_header`.
+    - Under `presentation`, `mpeg2-sequence` is now `mpeg2_sequence`.
+    - Under `presentation`, `h264-vui` is now `h264_vui`.
+    - Under `presentation`, `mxf-edit-rate` is now `mxf_edit_rate`.
+    - Under `presentation`, `mp4-sample-table` is now `mp4_sample_table`.
+    - Under `presentation`, `caller-declared` is now `caller_declared`.
+    - Under `presentation`, `whole-picture` is now `whole_picture`.
+* **report:** the JSON report has `not_covered` instead of `not_checked` and `fields_not_measured`. Read the `id` of each entry.
+* **decode:** `seizurecheck_decode::Options` has the new field `picture_size`, and `Notes` has `enlarged_frames` and `pixels_made_square`. A program that builds one without `..Default::default()` has to name them. `picture_size: None` reads a file at the size of its first picture.
+* **decode:** an animated WebP or AVIF without colour tags is measured as sRGB instead of as television, so its verdict can change in either direction. The analysis version of each rule set goes up by one.
+* **decode:** JPEG 2000 with 4:4:4 chroma or R'G'B' outside MXF gets no verdict where neither a JP2 header nor the matrix of R'G'B' says what the samples are, as in a MOV file that FFmpeg wrote with `-format j2k`. Neither does JPEG 2000 with a palette. Export the video in another format, such as ProRes in MOV, and check that. Where the JP2 header says what the samples are, a verdict can change, for example from pass to fail, because seizurecheck read Y'CbCr as R'G'B' before. Check such files again.
+* **decode:** an H.264 stream with a field picture that has no other field of its frame gets no verdict, whether the field was lost or never coded. That includes a recording that stops between two fields.
+* The messages of `AnalysisError::Format`, `DecodeError::Frame` and `PresentationError::Frame` no longer hold the cause: print the chain of `source()`. `AnalysisError::ThreadsNotStarted` has the field `reason`, and `AnalysisError` is no longer `Copy`.
+* **core:** `Analyzer::limit_to`, `Analyzer::with_threads` and `AnalysisError::TimeRangeAfterTheFirstFrame` are gone. Give the range, the margins and the threads to `Analyzer::with_options` in `AnalyzerOptions`; `Analyzer::new` stays for a whole video on one thread. `ParallelAnalyzer::new`, `limit_to`, `keep_recent`, `set_pattern_workers` and `set_queue_capacity` became fields of `ParallelOptions`, which `ParallelAnalyzer::with_options` takes.
+* `--rule-set` replaces `--standard`, and four identifiers change on the command line and in the JSON report, whose `schema_version` is now 4.0: `itu-r-bt1702-3` is `itu-r-bt1702`, `ofcom-annex-1` is `ofcom`, `trace-2024` is `trace` and `nhk-jba-2020` is `nhk-jba`. Scripts that select rule sets or look one up in a report must use the new names.
+* **cli:** `--memory-mb` is gone. Write `--memory 4GB` or `--memory 4000MB` in place of `--memory-mb 4000`. The unit is required.
+* **cli:** a run that could not finish exits with 3 instead of 2, for example after a wrong option, a missing file, a report that cannot be written, too little memory or an internal error. A script that tests for exactly 2 to find runs without a verdict must also test for 3, or treat every code above 1 as no verdict.
+* **cli:** a run whose reader of standard output stops early exits with 0 or 1, the code of its verdict, instead of 2, and keeps its reports. A script that took exit code 2 as the sign of a closed pipe must look at the program that reads the output instead.
+
+### Features
+
+* check a range of viewing distances ([1f55601](https://github.com/martinfrancois/seizurecheck/commit/1f556011a2ccb7ca4b77d28d0d317e8085523bd4)), refs [#606](https://github.com/martinfrancois/seizurecheck/issues/606)
+* **cli:** check a file with one library function ([6668f40](https://github.com/martinfrancois/seizurecheck/commit/6668f4009c7b4163d28e64ffa070fb9ab278e67a)), refs [#463](https://github.com/martinfrancois/seizurecheck/issues/463)
+* **cli:** check reference clips built into the program with --self-test ([d5f7822](https://github.com/martinfrancois/seizurecheck/commit/d5f78228322c710f26843e2b316d18d44d542acd)), refs [#597](https://github.com/martinfrancois/seizurecheck/issues/597)
+* **cli:** state the memory limit with its unit ([ea24b0b](https://github.com/martinfrancois/seizurecheck/commit/ea24b0bd1d786030d1f964a8dcb8c7d62983993e)), refs [#581](https://github.com/martinfrancois/seizurecheck/issues/581)
+* **cli:** tell a refused file from a run that could not finish ([9a51122](https://github.com/martinfrancois/seizurecheck/commit/9a51122d0a4c07f481dfb40ea20140cb7fe28133)), refs [#410](https://github.com/martinfrancois/seizurecheck/issues/410)
+* **core:** report the highest count of a flash failure ([638f518](https://github.com/martinfrancois/seizurecheck/commit/638f518eaee0c19be16243ba6c4f5a414291ae80)), refs [#431](https://github.com/martinfrancois/seizurecheck/issues/431)
+* **decode:** analyse a video whose picture size changes partway ([71a61dc](https://github.com/martinfrancois/seizurecheck/commit/71a61dc40ee21792a31c8046b8357d1238e2cebc)), refs [#475](https://github.com/martinfrancois/seizurecheck/issues/475)
+* map where the picture flashes ([161ac2a](https://github.com/martinfrancois/seizurecheck/commit/161ac2a2e786f4bd1316c9ec7e84b04a2d9c8b7b)), refs [#596](https://github.com/martinfrancois/seizurecheck/issues/596)
+* name rule sets by document and rule, and select them with --rule-set ([510a620](https://github.com/martinfrancois/seizurecheck/commit/510a620dea86674dceebc7c9712f31f3d1666e4a)), refs [#583](https://github.com/martinfrancois/seizurecheck/issues/583)
+* **report:** count the interpretations in the JSON report ([b37f8cf](https://github.com/martinfrancois/seizurecheck/commit/b37f8cf86377c6c5a16d253b1225a5ca1183576a)), refs [#600](https://github.com/martinfrancois/seizurecheck/issues/600)
+* **report:** give one list with ids of everything a pass leaves out ([6029cf3](https://github.com/martinfrancois/seizurecheck/commit/6029cf397e2e00868d6bd7998aec025aa4eead5e)), refs [#928](https://github.com/martinfrancois/seizurecheck/issues/928)
+* **report:** say which frame an end is and write every field ([c82735f](https://github.com/martinfrancois/seizurecheck/commit/c82735f09d9f973756ea1b358619802213619c7c)), refs [#929](https://github.com/martinfrancois/seizurecheck/issues/929)
+* say how large a flash came within the area limit ([491b80b](https://github.com/martinfrancois/seizurecheck/commit/491b80b9682fc6cb0e2a6d861e94f3b500e3375f))
+* warn of a flash within the area limit that is large in the view ([a44faa1](https://github.com/martinfrancois/seizurecheck/commit/a44faa11077a5ef0c4756edf0305f172b1380481))
+
+
+### Bug Fixes
+
+* **cli:** keep the verdict when the reader of the output stops early ([32b6dbc](https://github.com/martinfrancois/seizurecheck/commit/32b6dbcf7d88046a126c6ee891e5e9b275a5c68b)), refs [#569](https://github.com/martinfrancois/seizurecheck/issues/569)
+* **core:** count an NHK/JBA inversion however long it takes ([7311d32](https://github.com/martinfrancois/seizurecheck/commit/7311d321883ba9969c9c1efbea446f291197e675))
+* **core:** give NHK/JBA its own pattern result after a shared scan ([9d16c33](https://github.com/martinfrancois/seizurecheck/commit/9d16c33b1f50f4aad0f1f020ab209355ff8c1f45)), refs [#949](https://github.com/martinfrancois/seizurecheck/issues/949)
+* **core:** keep an NHK/JBA pattern edge in a shared scan ([74c0680](https://github.com/martinfrancois/seizurecheck/commit/74c0680a6c12517a291d68436c2c88af1190826e)), refs [#976](https://github.com/martinfrancois/seizurecheck/issues/976)
+* **core:** treat two equal luminances as no change under any limit ([755b8ea](https://github.com/martinfrancois/seizurecheck/commit/755b8ea0652a5902f00161f6c52fcbe47ca7d821)), refs [#637](https://github.com/martinfrancois/seizurecheck/issues/637)
+* **decode:** follow an H.264 order count that starts again at the start ([a4aa2cf](https://github.com/martinfrancois/seizurecheck/commit/a4aa2cfeaffad3ed752dc317705aba3c93c2bed1)), refs [#900](https://github.com/martinfrancois/seizurecheck/issues/900)
+* **decode:** measure an animated image without colour tags as sRGB ([7410f44](https://github.com/martinfrancois/seizurecheck/commit/7410f447a812c49dea238edd1288bb03743a25f5)), refs [#885](https://github.com/martinfrancois/seizurecheck/issues/885)
+* **decode:** refuse an H.264 field without the other field of its frame ([48e9ecb](https://github.com/martinfrancois/seizurecheck/commit/48e9ecbb112923e28e1a3a07731e44c241a45c60)), refs [#893](https://github.com/martinfrancois/seizurecheck/issues/893)
+* **decode:** refuse JPEG 2000 that does not say whether it is R'G'B' ([d95fbd6](https://github.com/martinfrancois/seizurecheck/commit/d95fbd67c3a0505f88b2e40aad70b394479ef7a5)), refs [#898](https://github.com/martinfrancois/seizurecheck/issues/898)
+* name the cause of an error once, and why threads did not start ([925caec](https://github.com/martinfrancois/seizurecheck/commit/925caec39965c337e1fe747ef80cea7614495b86)), refs [#465](https://github.com/martinfrancois/seizurecheck/issues/465)
+
+
+### Code Refactoring
+
+* **cli:** call the library seizurecheck and let it name settings ([737a299](https://github.com/martinfrancois/seizurecheck/commit/737a299d13d0f09889fcf2d2cf4c432e956faa3c))
+* **core:** set an analysis up in one call ([3ae6ef3](https://github.com/martinfrancois/seizurecheck/commit/3ae6ef3e81cd6be64454d42dac246ffc732accf9)), refs [#467](https://github.com/martinfrancois/seizurecheck/issues/467)
+
 ## [0.5.0](https://github.com/martinfrancois/seizurecheck/compare/v0.4.0...v0.5.0) (2026-12-24)
 
 
