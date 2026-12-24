@@ -15,7 +15,7 @@ use crate::flash::extended::ExtendedFlashingState;
 use crate::flash::in_view::LargeInView;
 use crate::flash::map::Tally;
 use crate::flash::moving::{LitArea, MovingFlashState, Samples, SwingLimits};
-use crate::flash::moving_count::{MovingFlashes, MovingRule};
+use crate::flash::moving_count::{MovingFlashes, MovingRule, MovingTier};
 use crate::flash::scene::SceneChanges;
 use crate::frame::{FrameError, FrameFormat};
 use crate::pattern::{Band, DetectorKey, GreyCodes, PatternRuleState, Staging};
@@ -39,7 +39,7 @@ use super::rule_state::{
 };
 use super::spans::{Counts, Gate, Spans};
 use super::stages::{CriticalStandIn, Detection, GradualRed};
-use super::tier::{RedHistory, TierState};
+use super::tier::{MovingTierUses, RedHistory, TierState};
 use super::{Analyzer, PatternStage};
 
 /// The reading of luminance transitions one state of a rule set counts, the
@@ -509,6 +509,9 @@ impl Analyzer {
         if let Some(tier) = rule_set.relaxed_tier {
             let red_history = self.tier_red_history(first);
             for state in &mut self.rules[first..] {
+                if let Some(moving) = &mut state.moving_count {
+                    moving.tier = Some(MovingTierUses::new(tier, red_history));
+                }
                 if state.red_test == RedTest::Own {
                     state.tier = Some(TierState::new(
                         tier,
@@ -640,8 +643,8 @@ impl Analyzer {
                 )
             });
         // The second red test adds no luminance transitions to link.
-        let moving_count =
-            (reading.red_test == RedTest::Own).then(|| self.moving_count_state(rule_set, window));
+        let moving_count = (reading.red_test == RedTest::Own)
+            .then(|| self.moving_count_state(rule_set, numbers, window));
         let evaluated: Vec<_> = rule_set.evaluated().map(|(_, reading)| reading).collect();
         let pattern = rule_set.pattern.filter(|_| !reading.joins).map(|pattern| {
             let detector =
@@ -903,24 +906,35 @@ impl Analyzer {
 
     /// The state that links the changes of the whole frame, for the flashes
     /// that move, under the numbers of `rule_set`.
-    fn moving_count_state(&self, rule_set: &RuleSet, window: Option<Window>) -> MovingCountState {
+    fn moving_count_state(
+        &self,
+        rule_set: &RuleSet,
+        numbers: Numbers,
+        window: Option<Window>,
+    ) -> MovingCountState {
         let rule = &rule_set.luminance_flash;
         let side = |pixels: u32| usize::try_from(pixels).expect("a frame side fits in usize");
-        let limit = rule_set
-            .relaxed_tier
-            .map_or(rule.transition_limit(), |tier| tier.transition_limit());
-        let numbers = MovingRule {
-            transition_limit: usize::try_from(limit).expect("a limit of a few flashes"),
+        let changes = |limit: u32| usize::try_from(limit).expect("a limit of a few flashes");
+        let moving_rule = MovingRule {
+            transition_limit: changes(rule.transition_limit()),
             area: rule.area,
             region_pixels: window.map_or(frame_pixels(self.frame), Window::field_pixels),
             window: window.map(|window| (side(window.width), side(window.height))),
+            tier: rule_set.relaxed_tier.map(|tier| MovingTier {
+                transition_limit: changes(tier.transition_limit()),
+                strength: tier.strength_for(numbers),
+            }),
         };
         MovingCountState {
-            clause: rule.clause,
+            clause: rule_set
+                .relaxed_tier
+                .map_or(rule.clause, |tier| tier.clause),
             merge_interval: rule.merge_interval,
-            flashes: MovingFlashes::new(numbers, self.frame.width, self.frame.height),
+            flashes: MovingFlashes::new(moving_rule, self.frame.width, self.frame.height),
             found: None,
             spans: Spans::default(),
+            // Set once the red changes that refuse the tier are known.
+            tier: None,
         }
     }
 

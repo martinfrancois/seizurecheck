@@ -572,6 +572,11 @@ whole frame, on the same luminance transitions:
 - The edge of something that moves under steady light does not count. It is the last change in its direction moved on to
   the place right beside it, with nothing changing back in the last one's place since.
 - More changes in a row than the transition limit break the rule. The area is the smallest in the row.
+- Under NHK/JBA such a row can use the relaxed tier, as pixels can. It passes with the warning of the tier while it has at
+  most ten changes, none of them too strong on more than a quarter of the frame, for no more than 2 seconds in a row and
+  with no red transition within the second in the cells of its changes. Pieces of a change that share no cell with the
+  change before or after it are left out of strength and red
+  ([ADR 0600](../adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md)).
 
 A failure is left out where a failure of the count per pixel for luminance covers it from its start to its end.
 

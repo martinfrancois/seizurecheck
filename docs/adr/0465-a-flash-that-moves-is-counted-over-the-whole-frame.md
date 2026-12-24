@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # A flash that moves is counted over the whole frame
 
+Narrowed by [ADR 0600](0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md): under the NHK/JBA
+guideline, more than six changes a second pass only within every limit of the relaxed tier.
+
 ## Context and Problem Statement
 
 [ADR 0462](0462-a-moving-flash-is-counted-by-linking-changes-that-overlap.md) decided that a flash on an

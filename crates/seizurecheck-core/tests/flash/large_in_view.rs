@@ -5,14 +5,10 @@
 //! The frames are 160 by 90 pixels, so by default 16:9 at 3 picture heights:
 //! a frame covers 16/81 sr and 437.4 pixels cover 0.006 sr.
 
-use core::num::NonZeroU64;
-
-use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions, RuleSetResult, Verdict, WarningKind};
-use seizurecheck_core::frame::Frame;
+use seizurecheck_core::analysis::{RuleSetResult, Verdict, WarningKind};
 use seizurecheck_core::rule_set::{
     ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024, WCAG_2_3_1,
 };
-use seizurecheck_core::time_range::{Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::{
     Distance, Length, LengthUnit, Screen, ViewingCondition,
 };
@@ -20,7 +16,7 @@ use seizurecheck_testgen::VideoDefinition;
 
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
 use crate::support::{
-    BLACK, GREY, RED, WHITE, analyse, analyse_under, colour_of, layered, mask, rendered, toggling,
+    BLACK, GREY, RED, WHITE, analyse, analyse_from, analyse_under, layered, mask, toggling,
 };
 
 const BROADCAST: [RuleSet; 4] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020];
@@ -244,23 +240,7 @@ fn flashing_over_the_area_limit_draws_none_where_a_range_leaves_its_failure_out(
         (30, 1),
         vec![(part, toggling(GENTLE_DARK, GENTLE_BRIGHT, &changes, 90))],
     );
-    let frames: Vec<_> = rendered(&video, colour_of(video.colour_encoding)).collect();
-    let from = Seconds::new(1_100, NonZeroU64::new(1_000).expect("not 0"));
-    let mut analyzer = Analyzer::with_options(
-        &[NHK_JBA_2020],
-        ViewingCondition::Default,
-        *frames[0].format(),
-        AnalyzerOptions {
-            time_range: Some(TimeRange::new(from, None).expect("a range")),
-            ..Default::default()
-        },
-    )
-    .expect("content the rule set can measure");
-    for (index, frame) in frames.iter().enumerate() {
-        let next = frames.get(index + 1).map(Frame::timestamp);
-        analyzer.offer(frame, next).expect("frames in order");
-    }
-    let result = &analyzer.finish().expect("frames in the range").results[0];
+    let result = &analyse_from(1_100, &video, &[NHK_JBA_2020]).results[0];
 
     assert_eq!(result.verdict, Verdict::Pass);
     assert_eq!(large(result), []);

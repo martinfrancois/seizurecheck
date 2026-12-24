@@ -11,7 +11,7 @@ use crate::flash::counting::{BatchOverSnap, Bounds, FlashArea, PACING_FRAMES, Ru
 use crate::flash::extended::{ExtendedFlashingState, Near};
 use crate::flash::in_view::LargeInView;
 use crate::flash::moving::MovingFlashState;
-use crate::flash::moving_count::{Moment, MovingFlashes, Part};
+use crate::flash::moving_count::{Finder, Moment, MovingFlashes, Part};
 use crate::flash::scene::{SceneChanges, StrongTurns};
 use crate::pattern::PatternRuleState;
 use crate::photometry::{PhotometricModel, RedTest};
@@ -29,7 +29,7 @@ use super::result::{
 };
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans, union};
 use super::stages::{DetectionStage, PhotometryStage, detection_for};
-use super::tier::{RedOverlap, TierState};
+use super::tier::{MovingTierUses, RedOverlap, TierState};
 
 /// One kind of flash under one rule set, with the failures found so far.
 #[derive(Debug)]
@@ -188,6 +188,8 @@ pub(super) struct MovingCountState {
     /// The parts of a frame that a batch found, with the number of the frame.
     pub(super) found: Option<(FrameNumber, Vec<Part>)>,
     pub(super) spans: Spans,
+    /// The uses of the relaxed tier, when the rule set has one.
+    pub(super) tier: Option<MovingTierUses>,
 }
 
 /// One rule set with what was found so far.
@@ -1472,30 +1474,64 @@ pub(super) fn frame_pixels(frame: FrameSize) -> u64 {
         * u64::try_from(frame.height).expect("a height fits in 64 bits")
 }
 
-impl Analyzer {
-    /// Takes the newest frame into the counts that look at the frame as a
-    /// whole: the scene changes and the flashes that move.
-    pub(super) fn track_whole_frame(&mut self, number: FrameNumber, at: FrameTime) {
-        self.track_scene_changes(number, at);
-        self.count_moving_flashes(number, at);
-    }
+/// The parts of a frame that a rule set found, with the stage it read them in.
+type EarlierParts = (usize, Finder, Vec<Part>);
 
+/// The stages that the flashes that move are read from.
+struct MovingStages<'a> {
+    detections: &'a mut [DetectionStage],
+    photometries: &'a [PhotometryStage],
+    bands: &'a Bands,
+    size: [usize; 2],
+}
+
+impl MovingStages<'_> {
+    /// The parts of frame `number` that `finder` takes from a stage. `earlier`
+    /// holds those that the rule sets before it found in this frame.
+    fn parts(
+        self,
+        stage: usize,
+        finder: Finder,
+        number: FrameNumber,
+        earlier: &mut Vec<EarlierParts>,
+    ) -> Vec<Part> {
+        let detection = &mut self.detections[stage];
+        let shared = earlier
+            .iter()
+            .find(|&&(of, other, _)| of == stage && finder.finds_as(other));
+        let mut parts = if let Some((_, _, parts)) = shared {
+            parts.clone()
+        } else {
+            let parts = detection.moving_parts(finder, number, self.size, self.bands);
+            earlier.push((stage, finder, parts.clone()));
+            parts
+        };
+        // The rule sets that share parts can differ in what is too strong.
+        if !parts.is_empty()
+            && let Some(limit) = finder.strength()
+        {
+            let light = self.photometries[detection.photometry].luminance.now();
+            let [width, height] = self.size;
+            finder.mark_strong(
+                &mut parts,
+                &detection.strong_cells(light, width, height, limit),
+            );
+        }
+        parts
+    }
+}
+
+impl Analyzer {
     /// Links the luminance changes of the newest frame to those before them,
-    /// for every rule set, see [`crate::flash::moving_count`].
-    fn count_moving_flashes(&mut self, number: FrameNumber, at: FrameTime) {
+    /// for every rule set, see [`crate::flash::moving_count`]. The red changes
+    /// of the frame must be in [`super::tier::RedHistory`] by then.
+    pub(super) fn count_moving_flashes(&mut self, number: FrameNumber, at: FrameTime) {
         let frame_pixels = frame_pixels(self.frame);
-        let FrameSize { width, height } = self.frame;
-        let mut cached_parts: Vec<(
-            usize,
-            crate::flash::moving_count::Finder,
-            Vec<crate::flash::moving_count::Part>,
-        )> = Vec::new();
+        let mut earlier = Vec::new();
         for rule in &mut self.rules {
             let Some(moving) = &mut rule.moving_count else {
                 continue;
             };
-            let index = detection_for(&self.detections, rule.detection);
-            let detection = &mut self.detections[index];
             let now = Moment {
                 number,
                 pts: at.timestamp.pts,
@@ -1504,39 +1540,49 @@ impl Analyzer {
                     .merge_interval
                     .map_or(number, |span| self.clock.oldest_within(span, Edge::Inside)),
             };
-            let finder = moving.flashes.finder();
             let parts = match moving.found.take() {
                 Some((of, parts)) if of == number => parts,
-                _ if !detection.any_transition
-                    || detection.dir_counts.is_some_and(|[r, f]| {
-                        !finder.can_break(r as u64) && !finder.can_break(f as u64)
-                    }) =>
-                {
-                    Vec::new()
-                }
                 _ => {
-                    if let Some((_, _, parts)) =
-                        cached_parts.iter().find(|&&(det_i, prev_finder, _)| {
-                            det_i == index && finder.finds_as(prev_finder)
-                        })
-                    {
-                        parts.clone()
-                    } else {
-                        let found_parts = detection
-                            .cells(number, width, height, &self.bands)
-                            .map_or_else(Vec::new, |cells| finder.find(cells));
-                        cached_parts.push((index, finder, found_parts.clone()));
-                        found_parts
+                    let stage = detection_for(&self.detections, rule.detection);
+                    MovingStages {
+                        detections: &mut self.detections,
+                        photometries: &self.photometries,
+                        bands: &self.bands,
+                        size: [self.frame.width, self.frame.height],
                     }
+                    .parts(
+                        stage,
+                        moving.flashes.finder(),
+                        number,
+                        &mut earlier,
+                    )
                 }
             };
             let found = moving.flashes.record(parts, now);
-            let failure = found.map(|area| {
+            let broken = match &mut moving.tier {
+                None => found.map(|area| (area, moving.flashes.transitions_that_break_it())),
+                Some(tier) => tier.judge(
+                    found,
+                    rule.rule_set.luminance_flash.transition_limit(),
+                    &moving.flashes,
+                    &self.tier_red,
+                    &self.clock,
+                    Judged {
+                        at,
+                        number,
+                        window_from: now.window_from,
+                        frame_pixels,
+                        balanced: None,
+                    },
+                    self.gate,
+                ),
+            };
+            let failure = broken.map(|(area, transitions)| {
                 Found {
                     kind: FlashKind::Luminance,
                     clause: moving.clause,
                     limit: Limit::MovingFlashes,
-                    transitions: moving.flashes.transitions_that_break_it(),
+                    transitions,
                 }
                 .failure(
                     at,
@@ -1553,8 +1599,14 @@ impl Analyzer {
                     },
                 )
             });
-            moving.spans.track(self.gate.pass(failure));
+            let failure = self.gate.pass(failure);
+            moving.spans.track(failure);
             if let Some(open) = &mut moving.spans.open {
+                // The lowest limit that any frame of the span breaks. Every
+                // frame of it breaks that one.
+                if let Some(failure) = failure {
+                    open.failure.transitions = open.failure.transitions.min(failure.transitions);
+                }
                 open.moving = union(open.moving, moving.flashes.reach());
             }
         }

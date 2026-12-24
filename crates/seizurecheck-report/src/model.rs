@@ -817,14 +817,14 @@ pub struct RuleSetResult {
     /// window, as WCAG 2.3.1, or tests the area of each transition, as the Trace Center 2024
     /// proposal.
     ///
-    /// The list leaves out a kind of flash that fails, whose area is in `failures`, and luminance
-    /// flashes under the relaxed tier, whose area is in `warnings` with the kind `relaxed_tier`.
-    /// With a time range, it also leaves out luminance flashes over the area limit that broke a
-    /// limit of the relaxed tier only outside the range. Nothing else in the report gives their
-    /// area. When none of these is the case, a missing kind means that no pixel had more
-    /// transitions than the limit allows. Red flashes are the exception: those that build up over
-    /// several frames are not included, so their area can be larger than given, or missing. In the
-    /// report since schema version 4.0.
+    /// The list leaves out a kind of flash that fails, whose area is in `failures`. It leaves out
+    /// all luminance flashes, also smaller ones at another time, as soon as one used the relaxed
+    /// tier, whose area is in `warnings` with the kind `relaxed_tier`. With a time range, that
+    /// flash can break a limit of the tier only in the margin around the range. Then the list
+    /// leaves them out too, and there is no warning of the tier. When none of these is the case, a
+    /// missing kind means that no pixel had more transitions than the limit allows. Red flashes are
+    /// the exception: those that build up over several frames are not included, so their area can
+    /// be larger than given, or missing. In the report since schema version 4.0.
     pub largest_flash_areas: Option<Vec<LargestFlashArea>>,
     /// Per kind the rule set counts, the count above which it fails when the flash area is large
     /// enough and, for a kind with a relaxed tier, the count above which the tier applies. At
