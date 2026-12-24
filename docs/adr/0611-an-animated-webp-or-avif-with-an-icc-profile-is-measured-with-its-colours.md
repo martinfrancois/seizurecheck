@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An animated WebP or AVIF with an ICC profile is measured with its colours
 
+Narrowed by [ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): the profile of a file with
+another major brand is read too.
+
 ## Context and Problem Statement
 
 An animated WebP or an AVIF image sequence can state its colours with an embedded ICC profile. FFmpeg

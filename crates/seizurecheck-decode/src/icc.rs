@@ -2,14 +2,16 @@
 //!
 //! A profile is recognised by all its bytes, because a file can give any profile any name. Why:
 //! `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md` and
-//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`.
+//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`, and
+//! for a video `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
 
 use std::iter;
 
 use ffmpeg_next::color;
+use seizurecheck_core::colour::PngGamma;
 use sha3::{Digest as _, Sha3_256};
 
-use crate::colour::{Tag, Tags};
+use crate::colour::{Medium, Tag, Tags};
 
 /// The most bytes that are read of a profile. None that seizurecheck has colours for is near this long,
 /// and the name stands in what is read.
@@ -42,19 +44,29 @@ pub(crate) fn primaries(profile: &[u8]) -> Option<color::Primaries> {
     }
 }
 
-/// The colour tags of an animated image whose pictures carry `tags` and whose container embeds
-/// `profile` and can state tags of its own. A profile states the primaries and the transfer function. The matrix and the range
-/// say how the samples are stored, which no profile does, so those stay.
+/// The colour tags of an animated image or a video whose pictures carry `tags` and whose container
+/// embeds `profile` and can state tags of its own. `gamma` is the one that PNG pictures state. A
+/// profile states the primaries and the transfer function. The matrix and the range say how the
+/// samples are stored, which no profile does, so those stay.
 ///
 /// An error says why the colours cannot be told: a profile that is not recognised, or a container or
 /// pictures that state another colour than the profile.
 pub(crate) fn with_profile(
+    medium: Medium,
     tags: Tags,
+    gamma: Option<PngGamma>,
     container: Option<Tags>,
     profile: Option<&[u8]>,
 ) -> Result<Tags, String> {
     let Some(profile) = profile else {
         return Ok(tags);
+    };
+    let (what, replacement) = match medium {
+        Medium::Image => ("image", "to sRGB and export it without a profile"),
+        Medium::Video => (
+            "video",
+            "to BT.709 and export it with colour tags and without a profile",
+        ),
     };
     let named = description(profile).map_or_else(
         || "without a name".to_owned(),
@@ -62,8 +74,7 @@ pub(crate) fn with_profile(
     );
     let Some(primaries) = primaries(profile) else {
         return Err(format!(
-            "the image has an unsupported ICC profile {named}. Convert the image to sRGB and export \
-             it without a profile"
+            "the {what} has an unsupported ICC profile {named}. Convert the {what} {replacement}"
         ));
     };
     let with_profile = Tags {
@@ -81,13 +92,15 @@ pub(crate) fn with_profile(
         ("container states", container),
         ("pictures state", Some(tags)),
     ];
-    for (stating, tags) in others {
-        if let Some(tags) = tags.filter(differs) {
-            return Err(format!(
-                "the image has an ICC profile {named}, and its {stating} other colours: {tags}. \
-                 Export the image with one of the two"
-            ));
-        }
+    let other = others
+        .into_iter()
+        .find_map(|(stating, tags)| Some((stating, tags.filter(differs)?.to_string())))
+        .or_else(|| Some(("pictures state", format!("the PNG gamma {}", gamma?))));
+    if let Some((stating, colours)) = other {
+        return Err(format!(
+            "the {what} has an ICC profile {named}, and its {stating} other colours: {colours}. \
+             Export the {what} with one of the two"
+        ));
     }
     Ok(with_profile)
 }
@@ -155,7 +168,10 @@ mod tests {
 
     #[test]
     fn a_recognised_profile_states_the_primaries_and_the_curve() {
-        assert_eq!(with_profile(NOTHING_STATED, None, None), Ok(NOTHING_STATED));
+        assert_eq!(
+            with_profile(Medium::Video, NOTHING_STATED, None, None, None),
+            Ok(NOTHING_STATED)
+        );
         for (profile, primaries) in [
             (profile!("sRGB-v4.iccp"), color::Primaries::BT709),
             (profile!("DisplayP3-v4.iccp"), color::Primaries::SMPTE432),
@@ -167,7 +183,8 @@ mod tests {
             };
             for container in [None, Some(NOTHING_STATED), Some(stated)] {
                 for pictures in [NOTHING_STATED, stated] {
-                    let tags = with_profile(pictures, container, Some(&profile));
+                    let tags =
+                        with_profile(Medium::Video, pictures, None, container, Some(&profile));
                     assert_eq!(tags, Ok(stated));
                 }
             }
@@ -193,13 +210,33 @@ mod tests {
                 (NOTHING_STATED, Some(tags), "container states"),
                 (tags, Some(tags), "container states"),
             ] {
-                let reason = with_profile(pictures, container, Some(&profile)).unwrap_err();
+                let reason = with_profile(Medium::Video, pictures, None, container, Some(&profile))
+                    .unwrap_err();
                 let start = format!(
-                    "the image has an ICC profile named \"sP3\", and its {stating} other colours: "
+                    "the video has an ICC profile named \"sP3\", and its {stating} other colours: "
                 );
                 assert!(reason.starts_with(&start), "{reason}");
             }
         }
+    }
+
+    #[test]
+    fn a_profile_beside_the_gamma_of_png_pictures_is_refused() {
+        // FFmpeg gives this gamma no colour tag.
+        let gamma = PngGamma::new(50_994);
+        let profile = profile!("sRGB-v4.iccp");
+        assert_eq!(
+            with_profile(Medium::Video, NOTHING_STATED, gamma, None, Some(&profile)),
+            Err(
+                "the video has an ICC profile named \"sRGB\", and its pictures state other colours: the \
+                 PNG gamma 0.50994. Export the video with one of the two"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            with_profile(Medium::Video, NOTHING_STATED, gamma, None, None),
+            Ok(NOTHING_STATED)
+        );
     }
 
     #[test]
@@ -215,9 +252,25 @@ mod tests {
             (Vec::new(), "without a name"),
             (vec![0xff; 480], "without a name"),
         ] {
-            let reason = with_profile(NOTHING_STATED, None, Some(&profile)).unwrap_err();
-            let start = format!("the image has an unsupported ICC profile {named}. ");
-            assert!(reason.starts_with(&start), "{reason}");
+            for (medium, reason) in [
+                (
+                    Medium::Image,
+                    format!(
+                        "the image has an unsupported ICC profile {named}. Convert the image to sRGB \
+                         and export it without a profile"
+                    ),
+                ),
+                (
+                    Medium::Video,
+                    format!(
+                        "the video has an unsupported ICC profile {named}. Convert the video to \
+                         BT.709 and export it with colour tags and without a profile"
+                    ),
+                ),
+            ] {
+                let tags = with_profile(medium, NOTHING_STATED, None, None, Some(&profile));
+                assert_eq!(tags, Err(reason));
+            }
         }
     }
 
