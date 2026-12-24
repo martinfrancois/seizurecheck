@@ -40,7 +40,8 @@ The task downloads the media repository's `manifest.json` at the pinned commit a
 clip's address and SHA3-256 digest from it. It downloads a missing file, refuses one whose digest
 differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
-alone, so that by the command's estimate memory stays under about 8.6 GB. `--jobs N` changes the four, and on fewer than four
+alone, so that by the command's estimate memory stays under about 9.6 GB. A command that finds
+enough spare memory uses more than its estimate, to go faster. `--jobs N` changes the four, and on fewer than four
 processors the default is one file per processor. The command without `--threads` analyses on one
 thread per processor, so the task gives each command beside others `--threads` with an equal share
 of the processors, the processors divided by the jobs and at least 1: 6 threads each for four
@@ -492,7 +493,7 @@ seizurecheck also analyses the loop for 5 s past the end
 ([ADR 0078](../adr/0078-animated-images-are-analysed-as-loops.md)), so it handles more frames than
 the count says. The analysis has changed since that commit. The peak memory of today's analysis
 is in
-[ADR 0337](../adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md).
+[ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md).
 
 | Clip | Size | Frame rate | Frames | Seconds | Frames per second |
 | --- | --- | --- | --- | --- | --- |

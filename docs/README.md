@@ -445,7 +445,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0383](adr/0383-main-waits-for-linux-and-windows-before-requesting-macos-runners.md) records when a push to main requests macOS runners, narrowed by ADR 0410
 - [ADR 0410](adr/0410-a-push-to-main-reuses-the-run-that-passed-on-the-same-tree.md): a push to main reuses the run that passed on the same tree, narrowed by ADR 0471
 - [ADR 0377](adr/0377-optimise-development-builds-of-the-cli-and-its-dependencies.md) records why the CLI and its dependencies use optimisation level one during development
-- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337
+- [ADR 0316](adr/0316-the-real-footage-runs-beside-the-tests-of-the-complete-check.md): the real footage runs beside the tests of the complete check where the memory holds both, and its output follows them, narrowed by ADR 0337 and ADR 0572
 - [ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-the-same.md): rule sets share a counting stage while their runs are the same
 - [ADR 0153](adr/0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md): what a time range's result means, and the margins the rule sets set around it, superseded by ADR 0157
 - [ADR 0173](adr/0173-a-scene-change-failure-in-a-time-range-takes-its-area-from-its-frames-before-the-range-too.md): a scene-change failure in a time range takes its area from its frames before the range too
@@ -636,6 +636,10 @@ The program:
 - [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
   the command estimates the memory an analysis needs and gives no verdict before it starts when
   the machine has less; narrows ADR 0316, narrowed by ADR 0421
+  and ADR 0572
+- [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
+  memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
+  spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input.
 
@@ -1040,7 +1044,7 @@ How the work is run:
   narrowed by ADR 0438
 - [ADR 0374](adr/0374-the-macos-and-windows-jobs-restore-the-compiled-dependencies-from-a-cache.md):
   the macOS and Windows jobs restore the compiled dependencies from a cache
-- [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files
+- [ADR 0380](adr/0380-the-macos-footage-check-sets-the-memory-budget-for-two-4k-files.md): the hosted macOS footage check sets the memory budget for two 4K files, narrowed by ADR 0572
 - [ADR 0384](adr/0384-use-verified-https-mirrors-for-pinned-downloads.md) records how pinned downloads use verified HTTPS mirrors
 - [ADR 0296](adr/0296-renovate-opens-one-pull-request-per-update-on-the-public-repository.md):
   Renovate opens one pull request per update on the public repository, narrowed by ADR 0321,

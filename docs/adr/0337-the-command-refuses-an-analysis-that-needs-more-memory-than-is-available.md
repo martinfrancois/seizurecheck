@@ -10,7 +10,10 @@ informed: [martinfrancois]
 
 Narrowed by [ADR 0421](0421-read-the-memory-allowance-before-hashing-the-video.md),
 which reads the system allowance before hashing the video so that the read does not
-reduce the allowance.
+reduce the allowance, and by
+[ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md), which
+measures most of the clips again, raises five of the figures below and describes the
+parallel pass.
 
 ## Context and Problem Statement
 
