@@ -1967,7 +1967,8 @@ impl Source {
     }
 
     /// How many pictures after the first random access picture of an H.264 or HEVC stream that
-    /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it.
+    /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it,
+    /// or possibly because the order count of H.264 starts again near the start of the stream.
     /// `None` when the stream starts at an IDR picture or nothing is left out.
     pub(crate) fn leading_pictures_left_out(&self) -> Option<LeadingPictures> {
         if !self.start.as_ref().is_some_and(StreamStart::inside) {

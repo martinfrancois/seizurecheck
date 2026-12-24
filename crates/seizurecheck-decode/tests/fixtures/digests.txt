@@ -416,6 +416,8 @@ refused  h264-open-groups-cut-inside.mp4
 361ab215b6552dd9f1eaae11b84e0f01193eea9f6689666afd3596f8e89240e7  h264-open-groups-cut-inside.ts
 bdd89e3686c4afd51246480dff72ffd9410ca91210604e139a90eff1bb4429a2  h264-open-groups.h264
 3b9c34e30ffe0d94e55af45e83b4a9f67c26ed8742df0d8def131b8c41edd80f  h264-open-groups.ts
+67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-first-picture.h264
+67ee69451b4983ba8a35f95d4e9e3950996c2b01c8147fb816d68500074eb777  h264-order-count-starts-again-at-the-second-picture.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
 239cd13586515d8dcf09c5c9ce67df87c6896ad7efe6653c6bee4928d0f96758  h264-strobe-1080i25.mov

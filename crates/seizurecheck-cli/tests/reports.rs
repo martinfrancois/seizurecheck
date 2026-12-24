@@ -3399,7 +3399,7 @@ fn what_was_left_out_of_an_h264_recording_that_starts_inside_a_stream_is_said() 
         summary.contains(
             "Left out the first 0:00.44 of the video, which predicts from pictures the file does \
              not hold, as in a recording cut out of a longer stream. The verdicts say nothing \
-             about it. They cover the frames after it, and the times count from the first of those."
+             about it. They cover only frames after it, and the times count from the first of those."
         ),
         "{summary}"
     );

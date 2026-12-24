@@ -473,12 +473,16 @@ fn left_out_before_the_first_random_access_picture(notes: &Notes) -> Option<Inte
     })
 }
 
-/// The pictures after the first random access picture of an H.264 or HEVC video that FFmpeg
-/// left out because they are shown before it.
+/// The pictures after the first random access picture of an H.264 or HEVC video that FFmpeg left
+/// out because they are shown before it, or possibly because the order count started again.
 fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
-    let applied_reading =
-        "the pictures shown before the first random access picture of the video left out";
-    let title = match notes.leading_pictures_left_out? {
+    let left_out = notes.leading_pictures_left_out?;
+    let applied_reading = if left_out == LeadingPictures::Uncounted {
+        "the pictures FFmpeg may have left out near the start of the video not analysed"
+    } else {
+        "the pictures shown before the first random access picture of the video left out"
+    };
+    let title = match left_out {
         LeadingPictures::Counted(0) => return None,
         LeadingPictures::Counted(1) => "1 picture of the video is shown before the first \
              picture that decoding started at and predicts from a picture before it, which the \
@@ -492,11 +496,12 @@ fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
              show them.",
             count(number, "picture", "pictures")
         ),
-        LeadingPictures::Uncounted => "seizurecheck cannot count the pictures of the video that \
-             are shown before the first picture that decoding started at, if there are any. \
-             FFmpeg does not decode those that predict from a picture before it, which the file \
-             does not hold or seizurecheck left out, so seizurecheck did not analyse them. A \
-             player may show them."
+        LeadingPictures::Uncounted => "seizurecheck cannot tell how many pictures near the start \
+             of the video FFmpeg left out, if any. FFmpeg does not decode pictures that are shown \
+             before the first picture that decoding started at and predict from a picture before \
+             it, which the file does not hold or seizurecheck left out. In H.264 it can also drop \
+             a picture near one that starts the order of the pictures again. seizurecheck did not \
+             analyse such pictures. A player may show them."
             .to_owned(),
     };
     Some(interpretation(
@@ -1011,11 +1016,12 @@ mod tests {
         assert_eq!(
             title(leading(LeadingPictures::Uncounted), leading_id).as_deref(),
             Some(
-                "seizurecheck cannot count the pictures of the video that are shown before the \
-                 first picture that decoding started at, if there are any. FFmpeg does not decode \
-                 those that predict from a picture before it, which the file does not hold or \
-                 seizurecheck left out, so seizurecheck did not analyse them. A player may show \
-                 them."
+                "seizurecheck cannot tell how many pictures near the start of the video FFmpeg \
+                 left out, if any. FFmpeg does not decode pictures that are shown before the first \
+                 picture that decoding started at and predict from a picture before it, which the \
+                 file does not hold or seizurecheck left out. In H.264 it can also drop a picture \
+                 near one that starts the order of the pictures again. seizurecheck did not analyse \
+                 such pictures. A player may show them."
             )
         );
     }
