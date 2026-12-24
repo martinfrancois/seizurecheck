@@ -5013,700 +5013,302 @@ fn measured_at(
     }
 }
 
-/// Measures the newest picture against one or two earlier pictures without slice-of-slices
-/// indexing.
-fn short_lookback(
+/// Whether two luminances of a pixel differ by a critical difference, in a form the loops over
+/// many pixels can take.
+trait Reach: Copy {
+    fn reaches(self, darker: u32, brighter: u32) -> bool;
+}
+
+impl Reach for FastCritical {
+    #[inline]
+    fn reaches(self, darker: u32, brighter: u32) -> bool {
+        self.is_reached(darker, brighter)
+    }
+}
+
+/// A critical difference that only has a least change, for a darker state up to `max_dark`.
+#[derive(Clone, Copy)]
+struct Absolute {
+    change: u32,
+    max_dark: u32,
+}
+
+impl Reach for Absolute {
+    #[inline]
+    fn reaches(self, darker: u32, brighter: u32) -> bool {
+        darker <= self.max_dark && brighter - darker >= self.change
+    }
+}
+
+/// The critical difference of the Trace proposal, for luminances up to [`Self::MOST`]: a contrast
+/// of 1/17 above `max_dark`.
+#[derive(Clone, Copy)]
+struct Trace {
+    change: u32,
+    max_dark: u32,
+}
+
+impl Trace {
+    /// The luminances up to which the contrast fits in 32 bits.
+    const MOST: u32 = u32::MAX / 9;
+}
+
+impl Reach for Trace {
+    #[inline]
+    fn reaches(self, darker: u32, brighter: u32) -> bool {
+        if darker <= self.max_dark {
+            brighter - darker >= self.change
+        } else {
+            brighter * 8 >= darker * 9
+        }
+    }
+}
+
+/// The transition of a pixel that was at `before` one frame ago and is at `now`, where `origin` is
+/// the luminance farthest from `now` that it is measured from.
+#[inline]
+fn transition_from(now: u32, before: u32, origin: u32, reach: impl Reach) -> Option<Direction> {
+    let present = before != now && reach.reaches(origin.min(now), origin.max(now));
+    present.then_some(if before < now {
+        Direction::Rising
+    } else {
+        Direction::Falling
+    })
+}
+
+/// Writes the transitions of up to 64 pixels against the frame before, and with `OLDER` against
+/// the frame before that too. Returns whether there is one.
+///
+/// The nearest sample sets the direction. With two samples only the extremum in that direction can
+/// move the origin, so the second sample needs no search loop.
+#[inline]
+fn short_block<const OLDER: bool>(
+    [now, first, second]: [&[u32]; 3],
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+    reach: impl Reach,
+) -> bool {
+    let origin_of = |now: u32, before: u32, older: u32| {
+        if !OLDER {
+            before
+        } else if before < now {
+            before.min(older)
+        } else {
+            before.max(older)
+        }
+    };
+    let mut any = false;
+    let pixels = now.iter().zip(first).zip(second).zip(transitions);
+    if let Some(origins) = origins {
+        for ((((&now, &before), &older), transition), slot) in pixels.zip(origins) {
+            let origin = origin_of(now, before, older);
+            *transition = transition_from(now, before, origin, reach);
+            if transition.is_some() {
+                *slot = origin;
+                any = true;
+            }
+        }
+    } else {
+        for (((&now, &before), &older), transition) in pixels {
+            *transition = transition_from(now, before, origin_of(now, before, older), reach);
+            any |= transition.is_some();
+        }
+    }
+    any
+}
+
+/// Measures the newest picture against the one before, and with `OLDER` against `second` too.
+fn short_lookback<const OLDER: bool>(
+    [now, first, second]: [&[u32]; 3],
+    critical: FastCritical,
+    transitions: &mut [Option<Direction>],
+    mut origins: Option<&mut [u32]>,
+) -> bool {
+    const BLOCK: usize = 64;
+    // No two luminances reach a critical difference without a least change.
+    let Some(min_change) = critical.min_change() else {
+        transitions.fill(None);
+        return false;
+    };
+    let absolute = critical
+        .absolute_only()
+        .map(|(change, max_dark)| Absolute { change, max_dark });
+    // The quick form serves the Trace proposal, which needs no origins.
+    let trace = match (critical.change, critical.max_dark) {
+        (Some(change), Some(max_dark)) if critical.is_trace_1_17() && origins.is_none() => {
+            Some(Trace { change, max_dark })
+        }
+        _ => None,
+    };
+    let mut any = false;
+    let blocks = now
+        .chunks(BLOCK)
+        .zip(first.chunks(BLOCK))
+        .zip(second.chunks(BLOCK));
+    for (index, (((now, first), second), transitions)) in
+        blocks.zip(transitions.chunks_mut(BLOCK)).enumerate()
+    {
+        // Most blocks don't change. The quickest test that shows it depends on what is compared.
+        let mut moved = false;
+        if !OLDER {
+            for (&now, &before) in now.iter().zip(first) {
+                moved |= now.abs_diff(before) >= min_change;
+            }
+        } else if origins.is_some() && absolute.is_none() {
+            for ((&now, &before), &older) in now.iter().zip(first).zip(second) {
+                moved |= (before != now)
+                    & ((now.abs_diff(before) >= min_change) | (now.abs_diff(older) >= min_change));
+            }
+        } else {
+            moved = !same(first, now);
+        }
+        if !moved {
+            transitions.fill(None);
+            continue;
+        }
+        let planes = [now, first, second];
+        let origins = origins.as_deref_mut().map(|origins| {
+            let from = index * BLOCK;
+            &mut origins[from..from + now.len()]
+        });
+        any |= if let Some(absolute) = absolute {
+            short_block::<OLDER>(planes, transitions, origins, absolute)
+        } else if let Some(trace) = trace
+            && planes
+                .iter()
+                .take(2 + usize::from(OLDER))
+                .all(|plane| plane.iter().copied().fold(0, u32::max) <= Trace::MOST)
+        {
+            short_block::<OLDER>(planes, transitions, origins, trace)
+        } else {
+            short_block::<OLDER>(planes, transitions, origins, critical)
+        };
+    }
+    any
+}
+
+/// The luminance farthest from `now` among `before` and the samples of `pixel` in `rest`, newest
+/// first, up to the first sample on the other side of `now`. The search ends early at a luminance
+/// that is `enough`.
+#[inline]
+fn farthest(
+    now: u32,
+    before: u32,
+    pixel: usize,
+    rest: &[&[u32]],
+    enough: impl Fn(u32) -> bool,
+) -> u32 {
+    let mut found = before;
+    if enough(found) {
+        return found;
+    }
+    for plane in rest {
+        let sample = plane[pixel];
+        let (beyond, farther) = if before < now {
+            (sample > now, sample < found)
+        } else {
+            (sample < now, sample > found)
+        };
+        if beyond {
+            break;
+        }
+        if farther {
+            found = sample;
+            if enough(found) {
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Measures the newest picture against three and more earlier pictures.
+fn long_lookback(
+    now: &[u32],
+    earlier: &[&[u32]],
+    critical: FastCritical,
+    transitions: &mut [Option<Direction>],
+    mut origins: Option<&mut [u32]>,
+) -> bool {
+    const BLOCK: usize = 64;
+    let mono_dark = critical.is_monotonic_dark();
+    let [first, rest @ ..] = earlier else {
+        unreachable!("the caller has three and more pictures");
+    };
+    let mut any = false;
+    for (index, ((now_blk, first_blk), transitions)) in now
+        .chunks(BLOCK)
+        .zip(first.chunks(BLOCK))
+        .zip(transitions.chunks_mut(BLOCK))
+        .enumerate()
+    {
+        if same(first_blk, now_blk) {
+            transitions.fill(None);
+            continue;
+        }
+        for (offset, ((&now, &before), transition)) in
+            now_blk.iter().zip(first_blk).zip(transitions).enumerate()
+        {
+            if before == now {
+                *transition = None;
+                continue;
+            }
+            let pixel = index * BLOCK + offset;
+            *transition = if let Some(origins) = origins.as_deref_mut() {
+                // The origin has to be the farthest sample, so only black or the greatest value
+                // ends the search.
+                let end = if before < now { 0 } else { u32::MAX };
+                let origin = farthest(now, before, pixel, rest, |sample| sample == end);
+                let found = transition_from(now, before, origin, critical);
+                if found.is_some() {
+                    origins[pixel] = origin;
+                }
+                found
+            } else {
+                let sure = mono_dark || before > now;
+                let origin = farthest(now, before, pixel, rest, |sample| {
+                    sure && critical.is_reached(sample.min(now), sample.max(now))
+                });
+                transition_from(now, before, origin, critical)
+            };
+            any |= transition.is_some();
+        }
+    }
+    any
+}
+
+/// The transition of every pixel of a band, and with `origins` the luminance each transition is
+/// measured from, only where there is one.
+fn detect_lookback(
     now: &[u32],
     earlier: &[&[u32]],
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
     origins: Option<&mut [u32]>,
-    sparse_origins: bool,
-) -> Option<bool> {
+) -> bool {
+    let uniform = |plane: &[u32]| {
+        plane
+            .first()
+            .is_some_and(|&first| plane.iter().all(|&sample| sample == first))
+    };
+    if uniform(now) && earlier.iter().all(|plane| uniform(plane)) {
+        let found = measured_at(now[0], 0, earlier, critical);
+        transitions.fill(found.map(|found| found.direction));
+        if let (Some(origins), Some(found)) = (origins, found) {
+            origins.fill(found.origin);
+        }
+        return found.is_some();
+    }
     let fast = FastCritical::new(critical);
-    if fast.bright.is_none() {
-        let Some((change, max_dark)) = fast.absolute_only() else {
-            transitions.fill(None);
-            if !sparse_origins && let Some(out) = origins {
-                out.copy_from_slice(now);
-            }
-            return Some(false);
-        };
-        return match earlier {
-            [first] => Some(short_one_absolute(
-                now,
-                first,
-                change,
-                max_dark,
-                transitions,
-                origins,
-                sparse_origins,
-            )),
-            [first, second] => Some(short_two_absolute(
-                now,
-                first,
-                second,
-                change,
-                max_dark,
-                transitions,
-                origins,
-                sparse_origins,
-            )),
-            _ => None,
-        };
-    }
     match earlier {
-        [first] => Some(short_one_general(
-            now,
-            first,
-            fast,
-            transitions,
-            origins,
-            sparse_origins,
-        )),
-        [first, second] => Some(short_two_general(
-            now,
-            first,
-            second,
-            fast,
-            transitions,
-            origins,
-            sparse_origins,
-        )),
-        _ => None,
+        [] => {
+            transitions.fill(None);
+            false
+        }
+        [first] => short_lookback::<false>([now, first, first], fast, transitions, origins),
+        [first, second] => short_lookback::<true>([now, first, second], fast, transitions, origins),
+        _ => long_lookback(now, earlier, fast, transitions, origins),
     }
-}
-
-fn short_one_absolute(
-    now: &[u32],
-    first: &[u32],
-    change: u32,
-    max_dark: u32,
-    transitions: &mut [Option<Direction>],
-    origins: Option<&mut [u32]>,
-    sparse_origins: bool,
-) -> bool {
-    const BLOCK: usize = 64;
-    let mut any = false;
-    match origins {
-        Some(out) if sparse_origins => {
-            for (((now_blk, bef_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                let min_change = change.max(1);
-                let mut block_has_change = false;
-                for (&v, &before) in now_blk.iter().zip(bef_blk) {
-                    block_has_change |= v.abs_diff(before) >= min_change;
-                }
-                if !block_has_change {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for (((&v, &before), dir), origin) in
-                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
-                {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let present = dark <= max_dark && before.abs_diff(v) >= min_change;
-                    if present {
-                        *dir = Some(if up {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        });
-                        *origin = before;
-                        any = true;
-                    } else {
-                        *dir = None;
-                    }
-                }
-            }
-        }
-        Some(out) => {
-            for (((now_blk, bef_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    org_blk.copy_from_slice(now_blk);
-                    continue;
-                }
-                for (((&v, &before), dir), origin) in
-                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
-                {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let present = before != v && dark <= max_dark && before.abs_diff(v) >= change;
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    *origin = if present { before } else { v };
-                    any |= present;
-                }
-            }
-        }
-        None => {
-            for ((now_blk, bef_blk), tr_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-            {
-                let min_change = change.max(1);
-                let mut block_has_change = false;
-                for (&v, &before) in now_blk.iter().zip(bef_blk) {
-                    block_has_change |= v.abs_diff(before) >= min_change;
-                }
-                if !block_has_change {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let present = dark <= max_dark && before.abs_diff(v) >= min_change;
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    any |= present;
-                }
-            }
-        }
-    }
-    any
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "newest and two earlier slices, threshold bounds, output slices and sparse flag"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "per-pixel two-step scan kept whole so each pixel loads its three samples once (ADR 0310)"
-)]
-fn short_two_absolute(
-    now: &[u32],
-    first: &[u32],
-    second: &[u32],
-    change: u32,
-    max_dark: u32,
-    transitions: &mut [Option<Direction>],
-    origins: Option<&mut [u32]>,
-    sparse_origins: bool,
-) -> bool {
-    // The nearest sample sets the direction. With two samples only the extremum in
-    // that direction can move the origin, so the second sample needs no search loop.
-    const BLOCK: usize = 64;
-    let mut any = false;
-    match origins {
-        Some(out) if sparse_origins => {
-            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for ((((&v, &before), &older), dir), origin) in now_blk
-                    .iter()
-                    .zip(bef_blk)
-                    .zip(old_blk)
-                    .zip(tr_blk)
-                    .zip(org_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let present =
-                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
-                    if present {
-                        *dir = Some(if up {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        });
-                        *origin = from;
-                        any = true;
-                    } else {
-                        *dir = None;
-                    }
-                }
-            }
-        }
-        Some(out) => {
-            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    org_blk.copy_from_slice(now_blk);
-                    continue;
-                }
-                for ((((&v, &before), &older), dir), origin) in now_blk
-                    .iter()
-                    .zip(bef_blk)
-                    .zip(old_blk)
-                    .zip(tr_blk)
-                    .zip(org_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let present =
-                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    *origin = if present { from } else { v };
-                    any |= present;
-                }
-            }
-        }
-        None => {
-            for (((now_blk, bef_blk), old_blk), tr_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for (((&v, &before), &older), dir) in
-                    now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let present =
-                        before != v && from.min(v) <= max_dark && from.abs_diff(v) >= change;
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    any |= present;
-                }
-            }
-        }
-    }
-    any
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "per-pixel one-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
-)]
-fn short_one_general(
-    now: &[u32],
-    first: &[u32],
-    fast: FastCritical,
-    transitions: &mut [Option<Direction>],
-    origins: Option<&mut [u32]>,
-    sparse_origins: bool,
-) -> bool {
-    const BLOCK: usize = 64;
-    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
-    let min_change = fast.min_change();
-    let mut any = false;
-    match origins {
-        Some(out) if sparse_origins => {
-            for (((now_blk, bef_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if let Some(min_c) = min_change {
-                    let mut block_has = false;
-                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
-                        block_has |= v.abs_diff(b) >= min_c;
-                    }
-                    if !block_has {
-                        tr_blk.fill(None);
-                        continue;
-                    }
-                } else {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for (((&v, &before), dir), origin) in
-                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
-                {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let bright = before.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    if present {
-                        *dir = Some(if up {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        });
-                        *origin = before;
-                        any = true;
-                    } else {
-                        *dir = None;
-                    }
-                }
-            }
-        }
-        Some(out) => {
-            for (((now_blk, bef_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    org_blk.copy_from_slice(now_blk);
-                    continue;
-                }
-                for (((&v, &before), dir), origin) in
-                    now_blk.iter().zip(bef_blk).zip(tr_blk).zip(org_blk)
-                {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let bright = before.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    *origin = if present { before } else { v };
-                    any |= present;
-                }
-            }
-        }
-        None => {
-            if let Some((Some(change), Some(max_dark))) = trace_sdr {
-                let min_c = min_change.unwrap_or(1);
-                for ((now_blk, bef_blk), tr_blk) in now
-                    .chunks(BLOCK)
-                    .zip(first.chunks(BLOCK))
-                    .zip(transitions.chunks_mut(BLOCK))
-                {
-                    let mut block_has = false;
-                    let mut max_v = 0_u32;
-                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
-                        block_has |= v.abs_diff(b) >= min_c;
-                        max_v = max_v.max(v).max(b);
-                    }
-                    if !block_has {
-                        tr_blk.fill(None);
-                        continue;
-                    }
-                    if max_v <= u32::MAX / 9 {
-                        for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
-                            let up = before < v;
-                            let dark = before.min(v);
-                            let bright = before.max(v);
-                            let reached = if dark <= max_dark {
-                                bright - dark >= change
-                            } else {
-                                bright * 8 >= dark * 9
-                            };
-                            let present = before != v && reached;
-                            *dir = present.then_some(if up {
-                                Direction::Rising
-                            } else {
-                                Direction::Falling
-                            });
-                            any |= present;
-                        }
-                    } else {
-                        for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
-                            let up = before < v;
-                            let dark = before.min(v);
-                            let bright = before.max(v);
-                            let present = before != v && fast.is_reached(dark, bright);
-                            *dir = present.then_some(if up {
-                                Direction::Rising
-                            } else {
-                                Direction::Falling
-                            });
-                            any |= present;
-                        }
-                    }
-                }
-                return any;
-            }
-            for ((now_blk, bef_blk), tr_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-            {
-                if let Some(min_c) = min_change {
-                    let mut block_has = false;
-                    for (&v, &b) in now_blk.iter().zip(bef_blk) {
-                        block_has |= v.abs_diff(b) >= min_c;
-                    }
-                    if !block_has {
-                        tr_blk.fill(None);
-                        continue;
-                    }
-                } else {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for ((&v, &before), dir) in now_blk.iter().zip(bef_blk).zip(tr_blk) {
-                    let up = before < v;
-                    let dark = before.min(v);
-                    let bright = before.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    any |= present;
-                }
-            }
-        }
-    }
-    any
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "per-pixel two-step scan with sparse, dense and absent origin modes sharing one pixel's values (ADR 0310)"
-)]
-fn short_two_general(
-    now: &[u32],
-    first: &[u32],
-    second: &[u32],
-    fast: FastCritical,
-    transitions: &mut [Option<Direction>],
-    origins: Option<&mut [u32]>,
-    sparse_origins: bool,
-) -> bool {
-    const BLOCK: usize = 64;
-    let trace_sdr = fast.is_trace_1_17().then_some((fast.change, fast.max_dark));
-    let min_change = fast.min_change();
-    let mut any = false;
-    match origins {
-        Some(out) if sparse_origins => {
-            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if let Some(min_c) = min_change {
-                    let mut block_has = false;
-                    for ((&v, &b), &o) in now_blk.iter().zip(bef_blk).zip(old_blk) {
-                        block_has |=
-                            (b != v) & ((v.abs_diff(b) >= min_c) | (v.abs_diff(o) >= min_c));
-                    }
-                    if !block_has {
-                        tr_blk.fill(None);
-                        continue;
-                    }
-                } else {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for ((((&v, &before), &older), dir), origin) in now_blk
-                    .iter()
-                    .zip(bef_blk)
-                    .zip(old_blk)
-                    .zip(tr_blk)
-                    .zip(org_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let dark = from.min(v);
-                    let bright = from.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    if present {
-                        *dir = Some(if up {
-                            Direction::Rising
-                        } else {
-                            Direction::Falling
-                        });
-                        *origin = from;
-                        any = true;
-                    } else {
-                        *dir = None;
-                    }
-                }
-            }
-        }
-        Some(out) => {
-            for ((((now_blk, bef_blk), old_blk), tr_blk), org_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-                .zip(out.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    org_blk.copy_from_slice(now_blk);
-                    continue;
-                }
-                for ((((&v, &before), &older), dir), origin) in now_blk
-                    .iter()
-                    .zip(bef_blk)
-                    .zip(old_blk)
-                    .zip(tr_blk)
-                    .zip(org_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let dark = from.min(v);
-                    let bright = from.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    *origin = if present { from } else { v };
-                    any |= present;
-                }
-            }
-        }
-        None => {
-            if let Some((Some(change), Some(max_dark))) = trace_sdr {
-                for (((now_blk, bef_blk), old_blk), tr_blk) in now
-                    .chunks(BLOCK)
-                    .zip(first.chunks(BLOCK))
-                    .zip(second.chunks(BLOCK))
-                    .zip(transitions.chunks_mut(BLOCK))
-                {
-                    if same(bef_blk, now_blk) {
-                        tr_blk.fill(None);
-                        continue;
-                    }
-                    let max_v = now_blk
-                        .iter()
-                        .chain(bef_blk)
-                        .chain(old_blk)
-                        .copied()
-                        .fold(0_u32, u32::max);
-                    if max_v <= u32::MAX / 9 {
-                        for (((&v, &before), &older), dir) in
-                            now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
-                        {
-                            let up = before < v;
-                            let from = if up {
-                                before.min(older)
-                            } else {
-                                before.max(older)
-                            };
-                            let dark = from.min(v);
-                            let bright = from.max(v);
-                            let reached = if dark <= max_dark {
-                                bright - dark >= change
-                            } else {
-                                bright * 8 >= dark * 9
-                            };
-                            let present = before != v && reached;
-                            *dir = present.then_some(if up {
-                                Direction::Rising
-                            } else {
-                                Direction::Falling
-                            });
-                            any |= present;
-                        }
-                    } else {
-                        for (((&v, &before), &older), dir) in
-                            now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
-                        {
-                            let up = before < v;
-                            let from = if up {
-                                before.min(older)
-                            } else {
-                                before.max(older)
-                            };
-                            let dark = from.min(v);
-                            let bright = from.max(v);
-                            let present = before != v && fast.is_reached(dark, bright);
-                            *dir = present.then_some(if up {
-                                Direction::Rising
-                            } else {
-                                Direction::Falling
-                            });
-                            any |= present;
-                        }
-                    }
-                }
-                return any;
-            }
-            for (((now_blk, bef_blk), old_blk), tr_blk) in now
-                .chunks(BLOCK)
-                .zip(first.chunks(BLOCK))
-                .zip(second.chunks(BLOCK))
-                .zip(transitions.chunks_mut(BLOCK))
-            {
-                if same(bef_blk, now_blk) {
-                    tr_blk.fill(None);
-                    continue;
-                }
-                for (((&v, &before), &older), dir) in
-                    now_blk.iter().zip(bef_blk).zip(old_blk).zip(tr_blk)
-                {
-                    let up = before < v;
-                    let from = if up {
-                        before.min(older)
-                    } else {
-                        before.max(older)
-                    };
-                    let dark = from.min(v);
-                    let bright = from.max(v);
-                    let present = before != v && fast.is_reached(dark, bright);
-                    *dir = present.then_some(if up {
-                        Direction::Rising
-                    } else {
-                        Direction::Falling
-                    });
-                    any |= present;
-                }
-            }
-        }
-    }
-    any
 }
 
 /// The transition of every pixel of a band of the newest frame.
@@ -5721,144 +5323,13 @@ pub(crate) fn detect(
     critical: CriticalDifference,
     transitions: &mut [Option<Direction>],
 ) -> bool {
-    const BLOCK: usize = 64;
-    if earlier.is_empty() {
-        transitions.fill(None);
-        return false;
-    }
-    if let Some(&first_now) = now.first()
-        && now.iter().all(|&v| v == first_now)
-        && earlier.iter().all(|plane| {
-            plane
-                .first()
-                .is_some_and(|&v| plane.iter().all(|&x| x == v))
-        })
-    {
-        let found = measured_at(first_now, 0, earlier, critical).map(|found| found.direction);
-        transitions.fill(found);
-        return found.is_some();
-    }
-    if let Some(any) = short_lookback(now, earlier, critical, transitions, None, false) {
-        return any;
-    }
-    let fast = FastCritical::new(critical);
-    let mono_dark = fast.is_monotonic_dark();
-    let first = earlier[0];
-    let rest = &earlier[1..];
-    let mut any = false;
-    for (blk_idx, ((now_blk, first_blk), tr_blk)) in now
-        .chunks(BLOCK)
-        .zip(first.chunks(BLOCK))
-        .zip(transitions.chunks_mut(BLOCK))
-        .enumerate()
-    {
-        if same(first_blk, now_blk) {
-            tr_blk.fill(None);
-            continue;
-        }
-        let base = blk_idx * BLOCK;
-        for (k, ((&v, &before), slot)) in now_blk
-            .iter()
-            .zip(first_blk)
-            .zip(tr_blk.iter_mut())
-            .enumerate()
-        {
-            if before == v {
-                *slot = None;
-                continue;
-            }
-            let pixel = base + k;
-            let found = if before < v {
-                if mono_dark && fast.is_reached(before, v) {
-                    Some(Direction::Rising)
-                } else {
-                    let mut lowest = before;
-                    let mut reached = false;
-                    for plane in rest {
-                        let sample = plane[pixel];
-                        if sample > v {
-                            break;
-                        }
-                        if sample < lowest {
-                            lowest = sample;
-                            if mono_dark && fast.is_reached(lowest, v) {
-                                reached = true;
-                                break;
-                            }
-                        }
-                    }
-                    (reached || fast.is_reached(lowest, v)).then_some(Direction::Rising)
-                }
-            } else if fast.is_reached(v, before) {
-                Some(Direction::Falling)
-            } else {
-                let mut highest = before;
-                let mut reached = false;
-                for plane in rest {
-                    let sample = plane[pixel];
-                    if sample < v {
-                        break;
-                    }
-                    if sample > highest {
-                        highest = sample;
-                        if fast.is_reached(v, highest) {
-                            reached = true;
-                            break;
-                        }
-                    }
-                }
-                (reached || fast.is_reached(v, highest)).then_some(Direction::Falling)
-            };
-            any |= found.is_some();
-            *slot = found;
-        }
-    }
-    any
+    detect_lookback(now, earlier, critical, transitions, None)
 }
 
-/// The transition of every pixel of a band of the newest frame, like
-/// [`detect`], with the luminance each transition is measured from.
-///
-/// `origins` gets, for a pixel with a transition, the lowest low before its
-/// rise or the highest high before its fall, and for every other pixel its
-/// luminance at the newest frame. So the change between a pixel's origin and
-/// its luminance now is the strength of its transition, and no change where
-/// it has none.
-#[cfg(test)]
-pub(crate) fn detect_with_origins(
-    now: &[u32],
-    earlier: &[&[u32]],
-    critical: CriticalDifference,
-    transitions: &mut [Option<Direction>],
-    origins: &mut [u32],
-) -> bool {
-    if let Some(any) = short_lookback(now, earlier, critical, transitions, Some(origins), false) {
-        return any;
-    }
-    if earlier.is_empty() {
-        transitions.fill(None);
-        origins.copy_from_slice(now);
-        return false;
-    }
-    let mut any = false;
-    for (pixel, ((&luminance, transition_of_pixel), origin)) in
-        now.iter().zip(transitions).zip(origins).enumerate()
-    {
-        let found = measured_at(luminance, pixel, earlier, critical);
-        any |= found.is_some();
-        *transition_of_pixel = found.map(|found| found.direction);
-        *origin = found.map_or(luminance, |found| found.origin);
-    }
-    any
-}
-
-/// Like [`detect_with_origins`], writing `origins[pixel]` only where `transitions[pixel]`
-/// is `Some(...)`. Every analysis consumer (`RunStrengths::record`, `SceneChanges::record`)
+/// Like [`detect`], writing `origins[pixel]` only where `transitions[pixel]`
+/// is `Some(...)`: the lowest low before the rise or the highest high before the fall. Every
+/// analysis consumer (`RunStrengths::record`, `SceneChanges::record`)
 /// reads `origins` strictly where a transition occurred, avoiding full-frame origin writes.
-#[expect(
-    clippy::too_many_lines,
-    reason = "uniform-band shortcut, short-lookback dispatch and 64-pixel block scan for sparse origins"
-)]
 pub(crate) fn detect_with_sparse_origins(
     now: &[u32],
     earlier: &[&[u32]],
@@ -5866,108 +5337,7 @@ pub(crate) fn detect_with_sparse_origins(
     transitions: &mut [Option<Direction>],
     origins: &mut [u32],
 ) -> bool {
-    const BLOCK: usize = 64;
-    if earlier.is_empty() {
-        transitions.fill(None);
-        return false;
-    }
-    if let Some(&first_now) = now.first()
-        && now.iter().all(|&v| v == first_now)
-        && earlier.iter().all(|plane| {
-            plane
-                .first()
-                .is_some_and(|&v| plane.iter().all(|&x| x == v))
-        })
-    {
-        if let Some(found) = measured_at(first_now, 0, earlier, critical) {
-            transitions.fill(Some(found.direction));
-            origins.fill(found.origin);
-            return true;
-        }
-        transitions.fill(None);
-        return false;
-    }
-    if let Some(any) = short_lookback(now, earlier, critical, transitions, Some(origins), true) {
-        return any;
-    }
-    let fast = FastCritical::new(critical);
-    let first = earlier[0];
-    let rest = &earlier[1..];
-    let mut any = false;
-    for (blk_idx, (((now_blk, first_blk), tr_blk), org_blk)) in now
-        .chunks(BLOCK)
-        .zip(first.chunks(BLOCK))
-        .zip(transitions.chunks_mut(BLOCK))
-        .zip(origins.chunks_mut(BLOCK))
-        .enumerate()
-    {
-        if same(first_blk, now_blk) {
-            tr_blk.fill(None);
-            continue;
-        }
-        let base = blk_idx * BLOCK;
-        for (k, (((&v, &before), slot), origin_slot)) in now_blk
-            .iter()
-            .zip(first_blk)
-            .zip(tr_blk.iter_mut())
-            .zip(org_blk.iter_mut())
-            .enumerate()
-        {
-            if before == v {
-                *slot = None;
-                continue;
-            }
-            let pixel = base + k;
-            if before < v {
-                let mut lowest = before;
-                if lowest != 0 {
-                    for plane in rest {
-                        let sample = plane[pixel];
-                        if sample > v {
-                            break;
-                        }
-                        if sample < lowest {
-                            lowest = sample;
-                            if lowest == 0 {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if fast.is_reached(lowest, v) {
-                    any = true;
-                    *slot = Some(Direction::Rising);
-                    *origin_slot = lowest;
-                } else {
-                    *slot = None;
-                }
-            } else {
-                let mut highest = before;
-                if highest != u32::MAX {
-                    for plane in rest {
-                        let sample = plane[pixel];
-                        if sample < v {
-                            break;
-                        }
-                        if sample > highest {
-                            highest = sample;
-                            if highest == u32::MAX {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if fast.is_reached(v, highest) {
-                    any = true;
-                    *slot = Some(Direction::Falling);
-                    *origin_slot = highest;
-                } else {
-                    *slot = None;
-                }
-            }
-        }
-    }
-    any
+    detect_lookback(now, earlier, critical, transitions, Some(origins))
 }
 
 /// Bits `0..30` store the low turning point and bits `32..62` the high one.
@@ -6910,14 +6280,23 @@ fn detect_extrema_band_inner(
 
 #[cfg(test)]
 mod short_lookback_tests {
-    use super::{Extrema, detect, detect_extrema_band, detect_with_origins, measured_at};
+    use super::{Extrema, detect, detect_extrema_band, detect_with_sparse_origins, measured_at};
     use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
     use crate::rule_set::{Comparison, CriticalDifference, MichelsonContrast};
 
     #[test]
     fn one_and_two_frame_lookbacks_keep_the_exact_transition_and_origin() {
         let cd = LUMINANCE_UNITS_PER_CD_M2;
-        let levels = [0, 1, cd - 1, cd, cd + 1, 2 * cd, u32::MAX - 1, u32::MAX];
+        // The second set stays within what the quick form of the Trace limit can take.
+        let most = super::Trace::MOST;
+        for greatest in [u32::MAX, most] {
+            one_and_two_frames([0, 1, cd - 1, cd, cd + 1, 2 * cd, greatest - 1, greatest]);
+        }
+    }
+
+    fn one_and_two_frames(levels: [u32; 8]) {
+        /// Stands where no origin is written. No level has this value.
+        const UNTOUCHED: u32 = 12_345;
         let mut now = Vec::new();
         let mut before = Vec::new();
         let mut older = Vec::new();
@@ -6976,13 +6355,14 @@ mod short_lookback_tests {
                             .collect();
                         let origins: Vec<_> = expected
                             .iter()
-                            .zip(&now)
-                            .map(|(found, &v)| found.map_or(v, |x| x.origin))
+                            .map(|found| found.map_or(UNTOUCHED, |x| x.origin))
                             .collect();
                         let mut found = vec![None; now.len()];
-                        let mut from = vec![0; now.len()];
+                        let mut from = vec![UNTOUCHED; now.len()];
                         assert_eq!(
-                            detect_with_origins(&now, &earlier, critical, &mut found, &mut from),
+                            detect_with_sparse_origins(
+                                &now, &earlier, critical, &mut found, &mut from,
+                            ),
                             directions.iter().any(Option::is_some)
                         );
                         assert_eq!(found, directions);
