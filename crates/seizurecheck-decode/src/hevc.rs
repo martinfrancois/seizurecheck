@@ -20,7 +20,8 @@
 //! (`hevc_parse_slice_header` in `libavcodec/hevc/parser.c`). It also follows the alternative
 //! transfer characteristics messages, see [`crate::alternative_transfer`], and the picture order
 //! count of each picture the base layer shows, to find a hole in display order near the end of
-//! the stream, see [`crate::display_order`].
+//! the stream, see [`crate::display_order`], and to hold the frames FFmpeg returns against the order
+//! they are shown in, see [`crate::return_order`].
 
 use std::collections::HashMap;
 
@@ -28,6 +29,7 @@ use crate::alternative_transfer::{self, Transfers};
 use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
 use crate::display_order::{DisplayOrder, MOST_PICTURES_BUFFERED, Unwrapped};
 use crate::h264::{Bits, split_at_start_codes, split_length, units, without_emulation_prevention};
+use crate::return_order::{Misplaced, ReturnOrder};
 use crate::sequence_starts::{Dropped, SequenceStarts};
 use crate::stated_rates::{StatedRates, Ticks, TimingInformation, Unstated};
 
@@ -111,6 +113,7 @@ pub(crate) struct ColourDescriptions {
     leading_left_out: u64,
     /// What FFmpeg drops where a coded video sequence starts inside the stream.
     sequence_starts: SequenceStarts,
+    return_order: ReturnOrder,
     transfers: Transfers,
     /// Whether a picture of the base layer was read.
     picture_read: bool,
@@ -169,6 +172,7 @@ impl ColourDescriptions {
             random_access_pictures: 0,
             leading_left_out: 0,
             sequence_starts: SequenceStarts::default(),
+            return_order: ReturnOrder::default(),
             transfers: Transfers::new("HEVC"),
             picture_read: false,
             after_end: false,
@@ -243,6 +247,7 @@ impl ColourDescriptions {
         }
         if unit.starts {
             self.sequence_starts.start();
+            self.return_order.start_sequence();
             self.display_order.start_sequence(None);
             self.leading_shown = false;
         } else if RANDOM_ACCESS_SLICES.contains(&unit.kind) {
@@ -278,6 +283,7 @@ impl ColourDescriptions {
         });
         let Some((low, count_bits)) = low else {
             self.display_order.take_unknown();
+            self.take_shown(shown, None);
             return;
         };
         let keep = unit.temporal_id == 0
@@ -289,6 +295,16 @@ impl ColourDescriptions {
             self.order_count.value(low, count_bits, keep)
         };
         self.display_order.take(place);
+        self.take_shown(shown, Some(place));
+    }
+
+    /// Takes the picture of the packet read last where its header says that it is shown. `count` is
+    /// its picture order count, `None` where that cannot be read.
+    fn take_shown(&mut self, shown: bool, count: Option<i64>) {
+        if shown {
+            self.return_order
+                .picture(self.sequence_starts.number(), count);
+        }
     }
 
     /// How many pictures after the first random access picture of the stream FFmpeg left out
@@ -297,6 +313,13 @@ impl ColourDescriptions {
     /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
     pub(crate) fn leading_left_out(&self) -> u64 {
         self.leading_left_out
+    }
+
+    /// Takes a frame FFmpeg returned, with the number of its packet. An error where FFmpeg does not
+    /// return the pictures in the order they are shown in, or where that is not known.
+    pub(crate) fn returned(&mut self, packet: u64) -> Result<(), Misplaced> {
+        self.sequence_starts.returned(packet);
+        self.return_order.returned(packet)
     }
 
     /// What FFmpeg drops where a coded video sequence starts after the first picture.
@@ -1140,10 +1163,9 @@ mod tests {
     const RANDOM_ACCESS: &str = "1 0 1 011 1 00000100 1";
     const NO_OUTPUT_BEFORE: &str = "1 1 1 011 1 00000100 1";
 
-    /// What counts as dropped of packets of units, given as their type and the bits after the
-    /// unit's header, once the frames of the packets `returned` have come back. The picture
-    /// parameter set says that each slice header holds `pic_output_flag`.
-    fn dropped(packets: &[&[(u8, &str)]], returned: &[u64]) -> (u64, u64) {
+    /// Reads packets of units, given as their type and the bits after the unit's header. The
+    /// picture parameter set says that each slice header holds `pic_output_flag`.
+    fn read(packets: &[&[(u8, &str)]]) -> ColourDescriptions {
         let picture_set = [
             vec![PICTURE_PARAMETER_SET << 1, 1],
             from_bits("1 1 0 1 000 1"),
@@ -1158,6 +1180,13 @@ mod tests {
                 .collect();
             descriptions.packet(&with_start_codes(&units)).unwrap();
         }
+        descriptions
+    }
+
+    /// What counts as dropped of the packets [`read`], once the frames of the packets `returned`
+    /// have come back.
+    fn dropped(packets: &[&[(u8, &str)]], returned: &[u64]) -> (u64, u64) {
+        let mut descriptions = read(packets);
         for &packet in returned {
             descriptions.sequence_starts().returned(packet);
         }
@@ -1213,6 +1242,67 @@ mod tests {
                 (0, 0)
             );
         }
+    }
+
+    /// Whether the frames of the packets `returned` come back in the order the packets [`read`]
+    /// show them in.
+    fn order_of(packets: &[&[(u8, &str)]], returned: &[u64]) -> Result<(), Misplaced> {
+        let mut descriptions = read(packets);
+        returned
+            .iter()
+            .try_for_each(|&packet| descriptions.returned(packet))
+    }
+
+    #[test]
+    fn frames_are_held_against_the_picture_order_counts() {
+        // The low 8 bits of the count come after `pic_output_flag`. They are 44 for the count 300.
+        let packets: [&[(u8, &str)]; 4] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            &[(TRAIL_R, "1 1 011 1 01100100 1")],
+            &[(TRAIL_R, "1 1 011 1 11001000 1")],
+            &[(TRAIL_R, "1 1 011 1 00101100 1")],
+        ];
+        assert_eq!(order_of(&packets, &[1, 2, 3, 4]), Ok(()));
+        assert_eq!(order_of(&packets, &[1, 2, 4, 3]), Err(Misplaced::TooLate));
+    }
+
+    #[test]
+    fn a_leading_picture_with_a_count_below_0_is_shown_before_the_idr_picture() {
+        // The low 8 bits of the counts -2 and -1.
+        let packets: [&[(u8, &str)]; 3] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            &[(RADL_N, "1 1 011 1 11111110 1")],
+            &[(RADL_N, "1 1 011 1 11111111 1")],
+        ];
+        assert_eq!(order_of(&packets, &[2, 3, 1]), Ok(()));
+        assert_eq!(order_of(&packets, &[1, 2]), Err(Misplaced::TooLate));
+    }
+
+    #[test]
+    fn a_frame_without_a_picture_order_count_has_no_known_place() {
+        let packets: [&[(u8, &str)]; 3] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            // A picture that is not shown, so no frame of it is awaited.
+            &[(TRAIL_R, NOT_SHOWN)],
+            // A header that ends before the 8 bits of the count.
+            &[(TRAIL_R, "1 1 011 1")],
+        ];
+        assert_eq!(order_of(&packets, &[1]), Ok(()));
+        assert_eq!(order_of(&packets, &[1, 2]), Err(Misplaced::Unread));
+        assert_eq!(order_of(&packets, &[1, 3]), Err(Misplaced::Unread));
+    }
+
+    #[test]
+    fn a_count_that_falls_without_the_end_of_a_sequence_is_out_of_order() {
+        // Two recordings joined at a clean random access picture with the counts 40 and 4.
+        let joined: [&[(u8, &str)]; 3] = [
+            &[(IDR_W_RADL, RANDOM_ACCESS)],
+            &[(TRAIL_R, "1 1 011 1 00101000 1")],
+            &[(CRA_NUT, RANDOM_ACCESS)],
+        ];
+        assert_eq!(order_of(&joined, &[1, 2, 3]), Err(Misplaced::TooLate));
+        let ended = [joined[0], joined[1], &[(END_OF_SEQUENCE, ""), joined[2][0]]];
+        assert_eq!(order_of(&ended, &[1, 2, 3]), Ok(()));
     }
 
     #[test]

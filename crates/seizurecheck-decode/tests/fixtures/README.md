@@ -1156,11 +1156,17 @@ joined. In `hevc-joined-at-a-broken-link.hevc` and `.ts` the picture there is a 
 picture, and FFmpeg drops the three pictures shown before it. In
 `hevc-joined-after-an-end-of-sequence.hevc` a unit that ends a sequence comes before it, and FFmpeg
 drops two pictures that still waited to be shown as well.
-In `hevc-end-of-sequence-behind-a-delimiter.hevc` that unit comes behind an access unit delimiter, and
-FFmpeg drops nothing. Two MP4 files hold the stream with the broken link access picture and an edit
-list: `hevc-joined-behind-the-end-of-the-edit.mp4` shows frames 0 to 10, of which FFmpeg drops 9 and
-10, and `hevc-joined-before-the-start-of-the-edit.mp4` shows the frames from 12 on, all of which come
-back.
+In `hevc-end-of-sequence-behind-a-delimiter.hevc` that unit comes behind an access unit delimiter.
+FFmpeg overlooks it and returns frame 12 before the frames 9, 10 and 11. Two MP4 files hold the stream
+with the broken link access picture and an edit list:
+`hevc-joined-behind-the-end-of-the-edit.mp4` shows frames 0 to 10, of which FFmpeg drops 9 and 10, and
+`hevc-joined-before-the-start-of-the-edit.mp4` shows the frames from 12 on, all of which come back.
+
+`hevc-pictures-further-out-of-order-than-stated.hevc`, `.ts` and `.mp4` hold the open HEVC stream with
+sequence parameter sets that state 1 picture before one that is shown earlier, where the stream needs 2.
+FFmpeg returns its frames in the order 0, 2, 1, 3, 4, 6, 5 and so on.
+`hevc-more-pictures-to-keep-than-stated.hevc` states 4 pictures to keep, where the stream needs 5, and FFmpeg
+returns the frames 0, 1, 2, 3, 4, 6, 8, 5, 7 and so on. All four are refused.
 
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
