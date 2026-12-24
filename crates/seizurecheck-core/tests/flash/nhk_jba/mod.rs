@@ -5,6 +5,7 @@
 mod critical_difference;
 mod frame_rates;
 mod hdr;
+mod moving_in_relaxed_tier;
 mod red;
 mod red_in_relaxed_tier;
 mod relaxed_tier;

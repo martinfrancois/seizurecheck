@@ -2019,6 +2019,7 @@ impl Analyzer {
         for history in &mut self.tier_red {
             history.record_frame(&self.red_detections, self.frame.width, number);
         }
+        self.count_moving_flashes(number, at);
         let window_from = self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         self.sync_twins_for_queries(number, window_from);
         let clock = &self.clock;
