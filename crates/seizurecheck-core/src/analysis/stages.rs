@@ -4,17 +4,18 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::bands::{BAND_ROWS, Bands, same};
-use crate::conversion::{CodeValues, rgb_row_into};
+use crate::bands::{Bands, same};
+use crate::conversion::{CodeValues, rgb_row_into_grey_hint};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
 use crate::flash::counting::{BandRecordPlan, BandRing, Bounds, Recorded, TwinBand};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, ExtremaVec, TurningBand, count_directions, detect,
-    detect_extrema_band_sparse, detect_turns, detect_with_sparse_origins, restore_turns,
+    detect_extrema_band_sparse, detect_extrema_band_sparse_counted, detect_turns,
+    detect_with_sparse_origins, restore_turns,
 };
 use crate::flash::history::History;
-use crate::flash::moving_count::{CellCounts, cell_side};
+use crate::flash::moving_count::CellCounts;
 use crate::flash::red::{self, RedPlanes, RedShares};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{RunStrengths, StrengthBand};
@@ -184,7 +185,7 @@ fn measure<C: CodeValues>(
     keep_from: FrameNumber,
     check_non_grey: bool,
 ) -> (bool, bool) {
-    let packed_repeat = keep_from < number && is_packed_repeat(code_values, frame);
+    let packed_repeat = keep_from < number && is_packed_repeat(code_values, frame, bands);
     let (same_code_values, any_non_grey) = if packed_repeat {
         code_values.repeat_frame(number, keep_from);
         (true, false)
@@ -204,8 +205,27 @@ fn measure<C: CodeValues>(
     (same_code_values, any_non_grey)
 }
 
-fn is_packed_repeat<C: CodeValues>(history: &History<C>, frame: &Frame) -> bool {
-    matches!(frame.pixels(), Pixels::PackedRgb(samples) if C::matches_packed(history.now(), samples))
+fn is_packed_repeat<C: CodeValues>(history: &History<C>, frame: &Frame, bands: &Bands) -> bool {
+    let Pixels::PackedRgb(samples) = frame.pixels() else {
+        return false;
+    };
+    let prev = history.now();
+    if prev.len() * 3 != samples.len() {
+        return false;
+    }
+    let head = prev.len().min(64);
+    if !C::matches_packed(&prev[..head], &samples[..head * 3]) {
+        return false;
+    }
+    if bands.is_single_threaded() || prev.len() <= head {
+        return C::matches_packed(&prev[head..], &samples[head * 3..]);
+    }
+    let band_samples = bands.width() * crate::bands::BAND_ROWS * 3;
+    let jobs: Vec<_> = bands.of(prev).zip(samples.chunks(band_samples)).collect();
+    bands
+        .run(jobs, |(p, s)| C::matches_packed(p, s))
+        .into_iter()
+        .all(|eq| eq)
 }
 
 fn convert<C: CodeValues>(
@@ -221,8 +241,9 @@ fn convert<C: CodeValues>(
     let (previous, now_mut) = code_values.previous_and_now_mut(number - 1);
     // A band is whole rows.
     let band_flags = bands.map(now_mut, |first, band| {
+        let mut all_grey = true;
         for (row, code_values) in (first / width..).zip(band.chunks_exact_mut(width)) {
-            rgb_row_into(frame, row, code_values);
+            all_grey &= rgb_row_into_grey_hint(frame, row, code_values);
         }
         // Packed input already compared unequal before conversion. Two different
         // chroma inputs can still convert to the same code values.
@@ -231,6 +252,7 @@ fn convert<C: CodeValues>(
             Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. }
         ) && previous.is_some_and(|prev| &prev[first..][..band.len()] == band);
         let non_grey = check_non_grey
+            && !all_grey
             && band.chunks(64).any(|pixels| {
                 pixels.iter().fold(0, |differences, &pixel| {
                     let [r, g, b] = pixel.rgb();
@@ -614,16 +636,32 @@ impl PhotometryStage {
             let (minimum, maximum, any_red_own) = if let Some(table) = grey_table {
                 // The luminance weights sum to one. Equal components give the
                 // table entry itself, except in HLG which applies system gamma.
-                let mut minimum = u32::MAX;
-                let mut maximum = 0_u32;
-                for (&code, lum) in codes.iter().zip(luminance.iter_mut()) {
-                    let l = table[usize::from(code.rgb()[0])];
-                    *lum = l;
-                    minimum = minimum.min(l);
-                    maximum = maximum.max(l);
+                if let Some(&first_code) = codes.first()
+                    && codes.iter().all(|&c| c.rgb()[0] == first_code.rgb()[0])
+                {
+                    let l = table[usize::from(first_code.rgb()[0])];
+                    luminance.fill(l);
+                    saturated_red.fill(false);
+                    (l, l, false)
+                } else {
+                    let mut minimum = u32::MAX;
+                    let mut maximum = 0_u32;
+                    for (&code, lum) in codes.iter().zip(luminance.iter_mut()) {
+                        let l = table[usize::from(code.rgb()[0])];
+                        *lum = l;
+                        minimum = minimum.min(l);
+                        maximum = maximum.max(l);
+                    }
+                    saturated_red.fill(false);
+                    (minimum, maximum, false)
                 }
-                saturated_red.fill(false);
-                (minimum, maximum, false)
+            } else if let Some(&first_code) = codes.first()
+                && codes.iter().all(|&c| c.rgb() == first_code.rgb())
+            {
+                let (l, r) = photometer.luminance_and_own_red(first_code.rgb());
+                luminance.fill(l);
+                saturated_red.fill(r);
+                (l, l, r)
             } else if let Some(codes8) = C::as_bytes(codes)
                 && let Some(bounds) =
                     photometer.measure_band_own_8(codes8, luminance, saturated_red)
@@ -715,6 +753,13 @@ impl PhotometryStage {
             bands
                 .map(in_bt709.now_mut(), |first, in_bt709| {
                     let code_values = &code_values[first..][..in_bt709.len()];
+                    if let Some(&first_code) = code_values.first()
+                        && code_values.iter().all(|&c| c.rgb() == first_code.rgb())
+                    {
+                        let is_red = photometer.is_red_in_bt709(first_code.rgb());
+                        in_bt709.fill(is_red);
+                        return is_red;
+                    }
                     let mut band_any = false;
                     for (&rgb, in_bt709) in code_values.iter().zip(in_bt709) {
                         let is_red = photometer.is_red_in_bt709(rgb.rgb());
@@ -926,17 +971,19 @@ impl DetectionStage {
         number: FrameNumber,
         width: usize,
         height: usize,
+        bands: &Bands,
     ) -> Option<&CellCounts> {
         if !self.any_transition {
             return None;
         }
         if self.in_cells.as_ref().is_none_or(|(of, _)| *of != number) {
-            let mut cells = CellCounts::empty(width, height, cell_side(width, height));
-            for (band, rows) in self.transitions.chunks(width * BAND_ROWS).enumerate() {
-                if self.band_any.get(band).copied().unwrap_or(true) {
-                    cells.add(width, band * BAND_ROWS, rows);
-                }
-            }
+            let cells = CellCounts::from_transitions(
+                width,
+                height,
+                &self.transitions,
+                &self.band_any,
+                bands,
+            );
             self.in_cells = Some((number, cells));
         }
         self.in_cells.as_ref().map(|(_, cells)| cells)
@@ -1052,7 +1099,7 @@ impl DetectionStage {
                 let first = band * band_pixels;
                 let len = extrema.len();
                 let had_prev = prev_band_any.get(band).copied().unwrap_or(true);
-                detect_extrema_band_sparse(
+                detect_extrema_band_sparse_counted(
                     extrema,
                     transitions,
                     Some(origins),
@@ -1074,7 +1121,7 @@ impl DetectionStage {
                 let first = band * band_pixels;
                 let len = extrema.len();
                 let had_prev = prev_band_any.get(band).copied().unwrap_or(true);
-                detect_extrema_band_sparse(
+                detect_extrema_band_sparse_counted(
                     extrema,
                     transitions,
                     None,
@@ -1089,9 +1136,12 @@ impl DetectionStage {
         let mut band_gradual = Vec::with_capacity(res.len());
         let mut any = false;
         let mut gradual = false;
-        for (a, g) in res {
+        let mut total_dirs = [0_usize; 2];
+        for (a, g, dirs) in res {
             any |= a;
             gradual |= g;
+            total_dirs[0] += dirs[0];
+            total_dirs[1] += dirs[1];
             band_any.push(a);
             band_gradual.push(g);
         }
@@ -1099,7 +1149,7 @@ impl DetectionStage {
         self.band_any = band_any;
         self.any_gradual = Some(gradual);
         self.band_gradual = band_gradual;
-        self.dir_counts = None;
+        self.dir_counts = Some(total_dirs);
     }
 
     pub(super) fn frame_transitions(&self) -> FrameTransitions<'_> {
@@ -5495,12 +5545,16 @@ fn detect_red<C: CodeValues>(
                     bands,
                 );
                 if stage.any_transition {
-                    stage.transition_count = bands
-                        .run(bands.of(&stage.transitions).collect(), |band| {
-                            band.iter().filter(|t| t.is_some()).count()
-                        })
-                        .into_iter()
-                        .sum();
+                    let counts = bands.run(bands.of(&stage.transitions).collect(), |band| {
+                        count_directions(band)
+                    });
+                    let mut dirs = [0_usize; 2];
+                    for d in counts {
+                        dirs[0] += d[0];
+                        dirs[1] += d[1];
+                    }
+                    stage.transition_count = dirs[0] + dirs[1];
+                    stage.dir_counts = Some(dirs);
                 }
             }
             continue;
@@ -5528,12 +5582,16 @@ fn detect_red<C: CodeValues>(
         });
         stage.any_transition = detected.iter().any(|of_band| of_band.any);
         if stage.any_transition {
-            stage.transition_count = bands
-                .run(bands.of(&stage.transitions).collect(), |band| {
-                    band.iter().filter(|t| t.is_some()).count()
-                })
-                .into_iter()
-                .sum();
+            let counts = bands.run(bands.of(&stage.transitions).collect(), |band| {
+                count_directions(band)
+            });
+            let mut dirs = [0_usize; 2];
+            for d in counts {
+                dirs[0] += d[0];
+                dirs[1] += d[1];
+            }
+            stage.transition_count = dirs[0] + dirs[1];
+            stage.dir_counts = Some(dirs);
         }
         stage.against_black |= detected.iter().any(|of_band| of_band.against_black);
     }

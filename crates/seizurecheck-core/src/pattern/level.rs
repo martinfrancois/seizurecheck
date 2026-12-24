@@ -132,6 +132,35 @@ impl Levels {
         self.any_peer_diverge
     }
 
+    /// Prepares row state for `row` once before per-column [`Self::of_in_row`] /
+    /// [`Self::skip_in_row`] calls.
+    #[inline]
+    pub(crate) fn begin_row(&mut self, row: usize) {
+        self.advance(row);
+    }
+
+    /// Like [`Self::of`], assuming [`Self::begin_row`] was already called for `row`.
+    #[inline]
+    pub(crate) fn of_in_row(
+        &mut self,
+        luminance: &[u32],
+        map: &[MapPixel],
+        here: MapPixel,
+        column: usize,
+        row: usize,
+    ) -> u32 {
+        debug_assert_eq!(self.row, row);
+        let level = self.stripe_level(luminance, map, here, column, row);
+        self.rows[1][column] = level;
+        level
+    }
+
+    /// Like [`Self::skip`], assuming [`Self::begin_row`] was already called for `row`.
+    #[inline]
+    pub(crate) fn skip_in_row(&mut self, column: usize) {
+        self.rows[1][column] = NO_LEVEL;
+    }
+
     /// The level of the stripe of the pixel `here` at `column` and `row` of the frame whose map is
     /// `map` and luminance `luminance`, or [`NO_LEVEL`]. The pixels of the band must come in
     /// order, each once.
@@ -176,6 +205,77 @@ impl Levels {
         }
     }
 
+    /// Horizontal (`Direction::Rows`) fast path for [`Self::stripe_level`] with direct
+    /// contiguous row indexing and slice summation.
+    fn stripe_level_rows(
+        &mut self,
+        luminance: &[u32],
+        map: &[MapPixel],
+        here: MapPixel,
+        column: usize,
+        row: usize,
+    ) -> u32 {
+        let width = self.width;
+        let row_base = row * width;
+        if here.to_start > 0 && column > 0 {
+            let level = self.rows[1][column - 1];
+            if level != NO_LEVEL {
+                let back = map[row_base + column - 1];
+                if back.primary() == 0
+                    && back.light() == here.light()
+                    && back.to_start + 1 == here.to_start
+                    && back.to_end == here.to_end + 1
+                {
+                    return level;
+                }
+            }
+        }
+        let ts = usize::from(here.to_start);
+        let te = usize::from(here.to_end);
+        if row >= self.height || column < ts || column + te >= width {
+            return NO_LEVEL;
+        }
+        let first = row_base + column - ts;
+        let last = row_base + column + te;
+        if here.stripe_width() == 0 {
+            if column == 0 || column + 1 >= width {
+                return NO_LEVEL;
+            }
+            let a = luminance[row_base + column - 1];
+            let b = luminance[row_base + column + 1];
+            let darker = a.min(b);
+            let brighter = a.max(b);
+            let reached = self.critical.is_reached(darker, brighter);
+            if darker >= self.peer_cutoff
+                && self
+                    .peer_critical
+                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
+            {
+                self.any_peer_diverge = true;
+            }
+            return if reached { NO_LEVEL } else { luminance[first] };
+        }
+        if here.stripe_width() == 1 {
+            let a = luminance[first];
+            let b = luminance[last];
+            let darker = a.min(b);
+            let brighter = a.max(b);
+            let reached = self.critical.is_reached(darker, brighter);
+            if darker >= self.peer_cutoff
+                && self
+                    .peer_critical
+                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
+            {
+                self.any_peer_diverge = true;
+            }
+            return if reached { NO_LEVEL } else { a.midpoint(b) };
+        }
+        let trim = usize::from(TRIM);
+        let slice = &luminance[first + trim..=last - trim];
+        let sum: u64 = slice.iter().map(|&v| u64::from(v)).sum();
+        mean_u32(sum, slice.len())
+    }
+
     /// The level of [`Self::of`], from the pixel one sample back along the line where it lies on
     /// the same stripe, else from the stripe's samples.
     fn stripe_level(
@@ -191,6 +291,9 @@ impl Levels {
             return NO_LEVEL;
         }
         let direction = here.primary();
+        if direction == 0 {
+            return self.stripe_level_rows(luminance, map, here, column, row);
+        }
         let (across, down) = DIRECTIONS[direction].along();
         if here.to_start > 0
             && let (Some(back_column), Some(back_row)) = (

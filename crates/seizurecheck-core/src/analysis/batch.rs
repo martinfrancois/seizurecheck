@@ -18,15 +18,16 @@ use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, detec
 use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_pixels};
 use crate::bands::BAND_ROWS;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
-use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded};
+use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded, TwinDepScratch};
 use crate::flash::detection::{
-    Direction, ExtremaSliceMut, count_directions, detect_short_turns, pack_flags_64,
+    Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
+    pack_flags_64,
 };
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
 use crate::frame::{Frame, Timestamp};
-use crate::photometry::RedTest;
+use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, RedTest};
 use crate::rule_set::{COUNTING_WINDOW, CriticalDifference, LuminanceTransition};
 
 /// Maximum number of consecutive frames grouped into one band-persistent batch.
@@ -67,6 +68,23 @@ struct BatchWorkerScratch {
     changed_masks: Vec<u64>,
     tr_masks_long: Vec<u64>,
     tr_masks_short: Vec<u64>,
+    // SoA + compact-bitset scratch for 64-pixel-aligned 8-bit SDR fast path.
+    soa_r: [Vec<u8>; 3],
+    soa_g: [Vec<u8>; 3],
+    soa_b: [Vec<u8>; 3],
+    red_bits_ring: [Vec<u64>; 3],
+    beyond_cache: red::BeyondCache,
+    light_changed_masks: Vec<u64>,
+    sc_single_masks: Vec<u64>,
+    sc_multi_masks: Vec<u64>,
+    sc_toward_masks: Vec<u64>,
+    tr_rise_long: Vec<u64>,
+    tr_fall_long: Vec<u64>,
+    tr_rise_short: Vec<u64>,
+    tr_fall_short: Vec<u64>,
+    red_rise: Vec<Vec<u64>>,
+    red_fall: Vec<Vec<u64>>,
+    dep_scratch: TwinDepScratch,
 }
 
 #[expect(
@@ -82,6 +100,7 @@ struct BatchBandFrameOut {
     deferred_red_w0: usize,
     deferred_red_bits: Vec<u64>,
     same_lum: bool,
+    block_changed: [u64; 4],
     det_any: [bool; 2],
     det_gradual: bool,
     red_detected: Vec<red::Detected>,
@@ -117,6 +136,7 @@ struct BatchBandJob<'a> {
     band: usize,
     len: usize,
     lum_outs: Vec<&'a mut [u32]>,
+    lum_q_outs: Vec<&'a mut [i16]>,
     block_outs: Vec<&'a mut [(u32, u32)]>,
     code_tail_outs: Vec<&'a mut [[u8; 3]]>,
     red_tail_outs: Vec<&'a mut [bool]>,
@@ -721,6 +741,7 @@ impl Analyzer {
 
     #[expect(
         clippy::too_many_lines,
+        clippy::similar_names,
         reason = "band-persistent multi-frame parallel kernel followed by ordered per-frame commits"
     )]
     fn run_band_batch(
@@ -844,13 +865,68 @@ impl Analyzer {
         }
 
         // Prepare metadata and per-band mutable handles.
+        let (classes_8, sc_clamp_low, sc_lut, red_175x_prefilter, table_max) = {
+            let photometer = &self.photometries[0].photometer;
+            let t256: &[u32; 256] = photometer
+                .table()
+                .try_into()
+                .expect("8-bit fast own photometry");
+            let classes = red::light_classes_8(t256).expect("8-bit table has classes");
+            let clamp = match red::class_clamp_8(&classes) {
+                Some((lo, 255)) => Some(lo),
+                _ => None,
+            };
+            let lut = red::SingleChannelLut::new(t256);
+            let prefilter = photometer.can_use_red_175x_prefilter();
+            let tmax = t256.iter().copied().max().unwrap_or(0);
+            (classes, clamp, lut, prefilter, tmax)
+        };
+        let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
+        let deferred_red_photo = self.lazy_red_share.as_ref().map(|l| l.photometry);
+        let has_sampled_red = self
+            .red_detections
+            .iter()
+            .enumerate()
+            .any(|(ri, r)| deferred_red != Some(ri) && r.gradual.is_none());
+        let use_soa_bits = width.is_multiple_of(64)
+            && BAND_ROWS == 16
+            && table_max < (255_u32 << 16)
+            && sc_clamp_low.is_some()
+            && self.red_detections.iter().enumerate().all(|(ri, r)| {
+                deferred_red == Some(ri)
+                    || matches!(r.gradual, Some(GradualRed::SingleChannel(_)))
+                    || (r.gradual.is_none()
+                        && r.distance.numerator == 1
+                        && r.distance.denominator == 5
+                        && r.distance.comparison == crate::rule_set::Comparison::MoreThan)
+            })
+            && self
+                .countings
+                .iter()
+                .all(|c| !c.counter.is_bitsliced() && c.counter.is_packed_direct_only());
+        #[cfg(test)]
+        {
+            self.used_soa_bits_band_batch |= use_soa_bits;
+        }
+
+        let mut lum_q_outs: Vec<Vec<i16>> = if use_soa_bits {
+            (0..k)
+                .map(|_| self.photometries[0].take_lum_q_buffer())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let prev_frame_0: Option<Arc<Frame>> = self
+            .last_batch_frame
+            .as_ref()
+            .filter(|(num, _)| *num == prev_num)
+            .map(|(_, f)| Arc::clone(f));
+
         let photometer = &self.photometries[0].photometer;
         let table_256: &[u32; 256] = photometer
             .table()
             .try_into()
             .expect("8-bit fast own photometry");
-        let classes_8 = red::light_classes_8(table_256).expect("8-bit table has classes");
-
         let red_distances: Vec<_> = self.red_detections.iter().map(|r| r.distance).collect();
         let red_is_gradual: Vec<bool> = self
             .red_detections
@@ -885,6 +961,10 @@ impl Analyzer {
             .iter_mut()
             .map(|buf| self.bands.of_mut(buf))
             .collect();
+        let mut lum_q_iters: Vec<_> = lum_q_outs
+            .iter_mut()
+            .map(|buf| self.bands.of_mut(buf))
+            .collect();
         let mut block_iters: Vec<_> = block_outs
             .iter_mut()
             .map(|buf| buf.chunks_mut(block_cols))
@@ -910,12 +990,14 @@ impl Analyzer {
             .detections
             .get_disjoint_mut([plan.long_det, plan.short_det])
             .expect("distinct long and short detectors");
-        let mut extrema_iter = long_stage.extrema.bands_mut(&self.bands);
+        let mut extrema_iter = if use_soa_bits {
+            long_stage.extrema.bands_mut_q(&self.bands)
+        } else {
+            long_stage.extrema.bands_mut(&self.bands)
+        };
         let mut final_long_tr_iter = self.bands.of_mut(&mut long_stage.transitions);
         let mut final_short_tr_iter = self.bands.of_mut(&mut short_stage.transitions);
 
-        let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
-        let deferred_red_photo = self.lazy_red_share.as_ref().map(|l| l.photometry);
         let mut red_tr_iters = Vec::with_capacity(num_reds);
         let mut red_state_iters = Vec::with_capacity(num_reds);
         for (ri, r) in self.red_detections.iter_mut().enumerate() {
@@ -967,6 +1049,10 @@ impl Analyzer {
                 .iter_mut()
                 .map(|it| it.next().expect("band exists"))
                 .collect();
+            let lum_q_slices: Vec<_> = lum_q_iters
+                .iter_mut()
+                .map(|it| it.next().expect("band exists"))
+                .collect();
             let block_slices: Vec<_> = block_iters
                 .iter_mut()
                 .map(|it| it.next().expect("band exists"))
@@ -1013,6 +1099,7 @@ impl Analyzer {
                 band,
                 len,
                 lum_outs: lum_slices,
+                lum_q_outs: lum_q_slices,
                 block_outs: block_slices,
                 code_tail_outs: code_tail_slices,
                 red_tail_outs: red_tail_slices,
@@ -1047,6 +1134,8 @@ impl Analyzer {
         let need_near_area_ref = &plan.need_near_area;
         let samples_ref = self.samples.as_deref();
         let sample_photo_read = self.lit_areas.iter().any(|area| area.photometry == 0);
+        let sc_lut_ref = &sc_lut;
+        let prev_frame_0_ref = prev_frame_0.as_deref();
 
         let band_results = self.bands.run_scratch_fine(
             jobs,
@@ -1064,6 +1153,685 @@ impl Analyzer {
                 } else {
                     rows
                 };
+
+                if use_soa_bits {
+                    const LUM_CUTOFF_160: u32 = 160 * LUMINANCE_UNITS_PER_CD_M2;
+                    let clamp_low = sc_clamp_low.expect("use_soa_bits implies sc_clamp_low");
+                    for slot in 0..3 {
+                        scratch.soa_r[slot].resize(len, 0);
+                        scratch.soa_g[slot].resize(len, 0);
+                        scratch.soa_b[slot].resize(len, 0);
+                        scratch.red_bits_ring[slot].resize(band_blocks, 0);
+                    }
+                    scratch.changed_masks.resize(band_blocks, 0);
+                    scratch.light_changed_masks.resize(band_blocks, 0);
+                    scratch.sc_single_masks.resize(band_blocks, 0);
+                    scratch.sc_multi_masks.resize(band_blocks, 0);
+                    scratch.sc_toward_masks.resize(band_blocks, 0);
+                    scratch.tr_rise_long.resize(band_blocks, 0);
+                    scratch.tr_fall_long.resize(band_blocks, 0);
+                    scratch.tr_rise_short.resize(band_blocks, 0);
+                    scratch.tr_fall_short.resize(band_blocks, 0);
+                    if scratch.red_rise.len() < num_reds {
+                        scratch.red_rise.resize_with(num_reds, Vec::new);
+                        scratch.red_fall.resize_with(num_reds, Vec::new);
+                    }
+                    for ri in 0..num_reds {
+                        scratch.red_rise[ri].resize(band_blocks, 0);
+                        scratch.red_fall[ri].resize(band_blocks, 0);
+                    }
+                    // Hydrate pre-batch `prev` into slot 1 (and `older` into slot 0 when needed).
+                    {
+                        let pre_c = &pre_prev_code_ref[first..][..len];
+                        let pr = &mut scratch.soa_r[1][..len];
+                        let pg = &mut scratch.soa_g[1][..len];
+                        let pb = &mut scratch.soa_b[1][..len];
+                        for (i, &[r, g, b]) in pre_c.iter().enumerate() {
+                            pr[i] = r;
+                            pg[i] = g;
+                            pb[i] = b;
+                        }
+                        if pre_prev_band_red_ref[band] {
+                            pack_bools_into_bits(
+                                &pre_prev_red_ref[first..][..len],
+                                &mut scratch.red_bits_ring[1][..band_blocks],
+                            );
+                        } else {
+                            scratch.red_bits_ring[1][..band_blocks].fill(0);
+                        }
+                    }
+                    if has_sampled_red {
+                        let pre_o = &pre_older_code_ref[first..][..len];
+                        let or = &mut scratch.soa_r[0][..len];
+                        let og = &mut scratch.soa_g[0][..len];
+                        let ob = &mut scratch.soa_b[0][..len];
+                        for (i, &[r, g, b]) in pre_o.iter().enumerate() {
+                            or[i] = r;
+                            og[i] = g;
+                            ob[i] = b;
+                        }
+                        if pre_older_band_red_ref[band] {
+                            pack_bools_into_bits(
+                                &pre_older_red_ref[first..][..len],
+                                &mut scratch.red_bits_ring[0][..band_blocks],
+                            );
+                        } else {
+                            scratch.red_bits_ring[0][..band_blocks].fill(0);
+                        }
+                    }
+
+                    let mut red_any_ring = [
+                        pre_older_band_red_ref[band],
+                        pre_prev_band_red_ref[band],
+                        false,
+                    ];
+                    let band_px_w0 = first >> 6;
+                    let band_px_w_len = if len == 0 {
+                        0
+                    } else {
+                        ((first + len - 1) >> 6) - band_px_w0 + 1
+                    };
+                    let mut near_newest = job.init_near_newest;
+                    let mut frame_outs = Vec::with_capacity(k);
+                    let wpr = width / 64;
+
+                    for f in 0..k {
+                        let fp = &plan_frames[f];
+                        let number = fp.number;
+                        let is_last = f + 1 == k;
+                        let frame = &batch[f].0;
+                        let prev_frame_opt: Option<&Frame> = if f == 0 {
+                            prev_frame_0_ref
+                        } else {
+                            Some(&batch[f - 1].0)
+                        };
+                        let now_slot = (f + 2) % 3;
+                        let prev_slot = (f + 1) % 3;
+                        let older_slot = f % 3;
+                        let prev_band_red = red_any_ring[prev_slot];
+                        let (now_r_all, prev_r_all, older_r_all) =
+                            split_ring_3(&mut scratch.soa_r, now_slot, prev_slot, older_slot);
+                        let (now_g_all, prev_g_all, older_g_all) =
+                            split_ring_3(&mut scratch.soa_g, now_slot, prev_slot, older_slot);
+                        let (now_b_all, prev_b_all, older_b_all) =
+                            split_ring_3(&mut scratch.soa_b, now_slot, prev_slot, older_slot);
+                        let (now_red_all, prev_red_all, older_red_all) = split_ring_3(
+                            &mut scratch.red_bits_ring,
+                            now_slot,
+                            prev_slot,
+                            older_slot,
+                        );
+
+                        let (lum_now_slice, lum_prev_slice, lum_older_slice): (
+                            &mut [u32],
+                            &[u32],
+                            &[u32],
+                        ) = if f == 0 {
+                            (
+                                &mut *job.lum_outs[0],
+                                &pre_prev_lum_ref[first..][..len],
+                                &pre_older_lum_ref[first..][..len],
+                            )
+                        } else if f == 1 {
+                            let (prev_part, now_part) = job.lum_outs.split_at_mut(1);
+                            (
+                                &mut *now_part[0],
+                                &*prev_part[0],
+                                &pre_prev_lum_ref[first..][..len],
+                            )
+                        } else {
+                            let (earlier_part, now_part) = job.lum_outs.split_at_mut(f);
+                            (
+                                &mut *now_part[0],
+                                &*earlier_part[f - 1],
+                                &*earlier_part[f - 2],
+                            )
+                        };
+                        let lum_older_eff = if fp.lum_from == number - 1 {
+                            lum_prev_slice
+                        } else {
+                            lum_older_slice
+                        };
+                        let (prev_lum_q_opt, lum_q_now_slice): (Option<&[i16]>, &mut [i16]) =
+                            if f > 0 {
+                                let (before, after) = job.lum_q_outs.split_at_mut(f);
+                                (Some(&*before[f - 1]), &mut *after[0])
+                            } else {
+                                (None, &mut *job.lum_q_outs[0])
+                            };
+
+                        let block_row = &mut *job.block_outs[f];
+                        block_row.fill((u32::MAX, 0));
+
+                        let mut band_same_code = true;
+                        let mut band_any_red = false;
+                        let mut band_deferred_red_pop = 0_u32;
+                        let mut band_deferred_red_bits: Vec<u64> = Vec::new();
+                        let mut band_same_lum = true;
+                        let mut block_changed = [0_u64; 4];
+                        let mut long_any = false;
+                        let mut long_gradual = false;
+                        let mut short_any = false;
+                        let mut red_detected = vec![red::Detected::default(); num_reds];
+
+                        let mut row_off = 0_usize;
+                        while row_off < rows {
+                            let strip_rows = sub_rows.min(rows - row_off);
+                            let off = row_off * width;
+                            let slen = strip_rows * width;
+                            let blk_off = off / 64;
+                            let sblocks = slen / 64;
+
+                            let now_r = &mut now_r_all[off..off + slen];
+                            let now_g = &mut now_g_all[off..off + slen];
+                            let now_b = &mut now_b_all[off..off + slen];
+                            let prev_r = &prev_r_all[off..off + slen];
+                            let prev_g = &prev_g_all[off..off + slen];
+                            let prev_b = &prev_b_all[off..off + slen];
+                            let older_r = &older_r_all[off..off + slen];
+                            let older_g = &older_g_all[off..off + slen];
+                            let older_b = &older_b_all[off..off + slen];
+
+                            let s_changed = &mut scratch.changed_masks[blk_off..blk_off + sblocks];
+                            let s_light =
+                                &mut scratch.light_changed_masks[blk_off..blk_off + sblocks];
+                            let s_single = &mut scratch.sc_single_masks[blk_off..blk_off + sblocks];
+                            let s_multi = &mut scratch.sc_multi_masks[blk_off..blk_off + sblocks];
+                            let s_toward = &mut scratch.sc_toward_masks[blk_off..blk_off + sblocks];
+
+                            let (any_diff, any_light_diff) = if let Some(pf) = prev_frame_opt
+                                && let Some(res) =
+                                    crate::conversion::rgb_soa_and_masks_band_8_ycbcr_diff(
+                                        frame,
+                                        pf,
+                                        first_row + row_off,
+                                        prev_r,
+                                        prev_g,
+                                        prev_b,
+                                        now_r,
+                                        now_g,
+                                        now_b,
+                                        sc_clamp_low,
+                                        s_changed,
+                                        s_light,
+                                        s_single,
+                                        s_multi,
+                                        s_toward,
+                                    )
+                            {
+                                res
+                            } else {
+                                crate::conversion::rgb_band_into_8_soa(
+                                    frame,
+                                    first_row + row_off,
+                                    now_r,
+                                    now_g,
+                                    now_b,
+                                );
+                                super::batch_all6::build_changed_and_sc_masks_8_soa(
+                                    prev_r,
+                                    prev_g,
+                                    prev_b,
+                                    now_r,
+                                    now_g,
+                                    now_b,
+                                    sc_clamp_low,
+                                    s_changed,
+                                    s_light,
+                                    s_single,
+                                    s_multi,
+                                    s_toward,
+                                )
+                            };
+                            let s_same_code = any_diff == 0;
+                            let s_same_light = any_light_diff == 0;
+                            band_same_code &= s_same_code;
+
+                            if f >= tail_start {
+                                let dst = &mut job.code_tail_outs[f - tail_start][off..off + slen];
+                                for i in 0..slen {
+                                    dst[i] = [now_r[i], now_g[i], now_b[i]];
+                                }
+                            }
+
+                            let s_now_lum = &mut lum_now_slice[off..off + slen];
+                            let s_prev_lum = &lum_prev_slice[off..off + slen];
+                            let s_older_lum = &lum_older_eff[off..off + slen];
+                            let s_now_lum_q = &mut lum_q_now_slice[off..off + slen];
+                            let s_prev_lum_q = prev_lum_q_opt.map(|p| &p[off..off + slen]);
+                            let s_now_red = &mut now_red_all[blk_off..blk_off + sblocks];
+                            let s_prev_red = &prev_red_all[blk_off..blk_off + sblocks];
+                            let s_older_red = &older_red_all[blk_off..blk_off + sblocks];
+
+                            let (s_max_lum, s_any_red, s_same_lum) = if s_same_light {
+                                s_now_lum.copy_from_slice(s_prev_lum);
+                                if let Some(plq) = s_prev_lum_q {
+                                    s_now_lum_q.copy_from_slice(plq);
+                                } else {
+                                    crate::pattern::quantize_row(s_now_lum, s_now_lum_q);
+                                }
+                                let s_any_r = if prev_band_red {
+                                    s_now_red.copy_from_slice(s_prev_red);
+                                    s_now_red.iter().any(|&w| w != 0)
+                                } else {
+                                    s_now_red.fill(0);
+                                    false
+                                };
+                                let mut smax = 0_u32;
+                                for lum_row in s_now_lum.chunks_exact(width) {
+                                    for (slot, chunk) in
+                                        block_row.iter_mut().zip(lum_row.as_chunks::<BAND_ROWS>().0)
+                                    {
+                                        let mut blo = slot.0;
+                                        let mut bhi = slot.1;
+                                        for &l in chunk {
+                                            blo = blo.min(l);
+                                            bhi = bhi.max(l);
+                                        }
+                                        smax = smax.max(bhi);
+                                        *slot = (blo, bhi);
+                                    }
+                                }
+                                (smax, s_any_r, true)
+                            } else {
+                                photometer
+                                    .measure_strip_own_8_with_blocks_bits_soa(
+                                        red_175x_prefilter,
+                                        now_r,
+                                        now_g,
+                                        now_b,
+                                        width,
+                                        s_light,
+                                        s_now_lum,
+                                        s_now_lum_q,
+                                        s_now_red,
+                                        block_row,
+                                        s_prev_lum,
+                                        s_prev_lum_q,
+                                        s_prev_red,
+                                        prev_band_red,
+                                    )
+                                    .expect("fast 8-bit own SoA photometry")
+                            };
+                            band_any_red |= s_any_red;
+                            band_same_lum &= s_same_lum;
+
+                            if !s_same_light && block_cols <= 256 {
+                                for w in 0..wpr {
+                                    let mut m = 0_u64;
+                                    for r in 0..strip_rows {
+                                        m |= s_light[r * wpr + w];
+                                    }
+                                    if m != 0 {
+                                        let base_bx = w * 4;
+                                        let mut bits = 0_u64;
+                                        if (m & 0x0000_0000_0000_FFFF) != 0 {
+                                            bits |= 1_u64 << 0;
+                                        }
+                                        if (m & 0x0000_0000_FFFF_0000) != 0 {
+                                            bits |= 1_u64 << 1;
+                                        }
+                                        if (m & 0x0000_FFFF_0000_0000) != 0 {
+                                            bits |= 1_u64 << 2;
+                                        }
+                                        if (m & 0xFFFF_0000_0000_0000) != 0 {
+                                            bits |= 1_u64 << 3;
+                                        }
+                                        block_changed[base_bx >> 6] |= bits << (base_bx & 63);
+                                    }
+                                }
+                            }
+
+                            if f >= tail_start {
+                                let dst = &mut job.red_tail_outs[f - tail_start][off..off + slen];
+                                if s_any_red {
+                                    unpack_bits_into_bools(s_now_red, dst);
+                                } else {
+                                    dst.fill(false);
+                                }
+                            }
+                            if deferred_red_photo == Some(0) && s_any_red {
+                                let mut strip_pop = 0_u32;
+                                for &w in s_now_red.iter() {
+                                    strip_pop += w.count_ones();
+                                }
+                                if strip_pop != 0 {
+                                    if band_deferred_red_bits.is_empty() {
+                                        band_deferred_red_bits.resize(band_px_w_len, 0);
+                                    }
+                                    band_deferred_red_bits[blk_off..blk_off + sblocks]
+                                        .copy_from_slice(s_now_red);
+                                    band_deferred_red_pop += strip_pop;
+                                }
+                            }
+
+                            // Red detectors (`SingleChannel`, `Sampled` > 1/5 SoA bitsets, or `Deferred`).
+                            for ri in 0..num_reds {
+                                let rr = &mut scratch.red_rise[ri][blk_off..blk_off + sblocks];
+                                let rf = &mut scratch.red_fall[ri][blk_off..blk_off + sblocks];
+                                rr.fill(0);
+                                rf.fill(0);
+                                match &mut job.reds[ri].1 {
+                                    BatchRedSlice::Deferred => {}
+                                    BatchRedSlice::SingleChannel { legs, active } => {
+                                        if s_same_light {
+                                            continue;
+                                        }
+                                        let no_red_either = !s_any_red && !prev_band_red;
+                                        let any = red::detect_single_channel_8_with_masks_soa(
+                                            number,
+                                            &mut legs[off..off + slen],
+                                            &mut active[blk_off..blk_off + sblocks],
+                                            prev_r,
+                                            prev_g,
+                                            prev_b,
+                                            now_r,
+                                            now_g,
+                                            now_b,
+                                            s_prev_red,
+                                            s_now_red,
+                                            RedShares {
+                                                photometer,
+                                                test: RedTest::Own,
+                                            },
+                                            &classes_8,
+                                            clamp_low,
+                                            0,
+                                            sc_lut_ref,
+                                            no_red_either,
+                                            red_distances_ref[ri],
+                                            s_single,
+                                            s_multi,
+                                            s_toward,
+                                            rr,
+                                            rf,
+                                        );
+                                        red_detected[ri].any |= any;
+                                    }
+                                    BatchRedSlice::Sampled => {
+                                        if s_same_code {
+                                            continue;
+                                        }
+                                        let use_older = fp.red_froms[ri] < number - 1;
+                                        let earlier_any_red = prev_band_red
+                                            || (use_older && red_any_ring[older_slot]);
+                                        if s_any_red || earlier_any_red {
+                                            let earlier_codes_arr: [(&[u8], &[u8], &[u8]); 2] = [
+                                                (prev_r, prev_g, prev_b),
+                                                (older_r, older_g, older_b),
+                                            ];
+                                            let earlier_reds_arr: [&[u64]; 2] =
+                                                [s_prev_red, s_older_red];
+                                            let n_earlier = if use_older { 2 } else { 1 };
+                                            let found = red::detect_sampled_fifth_8_soa(
+                                                now_r,
+                                                now_g,
+                                                now_b,
+                                                s_now_red,
+                                                &earlier_codes_arr[..n_earlier],
+                                                &earlier_reds_arr[..n_earlier],
+                                                Some(s_changed),
+                                                photometer,
+                                                red_distances_ref[ri],
+                                                &mut scratch.beyond_cache,
+                                                rr,
+                                                rf,
+                                            );
+                                            red_detected[ri].any |= found.any;
+                                            red_detected[ri].against_black |= found.against_black;
+                                        }
+                                    }
+                                    BatchRedSlice::RedShare8 { .. } => {
+                                        unreachable!("checked in use_soa_bits")
+                                    }
+                                }
+                            }
+
+                            // Luminance detectors (`long` + `short`) via compact 2-bit bitsets.
+                            let rl = &mut scratch.tr_rise_long[blk_off..blk_off + sblocks];
+                            let fl = &mut scratch.tr_fall_long[blk_off..blk_off + sblocks];
+                            let rs = &mut scratch.tr_rise_short[blk_off..blk_off + sblocks];
+                            let fs = &mut scratch.tr_fall_short[blk_off..blk_off + sblocks];
+                            if s_same_light {
+                                rl.fill(0);
+                                fl.fill(0);
+                                rs.fill(0);
+                                fs.fill(0);
+                            } else {
+                                let (ev_long, ev_grad, ev_short) = detect_short_turns_bits(
+                                    job.extrema.sub(off, off + slen),
+                                    [rl, rs],
+                                    [fl, fs],
+                                    s_older_lum,
+                                    s_prev_lum,
+                                    s_now_lum,
+                                    Some(s_now_lum_q),
+                                    Some(s_light),
+                                    s_max_lum < LUM_CUTOFF_160,
+                                    !long_gradual,
+                                );
+                                long_any |= ev_long;
+                                long_gradual |= ev_grad;
+                                short_any |= ev_short;
+                            }
+
+                            row_off += strip_rows;
+                        }
+
+                        red_any_ring[now_slot] = band_any_red;
+
+                        if is_last {
+                            let clear_long =
+                                prev_long_band_any_ref.get(band).copied().unwrap_or(true);
+                            if clear_long {
+                                job.final_long_tr.fill(None);
+                            }
+                            if long_any {
+                                unpack_bits_into_dirs(
+                                    &scratch.tr_rise_long[..band_blocks],
+                                    &scratch.tr_fall_long[..band_blocks],
+                                    job.final_long_tr,
+                                );
+                            }
+                            let clear_short =
+                                prev_short_band_any_ref.get(band).copied().unwrap_or(true);
+                            if clear_short {
+                                job.final_short_tr.fill(None);
+                            }
+                            if short_any {
+                                unpack_bits_into_dirs(
+                                    &scratch.tr_rise_short[..band_blocks],
+                                    &scratch.tr_fall_short[..band_blocks],
+                                    job.final_short_tr,
+                                );
+                            }
+                            for ri in 0..num_reds {
+                                let clear_r = prev_red_band_any_ref[ri]
+                                    .get(band)
+                                    .copied()
+                                    .unwrap_or(true);
+                                if clear_r {
+                                    job.reds[ri].0.fill(None);
+                                }
+                                if red_detected[ri].any {
+                                    unpack_bits_into_dirs(
+                                        &scratch.red_rise[ri][..band_blocks],
+                                        &scratch.red_fall[ri][..band_blocks],
+                                        job.reds[ri].0,
+                                    );
+                                }
+                            }
+                        }
+
+                        let mut min_lum = u32::MAX;
+                        let mut max_lum = 0_u32;
+                        for &(blo, bhi) in block_row.iter() {
+                            min_lum = min_lum.min(blo);
+                            max_lum = max_lum.max(bhi);
+                        }
+
+                        let mut red_counts = vec![[0_usize; 2]; num_reds];
+                        let mut sparse_red = vec![Vec::new(); num_reds];
+                        for ri in 0..num_reds {
+                            if !red_detected[ri].any {
+                                continue;
+                            }
+                            let rr = &scratch.red_rise[ri][..band_blocks];
+                            let rf = &scratch.red_fall[ri][..band_blocks];
+                            if red_needs_count[ri] {
+                                let mut r_c = 0_usize;
+                                let mut f_c = 0_usize;
+                                for (&rw, &fw) in rr.iter().zip(rf) {
+                                    r_c += rw.count_ones() as usize;
+                                    f_c += fw.count_ones() as usize;
+                                }
+                                red_counts[ri] = [r_c, f_c];
+                            }
+                            if !is_last
+                                && red_is_gradual_ref[ri]
+                                && let BatchRedSlice::SingleChannel { legs, .. } = &job.reds[ri].1
+                            {
+                                let events = &mut sparse_red[ri];
+                                for (blk_i, (&rw, &fw)) in rr.iter().zip(rf).enumerate() {
+                                    let mut w = rw | fw;
+                                    if w == 0 {
+                                        continue;
+                                    }
+                                    let base = blk_i * 64;
+                                    while w != 0 {
+                                        let off = w.trailing_zeros() as usize;
+                                        w &= w - 1;
+                                        let i = base + off;
+                                        let direction = if ((rw >> off) & 1) != 0 {
+                                            Direction::Rising
+                                        } else {
+                                            Direction::Falling
+                                        };
+                                        events.push(SparseRedEvent {
+                                            pixel: first + i,
+                                            direction,
+                                            origin_frame: legs[i].origin_frame(),
+                                            continuous_from: legs[i].continuous_from(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+
+                        let rec_plan =
+                            BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
+                        let mut count_recorded = Vec::with_capacity(num_counts);
+                        let mut near_areas = vec![None; num_counts];
+                        for (ci, ring) in job.counts.iter_mut().enumerate() {
+                            let (has_tr, rise_bits, fall_bits): (bool, &[u64], &[u64]) =
+                                match count_detections_ref[ci] {
+                                    Detection::Luminance(di) if di == long_det_id => (
+                                        long_any,
+                                        &scratch.tr_rise_long[..band_blocks],
+                                        &scratch.tr_fall_long[..band_blocks],
+                                    ),
+                                    Detection::Luminance(di) if di == short_det_id => (
+                                        short_any,
+                                        &scratch.tr_rise_short[..band_blocks],
+                                        &scratch.tr_fall_short[..band_blocks],
+                                    ),
+                                    Detection::Red(ri) => (
+                                        red_detected[ri].any,
+                                        &scratch.red_rise[ri][..band_blocks],
+                                        &scratch.red_fall[ri][..band_blocks],
+                                    ),
+                                    Detection::Luminance(_) => unreachable!(),
+                                };
+                            let rec = if has_tr {
+                                let mut slot = None;
+                                ring.record_bits_into_nz(
+                                    rise_bits,
+                                    fall_bits,
+                                    None,
+                                    rec_plan,
+                                    &mut slot,
+                                    &mut scratch.dep_scratch,
+                                );
+                                if let Some(ref r) = slot
+                                    && let Some(np) = near_place
+                                    && lum_count_flags_ref[ci]
+                                {
+                                    near_newest[ci] = near_newest[ci].max(r.newest_at(np));
+                                }
+                                slot
+                            } else {
+                                None
+                            };
+                            if !is_last
+                                && need_near_area_ref[ci][f]
+                                && let Some(np) = near_place
+                                && near_newest[ci] >= fp.window_from
+                            {
+                                near_areas[ci] =
+                                    Some(ring.area_of(np, fp.window_from, width, first_row));
+                            }
+                            count_recorded.push(rec);
+                        }
+
+                        let mut cells = [None, None];
+                        if long_any && links_moving[long_det_id] {
+                            let mut c = BandCells::empty(width, rows, cell_side(width, height));
+                            c.add_bits_nz(
+                                width,
+                                0..rows,
+                                &scratch.tr_rise_long[..band_blocks],
+                                &scratch.tr_fall_long[..band_blocks],
+                                None,
+                            );
+                            cells[long_det_id] = Some(c);
+                        }
+                        if short_any && links_moving[short_det_id] {
+                            let mut c = BandCells::empty(width, rows, cell_side(width, height));
+                            c.add_bits_nz(
+                                width,
+                                0..rows,
+                                &scratch.tr_rise_short[..band_blocks],
+                                &scratch.tr_fall_short[..band_blocks],
+                                None,
+                            );
+                            cells[short_det_id] = Some(c);
+                        }
+
+                        let sample_lum = if sample_photo_read && !band_samples.is_empty() {
+                            band_samples
+                                .iter()
+                                .map(|&(px, _)| lum_now_slice[px])
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                        let mut det_any = [false; 2];
+                        det_any[long_det_id] = long_any;
+                        det_any[short_det_id] = short_any;
+                        frame_outs.push(BatchBandFrameOut {
+                            same_code: band_same_code,
+                            min_lum,
+                            max_lum,
+                            any_red: band_any_red,
+                            deferred_red_popcount: band_deferred_red_pop,
+                            deferred_red_w0: band_px_w0,
+                            deferred_red_bits: band_deferred_red_bits,
+                            same_lum: band_same_lum,
+                            block_changed,
+                            det_any,
+                            det_gradual: long_gradual,
+                            red_detected,
+                            red_counts,
+                            count_recorded,
+                            near_areas,
+                            cells,
+                            sample_lum,
+                            sparse_red,
+                        });
+                    }
+
+                    return BatchBandOut { frames: frame_outs };
+                }
 
                 // Size per-worker reusable scratch buffers (all L2-resident).
                 for slot in &mut scratch.code_ring {
@@ -1682,6 +2450,7 @@ impl Analyzer {
                         deferred_red_w0: band_px_w0,
                         deferred_red_bits: band_deferred_red_bits,
                         same_lum: band_same_lum,
+                        block_changed: [0; 4],
                         det_any,
                         det_gradual: long_gradual,
                         red_detected,
@@ -1709,6 +2478,8 @@ impl Analyzer {
 
         // Wrap output planes in Arcs.
         let lum_arcs: Vec<Arc<Vec<u32>>> = lum_outs.into_iter().map(Arc::new).collect();
+        let mut lum_q_arcs: VecDeque<Arc<Vec<i16>>> =
+            lum_q_outs.into_iter().map(Arc::new).collect();
         let block_arcs: Vec<Arc<Vec<(u32, u32)>>> = block_outs.into_iter().map(Arc::new).collect();
         let code_tail_arcs: Vec<Arc<Vec<[u8; 3]>>> =
             code_tail_outs.into_iter().map(Arc::new).collect();
@@ -1774,6 +2545,11 @@ impl Analyzer {
             let mut same_lum = true;
             let mut band_max = Vec::with_capacity(num_bands);
             let mut band_red = Vec::with_capacity(num_bands);
+            let mut frame_block_changed: Vec<[u64; 4]> = if use_soa_bits && block_cols <= 256 {
+                Vec::with_capacity(num_bands)
+            } else {
+                Vec::new()
+            };
             let mut det_band_any = [vec![false; num_bands], vec![false; num_bands]];
             let mut det_band_gradual = vec![false; num_bands];
             let mut red_band_any = vec![vec![false; num_bands]; num_reds];
@@ -1819,6 +2595,9 @@ impl Analyzer {
                 same_lum &= bo.same_lum;
                 band_max.push(bo.max_lum);
                 band_red.push(bo.any_red);
+                if use_soa_bits && block_cols <= 256 {
+                    frame_block_changed.push(bo.block_changed);
+                }
                 det_band_any[0][band_idx] = bo.det_any[0];
                 det_band_any[1][band_idx] = bo.det_any[1];
                 det_band_gradual[band_idx] = bo.det_gradual;
@@ -1933,11 +2712,37 @@ impl Analyzer {
                     }
                 }
                 if !self.unresolved {
-                    let snapshots = self.pattern_bound_snapshots();
-                    self.pattern_temporal.mark_all_changed_unless_repeat(
-                        pattern_number,
-                        self.same_code_values_as_before,
-                    );
+                    let snapshots = if let Some(q_arc) = lum_q_arcs.pop_front() {
+                        vec![super::pattern_async::BoundStageSnapshot {
+                            photometry: 0,
+                            luminance: crate::pattern::BoundPlane::Quantized {
+                                q: q_arc,
+                                frame: Arc::clone(&batch[f].0),
+                                photometer: Arc::clone(&self.photometries[0].photometer),
+                                width,
+                                height,
+                            },
+                            block_ranges: Arc::clone(&self.photometries[0].block_ranges),
+                            range: (min_lum, max_lum),
+                            repeated: same_lum,
+                            peer_index: None,
+                        }]
+                    } else {
+                        self.pattern_bound_snapshots()
+                    };
+                    if use_soa_bits && block_cols <= 256 {
+                        self.drain_completed_pattern_clean_groups();
+                        self.pattern_temporal.advance_block_changed(
+                            pattern_number,
+                            &frame_block_changed,
+                            all_same_code || same_lum,
+                        );
+                    } else {
+                        self.pattern_temporal.mark_all_changed_unless_repeat(
+                            pattern_number,
+                            self.same_code_values_as_before,
+                        );
+                    }
                     let plans = self.build_prescan_plans(&snapshots);
                     let offered_end = self
                         .offered_end
@@ -1946,8 +2751,17 @@ impl Analyzer {
                         })
                         .map(|t| i128::from(t.pts));
                     let restart = self.restart_after_newest();
+                    let needs_empty_proof = self
+                        .ledger
+                        .as_ref()
+                        .is_some_and(|l| l.needs_empty_proof_at(pattern_number));
+                    let allow_sampled = if use_soa_bits {
+                        self.should_sample_pattern_with_override(fp.timestamp, fp.next, false)
+                    } else {
+                        false
+                    };
+                    let prefer_direct_compact = use_soa_bits && self.pattern_need_clean_checkpoint;
                     if let Some(pool) = self.async_pattern.as_mut() {
-                        let needs_empty_proof = restart.is_some();
                         pool.submit(PreScanJob {
                             number: pattern_number,
                             timestamp: fp.timestamp,
@@ -1958,11 +2772,15 @@ impl Analyzer {
                             pixels: frame_px,
                             restart,
                             needs_empty_proof,
-                            allow_sampled: false,
-                            prefer_direct_compact: false,
+                            allow_sampled,
+                            prefer_direct_compact,
                         });
                     }
+                } else if let Some(q_arc) = lum_q_arcs.pop_front() {
+                    self.photometries[0].recycle_lum_q(q_arc);
                 }
+            } else if let Some(q_arc) = lum_q_arcs.pop_front() {
+                self.photometries[0].recycle_lum_q(q_arc);
             }
 
             self.track_whole_frame(number, at);
@@ -2041,11 +2859,58 @@ impl Analyzer {
                 Levels::default()
             };
             self.track_moving_flashes(&frame_levels, number, at);
+            self.last_batch_frame = Some((number, Arc::clone(&batch[f].0)));
             self.frames += 1;
             on_frame(batch_offset + f, self);
             if !self.pattern_bounds_resolved() {
+                while let Some(q_arc) = lum_q_arcs.pop_front() {
+                    self.photometries[0].recycle_lum_q(q_arc);
+                }
                 break;
             }
+        }
+    }
+}
+
+fn pack_bools_into_bits(flags: &[bool], bits: &mut [u64]) {
+    for (slot, chunk) in bits.iter_mut().zip(flags.chunks(64)) {
+        let mut word = 0_u64;
+        for (i, &flag) in chunk.iter().enumerate() {
+            if flag {
+                word |= 1_u64 << i;
+            }
+        }
+        *slot = word;
+    }
+}
+
+fn unpack_bits_into_bools(bits: &[u64], flags: &mut [bool]) {
+    flags.fill(false);
+    for (blk_i, &word) in bits.iter().enumerate() {
+        let mut w = word;
+        let base = blk_i * 64;
+        while w != 0 {
+            let off = w.trailing_zeros() as usize;
+            w &= w - 1;
+            flags[base + off] = true;
+        }
+    }
+}
+
+fn unpack_bits_into_dirs(rise: &[u64], fall: &[u64], out: &mut [Option<Direction>]) {
+    for (blk_i, (&rw, &fw)) in rise.iter().zip(fall).enumerate() {
+        let base = blk_i * 64;
+        let mut r = rw;
+        while r != 0 {
+            let off = r.trailing_zeros() as usize;
+            r &= r - 1;
+            out[base + off] = Some(Direction::Rising);
+        }
+        let mut fl = fw;
+        while fl != 0 {
+            let off = fl.trailing_zeros() as usize;
+            fl &= fl - 1;
+            out[base + off] = Some(Direction::Falling);
         }
     }
 }
@@ -2622,5 +3487,77 @@ mod tests {
             "clean 25 fps panning stream must certify without spurious pattern replay (ADR 0402)"
         );
         let _ = parallel.finish(None).expect("finish").expect("resolved");
+    }
+
+    #[test]
+    fn batch_soa_bits_ofcom_matches_single_frame_bit_exact() {
+        use crate::analysis::ParallelAnalyzer;
+        use crate::rule_set::OFCOM_ANNEX_1;
+
+        let width = 128_u32;
+        let height = 32_u32;
+        let mut frames = Vec::with_capacity(28);
+        for i in 0..28_i64 {
+            let (top, bot) = match i {
+                0..=3 => ([40, 128, 128], [40, 128, 128]),
+                4..=15 => {
+                    if i % 2 == 0 {
+                        ([230, 128, 128], [63, 102, 240])
+                    } else {
+                        ([20, 128, 128], [20, 128, 128])
+                    }
+                }
+                16..=20 => ([120, 118, 140], [120, 118, 140]),
+                _ => (
+                    [80 + u8::try_from(i).unwrap() * 3, 120, 136],
+                    [64, 128, 128],
+                ),
+            };
+            frames.push(make_yuv8_frame(width, height, i, 25, top, bot));
+        }
+
+        let mut direct = Analyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *frames[0].format(),
+        )
+        .expect("direct analyzer");
+        for f in &frames {
+            direct.push(f).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+
+        let mut parallel = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            0,
+        )
+        .expect("parallel analyzer");
+        parallel
+            .feed(|offer| {
+                for (i, frame) in frames.iter().enumerate() {
+                    offer(frame.clone(), frames.get(i + 1).map(Frame::timestamp))
+                        .expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        assert!(
+            parallel.primary_mut().max_committed_band_batch >= 2,
+            "Ofcom SoA bitset batch must commit multi-frame batches"
+        );
+        assert!(
+            parallel.primary_mut().used_soa_bits_band_batch,
+            "Ofcom 8-bit 64px-aligned batch must execute the SoA + compact-bitset fast path"
+        );
+        for (first, last) in parallel.replay_stretches(None) {
+            for pos in first..=last {
+                parallel.replay(pos, &frames[usize::try_from(pos).unwrap()]);
+            }
+        }
+        let actual = parallel.finish(None).expect("finish").expect("resolved");
+        assert_eq!(actual, expected);
     }
 }

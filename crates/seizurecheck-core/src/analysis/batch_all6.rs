@@ -12468,7 +12468,7 @@ fn copy_tile_mask_into(
     reason = "SoA prev/now RGB planes, clamp threshold, and 5 preallocated 64-pixel output bitsets"
 )]
 #[inline(never)]
-fn build_changed_and_sc_masks_8_soa(
+pub(super) fn build_changed_and_sc_masks_8_soa(
     prev_r: &[u8],
     prev_g: &[u8],
     prev_b: &[u8],

@@ -1273,6 +1273,8 @@ fn plan_parallel_schedule(
         (threads / 3).clamp(4, 8)
     } else if threads >= 8 {
         (threads / 2).min(6)
+    } else if threads >= 4 {
+        2
     } else {
         1
     };
@@ -3527,8 +3529,8 @@ mod tests {
                 bounds: true,
                 ahead: 128,
                 qcap: 128,
-                min_workers: 1,
-                exact_workers: Some(1),
+                min_workers: 2,
+                exact_workers: Some(2),
                 budget: 0,
             },
             ScheduleExpect {

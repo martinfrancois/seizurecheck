@@ -3046,6 +3046,13 @@ impl ShareStates {
         matches!(self, Self::Empty)
     }
 
+    pub(crate) fn origins_slice(&self) -> Option<&[FrameNumber]> {
+        match self {
+            Self::EightOwn { origins, .. } => Some(origins.as_slice()),
+            Self::Empty | Self::General(_) => None,
+        }
+    }
+
     pub(crate) fn init_eight_own(&mut self, pixels: usize, last_dark: &[FrameNumber]) {
         let hot = vec![HotShare8::default(); pixels];
         let origins = vec![0_u32; pixels];
@@ -7789,7 +7796,11 @@ fn eval_safe_gb_soa(
         let r16: &[u8; 16] = r64[0..16].try_into().expect("16 bytes");
         let g16: &[u8; 16] = g64[0..16].try_into().expect("16 bytes");
         let b16: &[u8; 16] = b64[0..16].try_into().expect("16 bytes");
-        kept |= u64::from(eval_safe_gb_q16(r16, g16, b16, q0, min_r, safe_gb));
+        let f0 = eval_safe_gb_q16(r16, g16, b16, q0, min_r, safe_gb);
+        if q0 == 0xFFFF && f0 == 0xFFFF {
+            return mask;
+        }
+        kept |= u64::from(f0);
     }
     let q1 = ((mask >> 16) & 0xFFFF) as u32;
     if q1 != 0 {
@@ -7840,7 +7851,7 @@ fn filter_nonred_one_soa(
     dark_exact_limit: u16,
     may_have_wt: bool,
     number: FrameNumber,
-) -> u64 {
+) -> (u64, bool) {
     if !is_dense_u64(mask) {
         let r_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
             .try_into()
@@ -7877,7 +7888,7 @@ fn filter_nonred_one_soa(
                 m |= 1_u64 << offset;
             }
         }
-        return m;
+        return (m, false);
     }
 
     let r_blk: &[u16; 64] = band.min_ratio[base..base + 64]
@@ -7887,11 +7898,13 @@ fn filter_nonred_one_soa(
     let mut def_fail = [0_u8; 64];
     let mut any_fast_ok = 0_u8;
     let mut any_def_fail = 0_u8;
+    let mut max_rgb = 0_u8;
     for k in 0..64 {
         let r = r64[k];
         let g = g64[k];
         let bl = b64[k];
         let gb = g.max(bl);
+        max_rgb = max_rgb.max(r.max(gb));
         let q = r_blk[k] & !SHARE_WAS_TURNING_BIT;
         let cur_ge_gb = r >= gb;
         let cur_gt_gb = r > gb;
@@ -7922,10 +7935,6 @@ fn filter_nonred_one_soa(
     let mut ok_mask = ok_fast_mask;
     if lut_mask != 0 {
         if is_dense_u64(lut_mask) {
-            let mut max_rgb = 0_u8;
-            for k in 0..64 {
-                max_rgb = max_rgb.max(r64[k].max(g64[k]).max(b64[k]));
-            }
             let (lo_use, hi_use) = if u16::from(max_rgb) < dark_exact_limit {
                 (band.table, band.table)
             } else {
@@ -7976,7 +7985,7 @@ fn filter_nonred_one_soa(
             }
         }
     }
-    mask & !ok_mask
+    (mask & !ok_mask, any_def_fail == 0)
 }
 
 /// Fused dual-detector `SoA` non-red filter: shares one 16-wide SSE2 LUT-free pre-pass across
@@ -9236,6 +9245,7 @@ fn share_pair_todo_nonred_soa(
     base: usize,
     todo_mask: u64,
     proven_within_mask: u64,
+    skip_dark_and_zero_r: bool,
     pr64: &[u8; 64],
     pg64: &[u8; 64],
     pb64: &[u8; 64],
@@ -9277,9 +9287,9 @@ fn share_pair_todo_nonred_soa(
             .expect("64-pixel block");
 
         // 1. Peel off all newly dark pixels via 16-wide SSE2 bitmask (skip pixels already proven
-        // non-dark by `filter_uv_one_soa`).
+        // non-dark by `filter_uv_one_soa` or `filter_nonred_one_soa`).
         let dark_cand = todo_mask & !proven_within_mask;
-        let todo_rem = if min_u8 != 0 && dark_cand != 0 {
+        let todo_rem = if !skip_dark_and_zero_r && min_u8 != 0 && dark_cand != 0 {
             let mut todo_dark = eval_still_dark_soa(r64, g64, b64, dark_cand, min_u8);
             let rem = todo_mask & !todo_dark;
             while todo_dark != 0 {
@@ -9315,7 +9325,7 @@ fn share_pair_todo_nonred_soa(
 
         // 2. Peel off zero-red non-dark idle pixels via 1-cache-line SSE2 `r < min_u8`.
         if todo_idle != 0 {
-            let todo_ratio = if min_u8 != 0 {
+            let todo_ratio = if !skip_dark_and_zero_r && min_u8 != 0 {
                 let mut todo_zero_r = eval_min_r_only_soa(r64, todo_idle, min_u8);
                 let rem = todo_idle & !todo_zero_r;
                 while todo_zero_r != 0 {
@@ -10048,6 +10058,8 @@ pub(crate) fn share_pair_with_tables_soa(
             let wt_b_now = (meta_b.bmr & SHARE_WAS_TURNING_BIT) != 0;
             let mut ma = wake_a;
             let mut mb = wake_b;
+            let mut skip_dz_a = false;
+            let mut skip_dz_b = false;
             if rem_a != 0 && rem_b != 0 {
                 let (fa, fb) = filter_nonred_both_soa(
                     a, b, base, r64, g64, b64, rem_a, rem_b, min_a_u8, min_b_u8, strict_a,
@@ -10056,7 +10068,7 @@ pub(crate) fn share_pair_with_tables_soa(
                 ma |= fa;
                 mb |= fb;
             } else if rem_a != 0 {
-                ma |= filter_nonred_one_soa(
+                let (fa, all_r_ge) = filter_nonred_one_soa(
                     a,
                     base,
                     r64,
@@ -10071,8 +10083,10 @@ pub(crate) fn share_pair_with_tables_soa(
                     wt_a_now,
                     number,
                 );
+                ma |= fa;
+                skip_dz_a = wake_a == 0 && all_r_ge;
             } else if rem_b != 0 {
-                mb |= filter_nonred_one_soa(
+                let (fb, all_r_ge) = filter_nonred_one_soa(
                     b,
                     base,
                     r64,
@@ -10087,6 +10101,8 @@ pub(crate) fn share_pair_with_tables_soa(
                     wt_b_now,
                     number,
                 );
+                mb |= fb;
+                skip_dz_b = wake_b == 0 && all_r_ge;
             }
             if ma != 0 {
                 any_a |= share_pair_todo_nonred_soa(
@@ -10094,6 +10110,7 @@ pub(crate) fn share_pair_with_tables_soa(
                     base,
                     ma,
                     proven_uv_a,
+                    skip_dz_a,
                     pr64,
                     pg64,
                     pb64,
@@ -10123,6 +10140,7 @@ pub(crate) fn share_pair_with_tables_soa(
                     base,
                     mb,
                     proven_uv_b,
+                    skip_dz_b,
                     pr64,
                     pg64,
                     pb64,
@@ -10487,8 +10505,9 @@ pub(crate) fn share_single_with_tables_soa(
             };
             let wt_now = (meta.bmr & SHARE_WAS_TURNING_BIT) != 0;
             let mut todo = wake;
+            let mut skip_dz = false;
             if rem != 0 {
-                todo |= filter_nonred_one_soa(
+                let (f_rem, all_r_ge) = filter_nonred_one_soa(
                     band,
                     base,
                     r64,
@@ -10503,6 +10522,8 @@ pub(crate) fn share_single_with_tables_soa(
                     wt_now,
                     number,
                 );
+                todo |= f_rem;
+                skip_dz = wake == 0 && all_r_ge;
             }
             if todo != 0 {
                 any |= share_pair_todo_nonred_soa(
@@ -10510,6 +10531,7 @@ pub(crate) fn share_single_with_tables_soa(
                     base,
                     todo,
                     proven_uv,
+                    skip_dz,
                     pr64,
                     pg64,
                     pb64,

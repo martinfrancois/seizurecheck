@@ -482,8 +482,8 @@ impl CellCounts {
             if self.side == CELL {
                 // A length that the compiler knows makes this several times faster.
                 let (whole, rest) = line.as_chunks::<CELL>();
-                for ((rising, falling), pixels) in counts.zip(whole) {
-                    add_pixels(pixels, rising, falling);
+                for ((rising, falling), &pixels) in counts.zip(whole) {
+                    add_pixels_8(pixels, rising, falling);
                 }
                 if !rest.is_empty() {
                     let last = cells + self.columns - 1;
@@ -496,6 +496,112 @@ impl CellCounts {
             }
         }
     }
+
+    /// Builds whole-frame cell counts from per-band transition slices in parallel when
+    /// `bands` has multiple worker threads and `side == CELL` (so each 16-row band owns 2
+    /// disjoint cell rows).
+    pub(crate) fn from_transitions(
+        width: usize,
+        height: usize,
+        transitions: &[Option<Direction>],
+        band_any: &[bool],
+        bands: &crate::bands::Bands,
+    ) -> Self {
+        let side = cell_side(width, height);
+        let mut cells = Self::empty(width, height, side);
+        let band_rows = crate::bands::BAND_ROWS;
+        let band_pixels = width * band_rows;
+        if !bands.is_single_threaded()
+            && side == CELL
+            && band_rows.is_multiple_of(CELL)
+            && height > band_rows
+        {
+            let cell_rows_per_band = band_rows / CELL;
+            let cell_band_len = cell_rows_per_band * cells.columns;
+            let columns = cells.columns;
+            let jobs: Vec<_> = transitions
+                .chunks(band_pixels)
+                .zip(cells.rising.chunks_mut(cell_band_len))
+                .zip(cells.falling.chunks_mut(cell_band_len))
+                .enumerate()
+                .filter(|(b, _)| band_any.get(*b).copied().unwrap_or(true))
+                .collect();
+            if !jobs.is_empty() {
+                bands.run(jobs, |(_, ((rows, rising_band), falling_band))| {
+                    if width.is_multiple_of(CELL)
+                        && rows.len().is_multiple_of(width * CELL)
+                        && let Some(&first) = rows.first()
+                        && rows.iter().all(|&t| t == first)
+                    {
+                        match first {
+                            None => {}
+                            Some(Direction::Rising) => rising_band.fill(64),
+                            Some(Direction::Falling) => falling_band.fill(64),
+                        }
+                        return;
+                    }
+                    for (row, line) in rows.chunks(width).enumerate() {
+                        let cell_off = (row / CELL) * columns;
+                        let rising = &mut rising_band[cell_off..][..columns];
+                        let falling = &mut falling_band[cell_off..][..columns];
+                        let (whole, rest) = line.as_chunks::<CELL>();
+                        for ((r_out, f_out), &pixels) in rising.iter_mut().zip(falling).zip(whole) {
+                            add_pixels_8(pixels, r_out, f_out);
+                        }
+                        if !rest.is_empty() {
+                            let last = cell_off + columns - 1;
+                            add_pixels(rest, &mut rising_band[last], &mut falling_band[last]);
+                        }
+                    }
+                });
+            }
+            return cells;
+        }
+        let fast_uniform_band =
+            side == CELL && width.is_multiple_of(CELL) && band_rows.is_multiple_of(CELL);
+        let cell_band_len = (band_rows / side) * cells.columns;
+        for (band, rows) in transitions.chunks(band_pixels).enumerate() {
+            if band_any.get(band).copied().unwrap_or(true) {
+                if fast_uniform_band
+                    && rows.len().is_multiple_of(width * CELL)
+                    && let Some(&first) = rows.first()
+                    && rows.iter().all(|&t| t == first)
+                {
+                    let off = band * cell_band_len;
+                    let band_cells = (rows.len() / (width * CELL)) * cells.columns;
+                    match first {
+                        None => {}
+                        Some(Direction::Rising) => {
+                            cells.rising[off..off + band_cells].fill(64);
+                        }
+                        Some(Direction::Falling) => {
+                            cells.falling[off..off + band_cells].fill(64);
+                        }
+                    }
+                    continue;
+                }
+                cells.add(width, band * band_rows, rows);
+            }
+        }
+        cells
+    }
+}
+
+/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None`
+/// 8-pixel runs via a single-word check.
+#[inline]
+fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
+    if pixels == [None; CELL] {
+        return;
+    }
+    let mut r = 0_u8;
+    let mut f = 0_u8;
+    for transition in pixels {
+        r += u8::from(transition == Some(Direction::Rising));
+        f += u8::from(transition == Some(Direction::Falling));
+    }
+    *rising += r;
+    *falling += f;
 }
 
 /// Adds how many of `pixels` brighten and darken.
@@ -580,6 +686,8 @@ struct Patch {
     wide: usize,
     /// The pixels of the change in each cell of the rectangle, row by row.
     cells: Vec<u8>,
+    /// `Some(v)` when every cell in `cells` equals `v`, enabling O(1) overlap, centre and window sums.
+    uniform: Option<u8>,
 }
 
 /// What a rule set asks of a flash that moves.
@@ -668,11 +776,15 @@ impl Finder {
         let together = pixels_of(other) * 2 <= pixels;
         if together {
             let whole = Patch::around(own, columns);
+            let solid = whole.uniform.is_some_and(|v| v > 0) || whole.cells.iter().all(|&c| c > 0);
             // A window holds no more of a piece than of all of them.
             let Some(area) = self.area(&whole, pixels) else {
                 return;
             };
             found.push(Part::new(direction, whole, area));
+            if solid {
+                return;
+            }
         }
         let pieces = Pieces::of(own, columns);
         for piece in &pieces.found {
@@ -747,6 +859,27 @@ impl Finder {
         // How much of the patch a window holds each way, and in how many
         // places it can hold that much.
         let held = [0, 1].map(|axis| size[axis].min(patch_size[axis]));
+        if let Some(first) = patch.uniform {
+            let pixels = u64::from(first) * (held[0] as u64) * (held[1] as u64);
+            return self.can_break(pixels).then(|| {
+                let from = [0, 1].map(|axis| patch.corner[axis].min(frame[axis] - size[axis]));
+                let [across, down] = [0, 1].map(|axis| {
+                    let long = window[axis].min(ends[axis]);
+                    let start = (from[axis] * self.side).min(ends[axis] - long);
+                    let end = start + long;
+                    [start, end]
+                });
+                (
+                    pixels,
+                    Bounds {
+                        left: u32::try_from(across[0]).expect("a frame side fits in 32 bits"),
+                        top: u32::try_from(down[0]).expect("a frame side fits in 32 bits"),
+                        right: u32::try_from(across[1]).expect("a frame side fits in 32 bits"),
+                        bottom: u32::try_from(down[1]).expect("a frame side fits in 32 bits"),
+                    },
+                )
+            });
+        }
         let places = [0, 1].map(|axis| patch_size[axis] - held[axis] + 1);
         let stride = patch.wide + 1;
         let mut sums = vec![0_u32; stride * (patch_size[1] + 1)];
@@ -1220,15 +1353,20 @@ impl Patch {
         let used = |count: &u8| *count > 0;
         let left = across.iter().position(used).expect("a cell with a pixel");
         let right = across.iter().rposition(used).expect("a cell with a pixel");
-        let cells = frame[top * columns..(bottom + 1) * columns]
+        let cells: Vec<u8> = frame[top * columns..(bottom + 1) * columns]
             .chunks_exact(columns)
             .flat_map(|row| &row[left..=right])
             .copied()
             .collect();
+        let uniform = cells
+            .first()
+            .copied()
+            .filter(|&v| cells.iter().all(|&c| c == v));
         Self {
             corner: [left, top],
             wide: right + 1 - left,
             cells,
+            uniform,
         }
     }
 
@@ -1248,6 +1386,19 @@ impl Patch {
     /// The column and row of the centre of its `pixels`, in [`CENTRE_UNITS`]
     /// of a cell.
     fn centre(&self, pixels: u64) -> [i64; 2] {
+        let units = CENTRE_UNITS.unsigned_abs();
+        if let Some(v) = self.uniform
+            && v > 0
+        {
+            let w = self.wide as u64;
+            let h = self.tall() as u64;
+            let v64 = u64::from(v);
+            let sum_x = v64 * h * (w * (2 * self.corner[0] as u64 + w - 1) / 2);
+            let sum_y = v64 * w * (h * (2 * self.corner[1] as u64 + h - 1) / 2);
+            return [sum_x, sum_y].map(|sum| {
+                i64::try_from(sum * units / pixels).expect("a frame side fits 63 bits")
+            });
+        }
         let mut sums = [0_u64; 2];
         for (row, cells) in (self.corner[1] as u64..).zip(self.cells.chunks_exact(self.wide)) {
             let mut in_row = 0;
@@ -1257,7 +1408,6 @@ impl Patch {
             }
             sums[1] += in_row * row;
         }
-        let units = CENTRE_UNITS.unsigned_abs();
         sums.map(|sum| i64::try_from(sum * units / pixels).expect("a frame side fits 63 bits"))
     }
 
@@ -1281,6 +1431,9 @@ impl Patch {
             };
             starts[axis] = [in_old, in_new];
             size[axis] = old_left.min(new_left);
+        }
+        if let (Some(a), Some(b)) = (self.uniform, new.uniform) {
+            return u64::from(a.min(b)) * (size[0] as u64) * (size[1] as u64);
         }
         let [[old_column, new_column], [old_row, new_row]] = starts;
         (0..size[1])
@@ -1409,10 +1562,15 @@ impl Pieces {
                     .copy_from_slice(&frame[run.row * columns..][run.from..run.to]);
             }
         }
+        let uniform = cells
+            .first()
+            .copied()
+            .filter(|&v| cells.iter().all(|&c| c == v));
         Patch {
             corner: piece.from,
             wide,
             cells,
+            uniform,
         }
     }
 }
@@ -1934,5 +2092,163 @@ mod tests {
             assert_eq!(from_changed.rising, direct.rising);
             assert_eq!(from_changed.falling, direct.falling);
         }
+    }
+
+    #[test]
+    fn from_transitions_parallel_matches_serial_with_uniform_and_mixed_runs() {
+        let bands_1 = crate::bands::Bands::new(192);
+        let bands_4 =
+            crate::bands::Bands::with_threads(192, std::num::NonZeroUsize::new(4).unwrap())
+                .expect("4-thread pool");
+        for &(width, height) in &[(192_usize, 64_usize), (132, 52), (64, 32)] {
+            let band_rows = crate::bands::BAND_ROWS;
+            let num_bands = height.div_ceil(band_rows);
+            let mut tr = vec![None; width * height];
+            let mut band_any = vec![false; num_bands];
+            let mut seed = 0xCAFE_BABE_u64;
+            for (band, any_slot) in band_any.iter_mut().enumerate() {
+                if band == 1 {
+                    continue; // all-empty skipped band
+                }
+                *any_slot = true;
+                let r0 = band * band_rows;
+                let r1 = (r0 + band_rows).min(height);
+                for row in r0..r1 {
+                    for chunk in 0..(width / 8) {
+                        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                        let mode = (seed >> 60) % 4;
+                        let off = row * width + chunk * 8;
+                        match mode {
+                            0 => {}
+                            1 => tr[off..off + 8].fill(Some(Direction::Rising)),
+                            2 => tr[off..off + 8].fill(Some(Direction::Falling)),
+                            _ => {
+                                for k in 0..8 {
+                                    seed = seed
+                                        .wrapping_mul(6_364_136_223_846_793_005)
+                                        .wrapping_add(1);
+                                    tr[off + k] = match (seed >> 61) % 3 {
+                                        0 => None,
+                                        1 => Some(Direction::Rising),
+                                        _ => Some(Direction::Falling),
+                                    };
+                                }
+                            }
+                        }
+                    }
+                    for col in (width / 8 * 8)..width {
+                        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                        tr[row * width + col] = match (seed >> 61) % 3 {
+                            0 => None,
+                            1 => Some(Direction::Rising),
+                            _ => Some(Direction::Falling),
+                        };
+                    }
+                }
+            }
+            let side = cell_side(width, height);
+            let mut expected = CellCounts::empty(width, height, side);
+            expected.add(width, 0, &tr);
+            let got_1 = CellCounts::from_transitions(width, height, &tr, &band_any, &bands_1);
+            let got_4 = CellCounts::from_transitions(width, height, &tr, &band_any, &bands_4);
+            assert_eq!(got_1, expected);
+            assert_eq!(got_4, expected);
+        }
+    }
+
+    #[test]
+    fn finder_solid_and_uniform_windowed_fast_paths_match_general() {
+        let width = 192_usize;
+        let height = 108_usize;
+        let rule = MovingRule {
+            transition_limit: 6,
+            area: crate::rule_set::WCAG_2_3_1.luminance_flash.area,
+            region_pixels: 40 * 32,
+            window: Some((40, 32)),
+        };
+        let finder = super::Finder {
+            rule,
+            width,
+            height,
+            side: cell_side(width, height),
+        };
+        let mut cells = CellCounts::empty(width, height, finder.side);
+        let cols = cells.columns;
+        // Solid uniform 8x6 cell rectangle in the middle: triggers both `solid` Pieces skip
+        // and uniform `densest` fast path.
+        for r in 3..9 {
+            for c in 4..12 {
+                cells.rising[r * cols + c] = 64;
+            }
+        }
+        let parts = finder.find(&cells);
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].direction, Direction::Rising);
+        assert_eq!(parts[0].area.pixels, 64 * 5 * 4);
+        assert_eq!(
+            parts[0].area.window,
+            Some(super::Bounds {
+                left: 32,
+                top: 24,
+                right: 72,
+                bottom: 56,
+            })
+        );
+    }
+
+    #[test]
+    fn uniform_patch_centre_and_shared_match_general_loop() {
+        let uniform = super::Patch {
+            corner: [3, 5],
+            wide: 7,
+            cells: vec![42; 7 * 4],
+            uniform: Some(42),
+        };
+        let general = super::Patch {
+            uniform: None,
+            ..uniform.clone()
+        };
+        let other_uniform = super::Patch {
+            corner: [5, 6],
+            wide: 6,
+            cells: vec![30; 6 * 5],
+            uniform: Some(30),
+        };
+        let other_general = super::Patch {
+            uniform: None,
+            ..other_uniform.clone()
+        };
+        let pixels = 42_u64 * 7 * 4;
+        assert_eq!(uniform.centre(pixels), general.centre(pixels));
+        for shift in [[0, 0], [1, -1], [-2, 3], [20, 0]] {
+            assert_eq!(
+                uniform.shared(&other_uniform, shift),
+                general.shared(&other_general, shift)
+            );
+            assert_eq!(
+                other_uniform.shared(&uniform, shift),
+                other_general.shared(&general, shift)
+            );
+        }
+
+        // Also check 1920x1080 (height % BAND_ROWS == 8, divisible by CELL == 8) uniform band.
+        let width = 32_usize;
+        let height = 24_usize;
+        let tr = vec![Some(Direction::Falling); width * height];
+        let band_any = vec![true; 2];
+        let bands_1 = crate::bands::Bands::new(width);
+        let bands_4 =
+            crate::bands::Bands::with_threads(width, std::num::NonZeroUsize::new(4).unwrap())
+                .expect("4-thread pool");
+        let mut expected = CellCounts::empty(width, height, cell_side(width, height));
+        expected.add(width, 0, &tr);
+        assert_eq!(
+            CellCounts::from_transitions(width, height, &tr, &band_any, &bands_1),
+            expected
+        );
+        assert_eq!(
+            CellCounts::from_transitions(width, height, &tr, &band_any, &bands_4),
+            expected
+        );
     }
 }

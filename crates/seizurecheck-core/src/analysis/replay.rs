@@ -6977,6 +6977,8 @@ impl Analyzer {
                             24
                         } else if threads >= 12 {
                             16
+                        } else if threads <= 6 {
+                            threads.saturating_mul(2).clamp(6, 12)
                         } else {
                             threads.saturating_mul(2).clamp(12, 16)
                         }
@@ -7626,7 +7628,8 @@ impl Analyzer {
                             return false;
                         };
                         // Overlap Phase 2 of batch B with Phase 1 of batch B+1 inside this worker's
-                        // isolated `step_bands` pool (zero cross-worker contention!).
+                        // selected `step_bands` pool (isolated when `my_worker_threads >= 3`,
+                        // shared on low-core runs).
                         let (p2_ok, pre_next) = step_bands.join(
                             || {
                                 consume_ready(
@@ -8312,7 +8315,11 @@ impl Analyzer {
                         (false, Some((_, other))) => other,
                         _ => per_worker_threads,
                     };
-                    let base_worker_bands = if worker_count > 1 && total_threads > 1 {
+                    // On low-core configurations (<= 2 threads per worker), share `shared_bands`
+                    // directly instead of splitting into 2-thread private pools so all cores
+                    // work-steal across stretches, Phase 1/2 pipelining stays enabled, and no
+                    // cores sit idle when a short stretch finishes ahead of a long one.
+                    let base_worker_bands = if worker_count > 1 && my_worker_threads >= 3 {
                         core::num::NonZeroUsize::new(my_worker_threads)
                             .and_then(|n| Bands::with_threads(shared_bands_ref.width(), n).ok())
                             .map_or_else(|| Arc::clone(shared_bands_ref), Arc::new)
