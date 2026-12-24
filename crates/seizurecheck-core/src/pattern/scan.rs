@@ -15897,6 +15897,13 @@ impl Detailed<'_> {
                     self.lines[i].read_band(self.planes[i], &self.edged[i], width, first, of_band);
             }
         }
+        if !allow_empty_skip {
+            for (i, of_band) in temp.iter_mut().enumerate() {
+                if !wrote[i] {
+                    of_band.fill(ChainSample::default());
+                }
+            }
+        }
         let rows = &self.rows[first * width..end * width];
         let rows_any = !self.rows_empty && rows.iter().any(|s| s.pairs != 0);
         (
