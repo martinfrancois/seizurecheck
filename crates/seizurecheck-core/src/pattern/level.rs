@@ -205,6 +205,46 @@ impl Levels {
         }
     }
 
+    /// The level of a stripe of one or two samples, from `first` to `last`, or `None` for a wider
+    /// one. `sides` gives the samples beside a stripe of one, if the frame has both.
+    ///
+    /// While a drifting slope makes the samples beside a single one critically different, it gives
+    /// no level. See docs/adr/0244-count-single-sample-pulses.md. As a soft edge drifts through a
+    /// sample, a critically different pair does not give one level for the stripe (ADR 0239).
+    #[inline]
+    fn short_stripe(
+        &mut self,
+        luminance: &[u32],
+        here: MapPixel,
+        [first, last]: [usize; 2],
+        sides: impl FnOnce() -> Option<[usize; 2]>,
+    ) -> Option<u32> {
+        let (compared, level) = match here.stripe_width() {
+            0 => {
+                let Some(sides) = sides() else {
+                    return Some(NO_LEVEL);
+                };
+                (sides.map(|side| luminance[side]), luminance[first])
+            }
+            1 => {
+                let pair = [luminance[first], luminance[last]];
+                (pair, pair[0].midpoint(pair[1]))
+            }
+            _ => return None,
+        };
+        let darker = compared[0].min(compared[1]);
+        let brighter = compared[0].max(compared[1]);
+        let reached = self.critical.is_reached(darker, brighter);
+        if darker >= self.peer_cutoff
+            && self
+                .peer_critical
+                .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
+        {
+            self.any_peer_diverge = true;
+        }
+        Some(if reached { NO_LEVEL } else { level })
+    }
+
     /// Horizontal (`Direction::Rows`) fast path for [`Self::stripe_level`] with direct
     /// contiguous row indexing and slice summation.
     fn stripe_level_rows(
@@ -237,38 +277,14 @@ impl Levels {
         }
         let first = row_base + column - ts;
         let last = row_base + column + te;
-        if here.stripe_width() == 0 {
-            if column == 0 || column + 1 >= width {
-                return NO_LEVEL;
-            }
-            let a = luminance[row_base + column - 1];
-            let b = luminance[row_base + column + 1];
-            let darker = a.min(b);
-            let brighter = a.max(b);
-            let reached = self.critical.is_reached(darker, brighter);
-            if darker >= self.peer_cutoff
-                && self
-                    .peer_critical
-                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
-            {
-                self.any_peer_diverge = true;
-            }
-            return if reached { NO_LEVEL } else { luminance[first] };
-        }
-        if here.stripe_width() == 1 {
-            let a = luminance[first];
-            let b = luminance[last];
-            let darker = a.min(b);
-            let brighter = a.max(b);
-            let reached = self.critical.is_reached(darker, brighter);
-            if darker >= self.peer_cutoff
-                && self
-                    .peer_critical
-                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
-            {
-                self.any_peer_diverge = true;
-            }
-            return if reached { NO_LEVEL } else { a.midpoint(b) };
+        let sides = || {
+            (column > 0 && column + 1 < width).then(|| {
+                let at = row_base + column;
+                [at - 1, at + 1]
+            })
+        };
+        if let Some(level) = self.short_stripe(luminance, here, [first, last], sides) {
+            return level;
         }
         let trim = usize::from(TRIM);
         let slice = &luminance[first + trim..=last - trim];
@@ -324,42 +340,9 @@ impl Levels {
         else {
             return NO_LEVEL;
         };
-        // Reject a single-sample level while a drifting slope makes its neighbours critically
-        // different. See docs/adr/0244-count-single-sample-pulses.md.
-        if here.stripe_width() == 0 {
-            let (Some(left), Some(right)) = (end(-1), end(1)) else {
-                return NO_LEVEL;
-            };
-            let a = luminance[left];
-            let b = luminance[right];
-            let darker = a.min(b);
-            let brighter = a.max(b);
-            let reached = self.critical.is_reached(darker, brighter);
-            if darker >= self.peer_cutoff
-                && self
-                    .peer_critical
-                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
-            {
-                self.any_peer_diverge = true;
-            }
-            return if reached { NO_LEVEL } else { luminance[first] };
-        }
-        // As a soft edge drifts through a sample, a critically different pair does not
-        // give one level for the stripe (ADR 0239).
-        if here.stripe_width() == 1 {
-            let a = luminance[first];
-            let b = luminance[last];
-            let darker = a.min(b);
-            let brighter = a.max(b);
-            let reached = self.critical.is_reached(darker, brighter);
-            if darker >= self.peer_cutoff
-                && self
-                    .peer_critical
-                    .is_some_and(|peer| peer.is_reached(darker, brighter) != reached)
-            {
-                self.any_peer_diverge = true;
-            }
-            return if reached { NO_LEVEL } else { a.midpoint(b) };
+        let sides = || Some([end(-1)?, end(1)?]);
+        if let Some(level) = self.short_stripe(luminance, here, [first, last], sides) {
+            return level;
         }
         let stride = isize::try_from(width).expect("a frame width") * down + across;
         let trim = isize::from(TRIM);
