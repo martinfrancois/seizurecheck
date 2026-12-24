@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
-use seizurecheck_cli::{EXIT_FAIL, EXIT_PASS, EXIT_REFUSED, EXIT_UNFINISHED, Progress, terminal};
+use seizurecheck::{EXIT_FAIL, EXIT_PASS, EXIT_REFUSED, EXIT_UNFINISHED, Progress, terminal};
 use serde_json::Value;
 
 /// A clip with its reference verdicts.

@@ -93,8 +93,8 @@ impl Positions {
             .to
             .map(|position| Self::time(position, info, Edge::Last))
             .transpose()?;
-        let range = TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
-            .map_err(|error| format!("--from and --to: {error}"))?;
+        let range =
+            TimeRange::new(from.unwrap_or(Seconds::ZERO), to).map_err(|error| error.to_string())?;
         // Three quarters after the slot of `--to` the times of the next frame begin.
         Ok(if counts_frames(self.to) {
             range.without_its_end()
@@ -112,8 +112,8 @@ impl Positions {
     /// the positions were counted in, as `notes` found them.
     pub(crate) fn rate_not_kept(info: &VideoInfo, notes: &Notes) -> Option<String> {
         (notes.frame_rate_held != info.frame_rate).then(|| {
-            "--from and --to count frames at the frame rate the file states, but its frames do \
-             not keep that rate: give the range in seconds"
+            "the time range counts frames at the frame rate the file states, but its frames do not \
+             keep that rate: give the range in seconds"
                 .to_owned()
         })
     }
@@ -121,7 +121,7 @@ impl Positions {
     fn time(position: Position, info: &VideoInfo, edge: Edge) -> Result<Seconds, String> {
         let rate = info
             .frame_rate
-            .ok_or("--from and --to count frames, but the file states no frame rate")?;
+            .ok_or("the time range counts frames, but the file states no frame rate")?;
         let (numerator, denominator) = (u64::from(rate.numerator), u64::from(rate.denominator));
         let frame = match position {
             Position::Time(seconds) => return Ok(seconds),
@@ -145,11 +145,11 @@ fn edge_of(frame: u64, numerator: u64, denominator: u64, edge: Edge) -> Result<S
     Ok(Seconds::new(
         quarters
             .and_then(|quarters| quarters.checked_mul(denominator))
-            .ok_or("--from and --to: a frame number too large")?,
+            .ok_or("the time range has a frame number that is too large")?,
         numerator
             .checked_mul(4)
             .and_then(NonZeroU64::new)
-            .ok_or("--from and --to: the file states no frame rate")?,
+            .ok_or("the time range counts frames, but the file states no frame rate")?,
     ))
 }
 
@@ -174,31 +174,27 @@ fn frames_after_the_start(
     denominator: u64,
 ) -> Result<u64, String> {
     let start = info.start_timecode.as_ref().ok_or(
-        "--from and --to: a timecode needs a file that states the timecode of its first frame, \
+        "a timecode needs a file that states the timecode of its first frame, \
          and this one states none",
     )?;
-    let first = timecode::parse(&start.text).ok_or_else(|| {
-        format!(
-            "--from and --to: the file's timecode {} can't be read",
-            start.text
-        )
-    })?;
+    let first = timecode::parse(&start.text)
+        .ok_or_else(|| format!("the file's timecode {} can't be read", start.text))?;
     let counting = Counting::of(numerator, denominator, first.drop_frame()).ok_or_else(|| {
         format!(
-            "--from and --to: the file's timecode {} does not count at its frame rate of \
+            "the file's timecode {} does not count at its frame rate of \
              {numerator}/{denominator}",
             start.text
         )
     })?;
     let (Some(first), Some(wanted)) = (counting.count(first), counting.count(label)) else {
         return Err(format!(
-            "--from and --to: the timecode is not one the file's timecode {} counts",
+            "the timecode is not one the file's timecode {} counts",
             start.text
         ));
     };
     wanted.checked_sub(first).ok_or_else(|| {
         format!(
-            "--from and --to: the timecode lies before the timecode of the first frame, {}",
+            "the timecode lies before the timecode of the first frame, {}",
             start.text
         )
     })
@@ -262,7 +258,7 @@ pub fn range(from: Option<Position>, to: Option<Position>) -> Result<RequestedRa
         (Some(None), Some(None)) => Asked::WholeFile,
         (Some(from), Some(to)) => TimeRange::new(from.unwrap_or(Seconds::ZERO), to)
             .map(Asked::Range)
-            .map_err(|error| format!("--from and --to: {error}"))?,
+            .map_err(|error| error.to_string())?,
         _ => Asked::Positions(Positions { from, to }),
     };
     Ok(RequestedRange(asked))

@@ -21,7 +21,7 @@
 use std::fmt::Write as _;
 
 use anstyle::{AnsiColor, Style};
-use seizurecheck_cli::{Checked, terminal};
+use seizurecheck::{Checked, terminal};
 use seizurecheck_report::{NotCoveredId, RuleSetResult, Verdict, ViewingCondition};
 
 /// The width the summary fits where its words allow: lines wrap before it, each continuation

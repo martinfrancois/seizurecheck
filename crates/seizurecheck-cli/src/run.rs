@@ -36,6 +36,7 @@ use crate::mapping::{self, Clock, Entry};
 use crate::marks;
 use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, NoVerdict, with_causes};
+use crate::setting_names::SettingNames;
 use crate::steps::{Progress, Silent};
 use crate::stills::{self, EncodedStill, Wanted};
 use crate::time_range::{self, Asked, RequestedRange};
@@ -60,11 +61,18 @@ pub struct CheckOptions {
     /// the check is faster where failures would need a second pass over the file, and
     /// [`Checked::html`] gives a report without pictures.
     pub pictures: bool,
+    /// What the user knows the settings by, for messages that ask for another one.
+    #[doc(hidden)]
+    pub names: SettingNames,
 }
 
 impl Default for CheckOptions {
-    /// The whole file against every rule set under the default viewing condition, on one thread,
-    /// with pictures.
+    /// The whole file against every rule set under the default viewing condition, with pictures.
+    ///
+    /// One thread analyses the frames, as only the caller knows what else runs on the machine. The
+    /// command takes one per processor, which
+    /// [`available_parallelism`](std::thread::available_parallelism) gives, and is faster on a
+    /// large video. The results are the same.
     fn default() -> Self {
         Self {
             rule_sets: mapping::offered_rule_sets()
@@ -76,6 +84,7 @@ impl Default for CheckOptions {
             threads: NonZeroUsize::MIN,
             memory: None,
             pictures: true,
+            names: SettingNames::default(),
         }
     }
 }
@@ -150,6 +159,7 @@ struct Check {
     threads: NonZeroUsize,
     memory: Option<u64>,
     pictures: bool,
+    names: SettingNames,
 }
 
 impl Check {
@@ -168,6 +178,7 @@ impl Check {
             threads: options.threads,
             memory: options.memory,
             pictures: options.pictures,
+            names: options.names,
         }
     }
 }
@@ -487,11 +498,9 @@ fn check_using(
     let check = match check.positions {
         Some(positions) => {
             resolved = Check {
-                time_range: Some(
-                    positions
-                        .resolve(&info)
-                        .map_err(|reason| NoVerdict::unfinished(path, reason))?,
-                ),
+                time_range: Some(positions.resolve(&info).map_err(|reason| {
+                    NoVerdict::unfinished(path, check.names.about_the_time_range(reason))
+                })?),
                 ..check.clone()
             };
             &resolved
@@ -646,6 +655,7 @@ fn check_using(
         .positions
         .and_then(|_| time_range::Positions::rate_not_kept(&info, &notes))
     {
+        let reason = check.names.about_the_time_range(reason);
         return Err(NoVerdict::unfinished(path, reason));
     }
     let end = file_read.end;
@@ -1382,6 +1392,7 @@ fn memory_fit_with(
         }),
         &check.rule_sets,
         allowed,
+        check.names,
     )
 }
 
@@ -2516,11 +2527,11 @@ mod tests {
         .expect_err("no stopping time");
         assert_eq!(
             missing_state.to_string(),
-            "seizurecheck: the field check did not record how it reconstructed the pictures. There is no verdict, and no report was written."
+            "the field check did not record how it reconstructed the pictures. There is no verdict, and no report was written."
         );
         assert_eq!(
             missing_time.to_string(),
-            "seizurecheck: the field check has no recorded end time. There is no verdict, and no report was written."
+            "the field check has no recorded end time. There is no verdict, and no report was written."
         );
     }
 
@@ -2530,7 +2541,7 @@ mod tests {
         let error = super::both_ways(&frames, &[]).expect_err("missing field results");
         assert_eq!(
             error.to_string(),
-            "seizurecheck: the frame and field checks used different numbers of rule sets, 1 for frames and 0 for fields. There is no verdict, and no report was written."
+            "the frame and field checks used different numbers of rule sets, 1 for frames and 0 for fields. There is no verdict, and no report was written."
         );
     }
 
@@ -2601,7 +2612,7 @@ mod tests {
                 .expect_err("opening fails")
                 .to_string(),
             format!(
-                "seizurecheck: {}: cannot open the video: {reason}. There is no verdict.",
+                "{}: cannot open the video: {reason}. There is no verdict.",
                 path.display()
             )
         );
@@ -2613,10 +2624,11 @@ mod tests {
         let file = std::fs::File::create(&path).expect("create a write-only file");
         let error = super::hash_open_file(&path, "write-only".to_owned(), file)
             .expect_err("reading a write-only file fails");
-        assert!(error.to_string().starts_with(&format!(
-            "seizurecheck: {}: cannot read the video: ",
-            path.display()
-        )));
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{}: cannot read the video: ", path.display()))
+        );
     }
 
     #[test]

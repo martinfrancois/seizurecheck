@@ -334,8 +334,8 @@ pub(crate) const PUT_IT_IN_A_CONTAINER: &str = "Put the stream in a container th
 
 /// A stream-copy cut is one possible source of ambiguous frame times.
 pub(crate) const STREAM_COPY_HINT: &str = "Frame times like these often come from a cut made with \
-    stream copy (`ffmpeg -c copy`). Check the original file with --from and --to, or cut it again \
-    and re-encode the video";
+    stream copy (`ffmpeg -c copy`). Check a time range of the original file, or cut it again and \
+    re-encode the video";
 
 /// Add context at the point of display. Callers that inspect the original diagnostic
 /// still get the same message and position.

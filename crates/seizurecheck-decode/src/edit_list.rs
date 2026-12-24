@@ -562,7 +562,7 @@ mod tests {
     const EXPECTED_OUT_OF_ORDER: &str = "FFmpeg returns frames of the video track out of the order \
         of their times where an edit of its edit list starts or ends, so seizurecheck cannot tell \
         which frame the edit shows. Frame times like these often come from a cut made with stream \
-        copy (`ffmpeg -c copy`). Check the original file with --from and --to, or cut it again and \
+        copy (`ffmpeg -c copy`). Check a time range of the original file, or cut it again and \
         re-encode the video";
 
     /// An edit list in milliseconds for the movie and the media.
