@@ -6,7 +6,7 @@ use std::sync::{Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use seizurecheck_cli::{Progress, terminal};
+use seizurecheck::{Progress, terminal};
 
 const CLEAR_LINE: &str = "\r\x1b[2K";
 const INTERVAL: Duration = Duration::from_millis(250);
@@ -184,7 +184,7 @@ impl<W: Write> Drop for Line<W> {
 
 #[cfg(test)]
 mod tests {
-    use seizurecheck_cli::Progress as _;
+    use seizurecheck::Progress as _;
 
     use super::{Line, ProgressLine};
 

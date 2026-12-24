@@ -2987,6 +2987,7 @@ size = 30"#,
     #[test]
     fn finds_the_executable_in_cargo_s_messages() {
         let messages = r#"{"reason":"compiler-artifact","target":{"name":"seizurecheck_core"},"executable":null}
+{"reason":"compiler-artifact","target":{"name":"seizurecheck"},"executable":null}
 {"reason":"compiler-artifact","target":{"name":"seizurecheck"},"executable":"/target/release/seizurecheck"}
 {"reason":"build-finished","success":true}"#;
         assert_eq!(

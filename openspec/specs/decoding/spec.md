@@ -3771,8 +3771,7 @@ The decoder SHALL refuse a still PNG file read through FFmpeg's `png_pipe` reade
 When a frame time does not rise and the decoding time cannot place the frame, or frames come
 out of time order at the start or end of an edit, the error SHALL name stream copy
 (`ffmpeg -c copy`) as a common cause without assuming how the file was made. It SHALL
-suggest checking the original file with `--from` and `--to` or cutting it again with
-re-encoding.
+suggest checking a time range of the original file or cutting it again with re-encoding.
 
 #### Scenario: Two frames with the same time and no decoding time to place the second
 

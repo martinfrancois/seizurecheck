@@ -14,7 +14,7 @@ use std::io::{self, BufWriter, IsTerminal as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread;
 
-use seizurecheck_cli::{
+use seizurecheck::{
     CheckOptions, Checked, EXIT_PASS, EXIT_UNFINISHED, HtmlWriter, NoVerdict, Progress as _,
     terminal,
 };
@@ -42,7 +42,7 @@ pub fn main(arguments: &[OsString]) -> u8 {
         Request::Check(check) => match self::check(&check) {
             Ok(code) => code,
             Err(no_verdict) => {
-                let _ = writeln!(io::stderr(), "{no_verdict}");
+                let _ = writeln!(io::stderr(), "seizurecheck: {no_verdict}");
                 no_verdict.exit_code()
             }
         },
@@ -113,7 +113,8 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     options.threads = check.threads;
     options.memory = check.memory;
     options.pictures = writes_html(check);
-    let built = seizurecheck_cli::check_with(&check.file, &options, progress, |checked| {
+    options.names = arguments::NAMES;
+    let built = seizurecheck::check_with(&check.file, &options, progress, |checked| {
         build_reports(check, checked, progress)
     })??;
     if !built.files.is_empty() || built.automatic.is_some() {
@@ -824,8 +825,8 @@ mod tests {
         assert_eq!(
             result.expect_err("no verdict").to_string(),
             format!(
-                "seizurecheck: {}: the JSON and the HTML report would be written to one file. \
-                 There is no verdict, and no report was written.",
+                "{}: the JSON and the HTML report would be written to one file. There is no \
+                 verdict, and no report was written.",
                 html.display()
             )
         );

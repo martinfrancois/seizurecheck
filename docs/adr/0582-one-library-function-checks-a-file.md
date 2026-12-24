@@ -39,7 +39,7 @@ Chosen option: "A library in the package of the command", because it gives one f
 moving the files, and a later move into a crate of its own changes nothing but the crate's name for a
 caller.
 
-* `seizurecheck_cli::check(file, &CheckOptions)` gives `Checked` or `NoVerdict`. `Checked` holds the
+* `seizurecheck::check(file, &CheckOptions)` gives `Checked` or `NoVerdict`. `Checked` holds the
   report, the notices of the summary, the exit code and the HTML report with its pictures.
 * `check_with` also takes a `Progress`, which follows the check and gets its warnings, and a function
   that gets the `Checked` while the file is read a last time. When the file changed, what that function
@@ -71,9 +71,8 @@ caller.
 * Good, because the compiler keeps the command from using a step that a front end can't.
 * Bad, because a front end that depends on the package also builds the command's own dependencies, such as
   its option parser, until the library has a crate of its own.
-* Bad, because a `NoVerdict` is the line the command prints. It starts with the name of the program, some
-  reasons name an option such as `--from`. A caller learns whether another file is needed, but tells a file that
-  changed from too little memory only by the words. An accessor for the reason can be added later without
+* Bad, because a caller learns whether another file is needed, but tells a file that changed from too little
+  memory only by the words of `NoVerdict`. An accessor for the reason can be added later without
   breaking a caller.
 * Neutral, because the output of the command does not change.
 
@@ -92,7 +91,8 @@ program and did not change.
 `crates/seizurecheck-cli` gets a `src/lib.rs` next to its `src/main.rs`.
 
 * Good, because nearly all records and pages that name the files stay right.
-* Bad, because the name of the crate says command where it means library.
+* Bad, because the name of the package says command where it means library.
+  [ADR 0632](0632-the-library-is-called-seizurecheck.md) gives the library a name of its own.
 
 ### A crate of its own between the libraries and the command
 

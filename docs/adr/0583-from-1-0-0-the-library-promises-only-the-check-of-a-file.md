@@ -42,21 +42,21 @@ Chosen option: "The check of a file and reading its report", because a front end
 
 From version 1.0.0 the tool version covers these parts of the library:
 
-* What the documentation of the `seizurecheck_cli` crate shows: `check` and `check_with`, their options, result,
+* What the documentation of the `seizurecheck` crate shows: `check` and `check_with`, their options, result,
   error and progress types, the ids of the rule sets and the exit codes.
 * `Report::to_json`, whose form has its own rules
   ([ADR 0060](0060-json-report-is-a-versioned-contract-with-a-generated-schema.md)).
 * Reading a `Report`: its methods that return a part of it, and the fields and reading methods of what they
   return, such as `Time::seconds`. A new field and a new method are additions, as they are in the JSON report, so
-  a caller builds no such value itself. The types are in `seizurecheck_cli::report`, so a caller needs no second
+  a caller builds no such value itself. The types are in `seizurecheck::report`, so a caller needs no second
   dependency to name one.
 
-A new variant of an enum is an addition too, in a report and in the documented items of `seizurecheck_cli`, such
+A new variant of an enum is an addition too, in a report and in the documented items of `seizurecheck`, such
 as a new way to state the viewing condition. A caller therefore gives a `match` an arm for what it does not know.
 
 Everything else can change in any release: `seizurecheck-core` and `seizurecheck-decode`, building a `Report`,
-the functions and constants of `seizurecheck_cli::report` and its types for the pictures of the HTML report, and the
-items of `seizurecheck_cli` that its documentation hides because only the command uses them. The texts of errors,
+the functions and constants of `seizurecheck::report` and its types for the pictures of the HTML report, and the
+items of `seizurecheck` that its documentation hides because only the command uses them. The texts of errors,
 notices and progress steps are for people and can change too.
 
 The crates stay unpublished, so `publish = false` stays. A program outside this repository depends on a tag of
@@ -82,7 +82,7 @@ items alone. "Breaking change" in `CONTEXT.md` names the promised part.
 
 ### The check of a file and reading its report
 
-The promise covers the documented items of `seizurecheck_cli` and what a `Report` gives to its reader.
+The promise covers the documented items of `seizurecheck` and what a `Report` gives to its reader.
 
 * Good, because one crate holds what is promised.
 * Bad, because the line between promised and not is drawn in words and in hidden documentation, as the command

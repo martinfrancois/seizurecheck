@@ -12,7 +12,7 @@
 //! promise covers: `docs/adr/0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md`.
 //!
 //! ```no_run
-//! use seizurecheck_cli::{CheckOptions, RequestedRange, RuleSetId, check};
+//! use seizurecheck::{CheckOptions, RequestedRange, RuleSetId, check};
 //!
 //! let mut options = CheckOptions::default();
 //! options.rule_sets = vec![RuleSetId::Wcag2_3_1, RuleSetId::ItuRBt1702];
@@ -21,13 +21,13 @@
 //! for rule_set in checked.report.rule_sets() {
 //!     println!("{}: {:?}", rule_set.short_name, rule_set.verdict);
 //! }
-//! # Ok::<(), seizurecheck_cli::NoVerdict>(())
+//! # Ok::<(), seizurecheck::NoVerdict>(())
 //! ```
 //!
 //! [`report`] has the types of what a `Report` gives, for a program that passes them on:
 //!
 //! ```
-//! use seizurecheck_cli::report::{Failure, RuleSetResult};
+//! use seizurecheck::report::{Failure, RuleSetResult};
 //!
 //! fn print(rule_set: &RuleSetResult) {
 //!     for failure in &rule_set.failures {
@@ -55,6 +55,7 @@ mod presentation;
 #[doc(hidden)]
 pub mod quantity;
 mod run;
+mod setting_names;
 mod steps;
 mod stills;
 #[doc(hidden)]
@@ -72,5 +73,7 @@ pub use seizurecheck_core::viewing_condition::{
     Length, LengthUnit, Screen, ViewingCondition, ViewingConditionError,
 };
 pub use seizurecheck_report::{self as report, Report, ReportError, Verdict};
+#[doc(hidden)]
+pub use setting_names::SettingNames;
 pub use steps::{Progress, Silent};
 pub use time_range::RequestedRange;

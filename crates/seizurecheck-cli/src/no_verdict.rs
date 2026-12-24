@@ -45,7 +45,7 @@ impl Cause {
     }
 }
 
-/// Why there is no verdict, in words for standard error, and whether the file is to blame.
+/// Why there is no verdict, in words for a person, and whether the file is to blame.
 #[derive(Debug)]
 pub struct NoVerdict {
     cause: Cause,
@@ -160,7 +160,7 @@ impl Error for NoVerdict {}
 impl fmt::Display for NoVerdict {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The message names the file and may quote FFmpeg, and both can hold control characters.
-        write!(formatter, "seizurecheck: {}", terminal::line(&self.message))
+        formatter.write_str(&terminal::line(&self.message))
     }
 }
 
@@ -249,12 +249,12 @@ mod tests {
 
         assert_eq!(
             NoVerdict::analysis(Path::new("a.mp4"), &format).to_string(),
-            "seizurecheck: a.mp4: the format can't be analysed: a frame needs a width and a height \
+            "a.mp4: the format can't be analysed: a frame needs a width and a height \
              above 0. There is no verdict."
         );
         assert_eq!(
             NoVerdict::decoding(Path::new("a.mp4"), &picture).to_string(),
-            "seizurecheck: a.mp4: cannot prepare presentation \"spatial-bob-repeat\": a frame needs \
+            "a.mp4: cannot prepare presentation \"spatial-bob-repeat\": a frame needs \
              a width and a height above 0. There is no verdict."
         );
     }
@@ -263,7 +263,7 @@ mod tests {
     fn a_decoder_message_that_ends_with_a_period_keeps_just_one() {
         assert_eq!(
             NoVerdict::refused(Path::new("clip.nut"), "nut: read_timestamp failed.").to_string(),
-            "seizurecheck: clip.nut: nut: read_timestamp failed. There is no verdict."
+            "clip.nut: nut: read_timestamp failed. There is no verdict."
         );
     }
 
@@ -274,17 +274,17 @@ mod tests {
 
         assert_eq!(
             NoVerdict::refused(path, reason).to_string(),
-            "seizurecheck: dir\\u{1b}[2K/a\\nb.mp4: Error reading frame \\u{1b}]0;title\\u{7}\\r\
+            "dir\\u{1b}[2K/a\\nb.mp4: Error reading frame \\u{1b}]0;title\\u{7}\\r\
              \\u{9b}8m, skipped. There is no verdict."
         );
         assert_eq!(
             NoVerdict::still(path).to_string(),
-            "seizurecheck: dir\\u{1b}[2K/a\\nb.mp4: the file holds one picture, and a still image \
+            "dir\\u{1b}[2K/a\\nb.mp4: the file holds one picture, and a still image \
              gets no verdict: a flash needs pictures that change."
         );
         assert_eq!(
             NoVerdict::run(reason).to_string(),
-            "seizurecheck: Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
+            "Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
              no verdict, and no report was written."
         );
         assert_eq!(
@@ -293,7 +293,7 @@ mod tests {
                 path.display()
             ))
             .to_string(),
-            "seizurecheck: --json dir\\u{1b}[2K/a\\nb.mp4: the directory is missing. Nothing was \
+            "--json dir\\u{1b}[2K/a\\nb.mp4: the directory is missing. Nothing was \
              checked. There is no verdict."
         );
     }

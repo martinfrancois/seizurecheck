@@ -48,7 +48,7 @@ pass on Linux, macOS and Windows, as
 `seizurecheck-testgen` crate renders test definitions, the Trace Center's among them, to frames in
 memory with the expected verdict per standard. The `seizurecheck-cli` package holds the command and
 the library it calls to check a file from its path to the report. A program that shows the results its own
-way calls `seizurecheck_cli::check` and gets the verdicts of the command.
+way calls `seizurecheck::check` and gets the verdicts of the command.
 
 ## Reference set
 
@@ -544,6 +544,8 @@ The program:
   its path to the report, and the command adds its options, the summary and the report files
 - [ADR 0406](adr/0406-the-library-crates-are-not-published-before-1-0-0.md): the library crates
   are not published before 1.0.0 and have no stability promise, narrowed by ADR 0583
+- [ADR 0632](adr/0632-the-library-is-called-seizurecheck.md): the library is called `seizurecheck`, and its
+  messages name a setting while the command adds the option
 - [ADR 0583](adr/0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): from 1.0.0 the
   library promises the check of a file and reading its report, and the crates stay unpublished
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
