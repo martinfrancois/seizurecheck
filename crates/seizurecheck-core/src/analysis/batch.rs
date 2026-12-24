@@ -13,7 +13,7 @@ use super::counting::Arrival;
 use super::oldest_frame_compared;
 use super::pattern_async::PreScanJob;
 use super::red_cohorts::{CohortAdmission, SparseRedEvent};
-use super::rule_state::runs_over;
+use super::rule_state::{links_moving_red, runs_over};
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, detection_for};
 use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_pixels};
 use crate::bands::BAND_ROWS;
@@ -115,6 +115,9 @@ struct BatchBandFrameOut {
     near_areas: Vec<Option<FlashArea>>,
     /// The transitions of each detection stage in cells, where it has any.
     cells: [Option<BandCells>; 2],
+    /// The transitions of each red detection stage in cells, where it has any
+    /// and a rule set links them.
+    red_cells: Vec<Option<BandCells>>,
     sample_lum: Vec<u32>,
     sparse_red: Vec<Vec<SparseRedEvent>>,
     /// The runs that start, for each stage with a map of the flashes.
@@ -202,13 +205,15 @@ impl BandTransitions<'_> {
 
     /// The transitions in cells, for a moving count.
     fn cells(self, width: usize, height: usize, rows: usize) -> BandCells {
-        let mut cells = BandCells::empty(width, rows, cell_side(width, height));
+        let side = cell_side(width, height);
+        let mut cells = BandCells::empty(width, rows, side);
         match self {
             Self::Bits { rise, fall } => cells.add_bits_nz(width, 0..rows, rise, fall, None),
-            Self::Directions { each, masks } => {
-                let masks = masks.expect("a luminance detector marks its transitions");
-                cells.add_changed(width, each, masks);
-            }
+            Self::Directions {
+                each,
+                masks: Some(masks),
+            } => cells.add_changed(width, each, masks),
+            Self::Directions { each, masks: None } => return BandCells::of(width, side, each),
         }
         cells
     }
@@ -226,6 +231,7 @@ struct BandFrameEnd<'a> {
     near_count_flags: &'a [bool],
     red_is_gradual: &'a [bool],
     links_moving: [bool; 2],
+    links_moving_red: &'a [bool],
 }
 
 /// The transitions one band has at one frame, `None` for a detector without any.
@@ -371,6 +377,15 @@ impl BandFrameEnd<'_> {
                 cells[di] = found.map(|found| found.cells(self.width, self.height, rows));
             }
         }
+        let red_cells = transitions
+            .reds
+            .iter()
+            .zip(self.links_moving_red)
+            .map(|(red, &linked)| {
+                red.filter(|_| linked)
+                    .map(|red| red.cells(self.width, self.height, rows))
+            })
+            .collect();
         BatchBandFrameOut {
             measured,
             min_lum,
@@ -380,6 +395,7 @@ impl BandFrameEnd<'_> {
             count_recorded,
             near_areas,
             cells,
+            red_cells,
             sample_lum,
             sparse_red,
             started,
@@ -1268,9 +1284,13 @@ impl Analyzer {
         }
         let links_moving: [bool; 2] = core::array::from_fn(|di| {
             self.rules.iter().any(|rule| {
-                rule.moving_count.is_some() && detection_for(&self.detections, rule.detection) == di
+                rule.moving_counts[0].is_some()
+                    && detection_for(&self.detections, rule.detection) == di
             })
         });
+        let links_moving_red: Vec<bool> = (0..num_reds)
+            .map(|ri| links_moving_red(&self.rules, ri))
+            .collect();
         let [long_stage, short_stage] = self
             .detections
             .get_disjoint_mut([plan.long_det, plan.short_det])
@@ -1434,6 +1454,7 @@ impl Analyzer {
             near_count_flags: &near_count_flags,
             red_is_gradual: &red_is_gradual,
             links_moving,
+            links_moving_red: &links_moving_red,
         };
         let prev_frame_0_ref = prev_frame_0.as_deref();
 
@@ -2648,6 +2669,9 @@ impl Analyzer {
                 (0..num_reds).map(|_| Vec::new()).collect();
 
             let mut in_cells = [Vec::with_capacity(num_bands), Vec::with_capacity(num_bands)];
+            let mut red_in_cells: Vec<Vec<Option<BandCells>>> = (0..num_reds)
+                .map(|_| Vec::with_capacity(num_bands))
+                .collect();
             let mut sample_plane = if sample_photo_read {
                 self.samples
                     .as_ref()
@@ -2675,6 +2699,9 @@ impl Analyzer {
                     }
                 }
                 for (all, cells) in in_cells.iter_mut().zip(bo.cells.iter_mut()) {
+                    all.push(cells.take());
+                }
+                for (all, cells) in red_in_cells.iter_mut().zip(&mut bo.red_cells) {
                     all.push(cells.take());
                 }
                 all_same_code &= bo.measured.same_code;
@@ -2743,10 +2770,13 @@ impl Analyzer {
 
             // Update detection summaries.
             for rule in &mut self.rules {
-                if let Some(moving) = &mut rule.moving_count {
-                    let bands = &in_cells[detection_for(&self.detections, rule.detection)];
-                    let parts = moving.flashes.finder().find_in_band_cells(BAND_ROWS, bands);
-                    moving.found = Some((number, parts));
+                let luminance = &in_cells[detection_for(&self.detections, rule.detection)];
+                let red = &red_in_cells[rule.red_detection];
+                for (moving, bands) in rule.moving_counts.iter_mut().zip([luminance, red]) {
+                    if let Some(moving) = moving {
+                        let parts = moving.flashes.finder().find_in_band_cells(BAND_ROWS, bands);
+                        moving.found = Some((number, parts));
+                    }
                 }
             }
             for (di, band_any) in det_band_any.into_iter().enumerate() {
@@ -3040,7 +3070,7 @@ mod tests {
     use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition};
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
+    use crate::rule_set::{FlashKind, OFCOM_ANNEX_1, RULE_SETS};
     use crate::viewing_condition::ViewingCondition;
 
     fn make_yuv8_frame(
@@ -3536,71 +3566,91 @@ mod tests {
             .collect()
     }
 
-    /// Each frame of a batch has to reach the count of flashes that move, not only the last one.
-    #[test]
-    fn a_flash_that_moves_fails_ofcom_in_batches_as_in_single_frames() {
-        let (width, height) = (160_usize, 64_usize);
-        // Three tenths of the width change at every third frame and move 5 columns a frame.
+    /// 60 frames of the picture `other`, 64 rows high. Five sixteenths of the width take the
+    /// colour `lit` and go back at every third frame, and move 4 columns a frame. The colours are
+    /// (Y, Cb, Cr).
+    fn moving_flash_yuv8_frames(width: usize, [lit, other]: [[u8; 3]; 2]) -> Vec<Frame> {
+        let height = 64_usize;
+        let object = width * 5 / 16;
         let still = clean_panning_yuv8_frames(60, width, height);
-        let frames: Vec<Frame> = still
+        still
             .iter()
             .enumerate()
             .map(|(index, frame)| {
-                let lit = index.clamp(10, 40) / 3 % 2 == 0;
-                let y = (0..width * height)
-                    .map(|pixel| {
-                        let along = (pixel % width + 2 * width - index * 5 % width) % width;
-                        if lit && along < 48 { 200 } else { 40 }
-                    })
-                    .collect();
-                let chroma = |value: u8| vec![value; (width / 2) * (height / 2)];
+                let shown = index.clamp(10, 40) / 3 % 2 == 0;
+                let plane = |component: usize, step: usize| {
+                    (0..width / step * (height / step))
+                        .map(|sample| {
+                            let column = sample % (width / step) * step;
+                            let along = (column + 2 * width - index * 4) % width;
+                            let colour = if shown && along < object { lit } else { other };
+                            colour[component]
+                        })
+                        .collect()
+                };
                 let pixels = Pixels::PlanarYCbCr8 {
-                    y,
-                    cb: chroma(120),
-                    cr: chroma(136),
+                    y: plane(0, 1),
+                    cb: plane(1, 2),
+                    cr: plane(2, 2),
                     subsampling: ChromaSubsampling::Cs420,
                 };
                 Frame::new(*frame.format(), frame.timestamp(), pixels).expect("a valid frame")
             })
-            .collect();
-        let format = *frames[0].format();
-        let condition = ViewingCondition::Default;
-        let mut direct = Analyzer::new(&[OFCOM_ANNEX_1], condition, format).expect("direct");
-        for frame in &frames {
-            direct.push(frame).expect("direct push");
-        }
-        let direct = direct.finish().expect("direct finish");
+            .collect()
+    }
 
-        let threads = NonZeroUsize::new(4).expect("4 threads");
-        let mut parallel =
-            ParallelAnalyzer::new(&[OFCOM_ANNEX_1], condition, format, threads, true, 1 << 22)
-                .expect("parallel analyzer");
-        parallel.set_queue_capacity(32);
-        parallel
-            .feed(|offer| {
-                for (index, frame) in frames.iter().enumerate() {
-                    let next = frames.get(index + 1).map(Frame::timestamp);
-                    offer(frame.clone(), next).expect("frame accepted");
-                }
-            })
-            .expect("feed");
-        assert!(parallel.primary_mut().max_committed_band_batch > 1);
-        parallel.replay_recent(None, |_, _| {});
-        for (first, last) in parallel.replay_stretches(None) {
-            for position in first..=last {
-                let index = usize::try_from(position).expect("a position");
-                parallel.replay(position, &frames[index]);
+    /// Each frame of a batch has to reach the counts of flashes that move, not only the last one.
+    /// A width of whole words of 64 pixels takes the other of the two ways through a band.
+    #[test]
+    fn a_flash_that_moves_fails_ofcom_in_batches_as_in_single_frames() {
+        let light = (FlashKind::Luminance, [[200, 120, 136], [40, 120, 136]]);
+        // A saturated red and the grey of its luminance.
+        let red = (FlashKind::Red, [[63, 102, 240], [131, 128, 130]]);
+        for (width, (kind, colours)) in [(160, light), (128, light), (160, red), (128, red)] {
+            let frames = moving_flash_yuv8_frames(width, colours);
+            let format = *frames[0].format();
+            let condition = ViewingCondition::Default;
+            let mut direct = Analyzer::new(&[OFCOM_ANNEX_1], condition, format).expect("direct");
+            for frame in &frames {
+                direct.push(frame).expect("direct push");
             }
-        }
-        let batched = parallel.finish(None).expect("finish").expect("resolved");
+            let direct = direct.finish().expect("direct finish");
 
-        let limits: Vec<_> = direct.results[0]
-            .failures
-            .iter()
-            .map(|failure| failure.limit)
-            .collect();
-        assert_eq!(limits, [crate::analysis::Limit::MovingFlashes]);
-        assert_eq!(batched, direct);
+            let threads = NonZeroUsize::new(4).expect("4 threads");
+            let mut parallel =
+                ParallelAnalyzer::new(&[OFCOM_ANNEX_1], condition, format, threads, true, 1 << 22)
+                    .expect("parallel analyzer");
+            parallel.set_queue_capacity(32);
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            assert!(parallel.primary_mut().max_committed_band_batch > 1);
+            assert_eq!(
+                parallel.primary_mut().used_soa_bits_band_batch,
+                width.is_multiple_of(64)
+            );
+            parallel.replay_recent(None, |_, _| {});
+            for (first, last) in parallel.replay_stretches(None) {
+                for position in first..=last {
+                    let index = usize::try_from(position).expect("a position");
+                    parallel.replay(position, &frames[index]);
+                }
+            }
+            let batched = parallel.finish(None).expect("finish").expect("resolved");
+
+            let found: Vec<_> = direct.results[0]
+                .failures
+                .iter()
+                .map(|failure| (failure.kind, failure.limit))
+                .collect();
+            assert_eq!(found, [(kind, crate::analysis::Limit::MovingFlashes)]);
+            assert_eq!(batched, direct);
+        }
     }
 
     /// Guards ADR 0398, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 Ofcom-only fast path:
