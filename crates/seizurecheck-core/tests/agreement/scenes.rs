@@ -14,7 +14,7 @@ use seizurecheck_core::frame::{
 };
 
 /// Luma and the two chroma samples in 8 bits.
-type Colour = [u8; 3];
+pub type Colour = [u8; 3];
 
 const REDS: [Colour; 4] = [
     [81, 90, 240],
@@ -45,10 +45,10 @@ pub struct Clip {
     pub name: String,
 }
 
-struct Random(u64);
+pub struct Random(pub u64);
 
 impl Random {
-    fn below(&mut self, limit: usize) -> usize {
+    pub fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
@@ -56,11 +56,11 @@ impl Random {
         usize::try_from((self.0 >> 16) % limit).expect("below the limit")
     }
 
-    fn one_in(&mut self, times: usize) -> bool {
+    pub fn one_in(&mut self, times: usize) -> bool {
         self.below(times) == 0
     }
 
-    fn of<T: Copy>(&mut self, values: &[T]) -> T {
+    pub fn of<T: Copy>(&mut self, values: &[T]) -> T {
         values[self.below(values.len())]
     }
 
@@ -86,17 +86,17 @@ impl Random {
 
 /// Which 2 by 2 blocks of the picture a scene changes.
 #[derive(Clone, Copy)]
-struct Area {
-    left: usize,
-    top: usize,
-    width: usize,
-    height: usize,
+pub struct Area {
+    pub left: usize,
+    pub top: usize,
+    pub width: usize,
+    pub height: usize,
     /// One in this many blocks of the rectangle, 1 for each.
-    sparse: usize,
+    pub sparse: usize,
 }
 
 impl Area {
-    fn random(random: &mut Random, columns: usize, rows: usize) -> Self {
+    pub fn random(random: &mut Random, columns: usize, rows: usize) -> Self {
         // Areas around a quarter of the picture, the limit of most rule sets, come often.
         let (width, height) = match random.below(5) {
             0 | 1 => (columns, rows),
@@ -114,20 +114,20 @@ impl Area {
         }
     }
 
-    fn holds(self, column: usize, row: usize) -> bool {
+    pub fn holds(self, column: usize, row: usize) -> bool {
         (self.left..self.left + self.width).contains(&column)
             && (self.top..self.top + self.height).contains(&row)
             && (column * 5 + row * 3 + column * row).is_multiple_of(self.sparse)
     }
 }
 
-struct Picture {
-    columns: usize,
-    blocks: Vec<Colour>,
+pub struct Picture {
+    pub columns: usize,
+    pub blocks: Vec<Colour>,
 }
 
 impl Picture {
-    fn change(&mut self, area: Area, mut change: impl FnMut(&mut Colour)) {
+    pub fn change(&mut self, area: Area, mut change: impl FnMut(&mut Colour)) {
         for (index, block) in self.blocks.iter_mut().enumerate() {
             if area.holds(index % self.columns, index / self.columns) {
                 change(block);
@@ -135,7 +135,7 @@ impl Picture {
         }
     }
 
-    fn frame(&self, format: FrameFormat, timestamp: Timestamp) -> Frame {
+    pub fn frame(&self, format: FrameFormat, timestamp: Timestamp) -> Frame {
         let plane = |component: usize| self.blocks.iter().map(move |block| block[component]);
         let luma = self.blocks.chunks(self.columns).flat_map(|row| {
             let line = row.iter().flat_map(|block| [block[0]; 2]);

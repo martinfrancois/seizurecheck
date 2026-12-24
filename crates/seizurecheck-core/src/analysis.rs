@@ -4001,6 +4001,8 @@ impl Analyzer {
                     .expect("a stand-in pattern detector is active")
                     .clone();
                 cloned.key = self.patterns[index].key;
+                // The stand-in's note that this frame has no pattern doesn't hold for this rule set.
+                cloned.known_empty_map = false;
                 self.patterns[index].detector = Some(cloned);
                 self.patterns[index].stand_in = None;
                 self.patterns[index].synced_with_peer = true;
