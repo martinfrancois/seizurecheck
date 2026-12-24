@@ -185,7 +185,7 @@ fn measure<C: CodeValues>(
     keep_from: FrameNumber,
     check_non_grey: bool,
 ) -> (bool, bool) {
-    let packed_repeat = keep_from < number && is_packed_repeat(code_values, frame);
+    let packed_repeat = keep_from < number && is_packed_repeat(code_values, frame, bands);
     let (same_code_values, any_non_grey) = if packed_repeat {
         code_values.repeat_frame(number, keep_from);
         (true, false)
@@ -205,8 +205,27 @@ fn measure<C: CodeValues>(
     (same_code_values, any_non_grey)
 }
 
-fn is_packed_repeat<C: CodeValues>(history: &History<C>, frame: &Frame) -> bool {
-    matches!(frame.pixels(), Pixels::PackedRgb(samples) if C::matches_packed(history.now(), samples))
+fn is_packed_repeat<C: CodeValues>(history: &History<C>, frame: &Frame, bands: &Bands) -> bool {
+    let Pixels::PackedRgb(samples) = frame.pixels() else {
+        return false;
+    };
+    let prev = history.now();
+    if prev.len() * 3 != samples.len() {
+        return false;
+    }
+    let head = prev.len().min(64);
+    if !C::matches_packed(&prev[..head], &samples[..head * 3]) {
+        return false;
+    }
+    if bands.is_single_threaded() || prev.len() <= head {
+        return C::matches_packed(&prev[head..], &samples[head * 3..]);
+    }
+    let band_samples = bands.width() * crate::bands::BAND_ROWS * 3;
+    let jobs: Vec<_> = bands.of(prev).zip(samples.chunks(band_samples)).collect();
+    bands
+        .run(jobs, |(p, s)| C::matches_packed(p, s))
+        .into_iter()
+        .all(|eq| eq)
 }
 
 fn convert<C: CodeValues>(
@@ -5278,58 +5297,37 @@ impl Analyzer {
         };
         let critical = stage.critical_difference;
         stage.transitions.resize(now.len(), None);
-        let band_results = if stage.measures_origins {
+        let any_of_band = if stage.measures_origins {
             stage.origins.resize(now.len(), 0);
             self.bands.map_two(
                 &mut stage.transitions,
                 &mut stage.origins,
                 |first, transitions, origins| {
                     let pixels = transitions.len();
-                    let any = detect_with_sparse_origins(
+                    detect_with_sparse_origins(
                         &now[first..][..pixels],
                         &earlier_band(first, pixels),
                         critical,
                         transitions,
                         origins,
-                    );
-                    let dirs = if any {
-                        count_band_directions(transitions)
-                    } else {
-                        [0, 0]
-                    };
-                    (any, dirs)
+                    )
                 },
             )
         } else {
             self.bands
                 .map(&mut stage.transitions, |first, transitions| {
                     let pixels = transitions.len();
-                    let any = detect(
+                    detect(
                         &now[first..][..pixels],
                         &earlier_band(first, pixels),
                         critical,
                         transitions,
-                    );
-                    let dirs = if any {
-                        count_band_directions(transitions)
-                    } else {
-                        [0, 0]
-                    };
-                    (any, dirs)
+                    )
                 })
         };
-        let mut any_of_band = Vec::with_capacity(band_results.len());
-        let mut total_dirs = [0_usize; 2];
-        let mut any_transition = false;
-        for (any, dirs) in band_results {
-            any_transition |= any;
-            total_dirs[0] += dirs[0];
-            total_dirs[1] += dirs[1];
-            any_of_band.push(any);
-        }
-        stage.any_transition = any_transition;
+        stage.any_transition = any_of_band.contains(&true);
         stage.band_any = any_of_band;
-        stage.dir_counts = Some(total_dirs);
+        stage.dir_counts = None;
     }
 
     /// Finds the luminance and the red transitions of the newest frame.
@@ -5546,7 +5544,7 @@ fn detect_red<C: CodeValues>(
                 );
                 if stage.any_transition {
                     let counts = bands.run(bands.of(&stage.transitions).collect(), |band| {
-                        count_band_directions(band)
+                        count_directions(band)
                     });
                     let mut dirs = [0_usize; 2];
                     for d in counts {
@@ -5583,7 +5581,7 @@ fn detect_red<C: CodeValues>(
         stage.any_transition = detected.iter().any(|of_band| of_band.any);
         if stage.any_transition {
             let counts = bands.run(bands.of(&stage.transitions).collect(), |band| {
-                count_band_directions(band)
+                count_directions(band)
             });
             let mut dirs = [0_usize; 2];
             for d in counts {
@@ -5595,19 +5593,6 @@ fn detect_red<C: CodeValues>(
         }
         stage.against_black |= detected.iter().any(|of_band| of_band.against_black);
     }
-}
-
-/// Counts rising and falling transitions in one band slice.
-fn count_band_directions(transitions: &[Option<Direction>]) -> [usize; 2] {
-    let mut dirs = [0_usize; 2];
-    for &t in transitions {
-        match t {
-            Some(Direction::Rising) => dirs[0] += 1,
-            Some(Direction::Falling) => dirs[1] += 1,
-            None => {}
-        }
-    }
-    dirs
 }
 
 /// Records darkness breaks on a greyscale frame for lazy `ShareExtrema` state.

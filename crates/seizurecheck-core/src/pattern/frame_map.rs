@@ -592,17 +592,17 @@ fn read_all(
                     tile_max = tile_max.max(s.pairs);
                 }
             }
-            if wrote[1] {
+            if wrote[1] && tile_max < rule.strong_pairs {
                 for &s in &vertical[x0..x1] {
                     tile_max = tile_max.max(s.pairs);
                 }
             }
-            if wrote[2] {
+            if wrote[2] && tile_max < rule.strong_pairs {
                 for &s in &down_right[x0..x1] {
                     tile_max = tile_max.max(s.pairs);
                 }
             }
-            if wrote[3] {
+            if wrote[3] && tile_max < rule.strong_pairs {
                 for &s in &down_left[x0..x1] {
                     tile_max = tile_max.max(s.pairs);
                 }

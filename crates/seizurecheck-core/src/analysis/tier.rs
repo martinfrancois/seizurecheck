@@ -158,6 +158,9 @@ impl RedHistory {
                         }
                         let dst = &mut bands[band];
                         if dst.dates.is_empty() {
+                            if band_any.is_none() && !events.iter().any(Option::is_some) {
+                                continue;
+                            }
                             dst.dates.resize(events.len(), 0);
                         }
                         let mut any_in_band = false;
@@ -180,6 +183,9 @@ impl RedHistory {
                         }
                         let dst = &mut bands[band];
                         if dst.dates.is_empty() {
+                            if band_any.is_none() && !events.iter().any(Option::is_some) {
+                                continue;
+                            }
                             dst.dates.resize(events.len(), 0);
                         }
                         let base = band * size;
@@ -203,6 +209,9 @@ impl RedHistory {
                             }
                             let dst = &mut bands[band];
                             if dst.dates.is_empty() {
+                                if band_any.is_none() && !events.iter().any(Option::is_some) {
+                                    continue;
+                                }
                                 dst.dates.resize(events.len(), 0);
                             }
                             let band_origins = &origins[band * size..][..events.len()];
@@ -224,6 +233,9 @@ impl RedHistory {
                             }
                             let dst = &mut bands[band];
                             if dst.dates.is_empty() {
+                                if band_any.is_none() && !events.iter().any(Option::is_some) {
+                                    continue;
+                                }
                                 dst.dates.resize(events.len(), 0);
                             }
                             let base = band * size;

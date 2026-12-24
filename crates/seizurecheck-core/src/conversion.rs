@@ -427,15 +427,24 @@ impl CodeValues for [u8; 3] {
 
     fn matches_packed(previous: &[Self], samples: &[u16]) -> bool {
         let previous = previous.as_flattened();
-        previous.len() == samples.len()
-            && previous
-                .chunks(128)
-                .zip(samples.chunks(128))
-                .all(|(before, now)| {
-                    before.iter().zip(now).fold(0, |differences, (&old, &new)| {
-                        differences | (u16::from(old) ^ new)
-                    }) == 0
-                })
+        if previous.len() != samples.len() {
+            return false;
+        }
+        let (prev_blocks, prev_tail) = previous.as_chunks::<64>();
+        let (samp_blocks, samp_tail) = samples.as_chunks::<64>();
+        for (before, now) in prev_blocks.iter().zip(samp_blocks) {
+            let mut diff = 0_u16;
+            for i in 0..64 {
+                diff |= u16::from(before[i]) ^ now[i];
+            }
+            if diff != 0 {
+                return false;
+            }
+        }
+        prev_tail
+            .iter()
+            .zip(samp_tail)
+            .all(|(&old, &new)| u16::from(old) == new)
     }
 
     fn copy_from(samples: &[u16], out: &mut [Self]) {

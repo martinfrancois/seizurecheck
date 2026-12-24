@@ -3332,7 +3332,15 @@ impl PatternDetector {
             )
         } else {
             self.last_map_elided = false;
-            self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
+            self.scan_map_with_max(
+                luminance,
+                Some(frame_max),
+                has_before,
+                bands,
+                chains,
+                samples,
+                dot_rows,
+            )
         };
         if !self.map_is_empty {
             self.last_non_empty_frame = number;
@@ -3589,7 +3597,15 @@ impl PatternDetector {
                 }
                 Some(PrecomputedMap::ShareLeader | PrecomputedMap::Fallback) | None => {
                     self.last_map_elided = false;
-                    self.scan_map(luminance, has_before, bands, chains, samples, dot_rows)
+                    self.scan_map_with_max(
+                        luminance,
+                        Some(frame_max),
+                        has_before,
+                        bands,
+                        chains,
+                        samples,
+                        dot_rows,
+                    )
                 }
             }
         };
@@ -3796,6 +3812,8 @@ impl PatternDetector {
         let still_trivial = history_only && self.stillness.skip_mode == StillMode::SkipAll;
         if self.first.len() != luminance.len() {
             self.first.resize(luminance.len(), 0);
+        }
+        if self.last.len() != luminance.len() {
             self.last.resize(luminance.len(), 0);
         }
 
@@ -4213,25 +4231,20 @@ impl PatternDetector {
                     Vec::new(),
                 )
             }
-            Some(held::Observation::Dots(panel)) => {
-                if self.first.len() != self.map.len() {
-                    self.first.resize(self.map.len(), 0);
-                }
-                (
-                    None,
-                    panel.areas(&held::Native {
-                        width: self.width,
-                        tiles: self.tiles,
-                        classes: &self.classes,
-                        map: &self.map,
-                        first: &self.first,
-                        area: &self.area,
-                        claims,
-                        pairs: &self.pairs,
-                        on_screen_from,
-                    }),
-                )
-            }
+            Some(held::Observation::Dots(panel)) => (
+                None,
+                panel.areas(&held::Native {
+                    width: self.width,
+                    tiles: self.tiles,
+                    classes: &self.classes,
+                    map: &self.map,
+                    first: &self.first,
+                    area: &self.area,
+                    claims,
+                    pairs: &self.pairs,
+                    on_screen_from,
+                }),
+            ),
             _ => (None, Vec::new()),
         };
         Some(Measured {
@@ -4366,24 +4379,49 @@ impl PatternDetector {
         samples: &mut Vec<ChainSample>,
         dot_rows: &'a mut Vec<u32>,
     ) -> (&'a [u32], Dropped) {
+        self.scan_map_with_max(
+            luminance, None, has_before, bands, chains, samples, dot_rows,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "luminance plane, optional frame max, history flag, worker pool and scan scratch"
+    )]
+    fn scan_map_with_max<'a>(
+        &mut self,
+        luminance: &'a [u32],
+        frame_max: Option<u32>,
+        has_before: bool,
+        bands: &Bands,
+        chains: &mut Option<Chains>,
+        samples: &mut Vec<ChainSample>,
+        dot_rows: &'a mut Vec<u32>,
+    ) -> (&'a [u32], Dropped) {
         let critical = self.key.critical_difference;
         self.projection = Projection::find(luminance, self.width, &self.band);
         let pattern_plane = self.projection.map_or(luminance, |projection| {
             projection.apply(luminance, bands, dot_rows)
         });
+        let small_hint = if self.projection.is_none() {
+            frame_max.map(|m| i32::try_from(m).is_ok())
+        } else {
+            None
+        };
         let chains =
             chains.get_or_insert_with(|| Chains::new(self.width, luminance.len() / self.width));
         let _ = self.rotate_map_for_write(has_before);
         if has_before {
             core::mem::swap(&mut self.before_roles, &mut self.roles);
         }
-        let detailed = chains.detailed(
+        let detailed = chains.detailed_with_small(
             pattern_plane,
             critical,
             &self.band,
             bands,
             samples,
             self.reuse_min,
+            small_hint,
         );
         let dropped = frame_map::build_detailed(
             &detailed,
@@ -4534,6 +4572,8 @@ impl PatternDetector {
         }
         if self.first.len() != self.map.len() {
             self.first.resize(self.map.len(), 0);
+        }
+        if self.last.len() != self.map.len() {
             self.last.resize(self.map.len(), 0);
         }
         let width = self.width;

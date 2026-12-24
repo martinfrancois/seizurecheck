@@ -15647,10 +15647,7 @@ impl Chains {
         });
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "scans rows and three staged directions in parallel and builds band halo buckets"
-    )]
+    #[cfg(test)]
     pub(super) fn detailed<'a>(
         &'a mut self,
         luminance: &[u32],
@@ -15660,12 +15657,30 @@ impl Chains {
         staged: &'a mut Vec<ChainSample>,
         reuse_min: Option<u32>,
     ) -> Detailed<'a> {
+        self.detailed_with_small(luminance, critical, band, bands, staged, reuse_min, None)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "scans rows and three staged directions in parallel and builds band halo buckets"
+    )]
+    pub(super) fn detailed_with_small<'a>(
+        &'a mut self,
+        luminance: &[u32],
+        critical: CriticalDifference,
+        band: &Band,
+        bands: &Bands,
+        staged: &'a mut Vec<ChainSample>,
+        reuse_min: Option<u32>,
+        small_hint: Option<bool>,
+    ) -> Detailed<'a> {
         // The two absolute rules can disagree only when the darker sample
         // reaches the cutoff and the brighter exceeds it by the least change.
         // Keep every group that has no such bright sample in its lines.
         let width = self.width;
         let height = luminance.len() / width;
-        let mut small = None;
+        let mut small = small_hint;
         self.changed = reuse_min.map(|limit| {
             let cols = width.div_ceil(BAND_ROWS);
             let mut maxima = vec![0u32; cols * height.div_ceil(BAND_ROWS)];
@@ -15711,11 +15726,11 @@ impl Chains {
         });
         self.scan(Direction::Rows, luminance, critical, band, bands, staged);
         let [right, left] = &mut self.extra;
-        let mut jobs = Vec::new();
-        for (lines, target) in self.lines.iter_mut().zip([&mut *staged, right, left]) {
-            target.resize(luminance.len(), ChainSample::default());
-            jobs.push((lines, target));
-        }
+        let jobs: Vec<_> = self
+            .lines
+            .iter_mut()
+            .zip([&mut *staged, right, left])
+            .collect();
         let width = self.width;
         let small = small.or_else(|| {
             Some(
@@ -15729,6 +15744,7 @@ impl Chains {
             )
         });
         bands.run(jobs, |(lines, target)| {
+            target.resize(luminance.len(), ChainSample::default());
             let limits = ChainLimits::new(lines.direction, band);
             let mask = self
                 .changed
@@ -15740,24 +15756,41 @@ impl Chains {
         });
         self.changed = None;
         let num_bands = height.div_ceil(BAND_ROWS);
-        let edged: [Vec<usize>; 3] = self.lines.each_ref().map(|lines| {
-            lines
+        let build_halo1 = num_bands <= 128;
+        let per_dir: Vec<_> = bands.run(self.lines.iter().collect(), |lines| {
+            let edged: Vec<usize> = lines
                 .spans
                 .iter()
                 .enumerate()
                 .filter_map(|(i, &(lo, hi))| (lo < hi).then_some(i))
-                .collect()
-        });
-        let halo1_bands = (num_bands <= 128).then(|| {
-            core::array::from_fn::<_, 3, _>(|d| {
-                let mut buckets = vec![Vec::new(); num_bands];
-                let masks = &self.lines[d].band_masks;
-                for &idx in &edged[d] {
+                .collect();
+            let buckets = build_halo1.then(|| {
+                let mut counts = vec![0_usize; num_bands];
+                let masks = &lines.band_masks;
+                for &idx in &edged {
                     let [m0, m1] = masks[idx];
-                    // Expand each set band bit `b` to `{b-1, b, b+1}` to cover halo <= 1.
-                    let e0 = m0 | (m0 << 1) | (m0 >> 1) | (m1 << 63);
-                    let e1 = m1 | (m1 << 1) | (m1 >> 1) | (m0 >> 63);
-                    let mut w0 = e0;
+                    let mut w0 = m0 | (m0 << 1) | (m0 >> 1) | (m1 << 63);
+                    while w0 != 0 {
+                        let b = w0.trailing_zeros() as usize;
+                        w0 &= w0 - 1;
+                        if b < num_bands {
+                            counts[b] += 1;
+                        }
+                    }
+                    let mut w1 = m1 | (m1 << 1) | (m1 >> 1) | (m0 >> 63);
+                    while w1 != 0 {
+                        let b = 64 + w1.trailing_zeros() as usize;
+                        w1 &= w1 - 1;
+                        if b < num_bands {
+                            counts[b] += 1;
+                        }
+                    }
+                }
+                let mut buckets: Vec<Vec<usize>> =
+                    counts.into_iter().map(Vec::with_capacity).collect();
+                for &idx in &edged {
+                    let [m0, m1] = masks[idx];
+                    let mut w0 = m0 | (m0 << 1) | (m0 >> 1) | (m1 << 63);
                     while w0 != 0 {
                         let b = w0.trailing_zeros() as usize;
                         w0 &= w0 - 1;
@@ -15765,7 +15798,7 @@ impl Chains {
                             buckets[b].push(idx);
                         }
                     }
-                    let mut w1 = e1;
+                    let mut w1 = m1 | (m1 << 1) | (m1 >> 1) | (m0 >> 63);
                     while w1 != 0 {
                         let b = 64 + w1.trailing_zeros() as usize;
                         w1 &= w1 - 1;
@@ -15775,8 +15808,19 @@ impl Chains {
                     }
                 }
                 buckets
-            })
+            });
+            (edged, buckets)
         });
+        let mut iter = per_dir.into_iter();
+        let (e0, b0) = iter.next().expect("3 line directions");
+        let (e1, b1) = iter.next().expect("3 line directions");
+        let (e2, b2) = iter.next().expect("3 line directions");
+        let edged = [e0, e1, e2];
+        let halo1_bands = if let (Some(b0), Some(b1), Some(b2)) = (b0, b1, b2) {
+            Some([b0, b1, b2])
+        } else {
+            None
+        };
         Detailed {
             rows: &self.samples,
             planes: [staged, &self.extra[0], &self.extra[1]],
@@ -15825,6 +15869,9 @@ impl Detailed<'_> {
             && let Some(buckets) = self.halo1_bands.as_ref()
         {
             for (i, of_band) in temp.iter_mut().enumerate() {
+                if buckets[i][band].is_empty() {
+                    continue;
+                }
                 of_band.resize(len, ChainSample::default());
                 wrote[i] = self.lines[i].read_band_direct(
                     self.planes[i],
