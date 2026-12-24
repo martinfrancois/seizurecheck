@@ -64,6 +64,10 @@ pub struct Report {
     /// repository at the release of `tool_version`, for example
     /// `docs/what-a-pass-does-not-cover.md`.
     pub(crate) what_a_pass_does_not_cover: String,
+    /// How many different interpretations the verdicts of `rule_sets` rely on: each `id` of their
+    /// `interpretations` counts once, however many rule sets list it. In the report since schema
+    /// version 4.0.
+    pub(crate) interpretation_count: u64,
     /// One entry per analysed rule set. The command writes them in seizurecheck's order of rule
     /// sets: WCAG 2.3.1, Trace 2024 proposal, ISO 9241-391, ITU-R BT.1702-3, Ofcom, NHK/JBA. A caller that
     /// looks for one rule set finds it by its `id`; the order is for reading.
@@ -192,6 +196,13 @@ impl Report {
                 });
             }
         }
+        let interpretations: std::collections::BTreeSet<&str> = rule_sets
+            .iter()
+            .flat_map(|rule_set| &rule_set.interpretations)
+            .map(|interpretation| interpretation.id.as_str())
+            .collect();
+        let interpretation_count =
+            u64::try_from(interpretations.len()).expect("a count of interpretations");
         Ok(Self {
             schema_version: SchemaVersion,
             tool_version,
@@ -201,6 +212,7 @@ impl Report {
             viewing_condition,
             not_covered,
             what_a_pass_does_not_cover: WHAT_A_PASS_DOES_NOT_COVER.to_owned(),
+            interpretation_count,
             rule_sets,
             time_range: None,
         })

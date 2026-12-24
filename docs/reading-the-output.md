@@ -698,6 +698,10 @@ the measurements behind the box, the share of one eighth and the floor.
 
 ## Which interpretations a failure rests on
 
+Each rule set lists the interpretations its verdict relies on. The HTML report says before the
+details of the rule sets how many different ones there are over all of them, and
+`interpretation_count` in the JSON report has the same number: one that several rule sets list counts once.
+
 An interpretation has a lenient reading: the reading of the text under which the fewest videos
 fail. The verdict is always the one of the readings seizurecheck applies. For some interpretations
 seizurecheck also works out, exactly, what their lenient readings would do to each failure, such as

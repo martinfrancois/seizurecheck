@@ -319,7 +319,7 @@ impl Page {
                 }),
             counts: counts(&report.rule_sets),
             flashes: TRANSITIONS_MAKE_FLASHES,
-            interpretations: interpretation_count(&report.rule_sets),
+            interpretations: interpretation_count(report.interpretation_count),
             time_range: report.time_range.as_ref().map(time_range_note),
             start_left_out: report
                 .video
@@ -992,27 +992,15 @@ pub(crate) fn viewing_assumption(condition: &ViewingCondition, patterns: bool) -
     }
 }
 
-/// How many interpretations the verdicts rest on, each counted once across the rule sets, such
-/// as "The verdicts rest on 51 interpretations, each listed under its rule set."
-fn interpretation_count(rule_sets: &[RuleSetResult]) -> String {
-    let mut seen: Vec<&str> = Vec::new();
-    for interpretation in rule_sets
-        .iter()
-        .flat_map(|rule_set| &rule_set.interpretations)
-    {
-        if !seen.contains(&interpretation.id.as_str()) {
-            seen.push(&interpretation.id);
-        }
-    }
-    let noun = if seen.len() == 1 {
+/// How many interpretations the verdicts rest on, such as "The verdicts rest on 51
+/// interpretations, each listed under its rule set."
+fn interpretation_count(count: u64) -> String {
+    let noun = if count == 1 {
         "interpretation"
     } else {
         "interpretations"
     };
-    format!(
-        "The verdicts rest on {} {noun}, each listed under its rule set.",
-        seen.len()
-    )
+    format!("The verdicts rest on {count} {noun}, each listed under its rule set.")
 }
 
 fn rule_set_view(
