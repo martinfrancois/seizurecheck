@@ -1660,3 +1660,53 @@ fn each_interpretation_gives_the_reading_seizurecheck_applies() {
         "ISO's red flash definition, within the limits of luminance flashes"
     );
 }
+
+#[test]
+fn gives_the_counted_transitions_of_each_part_of_the_picture() {
+    let value = json_value(&example());
+    let rule_sets = value["rule_sets"].as_array().expect("rule sets");
+    let of = |id: &str| {
+        rule_sets
+            .iter()
+            .find(|rule_set| rule_set["id"] == id)
+            .expect("the rule set")
+    };
+
+    let map = &of("itu-r-bt1702")["flash_map"];
+    assert_eq!(map["cell_pixels"], 60);
+    assert_eq!(map["columns"], 32);
+    assert_eq!(map["rows"], 18);
+    let luminance = map["luminance_transitions"].as_array().expect("counts");
+    let red = map["red_transitions"].as_array().expect("counts");
+    assert_eq!([luminance.len(), red.len()], [576, 576]);
+    // Row 7, columns 11 and 12.
+    assert_eq!([&luminance[235], &luminance[236]], [28_800, 28_800]);
+    assert_eq!([&red[235], &red[236]], [0, 25_200]);
+    assert!(of("wcag-2-3-1")["flash_map"]["red_transitions"].is_null());
+    assert!(of("nhk-jba")["flash_map"].is_null());
+}
+
+#[test]
+fn refuses_a_flash_map_that_does_not_fit_the_picture_or_holds_no_transition() {
+    let map = || support::flash_map(8, true);
+    let mut other_cells = map();
+    other_cells.cell_pixels = NonZeroU32::new(64).expect("non-zero");
+    let mut too_few = map();
+    too_few.red_transitions.as_mut().expect("red").pop();
+    let mut none = map();
+    none.luminance_transitions = None;
+    none.red_transitions = None;
+    let mut zero = map();
+    zero.red_transitions = Some(vec![0; 576]);
+
+    for wrong in [other_cells, too_few, none, zero] {
+        let mut rule_set = itu();
+        rule_set.flash_map = Some(wrong);
+        assert_eq!(
+            refused(rule_set),
+            ReportError::FlashMapDoesNotFit {
+                rule_set: "itu-r-bt1702".to_owned(),
+            }
+        );
+    }
+}

@@ -11,6 +11,7 @@ use askama::Template;
 
 use super::brief;
 use super::format;
+use super::map::{self, MapFrame, MapView};
 use super::marks::{self, Mark};
 use super::palette::{DARK, LIGHT, OUTLINE_INNER, OUTLINE_OUTER, Theme};
 use crate::model::{
@@ -80,6 +81,8 @@ pub(crate) struct Page {
     summary: Vec<SummaryRow>,
     viewing: Viewing,
     rule_sets: Vec<RuleSetView>,
+    /// The side of a sample in the legend of a flash map.
+    map_sample: u32,
     about: Vec<Fact>,
     light: Theme,
     dark: Theme,
@@ -134,6 +137,8 @@ struct RuleSetView {
     evidence_notes: Vec<InterpretationView>,
     window: Option<String>,
     photometric_model: String,
+    /// Where the counted transitions lie, when the rule set counted some.
+    flash_map: Option<MapView>,
     timeline: Timeline,
     chart: Chart,
 }
@@ -276,7 +281,16 @@ fn presentation_note(presentation: &crate::model::PresentationReport) -> String 
 }
 
 impl Page {
-    pub(crate) fn new(report: &Report, stills: &[EncodedStill<'_>], marks: &[Mark]) -> Self {
+    pub(crate) fn new(
+        report: &Report,
+        stills: &[EncodedStill<'_>],
+        marks: &[Mark],
+        map_frame: Option<&MapFrame>,
+    ) -> Self {
+        let first_map = report
+            .rule_sets
+            .iter()
+            .position(|rule_set| rule_set.flash_map.is_some());
         let drawn = Drawn::of(report);
         let mut stills_by_failure: HashMap<(&str, usize), Vec<&EncodedStill<'_>>> =
             HashMap::with_capacity(stills.len());
@@ -335,8 +349,15 @@ impl Page {
             rule_sets: report
                 .rule_sets
                 .iter()
-                .map(|rule_set| rule_set_view(rule_set, drawn, report, &stills_by_failure, &marks))
+                .enumerate()
+                .map(|(index, rule_set)| RuleSetView {
+                    flash_map: rule_set.flash_map.as_ref().map(|flash_map| {
+                        map::view(flash_map, report, map_frame, first_map == Some(index))
+                    }),
+                    ..rule_set_view(rule_set, drawn, report, &stills_by_failure, &marks)
+                })
                 .collect(),
+            map_sample: map::SAMPLE,
             about: about(report),
             light: LIGHT,
             dark: DARK,
@@ -1047,6 +1068,7 @@ fn rule_set_view(
             .window
             .map(|window| window_text(window, &rule_set.other_windows)),
         photometric_model: displays_in_words(rule_set),
+        flash_map: None,
         timeline: timeline(rule_set, drawn),
         chart: chart(rule_set, drawn),
     }

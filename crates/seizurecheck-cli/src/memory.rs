@@ -65,23 +65,34 @@ const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
 /// to 60 frames per second: all six rule sets on the synthetic clips measured.
 const MOST_PER_PIXEL_AT_MOST: u64 = 1415;
 
+/// The bytes per pixel each rule set adds for its flash map, in a run that writes a report. The
+/// measurements are in
+/// `docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`.
+const MAP_PER_PIXEL: u64 = 15;
+
+/// The most bytes per pixel the estimate counts for the flash maps: rule sets that share a stage
+/// share its map.
+const MOST_MAPS_PER_PIXEL: u64 = 60;
+
 /// The bytes per pixel an analysis holds more for each frame per second above 60.
 const PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60: u64 = 4;
 
 /// The bytes an analysis of typical video of pictures of `width` by `height` pixels at
 /// `frames_per_second`, when the file states a rate, under `rule_sets` holds, by the figures
-/// above.
+/// above, with flash maps when `maps`.
 pub fn needed(
     width: u32,
     height: u32,
     frames_per_second: Option<u64>,
     rule_sets: &[RuleSet],
+    maps: bool,
 ) -> u64 {
     estimate(
         width,
         height,
         frames_per_second,
         rule_sets,
+        maps,
         added_per_pixel,
         MOST_PER_PIXEL,
     )
@@ -94,12 +105,14 @@ pub fn needed_at_most(
     height: u32,
     frames_per_second: Option<u64>,
     rule_sets: &[RuleSet],
+    maps: bool,
 ) -> u64 {
     estimate(
         width,
         height,
         frames_per_second,
         rule_sets,
+        maps,
         added_per_pixel_at_most,
         MOST_PER_PIXEL_AT_MOST,
     )
@@ -110,6 +123,7 @@ fn estimate(
     height: u32,
     frames_per_second: Option<u64>,
     rule_sets: &[RuleSet],
+    maps: bool,
     added: fn(RuleSetId) -> u64,
     most: u64,
 ) -> u64 {
@@ -118,6 +132,13 @@ fn estimate(
         .map(|rule_set| added(rule_set.id))
         .fold(SHARED_PER_PIXEL, u64::saturating_add)
         .min(most)
+        .saturating_add(if maps {
+            MAP_PER_PIXEL
+                .saturating_mul(rule_sets.len() as u64)
+                .min(MOST_MAPS_PER_PIXEL)
+        } else {
+            0
+        })
         .saturating_add(
             frames_per_second
                 .unwrap_or(0)
@@ -188,12 +209,13 @@ pub enum Fit {
 }
 
 /// Whether an analysis of pictures of `width` by `height` pixels at `frames_per_second` under
-/// `rule_sets` fits in the memory `allowed`.
+/// `rule_sets` fits in the memory `allowed`, with flash maps when `maps`.
 pub fn fit(
     width: u32,
     height: u32,
     frames_per_second: Option<u64>,
     rule_sets: &[RuleSet],
+    maps: bool,
     allowed: Allowed,
     names: SettingNames,
 ) -> Fit {
@@ -204,8 +226,8 @@ pub fn fit(
         Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
     };
     let fewer = names.fewer_rule_sets();
-    let needed = needed(width, height, frames_per_second, rule_sets);
-    let at_most = needed_at_most(width, height, frames_per_second, rule_sets);
+    let needed = needed(width, height, frames_per_second, rule_sets, maps);
+    let at_most = needed_at_most(width, height, frames_per_second, rule_sets, maps);
     if needed > allowed.bytes() {
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
@@ -296,16 +318,16 @@ mod tests {
     fn the_estimate_adds_each_rule_set_to_the_shared_part() {
         // 160 MB, and 50 shared and 100 for WCAG on each of 2,073,600 pixels.
         assert_eq!(
-            needed(1920, 1080, Some(30), &only("wcag-2-3-1")),
+            needed(1920, 1080, Some(30), &only("wcag-2-3-1"), false),
             471_040_000
         );
         // 50 + 240 + 265 + 300 + 100 + 15 + 305 = 1,275 bytes per pixel, held to 1,065.
         assert_eq!(
-            needed(1920, 1080, Some(60), &offered_rule_sets()),
+            needed(1920, 1080, Some(60), &offered_rule_sets(), false),
             2_368_384_000
         );
         assert_eq!(
-            needed(8000, 8000, None, &offered_rule_sets()),
+            needed(8000, 8000, None, &offered_rule_sets(), false),
             68_320_000_000
         );
     }
@@ -321,23 +343,46 @@ mod tests {
             ("trace", 294_784_000),
             ("nhk-jba", 896_128_000),
         ] {
-            assert_eq!(needed(1920, 1080, Some(30), &only(id)), bytes, "{id}");
+            assert_eq!(
+                needed(1920, 1080, Some(30), &only(id), false),
+                bytes,
+                "{id}"
+            );
         }
         // 50 + 100 + 15 = 165 bytes per pixel, under the 1,065 that all six are held to.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
-        assert_eq!(needed(1920, 1080, Some(30), &wcag_and_trace), 502_144_000);
+        assert_eq!(
+            needed(1920, 1080, Some(30), &wcag_and_trace, false),
+            502_144_000
+        );
     }
 
     #[test]
     fn each_frame_per_second_above_60_adds_4_bytes_per_pixel() {
         // 1,065 + 4 * 1 and 1,065 + 4 * 60 bytes on each of 2,073,600 pixels, and 160 MB.
         assert_eq!(
-            needed(1920, 1080, Some(61), &offered_rule_sets()),
+            needed(1920, 1080, Some(61), &offered_rule_sets(), false),
             2_376_678_400
         );
         assert_eq!(
-            needed(1920, 1080, Some(120), &offered_rule_sets()),
+            needed(1920, 1080, Some(120), &offered_rule_sets(), false),
             2_866_048_000
+        );
+    }
+
+    #[test]
+    fn the_flash_maps_add_15_bytes_per_pixel_for_each_rule_set_up_to_60() {
+        // 471,040,000 and 740,608,000 bytes without a map, and 15 on each of 2,073,600 pixels.
+        let wcag = only("wcag-2-3-1");
+        assert_eq!(needed(1920, 1080, Some(30), &wcag, true), 502_144_000);
+        assert_eq!(
+            needed_at_most(1920, 1080, Some(30), &wcag, true),
+            771_712_000
+        );
+        // 2,368,384,000 bytes without maps, and 60 on each pixel.
+        assert_eq!(
+            needed(1920, 1080, Some(60), &offered_rule_sets(), true),
+            2_492_800_000
         );
     }
 
@@ -353,7 +398,7 @@ mod tests {
             ("nhk-jba", 1_196_800_000),
         ] {
             assert_eq!(
-                needed_at_most(1920, 1080, Some(30), &only(id)),
+                needed_at_most(1920, 1080, Some(30), &only(id), false),
                 bytes,
                 "{id}"
             );
@@ -361,20 +406,20 @@ mod tests {
         // 50 + 230 + 115 = 395 bytes per pixel.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
         assert_eq!(
-            needed_at_most(1920, 1080, Some(30), &wcag_and_trace),
+            needed_at_most(1920, 1080, Some(30), &wcag_and_trace, false),
             979_072_000
         );
         // All six are held to 1,415 bytes per pixel, and 4 more for each frame per second above 60.
         assert_eq!(
-            needed_at_most(1920, 1080, Some(60), &offered_rule_sets()),
+            needed_at_most(1920, 1080, Some(60), &offered_rule_sets(), false),
             3_094_144_000
         );
         assert_eq!(
-            needed_at_most(1920, 1080, Some(120), &offered_rule_sets()),
+            needed_at_most(1920, 1080, Some(120), &offered_rule_sets(), false),
             3_591_808_000
         );
         assert_eq!(
-            needed_at_most(3840, 2160, Some(60), &offered_rule_sets()),
+            needed_at_most(3840, 2160, Some(60), &offered_rule_sets(), false),
             11_896_576_000
         );
     }
@@ -389,6 +434,7 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
+                false,
                 Allowed::Available(bytes),
                 OPTIONS,
             )
@@ -410,6 +456,7 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
+                false,
                 Allowed::Stated(471_039_999),
                 OPTIONS
             ),
@@ -426,6 +473,7 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
+                false,
                 Allowed::Available(100_000_000),
                 OPTIONS
             ),
@@ -443,7 +491,7 @@ mod tests {
     fn a_library_caller_reads_no_option_of_the_command() {
         let rule_sets = only("wcag-2-3-1");
         let names = SettingNames::default();
-        let fit = |allowed| fit(1920, 1080, None, &rule_sets, allowed, names);
+        let fit = |allowed| fit(1920, 1080, None, &rule_sets, false, allowed, names);
 
         assert_eq!(
             fit(Allowed::Stated(471_039_999)),
@@ -476,6 +524,7 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
+                false,
                 Allowed::Stated(500_000_000),
                 OPTIONS
             ),
@@ -495,6 +544,7 @@ mod tests {
                 1080,
                 None,
                 &rule_sets,
+                false,
                 Allowed::Available(600_000_000),
                 OPTIONS
             ),

@@ -261,6 +261,8 @@ check uploads in a service, [read the exit code and the report](docs/automatic-p
     ([an example](crates/seizurecheck-report/tests/data/example-report.html)).
   - For the first failures of each rule set it marks the pixels over the limit
     ([ADR 0511](docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)).
+  - For each rule set a map shows where the picture flashed over the whole video
+    ([how to read it](docs/reading-the-output.md#the-flash-map)).
   - For a PDF, print it from a browser
     ([issue 559](https://github.com/martinfrancois/seizurecheck/issues/559)).
 - **JSON report.** Only with `--json`.
@@ -271,7 +273,7 @@ check uploads in a service, [read the exit code and the report](docs/automatic-p
 | --- | --- | --- |
 | [Screen size](docs/reading-the-output.md#the-viewing-condition) | WCAG and the Trace proposal assume a 1920 by 1080 CSS-pixel display, the Trace Center's test video size; the summary names it ([ADR 0021](docs/adr/0021-viewing-condition-default-with-override.md)). For [content of a web page](docs/reading-the-output.md#checking-content-of-a-web-page), state the size the page shows it at, and [record what the page draws](docs/recording-web-content.md) without losing frames. | `--shown-at`, `--screen`, `--distance` |
 | [Viewing distance](docs/reading-the-output.md#the-viewing-condition) | Patterns are seen from 3 to 9 picture heights, the range published for home television; the summary names it ([ADR 0339](docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md), [ADR 0431](docs/adr/0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md)). | `--screen`, `--distance` |
-| [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | Needs 2.4 to 3.1 GB at 1920 by 1080, 9 to 12 GB at 3840 by 2160, more above 60 frames a second; uses more to go faster when it is free; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0572](docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md)). | `--memory`, fewer rule sets |
+| [Memory](docs/reading-the-output.md#how-much-memory-the-analysis-takes) | Needs 2.5 to 3.3 GB at 1920 by 1080, 9.5 to 12.4 GB at 3840 by 2160, more above 60 frames a second; uses more to go faster when it is free; refuses up front what it estimates cannot fit, warns when it might not ([ADR 0572](docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md)). | `--memory`, fewer rule sets |
 | [HDR](docs/architecture/analysis-model.md#which-display-each-rule-set-assumes) | Measures SDR, PQ and HLG in cd/m2; refuses a colour description it has no model for ([ADR 0075](docs/adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md)). | |
 | [Damaged file](docs/reading-the-output.md#damaged-and-cut-files) | No verdict for damage it finds, with the reason and the place: a verdict could miss lost pictures ([ADR 0317](docs/adr/0317-a-damaged-file-or-one-no-tool-writes-is-refused-with-its-reason.md)). | |
 | [Time range](docs/reading-the-output.md#checking-a-time-range) | Checks the whole file; with a range, a pass covers that range only ([ADR 0154](docs/adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md)). | `--from`, `--to` |

@@ -236,6 +236,7 @@ fn analyse_on(
         time_range,
         margins,
         threads,
+        ..AnalyzerOptions::default()
     };
     let mut analyzer = Analyzer::with_options(rule_sets, viewing_condition, format, options)
         .expect("content the rule sets can measure");

@@ -179,6 +179,13 @@ impl Report {
                 });
             }
             rule_set.check()?;
+            if let Some(map) = &rule_set.flash_map
+                && !map.fits(video.width, video.height)
+            {
+                return Err(ReportError::FlashMapDoesNotFit {
+                    rule_set: rule_set.id.clone(),
+                });
+            }
             if !rule_set.stripe_periods_fit(two_viewings) {
                 return Err(ReportError::StripePeriodContradictsViewingCondition {
                     rule_set: rule_set.id.clone(),
@@ -800,6 +807,10 @@ pub struct RuleSetResult {
     /// of distances every window seen from the farthest distance. A frame fails when it fails in
     /// any window. Empty when there are none. In the report since schema version 2.0.
     pub other_windows: Vec<WindowSize>,
+    /// Where in the picture the transitions lie that this rule set counted, added up over the
+    /// video. Null when it counted none, and when the check was asked to leave the maps out. In the
+    /// report since schema version 4.0.
+    pub flash_map: Option<FlashMap>,
     /// How the analysis turned the stored colour values into light for this verdict: the
     /// display the file states, or the one seizurecheck assumes for it.
     pub photometric_model: PhotometricModel,
@@ -814,6 +825,91 @@ pub struct RuleSetResult {
     /// Whether the rule set's text has a rule on regular patterns. Where it has none, as in WCAG
     /// 2.3.1 and the Trace Center 2024 proposal, the verdict says nothing about patterns.
     pub pattern_rule: bool,
+}
+
+/// Where in the picture the transitions lie that a rule set took into account for its flash limits,
+/// added up over the video or the time range checked. The picture is divided into square cells;
+/// those of the last column and the last row are cut off at its edge. Each number adds up the
+/// transitions of the pixels of one cell, where changes of a pixel that go on in one direction
+/// are one transition, as they are against the flash limit. Divided by the pixels of the cell it
+/// gives the transitions per pixel. Fast flashes that the rule set merges into fewer transitions
+/// are each in it, and so are the transitions of a cut to a brighter or darker scene. Transitions
+/// the rule set leaves out, such as those of a fine pattern, are not. The separate counts of scene
+/// changes, moving flashes and red areas, which are made over an area, add nothing, so a cell of 0
+/// can still have flashed. Where the file was measured several ways, each cell holds the largest
+/// number of any. The map shows where flashing happened, not where the
+/// video fails: a cell can hold many transitions that never came with enough others within one
+/// second. Why:
+/// `docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FlashMap {
+    /// The side of a cell in pixels of the frame.
+    pub cell_pixels: NonZeroU32,
+    /// The cells of a row.
+    pub columns: NonZeroU32,
+    /// The rows of cells.
+    pub rows: NonZeroU32,
+    /// The luminance transitions of each cell, row by row from the top left, or null when the
+    /// rule set counted none.
+    pub luminance_transitions: Option<Vec<u64>>,
+    /// The red transitions of each cell, in the same order, or null when the rule set counted
+    /// none.
+    pub red_transitions: Option<Vec<u64>>,
+}
+
+/// Two flash maps divide the picture differently.
+struct OtherGrid;
+
+impl FlashMap {
+    /// The luminance and red transitions of a cell together.
+    pub(crate) fn transitions_at(&self, column: u32, row: u32) -> u64 {
+        let cell = u64::from(row) * u64::from(self.columns.get()) + u64::from(column);
+        let cell = usize::try_from(cell).expect("a cell of the grid");
+        [&self.luminance_transitions, &self.red_transitions]
+            .into_iter()
+            .flatten()
+            .map(|cells| cells[cell])
+            .sum()
+    }
+
+    /// Whether the grid covers a picture of `width` by `height` pixels and holds a transition.
+    fn fits(&self, width: u32, height: u32) -> bool {
+        let cells = u64::from(self.columns.get()) * u64::from(self.rows.get());
+        let kinds = [&self.luminance_transitions, &self.red_transitions];
+        width.div_ceil(self.cell_pixels.get()) == self.columns.get()
+            && height.div_ceil(self.cell_pixels.get()) == self.rows.get()
+            && kinds.iter().any(|kind| kind.is_some())
+            && kinds.into_iter().flatten().all(|counts| {
+                u64::try_from(counts.len()) == Ok(cells) && counts.iter().any(|&count| count > 0)
+            })
+    }
+
+    /// The map of a picture measured twice, where each cell holds the larger number.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the two have other grids.
+    fn joined(one: Option<Self>, other: Option<Self>) -> Result<Option<Self>, OtherGrid> {
+        let (one, other) = match (one, other) {
+            (Some(one), Some(other)) => (one, other),
+            (one, other) => return Ok(one.or(other)),
+        };
+        let grid = |map: &Self| (map.cell_pixels, map.columns, map.rows);
+        if grid(&one) != grid(&other) {
+            return Err(OtherGrid);
+        }
+        let larger = |one: Option<Vec<u64>>, other: Option<Vec<u64>>| match (one, other) {
+            (Some(one), Some(other)) => {
+                Some(one.into_iter().zip(other).map(|(a, b)| a.max(b)).collect())
+            }
+            (one, other) => one.or(other),
+        };
+        Ok(Some(Self {
+            luminance_transitions: larger(one.luminance_transitions, other.luminance_transitions),
+            red_transitions: larger(one.red_transitions, other.red_transitions),
+            ..one
+        }))
+    }
 }
 
 impl RuleSetResult {
@@ -831,8 +927,9 @@ impl RuleSetResult {
     /// and window, when two were measured on the same display, or when one already names its
     /// display or its measurement.
     pub fn measured_on_displays(stated: Self, others: Vec<Self>) -> Result<Self, ReportError> {
+        let id = stated.id.clone();
         let refused = |reason| ReportError::Displays {
-            rule_set: stated.id.clone(),
+            rule_set: id.clone(),
             reason,
         };
         let mut displays = vec![stated.photometric_model];
@@ -878,7 +975,7 @@ impl RuleSetResult {
         let (failures, warnings) = with_display(stated);
         combined.failures = failures.collect();
         combined.warnings = warnings.collect();
-        for other in others {
+        for mut other in others {
             combined.verdict = either(combined.verdict, other.verdict);
             combined.moving_flashes_elsewhere |= other.moving_flashes_elsewhere;
             combined.verdict_under_lenient_readings = either(
@@ -905,6 +1002,10 @@ impl RuleSetResult {
                     combined.evidence_notes.push(note.clone());
                 }
             }
+            combined.flash_map = FlashMap::joined(combined.flash_map, other.flash_map.take())
+                .map_err(|OtherGrid| {
+                    refused("the flash maps to combine must divide the picture the same way")
+                })?;
             let (failures, warnings) = with_display(other);
             combined.failures.extend(failures);
             combined.warnings.extend(warnings);
@@ -1034,6 +1135,12 @@ impl RuleSetResult {
             };
         let transition_counts =
             higher_counts(&frames.transition_counts, &fields.transition_counts)?;
+        let flash_map = FlashMap::joined(frames.flash_map, fields.flash_map).map_err(
+            |OtherGrid| ReportError::Presentation {
+                reason: "the flash maps of the frames and the fields must divide the picture the \
+                         same way",
+            },
+        )?;
         let mut interpretations = frames.interpretations;
         for interpretation in fields.interpretations {
             if !interpretations
@@ -1070,6 +1177,7 @@ impl RuleSetResult {
             interpretations,
             transition_counts,
             evidence_notes,
+            flash_map,
             ..frames
         })
     }

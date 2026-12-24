@@ -508,6 +508,53 @@ pub struct CountStretch {
     pub lower_bound: bool,
 }
 
+/// Where in the frame the transitions lie that a rule set counted, added up
+/// over the reported frames. A transition is one of a pixel, and the
+/// transitions of a pixel that go on in one direction count once, as they do
+/// against the flash limit. The map says nothing about the limits: a part of
+/// the frame can hold many transitions that never came with enough others at
+/// the same time to fail. See
+/// `docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FlashMap {
+    /// The side of a cell in pixels. The cells are square, and those of the
+    /// last column and the last row are cut off at the edge of the frame.
+    pub cell_pixels: u32,
+    /// The cells in a row.
+    pub columns: u32,
+    /// The rows of cells.
+    pub rows: u32,
+    /// The luminance transitions of the pixels of each cell, row by row from
+    /// the top left.
+    pub luminance: Vec<u64>,
+    /// The red transitions of the pixels of each cell, in the same order.
+    pub red: Vec<u64>,
+}
+
+impl FlashMap {
+    /// Takes in the map of another reading of the same frames: each cell
+    /// holds the larger number of the two.
+    pub(super) fn join(&mut self, other: &Self) {
+        for (cells, others) in [
+            (&mut self.luminance, &other.luminance),
+            (&mut self.red, &other.red),
+        ] {
+            for (cell, &other) in cells.iter_mut().zip(others) {
+                *cell = (*cell).max(other);
+            }
+        }
+    }
+
+    /// Whether some cell holds a transition.
+    pub(super) fn has_transitions(&self) -> bool {
+        self.luminance
+            .iter()
+            .chain(&self.red)
+            .any(|&count| count > 0)
+    }
+}
+
 /// The result of one rule set.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -566,6 +613,11 @@ pub struct RuleSetResult {
     /// failure was measured in [`Self::window`] or in one of these. Empty
     /// without a stated screen.
     pub other_windows: Vec<Window>,
+    /// Where the transitions the rule set counted lie, each cell with the
+    /// most of any reading the result rests on. `None` when no transition was
+    /// counted, and unless the analysis was asked for it, see
+    /// [`AnalyzerOptions::flash_maps`](super::AnalyzerOptions::flash_maps).
+    pub flash_map: Option<FlashMap>,
 }
 
 /// What the analysis found, per rule set.

@@ -71,6 +71,11 @@ figure svg { display: block; width: 20rem; max-width: 100%; height: auto; border
 figcaption { color: var(--muted); font-size: 0.9rem; }
 .outline-outer { fill: none; stroke: {{ outline_outer }}; stroke-width: 4; vector-effect: non-scaling-stroke; }
 .outline-inner { fill: none; stroke: {{ outline_inner }}; stroke-width: 2; vector-effect: non-scaling-stroke; }
+figure.map svg { width: 40rem; }
+.map-ground { fill: #000000; }
+.map-shade { fill: #000000; fill-opacity: 0.66; }
+.map-squares { fill: #ffffff; }
+.legend .map-sample { width: 1.2rem; height: 1.2rem; }
 .drawing { margin: 0.75rem 0; }
 .drawing svg { display: block; width: 100%; }
 svg.timeline { height: 2.5rem; }
@@ -202,6 +207,22 @@ dl.about dd { margin: 0; }
 <ul class="entries">
 {% for warning in rule_set.warnings %}<li><span class="warning-text">Warning.</span> {{ warning.text }} <a href="{{ warning.fixing.url }}">How to fix it: {{ warning.fixing.label }}</a></li>{% endfor %}
 </ul>
+{% endif %}
+{% if let Some(map) = rule_set.flash_map %}
+<div class="drawing">
+<h3>Flash map</h3>
+<figure class="map">
+<svg viewBox="0 0 {{ map.width }} {{ map.height }}" role="img" aria-label="{{ map.caption }}">
+{% if let Some(frame) = map.frame %}<image id="map-frame" href="{{ frame|safe }}" x="0" y="0" width="{{ map.width }}" height="{{ map.height }}" preserveAspectRatio="none"/>{% else if map.has_frame %}<use href="#map-frame"/>{% endif %}
+<rect class="{% if map.has_frame %}map-shade{% else %}map-ground{% endif %}" x="0" y="0" width="{{ map.width }}" height="{{ map.height }}"/>
+<path class="map-squares" d="{{ map.squares }}"/>
+</svg>
+<figcaption>{{ map.caption }}</figcaption>
+</figure>
+<ul class="legend">
+{% for step in map.legend %}<li><svg class="map-sample" viewBox="0 0 {{ map_sample }} {{ map_sample }}" aria-hidden="true"><rect class="map-ground" x="0" y="0" width="{{ map_sample }}" height="{{ map_sample }}"/><rect class="map-squares" x="{{ step.offset }}" y="{{ step.offset }}" width="{{ step.side }}" height="{{ step.side }}"/></svg>{{ step.label }}</li>{% endfor %}
+</ul>
+</div>
 {% endif %}
 <div class="drawing">
 <h3>Timeline</h3>
