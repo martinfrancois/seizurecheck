@@ -17,8 +17,20 @@ use seizurecheck_core::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Length, Screen, ViewingCondition,
 };
 
-use seizurecheck_cli::time_range::Position;
-use seizurecheck_cli::{RequestedRange, offered_rule_sets, quantity, terminal, time_range};
+use seizurecheck::time_range::Position;
+use seizurecheck::{
+    RequestedRange, SettingNames, offered_rule_sets, quantity, terminal, time_range,
+};
+
+/// The options that set the time range, as a message names them.
+const TIME_RANGE: &str = "--from and --to";
+
+/// The options that set what the library asks to change in a message.
+pub const NAMES: SettingNames = SettingNames {
+    time_range: Some(TIME_RANGE),
+    memory: Some("--memory"),
+    rule_sets: Some("--rule-set"),
+};
 
 /// What the command was asked to do.
 #[derive(Debug)]
@@ -250,7 +262,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
     };
     let time_range = match time_range::range(parsed.from, parsed.to) {
         Ok(range) => range,
-        Err(message) => return refused(&message),
+        Err(reason) => return refused(&format!("{TIME_RANGE}: {reason}")),
     };
     if parsed
         .html

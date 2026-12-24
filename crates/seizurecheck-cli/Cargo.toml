@@ -12,6 +12,10 @@ keywords.workspace = true
 categories = ["command-line-utilities", "accessibility", "multimedia::video"]
 publish.workspace = true
 
+# The name a program calls the library by: docs/adr/0632-the-library-is-called-seizurecheck.md
+[lib]
+name = "seizurecheck"
+
 [[bin]]
 name = "seizurecheck"
 path = "src/main.rs"
