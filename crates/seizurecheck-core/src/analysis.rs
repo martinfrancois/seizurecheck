@@ -47,6 +47,8 @@ pub use marking::{MarkedPixels, Marker, ToMark};
 mod parallel;
 pub use parallel::ParallelAnalyzer;
 mod pattern_async;
+#[cfg(test)]
+mod plain;
 mod red_cohorts;
 mod replay;
 mod result;

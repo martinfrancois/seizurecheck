@@ -13107,6 +13107,56 @@ mod tests {
     }
 
     #[test]
+    fn a_red_change_after_a_colour_that_came_back_starts_at_the_last_frame_of_it() {
+        // All colours are about as bright. The first is a weak red, 0.1957 from the brown in
+        // u'v', so the change to the brown is no transition. The brown comes back after an orange
+        // and holds from frame 7 to frame 16. The slow change to the full red then starts at
+        // frame 16 and is no transition within 66 ms. With the six quick changes after it there
+        // are seven, the last one 24 or 25 frames after frame 16.
+        const WEAK_RED: (u8, u8, u8) = (90, 127, 215);
+        const BROWN: (u8, u8, u8) = (126, 96, 140);
+        const ORANGE: (u8, u8, u8) = (123, 88, 156);
+        const FULL_RED: (u8, u8, u8) = (61, 103, 237);
+        const SLOW: [(u8, u8, u8); 9] = [
+            (125, 95, 149),
+            (124, 95, 157),
+            (121, 95, 164),
+            (119, 94, 172),
+            (116, 94, 179),
+            (112, 95, 187),
+            (107, 95, 194),
+            (101, 96, 203),
+            (92, 97, 213),
+        ];
+        let format = test_format(64, 32);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        for (reds, verdict) in [(8, Verdict::Fail), (9, Verdict::Pass)] {
+            let mut colours = vec![WEAK_RED, BROWN, BROWN, ORANGE, ORANGE, ORANGE];
+            colours.extend([BROWN; 10]);
+            colours.extend(SLOW);
+            colours.extend([FULL_RED, BROWN]);
+            colours.extend(vec![FULL_RED; reds]);
+            colours.extend([BROWN, BROWN, FULL_RED, BROWN]);
+            colours.extend([FULL_RED; 30]);
+            let frames: Vec<Frame> = (0..)
+                .zip(&colours)
+                .map(|(pts, &colour)| make_ycbcr_frame(format, pts, time_base, |_, _| colour))
+                .collect();
+            let (direct, batched, _) =
+                run_direct_and_in_ranges(format, &frames, from_ref(&(0..frames.len())));
+            for rule_set in RULE_SETS.iter().filter(|of| of.id != RuleSetId::Trace2024) {
+                let result = direct.result(rule_set.id).expect("a result");
+                assert_eq!(
+                    result.verdict, verdict,
+                    "{}, {reds} reds",
+                    rule_set.short_name
+                );
+            }
+            assert_eq!(batched, direct, "{reds} reds");
+        }
+    }
+
+    #[test]
     fn each_rule_set_gets_its_own_result_on_random_clips() {
         // Four clips more. With other code, a batch read an out-of-date copy of shared runs in the
         // first two, and left out a part near the limit in the others.

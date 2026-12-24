@@ -23,6 +23,19 @@ const REDS: [Colour; 4] = [
     [63, 102, 240],
 ];
 
+/// A weak red, a colour that is no red but close to it, one between the two, and a full red that is
+/// far from the second. All are about as bright.
+const NEAR_REDS: [[Colour; 4]; 7] = [
+    [[90, 127, 215], [126, 96, 140], [123, 88, 156], FULL_RED],
+    [[93, 139, 211], [124, 78, 138], [122, 115, 164], FULL_RED],
+    [[105, 99, 198], [81, 191, 210], [124, 130, 158], FULL_RED],
+    [[99, 133, 204], [125, 79, 134], [121, 128, 167], FULL_RED],
+    [[96, 121, 209], [125, 80, 139], [122, 130, 165], FULL_RED],
+    [[97, 107, 208], [127, 109, 138], [120, 104, 170], FULL_RED],
+    [[85, 144, 217], [125, 84, 140], [121, 93, 167], FULL_RED],
+];
+const FULL_RED: Colour = [61, 103, 237];
+
 /// A clip and how it is fed in batches.
 pub struct Clip {
     pub frames: Vec<Frame>,
@@ -164,8 +177,39 @@ enum Scene {
     Squares,
     /// Gradual changes between two colours, with a hold at each end.
     Ramps,
+    /// A weak red, then a colour close to it that comes back, holds and turns into a full red.
+    HeldRed,
     Grain,
     Stripes,
+}
+
+/// The colours of [`Scene::HeldRed`], one for each frame, with most of them within `second`
+/// frames.
+fn held_red(random: &mut Random, second: usize) -> Vec<Colour> {
+    let [weak, turning, other, full] = random.of(&NEAR_REDS);
+    let mut colours = vec![turning];
+    for colour in [weak, turning, other] {
+        colours.extend(std::iter::repeat_n(colour, 1 + random.below(3)));
+    }
+    colours.extend(std::iter::repeat_n(
+        turning,
+        1 + random.below(second.div_ceil(2)),
+    ));
+    let ramp = 1 + random.below(second.div_ceil(2));
+    for step in 1..=ramp {
+        let mut mixed = [0; 3];
+        for (sample, (&a, &b)) in mixed.iter_mut().zip(turning.iter().zip(&full)) {
+            let (a, b) = (usize::from(a), usize::from(b));
+            *sample =
+                u8::try_from((a * (ramp - step) + b * step) / ramp).expect("between two samples");
+        }
+        colours.push(mixed);
+    }
+    for change in 0..4 + random.below(6) {
+        let colour = if change % 2 == 0 { turning } else { full };
+        colours.extend(std::iter::repeat_n(colour, 1 + random.below(3)));
+    }
+    colours
 }
 
 /// The clip of `seed`, with at most about `longest` frames.
@@ -254,6 +298,8 @@ pub fn clip(seed: u64, longest: usize) -> Clip {
             Scene::Squares,
             Scene::Ramps,
             Scene::Ramps,
+            Scene::HeldRed,
+            Scene::HeldRed,
             Scene::Grain,
             Scene::Stripes,
         ]);
@@ -304,6 +350,11 @@ pub fn clip(seed: u64, longest: usize) -> Clip {
             }
             _ => scene,
         };
+        let held_red = held_red(&mut random, frames_of(10));
+        if matches!(scene, Scene::HeldRed) {
+            length = held_red.len();
+        }
+        let mut held_red = held_red.into_iter();
         let before = picture.blocks.clone();
         match scene {
             Scene::Grey => picture.change(whole, |block| *block = [block[0], 128, 128]),
@@ -353,6 +404,15 @@ pub fn clip(seed: u64, longest: usize) -> Clip {
                             .expect("between two samples");
                     }
                     picture.change(area, |block| *block = mixed);
+                }
+                Scene::HeldRed => {
+                    let colour = held_red.next().expect("a colour for each frame");
+                    if index == 0 {
+                        // Black starts the red changes of a pixel anew.
+                        picture.change(area, |block| *block = [16, 128, 128]);
+                    } else {
+                        picture.change(area, |block| *block = colour);
+                    }
                 }
                 Scene::Scattered if changes => {
                     let spot = Area::random(&mut random, columns, rows);
