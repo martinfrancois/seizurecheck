@@ -19852,7 +19852,7 @@ fn wave204_record_twin_group_bits_bs_const_bitmap_jump_matches_dense_bit_exact()
 #[test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Wave 229b differential test for hoisted store_starts, fused TRACK_TILE dec_and_inc_tile, may_be_ge6 exp==ns edge case, and lazy mixed_bs"
+    reason = "Wave 229b differential test for hoisted store_starts, fused TRACK_TILE steps, may_be_ge6 exp==ns edge case, and lazy mixed_bs"
 )]
 fn wave229b_hoisted_store_starts_tile_hist_and_lazy_mixed_bs_bit_exact() {
     use super::counting_bs::{BitSlicedBand, BsDeltaAcc};
@@ -19947,7 +19947,7 @@ fn wave229b_hoisted_store_starts_tile_hist_and_lazy_mixed_bs_bit_exact() {
     }
 
     // 1b. Test `record_bs_tile::<false>` with `TRACK_TILE == true` (`enable_tile_hist`),
-    //     exercising fused `dec_and_inc_tile` (simultaneous disjoint dec & inc, pure expiry,
+    //     exercising the fused steps (simultaneous disjoint dec & inc, pure expiry,
     //     exp == ns at cnt >= 6, pauses, and multi-tile `tile_hist` maintenance)!
     let th_blocks = 60_usize;
     let mut bs_th_fast = BitSlicedBand::new_tiled(th_blocks * 64, 30);
