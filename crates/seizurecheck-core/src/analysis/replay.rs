@@ -491,6 +491,9 @@ pub(super) struct Ledger {
     pub(super) bound_scratches: Vec<PreScanScratch>,
     #[cfg(test)]
     last_par_splits: u64,
+    /// How many frames the bounds left for the detailed pass, for the tests.
+    #[cfg(test)]
+    inconclusive: u64,
 }
 
 impl Ledger {
@@ -589,6 +592,10 @@ impl Ledger {
     }
 
     fn note_inconclusive(&mut self, number: u32) {
+        #[cfg(test)]
+        {
+            self.inconclusive += 1;
+        }
         let (from, restart) = self.restart.as_ref().map_or((1, None), |(from, restart)| {
             (*from, Some(Arc::clone(restart)))
         });
@@ -832,6 +839,8 @@ impl Analyzer {
             bound_scratches: Vec::new(),
             #[cfg(test)]
             last_par_splits: 0,
+            #[cfg(test)]
+            inconclusive: 0,
         }));
         if self.limits.is_none() {
             let mut all = super::lazy_red_share::LazyRedShare::try_new_all(
@@ -1500,6 +1509,12 @@ impl Analyzer {
         }
         self.ledger = Some(ledger);
         merge_sorted_stretches(&out, &lazy_out)
+    }
+
+    /// How many frames the bounds left for the detailed pass so far.
+    #[cfg(test)]
+    pub(super) fn inconclusive_frames(&self) -> u64 {
+        self.ledger.as_ref().map_or(0, |ledger| ledger.inconclusive)
     }
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
@@ -8688,6 +8703,7 @@ mod tests {
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
             last_par_splits: 0,
+            inconclusive: 0,
         };
 
         // Bug A regression: once an empty streak settles into a restart (`last_cp >= empty_from`),
@@ -10010,6 +10026,7 @@ mod tests {
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
             last_par_splits: 0,
+            inconclusive: 0,
         };
         assert!(!ledger.worth_probing(48), "48 - 1 = 47 < 48 must not probe");
         assert!(ledger.worth_probing(49), "49 - 1 = 48 >= 48 must probe");

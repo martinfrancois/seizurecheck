@@ -1204,6 +1204,15 @@ impl ParallelAnalyzer {
             .collect()
     }
 
+    /// How many frames the bounds left for the detailed pass, over every analyzer.
+    #[cfg(test)]
+    fn inconclusive_frames(&self) -> u64 {
+        self.analyzers
+            .iter()
+            .map(Analyzer::inconclusive_frames)
+            .sum()
+    }
+
     /// Takes the frame at `position` again. Every frame of [`Self::replay_stretches`] comes
     /// once, in order. A missing frame or a mismatch in position, timestamp,
     /// format or the 64-bit fingerprint of the samples leaves the bounds inconclusive.
@@ -1325,6 +1334,55 @@ mod tests {
             .collect()
     }
 
+    /// Footage whose stripes persist, hold in two positions, leave gaps or reverse.
+    #[derive(Clone, Copy, Debug)]
+    enum Footage {
+        Persistent,
+        Plateau,
+        Gaps,
+        Reversal,
+    }
+
+    fn sequence(footage: Footage) -> Vec<Frame> {
+        let sample = pictures(true);
+        let format = *sample[0].format();
+        let time_base = sample[0].timestamp().time_base;
+        (0..48)
+            .map(|n| {
+                let shift = match footage {
+                    Footage::Persistent | Footage::Gaps => 0,
+                    Footage::Plateau => {
+                        if n < 24 {
+                            0
+                        } else {
+                            2
+                        }
+                    }
+                    Footage::Reversal => {
+                        if n < 24 {
+                            n
+                        } else {
+                            48 - n
+                        }
+                    }
+                };
+                let blank = matches!(footage, Footage::Gaps) && n % 6 == 5;
+                let rgb = (0..128 * 64)
+                    .flat_map(|i| {
+                        let bright = !blank && ((i % 128 + shift) / 4) % 2 == 0;
+                        [if bright { 255 } else { 0 }; 3]
+                    })
+                    .collect();
+                Frame::new(
+                    format,
+                    Timestamp { pts: n, time_base },
+                    Pixels::PackedRgb(rgb),
+                )
+                .unwrap()
+            })
+            .collect()
+    }
+
     fn grouped(frames: &[Frame], threads: usize) -> ParallelAnalyzer {
         let mut analysis = ParallelAnalyzer::new(
             &RULES,
@@ -1404,6 +1462,48 @@ mod tests {
                 }
             }
             assert_eq!(analysis.finish(None).unwrap().unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_replay_of_stripes_plateaus_gaps_and_reversals_matches_a_direct_pass() {
+        let rules = [OFCOM_ANNEX_1];
+        for footage in [
+            Footage::Persistent,
+            Footage::Plateau,
+            Footage::Gaps,
+            Footage::Reversal,
+        ] {
+            let frames = sequence(footage);
+            let format = *frames[0].format();
+            let mut direct = Analyzer::new(&rules, ViewingCondition::Default, format).unwrap();
+            for frame in &frames {
+                direct.push(frame).unwrap();
+            }
+            let expected = direct.finish().unwrap();
+            let mut parallel = ParallelAnalyzer::new(
+                &rules,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).unwrap(),
+                true,
+                1 << 24,
+            )
+            .unwrap();
+            source(&mut parallel, &frames);
+            for (first, last) in parallel.replay_stretches(None) {
+                for position in first..=last {
+                    parallel.replay(position, &frames[usize::try_from(position).unwrap()]);
+                }
+            }
+            if matches!(footage, Footage::Persistent) {
+                assert!(parallel.inconclusive_frames() > 0, "{footage:?}");
+            }
+            assert_eq!(
+                parallel.finish(None).unwrap().unwrap(),
+                expected,
+                "{footage:?}"
+            );
         }
     }
 
