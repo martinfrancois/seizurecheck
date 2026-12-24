@@ -15,8 +15,8 @@ use std::fmt;
 use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_core::analysis::{
-    Analysis, BalancedTransitions, Bounds, CountKind, Failure, FrameTime, LenientOutcome, Limit,
-    NotChecked, RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
+    Analysis, BalancedTransitions, Bounds, CountKind, Failure, FlashMap, FrameTime, LenientOutcome,
+    Limit, NotChecked, RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
@@ -369,6 +369,7 @@ fn entry(
         count_limits: count_limits(rule_set),
         transition_counts_scope: report::CountScope::WholeVideo,
         window: result.window.map(window_size).transpose()?,
+        flash_map: result.flash_map.as_ref().map(flash_map).transpose()?,
         also_measured_with: Vec::new(),
         other_windows: result
             .other_windows
@@ -385,6 +386,24 @@ fn entry(
         pattern_rule: rule_set.pattern.is_some(),
     };
     Ok(Entry { result, stills })
+}
+
+/// Where the counted transitions of a rule set lie, with a kind it counted none of left out.
+fn flash_map(map: &FlashMap) -> Result<report::FlashMap, MappingError> {
+    let length = |length| NonZeroU32::new(length).ok_or_else(|| error("a flash map without cells"));
+    let counted = |counts: &Vec<u64>| {
+        counts
+            .iter()
+            .any(|&count| count > 0)
+            .then(|| counts.clone())
+    };
+    Ok(report::FlashMap {
+        cell_pixels: length(map.cell_pixels)?,
+        columns: length(map.columns)?,
+        rows: length(map.rows)?,
+        luminance_transitions: counted(&map.luminance),
+        red_transitions: counted(&map.red),
+    })
 }
 
 /// What the lenient readings do to one failure, in the report's fields.
@@ -1616,6 +1635,11 @@ pub(crate) mod tests {
             "RuleSetResult",
             "other_windows",
             "the share of an area measured in another field",
+        ),
+        (
+            "RuleSetResult",
+            "flash_map",
+            "the grid of counted transitions",
         ),
         ("Failure", "kind", "the failure's kind, with its limit"),
         ("Failure", "clause", "the clause"),

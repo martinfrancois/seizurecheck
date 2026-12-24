@@ -41,12 +41,13 @@ impossible to write, and `seizurecheck-decode` already opens a file this way, wi
 
 * `Analyzer::new` takes the rule sets, the viewing condition and the format, and analyses the whole
   video on the calling thread. `Analyzer::with_options` also takes `AnalyzerOptions`: the time range,
-  the margins read around it and the threads.
+  the margins read around it, the threads and `flash_maps`, whether to keep the maps of
+  [ADR 0591](0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md).
 * Without stated margins, a range is read with those its rule sets need. A caller used to compute them
   and could pass too little by mistake.
 * `ParallelAnalyzer::with_options` is the only way to set up the analysis the command uses. Its
-  `ParallelOptions` hold the time range, the threads, the queue, the pattern workers and the memory
-  for pictures and recent frames. It has no margins, because it always reads those the rule sets need.
+  `ParallelOptions` hold the time range, the threads, the queue, the pattern workers, the memory
+  for pictures and recent frames, and `flash_maps`. It has no margins, because it always reads those the rule sets need.
 * The first pass that only holds patterns against bounds needs how long each picture is shown, and a
   range can cut the last one short. With a range, patterns are therefore measured in detail from the
   start, instead of a second analysis after the first gave up.

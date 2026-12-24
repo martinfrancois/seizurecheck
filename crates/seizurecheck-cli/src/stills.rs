@@ -60,6 +60,22 @@ pub(super) struct EncodedStill {
     pub(super) data_uri: ValidatedPngDataUri,
 }
 
+/// The frame the flash maps are drawn over when the report shows no still of a failure.
+#[derive(Debug, Clone)]
+pub(super) struct KeptFrame {
+    pub(super) timestamp: Timestamp,
+    pub(super) data_uri: ValidatedPngDataUri,
+}
+
+impl KeptFrame {
+    pub(super) fn of(frame: &Frame) -> Self {
+        Self {
+            timestamp: frame.timestamp(),
+            data_uri: encode_scaled(&scaled(frame), &mut Vec::new()).data_uri,
+        }
+    }
+}
+
 /// Reads the file again, with the options of the first reading, and gives a pre-encoded still
 /// frame for each wanted one.
 pub(super) fn read_encoded(
@@ -220,6 +236,8 @@ pub(super) struct Pictures {
     workers: Vec<thread::JoinHandle<()>>,
     started: bool,
     sync_scratch: Vec<u8>,
+    /// The position of the frame to keep for the flash maps, when the report shows any.
+    pub(super) map_frame_at: Option<u64>,
 }
 
 impl Default for Pictures {
@@ -241,6 +259,7 @@ impl Pictures {
             workers: Vec::new(),
             started: false,
             sync_scratch: Vec::new(),
+            map_frame_at: None,
         }
     }
 

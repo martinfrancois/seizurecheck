@@ -38,7 +38,7 @@ use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, NoVerdict, with_causes};
 use crate::setting_names::SettingNames;
 use crate::steps::{Progress, Silent};
-use crate::stills::{self, EncodedStill, Wanted};
+use crate::stills::{self, EncodedStill, KeptFrame, Wanted};
 use crate::time_range::{self, Asked, RequestedRange};
 
 /// What to check a file against, and what the check may use. A caller starts from
@@ -61,6 +61,9 @@ pub struct CheckOptions {
     /// the check is faster where failures would need a second pass over the file, and
     /// [`Checked::html`] gives a report without pictures.
     pub pictures: bool,
+    /// Whether the report shows where in the picture each rule set found flashing. Without the maps
+    /// the check needs a little less time and memory. They change no verdict.
+    pub flash_maps: bool,
     /// What the user knows the settings by, for messages that ask for another one.
     #[doc(hidden)]
     pub names: SettingNames,
@@ -84,6 +87,7 @@ impl Default for CheckOptions {
             threads: NonZeroUsize::MIN,
             memory: None,
             pictures: true,
+            flash_maps: true,
             names: SettingNames::default(),
         }
     }
@@ -99,6 +103,7 @@ pub struct Checked {
     pub notices: Vec<String>,
     stills: Vec<EncodedStill>,
     marks: Vec<Mark>,
+    map_frame: Option<report::MapFrame>,
 }
 
 /// Writes an HTML report into any writer.
@@ -141,6 +146,7 @@ impl Checked {
                 )
             }),
             &self.marks,
+            self.map_frame.as_ref(),
         )
     }
 }
@@ -159,6 +165,7 @@ struct Check {
     threads: NonZeroUsize,
     memory: Option<u64>,
     pictures: bool,
+    flash_maps: bool,
     names: SettingNames,
 }
 
@@ -178,6 +185,7 @@ impl Check {
             threads: options.threads,
             memory: options.memory,
             pictures: options.pictures,
+            flash_maps: options.flash_maps,
             names: options.names,
         }
     }
@@ -363,6 +371,25 @@ fn expected_frames(info: &VideoInfo, limited: Option<(TimeRange, Margins)>) -> O
         / (u128::from(end.denominator().get()) * u128::from(rate.denominator));
     let count = u64::try_from(frames + 1).ok()?;
     Some(info.frame_count.map_or(count, |total| total.min(count)))
+}
+
+/// The position of the frame the flash maps are drawn over when no failure has a still: the one
+/// in the middle of the video or of `range`, or its first as far as the file states no length.
+fn map_frame_position(info: &VideoInfo, range: Option<TimeRange>) -> u64 {
+    let at = |time: Seconds| {
+        let rate = info.frame_rate?;
+        let frames = u128::from(time.numerator()) * u128::from(rate.numerator)
+            / (u128::from(time.denominator().get()) * u128::from(rate.denominator));
+        u64::try_from(frames).ok()
+    };
+    let first = range.and_then(|range| at(range.from())).unwrap_or(0);
+    // A range can end after the file does.
+    let ends = [
+        range.and_then(TimeRange::to).and_then(at),
+        info.frame_count.filter(|_| !info.animated_image),
+    ];
+    let end = ends.into_iter().flatten().min().unwrap_or(first);
+    first.midpoint(end.max(first))
 }
 
 fn replay_frames(stretches: &[(u64, u64)]) -> Option<u64> {
@@ -559,6 +586,8 @@ fn check_using(
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), &info, parallel, available)
             .map_err(|error| NoVerdict::analysis(path, &error))?;
+    pictures.map_frame_at =
+        (check.pictures && check.flash_maps).then(|| map_frame_position(&info, check.time_range));
     let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let stage = if parallel {
         "analysing"
@@ -650,7 +679,7 @@ fn check_using(
     if read.offers_one_frame {
         return Err(NoVerdict::still(path));
     }
-    let (file_read, notes) = (read.decoded, read.notes);
+    let (file_read, notes, kept_frame) = (read.decoded, read.notes, read.map_frame);
     if let Some(reason) = check
         .positions
         .and_then(|_| time_range::Positions::rate_not_kept(&info, &notes))
@@ -1128,6 +1157,22 @@ fn check_using(
             marks.extend(marks::of_fields(&fields.entries, &frame_entries));
         }
     }
+    // The still of the first failure listed shows where the video fails. A video without a failure
+    // has the frame kept from the analysis.
+    let map_frame = match (stills.first(), kept_frame) {
+        (Some(still), _) => Some(report::MapFrame {
+            time: still.time,
+            data_uri: still.data_uri.clone(),
+        }),
+        (None, Some(kept)) => Some(report::MapFrame {
+            time: file_read
+                .clock
+                .time(kept.timestamp)
+                .map_err(NoVerdict::run)?,
+            data_uri: kept.data_uri,
+        }),
+        (None, None) => None,
+    };
     // Every read of the input file is complete.
     let unchanged = early_unchanged.unwrap_or_else(|| PendingUnchanged::start(path, input));
     let notices = notices(&info, empty_frame_slots, unstated_length)
@@ -1144,6 +1189,7 @@ fn check_using(
         notices,
         stills,
         marks,
+        map_frame,
     };
     Ok((checked, unchanged))
 }
@@ -1208,7 +1254,13 @@ fn analyzer_for_with(
     let fps = info
         .frame_rate
         .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
-    let estimate = memory::needed_at_most(format.width, format.height, fps, &check.rule_sets);
+    let estimate = memory::needed_at_most(
+        format.width,
+        format.height,
+        fps,
+        &check.rule_sets,
+        check.flash_maps,
+    );
     let pixels = u64::from(format.width) * u64::from(format.height);
     let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
     let reserve = estimate.saturating_mul(2).saturating_add(queues);
@@ -1247,6 +1299,7 @@ fn analyzer_for_with(
             queue_capacity: schedule.queue_capacity,
             pattern_workers: more_pattern_workers.then_some(schedule.granted_pattern_workers),
             recent_bytes: schedule.recent_budget.unwrap_or(0),
+            flash_maps: check.flash_maps,
         },
     )
     .map(|analyzer| {
@@ -1391,6 +1444,7 @@ fn memory_fit_with(
             (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
         }),
         &check.rule_sets,
+        check.flash_maps,
         allowed,
         check.names,
     )
@@ -1972,6 +2026,7 @@ fn decode(
     video.set_plane_pool(plane_pool.clone());
     analyzer.set_plane_pool(plane_pool.clone());
     pictures.set_plane_pool(plane_pool);
+    let map_frame_at = pictures.map_frame_at;
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(frames_ahead);
         let decoding = scope.spawn(move || {
@@ -1990,7 +2045,7 @@ fn decode(
             }));
         let offered = analyzer
             .feed_with_arc_pictures(
-                |worker| offer(frames, worker, progress, path),
+                |worker| offer(frames, worker, map_frame_at, progress, path),
                 |position, frame| pictures.capture_arc(position, frame),
             )
             .map_err(|error| NoVerdict::analysis(path, &error))
@@ -2026,6 +2081,7 @@ fn decode(
         presentation,
         offers_one_frame: offers.frames_offered < 2 && !offers.stopped,
         refused: offers.refused,
+        map_frame: offers.map_frame,
     })
 }
 
@@ -2039,6 +2095,7 @@ struct Read {
     offers_one_frame: bool,
     /// The error that ended reading before the end, after the frames offered.
     refused: Option<PresentationDecodeError>,
+    map_frame: Option<KeptFrame>,
 }
 
 /// What offering the frames of the file to the analysis found.
@@ -2052,6 +2109,8 @@ struct Offers {
     stopped: bool,
     /// The error of the frame after the last one offered, when reading ended with one.
     refused: Option<PresentationDecodeError>,
+    /// The frame kept for the flash maps.
+    map_frame: Option<KeptFrame>,
 }
 
 impl Offers {
@@ -2096,17 +2155,22 @@ impl Offers {
 }
 
 /// Offers each of `frames` to `analyzer`, with the timestamp of the frame after it, until the
-/// frames end or the analysis has read the margin after its time range.
+/// frames end or the analysis has read the margin after its time range. Keeps the frame at
+/// `map_frame_at` for the flash maps, or one near the start of what was analysed when that one
+/// was not.
 fn offer(
     frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
     worker: &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
+    map_frame_at: Option<u64>,
     progress: &dyn Progress,
     path: &Path,
 ) -> Result<Offers, NoVerdict> {
+    let mut map_frame = None;
     let mut first = None;
     let mut first_read = None;
     let mut last = None;
     let mut frames_offered: u64 = 0;
+    let mut frames_analysed: u64 = 0;
     let mut stopped = false;
     let mut refused = None;
     let mut frames_left = frames.peekable();
@@ -2125,13 +2189,25 @@ fn offer(
             .map(Frame::timestamp);
         let timestamp = frame.timestamp();
         first.get_or_insert(timestamp);
+        // The frame rate a file states can put `at` outside the frames analysed. Then the maps
+        // take the first frame of the file if it was analysed, and otherwise the second frame
+        // analysed: that the first one is analysed is known only after it is given away.
+        let kept = map_frame_at
+            .filter(|at| match frames_analysed {
+                0 => frames_offered == 0,
+                1 => frames_offered > 1 || *at == 1,
+                _ => frames_offered == *at,
+            })
+            .map(|_| KeptFrame::of(&frame));
         let offered = worker(frame, next).map_err(|error| NoVerdict::analysis(path, &error))?;
         if offered == Offered::Ended {
             stopped = true;
             break;
         }
+        map_frame = kept.or(map_frame);
         if offered == Offered::Analysed {
             first_read.get_or_insert(timestamp);
+            frames_analysed += 1;
         }
         last = Some(timestamp);
         frames_offered += 1;
@@ -2147,6 +2223,7 @@ fn offer(
         last,
         stopped,
         refused,
+        map_frame,
     })
 }
 
@@ -2384,17 +2461,17 @@ mod tests {
             denominator: 2,
         });
         let format = info.format;
-        // For 128 pixels at 61 fps, count 160 MB plus 54 shared bytes and
-        // the rule's flashing allowance per pixel. Parallel analysis reserves
+        // For 128 pixels at 61 fps, count 160 MB plus 54 shared bytes, 15 for
+        // the flash map and the rule's flashing allowance per pixel. Parallel analysis reserves
         // twice that estimate plus 832 bytes per pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_036_352, 320_179_200, false),
-            ("trace", 160_021_632, 320_149_760, false),
-            ("iso-9241-391", 160_063_232, 320_232_960, true),
-            ("itu-r-bt1702", 160_060_672, 320_227_840, true),
-            ("ofcom", 160_067_712, 320_241_920, true),
-            ("nhk-jba", 160_064_512, 320_235_520, true),
+            ("wcag-2-3-1", 160_038_272, 320_183_040, false),
+            ("trace", 160_023_552, 320_153_600, false),
+            ("iso-9241-391", 160_065_152, 320_236_800, true),
+            ("itu-r-bt1702", 160_062_592, 320_231_680, true),
+            ("ofcom", 160_069_632, 320_245_760, true),
+            ("nhk-jba", 160_066_432, 320_239_360, true),
         ];
         assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
         for (id, estimate, reserve, eligible) in cases {
@@ -2514,6 +2591,88 @@ mod tests {
             refusal.to_string().contains("0.1 GB are available"),
             "{refusal}"
         );
+    }
+
+    #[test]
+    fn the_frame_of_the_flash_maps_lies_in_the_checked_part_of_the_file() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let mut info = seizurecheck_decode::VideoFile::open(path)
+            .expect("the fixture opens")
+            .info()
+            .clone();
+        // Six minutes at 10 frames per second.
+        info.animated_image = false;
+        info.frame_count = Some(3_600);
+        info.frame_rate = Some(seizurecheck_decode::Rational {
+            numerator: 10,
+            denominator: 1,
+        });
+        let seconds = |seconds| super::Seconds::new(seconds, core::num::NonZeroU64::MIN);
+        for (range, position) in [
+            (None, 1_800),
+            (Some((300, Some(320))), 3_100),
+            (Some((300, None)), 3_300),
+            (Some((300, Some(5_940))), 3_300),
+        ] {
+            let time_range = range.map(|(from, to): (u64, Option<u64>)| {
+                super::TimeRange::new(seconds(from), to.map(seconds)).expect("a range")
+            });
+            assert_eq!(
+                super::map_frame_position(&info, time_range),
+                position,
+                "{range:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_frame_of_the_flash_maps_is_one_the_analysis_read() {
+        use seizurecheck_core::analysis::Offered;
+        use seizurecheck_core::frame::{Frame, Pixels, TimeBase, Timestamp};
+
+        let (mut format, _) = fixture_1080p25_info();
+        format.width = 2;
+        format.height = 2;
+        format.colour.matrix = seizurecheck_core::colour::Matrix::Identity;
+        let at = |pts| Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        // The analysis reads the frames from `start` to 7 and ends at 8.
+        for (start, wanted, kept) in [
+            (4, 6, 6),
+            (4, 2, 5),
+            (4, 8, 5),
+            (4, 20, 5),
+            (0, 0, 0),
+            (0, 1, 1),
+            (0, 20, 0),
+        ] {
+            let frames = (0..10).map(|pts| {
+                Ok(Frame::new(format, at(pts), Pixels::PackedRgb(vec![64; 12])).expect("a frame"))
+            });
+            let offers = super::offer(
+                frames,
+                &mut |frame, _| {
+                    Ok(match frame.timestamp().pts {
+                        8.. => Offered::Ended,
+                        pts if pts < start => Offered::Skipped,
+                        _ => Offered::Analysed,
+                    })
+                },
+                Some(wanted),
+                &super::Silent,
+                std::path::Path::new("video"),
+            )
+            .expect("frames to offer");
+            let map_frame = offers.map_frame.expect("a frame for the maps");
+            assert_eq!(
+                map_frame.timestamp,
+                at(kept),
+                "frame {wanted} wanted from {start}"
+            );
+        }
     }
 
     #[test]

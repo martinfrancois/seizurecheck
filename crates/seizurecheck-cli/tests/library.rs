@@ -126,6 +126,27 @@ fn a_caller_reads_the_numbers_of_the_json_report() {
 }
 
 #[test]
+fn a_check_without_flash_maps_leaves_them_out_of_the_report_alone() {
+    let path = flashing(&scratch("library-flash-maps"));
+    let with = check(&path, &CheckOptions::default()).expect("a verdict");
+    let mut options = CheckOptions::default();
+    options.flash_maps = false;
+
+    let without = check(&path, &options).expect("a verdict");
+
+    for (with, without) in with
+        .report
+        .rule_sets()
+        .iter()
+        .zip(without.report.rule_sets())
+    {
+        assert!(with.flash_map.is_some(), "{}", with.id);
+        assert!(without.flash_map.is_none(), "{}", without.id);
+        assert_eq!(with.failures, without.failures);
+    }
+}
+
+#[test]
 fn a_video_whose_picture_grows_gets_the_report_of_the_command() {
     // The decoder ends at each larger picture, and the check starts again at the largest one.
     let path = fixture("vp8-picture-grows-twice.webm");

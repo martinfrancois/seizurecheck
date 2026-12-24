@@ -7,11 +7,11 @@ use std::num::{NonZeroU32, NonZeroU64};
 use seizurecheck_report::{
     Area, BalancedTransitions, CodeValueRange, ColourDescription, Comparison, CountEffect,
     CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
-    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FrameRate, InputFile, Interpretation,
-    LenientReading, Limit, Measurement, NotCovered, NotCoveredId, Number, PatternFound,
-    PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still, StillImage,
-    StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition, Warning,
-    WarningKind, Window, WindowSize,
+    EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FlashMap, FrameRate, InputFile,
+    Interpretation, LenientReading, Limit, Measurement, NotCovered, NotCoveredId, Number,
+    PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still,
+    StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition,
+    Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -226,6 +226,25 @@ fn itu_interpretations() -> Vec<Interpretation> {
     ]
 }
 
+fn itu_transition_counts() -> Vec<CountStretch> {
+    vec![
+        CountStretch {
+            kind: FailureKind::LuminanceFlash,
+            start: time(37, 30),
+            until: time(106, 30),
+            count: 8,
+            lower_bound: false,
+        },
+        CountStretch {
+            kind: FailureKind::RedFlash,
+            start: time(150, 30),
+            until: time(181, 30),
+            count: 7,
+            lower_bound: false,
+        },
+    ]
+}
+
 pub fn itu() -> RuleSetResult {
     RuleSetResult {
         id: "itu-r-bt1702".to_owned(),
@@ -297,27 +316,13 @@ pub fn itu() -> RuleSetResult {
         ],
         warnings: vec![],
         interpretations: itu_interpretations(),
-        transition_counts: vec![
-            CountStretch {
-                kind: FailureKind::LuminanceFlash,
-                start: time(37, 30),
-                until: time(106, 30),
-                count: 8,
-                lower_bound: false,
-            },
-            CountStretch {
-                kind: FailureKind::RedFlash,
-                start: time(150, 30),
-                until: time(181, 30),
-                count: 7,
-                lower_bound: false,
-            },
-        ],
+        transition_counts: itu_transition_counts(),
         count_limits: broadcast_limits(),
         transition_counts_scope: CountScope::WholeVideo,
         window: None,
         also_measured_with: Vec::new(),
         moving_flashes_elsewhere: false,
+        flash_map: Some(flash_map(8, true)),
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Bt1886,
@@ -391,6 +396,7 @@ pub fn wcag() -> RuleSetResult {
         }),
         also_measured_with: Vec::new(),
         moving_flashes_elsewhere: false,
+        flash_map: Some(flash_map(9, false)),
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Srgb,
@@ -437,6 +443,7 @@ pub fn nhk() -> RuleSetResult {
         window: None,
         also_measured_with: Vec::new(),
         moving_flashes_elsewhere: false,
+        flash_map: None,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::Pq,
@@ -604,6 +611,7 @@ pub fn iso() -> RuleSetResult {
         window: None,
         also_measured_with: Vec::new(),
         moving_flashes_elsewhere: false,
+        flash_map: None,
         other_windows: Vec::new(),
         photometric_model: PhotometricModel {
             curve: Curve::OfcomTable,
@@ -612,6 +620,35 @@ pub fn iso() -> RuleSetResult {
         },
         evidence_notes: vec![red_distance_note()],
         pattern_rule: true,
+    }
+}
+
+/// The map of the example's flashes on 32 by 18 cells of 60 pixels: `transitions` for each pixel
+/// of a disc left of the centre, fewer in a ring around it and nothing elsewhere. The red
+/// transitions lie in the right half of the disc.
+pub fn flash_map(transitions: u64, red: bool) -> FlashMap {
+    let cell_pixels = NonZeroU32::new(60).expect("non-zero");
+    let cells = |has: fn(i32) -> bool, most: u64| -> Vec<u64> {
+        (0..18_i32)
+            .flat_map(|row| (0..32_i32).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let distance = (column - 12).pow(2) + (row - 7).pow(2);
+                let part = match distance {
+                    0..=16 => 4,
+                    17..=25 => 3,
+                    26..=36 => 1,
+                    _ => 0,
+                };
+                if has(column) { most * part * 900 } else { 0 }
+            })
+            .collect()
+    };
+    FlashMap {
+        cell_pixels,
+        columns: NonZeroU32::new(32).expect("non-zero"),
+        rows: NonZeroU32::new(18).expect("non-zero"),
+        luminance_transitions: Some(cells(|_| true, transitions)),
+        red_transitions: red.then(|| cells(|column| column >= 12, 7)),
     }
 }
 
