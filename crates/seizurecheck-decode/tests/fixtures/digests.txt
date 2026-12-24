@@ -227,6 +227,9 @@ refused  damaged-truncated-before-last-frame.mp4
 refused  damaged-truncated-in-first-frame.mp4
 refused  damaged-truncated-in-last-frame.mp4
 refused  damaged-truncated.mkv
+refused  damaged-webp-bytes-after-its-stated-end.webp
+refused  damaged-webp-cut-between-two-frames.webp
+refused  damaged-webp-frames-after-its-stated-end.webp
 refused  damaged-zero-quantiser-intra.m2v
 refused  damaged-zero-quantiser-motion.m2v
 refused  damaged-zero-quantiser-zero-mv.m2v
@@ -855,6 +858,7 @@ d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  unstated-lengt
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  unstated-length-written-to-a-pipe.avi
 d0d95c9971afd3353c5f5b48fc356eb69aaa6920453d3628d032d2dc32c35824  unstated-length-written-to-a-pipe.flv
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  unstated-length-written-to-a-pipe.ivf
+a505fa2c87b6cc525e5b5fc938fde92e0c15148fad7fcf186ee95225e31f69c9  unstated-length-written-to-a-pipe.webp
 refused  unsupported-gbrpf32le.nut
 refused  unsupported-monob.nut
 refused  unsupported-packed-uyyvyy411.nut
@@ -898,6 +902,7 @@ d83de8dc5ea5dc0e0eebf30101b3d0e75b4bf5bedcccdefb132e3ace649e3b84  vvc.mp4
 247721bdb789a6cac3e1a6cbccbe5a3cc7b0fb5fcea6d65cd71e8d67fc86236d  webp-delays-of-11-ms.webp
 4882811c10e23d0c08ce85796b9b0353880cfc0e34f2fb0af0207fa1a295e84f  webp-delays-of-20-ms.webp
 59296622975bc765e2cea4e9bb2095ee78cc1a590983caf9e3f423c446929670  webp-rgba.webp
+4550be2e81dcee8c36d5d7e8c990ae32a70f6fa28c13b65cd7b787d50eddb226  webp-text-after-its-stated-end.webp
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2-small-packets.asf
 d7b451e4b84e5bb19d7124718a3eac4becfaa1ac29bd0c10d3f153e2840d3202  wmv2.asf
 571f8bd5bd0b84f8353562188e90864aa924d0a14940419a26ee8075f57c8a28  written-to-a-pipe-and-cut-in-the-second-frame.asf

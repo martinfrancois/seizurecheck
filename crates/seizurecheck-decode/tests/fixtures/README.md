@@ -140,7 +140,7 @@ The script works in three steps.
    notice, and their tests pin that. The six `damaged-cut-at-a-frame-boundary` files are
    complete AVI, IVF, FLV, ASF, Ogg and NUT files cut where the packet with the third frame
    starts, and their containers show the cut. `wmv2-small-packets.asf` is encoded as `wmv2.asf`
-   and stored in ASF packets of 200 bytes. The four `unstated-length-written-to-a-pipe` files
+   and stored in ASF packets of 200 bytes. The five `unstated-length-written-to-a-pipe` files
    are what FFmpeg writes to a pipe, which states no length. `damaged-data-av1.ivf` is `av1.ivf`
    with one byte of its second frame inverted, which dav1d decodes to another picture and finds
    only in strict mode. `asfmux-packet-length-without-its-padding.asf` is undamaged: GStreamer's
@@ -168,7 +168,11 @@ The script works in three steps.
    empty chunk named `IEND`, whose CRC is four zero bytes, before the `fcTL` chunk of its last
    frame.
    `damaged-apng-without-its-end.apng` is `apng-delays-of-a-thirtieth.apng` without its `IEND`
-   chunk.
+   chunk. `damaged-webp-cut-between-two-frames.webp` is `untagged-flash-lossless.webp` cut after
+   the second of its 20 frames, at byte 150. `damaged-webp-frames-after-its-stated-end.webp` is
+   the whole file with a header that states 150 bytes, and `webp-text-after-its-stated-end.webp`
+   the whole file with a line of text after it, which is undamaged.
+   `damaged-webp-bytes-after-its-stated-end.webp` has 16 bytes of the value 255 after it.
    `fragmented.mp4` holds three fragments of three frames, with audio after the video in each.
    Its cuts after one or two complete fragments still decode and get the unstated-length note.
    The cut in the second fragment's audio and the two wrong sizes of its media data box get a

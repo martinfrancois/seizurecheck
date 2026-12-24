@@ -18,14 +18,17 @@
 //! - MXF: the footer location stated by the header partition.
 //! - GIF: the trailer after the last block.
 //! - Animated PNG: the `IEND` chunk after the last frame.
+//! - Animated WebP: the size in the RIFF header, which has to reach past every frame too.
 //!
-//! An AVI, IVF, FLV or ASF file whose writer left the statement out, as one that writes to a pipe
-//! does, states no length. A fragmented MP4 gets the same note because its selected video
+//! An AVI, IVF, FLV, ASF or animated WebP file whose writer left the statement out, as one that writes to a pipe
+//! can, states no length. A fragmented MP4 gets the same note because its selected video
 //! track can end short of the original while its box sizes still fit the file.
 //! Why:
 //! `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,
-//! and for GIF and animated PNG
-//! `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`.
+//! for GIF and animated PNG
+//! `docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md`,
+//! and for animated WebP
+//! `docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md`.
 
 use std::fs::File;
 use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
@@ -33,8 +36,8 @@ use std::path::Path;
 
 use crate::file_bytes::{bytes_at, le32, le64};
 use crate::flv_metadata;
-use crate::video_file::{APNG, GIF};
-use crate::{apng, asf, mp4, mxf, plays};
+use crate::video_file::{ANIMATED_WEBP, APNG, GIF};
+use crate::{apng, asf, mp4, mxf, plays, webp};
 
 /// FFmpeg's names for the containers this module reads.
 const AVI: &str = "avi";
@@ -54,7 +57,8 @@ pub(crate) enum Statement {
     Unstated,
     /// The whole file was there when it opened: what it states was checked then.
     Whole,
-    /// The file falls short of what its container states, for the reason given.
+    /// The file falls short of what its container states, or has frames that the statement leaves out, for
+    /// the reason given.
     Short(String),
     /// AVI whose index FFmpeg did not find: the number one past the last chunk of the video
     /// stream, which counts every chunk from the stream's start (`dwStart` plus `dwLength`).
@@ -191,6 +195,7 @@ pub(crate) fn statement(path: &Path, opened: Opened<'_>) -> Statement {
         "mxf" => mxf::statement,
         GIF => plays::gif_statement,
         APNG => apng::statement,
+        ANIMATED_WEBP => webp::statement,
         name if name.split(',').next() == Some("mov") => mp4::statement,
         flv_metadata::NAME => {
             if let Ok(Some(damage)) = flv_metadata::tag_damage(path) {

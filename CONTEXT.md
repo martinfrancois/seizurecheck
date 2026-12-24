@@ -391,8 +391,8 @@ _Avoid_: Dropped frames, lost pictures
 **Unstated length**:
 The case where seizurecheck has no verified total length or frame count for the selected video
 stream. A cut at a frame boundary can leave a file that looks complete. The report gives the
-note for an elementary stream, an MPEG transport or program stream, and an AVI, IVF, FLV or
-ASF file whose writer left the length out, and an MXF whose header gives no footer location.
+note for an elementary stream, an MPEG transport or program stream, and an AVI, IVF, FLV,
+ASF or animated WebP file whose writer left the length out, and an MXF whose header gives no footer location.
 It also gives the note for fragmented MP4. A
 movie-wide duration names the longest track and cannot establish the length of the selected
 video stream. For a stream with B pictures the report also names the frames a hole in display
@@ -405,7 +405,8 @@ What a container states about the whole file, which a file cut at a frame bounda
 of: the index and the frame count of an AVI file, the frame count of an IVF file, the file size
 of an FLV file, the data packet count of an ASF file, the flag that ends the video stream on the
 last page of an Ogg file, the index at the end of a NUT file, the footer location in an
-MXF header, the trailer that ends a GIF file and the `IEND` chunk that ends an APNG file.
+MXF header, the trailer that ends a GIF file, the `IEND` chunk that ends an APNG file and the file
+size of an animated WebP.
 seizurecheck refuses a file that falls short of it as damaged.
 _Avoid_: Declared length, expected duration
 

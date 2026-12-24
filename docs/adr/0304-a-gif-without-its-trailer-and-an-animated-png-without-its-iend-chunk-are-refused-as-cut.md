@@ -108,7 +108,7 @@ the last frame, inside the CRC of the `IEND` chunk, where FFmpeg stops at the ch
 reads every frame, with the type of the last data chunk changed to `IEND`, where FFmpeg stops
 before that chunk's data, and with an empty chunk named `IEND` and a CRC of zeros before the last
 frame, where FFmpeg stops before that frame.
-`a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict` in
+`an_animated_image_that_is_cut_short_between_two_frames_gets_no_verdict` in
 `crates/seizurecheck-cli/tests/cli.rs` runs the command on two of them. The unit tests
 `the_blocks_of_a_gif_end_at_its_trailer_or_where_the_file_ends` in `plays.rs` and
 `the_chunks_of_a_png_end_at_its_iend_chunk_or_where_the_file_ends` in `apng.rs` cover bytes after

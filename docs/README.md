@@ -988,12 +988,14 @@ Platform, language and decoding:
 - [ADR 0222](adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md):
   an AVI, IVF, FLV, ASF, Ogg or NUT file that falls short of the length its container states is
   refused as damaged, and one whose writer left the length out gets the note of ADR 0217;
-  narrowed by ADR 0251 and ADR 0304
+  narrowed by ADR 0251, ADR 0304 and ADR 0615
 - [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md):
   a GIF without its trailer and an animated PNG without its `IEND` chunk are refused as cut,
   narrowed by ADR 0312 and ADR 0540
 - [ADR 0540](adr/0540-an-iend-chunk-counts-only-without-data-and-with-its-crc.md): an `IEND` chunk
   ends an animated PNG only without data and with its CRC
+- [ADR 0615](adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md): an animated WebP that is
+  shorter than its header states, or has frames after the stated end, is refused as damaged; narrows ADR 0222
 - [ADR 0312](adr/0312-a-gif-behind-other-bytes-is-checked-for-its-trailer-from-its-signature.md):
   a GIF behind other bytes, such as an ID3 tag, is checked for its trailer from its first
   signature, where FFmpeg reads it; superseded by ADR 0320

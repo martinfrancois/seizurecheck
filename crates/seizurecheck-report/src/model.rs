@@ -521,8 +521,8 @@ pub enum Scan {
 
 /// What the file shows about its end when the selected video stream has no verified total
 /// length or frame count. This includes elementary streams, MPEG transport or program
-/// streams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4. A cut at a
-/// frame boundary can leave a file that looks complete. A pass says nothing about frames
+/// streams, AVI, IVF, FLV, ASF and animated WebP written without a length, and fragmented MP4. A
+/// cut at a frame boundary can leave a file that looks complete. A pass says nothing about frames
 /// after its end. Why:
 /// `docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,
 /// `docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,

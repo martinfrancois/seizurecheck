@@ -1381,6 +1381,19 @@ truncated "$mp4" "$offset" damaged-truncated-before-last-frame.mp4
 packet "$mp4" 0
 truncated "$mp4" $((offset + size / 2)) damaged-truncated-in-first-frame.mp4
 truncated "$mkv" $(($(stat -c %s "$mkv") - 10)) damaged-truncated.mkv
+# The header of a WebP states the length of the file, which FFmpeg passes over. The cut file ends after
+# the second of its 20 frames, at byte 150. The next one states that length and holds all frames. Why:
+# docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md.
+webp="$media/untagged-flash-lossless.webp"
+third_frame=$(offsets_of "$webp" "41 4e 4d 46" | sed -n 3p)
+truncated "$webp" "$third_frame" damaged-webp-cut-between-two-frames.webp
+log damaged-webp-frames-after-its-stated-end.webp
+cp "$webp" "$media/damaged-webp-frames-after-its-stated-end.webp"
+written_over damaged-webp-frames-after-its-stated-end.webp 4 '\x8e\x00\x00\x00'
+log webp-text-after-its-stated-end.webp
+{ cat "$webp" && printf 'text after the end'; } >"$media/webp-text-after-its-stated-end.webp"
+log damaged-webp-bytes-after-its-stated-end.webp
+{ cat "$webp" && printf '\xff%.0s' {1..16}; } >"$media/damaged-webp-bytes-after-its-stated-end.webp"
 # A GIF ends with its trailer and an animated PNG with its IEND chunk, and FFmpeg reads every
 # frame without them. Why the files are refused:
 # docs/adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md.
@@ -1572,6 +1585,7 @@ piped unstated-length-written-to-a-pipe.avi yuv420p 64x32 -vf format=yuvj420p -c
 piped unstated-length-written-to-a-pipe.ivf yuv420p 64x32 "${av1[@]}" -f ivf
 piped unstated-length-written-to-a-pipe.flv yuv420p 16x8 "${x264[@]}" -f flv
 piped unstated-length-written-to-a-pipe.asf yuv420p 64x32 -c:v wmv2 -q:v 4 -f asf
+piped unstated-length-written-to-a-pipe.webp rgba 16x8 -c:v libwebp -lossless 1 -loop 0 -f webp
 # The same in packets of 200 bytes, cut before its last packet, in the second of its three
 # frames. FFmpeg hands on no frame whose end it has not read, and the count of the frames that end
 # in a whole packet leaves that frame out too. Why:
