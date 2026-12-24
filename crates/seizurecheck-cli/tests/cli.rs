@@ -2693,6 +2693,44 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 }
 
 #[test]
+fn a_stated_screen_warns_of_the_memory_its_other_fields_need() {
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
+    let run = |memory: &str, distance: Option<&str>| {
+        let mut args = vec!["--no-html", "--memory", memory];
+        if let Some(distance) = distance {
+            args.extend(["--screen", "509x286mm", "--distance", distance]);
+        }
+        args.push(video);
+        let output = seizurecheck(args);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        stderr(&output)
+    };
+
+    // 230,400 pixels under all six rule sets need up to 529,792,000 bytes by default. On a stated
+    // screen the one more field of WCAG and the two of the Trace proposal make it 641,536,000.
+    assert_eq!(run("600MB", None), "");
+    let warning = run("600MB", Some("711mm"));
+    assert!(
+        warning.contains(
+            "needs about 0.5 GB of memory under the selected rule sets, about 0.7 GB if the video \
+             flashes over much of the frame, and --memory allows 0.6 GB. The analysis starts;"
+        ),
+        "{warning}"
+    );
+
+    // From a range of distances, three more of WCAG and five of the Trace proposal: 836,224,000.
+    assert_eq!(run("700MB", Some("711mm")), "");
+    let warning = run("700MB", Some("500mm..711mm"));
+    assert!(
+        warning.contains(
+            "needs about 0.5 GB of memory under the selected rule sets, about 0.9 GB if the video \
+             flashes over much of the frame, and --memory allows 0.7 GB. The analysis starts;"
+        ),
+        "{warning}"
+    );
+}
+
+#[test]
 fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
     // The pictures are analysed with square pixels, 768 by 576 for PAL DV and 720 by 540 for NTSC
     // DV. Under all six rule sets, 160 MB and 442,368 pixels at 1,095 bytes each make 644,392,960

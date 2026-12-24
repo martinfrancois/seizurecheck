@@ -1350,13 +1350,7 @@ fn analyzer_for_with(
     let fps = info
         .frame_rate
         .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
-    let estimate = memory::needed_at_most(
-        format.width,
-        format.height,
-        fps,
-        &check.rule_sets,
-        check.flash_maps,
-    );
+    let estimate = memory::needed_at_most(&planned(check, (format.width, format.height), fps));
     let pixels = u64::from(format.width) * u64::from(format.height);
     let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
     let reserve = estimate.saturating_mul(2).saturating_add(queues);
@@ -1546,18 +1540,30 @@ fn memory_fit_with(
         return memory::Fit::Enough;
     };
     // The frames the analysis holds are those as shown, stretched to square pixels.
-    let (width, height) = info.shown_size();
+    let frames_per_second = info.frame_rate.map(|rate| {
+        (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
+    });
     memory::fit(
-        width,
-        height,
-        info.frame_rate.map(|rate| {
-            (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
-        }),
-        &check.rule_sets,
-        check.flash_maps,
+        &planned(check, info.shown_size(), frames_per_second),
         allowed,
         check.names,
     )
+}
+
+/// The analysis of `check` whose memory is estimated.
+fn planned(
+    check: &Check,
+    (width, height): (u32, u32),
+    frames_per_second: Option<u64>,
+) -> memory::Planned<'_> {
+    memory::Planned {
+        width,
+        height,
+        frames_per_second,
+        rule_sets: &check.rule_sets,
+        maps: check.flash_maps,
+        viewing_condition: check.viewing_condition,
+    }
 }
 
 /// Warns that an analysis may not fit in memory: the analysis starts, and the caller learns before
@@ -2674,6 +2680,56 @@ mod tests {
             let mut hdr = format;
             hdr.colour.transfer = Transfer::Pq;
             assert!(!uses_bounds(&check, hdr, true), "{id} HDR");
+        }
+    }
+
+    #[test]
+    fn the_parallel_pass_of_a_stated_screen_waits_for_the_memory_of_its_other_fields() {
+        use seizurecheck_core::viewing_condition::{Distance, Length, Screen, ViewingCondition};
+        use seizurecheck_decode::{Rational, VideoFile};
+
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let mut info = VideoFile::open(path)
+            .expect("the fixture opens")
+            .info()
+            .clone();
+        info.frame_rate = Some(Rational {
+            numerator: 30,
+            denominator: 1,
+        });
+        let format = info.format;
+        assert_eq!((format.width, format.height), (16, 8));
+        let seen_from = |distance: Distance| {
+            ViewingCondition::stated(Screen::millimetres(509, 286), distance)
+                .expect("a screen and a distance")
+        };
+        let far = Length::millimetres(711);
+        let range = Distance::Range {
+            nearest: Length::millimetres(500),
+            farthest: far,
+        };
+        // Twice 160 MB and 1,605 bytes for each of 128 pixels under all six rule sets with 60 for
+        // the flash maps, plus 2,688 bytes per pixel for queued work. On a stated screen the
+        // estimate counts 235 bytes more for WCAG and twice 125 for the Trace proposal, and for a
+        // range of distances 3 times 235 and 5 times 125.
+        for (viewing_condition, reserve) in [
+            (ViewingCondition::Default, 320_770_304),
+            (seen_from(far.into()), 320_894_464),
+            (seen_from(range), 321_110_784),
+        ] {
+            let mut check = whole_file(None, 4);
+            check.viewing_condition = viewing_condition;
+            for (memory, parallel) in [(reserve - 1, false), (reserve, true)] {
+                check.memory = Some(memory);
+                let (analyzer, _) =
+                    super::analyzer_for(&check, format, &info, true).expect("analyzer starts");
+                assert_eq!(
+                    analyzer.uses_bounds_pass(),
+                    parallel,
+                    "{viewing_condition:?} with {memory} bytes"
+                );
+            }
         }
     }
 

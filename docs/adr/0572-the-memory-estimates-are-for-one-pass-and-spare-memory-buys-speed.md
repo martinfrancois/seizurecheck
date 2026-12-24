@@ -19,6 +19,9 @@ Narrowed by [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-ter
 the count of a failure past the limit raised both estimates, and the second has a frame-rate term of
 its own.
 
+Narrowed by [ADR 0574](0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): on a
+stated screen the estimates count a rule set once for each 10 degree field it measures.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since
