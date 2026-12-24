@@ -1470,16 +1470,31 @@ pub(crate) fn pattern_found(
         .map(|(longest, shortest)| range(format::number(longest), format::number(shortest)));
     let frequency = match (coarse_end, viewing_condition) {
         (None, _) => format!("{nearest} cycles per degree"),
-        (Some(coarse_end), ViewingCondition::Stated { .. }) => format!(
-            "{nearest} cycles per degree on the picture of the video's shape, {coarse_end} on a \
-             16:9 screen turned the other way"
-        ),
-        (Some(coarse_end), ViewingCondition::Default { .. } | ViewingCondition::ShownAt { .. }) => {
+        (
+            Some(coarse_end),
+            ViewingCondition::Stated {
+                screen_diagonal_mm: Some(_),
+                farthest_viewing_distance_mm,
+                ..
+            },
+        ) => {
+            let (from_nearest, from_farthest) = if farthest_viewing_distance_mm.is_some() {
+                (
+                    " from the nearest viewing distance",
+                    " from the farthest distance",
+                )
+            } else {
+                ("", "")
+            };
             format!(
-                "{nearest} cycles per degree from the nearest viewing distance, {coarse_end} from \
-                 the farthest"
+                "{nearest} cycles per degree{from_nearest} on the picture of the video's shape, \
+                 {coarse_end}{from_farthest} on a 16:9 screen turned the other way"
             )
         }
+        (Some(coarse_end), _) => format!(
+            "{nearest} cycles per degree from the nearest viewing distance, {coarse_end} from the \
+             farthest"
+        ),
     };
     let bounds = if stretched {
         ". The page stretches the picture, so these figures are bounds: the stripes have at least \

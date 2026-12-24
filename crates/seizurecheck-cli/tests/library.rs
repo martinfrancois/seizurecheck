@@ -8,7 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use seizurecheck::report::Failure;
 use seizurecheck::{
-    CheckOptions, NoVerdict, Progress, RequestedRange, RuleSetId, Verdict, check, check_with,
+    CheckOptions, Distance, Length, NoVerdict, Progress, RequestedRange, RuleSetId, Screen,
+    Verdict, ViewingCondition, check, check_with,
 };
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, fixture, scratch, seizurecheck_as_given, stderr,
@@ -182,6 +183,39 @@ fn a_time_range_gives_the_report_of_the_command() {
     assert!(
         reversed.contains("the time range ends before it starts"),
         "{reversed}"
+    );
+}
+
+#[test]
+fn a_range_of_distances_gives_the_report_of_the_command() {
+    let path = flashing(&scratch("library-distance-range"));
+    let range = Distance::Range {
+        nearest: Length::millimetres(450),
+        farthest: Length::millimetres(650),
+    };
+    let mut options = CheckOptions::default();
+    options.rule_sets = vec![RuleSetId::Wcag2_3_1];
+    options.viewing_condition =
+        ViewingCondition::stated(Screen::millimetres(480, 270), range).expect("a condition");
+
+    let checked = check(&path, &options).expect("a verdict");
+
+    let output = seizurecheck_as_given([
+        path.as_os_str(),
+        "--rule-set".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--screen".as_ref(),
+        "480x270mm".as_ref(),
+        "--distance".as_ref(),
+        "450mm..650mm".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ]);
+    let json = checked.report.to_json();
+    assert_eq!(json, stdout(&output));
+    assert!(
+        json.contains("\"farthest_viewing_distance_mm\": 650"),
+        "{json}"
     );
 }
 

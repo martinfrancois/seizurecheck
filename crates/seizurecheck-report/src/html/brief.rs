@@ -317,6 +317,7 @@ pub(crate) fn stated(condition: &ViewingCondition) -> String {
         screen_height_mm,
         distance,
         viewing_distance_mm,
+        farthest_viewing_distance_mm,
     } = condition
     else {
         return String::new();
@@ -341,14 +342,16 @@ pub(crate) fn stated(condition: &ViewingCondition) -> String {
         None if in_millimetres(screen) => screen.clone(),
         None => format!("{screen} ({picture})"),
     };
-    if in_millimetres(distance) {
-        format!("{screen}, seen from {distance}")
-    } else {
-        format!(
-            "{screen}, seen from {distance} ({} mm)",
-            millimetres(*viewing_distance_mm)
-        )
+    // The mapping joins the two ends of a range with `..`.
+    if distance.split("..").all(in_millimetres) {
+        return format!("{screen}, seen from {distance}");
     }
+    let farthest = farthest_viewing_distance_mm
+        .map_or_default(|farthest| format!("–{}", millimetres(farthest)));
+    format!(
+        "{screen}, seen from {distance} ({}{farthest} mm)",
+        millimetres(*viewing_distance_mm)
+    )
 }
 
 /// The time range, what the analysis read before it, and that the verdicts cover it only. Why
