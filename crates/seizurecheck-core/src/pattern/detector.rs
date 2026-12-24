@@ -2889,45 +2889,25 @@ impl PatternDetector {
             }
         }
         if any_dir.iter().any(|&v| v) {
-            if has_peer {
-                scan_q::scan_all4_full_q::<true>(
-                    view,
-                    width,
-                    height,
-                    ql,
-                    block_ranges,
-                    block_cols,
-                    any_dir[0],
-                    any_dir[1],
-                    any_dir[2],
-                    any_dir[3],
-                    &groups[0],
-                    &groups[1],
-                    &groups[2],
-                    &groups[3],
-                    false,
-                    lines.rm_q_mut(),
-                );
-            } else {
-                scan_q::scan_all4_full_q::<false>(
-                    view,
-                    width,
-                    height,
-                    ql,
-                    block_ranges,
-                    block_cols,
-                    any_dir[0],
-                    any_dir[1],
-                    any_dir[2],
-                    any_dir[3],
-                    &groups[0],
-                    &groups[1],
-                    &groups[2],
-                    &groups[3],
-                    false,
-                    lines.rm_q_mut(),
-                );
-            }
+            scan_q::scan_all4_q::<scan_q::FullPass>(
+                has_peer,
+                view,
+                width,
+                height,
+                ql,
+                block_ranges,
+                block_cols,
+                any_dir[0],
+                any_dir[1],
+                any_dir[2],
+                any_dir[3],
+                &groups[0],
+                &groups[1],
+                &groups[2],
+                &groups[3],
+                false,
+                lines.rm_q_mut(),
+            );
         } else {
             lines.rm_q_mut().peer_used = 0;
         }
