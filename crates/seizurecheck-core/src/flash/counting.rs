@@ -11542,13 +11542,11 @@ impl Counter {
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
-        reason = "fused band-local historical snapshot with optional pre-stepped O(K) cur_cnt slices"
+        reason = "fused band-local historical snapshot of the counters that are not bit-sliced"
     )]
-    pub(crate) fn over_snapshot_at_frame_band_with_cnt(
+    pub(crate) fn over_snapshot_at_frame_band(
         &self,
         parent: Option<(&Self, &[Vec<u64>])>,
-        self_cnt: Option<&[[u64; 6]]>,
-        parent_cnt: Option<&[[u64; 6]]>,
         band_idx: usize,
         ring: usize,
         place: usize,
@@ -11558,33 +11556,11 @@ impl Counter {
         target_frame: FrameNumber,
         target_wf: FrameNumber,
     ) -> Option<BatchOverSnap> {
-        debug_assert!(self.is_spill_ready());
+        debug_assert!(self.is_spill_ready() && self.bs.is_empty());
         let self_ok = self.band_newest[band_idx][place] >= target_wf;
         let parent_ok = parent.is_some_and(|(p, _)| p.band_newest[band_idx][place] >= target_wf);
         if !self_ok && !parent_ok {
             return None;
-        }
-        if !self.bs.is_empty() {
-            let width = usize::try_from(self.width).expect("width fits usize");
-            let height = self.pixels / width;
-            let first_row = band_idx * crate::bands::BAND_ROWS;
-            let rows = crate::bands::BAND_ROWS.min(height - first_row);
-            let p_arg = parent.map(|(p, det)| (&p.bs[band_idx], det[band_idx].as_slice()));
-            return self.bs[band_idx].over_snapshot_at_frame_band_with_cnt(
-                p_arg,
-                self_cnt,
-                parent_cnt,
-                ring,
-                width,
-                first_row,
-                rows,
-                place,
-                edge_frames,
-                tier,
-                boxes_arg,
-                target_frame,
-                target_wf,
-            );
         }
         let tier = tier.map(|(fp, sr, ns)| {
             let super::tier::TierStrongRef::Dense(slots) = sr else {
@@ -12106,6 +12082,8 @@ impl Counter {
                 self.bs[band_idx]
                     .over_snapshot_at_frame_band(
                         p_arg,
+                        None,
+                        None,
                         self.ring,
                         width,
                         first_row,

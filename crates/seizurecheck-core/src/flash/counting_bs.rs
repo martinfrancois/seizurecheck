@@ -14,7 +14,7 @@ use super::counting::{
     SnapBlockCache,
 };
 use super::detection::Direction;
-use super::tier::{Flashing, TierStrongRef};
+use super::tier::{Flashing, StrengthSlot, TierStrongRef};
 use super::window::COARSE_TILE;
 
 /// Power-of-two frame ring width (`slot = (frame as usize) & 63`).
@@ -1111,6 +1111,359 @@ fn include_lanes(area: &mut FlashArea, mask: u64, under: [u64; 4], col0: u32, ro
     }
 }
 
+/// The pixels of one block of 64 that lie in one row of the frame.
+#[derive(Clone, Copy)]
+struct RowPixels {
+    /// The pixels of the block that belong to the row.
+    pixels: u64,
+    /// How far the row's first pixel stands into the block.
+    shift: usize,
+    /// The column of that pixel.
+    col: usize,
+    /// The row, counted from the first of the band or tile.
+    row: usize,
+}
+
+/// The transitions of the pixels over the limit, counted for each box of the frame.
+struct BoxTally<'a> {
+    rising: &'a [u64],
+    falling: &'a [u64],
+    words_per_row: usize,
+    first_row: usize,
+    side: usize,
+    columns: usize,
+    /// Whether no block of pixels crosses from one box into the next.
+    whole_blocks: bool,
+    first_box_row: usize,
+    len: usize,
+    /// The rising and falling transitions of each box, empty until the first one.
+    counts: Vec<[u32; 2]>,
+}
+
+impl<'a> BoxTally<'a> {
+    fn new(
+        (boxes, rising, falling): (Boxes, &'a [u64], &'a [u64]),
+        width: usize,
+        first_row: usize,
+        rows: usize,
+    ) -> Self {
+        let side = boxes.side();
+        let first_box_row = first_row / side;
+        Self {
+            rising,
+            falling,
+            words_per_row: width.div_ceil(RING_BLOCK),
+            first_row,
+            side,
+            columns: boxes.columns(),
+            whole_blocks: width.is_multiple_of(RING_BLOCK) && side.is_multiple_of(RING_BLOCK),
+            first_box_row,
+            len: boxes.columns() * ((first_row + rows).div_ceil(side) - first_box_row),
+            counts: Vec::new(),
+        }
+    }
+
+    /// Counts the transitions of the pixels `over`, whose first one stands at `col` of `row`.
+    #[inline]
+    fn add(&mut self, over: u64, col: usize, row: usize) {
+        let first = row * self.words_per_row * RING_BLOCK + col;
+        let transitions = [self.rising, self.falling].map(|bits| lanes_from(bits, first) & over);
+        if transitions == [0, 0] {
+            return;
+        }
+        if self.counts.is_empty() {
+            self.counts.resize(self.len, [0, 0]);
+        }
+        let row_start = ((self.first_row + row) / self.side - self.first_box_row) * self.columns;
+        for (direction, mut lanes) in transitions.into_iter().enumerate() {
+            if self.whole_blocks {
+                self.counts[row_start + col / self.side][direction] += lanes.count_ones();
+                continue;
+            }
+            while lanes != 0 {
+                let at = col + lanes.trailing_zeros() as usize;
+                lanes &= lanes - 1;
+                self.counts[row_start + at / self.side][direction] += 1;
+            }
+        }
+    }
+}
+
+/// The 64 lanes of `bits` from lane `first` on; lanes past the end are empty.
+#[inline]
+fn lanes_from(bits: &[u64], first: usize) -> u64 {
+    let (word, shift) = (first / RING_BLOCK, first % RING_BLOCK);
+    let low = bits[word] >> shift;
+    if shift == 0 {
+        low
+    } else {
+        low | bits
+            .get(word + 1)
+            .map_or(0, |next| next << (RING_BLOCK - shift))
+    }
+}
+
+/// What the pixels over one number of flashes add up to, block of pixels by block of pixels.
+///
+/// The masks its methods take hold the pixels where the block has them.
+struct OverSums<'a> {
+    first_row: usize,
+    boxes: Option<BoxTally<'a>>,
+    has_tier: bool,
+    area: FlashArea,
+    fast: FlashArea,
+    flashing: Flashing,
+    since: [Option<Since>; 4],
+    since_saturated: bool,
+}
+
+impl<'a> OverSums<'a> {
+    /// `need_since` says for a tier whether the start of its flashes is wanted.
+    fn new(
+        boxes: Option<(Boxes, &'a [u64], &'a [u64])>,
+        width: usize,
+        first_row: usize,
+        rows: usize,
+        need_since: Option<bool>,
+    ) -> Self {
+        Self {
+            first_row,
+            boxes: boxes.map(|boxes| BoxTally::new(boxes, width, first_row, rows)),
+            has_tier: need_since.is_some(),
+            area: FlashArea::default(),
+            fast: FlashArea::default(),
+            flashing: Flashing {
+                strong: FlashArea::default(),
+                run_started: false,
+                run_started_without_pauses: false,
+            },
+            since: [None; 4],
+            since_saturated: need_since != Some(true),
+        }
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a frame has fewer than 2^32 columns and rows"
+    )]
+    fn place(&self, at: RowPixels) -> (u32, u32) {
+        (at.col as u32, (self.first_row + at.row) as u32)
+    }
+
+    /// Adds the pixels `over` the limit, those still over it without the pauses, and of both the
+    /// ones whose leading edges are close enough when a rule asks for that.
+    #[inline]
+    fn add_over(&mut self, at: RowPixels, over: u64, without: u64, edges: Option<(u64, u64)>) {
+        let (col, row) = self.place(at);
+        let (over, without) = (over >> at.shift, without >> at.shift);
+        if let Some((close, close_without)) = edges {
+            let (close, close_without) = (close >> at.shift, close_without >> at.shift);
+            include_mask_area(
+                &mut self.area,
+                over,
+                without,
+                close,
+                close_without,
+                col,
+                row,
+            );
+        } else {
+            include_mask_area_no_edges(&mut self.area, over, without, col, row);
+        }
+        if let Some(boxes) = &mut self.boxes {
+            boxes.add(over, at.col, at.row);
+        }
+    }
+
+    /// Notes which of the pixels over the limit began a run in the frame.
+    #[inline]
+    fn add_started(&mut self, started: u64, without: u64) {
+        self.flashing.run_started |= started != 0;
+        self.flashing.run_started_without_pauses |= started & without != 0;
+    }
+
+    /// Adds the pixels with `thresh` runs or more. `paused` gives the ones whose oldest run
+    /// followed a pause.
+    #[inline]
+    fn add_fast(
+        &mut self,
+        at: RowPixels,
+        cnt: &[u64; 6],
+        thresh: usize,
+        paused: impl FnOnce() -> u64,
+    ) {
+        let fast = cnt_ge_mask(cnt, thresh) & at.pixels;
+        if fast == 0 {
+            return;
+        }
+        let at_limit = cnt_eq_mask(cnt, thresh) & at.pixels;
+        let without = if at_limit == 0 {
+            fast
+        } else {
+            fast & !(paused() & at_limit)
+        };
+        let (col, row) = self.place(at);
+        include_mask_area_no_edges(
+            &mut self.fast,
+            fast >> at.shift,
+            without >> at.shift,
+            col,
+            row,
+        );
+    }
+
+    /// Adds the pixels whose run was strong, and those of them that count without the pauses.
+    #[inline]
+    fn add_strong(&mut self, at: RowPixels, (strong, without): (u64, u64)) {
+        if strong != 0 {
+            let (col, row) = self.place(at);
+            include_mask_area_no_edges(
+                &mut self.flashing.strong,
+                strong >> at.shift,
+                without >> at.shift,
+                col,
+                row,
+            );
+        }
+    }
+
+    /// The snapshot, or nothing when no pixel was over the limit.
+    fn finish(self) -> Option<BatchOverSnap> {
+        if self.area.pixels == 0 {
+            return None;
+        }
+        let (first_box_row, box_counts) = self
+            .boxes
+            .map_or((0, Vec::new()), |boxes| (boxes.first_box_row, boxes.counts));
+        Some(BatchOverSnap {
+            area: self.area,
+            first_box_row,
+            box_counts,
+            tier: self.has_tier.then_some(BatchTierSnap {
+                fast_area: self.fast,
+                flashing: self.flashing,
+                since: self.since,
+            }),
+        })
+    }
+}
+
+/// The pixels of `active` whose newest run was strong in `from` or later, and those of them that
+/// count without the pauses. `slots` holds the block's pixels from its first one on.
+#[inline]
+fn dense_strong_masks(
+    slots: &[StrengthSlot],
+    mut active: u64,
+    without: u64,
+    from: FrameNumber,
+) -> (u64, u64) {
+    let (mut strong, mut strong_without) = (0, 0);
+    while active != 0 {
+        let lane = active.trailing_zeros() as usize;
+        active &= active - 1;
+        let slot = slots[lane];
+        if slot.strong_frame() >= from {
+            let bit = 1_u64 << lane;
+            strong |= bit;
+            if without & bit != 0 && !slot.after_pause() {
+                strong_without |= bit;
+            }
+        }
+    }
+    (strong, strong_without)
+}
+
+/// One band as it stood at an earlier frame of the batch.
+struct BandAtFrame<'a> {
+    band: &'a BitSlicedBand,
+    /// The counts at the frame when a walker has them, else `plan` steps back to them.
+    cnt: Option<&'a [[u64; 6]]>,
+    pause_cur: Option<&'a [([u64; 6], FrameNumber)]>,
+    plan: Option<BandDeltaPlan>,
+    close_slots: Option<CloseWindowSlots>,
+}
+
+impl<'a> BandAtFrame<'a> {
+    fn new(
+        band: &'a BitSlicedBand,
+        walker: Option<&'a BandCntWalker<'_>>,
+        need_slots: bool,
+        frame: FrameNumber,
+        window_from: FrameNumber,
+    ) -> Self {
+        Self {
+            band,
+            cnt: walker.map(BandCntWalker::cnt),
+            pause_cur: walker.and_then(BandCntWalker::pause_cur),
+            plan: walker
+                .is_none()
+                .then(|| band.build_delta_plan(frame, window_from)),
+            close_slots: need_slots.then(|| band.build_close_window_slots(frame, window_from)),
+        }
+    }
+
+    /// The counts of block `blk` and its pixels with `thresh` runs or more, if it has any.
+    #[inline]
+    fn over(&self, blk: usize, thresh: usize) -> Option<([u64; 6], u64)> {
+        if let Some(cnt) = self.cnt {
+            let cnt = cnt[blk];
+            let over = cnt_ge_mask(&cnt, thresh);
+            (over != 0).then_some((cnt, over))
+        } else {
+            let plan = self.plan.as_ref().expect("a plan stands in for the counts");
+            self.band.cnt_at_frame_block_ge_with_plan(blk, plan, thresh)
+        }
+    }
+
+    fn close_slots(&self) -> &CloseWindowSlots {
+        self.close_slots.as_ref().expect("slots of the window")
+    }
+}
+
+/// How many bits each byte of `mask` has, in that byte.
+#[inline]
+fn pixels_of_bytes(mask: u64) -> u64 {
+    let x = mask - ((mask >> 1) & 0x5555_5555_5555_5555);
+    let x = (x & 0x3333_3333_3333_3333) + ((x >> 2) & 0x3333_3333_3333_3333);
+    (x + (x >> 4)) & 0x0F0F_0F0F_0F0F_0F0F
+}
+
+/// The pixels with 1 to 7 runs or more.
+#[inline]
+fn level_masks(c: &[u64; 6]) -> [u64; 7] {
+    let [c0, c1, c2, ..] = *c;
+    let high = c[3] | c[4] | c[5];
+    [
+        c0 | c1 | c2 | high,
+        c1 | c2 | high,
+        (c1 & c0) | c2 | high,
+        c2 | high,
+        (c2 & (c1 | c0)) | high,
+        (c2 & c1) | high,
+        (c2 & c1 & c0) | high,
+    ]
+}
+
+/// Calls `visit` with each frame that lies in only one of two windows `(frame, first frame)`:
+/// `false` for a frame that leaves on the way to window `to`, `true` for one that joins.
+/// Frames after the end of `from` are not visited. A caller whose window ends later adds them itself.
+#[inline]
+fn for_changed_frames(
+    from: (FrameNumber, FrameNumber),
+    to: (FrameNumber, FrameNumber),
+    mut visit: impl FnMut(FrameNumber, bool),
+) {
+    for frame in (to.0 + 1).max(from.1)..=from.0 {
+        visit(frame, false);
+    }
+    for frame in to.1..from.1.min(to.0.saturating_add(1)) {
+        visit(frame, true);
+    }
+    for frame in from.1..to.1.min(from.0.saturating_add(1)) {
+        visit(frame, false);
+    }
+}
+
 /// Updates NHK `tier_since[0..4]` for the pixels in `active_mask` of one block, skipping the
 /// loops whose target slots already stand at `target_wf`.
 ///
@@ -1400,25 +1753,14 @@ impl<'a> BandCntWalker<'a> {
         if target_frame == self.cur_tf && target_wf == self.cur_wf {
             return;
         }
-        // Decrement frames leaving `[cur_wf, cur_tf]` on the right (`> target_frame`).
-        if target_frame < self.cur_tf {
-            let dec_lo = (target_frame + 1).max(self.cur_wf);
-            for t in dec_lo..=self.cur_tf {
-                self.apply_frame_delta::<false>(t);
+        let from = (self.cur_tf, self.cur_wf);
+        for_changed_frames(from, (target_frame, target_wf), |frame, entering| {
+            if entering {
+                self.apply_frame_delta::<true>(frame);
+            } else {
+                self.apply_frame_delta::<false>(frame);
             }
-        }
-        // Increment frames entering on the left (`target_wf..cur_wf`, clamped to `<= target_frame`).
-        if target_wf < self.cur_wf {
-            let inc_hi = self.cur_wf.min(target_frame.saturating_add(1));
-            for t in target_wf..inc_hi {
-                self.apply_frame_delta::<true>(t);
-            }
-        } else if target_wf > self.cur_wf {
-            let dec_hi = target_wf.min(self.cur_tf.saturating_add(1));
-            for t in self.cur_wf..dec_hi {
-                self.apply_frame_delta::<false>(t);
-            }
-        }
+        });
         // Increment frames entering on the right (rare non-monotonic target_frame > cur_tf).
         if target_frame > self.cur_tf {
             let inc_lo = (self.cur_tf + 1).max(target_wf);
@@ -1560,24 +1902,11 @@ impl BitSlicedBand {
         }
         self.tile_hist.fill(0);
         for (blk, core) in self.core.iter().enumerate() {
-            let c = &core.cnt;
-            if (c[0] | c[1] | c[2] | c[3] | c[4] | c[5]) == 0 {
+            let masks = level_masks(&core.cnt);
+            if masks[0] == 0 {
                 continue;
             }
             let bx = usize::from(self.tile_hist_bx[blk]);
-            let hi = c[3] | c[4] | c[5];
-            let c0 = c[0];
-            let c1 = c[1];
-            let c2 = c[2];
-            let masks = [
-                c0 | c1 | c2 | hi,
-                c1 | c2 | hi,
-                (c1 & c0) | c2 | hi,
-                c2 | hi,
-                (c2 & (c1 | c0)) | hi,
-                (c2 & c1) | hi,
-                (c2 & c1 & c0) | hi,
-            ];
             for (lvl, &m) in masks.iter().enumerate() {
                 if m != 0 {
                     self.tile_hist[lvl * bpr + bx] += swar_pop16(m);
@@ -3196,63 +3525,23 @@ impl BitSlicedBand {
             inc_any: [0; 16],
             fast_bmp: total_tbw <= 16,
         };
-        if target_frame == self.last_now && target_wf == self.cur_wf {
-            return dp;
-        }
-        let tbw = self.tile_bmp_words;
-        if target_frame < self.last_now {
-            let dec_lo = (target_frame + 1).max(self.cur_wf);
-            for t in dec_lo..=self.last_now {
-                let slot = (t as usize) & BS_RING_MASK;
-                if self.slot_frame[slot] == t {
-                    dp.dec_slots[dp.dec_len] = slot as u8;
-                    dp.dec_len += 1;
-                    if dp.fast_bmp {
-                        for tile in 0..self.num_tiles {
-                            let bb = (tile * BS_RING_W + slot) * tbw;
-                            for tw in 0..tbw {
-                                dp.dec_any[tile * tbw + tw] |= self.tile_has_start[bb + tw];
-                            }
-                        }
-                    }
-                }
+        let (from, to) = ((self.last_now, self.cur_wf), (target_frame, target_wf));
+        for_changed_frames(from, to, |frame, add| {
+            let slot = (frame as usize) & BS_RING_MASK;
+            if self.slot_frame[slot] != frame {
+                return;
             }
-        }
-        if target_wf < self.cur_wf {
-            let upper = self.cur_wf.min(target_frame.saturating_add(1));
-            for t in target_wf..upper {
-                let slot = (t as usize) & BS_RING_MASK;
-                if self.slot_frame[slot] == t {
-                    dp.inc_slots[dp.inc_len] = slot as u8;
-                    dp.inc_len += 1;
-                    if dp.fast_bmp {
-                        for tile in 0..self.num_tiles {
-                            let bb = (tile * BS_RING_W + slot) * tbw;
-                            for tw in 0..tbw {
-                                dp.inc_any[tile * tbw + tw] |= self.tile_has_start[bb + tw];
-                            }
-                        }
-                    }
-                }
+            let (len, slots, any) = if add {
+                (&mut dp.inc_len, &mut dp.inc_slots, &mut dp.inc_any)
+            } else {
+                (&mut dp.dec_len, &mut dp.dec_slots, &mut dp.dec_any)
+            };
+            slots[*len] = slot as u8;
+            *len += 1;
+            if dp.fast_bmp {
+                self.add_started_blocks(frame, any);
             }
-        } else if target_wf > self.cur_wf {
-            let dec_hi = target_wf.min(self.last_now.saturating_add(1));
-            for t in self.cur_wf..dec_hi {
-                let slot = (t as usize) & BS_RING_MASK;
-                if self.slot_frame[slot] == t {
-                    dp.dec_slots[dp.dec_len] = slot as u8;
-                    dp.dec_len += 1;
-                    if dp.fast_bmp {
-                        for tile in 0..self.num_tiles {
-                            let bb = (tile * BS_RING_W + slot) * tbw;
-                            for tw in 0..tbw {
-                                dp.dec_any[tile * tbw + tw] |= self.tile_has_start[bb + tw];
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        });
         dp
     }
 
@@ -3830,92 +4119,17 @@ impl BitSlicedBand {
         }
     }
 
-    /// Evaluates a historical band snapshot (`over_snapshot_at_frame_band` equivalent) directly
-    /// from bit-sliced `BitSlicedBand` state in ~30 KB L1D.
+    /// Snapshots the pixels over a limit as they stood at an earlier frame of the batch, for a
+    /// band's blocks and, where a block still follows its twin, for the `parent`'s.
+    ///
+    /// The walkers give the counts at that frame. Without them the counts are stepped back from
+    /// the newest frame block by block.
     #[expect(
         clippy::too_many_arguments,
-        reason = "thin wrapper forwarding to over_snapshot_at_frame_band_with_cnt"
+        clippy::too_many_lines,
+        reason = "fused bit-sliced historical snapshot + leading edges + tier + balance"
     )]
     pub(crate) fn over_snapshot_at_frame_band(
-        &self,
-        parent: Option<(&Self, &[u64])>,
-        ring: usize,
-        width: usize,
-        first_row: usize,
-        rows: usize,
-        place: usize,
-        edge_frames: Option<u32>,
-        tier: Option<(usize, TierStrongRef<'_>, bool)>,
-        boxes_arg: Option<(Boxes, &[u64], &[u64])>,
-        target_frame: FrameNumber,
-        target_wf: FrameNumber,
-    ) -> Option<BatchOverSnap> {
-        self.over_snapshot_at_frame_band_with_cnt(
-            parent,
-            None,
-            None,
-            ring,
-            width,
-            first_row,
-            rows,
-            place,
-            edge_frames,
-            tier,
-            boxes_arg,
-            target_frame,
-            target_wf,
-        )
-    }
-
-    /// Like [`Self::over_snapshot_at_frame_band`], optionally reading pre-stepped `O(K)`
-    /// `cur_cnt` slices (`self_cnt` / `parent_cnt`) instead of rebuilding `BandDeltaPlan` per frame.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "thin wrapper forwarding to over_snapshot_at_frame_band_impl"
-    )]
-    pub(crate) fn over_snapshot_at_frame_band_with_cnt(
-        &self,
-        parent: Option<(&Self, &[u64])>,
-        self_cnt: Option<&[[u64; 6]]>,
-        parent_cnt: Option<&[[u64; 6]]>,
-        ring: usize,
-        width: usize,
-        first_row: usize,
-        rows: usize,
-        place: usize,
-        edge_frames: Option<u32>,
-        tier: Option<(usize, TierStrongRef<'_>, bool)>,
-        boxes_arg: Option<(Boxes, &[u64], &[u64])>,
-        target_frame: FrameNumber,
-        target_wf: FrameNumber,
-    ) -> Option<BatchOverSnap> {
-        self.over_snapshot_at_frame_band_impl(
-            parent,
-            self_cnt,
-            parent_cnt,
-            None,
-            None,
-            None,
-            ring,
-            width,
-            first_row,
-            rows,
-            place,
-            edge_frames,
-            tier,
-            boxes_arg,
-            target_frame,
-            target_wf,
-        )
-    }
-
-    /// Like [`Self::over_snapshot_at_frame_band_with_cnt`], additionally exploiting [`BandCntWalker`]'s
-    /// `blk_ge4` sparse-block bitmap and O(1) `pause_cur` cursor.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "fused bit-sliced historical snapshot using BandCntWalker sparse bitmap and pause cursor"
-    )]
-    pub(crate) fn over_snapshot_at_frame_band_with_walker(
         &self,
         parent: Option<(&Self, &[u64])>,
         self_walker: Option<&BandCntWalker<'_>>,
@@ -3931,746 +4145,144 @@ impl BitSlicedBand {
         target_frame: FrameNumber,
         target_wf: FrameNumber,
     ) -> Option<BatchOverSnap> {
-        self.over_snapshot_at_frame_band_impl(
-            parent,
-            self_walker.map(BandCntWalker::cnt),
-            parent_walker.map(BandCntWalker::cnt),
-            self_walker.and_then(BandCntWalker::blk_ge4),
-            self_walker.and_then(BandCntWalker::pause_cur),
-            parent_walker.and_then(BandCntWalker::pause_cur),
-            ring,
-            width,
-            first_row,
-            rows,
-            place,
-            edge_frames,
-            tier,
-            boxes_arg,
-            target_frame,
-            target_wf,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        clippy::cast_possible_truncation,
-        clippy::similar_names,
-        reason = "fused bit-sliced historical snapshot + leading edges + tier + balance"
-    )]
-    fn over_snapshot_at_frame_band_impl(
-        &self,
-        parent: Option<(&Self, &[u64])>,
-        self_cnt: Option<&[[u64; 6]]>,
-        parent_cnt: Option<&[[u64; 6]]>,
-        self_blk_ge4: Option<&[u64; 16]>,
-        self_pause_cur: Option<&[([u64; 6], FrameNumber)]>,
-        parent_pause_cur: Option<&[([u64; 6], FrameNumber)]>,
-        ring: usize,
-        width: usize,
-        first_row: usize,
-        rows: usize,
-        place: usize,
-        edge_frames: Option<u32>,
-        tier: Option<(usize, TierStrongRef<'_>, bool)>,
-        boxes_arg: Option<(Boxes, &[u64], &[u64])>,
-        target_frame: FrameNumber,
-        target_wf: FrameNumber,
-    ) -> Option<BatchOverSnap> {
         let thresh = place + 1;
         let width_mul64 = width.is_multiple_of(RING_BLOCK);
         let blocks_per_row = width / RING_BLOCK;
-        // O(1) empty-band skip when `parent.is_none()`, `thresh >= 4`, and `BandCntWalker::blk_ge4`
-        // proves zero blocks in this band have any pixel with `cnt >= 4`.
-        let use_ge4_bmp = parent.is_none()
-            && width_mul64
-            && thresh >= 4
-            && self_cnt.is_some()
-            && self_blk_ge4.is_some();
-        if let Some(ge4) = self_blk_ge4
-            && use_ge4_bmp
-        {
-            let mut any_word = 0_u64;
-            for &w in &ge4[..self.bmp_words] {
-                any_word |= w;
-            }
-            if any_word == 0 {
-                return None;
-            }
+        // From 4 runs on, the walker knows the blocks that can have a pixel over the limit.
+        let candidates = self_walker
+            .and_then(BandCntWalker::blk_ge4)
+            .filter(|_| parent.is_none() && width_mul64 && thresh >= 4)
+            .map(|blocks| &blocks[..self.bmp_words]);
+        if candidates.is_some_and(|words| words.iter().all(|&word| word == 0)) {
+            return None;
         }
 
-        let mut area = FlashArea::default();
-        let mut tier_fast = FlashArea::default();
-        let mut tier_strong = FlashArea::default();
-        let mut tier_run_started = false;
-        let mut tier_run_started_without = false;
-        let mut tier_since: [Option<Since>; 4] = [None; 4];
-        let mut since_saturated = !tier.is_some_and(|(_, _, need_since)| need_since);
-
-        let (first_box_row, box_len, box_side, box_cols, box_aligned) =
-            if let Some((b_cfg, _, _)) = boxes_arg {
-                let side = b_cfg.side();
-                let cols = b_cfg.columns();
-                let fbr = first_row / side;
-                let b_rows = (first_row + rows).div_ceil(side) - fbr;
-                (
-                    fbr,
-                    cols * b_rows,
-                    side,
-                    cols,
-                    width_mul64 && side.is_multiple_of(RING_BLOCK),
-                )
-            } else {
-                (0, 0, 1, 0, false)
-            };
-        let mut box_counts: Vec<[u32; 2]> = Vec::new();
-        let words_per_row = width.div_ceil(64);
-        let fast_thresh = tier.map_or(usize::MAX, |(fp, _, _)| fp + 1);
-
-        let self_dp = self_cnt
-            .is_none()
-            .then(|| self.build_delta_plan(target_frame, target_wf));
-        let parent_dp = parent.and_then(|(p, _)| {
-            parent_cnt
-                .is_none()
-                .then(|| p.build_delta_plan(target_frame, target_wf))
+        let need_slots = edge_frames.is_some() || tier.is_some_and(|(_, _, since)| since);
+        let own = BandAtFrame::new(self, self_walker, need_slots, target_frame, target_wf);
+        let of_parent = parent.map(|(band, _)| {
+            BandAtFrame::new(band, parent_walker, need_slots, target_frame, target_wf)
         });
-        let need_slots = edge_frames.is_some() || !since_saturated;
-        let self_close_slots =
-            need_slots.then(|| self.build_close_window_slots(target_frame, target_wf));
-        let parent_close_slots = need_slots
-            .then(|| parent.map(|(p, _)| p.build_close_window_slots(target_frame, target_wf)))
-            .flatten();
+        let need_since = tier.map(|(_, _, need_since)| need_since);
+        let mut sums = OverSums::new(boxes_arg, width, first_row, rows, need_since);
 
-        if use_ge4_bmp {
-            let sc = self_cnt.expect("use_ge4_bmp implies self_cnt");
-            let ge4 = self_blk_ge4.expect("use_ge4_bmp implies self_blk_ge4");
-            let max_blk = rows * blocks_per_row;
-            let mut row = 0_usize;
-            let mut row_start = 0_usize;
-            let mut row_end = blocks_per_row;
-            for (bw, &word) in ge4[..self.bmp_words].iter().enumerate() {
-                let mut m = word;
-                while m != 0 {
-                    let bit = m.trailing_zeros() as usize;
-                    m &= m - 1;
-                    let blk = (bw << 6) + bit;
-                    if blk >= max_blk {
-                        break;
-                    }
-                    let cnt = sc[blk];
-                    let active = cnt_ge_mask(&cnt, thresh);
-                    if active == 0 {
-                        continue;
-                    }
-                    while blk >= row_end {
-                        row += 1;
-                        row_start = row_end;
-                        row_end += blocks_per_row;
-                    }
-                    let bx = blk - row_start;
-                    let row_y = u32::try_from(first_row + row).expect("row fits u32");
-                    let (paused, wo) = if edge_frames.is_none() && tier.is_none() {
-                        let eq = cnt_eq_mask(&cnt, thresh);
-                        if eq == 0 {
-                            (0_u64, active)
-                        } else {
-                            let p = self.paused_in_win_mask_with_cur(
-                                blk,
-                                target_frame,
-                                target_wf,
-                                self_pause_cur,
-                            );
-                            (p, active & !(p & eq))
-                        }
-                    } else {
-                        let p = self.paused_in_win_mask_with_cur(
-                            blk,
-                            target_frame,
-                            target_wf,
-                            self_pause_cur,
-                        );
-                        let w = if p == 0 {
-                            active
-                        } else {
-                            active & !(p & cnt_eq_mask(&cnt, thresh))
-                        };
-                        (p, w)
-                    };
-                    let col0 = u32::try_from(bx * RING_BLOCK).expect("col fits u32");
-                    if let Some(ef) = edge_frames {
-                        let slots = self_close_slots.as_ref().expect("self close slots");
-                        let (e_ok, ewo_ok) = self.close_edges_masks_with_slots_cur(
-                            blk,
-                            &cnt,
-                            active,
-                            wo,
-                            paused,
-                            target_frame,
-                            target_wf,
-                            ef,
-                            slots,
-                            self_pause_cur,
-                        );
-                        include_mask_area(&mut area, active, wo, e_ok, ewo_ok, col0, row_y);
-                    } else {
-                        include_mask_area_no_edges(&mut area, active, wo, col0, row_y);
-                    }
-                    if let Some((_, rise_b, fall_b)) = boxes_arg {
-                        let w_idx = row * words_per_row + bx;
-                        let rm = rise_b[w_idx] & active;
-                        let fm = fall_b[w_idx] & active;
-                        if (rm | fm) != 0 {
-                            if box_counts.is_empty() {
-                                box_counts.resize(box_len, [0_u32; 2]);
-                            }
-                            let box_row_off =
-                                ((first_row + row) / box_side - first_box_row) * box_cols;
-                            if box_aligned {
-                                let of_box = &mut box_counts[box_row_off + (bx * 64) / box_side];
-                                of_box[0] += rm.count_ones();
-                                of_box[1] += fm.count_ones();
-                            } else {
-                                let mut r = rm;
-                                while r != 0 {
-                                    let b = r.trailing_zeros() as usize;
-                                    r &= r - 1;
-                                    box_counts[box_row_off + (bx * 64 + b) / box_side][0] += 1;
-                                }
-                                let mut f = fm;
-                                while f != 0 {
-                                    let b = f.trailing_zeros() as usize;
-                                    f &= f - 1;
-                                    box_counts[box_row_off + (bx * 64 + b) / box_side][1] += 1;
-                                }
-                            }
-                        }
-                    }
-                    if let Some((_, tier_slots, _)) = tier {
-                        let started = active & self.starts_at(target_frame, blk);
-                        if started != 0 {
-                            tier_run_started = true;
-                            if (started & wo) != 0 {
-                                tier_run_started_without = true;
-                            }
-                        }
-                        let fast = cnt_ge_mask(&cnt, fast_thresh);
-                        if fast != 0 {
-                            let fast_wo = if paused == 0 {
-                                fast
-                            } else {
-                                fast & !(paused & cnt_eq_mask(&cnt, fast_thresh))
-                            };
-                            include_mask_area_no_edges(&mut tier_fast, fast, fast_wo, col0, row_y);
-                        }
-                        let (strong_m, strong_wo_m) = match tier_slots {
-                            TierStrongRef::BitSliced(bs_tier) => {
-                                bs_tier.strong_masks_at(blk, active, wo, target_frame, target_wf)
-                            }
-                            TierStrongRef::Dense(slots) => {
-                                let px_base = blk * RING_BLOCK;
-                                let mut sm = 0_u64;
-                                let mut swo = 0_u64;
-                                let mut am = active;
-                                while am != 0 {
-                                    let b_off = am.trailing_zeros() as usize;
-                                    am &= am - 1;
-                                    let slot = slots[px_base + b_off];
-                                    if slot.strong_frame() >= target_wf {
-                                        let b = 1_u64 << b_off;
-                                        sm |= b;
-                                        if ((wo >> b_off) & 1) != 0 && !slot.after_pause() {
-                                            swo |= b;
-                                        }
-                                    }
-                                }
-                                (sm, swo)
-                            }
-                        };
-                        if strong_m != 0 {
-                            include_mask_area_no_edges(
-                                &mut tier_strong,
-                                strong_m,
-                                strong_wo_m,
-                                col0,
-                                row_y,
-                            );
-                        }
-                        if !since_saturated {
-                            let slots = self_close_slots.as_ref().expect("self close slots");
-                            self.update_since_block_with_slots(
-                                blk,
-                                ring,
-                                &cnt,
-                                active,
-                                wo,
-                                paused,
-                                target_frame,
-                                target_wf,
-                                slots,
-                                &mut tier_since,
-                                &mut since_saturated,
-                            );
-                        }
-                    }
-                }
+        let mut add_block = |from: &BandAtFrame<'_>, blk: usize, at: RowPixels| {
+            let Some((cnt, over)) = from.over(blk, thresh) else {
+                return;
+            };
+            let over = over & at.pixels;
+            if over == 0 {
+                return;
             }
-            if area.pixels == 0 {
-                return None;
-            }
-            return Some(BatchOverSnap {
-                area,
-                first_box_row,
-                box_counts,
-                tier: tier.map(|_| BatchTierSnap {
-                    fast_area: tier_fast,
-                    flashing: Flashing {
-                        strong: tier_strong,
-                        run_started: tier_run_started,
-                        run_started_without_pauses: tier_run_started_without,
-                    },
-                    since: tier_since,
-                }),
-            });
-        }
-
-        for row in 0..rows {
-            let row_y = (first_row + row) as u32;
-            let box_row_off = if boxes_arg.is_some() {
-                ((first_row + row) / box_side - first_box_row) * box_cols
+            let band = from.band;
+            let at_limit = cnt_eq_mask(&cnt, thresh);
+            let paused = if edge_frames.is_some() || tier.is_some() || at_limit != 0 {
+                let cur = from.pause_cur;
+                band.paused_in_win_mask_with_cur(blk, target_frame, target_wf, cur) & at.pixels
             } else {
                 0
             };
-            if width_mul64 {
-                let row_blk = row * blocks_per_row;
-                for bx in 0..blocks_per_row {
-                    let blk = row_blk + bx;
-                    let bw = blk >> 6;
-                    let bbit = 1_u64 << (blk & 63);
-                    let use_parent = parent.is_some_and(|(_, det)| (det[bw] & bbit) == 0);
-                    let (src, pause_cur) = if use_parent {
-                        (parent.unwrap().0, parent_pause_cur)
-                    } else {
-                        (self, self_pause_cur)
-                    };
-                    let (cnt, active) = if use_parent {
-                        if let Some(pc) = parent_cnt {
-                            let c = pc[blk];
-                            let a = cnt_ge_mask(&c, thresh);
-                            if a == 0 {
-                                continue;
-                            }
-                            (c, a)
-                        } else if let Some(pair) = src.cnt_at_frame_block_ge_with_plan(
-                            blk,
-                            parent_dp.as_ref().expect("parent dp"),
-                            thresh,
-                        ) {
-                            pair
-                        } else {
-                            continue;
-                        }
-                    } else if let Some(sc) = self_cnt {
-                        let c = sc[blk];
-                        let a = cnt_ge_mask(&c, thresh);
-                        if a == 0 {
-                            continue;
-                        }
-                        (c, a)
-                    } else if let Some(pair) = src.cnt_at_frame_block_ge_with_plan(
-                        blk,
-                        self_dp.as_ref().expect("self dp"),
-                        thresh,
-                    ) {
-                        pair
-                    } else {
-                        continue;
-                    };
-                    let (paused, wo) = if edge_frames.is_none() && tier.is_none() {
-                        let eq = cnt_eq_mask(&cnt, thresh);
-                        if eq == 0 {
-                            (0_u64, active)
-                        } else {
-                            let p = src.paused_in_win_mask_with_cur(
-                                blk,
-                                target_frame,
-                                target_wf,
-                                pause_cur,
-                            );
-                            (p, active & !(p & eq))
-                        }
-                    } else {
-                        let p = src.paused_in_win_mask_with_cur(
-                            blk,
-                            target_frame,
-                            target_wf,
-                            pause_cur,
-                        );
-                        let w = if p == 0 {
-                            active
-                        } else {
-                            active & !(p & cnt_eq_mask(&cnt, thresh))
-                        };
-                        (p, w)
-                    };
-                    let col0 = (bx * RING_BLOCK) as u32;
-                    if let Some(ef) = edge_frames {
-                        let slots = if use_parent {
-                            parent_close_slots.as_ref().expect("parent close slots")
-                        } else {
-                            self_close_slots.as_ref().expect("self close slots")
-                        };
-                        let (e_ok, ewo_ok) = src.close_edges_masks_with_slots_cur(
-                            blk,
-                            &cnt,
-                            active,
-                            wo,
-                            paused,
-                            target_frame,
-                            target_wf,
-                            ef,
-                            slots,
-                            pause_cur,
-                        );
-                        include_mask_area(&mut area, active, wo, e_ok, ewo_ok, col0, row_y);
-                    } else {
-                        include_mask_area_no_edges(&mut area, active, wo, col0, row_y);
+            let without = over & !(paused & at_limit);
+            let edges = edge_frames.map(|edge_frames| {
+                band.close_edges_masks_with_slots_cur(
+                    blk,
+                    &cnt,
+                    over,
+                    without,
+                    paused,
+                    target_frame,
+                    target_wf,
+                    edge_frames,
+                    from.close_slots(),
+                    from.pause_cur,
+                )
+            });
+            sums.add_over(at, over, without, edges);
+            let Some((fast_place, strong, _)) = tier else {
+                return;
+            };
+            sums.add_started(over & band.starts_at(target_frame, blk), without);
+            sums.add_fast(at, &cnt, fast_place + 1, || paused);
+            sums.add_strong(
+                at,
+                match strong {
+                    TierStrongRef::BitSliced(strong) => {
+                        strong.strong_masks_at(blk, over, without, target_frame, target_wf)
                     }
-                    if let Some((_, rise_b, fall_b)) = boxes_arg {
-                        let w_idx = row * words_per_row + bx;
-                        let rm = rise_b[w_idx] & active;
-                        let fm = fall_b[w_idx] & active;
-                        if (rm | fm) != 0 {
-                            if box_counts.is_empty() {
-                                box_counts.resize(box_len, [0_u32; 2]);
-                            }
-                            if box_aligned {
-                                let of_box = &mut box_counts[box_row_off + (bx * 64) / box_side];
-                                of_box[0] += rm.count_ones();
-                                of_box[1] += fm.count_ones();
-                            } else {
-                                let mut r = rm;
-                                while r != 0 {
-                                    let bit = r.trailing_zeros() as usize;
-                                    r &= r - 1;
-                                    box_counts[box_row_off + (bx * 64 + bit) / box_side][0] += 1;
-                                }
-                                let mut f = fm;
-                                while f != 0 {
-                                    let bit = f.trailing_zeros() as usize;
-                                    f &= f - 1;
-                                    box_counts[box_row_off + (bx * 64 + bit) / box_side][1] += 1;
-                                }
-                            }
-                        }
+                    TierStrongRef::Dense(slots) => {
+                        dense_strong_masks(&slots[blk * RING_BLOCK..], over, without, target_wf)
                     }
-                    if let Some((_, tier_slots, _)) = tier {
-                        let started = active & src.starts_at(target_frame, blk);
-                        if started != 0 {
-                            tier_run_started = true;
-                            if (started & wo) != 0 {
-                                tier_run_started_without = true;
-                            }
-                        }
-                        let fast = cnt_ge_mask(&cnt, fast_thresh);
-                        if fast != 0 {
-                            let fast_wo = if paused == 0 {
-                                fast
-                            } else {
-                                fast & !(paused & cnt_eq_mask(&cnt, fast_thresh))
-                            };
-                            include_mask_area_no_edges(&mut tier_fast, fast, fast_wo, col0, row_y);
-                        }
-                        let (strong_m, strong_wo_m) = match tier_slots {
-                            TierStrongRef::BitSliced(bs_tier) => {
-                                bs_tier.strong_masks_at(blk, active, wo, target_frame, target_wf)
-                            }
-                            TierStrongRef::Dense(slots) => {
-                                let px_base = blk * RING_BLOCK;
-                                let mut sm = 0_u64;
-                                let mut swo = 0_u64;
-                                let mut am = active;
-                                while am != 0 {
-                                    let bit = am.trailing_zeros() as usize;
-                                    am &= am - 1;
-                                    let slot = slots[px_base + bit];
-                                    if slot.strong_frame() >= target_wf {
-                                        let b = 1_u64 << bit;
-                                        sm |= b;
-                                        if ((wo >> bit) & 1) != 0 && !slot.after_pause() {
-                                            swo |= b;
-                                        }
-                                    }
-                                }
-                                (sm, swo)
-                            }
-                        };
-                        if strong_m != 0 {
-                            include_mask_area_no_edges(
-                                &mut tier_strong,
-                                strong_m,
-                                strong_wo_m,
-                                col0,
-                                row_y,
-                            );
-                        }
-                        if !since_saturated {
-                            let slots = if use_parent {
-                                parent_close_slots.as_ref().expect("parent close slots")
-                            } else {
-                                self_close_slots.as_ref().expect("self close slots")
-                            };
-                            src.update_since_block_with_slots(
-                                blk,
-                                ring,
-                                &cnt,
-                                active,
-                                wo,
-                                paused,
-                                target_frame,
-                                target_wf,
-                                slots,
-                                &mut tier_since,
-                                &mut since_saturated,
-                            );
-                        }
+                },
+            );
+            if !sums.since_saturated {
+                band.update_since_block_with_slots(
+                    blk,
+                    ring,
+                    &cnt,
+                    over,
+                    without,
+                    paused,
+                    target_frame,
+                    target_wf,
+                    from.close_slots(),
+                    &mut sums.since,
+                    &mut sums.since_saturated,
+                );
+            }
+        };
+
+        if let Some(words) = candidates {
+            for (word, &blocks) in words.iter().enumerate() {
+                let mut blocks = blocks;
+                while blocks != 0 {
+                    let blk = (word << 6) + blocks.trailing_zeros() as usize;
+                    blocks &= blocks - 1;
+                    if blk >= rows * blocks_per_row {
+                        break;
                     }
-                }
-            } else {
-                // Non-64-aligned frame width: slice each block's span cleanly.
-                let mut col = 0_usize;
-                while col < width {
-                    let first = row * width + col;
-                    let span = (RING_BLOCK - (first & 63)).min(width - col);
-                    let blk = first >> 6;
-                    let shift = first & 63;
-                    let span_mask = if span == 64 {
-                        !0_u64
-                    } else {
-                        ((1_u64 << span) - 1) << shift
+                    let at = RowPixels {
+                        pixels: !0,
+                        shift: 0,
+                        col: blk % blocks_per_row * RING_BLOCK,
+                        row: blk / blocks_per_row,
                     };
-                    let use_parent =
-                        parent.is_some_and(|(_, det)| (det[blk >> 6] >> (blk & 63)) & 1 == 0);
-                    let (src, pause_cur) = if use_parent {
-                        (parent.unwrap().0, parent_pause_cur)
-                    } else {
-                        (self, self_pause_cur)
-                    };
-                    let (cnt, active_all) = if use_parent {
-                        if let Some(pc) = parent_cnt {
-                            let c = pc[blk];
-                            let a = cnt_ge_mask(&c, thresh);
-                            if a == 0 {
-                                col += span;
-                                continue;
-                            }
-                            (c, a)
-                        } else if let Some(pair) = src.cnt_at_frame_block_ge_with_plan(
-                            blk,
-                            parent_dp.as_ref().expect("parent dp"),
-                            thresh,
-                        ) {
-                            pair
-                        } else {
-                            col += span;
-                            continue;
-                        }
-                    } else if let Some(sc) = self_cnt {
-                        let c = sc[blk];
-                        let a = cnt_ge_mask(&c, thresh);
-                        if a == 0 {
-                            col += span;
-                            continue;
-                        }
-                        (c, a)
-                    } else if let Some(pair) = src.cnt_at_frame_block_ge_with_plan(
-                        blk,
-                        self_dp.as_ref().expect("self dp"),
-                        thresh,
-                    ) {
-                        pair
-                    } else {
-                        col += span;
-                        continue;
-                    };
-                    let active_raw = active_all & span_mask;
-                    if active_raw != 0 {
-                        let paused_raw = src.paused_in_win_mask_with_cur(
-                            blk,
-                            target_frame,
-                            target_wf,
-                            pause_cur,
-                        ) & span_mask;
-                        let wo_raw = if paused_raw == 0 {
-                            active_raw
-                        } else {
-                            active_raw & !(paused_raw & cnt_eq_mask(&cnt, thresh))
-                        };
-                        let col0 = col as u32;
-                        let active = active_raw >> shift;
-                        let wo = wo_raw >> shift;
-                        if let Some(ef) = edge_frames {
-                            let slots = if use_parent {
-                                parent_close_slots.as_ref().expect("parent close slots")
-                            } else {
-                                self_close_slots.as_ref().expect("self close slots")
-                            };
-                            let (e_raw, ewo_raw) = src.close_edges_masks_with_slots_cur(
-                                blk,
-                                &cnt,
-                                active_raw,
-                                wo_raw,
-                                paused_raw,
-                                target_frame,
-                                target_wf,
-                                ef,
-                                slots,
-                                pause_cur,
-                            );
-                            include_mask_area(
-                                &mut area,
-                                active,
-                                wo,
-                                e_raw >> shift,
-                                ewo_raw >> shift,
-                                col0,
-                                row_y,
-                            );
-                        } else {
-                            include_mask_area_no_edges(&mut area, active, wo, col0, row_y);
-                        }
-                        if let Some((_, rise_b, fall_b)) = boxes_arg {
-                            let mut am = active;
-                            while am != 0 {
-                                let off = am.trailing_zeros() as usize;
-                                am &= am - 1;
-                                let c = col + off;
-                                let w_idx = row * words_per_row + (c >> 6);
-                                let b = 1_u64 << (c & 63);
-                                let r_hit = (rise_b[w_idx] & b) != 0;
-                                let f_hit = (fall_b[w_idx] & b) != 0;
-                                if r_hit || f_hit {
-                                    if box_counts.is_empty() {
-                                        box_counts.resize(box_len, [0_u32; 2]);
-                                    }
-                                    let slot = &mut box_counts[box_row_off + c / box_side];
-                                    slot[0] += u32::from(r_hit);
-                                    slot[1] += u32::from(f_hit);
-                                }
-                            }
-                        }
-                        if let Some((_, tier_slots, _)) = tier {
-                            let started = active_raw & src.starts_at(target_frame, blk);
-                            if started != 0 {
-                                tier_run_started = true;
-                                if (started & wo_raw) != 0 {
-                                    tier_run_started_without = true;
-                                }
-                            }
-                            let fast_raw = cnt_ge_mask(&cnt, fast_thresh) & span_mask;
-                            if fast_raw != 0 {
-                                let fast_wo_raw = if paused_raw == 0 {
-                                    fast_raw
-                                } else {
-                                    fast_raw & !(paused_raw & cnt_eq_mask(&cnt, fast_thresh))
-                                };
-                                include_mask_area_no_edges(
-                                    &mut tier_fast,
-                                    fast_raw >> shift,
-                                    fast_wo_raw >> shift,
-                                    col0,
-                                    row_y,
-                                );
-                            }
-                            let (strong_m, strong_wo_m) = match tier_slots {
-                                TierStrongRef::BitSliced(bs_tier) => {
-                                    let (sm_raw, swo_raw) = bs_tier.strong_masks_at(
-                                        blk,
-                                        active_raw,
-                                        wo_raw,
-                                        target_frame,
-                                        target_wf,
-                                    );
-                                    (sm_raw >> shift, swo_raw >> shift)
-                                }
-                                TierStrongRef::Dense(slots) => {
-                                    let mut sm = 0_u64;
-                                    let mut swo = 0_u64;
-                                    let mut am = active;
-                                    while am != 0 {
-                                        let off = am.trailing_zeros() as usize;
-                                        am &= am - 1;
-                                        let slot = slots[first + off];
-                                        if slot.strong_frame() >= target_wf {
-                                            let b = 1_u64 << off;
-                                            sm |= b;
-                                            if ((wo >> off) & 1) != 0 && !slot.after_pause() {
-                                                swo |= b;
-                                            }
-                                        }
-                                    }
-                                    (sm, swo)
-                                }
-                            };
-                            if strong_m != 0 {
-                                include_mask_area_no_edges(
-                                    &mut tier_strong,
-                                    strong_m,
-                                    strong_wo_m,
-                                    col0,
-                                    row_y,
-                                );
-                            }
-                            if !since_saturated {
-                                let slots = if use_parent {
-                                    parent_close_slots.as_ref().expect("parent close slots")
-                                } else {
-                                    self_close_slots.as_ref().expect("self close slots")
-                                };
-                                src.update_since_block_with_slots(
-                                    blk,
-                                    ring,
-                                    &cnt,
-                                    active_raw,
-                                    wo_raw,
-                                    paused_raw,
-                                    target_frame,
-                                    target_wf,
-                                    slots,
-                                    &mut tier_since,
-                                    &mut since_saturated,
-                                );
-                            }
-                        }
-                    }
-                    col += span;
+                    add_block(&own, blk, at);
                 }
             }
+            return sums.finish();
         }
-        if area.pixels == 0 {
-            return None;
+
+        for row in 0..rows {
+            // A block crosses into the next row when the width is no multiple of 64.
+            let mut col = 0;
+            while col < width {
+                let first = row * width + col;
+                let (blk, shift) = (first / RING_BLOCK, first % RING_BLOCK);
+                let span = (RING_BLOCK - shift).min(width - col);
+                let at = RowPixels {
+                    pixels: (!0 >> (RING_BLOCK - span)) << shift,
+                    shift,
+                    col,
+                    row,
+                };
+                let from = match (&of_parent, parent) {
+                    (Some(of_parent), Some((_, detached)))
+                        if (detached[blk >> 6] >> (blk & 63)) & 1 == 0 =>
+                    {
+                        of_parent
+                    }
+                    _ => &own,
+                };
+                add_block(from, blk, at);
+                col += span;
+            }
         }
-        Some(BatchOverSnap {
-            area,
-            first_box_row,
-            box_counts,
-            tier: tier.map(|_| BatchTierSnap {
-                fast_area: tier_fast,
-                flashing: Flashing {
-                    strong: tier_strong,
-                    run_started: tier_run_started,
-                    run_started_without_pauses: tier_run_started_without,
-                },
-                since: tier_since,
-            }),
-        })
+        sums.finish()
     }
 
     /// Evaluates an L2-hot live tile snapshot (`over_snapshot_tile` equivalent) over blocks `[blk0..blk1)`.
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
-        clippy::cast_possible_truncation,
         reason = "fused bit-sliced live tile snapshot with twin SnapBlockCache support"
     )]
     pub(crate) fn over_snapshot_tile(
@@ -4694,43 +4306,10 @@ impl BitSlicedBand {
         debug_assert!(width.is_multiple_of(RING_BLOCK));
         let blocks_per_row = width / RING_BLOCK;
         let thresh = place + 1;
-        let fast_thresh = tier.map_or(usize::MAX, |(fp, _, _, _)| fp + 1);
-        let mut area = FlashArea::default();
-        let mut tier_fast = FlashArea::default();
-        let mut tier_strong = FlashArea::default();
-        let mut tier_run_started = false;
-        let mut tier_run_started_without = false;
-        let mut tier_since: [Option<Since>; 4] = [None; 4];
-        let mut since_saturated = !tier.is_some_and(|(_, _, _, need_since)| need_since);
-
-        let (first_box_row, box_len, box_side, box_cols, box_aligned) =
-            if let Some((b_cfg, _, _)) = boxes_arg {
-                let side = b_cfg.side();
-                let cols = b_cfg.columns();
-                let fbr = first_row / side;
-                let b_rows = (first_row + rows).div_ceil(side) - fbr;
-                (
-                    fbr,
-                    cols * b_rows,
-                    side,
-                    cols,
-                    side.is_multiple_of(RING_BLOCK),
-                )
-            } else {
-                (0, 0, 1, 0, false)
-            };
-        let mut box_counts: Vec<[u32; 2]> = Vec::new();
-        let words_per_row = width.div_ceil(64);
-        let tile_blocks = blk1 - blk0;
-        let mut any_hit = false;
+        let need_since = tier.map(|(_, _, _, need_since)| need_since);
+        let mut sums = OverSums::new(boxes_arg, width, first_row, rows, need_since);
 
         for row in 0..rows {
-            let row_y = (first_row + row) as u32;
-            let box_row_off = if boxes_arg.is_some() {
-                ((first_row + row) / box_side - first_box_row) * box_cols
-            } else {
-                0
-            };
             let row_tile_blk = row * blocks_per_row;
             for bx in 0..blocks_per_row {
                 let t_blk = row_tile_blk + bx;
@@ -4846,140 +4425,61 @@ impl BitSlicedBand {
                         }
                         (active, wo, e_ok, ewo_ok, Some(cnt), paused_opt)
                     };
-                any_hit = true;
-                let col0 = (bx * RING_BLOCK) as u32;
-                if edge_frames.is_some() {
-                    include_mask_area(&mut area, active, wo, e_ok, ewo_ok, col0, row_y);
-                } else {
-                    include_mask_area_no_edges(&mut area, active, wo, col0, row_y);
-                }
-                if let Some((_, rise_b, fall_b)) = boxes_arg {
-                    let w_idx = row * words_per_row + bx;
-                    let rm = rise_b[w_idx] & active;
-                    let fm = fall_b[w_idx] & active;
-                    if (rm | fm) != 0 {
-                        if box_counts.is_empty() {
-                            box_counts.resize(box_len, [0, 0]);
+                let at = RowPixels {
+                    pixels: !0,
+                    shift: 0,
+                    col: bx * RING_BLOCK,
+                    row,
+                };
+                sums.add_over(at, active, wo, edge_frames.map(|_| (e_ok, ewo_ok)));
+                let Some((fast_place, strong, now_f, _)) = tier else {
+                    continue;
+                };
+                let cnt = cnt_opt.unwrap_or_else(|| src.core[blk].cnt);
+                let mut paused_opt = paused_opt;
+                let mut paused = || {
+                    *paused_opt
+                        .get_or_insert_with(|| src.paused_in_win_mask(blk, now_f, window_from))
+                };
+                sums.add_started(active & src.starts_at(now_f, blk), wo);
+                sums.add_fast(at, &cnt, fast_place + 1, &mut paused);
+                sums.add_strong(
+                    at,
+                    match strong {
+                        TierStrongRef::BitSliced(strong) => {
+                            strong.strong_masks_live(blk, active, wo, window_from)
                         }
-                        if box_aligned {
-                            let of_box = &mut box_counts[box_row_off + (bx * 64) / box_side];
-                            of_box[0] += rm.count_ones();
-                            of_box[1] += fm.count_ones();
-                        } else {
-                            let mut r = rm;
-                            while r != 0 {
-                                let bit = r.trailing_zeros() as usize;
-                                r &= r - 1;
-                                box_counts[box_row_off + (bx * 64 + bit) / box_side][0] += 1;
-                            }
-                            let mut f = fm;
-                            while f != 0 {
-                                let bit = f.trailing_zeros() as usize;
-                                f &= f - 1;
-                                box_counts[box_row_off + (bx * 64 + bit) / box_side][1] += 1;
-                            }
-                        }
-                    }
-                }
-                if let Some((_, tier_slots, now_f, _)) = tier {
-                    let cnt = cnt_opt.unwrap_or_else(|| src.core[blk].cnt);
-                    let mut paused_opt = paused_opt;
-                    let started = active & src.starts_at(now_f, blk);
-                    if started != 0 {
-                        tier_run_started = true;
-                        if (started & wo) != 0 {
-                            tier_run_started_without = true;
-                        }
-                    }
-                    let fast = cnt_ge_mask(&cnt, fast_thresh);
-                    if fast != 0 {
-                        let fast_eq = cnt_eq_mask(&cnt, fast_thresh);
-                        let fast_wo = if fast_eq == 0 {
-                            fast
-                        } else {
-                            let paused = *paused_opt.get_or_insert_with(|| {
-                                src.paused_in_win_mask(blk, now_f, window_from)
-                            });
-                            if paused == 0 {
-                                fast
-                            } else {
-                                fast & !(paused & fast_eq)
-                            }
-                        };
-                        include_mask_area_no_edges(&mut tier_fast, fast, fast_wo, col0, row_y);
-                    }
-                    let (strong_m, strong_wo_m) = match tier_slots {
-                        TierStrongRef::BitSliced(bs_tier) => {
-                            bs_tier.strong_masks_live(blk, active, wo, window_from)
-                        }
-                        TierStrongRef::Dense(slots) => {
-                            let px_base = t_blk * RING_BLOCK;
-                            let mut sm = 0_u64;
-                            let mut swo = 0_u64;
-                            let mut am = active;
-                            while am != 0 {
-                                let bit = am.trailing_zeros() as usize;
-                                am &= am - 1;
-                                let slot = slots[px_base + bit];
-                                if slot.strong_frame() >= window_from {
-                                    let b = 1_u64 << bit;
-                                    sm |= b;
-                                    if ((wo >> bit) & 1) != 0 && !slot.after_pause() {
-                                        swo |= b;
-                                    }
-                                }
-                            }
-                            (sm, swo)
-                        }
-                    };
-                    if strong_m != 0 {
-                        include_mask_area_no_edges(
-                            &mut tier_strong,
-                            strong_m,
-                            strong_wo_m,
-                            col0,
-                            row_y,
-                        );
-                    }
-                    if !since_saturated {
-                        let paused = *paused_opt
-                            .get_or_insert_with(|| src.paused_in_win_mask(blk, now_f, window_from));
-                        src.update_since_block(
-                            blk,
-                            ring,
-                            &cnt,
+                        TierStrongRef::Dense(slots) => dense_strong_masks(
+                            &slots[t_blk * RING_BLOCK..],
                             active,
                             wo,
-                            paused,
-                            now_f,
                             window_from,
-                            &mut tier_since,
-                            &mut since_saturated,
-                        );
-                    }
+                        ),
+                    },
+                );
+                if !sums.since_saturated {
+                    src.update_since_block(
+                        blk,
+                        ring,
+                        &cnt,
+                        active,
+                        wo,
+                        paused(),
+                        now_f,
+                        window_from,
+                        &mut sums.since,
+                        &mut sums.since_saturated,
+                    );
                 }
             }
         }
-        if !any_hit {
-            if let Some(wc) = write_cache {
-                wc[..tile_blocks].fill(SnapBlockCache::default());
-            }
-            return None;
+        let snap = sums.finish();
+        if let Some(wc) = write_cache
+            && snap.is_none()
+        {
+            wc[..blk1 - blk0].fill(SnapBlockCache::default());
         }
-        Some(BatchOverSnap {
-            area,
-            first_box_row,
-            box_counts,
-            tier: tier.map(|_| BatchTierSnap {
-                fast_area: tier_fast,
-                flashing: Flashing {
-                    strong: tier_strong,
-                    run_started: tier_run_started,
-                    run_started_without_pauses: tier_run_started_without,
-                },
-                since: tier_since,
-            }),
-        })
+        snap
     }
 
     /// 4-tile-at-once 8-bit SWAR vertical accumulator for `coarse_tiles_batch_multi_level`.
@@ -4987,8 +4487,6 @@ impl BitSlicedBand {
     /// `cnt: Vec<[u64; 6]>` (23 KB for 480 blocks) only on blocks that had starts in delta frames.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
-        clippy::similar_names,
         clippy::cast_possible_truncation,
         reason = "band-outer backward-walking bit-sliced SWAR multi-frame coarse tile histogram"
     )]
@@ -5004,43 +4502,6 @@ impl BitSlicedBand {
         band_hist_f: &[Vec<u32>],
         band_wrote: &[[bool; N]],
     ) -> Vec<(u8, u8, Vec<u16>)> {
-        #[inline(always)]
-        #[expect(
-            clippy::inline_always,
-            reason = "hot 8-bit SWAR popcount inside vertical coarse-tile accumulator"
-        )]
-        fn swar_pop_bytes(m: u64) -> u64 {
-            let x = m - ((m >> 1) & 0x5555_5555_5555_5555);
-            let x = (x & 0x3333_3333_3333_3333) + ((x >> 2) & 0x3333_3333_3333_3333);
-            (x + (x >> 4)) & 0x0F0F_0F0F_0F0F_0F0F
-        }
-
-        #[inline(always)]
-        #[expect(
-            clippy::inline_always,
-            reason = "hot 7-level bit-sliced threshold mask inside vertical coarse-tile accumulator"
-        )]
-        fn level_masks_7(c: &[u64; 6]) -> [u64; 7] {
-            let hi = c[3] | c[4] | c[5];
-            let c0 = c[0];
-            let c1 = c[1];
-            let c2 = c[2];
-            [
-                c0 | c1 | c2 | hi,
-                c1 | c2 | hi,
-                (c1 & c0) | c2 | hi,
-                c2 | hi,
-                (c2 & (c1 | c0)) | hi,
-                (c2 & c1) | hi,
-                (c2 & c1 & c0) | hi,
-            ]
-        }
-
-        let k = frame_windows.len();
-        let tw = width.div_ceil(COARSE_TILE);
-        let blocks_per_row = width / RING_BLOCK;
-        debug_assert!(width.is_multiple_of(RING_BLOCK) && COARSE_TILE == 16);
-
         let mut active_f = [0_usize; N];
         let mut n_act = 0_usize;
         let mut union_lvls = 0_u8;
@@ -5120,373 +4581,194 @@ impl BitSlicedBand {
             }
         }
 
-        // Copy band's 480 `cnt` entries (23 KB, L1D-resident!) and walk backward from `last_now`
-        // down to `scan_f[0]`.
-        let mut cur_cnt: Vec<[u64; 6]> = self.core.iter().map(|c| c.cnt).collect();
-        let mut cur_tf = self.last_now;
-        let mut cur_wf = self.cur_wf;
-        let tb = self.tile_blocks;
-        let tbw = self.tile_bmp_words;
-        let num_tiles = self.num_tiles;
-        let total_tbw = num_tiles * tbw;
-        let can_inc = self.num_blocks <= 512 && total_tbw <= 16;
-
-        let or_slot_dirty = |t: FrameNumber, dirty_bmp: &mut [u64; 16]| {
-            let slot = (t as usize) & BS_RING_MASK;
-            if self.slot_frame[slot] == t {
-                for tile in 0..num_tiles {
-                    let bmp_base = (tile * BS_RING_W + slot) * tbw;
-                    let dst_base = tile * tbw;
-                    for tw_i in 0..tbw {
-                        dirty_bmp[dst_base + tw_i] |= self.tile_has_start[bmp_base + tw_i];
-                    }
+        let windows = scan_f[..n_scan].iter().map(|&f| frame_windows[f]);
+        let mut wanted = [0_u8; N];
+        for (&f, &scan) in active_f[..n_act].iter().zip(&copy_from) {
+            wanted[scan] |= frame_lvls[f];
+        }
+        let mut out = Vec::new();
+        // Level 6 alone needs one mask and one word of counts a block, not seven.
+        let (levels, counts) = if only_lvl6 {
+            let counts = self.tiles_at_frames(width, rows, windows, |_| 1, |c| [level_masks(c)[6]]);
+            (
+                6..7_u8,
+                counts.into_iter().map(Vec::from).collect::<Vec<_>>(),
+            )
+        } else {
+            let counts =
+                self.tiles_at_frames(width, rows, windows, |scan| wanted[scan], level_masks);
+            (0..7_u8, counts.into_iter().map(Vec::from).collect())
+        };
+        for (&f, &scan) in active_f[..n_act].iter().zip(&copy_from) {
+            for (lvl, tiles) in levels.clone().zip(&counts[scan]) {
+                if (frame_lvls[f] >> lvl) & 1 != 0 {
+                    out.push((f as u8, lvl, tiles.clone()));
                 }
             }
-        };
+        }
+        out
+    }
 
-        let step_slot_cnt = |t: FrameNumber, inc: bool, cur_cnt: &mut [[u64; 6]]| {
-            let slot = (t as usize) & BS_RING_MASK;
-            if self.slot_frame[slot] != t {
+    /// For each window `(frame, first frame)`, latest last, how many pixels of each coarse tile
+    /// stand at each of the `L` levels that `masks` gives for a block's counts, the lowest first.
+    /// `wanted` names the levels a window needs, one bit each; the others stay empty.
+    ///
+    /// Walks back from the band's newest frame on a copy of its counts. Few changed blocks between
+    /// two windows are taken out of the sums and put back; else the sums are made anew.
+    fn tiles_at_frames<const L: usize>(
+        &self,
+        width: usize,
+        rows: usize,
+        windows: impl ExactSizeIterator<Item = (FrameNumber, FrameNumber)> + DoubleEndedIterator,
+        wanted: impl Fn(usize) -> u8,
+        masks: impl Fn(&[u64; 6]) -> [u64; L],
+    ) -> Vec<[Vec<u16>; L]> {
+        debug_assert!(width.is_multiple_of(RING_BLOCK) && COARSE_TILE == 16);
+        let blocks_per_row = width / RING_BLOCK;
+        let wanted_by_any = (0..windows.len()).fold(0, |all, scan| all | wanted(scan));
+        let mut tiles: Vec<[Vec<u16>; L]> = (0..windows.len())
+            .map(|_| [const { Vec::new() }; L])
+            .collect();
+        let mut cnt: Vec<[u64; 6]> = self.core.iter().map(|c| c.cnt).collect();
+        let mut at = (self.last_now, self.cur_wf);
+        let bitmap_words = self.num_tiles * self.tile_bmp_words;
+        let can_change = self.num_blocks <= 512 && bitmap_words <= 16;
+
+        // The pixels of a block's 8 bytes at each level, summed over the rows: a tile is 2 bytes.
+        let mut sums: Vec<[u64; L]> = vec![[0; L]; blocks_per_row];
+        let mut sums_ready = false;
+        let add_block = |sums: &mut [u64; L], cnt: &[u64; 6], levels: u8, add: bool| {
+            let masks = masks(cnt);
+            // A pixel at a higher level also stands at the lowest.
+            if masks[0] == 0 {
                 return;
             }
-            for tile in 0..num_tiles {
-                let tile_blk0 = tile * tb;
-                let ts = tile * BS_RING_W + slot;
-                let bmp_base = ts * tbw;
-                let ring_base = ts * tb;
-                for tw_i in 0..tbw {
-                    let mut m = self.tile_has_start[bmp_base + tw_i];
-                    while m != 0 {
-                        let bit = m.trailing_zeros() as usize;
-                        m &= m - 1;
-                        let t_blk = (tw_i << 6) + bit;
-                        let blk = tile_blk0 + t_blk;
-                        let s = self.start_ring[ring_base + t_blk];
-                        if inc {
-                            inc_u6(&mut cur_cnt[blk], s);
-                        } else {
-                            dec_u6(&mut cur_cnt[blk], s);
-                        }
-                    }
+            for (level, (sum, mask)) in sums.iter_mut().zip(masks).enumerate() {
+                if (levels >> level) & 1 == 0 || mask == 0 {
+                    continue;
+                }
+                if add {
+                    *sum += pixels_of_bytes(mask);
+                } else {
+                    *sum -= pixels_of_bytes(mask);
                 }
             }
         };
 
-        // Dedicated ultra-fast `lvl=6`-only (`cnt >= 7`) path: avoids computing 7-level masks,
-        // uses a single L1D 4-cache-line `acc6` vector, and skips every block with `cnt < 7`.
-        if only_lvl6 {
-            let mut scan_tiles6: Vec<Vec<u16>> = (0..n_scan).map(|_| Vec::new()).collect();
-            let mut acc6: Vec<u64> = vec![0_u64; blocks_per_row];
-            let mut acc_ready = false;
-            for si in (0..n_scan).rev() {
-                let f = scan_f[si];
-                let (tf, twf) = frame_windows[f];
-                let mut dirty_bmp = [0_u64; 16];
-                let track_dirty = acc_ready && can_inc;
-                let mut dirty_count = 0_u32;
-                if track_dirty {
-                    if tf < cur_tf {
-                        let dec_lo = (tf + 1).max(cur_wf);
-                        for t in dec_lo..=cur_tf {
-                            or_slot_dirty(t, &mut dirty_bmp);
-                        }
-                    }
-                    if twf < cur_wf {
-                        let upper = cur_wf.min(tf.saturating_add(1));
-                        for t in twf..upper {
-                            or_slot_dirty(t, &mut dirty_bmp);
-                        }
-                    } else if twf > cur_wf {
-                        let dec_hi = twf.min(cur_tf.saturating_add(1));
-                        for t in cur_wf..dec_hi {
-                            or_slot_dirty(t, &mut dirty_bmp);
-                        }
-                    }
-                    for &w in &dirty_bmp[..total_tbw] {
-                        dirty_count += w.count_ones();
-                    }
-                }
-                let use_inc = track_dirty && (dirty_count as usize) * 3 < self.num_blocks;
-                if use_inc && dirty_count > 0 {
-                    for tile in 0..num_tiles {
-                        let tile_blk0 = tile * tb;
-                        for tw_i in 0..tbw {
-                            let mut m = dirty_bmp[tile * tbw + tw_i];
-                            while m != 0 {
-                                let bit = m.trailing_zeros() as usize;
-                                m &= m - 1;
-                                let blk = tile_blk0 + (tw_i << 6) + bit;
-                                let c = &cur_cnt[blk];
-                                let m6 = (c[2] & c[1] & c[0]) | c[3] | c[4] | c[5];
-                                if m6 != 0 {
-                                    acc6[blk % blocks_per_row] -= swar_pop_bytes(m6);
-                                }
-                            }
-                        }
-                    }
-                }
-                if tf < cur_tf {
-                    let dec_lo = (tf + 1).max(cur_wf);
-                    for t in dec_lo..=cur_tf {
-                        step_slot_cnt(t, false, &mut cur_cnt);
-                    }
-                }
-                if twf < cur_wf {
-                    let upper = cur_wf.min(tf.saturating_add(1));
-                    for t in twf..upper {
-                        step_slot_cnt(t, true, &mut cur_cnt);
-                    }
-                } else if twf > cur_wf {
-                    let dec_hi = twf.min(cur_tf.saturating_add(1));
-                    for t in cur_wf..dec_hi {
-                        step_slot_cnt(t, false, &mut cur_cnt);
-                    }
-                }
-                cur_tf = tf;
-                cur_wf = twf;
-                if use_inc {
-                    if dirty_count > 0 {
-                        for tile in 0..num_tiles {
-                            let tile_blk0 = tile * tb;
-                            for tw_i in 0..tbw {
-                                let mut m = dirty_bmp[tile * tbw + tw_i];
-                                while m != 0 {
-                                    let bit = m.trailing_zeros() as usize;
-                                    m &= m - 1;
-                                    let blk = tile_blk0 + (tw_i << 6) + bit;
-                                    let c = &cur_cnt[blk];
-                                    let m6 = (c[2] & c[1] & c[0]) | c[3] | c[4] | c[5];
-                                    if m6 != 0 {
-                                        acc6[blk % blocks_per_row] += swar_pop_bytes(m6);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    acc6.fill(0);
-                    for row in 0..rows {
-                        let row_blk = row * blocks_per_row;
-                        for bx in 0..blocks_per_row {
-                            let c = &cur_cnt[row_blk + bx];
-                            let m6 = (c[2] & c[1] & c[0]) | c[3] | c[4] | c[5];
-                            if m6 != 0 {
-                                acc6[bx] += swar_pop_bytes(m6);
-                            }
-                        }
-                    }
-                    acc_ready = can_inc;
-                }
-                let mut row_tiles = vec![0_u16; tw];
-                for (bx, &w) in acc6.iter().enumerate() {
-                    if w == 0 {
-                        continue;
-                    }
-                    let tx0 = bx * 4;
-                    let b = w.to_le_bytes();
-                    row_tiles[tx0] = u16::from(b[0]) + u16::from(b[1]);
-                    row_tiles[tx0 + 1] = u16::from(b[2]) + u16::from(b[3]);
-                    row_tiles[tx0 + 2] = u16::from(b[4]) + u16::from(b[5]);
-                    row_tiles[tx0 + 3] = u16::from(b[6]) + u16::from(b[7]);
-                }
-                scan_tiles6[si] = row_tiles;
+        for (scan, window) in windows.enumerate().rev() {
+            let mut changed = [0_u64; 16];
+            let mut num_changed = 0;
+            if sums_ready {
+                for_changed_frames(at, window, |frame, _| {
+                    self.add_started_blocks(frame, &mut changed);
+                });
+                num_changed = changed.iter().map(|word| word.count_ones() as usize).sum();
             }
-            let mut out = Vec::with_capacity(n_act);
-            for ai in 0..n_act {
-                let f = active_f[ai];
-                let si = copy_from[ai];
-                out.push((
-                    u8::try_from(f).expect("batch frame fits u8"),
-                    6_u8,
-                    scan_tiles6[si].clone(),
-                ));
+            let change = sums_ready && num_changed * 3 < self.num_blocks;
+            let mut for_changed = |cnt: &[[u64; 6]], add: bool| {
+                self.for_each_block_of(&changed, |blk| {
+                    add_block(
+                        &mut sums[blk % blocks_per_row],
+                        &cnt[blk],
+                        wanted_by_any,
+                        add,
+                    );
+                });
+            };
+            if change {
+                for_changed(&cnt, false);
             }
-            let _ = k;
-            return out;
-        }
-
-        let mut scan_tiles: Vec<[Vec<u16>; 7]> = (0..n_scan)
-            .map(|_| core::array::from_fn(|_| Vec::new()))
-            .collect();
-
-        // Accumulate 4 consecutive 16-pixel tiles per `bx` in 8-bit SWAR lanes!
-        let mut acc_bytes: Vec<[u64; 7]> = vec![[0_u64; 7]; blocks_per_row];
-        let mut lvls_for_scan = [0_u8; N];
-        for ai in 0..n_act {
-            let lv = frame_lvls[active_f[ai]];
-            lvls_for_scan[copy_from[ai]] |= lv;
-        }
-        let mut acc_ready = false;
-
-        for si in (0..n_scan).rev() {
-            let f = scan_f[si];
-            let (tf, twf) = frame_windows[f];
-            // Collect dirty blocks when `acc_ready` so sparse frame deltas update `acc_bytes`
-            // incrementally instead of rescanning all 480 blocks!
-            let mut dirty_bmp = [0_u64; 16];
-            let track_dirty = acc_ready && can_inc;
-            let mut dirty_count = 0_u32;
-            if track_dirty {
-                if tf < cur_tf {
-                    let dec_lo = (tf + 1).max(cur_wf);
-                    for t in dec_lo..=cur_tf {
-                        or_slot_dirty(t, &mut dirty_bmp);
-                    }
-                }
-                if twf < cur_wf {
-                    let upper = cur_wf.min(tf.saturating_add(1));
-                    for t in twf..upper {
-                        or_slot_dirty(t, &mut dirty_bmp);
-                    }
-                } else if twf > cur_wf {
-                    let dec_hi = twf.min(cur_tf.saturating_add(1));
-                    for t in cur_wf..dec_hi {
-                        or_slot_dirty(t, &mut dirty_bmp);
-                    }
-                }
-                for &w in &dirty_bmp[..total_tbw] {
-                    dirty_count += w.count_ones();
-                }
-            }
-            let use_inc = track_dirty && (dirty_count as usize) * 3 < self.num_blocks;
-            if use_inc && dirty_count > 0 {
-                // Subtract old SWAR byte counts for dirty blocks BEFORE mutating `cur_cnt`.
-                for tile in 0..num_tiles {
-                    let tile_blk0 = tile * tb;
-                    for tw_i in 0..tbw {
-                        let mut m = dirty_bmp[tile * tbw + tw_i];
-                        while m != 0 {
-                            let bit = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            let blk = tile_blk0 + (tw_i << 6) + bit;
-                            let c = &cur_cnt[blk];
-                            if (c[0] | c[1] | c[2] | c[3] | c[4] | c[5]) == 0 {
-                                continue;
-                            }
-                            let bx = blk % blocks_per_row;
-                            let masks = level_masks_7(c);
-                            let acc = &mut acc_bytes[bx];
-                            for lvl in 0..7 {
-                                if ((union_lvls >> lvl) & 1) != 0 && masks[lvl] != 0 {
-                                    acc[lvl] -= swar_pop_bytes(masks[lvl]);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            // Step `cur_cnt` from `[cur_wf, cur_tf]` -> `[twf, tf]`.
-            if tf < cur_tf {
-                let dec_lo = (tf + 1).max(cur_wf);
-                for t in dec_lo..=cur_tf {
-                    step_slot_cnt(t, false, &mut cur_cnt);
-                }
-            }
-            if twf < cur_wf {
-                let upper = cur_wf.min(tf.saturating_add(1));
-                for t in twf..upper {
-                    step_slot_cnt(t, true, &mut cur_cnt);
-                }
-            } else if twf > cur_wf {
-                let dec_hi = twf.min(cur_tf.saturating_add(1));
-                for t in cur_wf..dec_hi {
-                    step_slot_cnt(t, false, &mut cur_cnt);
-                }
-            }
-            cur_tf = tf;
-            cur_wf = twf;
-
-            let need_lvls = lvls_for_scan[si];
-            if use_inc {
-                if dirty_count > 0 {
-                    for tile in 0..num_tiles {
-                        let tile_blk0 = tile * tb;
-                        for tw_i in 0..tbw {
-                            let mut m = dirty_bmp[tile * tbw + tw_i];
-                            while m != 0 {
-                                let bit = m.trailing_zeros() as usize;
-                                m &= m - 1;
-                                let blk = tile_blk0 + (tw_i << 6) + bit;
-                                let c = &cur_cnt[blk];
-                                if (c[0] | c[1] | c[2] | c[3] | c[4] | c[5]) == 0 {
-                                    continue;
-                                }
-                                let bx = blk % blocks_per_row;
-                                let masks = level_masks_7(c);
-                                let acc = &mut acc_bytes[bx];
-                                for lvl in 0..7 {
-                                    if ((union_lvls >> lvl) & 1) != 0 && masks[lvl] != 0 {
-                                        acc[lvl] += swar_pop_bytes(masks[lvl]);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            for_changed_frames(at, window, |frame, add| {
+                self.step_counts(&mut cnt, frame, add);
+            });
+            at = window;
+            if change {
+                for_changed(&cnt, true);
             } else {
-                acc_bytes.fill([0_u64; 7]);
-                let build_lvls = if can_inc && si > 0 {
-                    union_lvls
+                sums.fill([0; L]);
+                // Nothing builds on the sums of the first window, which comes last.
+                let levels = if can_change && scan > 0 {
+                    wanted_by_any
                 } else {
-                    need_lvls
+                    wanted(scan)
                 };
-                if build_lvls != 0 {
-                    for row in 0..rows {
-                        let row_blk = row * blocks_per_row;
-                        for bx in 0..blocks_per_row {
-                            let c = &cur_cnt[row_blk + bx];
-                            if (c[0] | c[1] | c[2] | c[3] | c[4] | c[5]) == 0 {
-                                continue;
-                            }
-                            let masks = level_masks_7(c);
-                            let acc = &mut acc_bytes[bx];
-                            for lvl in 0..7 {
-                                if ((build_lvls >> lvl) & 1) != 0 && masks[lvl] != 0 {
-                                    acc[lvl] += swar_pop_bytes(masks[lvl]);
-                                }
-                            }
-                        }
+                for row in cnt[..rows * blocks_per_row].chunks_exact(blocks_per_row) {
+                    for (sums, cnt) in sums.iter_mut().zip(row) {
+                        add_block(sums, cnt, levels, true);
                     }
                 }
-                acc_ready = can_inc && build_lvls == union_lvls;
+                sums_ready = can_change && levels == wanted_by_any;
             }
-            if need_lvls == 0 {
-                continue;
-            }
-            for lvl in 0..7 {
-                if ((need_lvls >> lvl) & 1) == 0 {
-                    continue;
+            for (level, of_level) in tiles[scan].iter_mut().enumerate() {
+                if (wanted(scan) >> level) & 1 != 0 {
+                    *of_level = sums
+                        .iter()
+                        .flat_map(|sums| {
+                            let bytes = sums[level].to_le_bytes().map(u16::from);
+                            [0, 2, 4, 6].map(|at: usize| bytes[at] + bytes[at + 1])
+                        })
+                        .collect();
                 }
-                let mut row_tiles = vec![0_u16; tw];
-                for (bx, acc) in acc_bytes.iter().enumerate() {
-                    let w = acc[lvl];
-                    if w == 0 {
-                        continue;
-                    }
-                    let tx0 = bx * 4;
-                    let b = w.to_le_bytes();
-                    row_tiles[tx0] = u16::from(b[0]) + u16::from(b[1]);
-                    row_tiles[tx0 + 1] = u16::from(b[2]) + u16::from(b[3]);
-                    row_tiles[tx0 + 2] = u16::from(b[4]) + u16::from(b[5]);
-                    row_tiles[tx0 + 3] = u16::from(b[6]) + u16::from(b[7]);
-                }
-                scan_tiles[si][lvl] = row_tiles;
             }
         }
+        tiles
+    }
 
-        let mut out = Vec::new();
-        for ai in 0..n_act {
-            let f = active_f[ai];
-            let si = copy_from[ai];
-            let lvls = frame_lvls[f];
-            for (lvl, tiles) in scan_tiles[si].iter().enumerate() {
-                if ((lvls >> lvl) & 1) != 0 {
-                    out.push((f as u8, lvl as u8, tiles.clone()));
+    /// Sets the bits of the blocks in which a run began in `frame`, tile after tile.
+    fn add_started_blocks(&self, frame: FrameNumber, blocks: &mut [u64; 16]) {
+        let slot = (frame as usize) & BS_RING_MASK;
+        if self.slot_frame[slot] == frame {
+            let words = self.tile_bmp_words;
+            for (tile, blocks) in (0..self.num_tiles).zip(blocks.chunks_exact_mut(words)) {
+                let of_tile = &self.tile_has_start[(tile * BS_RING_W + slot) * words..];
+                for (word, started) in blocks.iter_mut().zip(of_tile) {
+                    *word |= started;
                 }
             }
         }
-        let _ = k;
-        out
+    }
+
+    /// Calls `visit` with each block whose bit [`Self::add_started_blocks`] set.
+    #[inline]
+    fn for_each_block_of(&self, blocks: &[u64; 16], mut visit: impl FnMut(usize)) {
+        let words = self.tile_bmp_words;
+        for (tile, blocks) in (0..self.num_tiles).zip(blocks.chunks_exact(words)) {
+            for (word, &blocks) in blocks.iter().enumerate() {
+                let mut blocks = blocks;
+                while blocks != 0 {
+                    let block = (word << 6) + blocks.trailing_zeros() as usize;
+                    blocks &= blocks - 1;
+                    visit(tile * self.tile_blocks + block);
+                }
+            }
+        }
+    }
+
+    /// Adds the runs that began in `frame` to the counts of the band's blocks or takes them out.
+    #[inline]
+    fn step_counts(&self, cnt: &mut [[u64; 6]], frame: FrameNumber, add: bool) {
+        let slot = (frame as usize) & BS_RING_MASK;
+        if self.slot_frame[slot] != frame {
+            return;
+        }
+        let words = self.tile_bmp_words;
+        for tile in 0..self.num_tiles {
+            let of_slot = tile * BS_RING_W + slot;
+            for word in 0..words {
+                let mut blocks = self.tile_has_start[of_slot * words + word];
+                while blocks != 0 {
+                    let block = (word << 6) + blocks.trailing_zeros() as usize;
+                    blocks &= blocks - 1;
+                    let started = self.start_ring[of_slot * self.tile_blocks + block];
+                    let cnt = &mut cnt[tile * self.tile_blocks + block];
+                    if add {
+                        inc_u6(cnt, started);
+                    } else {
+                        dec_u6(cnt, started);
+                    }
+                }
+            }
+        }
     }
 
     /// Evaluates live tile `FlashArea` (`pixels` and `bounds` for `near_areas` in Phase 1).
@@ -5959,6 +5241,8 @@ mod tests {
 
             // Check `over_snapshot_at_frame_band` at `place = 6` (Ofcom `ef = 9`) matches `flash_area`!
             let snap = bs.over_snapshot_at_frame_band(
+                None,
+                None,
                 None,
                 ring,
                 width,
@@ -6643,7 +5927,7 @@ mod tests {
             }
             // Verify `under[0..4]` (including without-pauses) at place 6 (`cnt >= 7`) matches `Counter`!
             let snap = bs.over_snapshot_at_frame_band(
-                None, ring, width, 0, rows, 6, None, None, None, f, wf,
+                None, None, None, ring, width, 0, rows, 6, None, None, None, f, wf,
             );
             let ref_area = ref_c.flash_area(7, wf, &bands);
             match snap {
@@ -8154,5 +7438,193 @@ mod tests {
         assert_eq!(empty.num_tiles, 0);
         assert_eq!(empty.tile_pos(0), (0, 0));
         assert_eq!(empty.tile_of(0), 0);
+    }
+
+    /// What a snapshot should say, added up pixel by pixel.
+    #[derive(Default)]
+    struct PlainSnapshot {
+        over: [FlashArea; 2],
+        fast: [FlashArea; 2],
+        strong: [FlashArea; 2],
+        started: [bool; 2],
+        boxes: Vec<[u32; 2]>,
+    }
+
+    /// The snapshot joins whole blocks of 64 pixels. Here each pixel is looked at alone, in frames
+    /// whose rows begin inside a block and in frames whose rows do not.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one band, looked at in two ways: area, tier, started runs and boxes"
+    )]
+    fn a_snapshot_adds_up_to_its_pixels_at_any_width() {
+        const ROWS: usize = 16;
+        const RING: usize = 7;
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        // How often the cases came up that a wrong mask would get wrong.
+        let mut only_paused_started = 0;
+        let mut paused_at_the_fast_limit = 0;
+        let mut paused_strong = 0;
+        let mut boxes_with_transitions = 0;
+        for width in [64_usize, 100, 128, 100, 128, 100] {
+            let columns = u32::try_from(width).expect("width fits u32");
+            let boxes = Boxes::new(columns, 48);
+            let pixels = width * ROWS;
+            let words_per_row = width.div_ceil(64);
+            let mut band = BitSlicedBand::new(pixels);
+            for frame in 1..=60_u32 {
+                // The window of 12 frames slides on, so that a pixel can start again after a pause.
+                let from = frame.saturating_sub(11).max(1);
+                let left = (from > 1).then(|| from - 1);
+                band.begin_batch_frames(frame, frame, from);
+                let epoch = band.ensure_band_epoch(frame, from);
+                let mut acc = BsDeltaAcc::ZERO;
+                let single = (frame % 3 == 0).then(|| {
+                    let at = usize::try_from(next() % 1_000_000).expect("fits") % pixels;
+                    (at / 64, 1_u64 << (at % 64))
+                });
+                for blk in 0..pixels / 64 {
+                    // Every third frame changes one pixel alone.
+                    let changed = match single {
+                        Some((of, bit)) if of == blk => bit,
+                        Some(_) => 0,
+                        None => next() & next() & next(),
+                    };
+                    let rising = next();
+                    let expired = left.map_or(0, |frame| band.starts_at(frame, blk));
+                    band.record_block_with_exp_em_acc(
+                        blk,
+                        changed & rising,
+                        changed & !rising,
+                        expired,
+                        frame,
+                        &epoch,
+                        RING,
+                        &mut acc,
+                    );
+                }
+                acc.flush();
+                band.cur_wf = from;
+                band.last_now = frame;
+
+                let strong: Vec<StrengthSlot> = (0..pixels)
+                    .map(|_| StrengthSlot(u32::try_from(next() % 128).expect("7 bits")))
+                    .collect();
+                let bits = |next: &mut dyn FnMut() -> u64| -> Vec<u64> {
+                    (0..words_per_row * ROWS).map(|_| next()).collect()
+                };
+                let (rises, falls) = (bits(&mut next), bits(&mut next));
+                let walker = BandCntWalker::new(&band);
+                for (place, first_row) in [(0, 0), (1, 16), (3, 32)] {
+                    let fast_place = place + 1;
+                    let mut plain = PlainSnapshot {
+                        boxes: vec![[0; 2]; boxes.columns() * boxes.rows()],
+                        ..PlainSnapshot::default()
+                    };
+                    for (at, strength) in strong.iter().enumerate() {
+                        let (blk, lane) = (at / 64, at % 64);
+                        let (row, col) = (at / width, at % width);
+                        let bit = |word: u64| (word >> lane) & 1 != 0;
+                        let runs = (0..6)
+                            .map(|plane| usize::from(bit(band.core[blk].cnt[plane])) << plane)
+                            .sum::<usize>();
+                        if runs <= place {
+                            continue;
+                        }
+                        let paused = bit(band.paused_in_win_mask_with_cur(blk, frame, from, None));
+                        let without = !(paused && runs == place + 1);
+                        let include = |areas: &mut [FlashArea; 2], without: bool| {
+                            let place = (
+                                u32::try_from(col).expect("fits"),
+                                u32::try_from(first_row + row).expect("fits"),
+                            );
+                            areas[0].include(place.0, place.1);
+                            if without {
+                                areas[1].include(place.0, place.1);
+                            }
+                        };
+                        include(&mut plain.over, without);
+                        if runs > fast_place {
+                            let at_limit = paused && runs == fast_place + 1;
+                            paused_at_the_fast_limit += u32::from(at_limit);
+                            include(&mut plain.fast, !at_limit);
+                        }
+                        if strength.strong_frame() >= from {
+                            let after_pause = strength.after_pause();
+                            paused_strong += u32::from(without && after_pause);
+                            include(&mut plain.strong, without && !after_pause);
+                        }
+                        let started = bit(band.starts_at(frame, blk));
+                        plain.started[0] |= started;
+                        plain.started[1] |= started && without;
+                        let of_box = &mut plain.boxes[(first_row + row) / boxes.side()
+                            * boxes.columns()
+                            + col / boxes.side()];
+                        let word = row * words_per_row + col / 64;
+                        of_box[0] += u32::from((rises[word] >> (col % 64)) & 1 != 0);
+                        of_box[1] += u32::from((falls[word] >> (col % 64)) & 1 != 0);
+                    }
+                    only_paused_started += u32::from(plain.started == [true, false]);
+
+                    for walker in [None, Some(&walker)] {
+                        let snapshot = band.over_snapshot_at_frame_band(
+                            None,
+                            walker,
+                            None,
+                            RING,
+                            width,
+                            first_row,
+                            ROWS,
+                            place,
+                            None,
+                            Some((fast_place, TierStrongRef::Dense(&strong), false)),
+                            Some((boxes, &rises, &falls)),
+                            frame,
+                            from,
+                        );
+                        let case = format!("width {width}, frame {frame}, place {place}");
+                        let Some(snapshot) = snapshot else {
+                            assert_eq!(plain.over[0].pixels, 0, "{case}");
+                            continue;
+                        };
+                        let tier = snapshot.tier.expect("a tier was asked for");
+                        for (got, [all, without]) in [
+                            (snapshot.area, plain.over),
+                            (tier.fast_area, plain.fast),
+                            (tier.flashing.strong, plain.strong),
+                        ] {
+                            assert_eq!(
+                                (got.pixels, got.bounds),
+                                (all.pixels, all.bounds),
+                                "{case}"
+                            );
+                            let [n, m] = [all.pixels, without.pixels];
+                            assert_eq!(got.under, [n, m, n, m], "{case}");
+                        }
+                        let started = [
+                            tier.flashing.run_started,
+                            tier.flashing.run_started_without_pauses,
+                        ];
+                        assert_eq!(started, plain.started, "{case}");
+                        let first_box = snapshot.first_box_row * boxes.columns();
+                        let mut of_boxes = vec![[0; 2]; plain.boxes.len()];
+                        of_boxes[first_box..first_box + snapshot.box_counts.len()]
+                            .copy_from_slice(&snapshot.box_counts);
+                        assert_eq!(of_boxes, plain.boxes, "{case}");
+                        boxes_with_transitions += u32::from(!snapshot.box_counts.is_empty());
+                    }
+                }
+            }
+        }
+        assert!(only_paused_started > 0);
+        assert!(paused_at_the_fast_limit > 0);
+        assert!(paused_strong > 0);
+        assert!(boxes_with_transitions > 0);
     }
 }
