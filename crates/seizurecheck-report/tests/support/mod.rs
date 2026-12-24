@@ -9,9 +9,9 @@ use seizurecheck_report::{
     CountLimit, CountScope, CountStretch, Curve, DarkerStateShare, DroppedPictures,
     EmptyFrameSlots, EvidenceNote, Failure, FailureKind, FlashMap, FrameRate, InputFile,
     Interpretation, LenientReading, Limit, Measurement, NotCovered, NotCoveredId, Number,
-    PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still,
-    StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition,
-    Warning, WarningKind, Window, WindowSize,
+    PatternFound, PhotometricModel, Quantity, Report, RuleSetKind, RuleSetResult, Scan, Sha3Digest,
+    Still, StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video,
+    ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -759,4 +759,25 @@ pub fn itu_with_a_pattern_warning() -> RuleSetResult {
         warnings: vec![itu_pattern().warnings[0].clone()],
         ..itu()
     }
+}
+
+/// A report whose WCAG result relies on one interpretation of the three of ITU-R and on one of its
+/// own: 4 in all.
+pub fn sharing_an_interpretation() -> Report {
+    let itu = itu();
+    let own = Interpretation {
+        id: "an-interpretation-of-wcag-alone".to_owned(),
+        ..itu.interpretations[1].clone()
+    };
+    let mut shared = wcag();
+    shared.interpretations = vec![itu.interpretations[0].clone(), own];
+    Report::new(
+        "0.1.0",
+        input(),
+        video(),
+        default_viewing_condition(),
+        Vec::new(),
+        vec![shared, itu],
+    )
+    .expect("consistent")
 }

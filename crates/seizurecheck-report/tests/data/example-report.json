@@ -56,6 +56,7 @@
     }
   ],
   "what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md",
+  "interpretation_count": 3,
   "rule_sets": [
     {
       "id": "wcag-2-3-1",
