@@ -426,8 +426,8 @@ The screen size and viewing distance a verdict assumes. A check needs one when i
 area as a part of the viewer's vision, and when it looks for regular patterns. It is the default,
 a display of 1920 by 1080 CSS pixels that the video fills as far as its shape allows, seen from
 3 to 9 picture heights where a pattern check needs a distance, a stated one: the screen's
-diagonal or its picture's width and height, and the viewing distance, each with its unit, or a
-size shown at: the width and height in CSS pixels at which a web page draws the file's picture.
+diagonal or its picture's width and height, and the viewing distance or a range of distances, each
+with its unit, or a size shown at: the width and height in CSS pixels at which a web page draws the file's picture.
 _Avoid_: Display profile, screen setup
 
 **Display focus**:
@@ -439,8 +439,8 @@ measured region or the bounds of every failing pixel in the span.
 A rectangle of whole pixels of the frame that holds a 10 degree field. Its width and height
 are the field's rounded up, so it holds every pixel the field reaches into. A rule set tests
 the window at every position and compares its flashing pixels with a share of the field's own
-area. On a stated screen a rule set can measure the field with more than one window. A frame
-fails when it fails in any of them.
+area. On a stated screen a rule set can measure the field with more than one window, and over a
+range of distances it measures each from both ends. A frame fails when it fails in any of them.
 _Avoid_: Region of interest, tile, field
 
 **10 degree field**:

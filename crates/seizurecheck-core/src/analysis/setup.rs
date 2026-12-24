@@ -51,6 +51,10 @@ struct Reading {
     /// The window the state measures its area limit in, or `None` for the
     /// whole frame.
     window: Option<Window>,
+    /// The viewing condition of that window, which also gives the angles of
+    /// the admission rule: for the windows from the farthest distance of a
+    /// range the screen seen from there.
+    viewing_condition: ViewingCondition,
     /// Whether the window is one of the other fields of a stated screen, see
     /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`.
     other_field: bool,
@@ -445,6 +449,7 @@ impl Analyzer {
             red_test: RedTest::Own,
             joins,
             window,
+            viewing_condition: self.viewing_condition,
             other_field: false,
         };
         let mut readings = match rule_set.luminance_flash.luminance_transition {
@@ -470,10 +475,11 @@ impl Analyzer {
         let other_fields: Vec<Reading> =
             other_windows_of(limit, self.viewing_condition, &self.format)
                 .into_iter()
-                .flat_map(|window| {
+                .flat_map(|(window, viewing_condition)| {
                     readings.iter().map(move |&reading| Reading {
                         joins: true,
                         window: Some(window),
+                        viewing_condition,
                         other_field: true,
                         ..reading
                     })
@@ -581,7 +587,7 @@ impl Analyzer {
             None,
         );
         let window = reading.window;
-        let admission = AdmissionRule::of(rule, self.viewing_condition, &self.format, window);
+        let admission = AdmissionRule::of(rule, reading.viewing_condition, &self.format, window);
         let mut kinds = self.kind_states(
             rule_set,
             detection,

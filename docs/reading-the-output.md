@@ -745,7 +745,7 @@ the 341 by 256 pixel estimate for general web content.
 
 State a screen only for a display you know, such as a screen in a shop window or a venue, or a
 phone as [Stating a phone screen](#stating-a-phone-screen) says. Give its size and the closest
-distance a viewer can be from it. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
+distance a viewer can be from it, or the closest and the farthest. WCAG then measures the rectangle that technique G176 gives for a known display, 10 degrees wide and 7.5
 degrees high, and the Trace Center proposal the square with the area of a 10 degree circle
 ([ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
 [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md)).
@@ -778,6 +778,13 @@ picture, and `--distance` the distance from the viewer's eyes. Each value needs 
 | A diagonal | `--screen 27in` | A screen of the video's own shape, the largest picture a 27-inch screen shows; for patterns also a 16:9 screen of 27 inches turned the other way |
 | Width and height | `--screen 598x336mm` or `--screen 59.8x33.6cm` | That picture; the video fills it as far as its shape allows |
 | Distance | `--distance 70cm`, the same as `0.7m` or `700mm` | That distance |
+| Several viewers | `--distance 50cm..150cm`, the nearest and the farthest | For patterns every distance between the two; for the flash windows of WCAG and the Trace proposal the two ends |
+
+Use a range when viewers sit at different distances. A run at the nearest and one at the farthest
+can both pass a pattern whose stripes are too coarse for the one viewer and too fine for the other,
+and a range finds it. A flash can still fail only from a distance between the ends, which
+[What a pass does not cover](what-a-pass-does-not-cover.md) describes
+([ADR 0590](adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md)).
 
 A diagonal gives the smallest windows, and so the lowest flash area limits, of any screen of that
 size. Stripes look finer on a smaller picture, so for patterns a diagonal also counts the coarse
@@ -800,8 +807,9 @@ When a verdict rests on the default, the summary's line labelled "Screen" says w
 gives an example of the two options, as shown in [The summary](#the-summary). With both options
 it gives each value as you stated it and, where you gave another unit or a diagonal, in
 millimetres: "23in diagonal (509.2×286.4 mm), seen from 71cm (710 mm), as you stated". The JSON
-report has both in `viewing_condition`. The one distance you state replaces the whole range of
-distances the default assumes for patterns.
+report has both in `viewing_condition`, with the farthest distance of a range in
+`farthest_viewing_distance_mm`. The distance or range you state replaces the range of distances the
+default assumes for patterns.
 The fixed values of the photometric model, such as white at 200 cd/m2, are no assumption you can
 change, and only the reports give them.
 

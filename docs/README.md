@@ -217,7 +217,10 @@ How gaps in the standards are filled:
 - [ADR 0021](adr/0021-viewing-condition-default-with-override.md): the WCAG viewing condition default and override, narrowed by ADR 0370
 - [ADR 0070](adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md): a
   stated viewing condition is a screen in millimetres seen head-on, narrowed by ADR 0367,
-  ADR 0369 and ADR 0445
+  ADR 0369, ADR 0445 and ADR 0590
+- [ADR 0590](adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md):
+  `--distance` can be a range; patterns are checked from every distance in it, and the flash windows
+  of WCAG and the Trace proposal are measured from its two ends; narrows ADR 0070
 - [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
   on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
   display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows

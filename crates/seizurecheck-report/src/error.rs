@@ -112,8 +112,8 @@ pub enum ReportError {
     },
     /// A stripe period of a pattern failure lacks the figure where the coarse end of the band
     /// is taken under the default viewing condition, a size shown at or a screen stated by its
-    /// diagonal, or gives one for a screen stated by its width and height, which has one
-    /// picture and one distance.
+    /// diagonal or seen from a range of distances, or gives one for a screen stated by its width
+    /// and height and seen from one distance.
     StripePeriodContradictsViewingCondition {
         /// The rule set's identifier.
         rule_set: String,
@@ -229,8 +229,8 @@ impl fmt::Display for ReportError {
                 formatter,
                 "rule set {rule_set} has a pattern failure whose stripe periods do not fit the \
                  viewing condition: two figures in cycles per degree under the default one, a \
-                 size shown at or a screen stated by its diagonal, one under a screen stated by \
-                 its width and height"
+                 size shown at, a screen stated by its diagonal or a range of distances, one \
+                 under a screen stated by its width and height and seen from one distance"
             ),
             Self::DuplicateCountLimit { rule_set } => write!(
                 formatter,

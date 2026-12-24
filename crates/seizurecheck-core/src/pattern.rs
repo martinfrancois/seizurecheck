@@ -65,13 +65,14 @@ pub struct StripePeriod {
     /// The mean period along the scan line with the shortest one, in 1/16 pixel, rounded down.
     pub sixteenths_of_a_pixel: u32,
     /// The same period in thousandths of a cycle per degree of the viewer's vision, rounded to
-    /// the nearest, where the fine end of the band is taken: from the stated viewing distance
-    /// on the stated picture, or from the nearest default distance.
+    /// the nearest, where the fine end of the band is taken: from the stated viewing distance,
+    /// or the nearest of a stated range, on the stated picture, or from the nearest default
+    /// distance.
     pub millicycles_per_degree: u32,
     /// The same where the coarse end of the band is taken: from the farthest default viewing
-    /// distance, or for a screen stated by its diagonal on a 16:9 screen of that diagonal turned
-    /// the other way. `None` for a screen stated by its width and height, whose one picture and
-    /// one distance give both ends.
+    /// distance or the farthest of a stated range, and for a screen stated by its diagonal on a
+    /// 16:9 screen of that diagonal turned the other way. `None` for a screen stated by its width
+    /// and height and seen from one distance, whose one viewing gives both ends.
     pub millicycles_per_degree_at_coarse_end: Option<u32>,
 }
 

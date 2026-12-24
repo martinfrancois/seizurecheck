@@ -656,6 +656,9 @@ Decision records: [ADR 0049](../adr/0049-flash-area-windows-scale-with-the-frame
   If the window is larger than the frame, it is clipped to the frame and the limit stays a
   quarter of the unclipped field. The same holds for a default window on a frame that is
   narrower or lower than it.
+- A stated range of distances gives every such field twice, from its nearest and from its farthest
+  distance, and a frame fails when it fails in any window. Each window takes its angles from its
+  own distance ([ADR 0590](../adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md)).
 - The stated values are the width and height of the screen's picture area, or its diagonal, and
   the viewing distance, each in whole micrometres
   ([ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md),
@@ -1416,6 +1419,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | A stated viewing condition is a screen in millimetres seen head-on | geometry of a flat screen; the smallest field is the stricter reading | [ADR 0070](../adr/0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) |
 | A screen stated by its diagonal is taken in the video's own shape | the largest picture of that diagonal gives the smallest window, the stricter reading for flashes | [ADR 0369](../adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md) |
 | A screen stated by its diagonal takes the coarse end of the pattern band from a 16:9 screen turned the other way | the smaller picture shows stripes finer, the stricter reading for patterns | [ADR 0442](../adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md) |
+| A range of distances measures the windows of both ends | a range fails what either end fails; the stricter reading for flashes in several places | [ADR 0590](../adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md) |
 | A size shown at scales the CSS-pixel window in each direction on its own | WCAG's own estimate for web content, on the picture as the page draws it | [ADR 0370](../adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md) |
 | On a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 | step 1a, W3C's method for a known display | [ADR 0367](../adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md) |
 | NHK/JBA percentages are 20 and 40 cd/m2; tiers; scene changes at 80% of the frame | the guideline's HDR reading; step 1c | [ADR 0050](../adr/0050-nhk-jba-limits-in-candela-with-a-relaxed-tier-and-scene-changes.md) |

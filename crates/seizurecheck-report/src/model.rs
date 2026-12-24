@@ -672,10 +672,18 @@ pub enum ViewingCondition {
         screen_width_mm: Number,
         /// Height of the screen's picture in millimetres, in the same way.
         screen_height_mm: Number,
-        /// The viewing distance as the user gave it, with its unit, such as `70cm`.
+        /// The viewing distance as the user gave it, with its unit, such as `70cm`, or the range
+        /// of distances, such as `50cm..150cm`.
         distance: String,
-        /// Distance from the viewer's eyes to the screen in millimetres, to the micrometre.
+        /// Distance from the viewer's eyes to the screen in millimetres, to the micrometre. For a
+        /// range of distances, the nearest one.
         viewing_distance_mm: Number,
+        /// The farthest distance of a range, in the same way, or null for one distance. Patterns
+        /// are checked from every distance between the two, and the flash windows are measured
+        /// from the two ends
+        /// (`docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`).
+        /// In the report since schema version 4.0.
+        farthest_viewing_distance_mm: Option<Number>,
     },
     /// The user stated the size in CSS pixels at which a web page draws the video's picture,
     /// such as `--shown-at 300x200px`, stretched where that size has another shape. WCAG and the
@@ -718,13 +726,15 @@ impl ViewingCondition {
     }
 
     /// Whether the coarse end of the pattern band comes from another viewing than the fine
-    /// end: the farthest default distance, or a 16:9 screen of a stated diagonal turned the
-    /// other way. A screen stated by its width and height has one picture and one distance.
+    /// end: the farthest default distance or the farthest of a stated range, or a 16:9 screen of
+    /// a stated diagonal turned the other way. A screen stated by its width and height and seen
+    /// from one distance has one viewing.
     pub(crate) const fn has_a_second_viewing_for_patterns(&self) -> bool {
         !matches!(
             self,
             Self::Stated {
                 screen_diagonal_mm: None,
+                farthest_viewing_distance_mm: None,
                 ..
             }
         )
@@ -786,9 +796,9 @@ pub struct RuleSetResult {
     /// that measures the whole frame. It depends on the viewing condition.
     pub window: Option<WindowSize>,
     /// The other windows the area limit was also measured in, in pixels of the frame: on a
-    /// stated screen, a rectangle as tall as the 10 degree circle and of its area. A frame fails
-    /// when it fails in any window. Empty when there are none. In the report since schema
-    /// version 2.0.
+    /// stated screen, a rectangle as tall as the 10 degree circle and of its area, and for a range
+    /// of distances every window seen from the farthest distance. A frame fails when it fails in
+    /// any window. Empty when there are none. In the report since schema version 2.0.
     pub other_windows: Vec<WindowSize>,
     /// How the analysis turned the stored colour values into light for this verdict: the
     /// display the file states, or the one seizurecheck assumes for it.
@@ -1681,15 +1691,16 @@ pub struct StripePeriod {
     /// steps of 1/16 pixel, rounded down.
     pub pixels: Number,
     /// The same period in cycles per degree of the viewer's vision, in steps of 1/1000, at
-    /// the fine end of the band. This uses the stated picture and distance or the nearest
-    /// default distance. When the page stretches the picture, the direction in which it draws
-    /// a pixel larger gives a lower bound for the stripes in their own direction.
+    /// the fine end of the band. This uses the stated picture and the stated distance or the
+    /// nearest of a stated range, or the nearest default distance. When the page stretches the
+    /// picture, the direction in which it draws a pixel larger gives a lower bound for the
+    /// stripes in their own direction.
     pub cycles_per_degree: Number,
-    /// The same at the coarse end of the band, from the farthest default viewing distance
-    /// or on a 16:9 screen of the stated diagonal turned the other way. When the page
-    /// stretches the picture, the direction in which it draws a pixel smaller gives an upper
-    /// bound. Null for a screen stated by width and height, whose one picture and distance
-    /// give both ends.
+    /// The same at the coarse end of the band, from the farthest default viewing distance or
+    /// the farthest of a stated range, and for a stated diagonal on a 16:9 screen of it turned
+    /// the other way. When the page stretches the picture, the direction in which it draws a
+    /// pixel smaller gives an upper bound. Null for a screen stated by width and height and seen
+    /// from one distance, whose one viewing gives both ends.
     pub cycles_per_degree_at_coarse_end: Option<Number>,
 }
 

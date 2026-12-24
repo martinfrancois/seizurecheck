@@ -92,8 +92,8 @@ A pattern failure SHALL give the onset, pixels with even stripes and shortest an
 stripe periods. Each period SHALL give pixels and cycles per degree at the fine end
 (`cycles_per_degree`) and coarse end (`cycles_per_degree_at_coarse_end`). By default and at
 a size shown at, these SHALL use the nearest and farthest default distances respectively.
-For a stated screen both SHALL use the stated distance, with the coarse figure null for a
-screen stated by width and height.
+A stated screen SHALL use its distance or the ends of its range, with the coarse figure null for a
+width and height seen from one distance.
 
 #### Scenario: What the pattern check found
 
@@ -130,7 +130,7 @@ screen stated by width and height.
 
 #### Scenario: One figure for a screen stated by width and height
 
-- **WHEN** a pattern fails for a screen stated by its width and height
+- **WHEN** a pattern fails for a screen stated by its width and height, seen from one distance
 - **THEN** `cycles_per_degree_at_coarse_end` is null and the HTML report gives one figure in
   cycles per degree
 
@@ -140,6 +140,16 @@ screen stated by width and height.
   default viewing condition, at a size shown at or for a screen stated by its diagonal, or gives
   one for a screen stated by its width and height
 - **THEN** the report is refused
+
+#### Scenario: Two figures over a range of distances
+
+- **WHEN** a 640 by 360 video with stripes of 10 pixels a pair is checked with
+  `--screen 480x270mm --distance 500mm..864mm`
+- **THEN** the HTML report says "1.16 cycles per degree from the nearest viewing distance, 2.01
+  from the farthest"
+- **AND** with `--screen 24in --distance 35cm..70cm` it says "0.74 cycles per degree from the
+  nearest viewing distance on the picture of the video's shape, 2.62 from the farthest distance on
+  a 16:9 screen turned the other way"
 
 ### Requirement: The limit a failure broke
 
@@ -1945,3 +1955,20 @@ release. The schema SHALL say which texts are identifiers, which are FFmpeg's na
 
 - **WHEN** the fields of a file whose top field comes first are measured
 - **THEN** `video.scan` and `presentation.source_field_order` are both `top_field_first`
+
+### Requirement: A stated range of distances recorded
+
+For a stated range of distances the report SHALL record the nearest distance as
+`viewing_distance_mm` and the farthest as `farthest_viewing_distance_mm`, which SHALL be null for one
+distance.
+
+#### Scenario: The user stated a range of distances
+
+- **WHEN** the user stated a screen of `509x286mm` seen from `50cm..1.5m`
+- **THEN** the report records the distance `50cm..1.5m`, `viewing_distance_mm` 500 and
+  `farthest_viewing_distance_mm` 1500
+
+#### Scenario: One distance has no farthest
+
+- **WHEN** the user stated a screen of `121x68cm` seen from `2.5m`
+- **THEN** `farthest_viewing_distance_mm` is null

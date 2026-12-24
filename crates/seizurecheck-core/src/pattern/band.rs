@@ -9,7 +9,7 @@
 use crate::viewing_condition::{
     DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH,
     DEFAULT_FARTHEST_PATTERN_VIEWING_DISTANCE_CSS_PIXELS,
-    DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS, ViewingCondition,
+    DEFAULT_PATTERN_VIEWING_DISTANCE_CSS_PIXELS, Length, ViewingCondition,
 };
 
 /// The finest stripes that count, in cycles per degree: where the risk curve of Wilkins,
@@ -44,13 +44,14 @@ pub(crate) const CHAIN_PERIOD_UNITS: u32 = 16;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Band {
     /// Pixels of the frame per degree of the viewer's vision at the centre of the screen, from
-    /// the stated viewing distance on the stated picture or from the nearest default distance.
+    /// the stated viewing distance, or the nearest of a stated range, on the stated picture, or
+    /// from the nearest default distance.
     /// The fine end is taken here.
     pub(crate) pixels_per_degree: f64,
-    /// The same where the coarse end is taken: from the farthest default viewing distance, or
-    /// for a screen stated by its diagonal on a 16:9 screen of that diagonal turned the other
-    /// way. `None` for a screen stated by its width and height, whose one picture and one
-    /// distance give both ends.
+    /// The same where the coarse end is taken: from the farthest default viewing distance or the
+    /// farthest of a stated range, and for a screen stated by its diagonal on a 16:9 screen of
+    /// that diagonal turned the other way. `None` for a screen stated by its width and height
+    /// and seen from one distance: that one viewing gives both ends.
     pub(crate) pixels_per_degree_at_coarse_end: Option<f64>,
     /// The shortest period that counts, in 1/256 pixel.
     pub(crate) finest: u64,
@@ -90,16 +91,31 @@ impl Band {
             // other way shows the video smaller, and its stripes finer, so the coarse end comes
             // from there, see docs/adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md.
             ViewingCondition::Stated(stated) => {
-                let distance = millimetres(stated.distance().micrometres());
-                let on = |(screen_width, screen_height): (u64, u64)| {
+                let on = |(screen_width, screen_height): (u64, u64), distance: Length| {
                     // The video fills the screen as far as its shape allows.
                     let pixels_per_millimetre = (f64::from(width) / millimetres(screen_width))
                         .max(f64::from(height) / millimetres(screen_height));
-                    1.0 / degrees_of_one_pixel(distance * pixels_per_millimetre)
+                    1.0 / degrees_of_one_pixel(
+                        millimetres(distance.micrometres()) * pixels_per_millimetre,
+                    )
                 };
+                // Over a range of distances the fine end comes from the nearest and the coarse
+                // end from the farthest, as by default. A pattern that is in the band only from a
+                // distance between the two then counts, which a check of each end would miss, see
+                // docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md.
+                let picture = stated.picture(width, height);
+                let nearest = stated.distance().nearest();
+                let farthest = stated.distance().farthest_of_a_range();
+                let coarse_end_screen = stated.coarse_end_screen(width, height);
+                let has_a_second_viewing = farthest.is_some() || coarse_end_screen.is_some();
                 (
-                    on(stated.picture(width, height)),
-                    stated.coarse_end_screen(width, height).map(on),
+                    on(picture, nearest),
+                    has_a_second_viewing.then(|| {
+                        on(
+                            coarse_end_screen.unwrap_or(picture),
+                            farthest.unwrap_or(nearest),
+                        )
+                    }),
                 )
             }
         };
@@ -188,7 +204,7 @@ fn tile_side(width: u32, height: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::Band;
-    use crate::viewing_condition::{Length, LengthUnit, Screen, ViewingCondition};
+    use crate::viewing_condition::{Distance, Length, LengthUnit, Screen, ViewingCondition};
 
     /// The rows of the band table of `docs/architecture/pattern-model.md`, whose values were
     /// worked out outside this code base.
@@ -289,6 +305,35 @@ mod tests {
                 ],
                 expected,
                 "{width} x {height} under {viewing_condition:?}"
+            );
+        }
+    }
+
+    /// The fine end of the nearest and the coarse end of the farthest distance, on one picture and
+    /// for a diagonal on its two.
+    #[test]
+    fn a_range_of_distances_takes_its_fine_end_from_the_nearest_and_its_coarse_end_from_the_farthest()
+     {
+        let over = |screen, nearest, farthest| {
+            let range = Distance::Range {
+                nearest: Length::millimetres(nearest),
+                farthest: Length::millimetres(farthest),
+            };
+            ViewingCondition::stated(screen, range).expect("a screen")
+        };
+        let diagonal = Screen::Diagonal(Length::new(685_800, LengthUnit::Inch));
+        for (viewing_condition, expected) in [
+            (
+                over(Screen::millimetres(480, 270), 432, 1728),
+                [417, 75_325, 81_505],
+            ),
+            (over(diagonal, 350, 700), [272, 43_562, 47_136]),
+        ] {
+            let band = Band::new(viewing_condition, 1920, 1080);
+            assert_eq!(
+                [band.finest, band.coarsest, band.coarsest_along_a_line],
+                expected,
+                "{viewing_condition:?}"
             );
         }
     }

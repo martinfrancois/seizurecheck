@@ -592,6 +592,11 @@ impl ReliedOn {
                 seen.viewing_condition,
                 ViewingCondition::Stated(stated) if matches!(stated.screen(), Screen::Diagonal(_))
             ),
+            Self::DistanceRange => matches!(
+                seen.viewing_condition,
+                ViewingCondition::Stated(stated)
+                    if stated.distance().farthest_of_a_range().is_some()
+            ),
             Self::ShownAt => matches!(seen.viewing_condition, ViewingCondition::ShownAt(_)),
             Self::HeldStripes => seen.held_stripes,
             Self::HeldDots => seen.held_dots,

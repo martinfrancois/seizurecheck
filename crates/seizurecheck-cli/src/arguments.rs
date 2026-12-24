@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use clap::{CommandFactory as _, Parser};
 use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::viewing_condition::{
-    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Length, Screen, ViewingCondition,
+    DEFAULT_DISPLAY_HEIGHT, DEFAULT_DISPLAY_WIDTH, Distance, Screen, ViewingCondition,
 };
 
 use seizurecheck::time_range::Position;
@@ -136,10 +136,12 @@ struct Arguments {
     #[arg(long, value_name = "SIZE", value_parser = quantity::screen)]
     screen: Option<Screen>,
 
-    /// The distance from the viewer's eyes to the screen, such as 70cm, 0.7m or 28in. Needs
-    /// --screen.
+    /// The distance from the viewer's eyes to the screen, such as 70cm, 0.7m or 28in, or the
+    /// nearest and the farthest distance of several viewers, such as 50cm..150cm. A range checks
+    /// patterns from every distance in it, and the flash windows of WCAG and the Trace proposal
+    /// from its two ends. Needs --screen.
     #[arg(long, value_name = "LENGTH", value_parser = quantity::distance)]
-    distance: Option<Length>,
+    distance: Option<Distance>,
 
     /// The size in CSS pixels at which a web page draws the file's picture, for content of a page:
     /// 300x200px for a GIF in an img element shown at 300 by 200, 640x360px for a banner video
@@ -411,7 +413,7 @@ fn meant<'a>(typed: &str, known: &[&'a str]) -> Option<&'a str> {
 /// `--shown-at` states, which takes neither, or the default when none is given.
 fn viewing_condition(
     screen: Option<Screen>,
-    distance: Option<Length>,
+    distance: Option<Distance>,
     shown_at: Option<ViewingCondition>,
 ) -> Result<ViewingCondition, String> {
     if let Some(shown_at) = shown_at {
@@ -496,7 +498,8 @@ fn help_at_width(ffmpeg_version: &str, columns: usize) -> String {
          the flash windows and the band of stripe widths the pattern rules count. A stated \
          screen and distance can allow a larger WCAG flash area, for example 2.5 times as \
          large for a 14-inch laptop at 500 mm and 6.5 times for a phone at 300 mm. State a \
-         screen for a known display only, from the closest distance a viewer can be.\n\
+         screen for a known display only, from the closest distance a viewer can be, or from \
+         the closest to the farthest.\n\
          \n\
          Exit codes: 0 when every checked rule set passes, 1 when at least one fails, 2 when the \
          file is refused, for example because it is damaged or seizurecheck does not read its \
