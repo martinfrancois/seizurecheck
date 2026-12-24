@@ -111,6 +111,49 @@ struct Sequence {
     /// How the set describes the colours when FFmpeg made it up, which counts once a slice uses
     /// the set. `None` for every other set, whose description counted when the set was read.
     made_up: Option<Description>,
+    /// The kind of set, when it states the full range.
+    full_range: Option<FullRange>,
+}
+
+/// A sequence parameter set that states the full range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FullRange {
+    /// Byte for byte one of [`MADE_UP_SETS`], read before the first slice.
+    OfAvcIntra,
+    /// Any other set, or one read later.
+    OfAnyH264,
+}
+
+/// What the sequence parameter set that the first slice uses says about the range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FirstSet {
+    /// Nothing: FFmpeg made the set up.
+    MadeUp,
+    /// The full range, in a set of the stream's own.
+    FullRange {
+        /// Whether the set is, byte for byte, one of those FFmpeg makes up for AVC-Intra, which
+        /// AVC-Intra cameras write too.
+        of_avc_intra: bool,
+    },
+    /// The narrow range or nothing, or this reader could not read the set.
+    Other,
+}
+
+impl FirstSet {
+    fn of(sequence: Option<Sequence>) -> Self {
+        match sequence {
+            Some(Sequence {
+                made_up: Some(_), ..
+            }) => Self::MadeUp,
+            Some(Sequence {
+                full_range: Some(set),
+                ..
+            }) => Self::FullRange {
+                of_avc_intra: set == FullRange::OfAvcIntra,
+            },
+            _ => Self::Other,
+        }
+    }
 }
 
 /// What this reader takes from a picture parameter set.
@@ -301,8 +344,8 @@ pub(crate) struct FrameNumbers {
     /// than this reader. From then on the reader cannot tell which sets FFmpeg holds, and a
     /// made-up set counts like any other.
     held_back: Option<Vec<Description>>,
-    /// Whether the first slice uses a set FFmpeg made up, `None` before that slice.
-    starts_with_a_made_up_set: Option<bool>,
+    /// What the set of the first slice says about the range, `None` before that slice.
+    first_set: Option<FirstSet>,
     /// Whether every sequence parameter set states a frame rate.
     rates: StatedRates,
     /// Where each picture is shown.
@@ -388,7 +431,7 @@ impl Default for FrameNumbers {
             picture: PacketPicture::Empty,
             colours: Descriptions::new("H.264", SEQUENCE_PARAMETER_SETS),
             held_back: Some(Vec::new()),
-            starts_with_a_made_up_set: None,
+            first_set: None,
             rates: StatedRates::new("H.264", SEQUENCE_PARAMETER_SETS),
             display_order: DisplayOrder::default(),
             order_count: Unwrapped::default(),
@@ -494,13 +537,13 @@ impl FrameNumbers {
             .hlg_over_bt2020(self.colours.first_transfer())
     }
 
-    /// Whether FFmpeg decodes the first slice with a sequence parameter set it made up, so the
-    /// colours FFmpeg gives the first frame are not the file's. Only the first slice counts:
-    /// how many packets were read when the first frame comes out depends on the decoder's
-    /// threads. Why:
-    /// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
-    pub(crate) fn starts_with_a_made_up_set(&self) -> bool {
-        self.starts_with_a_made_up_set == Some(true)
+    /// What the sequence parameter set that FFmpeg decodes the first slice with says about the
+    /// range, `None` before that slice. Only the first slice counts: how many packets were read
+    /// when the first frame comes out depends on the decoder's threads. Why:
+    /// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`
+    /// and `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
+    pub(crate) const fn first_set(&self) -> Option<FirstSet> {
+        self.first_set
     }
 
     /// Whether two readers can show different parts of a picture that a slice actually uses.
@@ -616,6 +659,20 @@ impl FrameNumbers {
                     return;
                 };
                 self.rates.take(rate);
+                let full_range = match colours {
+                    Description::SignalType {
+                        full_range: true, ..
+                    } => Some(if self.first_set.is_none() && made_up(unit).is_some() {
+                        FullRange::OfAvcIntra
+                    } else {
+                        FullRange::OfAnyH264
+                    }),
+                    _ => None,
+                };
+                let sequence = sequence.map(|sequence| Sequence {
+                    full_range,
+                    ..sequence
+                });
                 let sequence = match (sequence, &mut self.held_back) {
                     (Some(sequence), Some(held_back))
                         if origin == Origin::FirstConfiguration && made_up(unit).is_some() =>
@@ -684,8 +741,8 @@ impl FrameNumbers {
         let head = without_emulation_prevention_into(head, &mut head_buf);
         let reference = is_idr || header & REFERENCE_BITS != 0;
         let read = self.frame_number(head, is_idr);
-        let made_up = read.is_some_and(|(_, sequence)| sequence.made_up.is_some());
-        self.starts_with_a_made_up_set.get_or_insert(made_up);
+        self.first_set
+            .get_or_insert(FirstSet::of(read.map(|(_, sequence)| sequence)));
         #[cfg(test)]
         if kind != unit_type::SLICE_DATA_PARTITION_A {
             self.read.push(read.map(|(number, _)| number));
@@ -1381,6 +1438,7 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
             visible: None,
             presentation: None,
             made_up: None,
+            full_range: None,
         },
         chroma,
     ))
@@ -2292,6 +2350,7 @@ mod tests {
             visible: None,
             presentation: None,
             made_up: None,
+            full_range: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -2331,6 +2390,7 @@ mod tests {
             visible: None,
             presentation: None,
             made_up: None,
+            full_range: None,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
         assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
@@ -2385,6 +2445,7 @@ mod tests {
             visible: None,
             presentation: None,
             made_up: None,
+            full_range: None,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -2710,12 +2771,12 @@ mod tests {
     fn a_stream_starts_with_a_made_up_set_only_where_its_first_slice_uses_one() {
         // Without sets of its own, and still after a packet that brings some.
         let mut numbers = FrameNumbers::new(&made_up_record());
-        assert!(!numbers.starts_with_a_made_up_set(), "no slice came yet");
+        assert_eq!(numbers.first_set(), None, "no slice came yet");
         assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
-        assert!(numbers.starts_with_a_made_up_set());
+        assert_eq!(numbers.first_set(), Some(FirstSet::MadeUp));
         let own = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
         assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
-        assert!(numbers.starts_with_a_made_up_set());
+        assert_eq!(numbers.first_set(), Some(FirstSet::MadeUp));
 
         // The first slice uses a set of the stream's own, and a later one the made-up set.
         let mut numbers = FrameNumbers::new(&made_up_record());
@@ -2726,7 +2787,34 @@ mod tests {
         ];
         assert_eq!(numbers.packet(&with_lengths(&own, 4)), Ok(()));
         assert_eq!(numbers.packet(&with_lengths(&[idr_slice()], 4)), Ok(()));
-        assert!(!numbers.starts_with_a_made_up_set());
+        assert_eq!(numbers.first_set(), Some(FirstSet::Other));
+    }
+
+    #[test]
+    fn the_first_slice_tells_whether_a_set_of_the_stream_states_the_full_range() {
+        let first = |sets: &[Vec<u8>]| {
+            let mut numbers = FrameNumbers::new(&[]);
+            assert_eq!(numbers.packet(&with_start_codes(sets)), Ok(()));
+            numbers.first_set()
+        };
+        let own = |set| first(&[set, picture_set(), idr_slice()]);
+        let full = |of_avc_intra| Some(FirstSet::FullRange { of_avc_intra });
+        assert_eq!(own(described_set(0, Some(full_range_only))), full(false));
+        assert_eq!(own(described_set(0, Some(bt709))), Some(FirstSet::Other));
+        assert_eq!(own(described_set(0, None)), Some(FirstSet::Other));
+        // A set of FFmpeg's table that the stream carries itself, as AVC-Intra cameras write it.
+        let record = made_up_record();
+        let (table, _) = split_length(&record[6..], 2).unwrap();
+        assert_eq!(own(table.to_vec()), full(true));
+        // Beside the made-up set of the same bytes, the stream's own counts.
+        let mut numbers = FrameNumbers::new(&record);
+        let copy = [table.to_vec(), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_lengths(&copy, 4)), Ok(()));
+        assert_eq!(numbers.first_set(), full(true));
+        // What a later slice uses changes nothing.
+        let later = [described_set(0, Some(bt709)), picture_set(), idr_slice()];
+        assert_eq!(numbers.packet(&with_lengths(&later, 4)), Ok(()));
+        assert_eq!(numbers.first_set(), full(true));
     }
 
     #[test]
@@ -3750,6 +3838,7 @@ mod tests {
             visible: None,
             presentation: None,
             made_up: None,
+            full_range: None,
         };
         let unit = picture(REFERENCE, 3, Some(1), 0);
         let (field, shown) = shown_at(&unit[1..], sequence, false, true).expect("a whole header");

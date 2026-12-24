@@ -759,7 +759,7 @@ Platform, language and decoding:
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
-  ADR 0440 and ADR 0562
+  ADR 0440, ADR 0506 and ADR 0562
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
@@ -865,6 +865,9 @@ Platform, language and decoding:
 - [ADR 0505](adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md):
   AVC-Intra without parameter sets of its own is read as a stream that states no colours, at the
   narrow range, and not at the full range of the set FFmpeg supplies
+- [ADR 0506](adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md): AVC-Intra whose
+  own set states the full range is read at the range of its container, or at the narrow range, and is
+  recognised by its sample entry, its MXF label or the bytes of its set
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs seizurecheck has files of take each frame's colours
@@ -872,6 +875,7 @@ Platform, language and decoding:
 - [ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
   a file whose container states another colour property than the frames are measured with gets
   no verdict, because players differ in which of the two they show, narrowed by ADR 0505
+  and ADR 0506
 - [ADR 0485](adr/0485-dnxhd-and-dnxhr-with-whole-chroma-are-refused.md): DNxHD and DNxHR
   video with 4:4:4 chroma is refused, because FFmpeg can take its Y'CbCr for R'G'B' and the reverse
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
