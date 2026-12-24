@@ -67,7 +67,8 @@ pub struct Options {
     pub loop_tail: Duration,
     /// Decoder thread count. `1` (the default) disables frame threading for deterministic error
     /// reporting; callers that retry with `1` on any error may pass a larger count for faster
-    /// decoding of undamaged H.264, HEVC, VP9 and AV1 files.
+    /// decoding of undamaged H.264, HEVC, VP9, AV1 and `ProRes` files. Each thread holds a decoded
+    /// picture.
     pub decode_threads: usize,
     /// The transfer function the frames are given in place of the one the file states, or
     /// `None` for the stated one. It measures the same pictures on another display, such as a

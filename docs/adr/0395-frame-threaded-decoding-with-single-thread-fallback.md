@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Frame-threaded decoding with single-thread fallback
 
+Narrowed by [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md):
+ProRes decodes on several threads too, where the memory holds their pictures.
+
 ## Context and Problem Statement
 
 [ADR 0200](0200-the-decoder-runs-on-one-thread.md) held FFmpeg to one decoder thread because frame

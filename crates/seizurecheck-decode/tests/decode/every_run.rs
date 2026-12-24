@@ -2,7 +2,8 @@
 //! file the same error at the same place. Why:
 //! `docs/adr/0200-the-decoder-runs-on-one-thread.md`.
 
-use seizurecheck_decode::{DecodeError, Presentation, PresentedVideo};
+use seizurecheck_core::frame::Frame;
+use seizurecheck_decode::{DecodeError, Options, Presentation, PresentedVideo};
 
 use crate::{decoded, ending, fixture, fixture_names, once};
 
@@ -56,6 +57,11 @@ fn frame_threaded_decoding_and_replay_seeking_match_single_threaded_decoding() {
         "av1-420-8.mp4",
         "edit-list-starting-and-ending-inside-a-frame.mp4",
         "times-flash-before-a-repeat.mp4",
+        "prores-422-10.mov",
+        "prores-4444-alpha.mov",
+        "prores-bursts-at-120000-over-1001.mov",
+        "prores-field-patch-tff.mov",
+        "prores-field-patch-two-durations.mov",
     ] {
         let (expected_frames, expected_notes) = decoded(name);
         let mut threaded_options = once();
@@ -121,5 +127,35 @@ fn frame_threaded_decoding_and_replay_seeking_match_single_threaded_decoding() {
                 before.timestamp()
             );
         }
+    }
+}
+
+/// What the field model makes of a fixture on `decode_threads` threads: its pictures, and the
+/// message of the error that ended them.
+fn fields(name: &str, decode_threads: usize) -> (Vec<Frame>, Option<String>) {
+    let options = Options {
+        decode_threads,
+        ..once()
+    };
+    let video = PresentedVideo::open_with(fixture(name), &options, Presentation::SpatialBobRepeat)
+        .unwrap_or_else(|error| panic!("{name} does not open: {error}"));
+    let mut pictures = Vec::new();
+    for picture in video {
+        match picture {
+            Ok(picture) => pictures.push(picture),
+            Err(error) => return (pictures, Some(error.to_string())),
+        }
+    }
+    (pictures, None)
+}
+
+#[test]
+fn the_fields_of_prores_are_the_same_on_several_decoder_threads() {
+    for name in [
+        "prores-field-patch-tff.mov",
+        "prores-field-patch-bff.mov",
+        "prores-field-patch-two-durations.mov",
+    ] {
+        assert_eq!(fields(name, 5), fields(name, 1), "{name}");
     }
 }
