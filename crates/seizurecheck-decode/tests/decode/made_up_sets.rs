@@ -157,10 +157,11 @@ fn a_configuration_set_ffmpeg_did_not_make_up_counts_when_it_is_read() {
 fn a_made_up_set_counts_once_a_slice_uses_it() {
     // The first frame of an AVC-Intra stream has no sets, so FFmpeg decodes it with the made-up
     // ones, and the second frame brings the stream's own, which describe no colours. FFmpeg
-    // gives all four frames the full range and BT.709 of the made-up set. The first frame
-    // comes out before the packet with the other set is read.
+    // gives all four frames the full range and BT.709 of the made-up set. The stream does not say
+    // that its pictures come in the order they are shown in, so FFmpeg holds the first one back until
+    // after the packet with the other set.
     assert_eq!(
         refusal("unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov"),
-        (1, 1, two_ways(MADE_UP, "none"))
+        (0, 0, two_ways(MADE_UP, "none"))
     );
 }

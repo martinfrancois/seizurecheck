@@ -1650,9 +1650,8 @@ fn says_under_the_heading_that_the_start_of_the_video_was_left_out() {
         header.contains(
             "Left out: possibly pictures at the start of the video. seizurecheck cannot tell \
              whether FFmpeg left some out. It leaves out pictures that predict from pictures the \
-             file does not hold, as in a recording cut out of a longer stream, and it can drop a \
-             picture where the order of the pictures of an H.264 video starts again. The verdicts \
-             say nothing about such pictures."
+             file does not hold, as in a recording cut out of a longer stream. The verdicts say \
+             nothing about such pictures."
         ),
         "{header}"
     );
