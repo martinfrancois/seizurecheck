@@ -2396,6 +2396,123 @@ fn resume_phase_parts(
     )
 }
 
+/// What a detailed pass did with one frame.
+enum Read {
+    /// The frame only carries the history forward, because the trial starts later.
+    HistoryOnly,
+    /// The frame a trial started for is due, and the trial does not know enough of its past.
+    HistoryMissing,
+    /// The pass has read the frame.
+    Measured,
+}
+
+/// One step of a detailed pass over a stretch, the same between two frames and on the thread that
+/// replays a window meanwhile.
+struct DetailedStep<'a> {
+    timeline: &'a Timeline,
+    format: FrameFormat,
+    /// The first frame of the stretch.
+    from: u32,
+    /// The frame a shorter pass starts from, if one is tried.
+    trial: Option<u32>,
+    /// The first frame of the stretch that still waits.
+    requested: Option<u32>,
+    /// Whether the frame before and this one wait for their detailed patterns.
+    waits: [bool; 2],
+    number: u32,
+}
+
+impl DetailedStep<'_> {
+    /// Takes `frame` into `run`, or returns `None` when it is not the one `run` expects.
+    fn read(&self, run: &mut Run, frame: &Frame, presence: &mut PresenceStore<'_>) -> Option<Read> {
+        let number = self.number;
+        let [needs_area, current] = self.waits;
+        let bits = presence.get(number);
+        for (i, stage) in run.analyzer.patterns.iter_mut().enumerate() {
+            if let Some(detector) = stage.detector.as_mut() {
+                detector.history_only = !current;
+                detector.known_empty_map = !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
+            }
+        }
+        if run.expected != number || frame.format() != &self.format {
+            return None;
+        }
+        run.expected += 1;
+        let mut measures = number >= self.from;
+        if let Some(from) = self.trial
+            && number < from
+        {
+            if measures {
+                advance_references(&mut run.analyzer, frame, number, self.timeline, presence);
+            }
+            if number + 1 < from {
+                return Some(Read::HistoryOnly);
+            }
+            run.analyzer.try_resync_pattern_peers();
+            measures = false;
+        }
+        if measures && !needs_area {
+            for stage in &mut run.analyzer.patterns {
+                if let Some(detector) = stage.detector.as_mut() {
+                    detector.skip_area();
+                }
+            }
+        }
+        run.analyzer
+            .analyse_patterns(frame, measures.then_some(&mut run.kept))
+            .ok()?;
+        if self.trial.is_some()
+            && let Some(requested) = self.requested
+        {
+            let deadline = crate::pattern::PatternDetector::history_due(requested, self.timeline);
+            if (number + 1 == deadline || number == requested)
+                && !run
+                    .analyzer
+                    .patterns
+                    .iter()
+                    .filter_map(|stage| stage.detector.as_ref())
+                    .all(|detector| detector.history_settled_before(deadline))
+            {
+                return Some(Read::HistoryMissing);
+            }
+        }
+        Some(Read::Measured)
+    }
+}
+
+/// Carries the stillness reference of each detector over frame `number`, which a trial skips, and
+/// notes in `presence` whether the frame has a pattern.
+fn advance_references(
+    analyzer: &mut Analyzer,
+    frame: &Frame,
+    number: u32,
+    timeline: &Timeline,
+    presence: &mut PresenceStore<'_>,
+) {
+    let mut saved = None;
+    let bits = presence.get(number);
+    for (i, stage) in analyzer.patterns.iter_mut().enumerate() {
+        if let Some(detector) = &mut stage.detector {
+            let photo = &analyzer.photometries[stage.key.photometry];
+            detector.advance_reference_noting(
+                number,
+                match if i < 8 { (bits >> (2 * i)) & 3 } else { 0 } {
+                    1 => Ok(false),
+                    2 => Ok(true),
+                    _ => Err(Arc::clone(
+                        saved.get_or_insert_with(|| Arc::new(frame.clone())),
+                    )),
+                },
+                timeline,
+                &analyzer.bands,
+                &mut analyzer.pattern_staging,
+                &photo.photometer,
+                &mut |k, found| presence.set(k, i, found),
+            );
+        }
+    }
+}
+
 /// Disjoint-borrow implementation of [`Analyzer::replay_into`].
 #[expect(
     clippy::too_many_lines,
@@ -2419,11 +2536,11 @@ fn replay_into_parts(
     if !(first..=last).contains(&number) {
         return None;
     }
+    let trial_opt = (!ledger.exact).then(|| stretch.trials.first()).flatten();
     if ledger.run.is_none() {
         if number != first {
             return None;
         }
-        let trial_opt = (!ledger.exact).then(|| stretch.trials.first()).flatten();
         let mut analyzer = fresh_pattern_pass_for(
             &ledger.rule_sets,
             ledger.viewing_condition,
@@ -2471,79 +2588,10 @@ fn replay_into_parts(
             expected: first,
         });
     }
-    let needs_area = ledger.waits_for(number - 1);
-    let current = ledger.waits_for(number);
-    let bits = ledger.presence.get(number as usize).copied().unwrap_or(0);
-    let run = ledger.run.as_mut()?;
-    for (i, stage) in run.analyzer.patterns.iter_mut().enumerate() {
-        if let Some(detector) = stage.detector.as_mut() {
-            detector.history_only = !current;
-            detector.known_empty_map = !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
-        }
-    }
-    if run.expected != number || frame.format() != &format {
-        return None;
-    }
-    run.expected += 1;
-    let mut measures = number >= stretch.from;
-    if !ledger.exact
-        && let Some((from, _)) = stretch.trials.first()
-        && number < *from
-    {
-        if measures {
-            let mut saved = None;
-            let bits = ledger.presence.get(number as usize).copied().unwrap_or(0);
-            let work = &mut *run.analyzer;
-            for (i, stage) in work.patterns.iter_mut().enumerate() {
-                if let Some(d) = &mut stage.detector {
-                    let photo = &work.photometries[stage.key.photometry];
-                    d.advance_reference_noting(
-                        number,
-                        match if i < 8 { (bits >> (2 * i)) & 3 } else { 0 } {
-                            1 => Ok(false),
-                            2 => Ok(true),
-                            _ => Err(Arc::clone(
-                                saved.get_or_insert_with(|| Arc::new(frame.clone())),
-                            )),
-                        },
-                        timeline,
-                        &work.bands,
-                        &mut work.pattern_staging,
-                        &photo.photometer,
-                        &mut |k, found| {
-                            if i < 8 {
-                                let idx = k as usize;
-                                if ledger.presence.len() <= idx {
-                                    ledger.presence.resize(idx + 1, 0);
-                                }
-                                let shift = 2 * i;
-                                ledger.presence[idx] = (ledger.presence[idx] & !(3 << shift))
-                                    | ((1 + u16::from(found)) << shift);
-                            }
-                        },
-                    );
-                }
-            }
-        }
-        if number + 1 < *from {
-            return Some(());
-        }
-        run.analyzer.try_resync_pattern_peers();
-        measures = false;
-    }
-    if measures && !needs_area {
-        for stage in &mut run.analyzer.patterns {
-            if let Some(detector) = stage.detector.as_mut() {
-                detector.skip_area();
-            }
-        }
-    }
-    run.analyzer
-        .analyse_patterns(frame, measures.then_some(&mut run.kept))
-        .ok()?;
-    if !ledger.exact
-        && !stretch.trials.is_empty()
-        && let Some((requested, deadline)) = ledger
+    let waits = [number - 1, number].map(|number| ledger.waits_for(number));
+    let trial = trial_opt.map(|(from, _)| *from);
+    let requested = trial.and_then(|_| {
+        ledger
             .backlog
             .iter()
             .find(|entry| {
@@ -2551,25 +2599,26 @@ fn replay_into_parts(
                     && entry.bounds.is_none()
                     && !ledger.replayed.contains_key(&entry.number)
             })
-            .map(|entry| {
-                (
-                    entry.number,
-                    crate::pattern::PatternDetector::history_due(entry.number, timeline),
-                )
-            })
-        && (number + 1 == deadline || number == requested)
-    {
-        let valid = run
-            .analyzer
-            .patterns
-            .iter()
-            .filter_map(|s| s.detector.as_ref())
-            .all(|d| d.history_settled_before(deadline));
-        if !valid {
+            .map(|entry| entry.number)
+    });
+    let run = ledger.run.as_mut()?;
+    let step = DetailedStep {
+        timeline,
+        format,
+        from: stretch.from,
+        trial,
+        requested,
+        waits,
+        number,
+    };
+    match step.read(run, frame, &mut PresenceStore::Full(&mut ledger.presence))? {
+        Read::HistoryOnly => return Some(()),
+        Read::HistoryMissing => {
             ledger.retry = true;
             ledger.run = None;
             return Some(());
         }
+        Read::Measured => {}
     }
     if number == last && number == frames {
         run.analyzer
@@ -3098,7 +3147,6 @@ impl Drop for AsyncWindowReplay {
 
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "single-frame replay step inside async window worker"
 )]
 fn replay_into_async(
@@ -3146,85 +3194,27 @@ fn replay_into_async(
             expected: first,
         });
     }
-    let needs_area = stretch.waits_for(number - 1);
-    let current = stretch.waits_for(number);
-    let bits = presence.get(number);
     let run = run_slot.as_mut()?;
-    for (i, stage) in run.analyzer.patterns.iter_mut().enumerate() {
-        if let Some(detector) = stage.detector.as_mut() {
-            detector.history_only = !current;
-            detector.known_empty_map = !current && i < 8 && ((bits >> (2 * i)) & 3) == 1;
-        }
-    }
-    if run.expected != number || frame.format() != &format {
-        return None;
-    }
-    run.expected += 1;
-    let mut measures = number >= stretch.from;
-    if let Some((from, _)) = active_trial
-        && number < *from
-    {
-        if measures {
-            let mut saved = None;
-            let bits = presence.get(number);
-            let work = &mut *run.analyzer;
-            for (i, stage) in work.patterns.iter_mut().enumerate() {
-                if let Some(d) = &mut stage.detector {
-                    let photo = &work.photometries[stage.key.photometry];
-                    d.advance_reference_noting(
-                        number,
-                        match if i < 8 { (bits >> (2 * i)) & 3 } else { 0 } {
-                            1 => Ok(false),
-                            2 => Ok(true),
-                            _ => Err(Arc::clone(
-                                saved.get_or_insert_with(|| Arc::new(frame.clone())),
-                            )),
-                        },
-                        timeline,
-                        &work.bands,
-                        &mut work.pattern_staging,
-                        &photo.photometer,
-                        &mut |k, found| {
-                            presence.set(k, i, found);
-                        },
-                    );
-                }
-            }
-        }
-        if number + 1 < *from {
+    let step = DetailedStep {
+        timeline,
+        format,
+        from: stretch.from,
+        trial: active_trial.map(|(from, _)| *from),
+        requested: unreplayed
+            .first()
+            .copied()
+            .filter(|&waiting| waiting <= last),
+        waits: [number - 1, number].map(|number| stretch.waits_for(number)),
+        number,
+    };
+    match step.read(run, frame, &mut PresenceStore::Sliced(presence))? {
+        Read::HistoryOnly => return Some(()),
+        Read::HistoryMissing => {
+            *retry = true;
+            *run_slot = None;
             return Some(());
         }
-        run.analyzer.try_resync_pattern_peers();
-        measures = false;
-    }
-    if measures && !needs_area {
-        for stage in &mut run.analyzer.patterns {
-            if let Some(detector) = stage.detector.as_mut() {
-                detector.skip_area();
-            }
-        }
-    }
-    run.analyzer
-        .analyse_patterns(frame, measures.then_some(&mut run.kept))
-        .ok()?;
-    if active_trial.is_some()
-        && let Some(&requested) = unreplayed.first()
-        && requested <= last
-    {
-        let deadline = crate::pattern::PatternDetector::history_due(requested, timeline);
-        if number + 1 == deadline || number == requested {
-            let valid = run
-                .analyzer
-                .patterns
-                .iter()
-                .filter_map(|s| s.detector.as_ref())
-                .all(|d| d.history_settled_before(deadline));
-            if !valid {
-                *retry = true;
-                *run_slot = None;
-                return Some(());
-            }
-        }
+        Read::Measured => {}
     }
     for replayed in std::mem::take(&mut run.kept) {
         if let Some(measured) = replayed.number()
