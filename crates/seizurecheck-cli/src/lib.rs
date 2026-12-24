@@ -56,6 +56,7 @@ mod presentation;
 pub mod quantity;
 mod run;
 mod setting_names;
+mod shapes;
 mod steps;
 mod stills;
 #[doc(hidden)]

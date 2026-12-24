@@ -46,6 +46,16 @@ impl BackdropLevels {
             neutral: 1 << (bit_depth.bits() - 1),
         }
     }
+
+    /// The level of R', G', B' or Y'.
+    pub(crate) const fn level(self) -> u16 {
+        self.level
+    }
+
+    /// The level of Cb and Cr.
+    pub(crate) const fn neutral(self) -> u16 {
+        self.neutral
+    }
 }
 
 /// How the bytes of a sample form its value.

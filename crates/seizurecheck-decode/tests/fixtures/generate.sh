@@ -1194,6 +1194,7 @@ part_of_a_size "$scratch/columns-small" 64x48 "$columns" "" "${x264[@]}" -f h264
 part_of_a_size "$scratch/columns-large" 96x72 "$columns" "" "${x264[@]}" -f h264
 for parts in "h264-interlaced-picture-grows-partway.h264 interlaced-small interlaced-large" \
   "h264-untagged-picture-grows-to-hd.h264 sd hd" \
+  "h264-untagged-picture-changes-shape-from-hd.h264 hd columns-small" \
   "h264-columns-shrink-partway.h264 columns-large columns-small"; do
   read -r name first_part last_part <<<"$parts"
   log "$name"
@@ -1224,13 +1225,37 @@ cat "$scratch/square" "$scratch/wider" "$scratch/square-small" \
 log h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
 cat "$scratch/square" "$scratch/wider" "$scratch/wider-small" \
   >"$media/h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264"
+# The key frame of the last four pictures does not repeat the header, so a seek to it passes over the header.
+log h264-pixel-shape-in-a-header-that-is-not-repeated.flv
+ff -f h264 -i "$scratch/square" -c copy -bsf:v 'filter_units=remove_types=7|8' -f h264 "$scratch/no-header"
+cat "$scratch/wider" "$scratch/square" "$scratch/no-header" >"$scratch/pictures.h264"
+ff -r 10 -f h264 -i "$scratch/pictures.h264" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-pixel-shape-in-a-header-that-is-not-repeated.flv"
+# The same with a header that crops the pictures to a quarter, which flashes from the 32nd of the last ones on.
+flash_in_a_quarter="if(lt(X\\,64)*lt(Y\\,48)\\,if(gte(N\\,30)*mod(N\\,2)\\,200\\,16)\\,100)"
+part_of_a_size "$scratch/whole" 128x96 "$flash_in_a_quarter" ",setsar=1/1,$bt709" "${x264[@]}" -frames:v 54 -f h264
+part_of_a_size "$scratch/first-four" 128x96 "$flash_in_a_quarter" ",setsar=1/1,$bt709" "${x264[@]}" -f h264
+log h264-crop-in-a-header-that-is-not-repeated.flv
+ff -f h264 -i "$scratch/first-four" -c copy -bsf:v h264_metadata=crop_right=64:crop_bottom=48 -f h264 "$scratch/cropped"
+ff -f h264 -i "$scratch/whole" -c copy -bsf:v 'filter_units=remove_types=7|8' -f h264 "$scratch/no-header"
+cat "$scratch/first-four" "$scratch/cropped" "$scratch/no-header" >"$scratch/pictures.h264"
+ff -r 10 -f h264 -i "$scratch/pictures.h264" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-crop-in-a-header-that-is-not-repeated.flv"
 log h264-interlaced-pictures-before-smaller-ones.h264
 cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/progressive-small" \
   >"$media/h264-interlaced-pictures-before-smaller-ones.h264"
+log h264-interlaced-pictures-before-another-shape.h264
+cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/columns-small" \
+  >"$media/h264-interlaced-pictures-before-another-shape.h264"
 log mjpeg-pixel-shape-before-smaller-pictures.mkv
 cat "$scratch/no-shape-large" "$scratch/not-square" "$scratch/no-shape" >"$scratch/pictures.mjpeg"
 ff -r 10 -i "$scratch/pictures.mjpeg" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/mjpeg-pixel-shape-before-smaller-pictures.mkv"
+part_of_a_size "$scratch/no-shape-square" 48x48 "$flashes" ",setsar=0" "${jpeg[@]}"
+log mjpeg-pixel-shape-before-another-shape.mkv
+cat "$scratch/no-shape-large" "$scratch/not-square" "$scratch/no-shape-square" >"$scratch/pictures.mjpeg"
+ff -r 10 -i "$scratch/pictures.mjpeg" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/mjpeg-pixel-shape-before-another-shape.mkv"
 # A second of columns that are black and white in turn, one pixel wide, and then a second of larger grey
 # pictures whose pixels are not square, without loss.
 second=("${x264[@]}" -frames:v 10 -f h264)
@@ -1263,6 +1288,21 @@ part_of_a_size "$scratch/slanted" 320x180 "if(mod(X+Y\\,12)\\,16\\,235)" ",setsa
 part_of_a_size "$scratch/black" 480x270 16 ",setsar=1/1,$bt709" "${second[@]}"
 log h264-slanted-stripes-before-larger-pictures.h264
 cat "$scratch/slanted" "$scratch/black" >"$media/h264-slanted-stripes-before-larger-pictures.h264"
+# Parts of videos whose picture changes shape, which the tests join: flashes in a portrait picture, in a
+# block of 13 % and of 3 % of the width of the screen, in the top 30 %, and in 97 by 79 and 105 by 73
+# pixels, just under and just over a quarter of the window of WCAG, and a black landscape picture.
+flashing="*mod(N\\,2)\\,200\\,16)"
+for part in "block lt(abs(X-180)\\,65)*lt(abs(Y-320)\\,65)" \
+  "small-block lt(abs(X-180)\\,30)*lt(abs(Y-320)\\,30)" "top-part lt(Y\\,H*0.3)" \
+  "block-of-7663-pixels between(X\\,100\\,196)*between(Y\\,200\\,278)" \
+  "block-of-7665-pixels between(X\\,100\\,204)*between(Y\\,200\\,272)"; do
+  read -r name where <<<"$part"
+  log "h264-portrait-with-a-flash-in-its-$name.h264"
+  part_of_a_size "$media/h264-portrait-with-a-flash-in-its-$name.h264" 360x640 "if($where$flashing" \
+    ",setsar=1/1,$bt709" "${two_seconds[@]}"
+done
+log h264-landscape-black.h264
+part_of_a_size "$media/h264-landscape-black.h264" 640x360 16 ",setsar=1/1,$bt709" "${two_seconds[@]}"
 # MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
 # meaning. The decoder must refuse it by that number.
 log mpeg2-primaries-number-200.m2v

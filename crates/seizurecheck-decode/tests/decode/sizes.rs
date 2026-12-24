@@ -1,8 +1,12 @@
 //! Videos whose picture size changes partway. Why:
-//! `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+//! `docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md` and
+//! `docs/adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md`.
 
 use seizurecheck_core::frame::{Frame, Pixels};
-use seizurecheck_decode::{DecodeError, EnlargedFrames, Options, PictureSize, VideoFile};
+use seizurecheck_decode::{
+    DecodeError, EnlargedFrames, Options, OtherShapes, PictureSize, Presentation, PresentedVideo,
+    VideoFile,
+};
 
 use crate::{decoded, error_of, fixture};
 
@@ -120,11 +124,12 @@ fn the_largest_picture_is_found_up_to_a_time() {
     let name = "vp8-picture-grows-twice.webm";
     let largest = |last: i64| {
         let video = VideoFile::open(fixture(name)).expect("the file opens");
-        let largest = video.largest_picture(|time| {
+        let sizes = video.picture_sizes(|time| {
             time.pts * i64::from(time.time_base.numerator()) * 10
                 > last * i64::from(time.time_base.denominator())
         });
-        (largest.width, largest.height)
+        assert!(sizes.have_one_shape());
+        (sizes.largest.width, sizes.largest.height)
     };
     // The first picture after the time counts too.
     assert_eq!(largest(2), (64, 48));
@@ -138,9 +143,10 @@ fn a_shape_that_changes_in_small_steps_ends_the_decoding() {
     // 200, 202 and 204 by 100: each step is below 1 in 100, and both together are not.
     let name = "vp8-picture-widens-twice.webm";
     let video = VideoFile::open(fixture(name)).expect("the file opens");
-    let largest = video.largest_picture(|_| false);
-    assert_eq!(largest, size(204, 100));
-    let Err(error) = at_size(name, largest) else {
+    let sizes = video.picture_sizes(|_| false);
+    assert_eq!(sizes.largest, size(204, 100));
+    assert!(!sizes.have_one_shape());
+    let Err(error) = at_size(name, sizes.largest) else {
         panic!("{name} opens at the size of its largest picture");
     };
     let message = "the shape of the picture changes within the video: it is 204 by 100 square \
@@ -180,7 +186,10 @@ fn assert_refused(name: &str, later: PictureSize, message: &str) {
         panic!("{name} opens at the size of its later pictures");
     };
     assert!(
-        matches!(error, DecodeError::Differs { .. }),
+        matches!(
+            error,
+            DecodeError::Differs { .. } | DecodeError::ShapeChanges { .. }
+        ),
         "{name}: {error}"
     );
 }
@@ -212,6 +221,118 @@ fn a_shape_that_changes_ends_the_decoding() {
     );
 }
 
+/// The frame at index `at` of a fixture that a new reader seeks to, and the one of a reader from the start.
+fn sought_and_read(name: &str, options: &Options, at: usize) -> (Option<Frame>, Frame) {
+    let open = || {
+        PresentedVideo::open_with(fixture(name), options, Presentation::StoredPictures)
+            .expect("the file opens")
+    };
+    let frame = open()
+        .nth(at)
+        .expect("the file has the frame")
+        .expect("the frame decodes");
+    (open().seek_replay_to(frame.timestamp()), frame)
+}
+
+/// A seek can pass over the header that states the size and the pixel shape of the pictures after it. So a
+/// video whose pictures change them is read again without one.
+#[test]
+fn a_reader_of_pictures_that_change_their_size_or_shape_does_not_seek() {
+    let first_shape = Options::default();
+    // Four pictures with pixels of 4:3 and eight with square ones. The last key frame does not repeat the
+    // header.
+    let name = "h264-pixel-shape-in-a-header-that-is-not-repeated.flv";
+    let both_shapes = Options {
+        picture_size: Some(size(128, 72)),
+        other_shapes: OtherShapes::Fitted,
+        ..Options::default()
+    };
+    // Without a size given, the pixel shape changes no frame.
+    let (sought, read) = sought_and_read(name, &first_shape, 10);
+    assert!(sought == Some(read), "a reader without a size seeks");
+    assert!(sought_and_read(name, &both_shapes, 10).0.is_none());
+
+    // The first pictures are the largest, so no size has to be given.
+    let name = "h264-crop-in-a-header-that-is-not-repeated.flv";
+    let sizes_change = Options {
+        sizes_change: true,
+        ..Options::default()
+    };
+    let (sought, read) = sought_and_read(name, &first_shape, 20);
+    assert!(
+        sought.is_some_and(|sought| sought != read),
+        "a seek misses the crop"
+    );
+    assert!(sought_and_read(name, &sizes_change, 20).0.is_none());
+}
+
+#[test]
+fn a_reader_of_vp8_or_vp9_pictures_that_change_their_size_seeks() {
+    let sizes_change = Options {
+        sizes_change: true,
+        ..Options::default()
+    };
+    let at_a_size = Options {
+        picture_size: Some(size(96, 72)),
+        ..Options::default()
+    };
+    for (name, options, at) in [
+        (GROWS, &at_a_size, 6),
+        (SHRINKS, &sizes_change, 6),
+        ("vp9-420-8.webm", &sizes_change, 2),
+    ] {
+        let (sought, read) = sought_and_read(name, options, at);
+        assert!(sought == Some(read), "{name}");
+    }
+}
+
+#[test]
+fn a_picture_of_another_shape_stands_in_black_or_fills_the_frame() {
+    // Four pictures of 64 by 48 and four of 96 by 64, black and grey in turn, in frames of 16:9.
+    let name = "vp8-picture-changes-shape-partway.webm";
+    let video = VideoFile::open(fixture(name)).expect("the file opens");
+    let sizes = video.picture_sizes(|_| false);
+    assert_eq!(sizes.largest, size(96, 64));
+    assert!(!sizes.have_one_shape());
+    let screen = sizes.on_a_screen((1920, 1080));
+    assert_eq!(screen, size(113, 64));
+
+    let mut times = Vec::new();
+    for (other_shapes, widths) in [
+        (OtherShapes::Fitted, [85, 96]),
+        (OtherShapes::Stretched, [113, 113]),
+    ] {
+        let options = Options {
+            picture_size: Some(screen),
+            other_shapes,
+            ..Options::default()
+        };
+        let video = VideoFile::open_with(fixture(name), &options).expect("the file opens");
+        let frames: Vec<Frame> = video.collect::<Result<_, _>>().expect("the file decodes");
+        assert_eq!(frames.len(), 8);
+        // One report joins both readings, so they give the same frames at the same times.
+        times.push(frames.iter().map(Frame::timestamp).collect::<Vec<_>>());
+        assert_eq!(times.first(), times.last());
+        for (at, frame) in frames.iter().enumerate() {
+            let format = frame.format();
+            assert_eq!((format.width, format.height), (113, 64));
+            let Pixels::PlanarYCbCr8 { y, cb, cr, .. } = frame.pixels() else {
+                panic!("VP8 has 8-bit Y'CbCr samples");
+            };
+            assert!(cb.iter().chain(cr).all(|chroma| chroma.abs_diff(128) <= 1));
+            let width = widths[at / 4];
+            let left = (113 - width) / 2;
+            for row in y.as_chunks::<113>().0 {
+                for (x, &luma) in row.iter().enumerate() {
+                    let grey = at % 2 == 1 && (left..left + width).contains(&x);
+                    let coded: u8 = if grey { 180 } else { 16 };
+                    assert!(luma.abs_diff(coded) <= 1, "{other_shapes:?} {at} {x}");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_height_that_changes_the_colours_of_an_untagged_video_ends_the_decoding() {
     let name = "h264-untagged-picture-grows-to-hd.h264";
@@ -232,6 +353,16 @@ fn a_height_that_changes_the_colours_of_an_untagged_video_ends_the_decoding() {
             .expect_err("the fifth picture is refused");
         assert!(error.to_string().starts_with(message), "{error}");
     }
+}
+
+#[test]
+fn a_height_that_changes_the_colours_is_named_where_the_shape_changes_too() {
+    let (before, error) = error_of("h264-untagged-picture-changes-shape-from-hd.h264");
+    assert_eq!(before, 4, "{error}");
+    let message = "the picture size of a video without full colour tags, and with it the colours it \
+                   is read in, changes within the video: it is 48 by 720 in one picture and 64 by 48 \
+                   at frame 5";
+    assert!(error.to_string().starts_with(message), "{error}");
 }
 
 #[test]
@@ -267,6 +398,16 @@ fn a_reason_to_refuse_a_size_that_changes_counts_before_the_change_too() {
         ),
         (
             "mjpeg-pixel-shape-before-smaller-pictures.mkv",
+            "seizurecheck does not read the layout of the video at frame 9",
+        ),
+        // The shape changes at the ninth picture too, which alone could be read in other frames.
+        (
+            "h264-interlaced-pictures-before-another-shape.h264",
+            "the picture size of interlaced video changes within the video: it is 96 by 96 in one \
+             picture and 64 by 48 at frame 9",
+        ),
+        (
+            "mjpeg-pixel-shape-before-another-shape.mkv",
             "seizurecheck does not read the layout of the video at frame 9",
         ),
     ] {

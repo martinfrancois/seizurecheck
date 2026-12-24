@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use seizurecheck_core::frame::FrameError;
 
 use crate::composition_playlist::Package;
-use crate::video_file::PictureSize;
+use crate::picture_size::PictureSize;
 
 /// Where in a file decoding stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,8 +169,8 @@ impl fmt::Display for TimestampProblem {
 /// Why a file was not decoded, or why decoding stopped.
 ///
 /// Every variant means the same thing for a caller that gives a verdict: the file was not
-/// analysed in full, so there is no verdict. After [`LargerPicture`](Self::LargerPicture) alone the
-/// caller can read the file again and get one.
+/// analysed in full, so there is no verdict. Only after [`LargerPicture`](Self::LargerPicture) and
+/// [`ShapeChanges`](Self::ShapeChanges) can the caller read the file again and get one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeError {
@@ -269,6 +269,17 @@ pub enum DecodeError {
         /// Its value in the other one, which can be the largest picture of the video.
         elsewhere: String,
     },
+    /// A picture has another shape than the others. Reading the file again with
+    /// [`Options::other_shapes`](crate::Options::other_shapes) and
+    /// [`Options::picture_size`](crate::Options::picture_size) puts every picture in frames of one shape.
+    ShapeChanges {
+        /// Where one of them is.
+        position: Position,
+        /// The size of that picture.
+        here: String,
+        /// The size of the other one, or of the frames.
+        elsewhere: String,
+    },
     /// A picture of the same shape as the frames has another size, and the frames are smaller or their
     /// pixels are not square. Reading the file again with this size in
     /// [`Options::picture_size`](crate::Options::picture_size) enlarges each picture to it.
@@ -319,6 +330,7 @@ impl DecodeError {
             | Self::Changed { .. }
             | Self::Differs { .. }
             | Self::LargerPicture { .. }
+            | Self::ShapeChanges { .. }
             | Self::Timestamp { .. }
             | Self::NoFrameRate
             | Self::Frame { .. } => true,
@@ -479,6 +491,10 @@ fn explain_colour(
 }
 
 impl fmt::Display for DecodeError {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one sentence for each kind of error, kept in one place"
+    )]
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             // Who prints the error names the file, so the path is not written a second time.
@@ -531,6 +547,15 @@ impl fmt::Display for DecodeError {
             Self::LargerPicture { position, size } => write!(
                 formatter,
                 "the picture size changes {position}, so the file has to be read again at a size of {size}"
+            ),
+            Self::ShapeChanges {
+                position,
+                here,
+                elsewhere,
+            } => write!(
+                formatter,
+                "the shape of the picture changes within the video: it is {elsewhere} in one picture and \
+                 {here} {position}"
             ),
             Self::Differs {
                 position,

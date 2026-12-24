@@ -713,6 +713,25 @@ fn at_least_one_pixel(width: u32, height: u32) -> Window {
 }
 
 impl ViewingCondition {
+    /// The width and height of the screen, or of the place on a web page, that shows the video, in
+    /// one unit. `None` for a screen stated by its diagonal, which leaves its shape open.
+    #[must_use]
+    pub fn screen_shape(self) -> Option<(u64, u64)> {
+        match self {
+            Self::Default => Some((
+                u64::from(DEFAULT_DISPLAY_WIDTH),
+                u64::from(DEFAULT_DISPLAY_HEIGHT),
+            )),
+            Self::ShownAt(shown) => {
+                Some((u64::from(shown.width.get()), u64::from(shown.height.get())))
+            }
+            Self::Stated(stated) => match stated.screen {
+                Screen::Picture { width, height } => Some((width.micrometres, height.micrometres)),
+                Screen::Diagonal(_) => None,
+            },
+        }
+    }
+
     /// A stated viewing condition: the screen and the distance of the
     /// viewer's eyes from it, one [`Length`] or a range of distances.
     ///

@@ -17,7 +17,7 @@ use super::{
 };
 use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
-use crate::time_range::TimeRange;
+use crate::time_range::{Margins, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
 const QUEUE: usize = 16;
@@ -231,14 +231,17 @@ fn merge_even_odd_fingerprints(dst: &mut Vec<u64>, even: &[u64], odd: &[u64]) {
 }
 
 /// What part of a video a [`ParallelAnalyzer`] reports on, and how it runs. Apart from
-/// `time_range` and `flash_maps`, no option changes a result, only how fast it comes and how much
+/// `time_range`, `margins` and `flash_maps`, no option changes a result, only how fast it comes and how much
 /// memory the analysis holds. The default measures the whole video on the calling thread alone and keeps no
 /// frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParallelOptions {
-    /// The part of the video to report on, or `None` for all of it, read with the margins the
-    /// rule sets need. See [`AnalyzerOptions::time_range`].
+    /// The part of the video to report on, or `None` for all of it. See
+    /// [`AnalyzerOptions::time_range`].
     pub time_range: Option<TimeRange>,
+    /// What the analysis reads around the time range, or `None` for the margins the rule sets need.
+    /// See [`AnalyzerOptions::margins`].
+    pub margins: Option<Margins>,
     /// The threads the analysis works on.
     pub threads: NonZeroUsize,
     /// Whether patterns are first held against bounds and only the frames the bounds leave open
@@ -269,6 +272,7 @@ impl Default for ParallelOptions {
     fn default() -> Self {
         Self {
             time_range: None,
+            margins: None,
             threads: NonZeroUsize::MIN,
             pattern_bounds: false,
             image_bytes: 0,
@@ -511,6 +515,7 @@ impl ParallelAnalyzer {
     ) -> Result<Self, AnalysisError> {
         let ParallelOptions {
             time_range,
+            margins,
             threads,
             pattern_bounds,
             image_bytes,
@@ -521,7 +526,7 @@ impl ParallelAnalyzer {
         } = options;
         let analyzer_options = AnalyzerOptions {
             time_range,
-            margins: None,
+            margins,
             threads,
             flash_maps,
         };

@@ -10,7 +10,6 @@
 
 use std::num::NonZeroU64;
 
-use seizurecheck_core::rule_set::RuleSet;
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_decode::{Notes, VideoInfo};
 use seizurecheck_report as report;
@@ -297,14 +296,6 @@ pub(crate) enum Asked {
     Range(TimeRange),
     /// A range with a timecode or a frame number.
     Positions(Positions),
-}
-
-/// `range` with the margins an analysis under `rule_sets` reads around it.
-pub(crate) fn with_margins(
-    range: Option<TimeRange>,
-    rule_sets: &[RuleSet],
-) -> Option<(TimeRange, Margins)> {
-    range.map(|range| (range, Margins::for_rule_sets(rule_sets)))
 }
 
 /// Why the run gives no verdict when it decoded the whole file, which ends at `end`, and the
