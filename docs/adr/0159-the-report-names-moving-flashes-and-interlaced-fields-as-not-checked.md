@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report names moving flashes and interlaced fields as not checked
 
+Narrowed by [ADR 0630](0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): the JSON report
+lists the cases in `not_covered`, each with an id, and `not_checked` is gone.
+
 Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the case reads "flashes on an object that moves across the picture",
 so that nobody takes it for motion, which counts as flashing.
 

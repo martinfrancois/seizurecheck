@@ -48,8 +48,11 @@
     "pattern_nearest_viewing_distance_picture_heights": 3,
     "pattern_farthest_viewing_distance_picture_heights": 9
   },
-  "not_checked": [
-    "some flashes on an object that moves across the picture"
+  "not_covered": [
+    {
+      "id": "moving-flashes",
+      "text": "some flashes on an object that moves across the picture"
+    }
   ],
   "what_a_pass_does_not_cover": "docs/what-a-pass-does-not-cover.md",
   "rule_sets": [

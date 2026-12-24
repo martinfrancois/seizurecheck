@@ -35,12 +35,8 @@ report, and there is no file from an earlier run to pick up by mistake.
 | `rule_sets[].failures` | Each failure with its time span and the limit it broke |
 | `rule_sets[].warnings` | [What a person should look at](reading-the-output.md#failures-limits-and-warnings). A warning changes no verdict and no exit code |
 | `rule_sets[].pattern_rule` | `false` when the rule set has no limit on regular patterns, such as stripes. Its verdict then says nothing about them, and no other field does |
-| `not_checked` | Other hazards that no verdict covers. Every report has at least one entry today, so decide once which entries your service accepts, and look at a pass with any other |
-| `fields_not_measured` | Only in the report of an interlaced file: why its fields were not measured. Flashes between two fields can then be missed |
-| `video.empty_frame_slots` | Not null when frames may be missing inside the video. A pass says nothing about them |
-| `video.unstated_length` | Not null when the file does not say how long it is, as with an MPEG transport stream, so a cut at its end can go unnoticed |
-| `video.start_left_out` | Not null when the start of the video was not analysed, or may not have been, as in a recording cut out of a longer stream. A pass says nothing about that part |
-| `video.dropped_pictures` | Not null when FFmpeg dropped pictures inside an HEVC video, as where a file joins two recordings. A pass says nothing about them |
+| `not_covered` | Everything in this file that a pass says nothing about, such as a start that was left out or frames that may be missing. Each entry has an `id` and a `text` for people. Every report has at least one entry today, so decide once which ids your service accepts, and look at a pass with any other. A later release can add an id |
+| `video` | The numbers behind some entries, such as `video.dropped_pictures.count`. [The ids](what-a-pass-does-not-cover.md#what-the-report-says-about-your-file) say which field has them |
 
 [The schema](../crates/seizurecheck-report/schema/report.schema.json) describes every field, and
 [What a pass does not cover](what-a-pass-does-not-cover.md) lists the known cases a pass can miss.
@@ -61,8 +57,9 @@ const OPTIONS = ['--rule-set', RULE_SETS.join(','), '--memory', '4GB']
 const TIME_LIMIT_MS = 60 * 60 * 1000
 // The number before the dot of the schema_version this program was written for.
 const REPORT_VERSION = '4'
-// The entries of not_checked that your service accepts in a pass. Any other needs attention.
-const ACCEPTED_GAPS = ['some flashes on an object that moves across the picture']
+// The ids in not_covered that your service accepts in a pass. Any other needs attention, also one
+// that an update of seizurecheck adds.
+const ACCEPTED_IDS = ['moving-flashes']
 
 function check(video) {
   // A full path never starts with a dash, so a file name can't be taken for an option.
@@ -118,24 +115,8 @@ function judge(code, report) {
   const reasons = report.rule_sets.flatMap(({ id, warnings }) =>
     warnings.map(({ kind, start }) => `${id}: warning ${kind} at ${start.seconds} s`)
   )
-  for (const gap of report.not_checked) {
-    if (!ACCEPTED_GAPS.includes(gap)) reasons.push(`not checked: ${gap}`)
-  }
-  if (report.fields_not_measured) {
-    reasons.push(`the fields were not measured: ${report.fields_not_measured}`)
-  }
-  if (report.video.empty_frame_slots) {
-    reasons.push(`frames may be missing: ${report.video.empty_frame_slots.count}`)
-  }
-  if (report.video.unstated_length) {
-    reasons.push('the file does not state its length, so its end may be missing')
-  }
-  if (report.video.start_left_out) {
-    const wasOrMayBe = report.video.start_left_out.certain ? 'was' : 'may be'
-    reasons.push(`the start of the video ${wasOrMayBe} left out`)
-  }
-  if (report.video.dropped_pictures) {
-    reasons.push(`pictures were dropped inside the video: ${report.video.dropped_pictures.count}`)
+  for (const { id, text } of report.not_covered) {
+    if (!ACCEPTED_IDS.includes(id)) reasons.push(`not covered: ${id}: ${text}`)
   }
   return {
     outcome: reasons.length > 0 ? 'pass that needs attention' : 'pass',
@@ -161,8 +142,8 @@ SHA3-256 is in the `record`. Before you use the program, set these to what your 
 - `--memory`: what one check may take ([how much a check needs](reading-the-output.md#how-much-memory-the-analysis-takes)).
 - `TIME_LIMIT_MS`: seizurecheck has no time limit of its own. Measure your longest video on the
   machine that checks it ([how long a film takes](../README.md#how-long-a-film-takes)).
-- `ACCEPTED_GAPS`: read each entry before you accept it. When an update changes or adds one, every
-  pass that has it needs attention until you have read it.
+- `ACCEPTED_IDS`: read [what each id means](what-a-pass-does-not-cover.md#what-the-report-says-about-your-file)
+  before you accept it. When an update adds one, every pass that has it needs attention until you have read it.
 
 ## What to store
 
@@ -183,7 +164,7 @@ a verdict under it. So after an update, compare the versions in a new report wit
 and check a stored video again only for the rule sets whose number went up.
 
 The number is about verdicts alone. Without raising it, an update can refuse a file it used to read,
-or add a kind of warning or an entry of `not_checked`. So also check again when the
+or add a kind of warning or an entry of `not_covered`. So also check again when the
 [changelog](../CHANGELOG.md) names
 
 - a new refusal that can apply to your videos;

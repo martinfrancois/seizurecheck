@@ -16,7 +16,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use seizurecheck_core::analysis::{
     Analysis, BalancedTransitions, Bounds, CountKind, Failure, FrameTime, LenientOutcome, Limit,
-    RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
+    NotChecked, RedTransition, RuleSetResult, Verdict, Warning, WarningKind, Window,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{FieldOrder, FrameFormat, TimeBase, Timestamp};
@@ -1328,6 +1328,19 @@ pub fn video(
             })
             .transpose()?,
     })
+}
+
+/// A kind of flashing that is not checked yet, as an entry of the list of what a pass does not
+/// cover.
+pub fn not_checked(kind: NotChecked) -> report::NotCovered {
+    let id = match kind {
+        NotChecked::MovingFlashes => report::NotCoveredId::MovingFlashes,
+        NotChecked::FlashesBetweenFields => report::NotCoveredId::FlashesBetweenFields,
+        NotChecked::BottomFieldFirst | NotChecked::TopFieldFirst => {
+            report::NotCoveredId::OtherFieldOrder
+        }
+    };
+    report::NotCovered::new(id, kind.in_words())
 }
 
 /// A length of time that is no time of the report, which would count from the first frame.

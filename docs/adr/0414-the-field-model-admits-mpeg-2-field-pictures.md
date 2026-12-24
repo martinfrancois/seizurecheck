@@ -98,8 +98,8 @@ and names the condition. Issue 357 asks for transport streams, and the fixtures 
   `mpeg2-field-pictures-field-patch-bff.ts`) and asserts matching field order, field sampling
   and field flash failures.
   `the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet`
-  checks that a raw `.m2v` stream stays on stored frames and `fields_not_measured` explains
-  which files supply timing the model reads.
+  checks that a raw `.m2v` stream stays on stored frames and the text of
+  `flashes-between-fields` explains which files supply timing the model reads.
   `a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_stream` checks that
   a program stream of field pictures keeps the verdicts of its elementary stream, measures no
   fields and names the reason.

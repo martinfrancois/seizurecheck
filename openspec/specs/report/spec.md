@@ -788,8 +788,8 @@ SHALL say nothing about balanced transitions. The report SHALL NOT say that a fa
 
 ### Requirement: The report names what seizurecheck does not check
 
-The report SHALL list what seizurecheck does not check yet in the video, and the HTML report SHALL say
-so next to the verdicts. Every report SHALL name some flashes on an object that moves across the
+The report SHALL list what seizurecheck does not check yet in the video among what a pass does not
+cover, and the HTML report SHALL say so next to the verdicts. Every report SHALL name some flashes on an object that moves across the
 picture. A report whose fields were not measured to the end, of a video with a frame that holds two
 interlaced fields or whose stream says it does, SHALL also name flashes between the two fields.
 Refer to ADR 0159 and ADR 0465.
@@ -803,14 +803,13 @@ Refer to ADR 0159 and ADR 0465.
 #### Scenario: A progressive video
 
 - **WHEN** the command writes a report of a video whose frames are all progressive
-- **THEN** its list of what seizurecheck does not check yet is `some flashes on an object that moves across the picture`
+- **THEN** its list of what seizurecheck does not check yet is `moving-flashes`
 
 #### Scenario: An interlaced video
 
 - **WHEN** the command writes a report of a video whose first frame holds two fields, and the field
   model does not admit it
-- **THEN** its list is `some flashes on an object that moves across the picture` and `flashes between the two fields of an
-  interlaced frame`
+- **THEN** its list is `moving-flashes` and `flashes-between-fields`
 
 #### Scenario: A progressive video with interlaced frames later
 
@@ -1324,15 +1323,15 @@ ADR 0364 (`docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.
 ### Requirement: The report says why the fields were not measured
 
 For an interlaced file whose fields were not measured, the summary SHALL say "The fields were
-not measured" and why, the JSON report SHALL give the same reason as `fields_not_measured`, and
-the HTML report SHALL show it. A report whose fields were measured, and the report of a
-progressive file, SHALL NOT hold `fields_not_measured`.
+not measured" and why, the text of the entry `flashes-between-fields` in the JSON report SHALL end
+with the same words, and the HTML report SHALL show them. A report whose fields were measured to the
+end, and the report of a progressive file, SHALL NOT have that entry.
 
 #### Scenario: A file the field model refuses at its first picture
 
 - **GIVEN** an interlaced MOV file whose sample table gives its pictures two durations
 - **WHEN** the command writes its reports
-- **THEN** `fields_not_measured` says that the field model cannot prove the exact time of each picture
+- **THEN** the text of `flashes-between-fields` says that the field model cannot prove the exact time of each picture
   and names the two durations
 - **AND** the summary and the HTML report say the same
 
@@ -1340,7 +1339,7 @@ progressive file, SHALL NOT hold `fields_not_measured`.
 
 - **GIVEN** a progressive file
 - **WHEN** the command writes its report
-- **THEN** the report holds no `fields_not_measured`
+- **THEN** the report has no entry `flashes-between-fields`
 
 ### Requirement: A stated viewing condition in words
 
@@ -1411,7 +1410,8 @@ Level A and that 2.3.2 and 2.2.2 are not checked.
 When the command measures fields and the container of the selected stream
 states the opposite display order, the summary and HTML report SHALL name
 the player's unmeasured order and the measured order. The JSON report SHALL
-give the same limitation in `not_checked`. The measurement SHALL retain
+give the same limitation as the entry `other-field-order` of
+`not_covered`. The measurement SHALL retain
 the decoder's order.
 
 #### Scenario: A MOV file asks for the bottom field first
@@ -1853,3 +1853,50 @@ side, in the HTML report and in the summary. Refer to ADR 0453.
 - **WHEN** the one failure of an Ofcom result rests on `nine-frames-are-360-ms`, and during it a
   patch elsewhere in the picture flashes faster and moves
 - **THEN** neither the HTML report nor the summary names a stricter side
+
+### Requirement: The report lists everything in the file that a pass does not cover
+
+The JSON report SHALL list everything in the file that a pass says nothing about in `not_covered`, each entry once,
+with an `id` for programs and a `text` for people. An `id` SHALL keep its meaning in every later release. The schema
+SHALL say that a person should look at a pass with an `id` the reader does not know, and SHALL NOT close the list
+of ids. The page of what a pass does not cover SHALL explain each `id`. Refer to ADR 0630.
+
+#### Scenario: An ordinary file
+
+- **WHEN** the command writes the report of a progressive video that was analysed whole and states its length
+- **THEN** the list has the entry `moving-flashes` alone
+
+#### Scenario: A part of the video that was not analysed
+
+- **WHEN** the report gives a start left out, dropped pictures, empty frame slots or an unstated length
+- **THEN** the list has the entry `start-left-out`, `dropped-pictures`, `empty-frame-slots` or `unstated-length`
+
+#### Scenario: A last picture that is cut short
+
+- **WHEN** the decoder leaves out the last picture of an MPEG video because the file holds only part of it
+- **THEN** the list has the entry `last-picture-left-out`
+
+#### Scenario: A file with two video streams
+
+- **WHEN** the command checks one of them
+- **THEN** the list has the entry `other-video-streams`
+
+#### Scenario: A time range
+
+- **WHEN** the verdicts cover a time range that is not the whole file
+- **THEN** the list has the entry `outside-the-time-range`
+
+#### Scenario: A list that contradicts the video
+
+- **WHEN** a report is given a start left out and no entry for it, or the entry and no start left out
+- **THEN** the report is refused
+
+#### Scenario: Interlaced frames without a word on their fields
+
+- **WHEN** a report of interlaced frames holds no field measurement and no entry `flashes-between-fields`
+- **THEN** the report is refused
+
+#### Scenario: The pipeline example meets an id it does not know
+
+- **WHEN** the example of the page for automatic pipelines reads a pass with an `id` its service has not accepted
+- **THEN** its outcome is `pass that needs attention`, with the `id` and the text as the reason

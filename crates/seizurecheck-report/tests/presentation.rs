@@ -7,9 +7,9 @@ mod support;
 
 use seizurecheck_report::{
     CountStretch, Curve, EvidenceNote, FailureKind, FieldOrderOrigin, FieldsStopped, FoundIn,
-    PhotometricModel, PresentationFailure, PresentationField, PresentationIntervalOrigin,
-    PresentationModel, PresentationOrder, PresentationReport, Report, ReportError, RuleSetResult,
-    SourceSample, Verdict,
+    NotCovered, NotCoveredId, PhotometricModel, PresentationFailure, PresentationField,
+    PresentationIntervalOrigin, PresentationModel, PresentationOrder, PresentationReport, Report,
+    ReportError, RuleSetResult, SourceSample, Verdict,
 };
 
 /// `result` as a pass: no failure, no warning and no count.
@@ -33,12 +33,35 @@ fn both_ways(
     rule_sets: Vec<RuleSetResult>,
     presentation: PresentationReport,
 ) -> Result<Report, ReportError> {
+    let between_fields = presentation
+        .stopped
+        .as_ref()
+        .map(|stopped| between_fields().because(format!("The model stopped: {}.", stopped.reason)));
+    with_entries(
+        between_fields.into_iter().collect(),
+        rule_sets,
+        presentation,
+    )
+}
+
+fn between_fields() -> NotCovered {
+    NotCovered::new(
+        NotCoveredId::FlashesBetweenFields,
+        "flashes between the two fields of an interlaced frame",
+    )
+}
+
+fn with_entries(
+    entries: Vec<NotCovered>,
+    rule_sets: Vec<RuleSetResult>,
+    presentation: PresentationReport,
+) -> Result<Report, ReportError> {
     Report::measured_both_ways(
         "test",
         support::input(),
         support::video(),
         support::default_viewing_condition(),
-        vec![],
+        entries,
         rule_sets,
         presentation,
     )
@@ -428,38 +451,6 @@ fn a_report_measured_one_way_names_no_measurement() {
 }
 
 #[test]
-fn the_reason_the_fields_were_not_measured_is_given_only_where_they_were_not() {
-    let once = || {
-        Report::new(
-            "test",
-            support::input(),
-            support::video(),
-            support::default_viewing_condition(),
-            vec![],
-            vec![support::wcag()],
-        )
-        .unwrap()
-    };
-    let json = once()
-        .with_fields_not_measured("the field model reads no such file".to_owned())
-        .unwrap()
-        .to_json();
-    assert!(json.contains("\"fields_not_measured\": \"the field model reads no such file\""));
-    for empty in ["", " "] {
-        assert!(matches!(
-            once().with_fields_not_measured(empty.to_owned()),
-            Err(ReportError::Presentation { .. })
-        ));
-    }
-    assert!(matches!(
-        report(presentation())
-            .unwrap()
-            .with_fields_not_measured("a reason".to_owned()),
-        Err(ReportError::Presentation { .. })
-    ));
-}
-
-#[test]
 fn fields_measured_up_to_a_time_hold_no_failure_after_it() {
     let mut stopped = presentation();
     stopped.stopped = Some(FieldsStopped {
@@ -528,6 +519,28 @@ fn presentation_rejects_missing_duplicate_and_unknown_failure_identities() {
     unknown_failure.failures[0].failure = 1;
     for invalid in [missing, duplicate, unknown_rule, unknown_failure] {
         assert!(report(invalid).is_err());
+    }
+}
+
+#[test]
+fn the_list_names_flashes_between_fields_exactly_where_the_fields_were_not_measured_to_the_end() {
+    let mut stopped = presentation();
+    stopped.stopped = Some(FieldsStopped {
+        at: support::time(4, 1),
+        reason: "no clock".to_owned(),
+    });
+    for (presentation, entries) in [(stopped, vec![]), (presentation(), vec![between_fields()])] {
+        let refused = with_entries(entries, vec![fields_fail()], presentation);
+        assert!(
+            matches!(
+                refused,
+                Err(ReportError::NotCovered {
+                    id: NotCoveredId::FlashesBetweenFields,
+                    ..
+                })
+            ),
+            "{refused:?}"
+        );
     }
 }
 
