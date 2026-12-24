@@ -28,9 +28,9 @@ pub(crate) use band::Band;
 pub(crate) use detector::plateau::{clears_plateau, clears_plateau_slice};
 pub(crate) use detector::{
     DetectorKey, MapBufferPool, OwnedMeasured, PatternDetector, PhaseState, PreScanScratch,
-    PreScanned, ReplayBatchWorkerScratch, SharedPeer, WitnessStageSpec, exact_dropped_for_stage,
-    has_any_pattern_pixel_with_blocks, pre_scan_bound_pair, pre_scan_bound_single,
-    witness_frame_with_blocks, witness_frame_with_blocks_serial,
+    PreScanned, ReplayBatchWorkerScratch, ReplayScratch, SharedPeer, WitnessStageSpec,
+    exact_dropped_for_stage, has_any_pattern_pixel_with_blocks, pre_scan_bound_pair,
+    pre_scan_bound_single, witness_frame_with_blocks, witness_frame_with_blocks_serial,
 };
 pub(crate) use events::PatternRuleState;
 pub(crate) use frame_map::Dropped;

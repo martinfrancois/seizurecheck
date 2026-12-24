@@ -4169,7 +4169,8 @@ struct WitnessWorkerGuard<'a> {
 
 impl Drop for WitnessWorkerGuard<'_> {
     fn drop(&mut self) {
-        if let Some(w) = self.worker.take() {
+        if let Some(mut w) = self.worker.take() {
+            w.trim_cold();
             let mut guard = self
                 .pool
                 .lock()
@@ -5635,9 +5636,14 @@ impl Analyzer {
             last: u32,
         }
 
+        struct RecycledReplayScratch {
+            scratches: Vec<Option<crate::pattern::ReplayScratch>>,
+            pattern_staging: crate::pattern::Staging,
+            map_pool: Arc<crate::pattern::MapBufferPool>,
+        }
+
         struct WorkerReuse {
-            prev_analyzer: Option<Analyzer>,
-            scratch_pool: Mutex<Vec<ReplayBatchWorkerScratch>>,
+            recycled: Option<RecycledReplayScratch>,
         }
 
         struct ActiveWorkerGuard<'a>(&'a AtomicUsize);
@@ -6793,28 +6799,7 @@ impl Analyzer {
                 .filter(|&n| waits_for(n))
                 .collect();
             for allow_still_skip in [true, false] {
-                // Extract reusable scratch buffers and drop `prev_analyzer` BEFORE allocating `fresh`
-                // so we never hold two full `Analyzer` instances live simultaneously.
-                let recycled = reuse.prev_analyzer.take().map(|mut prev| {
-                    let scratches: Vec<_> = prev
-                        .patterns
-                        .iter_mut()
-                        .map(|s| {
-                            s.detector
-                                .as_mut()
-                                .map(crate::pattern::PatternDetector::take_replay_scratch)
-                        })
-                        .collect();
-                    let pattern_staging = core::mem::take(&mut prev.pattern_staging);
-                    let map_pool = core::mem::take(&mut prev.map_pool);
-                    let lum_q_spares: Vec<Vec<Vec<i16>>> = prev
-                        .photometries
-                        .iter_mut()
-                        .map(|p| core::mem::take(&mut p.lum_q_spares))
-                        .collect();
-                    drop(prev);
-                    (scratches, pattern_staging, map_pool, lum_q_spares)
-                });
+                let recycled = reuse.recycled.take();
                 let (initial_bands, _) = worker_bands.select();
                 let Some(mut fresh) = fresh_pattern_pass_at(
                     rule_sets,
@@ -6879,7 +6864,12 @@ impl Analyzer {
                 };
                 // Transfer warm scratch buffers extracted from the previous stretch/attempt on this
                 // worker thread to avoid OS mmap/munmap churn while keeping algorithmic state fresh.
-                if let Some((scratches, pattern_staging, map_pool, lum_q_spares)) = recycled {
+                if let Some(RecycledReplayScratch {
+                    scratches,
+                    pattern_staging,
+                    map_pool,
+                }) = recycled
+                {
                     for (src_scratch, dst_s) in scratches.into_iter().zip(&mut fresh.patterns) {
                         if let (Some(scratch), Some(dst)) = (src_scratch, dst_s.detector.as_mut()) {
                             dst.put_replay_scratch(scratch);
@@ -6887,10 +6877,6 @@ impl Analyzer {
                     }
                     fresh.pattern_staging = pattern_staging;
                     fresh.map_pool = map_pool;
-                    for (src_spares, dst_p) in lum_q_spares.into_iter().zip(&mut fresh.photometries)
-                    {
-                        dst_p.lum_q_spares = src_spares;
-                    }
                 }
                 if trial.is_some()
                     && first > plan.from
@@ -6973,17 +6959,15 @@ impl Analyzer {
                     let (step_bands, _) = worker_bands.select();
                     let threads = step_bands.thread_count().max(1);
                     if frame_px <= 2_100_000 {
-                        if threads >= 20 {
-                            24
-                        } else if threads >= 12 {
+                        if worker_count > 1 {
+                            threads.clamp(4, 12)
+                        } else if threads >= 16 {
                             16
-                        } else if threads <= 6 {
-                            threads.saturating_mul(2).clamp(6, 12)
                         } else {
-                            threads.saturating_mul(2).clamp(12, 16)
+                            threads.clamp(4, 12)
                         }
                     } else {
-                        threads.clamp(4, 16)
+                        threads.clamp(4, 8)
                     }
                 };
                 let min_batch_measure = trial_from.map_or(plan.from, |tf| plan.from.max(tf));
@@ -6993,7 +6977,7 @@ impl Analyzer {
                 let mut still_tracker = capture.map(|cap| {
                     ReplayStillTracker::new(&pattern_rule_specs, gate, timeline, frame_px, cap)
                 });
-                let worker_scratch_pool = &reuse.scratch_pool;
+                let worker_scratch_pool = &shared_worker_pool;
 
                 let flush_pretrial =
                     |pending_pretrial: &mut Vec<(u32, Option<Arc<Frame>>, u16)>,
@@ -7555,7 +7539,7 @@ impl Analyzer {
                     let step_bands = step_bands_arc.as_ref();
                     let allow_dual_split = active <= 2 || step_bands.thread_count() >= 8;
                     let can_pipeline = can_batch && step_bands.thread_count() >= 4;
-                    let spare_cap = current_batch_cap().saturating_mul(2).min(32);
+                    let spare_cap = current_batch_cap().min(12);
                     if pending_batch.is_empty() {
                         if is_last_batch && let Some(prev_ready) = ready_batch.take() {
                             return consume_ready(
@@ -8123,7 +8107,23 @@ impl Analyzer {
                     fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
                 }
                 fresh.trim_replay_spares(final_spare_cap);
-                reuse.prev_analyzer = Some(fresh);
+                let scratches: Vec<_> = fresh
+                    .patterns
+                    .iter_mut()
+                    .map(|s| {
+                        s.detector
+                            .as_mut()
+                            .map(crate::pattern::PatternDetector::take_replay_scratch)
+                    })
+                    .collect();
+                let pattern_staging = core::mem::take(&mut fresh.pattern_staging);
+                let map_pool = core::mem::take(&mut fresh.map_pool);
+                drop(fresh);
+                reuse.recycled = Some(RecycledReplayScratch {
+                    scratches,
+                    pattern_staging,
+                    map_pool,
+                });
                 if allow_still_skip && still_skip_retry {
                     continue;
                 }
@@ -8259,15 +8259,6 @@ impl Analyzer {
                         }
                         let is_leader = split_barrier.wait().is_leader();
                         if is_leader {
-                            // Release Phase-0 `ReplayBatchWorkerScratch`es immediately (~2 GiB)
-                            // before workers allocate their own `WorkerReuse::scratch_pool`.
-                            {
-                                let mut pool = shared_worker_pool_ref
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                pool.clear();
-                                pool.shrink_to_fit();
-                            }
                             let verified = split_results
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -8335,15 +8326,7 @@ impl Analyzer {
                         is_priority_worker,
                         priority_mode.then_some(priority_worker_active),
                     );
-                    let scratch_cap = if is_priority_worker {
-                        half_threads
-                    } else {
-                        my_worker_threads
-                    };
-                    let mut reuse = WorkerReuse {
-                        prev_analyzer: None,
-                        scratch_pool: Mutex::new(Vec::with_capacity(scratch_cap)),
-                    };
+                    let mut reuse = WorkerReuse { recycled: None };
                     let mut first_plan = if is_priority_worker {
                         priority_plan
                             .lock()
@@ -8390,7 +8373,7 @@ impl Analyzer {
                                     && let Some(probed) = probe_empty_gap(
                                         &mut reader,
                                         &worker_bands,
-                                        &reuse.scratch_pool,
+                                        shared_worker_pool_ref,
                                         plan.from,
                                         trial.0,
                                         min_start,
@@ -8435,7 +8418,7 @@ impl Analyzer {
                                             if witness_check_frame_non_empty(
                                                 &mut reader,
                                                 &worker_bands,
-                                                &reuse.scratch_pool,
+                                                shared_worker_pool_ref,
                                                 mid,
                                                 &mut local_presence,
                                             ) {
@@ -8505,9 +8488,6 @@ impl Analyzer {
                                 } else {
                                     Arc::clone(shared_bands_ref)
                                 };
-                                if let Some(prev) = reuse.prev_analyzer.as_mut() {
-                                    prev.bands = Arc::clone(&normal_bands);
-                                }
                                 worker_bands.release_priority(normal_bands);
                                 priority_guard.release();
                             } else {
@@ -12287,8 +12267,8 @@ mod tests {
             .expect("prepare with upgraded 12t step_bands");
         assert_eq!(prep_upgraded.dual_items.len(), 12);
         assert!(
-            prep_upgraded.dual_items.iter().all(|item| item.5.is_some()),
-            "12 non-repeat frames with 12t step_bands must enable split_dual (lum_q_a = Some) even when self.bands is 1t!"
+            prep_upgraded.dual_items.iter().all(|item| item.5),
+            "12 non-repeat frames with 12t step_bands must enable split_dual even when self.bands is 1t!"
         );
         let entries_4: Vec<ReplayBatchEntry<'_>> = (0..4_u32)
             .map(|i| {
@@ -12320,7 +12300,7 @@ mod tests {
             .prepare_replay_batch(entries_4, 0, true, None)
             .expect("prepare with None step_bands");
         assert!(
-            prep_stale_1t.dual_items.iter().all(|item| item.5.is_none()),
+            prep_stale_1t.dual_items.iter().all(|item| !item.5),
             "1t self.bands with step_bands=None must keep split_dual disabled"
         );
 

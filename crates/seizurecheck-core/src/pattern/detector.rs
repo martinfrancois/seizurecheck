@@ -170,6 +170,19 @@ pub(crate) struct ReplayBatchWorkerScratch {
     pub(crate) replay: ReplayScratch,
 }
 
+impl ReplayBatchWorkerScratch {
+    /// Releases large cold fallback buffers while keeping hot photometry/witness/scan buffers warm.
+    pub(crate) fn trim_cold(&mut self) {
+        self.staging.chains = None;
+        self.staging.samples = Vec::new();
+        if self.staging.dot_rows.capacity() > 65_536 {
+            self.staging.dot_rows = Vec::new();
+        }
+        self.staging.witness_scratch = None;
+        self.replay.staging = None;
+    }
+}
+
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
 /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
 /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.

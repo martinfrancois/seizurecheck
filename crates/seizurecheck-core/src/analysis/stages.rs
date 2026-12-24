@@ -428,13 +428,6 @@ impl PhotometryStage {
         }
     }
 
-    /// Returns a uniquely owned `i16` luminance buffer to the spare pool.
-    pub(super) fn put_lum_q_buffer(&mut self, buffer: Vec<i16>) {
-        if self.lum_q_spares.len() < 64 && buffer.len() == self.luminance.pixels() {
-            self.lum_q_spares.push(buffer);
-        }
-    }
-
     /// Recycles either an exact `u32` plane or a quantized `i16` plane back into its pool.
     pub(super) fn recycle_bound_plane(&mut self, plane: crate::pattern::BoundPlane) {
         match plane {

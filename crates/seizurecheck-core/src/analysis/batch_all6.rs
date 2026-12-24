@@ -7004,6 +7004,16 @@ impl Analyzer {
                         .is_exceeded(hist_totals[fail_runs - 1], frame_px);
                     if over_limit {
                         red_overlap = reduced_frames[f].red_overlap[bpos];
+                        let wo_lb = active_fail.saturating_sub(paused_ub);
+                        let wo_proven_over = newest_pause < fp.window_from
+                            || rule
+                                .rule_set
+                                .luminance_flash
+                                .area
+                                .is_exceeded(wo_lb, frame_px);
+                        if !wo_proven_over {
+                            sim_tier_needs_since[ft_idx] = true;
+                        }
                     } else {
                         sim_tier_needs_since[ft_idx] = true;
                     }
