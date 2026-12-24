@@ -87,7 +87,8 @@ impl NoVerdict {
     pub(crate) fn decoding(path: &Path, error: &PresentationDecodeError) -> Self {
         let is_about_the_content = match error {
             PresentationDecodeError::Decode(error) => error.is_about_the_content(),
-            PresentationDecodeError::UnprovedSource(_) => true,
+            PresentationDecodeError::UnprovedSource(_)
+            | PresentationDecodeError::TurnsProgressive => true,
             PresentationDecodeError::AlreadyReadSource { .. }
             | PresentationDecodeError::Prepare(_) => false,
         };
@@ -236,6 +237,7 @@ mod tests {
                 PresentationDecodeError::Decode(DecodeError::Interrupted { message: message() }),
                 EXIT_UNFINISHED,
             ),
+            (PresentationDecodeError::TurnsProgressive, EXIT_REFUSED),
             (
                 PresentationDecodeError::AlreadyReadSource { picture: 3 },
                 EXIT_UNFINISHED,

@@ -22,8 +22,6 @@ pub struct ColourPart {
 pub(crate) struct PictureColours {
     /// The colours of the first picture.
     first: ColourDescription,
-    /// The first ones that differ from those.
-    other: Option<ColourDescription>,
     /// The colours of the picture read last.
     current: ColourDescription,
     /// The colours the frames are given in.
@@ -32,8 +30,6 @@ pub(crate) struct PictureColours {
     /// One for each description that differs from that of the frames.
     conversions: Vec<ColourConversion>,
     parts: Vec<ColourPart>,
-    /// Whether a picture or the stream is interlaced.
-    interlaced: bool,
 }
 
 impl PictureColours {
@@ -44,13 +40,11 @@ impl PictureColours {
     ) -> Self {
         Self {
             first,
-            other: None,
             current: first,
             frames,
             bit_depth,
             conversions: Vec::new(),
             parts: Vec::new(),
-            interlaced: false,
         }
     }
 
@@ -73,29 +67,9 @@ impl PictureColours {
     pub(crate) fn take(
         &mut self,
         colour: ColourDescription,
-        interlaced: bool,
         position: Position,
     ) -> Result<(), DecodeError> {
         self.current = colour;
-        self.interlaced |= interlaced;
-        if colour != self.first {
-            self.other.get_or_insert(colour);
-        }
-        // The two fields of an interlaced picture share their rows with each other, and the way the
-        // fields are measured on their own knows one description.
-        if let (Some(other), true) = (self.other, self.interlaced) {
-            let elsewhere = if colour == self.first {
-                other
-            } else {
-                self.first
-            };
-            return Err(DecodeError::Differs {
-                position,
-                property: "the colour description of interlaced video",
-                here: colour.to_string(),
-                elsewhere: elsewhere.to_string(),
-            });
-        }
         let known = |conversion: &ColourConversion| conversion.from() == colour;
         if colour != self.frames && !self.conversions.iter().any(known) {
             // Each description is measured with the others written in it, so both ways are needed.
@@ -118,12 +92,12 @@ impl PictureColours {
         }
     }
 
-    /// `frame`, the picture taken last, in the colours of the frames.
+    /// `frame`, a picture taken before, in the colours of the frames.
     pub(crate) fn as_the_frames(&self, frame: Frame) -> Frame {
         match self
             .conversions
             .iter()
-            .find(|conversion| conversion.from() == self.current)
+            .find(|conversion| conversion.from() == frame.format().colour)
         {
             Some(conversion) => conversion.convert(&frame),
             None => frame,
@@ -194,8 +168,8 @@ mod tests {
     /// What the error for `then` after `first` names, or `None` where the two are measured together.
     fn refused(first: ColourDescription, then: ColourDescription) -> Option<&'static str> {
         let mut colours = colours(first);
-        colours.take(first, false, HERE).expect("the first picture");
-        match colours.take(then, false, HERE) {
+        colours.take(first, HERE).expect("the first picture");
+        match colours.take(then, HERE) {
             Ok(()) => None,
             Err(DecodeError::Changed { property, .. }) => Some(property),
             Err(other) => panic!("{other:?}"),
@@ -226,34 +200,5 @@ mod tests {
             ..HD
         };
         assert_eq!(refused(HD, rgb), Some("the matrix"));
-    }
-
-    #[test]
-    fn colours_that_change_in_interlaced_video_are_refused() {
-        let differs = |result| {
-            matches!(
-                result,
-                Err(DecodeError::Differs {
-                    property: "the colour description of interlaced video",
-                    ..
-                })
-            )
-        };
-        // Interlaced pictures from the start, from the change on, and only once the colours are back.
-        for interlaced in [
-            [true, true, true],
-            [false, true, true],
-            [false, false, true],
-        ] {
-            let mut colours = colours(HD);
-            let results: Vec<bool> = [HD, SD, HD]
-                .into_iter()
-                .zip(interlaced)
-                .map(|(colour, interlaced)| differs(colours.take(colour, interlaced, HERE)))
-                .collect();
-            assert_eq!(results, [false, interlaced[1], true], "{interlaced:?}");
-        }
-        let mut colours = colours(HD);
-        assert!((0..3).all(|_| colours.take(HD, true, HERE).is_ok()));
     }
 }

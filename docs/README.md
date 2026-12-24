@@ -405,7 +405,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   the report names flashes on an object that moves across the picture, and on interlaced files
   flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364, ADR 0463,
   ADR 0465 and ADR 0630
-- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425, ADR 0426, ADR 0623 and ADR 0624
+- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425, ADR 0426, ADR 0622, ADR 0623 and ADR 0624
 - [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
   times give the fields of a program stream their times in display order
 - [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): an interlaced
@@ -783,15 +783,18 @@ Platform, language and decoding:
   ADR 0440, ADR 0562 and ADR 0617
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one;
-  narrowed by ADR 0613 and ADR 0614
+  narrowed by ADR 0613, ADR 0614 and ADR 0622
 - [ADR 0613](adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md): where
   the shape of the picture changes too, the frames have the shape of the screen; WCAG and Trace get each
   picture with black beside it, the other rule sets get it stretched; narrows ADR 0563;
-  narrowed by ADR 0614
+  narrowed by ADR 0614 and ADR 0622
 - [ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md): a video whose
   colour tags change is analysed once in each colour description, with the other pictures converted to it, and a
   failure counts where it reaches a part stored in that description; narrows ADR 0192, ADR 0196,
-  ADR 0563 and ADR 0613
+  ADR 0563 and ADR 0613; narrowed by ADR 0622
+- [ADR 0622](adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md): where
+  the pictures of interlaced video change their size, shape or colours, the frames are enlarged woven, and each
+  field after it is taken out of the stored picture; narrows ADR 0264, ADR 0563, ADR 0613 and ADR 0614
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
   that states no colours, such as a lossy WebP or an AVIF, is read as sRGB and not as television
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries

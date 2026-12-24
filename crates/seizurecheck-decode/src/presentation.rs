@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use crate::pixel_shape;
+use crate::video_file::StoredSize;
 use crate::{
     ColourPart, DecodeError, DisplayMatrix, Notes, Orientation, Rational, Unproved, VideoFile,
     VideoInfo,
@@ -87,6 +88,8 @@ pub enum PresentationDecodeError {
         /// Ordinal of the next source picture, counted from the file's beginning.
         picture: u64,
     },
+    /// A picture that the decoder marks as progressive comes after one that it marks as interlaced.
+    TurnsProgressive,
     /// The core adapter refused the requested reconstruction.
     Prepare(PresentationError),
 }
@@ -103,6 +106,10 @@ impl fmt::Display for PresentationDecodeError {
                 formatter,
                 "cannot prepare presentation \"spatial-bob-repeat\": the source has already yielded {picture} pictures; open it again before selecting field presentation"
             ),
+            Self::TurnsProgressive => formatter.write_str(
+                "a progressive picture comes after the interlaced ones, and the field model measures \
+                 interlaced pictures alone",
+            ),
             Self::Prepare(error) => error.fmt(formatter),
         }
     }
@@ -113,14 +120,16 @@ impl std::error::Error for PresentationDecodeError {
         match self {
             Self::Decode(error) => error.source(),
             Self::Prepare(error) => error.source(),
-            Self::UnprovedSource(_) | Self::AlreadyReadSource { .. } => None,
+            Self::UnprovedSource(_) | Self::AlreadyReadSource { .. } | Self::TurnsProgressive => {
+                None
+            }
         }
     }
 }
 
-/// Decoding followed by the explicitly selected presentation model, with every frame then
-/// stretched to square pixels as the file's pixel shape asks and turned and mirrored as its
-/// display matrix asks.
+/// Decoding followed by the explicitly selected presentation model, with the fields of a picture of
+/// another size then enlarged each on its own, and every frame stretched to square pixels as the file's
+/// pixel shape asks and turned and mirrored as its display matrix asks.
 ///
 /// This iterator is also used for still replay. It retains at most one prepared source picture.
 pub struct PresentedVideo {
@@ -135,6 +144,10 @@ pub struct PresentedVideo {
     presentation: Presentation,
     adapter: SpatialBobRepeat,
     pending: VecDeque<PresentationSample>,
+    /// The size the picture of the pending samples is stored in.
+    stored: Option<StoredSize>,
+    /// Whether the decoder marks that picture as interlaced.
+    interlaced: bool,
     /// The snapshot with the formats of the stored pictures, before [`Self::shown`].
     state: Option<PresentationState>,
     end: Option<Timestamp>,
@@ -181,6 +194,8 @@ impl PresentedVideo {
             presentation,
             adapter: SpatialBobRepeat::default(),
             pending: VecDeque::new(),
+            stored: None,
+            interlaced: false,
             state: None,
             end: None,
             failed: false,
@@ -206,16 +221,58 @@ impl PresentedVideo {
         self.video.container_field_order
     }
 
-    /// Decoder notes through the last source picture read.
+    /// Decoder notes through the last source picture read, at times on the clock of the frames this
+    /// iterator gives.
     #[must_use]
     pub fn notes(&self) -> Notes {
-        self.video.notes()
+        let mut notes = self.video.notes();
+        let ends = [
+            notes
+                .placed_frames
+                .as_mut()
+                .map(|frames| [&mut frames.first, &mut frames.last]),
+            notes
+                .enlarged_frames
+                .as_mut()
+                .map(|frames| [&mut frames.first, &mut frames.last]),
+            notes
+                .empty_frame_slots
+                .as_mut()
+                .map(|slots| [&mut slots.first, &mut slots.last]),
+            notes
+                .dropped_pictures
+                .as_mut()
+                .map(|pictures| [&mut pictures.first, &mut pictures.last]),
+        ];
+        let others = [&mut notes.first_pass_end, &mut notes.start_left_out_length];
+        let times = ends.into_iter().flatten().flatten();
+        for time in times.chain(others.into_iter().flatten()) {
+            *time = self.on_the_clock_of_the_frames(*time);
+        }
+        notes
     }
 
-    /// The parts of the video with one colour description each, as [`VideoFile::colour_parts`].
+    /// A time of the video on the clock of the frames this iterator gives. Where a picture lasts an odd
+    /// number of ticks, a tick of its fields is half as long.
+    fn on_the_clock_of_the_frames(&self, time: Timestamp) -> Timestamp {
+        match self.end.map(|end| end.time_base) {
+            Some(time_base) if time_base != time.time_base => Timestamp {
+                pts: time.pts.saturating_mul(2),
+                time_base,
+            },
+            _ => time,
+        }
+    }
+
+    /// The parts of the video with one colour description each, as [`VideoFile::colour_parts`], at
+    /// times on the clock of the frames this iterator gives.
     #[must_use]
-    pub fn colour_parts(&self) -> &[ColourPart] {
-        self.video.colour_parts()
+    pub fn colour_parts(&self) -> Vec<ColourPart> {
+        let on_the_clock = |part: &ColourPart| ColourPart {
+            first: self.on_the_clock_of_the_frames(part.first),
+            ..*part
+        };
+        self.video.colour_parts().iter().map(on_the_clock).collect()
     }
 
     /// Snapshot through the last emitted sample, absent for stored-picture measurement. Its
@@ -241,7 +298,7 @@ impl PresentedVideo {
 
     fn advance(&mut self) -> Result<Option<Frame>, PresentationDecodeError> {
         if self.pending.is_empty() {
-            let Some(picture) = self.video.next_picture_with(|error, source| {
+            let Some(picture) = self.video.next_as_stored(|error, source| {
                 // A missing or wrapped PES time can stop both clocks in the field
                 // pass. Keep the MPEG evidence before the file closes.
                 if matches!(
@@ -265,10 +322,15 @@ impl PresentedVideo {
                     picture: picture.index,
                 });
             }
+            // What else the picture lacks, such as a proof of its times, says less.
+            if self.interlaced && !picture.flags.interlaced {
+                return Err(PresentationDecodeError::TurnsProgressive);
+            }
             let metadata = picture
                 .presentation_metadata
                 .map_err(PresentationDecodeError::UnprovedSource)?;
-            let source_format = *picture.frame.format();
+            self.interlaced = picture.flags.interlaced;
+            self.stored = Some(picture.stored);
             let prepared = self
                 .adapter
                 .prepare(&SourcePicture {
@@ -278,9 +340,13 @@ impl PresentedVideo {
                 .map_err(PresentationDecodeError::Prepare)?;
             if self.state.is_none() {
                 let first = &prepared[0];
+                let source_format = self.video.info().format;
                 self.state = Some(PresentationState {
                     source_format,
-                    analysis_format: *first.frame().format(),
+                    analysis_format: FrameFormat {
+                        field_order: first.frame().format().field_order,
+                        ..source_format
+                    },
                     field_order: metadata.field_order,
                     in_coded_order: matches!(
                         self.video.info().codec.as_str(),
@@ -310,7 +376,10 @@ impl PresentedVideo {
             .expect("a prepared picture establishes its state");
         state.samples = sample.origin().sample + 1;
         state.source_pictures = sample.origin().picture + 1;
-        Ok(Some(sample.into_frame()))
+        let stored = self
+            .stored
+            .expect("a prepared picture was stored in some size");
+        Ok(Some(self.video.as_the_frames(sample.into_frame(), stored)))
     }
 }
 

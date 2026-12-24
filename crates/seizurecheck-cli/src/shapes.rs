@@ -103,7 +103,7 @@ impl Frames {
 }
 
 /// Rule sets that measure the same frames, and how the file is read into those.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reading {
     pub(crate) rule_sets: Vec<RuleSet>,
     pub(crate) options: Options,

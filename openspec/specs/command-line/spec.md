@@ -1521,6 +1521,33 @@ only. Refer to ADR 0364 (`docs/adr/0364-an-interlaced-file-is-measured-as-frames
 - **AND** "Note" says where the fields stopped and why, and "Not checked" names flashes between
   the two fields of an interlaced frame
 
+### Requirement: The fields of pictures that change are measured across the change
+
+The command SHALL measure the fields of an interlaced video on, where its pictures change their size, their
+shape or their colours, and SHALL read the fields in each way in which it reads the frames. All these readings
+SHALL find the same fields, or there is no verdict. The fields SHALL end where the field order changes. The record
+is ADR 0622 (`docs/adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md`).
+
+#### Scenario: A flash between the fields across the change
+
+- **WHEN** the last four fields of interlaced BT.601 pictures of 64 by 64 pixels are in turn grey and black, and so
+  are the first four of BT.709 ones of 96 by 96 that follow
+- **THEN** every rule set gives a fail for a flash found in the fields, which neither part gets on its own
+
+#### Scenario: A flash between the fields of one part
+
+- **WHEN** the fields of one part are in turn in a red and in another colour for a second, and larger black pictures,
+  other colours or another shape come before or after it
+- **AND** more than a second of still pictures lies before a change of the colours, where the part has no flash in its
+  own colours and one in those after the change
+- **THEN** each rule set gives the verdict it gives for that part on its own
+
+#### Scenario: Progressive pictures follow
+
+- **WHEN** larger progressive pictures follow a second of such fields
+- **THEN** the frames are measured to the end, and the rule sets give a fail for the flash found in the fields
+- **AND** the report says that the fields were measured up to 1 s and that a progressive picture follows
+
 ### Requirement: The summary names the measurement of each failure
 
 For a file measured as frames and as fields, each failure the summary shows SHALL say after its
@@ -2363,8 +2390,8 @@ verdict, there SHALL be none for any rule set. A file of one shape SHALL be read
 
 #### Scenario: Another reason to refuse the file
 
-- **WHEN** something that frames of another size do not settle comes with the change of the shape, such as pictures
-  that are interlaced
+- **WHEN** something that frames of another size do not settle comes with the change of the shape, such as a
+  picture header that states pixels that are not square
 - **THEN** there is no verdict for any rule set, the message names that reason, and no report is written
 
 #### Scenario: A screen given by its diagonal

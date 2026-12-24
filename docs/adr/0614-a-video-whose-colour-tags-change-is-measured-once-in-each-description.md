@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A video whose colour tags change is measured once in each description
 
+Narrowed by [ADR 0622](0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md),
+which gives interlaced video a verdict.
+
 ## Context and Problem Statement
 
 A recording that joins SD and HD programmes changes its colour tags partway, from BT.601 to BT.709 or back. So

@@ -5027,7 +5027,7 @@ another shape fill the frames, it SHALL end at any other change of the size. The
 
 - **WHEN** interlaced pictures of 64 by 64 pixels come before ones of 96 by 96, or the track of progressive
   ones states a field order
-- **THEN** decoding ends with an error that names both sizes, also where the size is given
+- **THEN** a second reading at the larger size yields every frame, enlarged as a progressive one is
 
 #### Scenario: A video without colour tags goes from SD to HD
 
@@ -5048,14 +5048,14 @@ another shape fill the frames, it SHALL end at any other change of the size. The
 
 #### Scenario: A reason to refuse the file comes before the size changes
 
-- **WHEN** eight pictures of one size, of which the last four are interlaced or have another pixel shape than
-  the first four, come before smaller ones
+- **WHEN** eight pictures of one size, of which the last four have another pixel shape than the first four,
+  come before smaller ones
 - **THEN** eight frames are yielded and then an error that says why
 
 #### Scenario: Another reason to refuse the file where the shape changes
 
-- **WHEN** the shape changes after pictures of the first size that are interlaced or state in their headers that
-  their pixels are not square
+- **WHEN** the shape changes after pictures of the first size that state in their headers that their pixels are
+  not square
 - **THEN** the error names that reason and not the shape
 
 ### Requirement: Repeated rows and columns keep the share of single ones
@@ -5112,8 +5112,7 @@ same frames at the same times. The record is ADR 0613.
 The decoder SHALL give every frame in the colours of the first picture, or in ones the caller names. It SHALL
 convert a picture stored in others, keep the light of each pixel, and name the parts of the video. It SHALL end
 with an error where the transfer function changes, the primaries change outside SDR video, the matrix cannot be
-converted, the video is interlaced, or the tags change in another codec than H.264, HEVC, AV1 and MPEG-4 Part 2.
-The record is ADR 0614.
+converted, or the tags change in another codec than H.264, HEVC, AV1 and MPEG-4 Part 2. The record is ADR 0614.
 
 #### Scenario: A video in two colour descriptions
 
@@ -5135,4 +5134,4 @@ The record is ADR 0614.
 #### Scenario: Interlaced video
 
 - **WHEN** the colour tags of an interlaced video change
-- **THEN** decoding ends with an error that names both descriptions
+- **THEN** every frame is yielded in the colours of the first picture

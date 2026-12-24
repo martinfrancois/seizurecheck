@@ -2556,28 +2556,18 @@ fn a_shape_whose_frames_do_not_fit_in_memory_gets_no_verdict() {
 #[test]
 fn a_shape_that_changes_with_another_reason_to_refuse_the_file_gets_no_verdict() {
     let directory = scratch("a_shape_that_changes_with_another_reason_to_refuse_the_file");
-    for (name, reason) in [
-        (
-            "h264-interlaced-pictures-before-another-shape.h264",
-            "the picture size of interlaced video",
-        ),
-        (
-            "mjpeg-pixel-shape-before-another-shape.mkv",
-            "states in its header that its pixels are not square",
-        ),
-    ] {
-        let report = directory.join(format!("{name}.json"));
-        let output = seizurecheck([
-            "--json".as_ref(),
-            report.as_os_str(),
-            "--no-html".as_ref(),
-            fixture(name).as_os_str(),
-        ]);
-        assert_refused(&output);
-        let message = stderr(&output);
-        assert!(message.contains(reason), "{name}: {message}");
-        assert!(!report.exists(), "{name}");
-    }
+    let report = directory.join("report.json");
+    let output = seizurecheck([
+        "--json".as_ref(),
+        report.as_os_str(),
+        "--no-html".as_ref(),
+        fixture("mjpeg-pixel-shape-before-another-shape.mkv").as_os_str(),
+    ]);
+    assert_refused(&output);
+    let message = stderr(&output);
+    let reason = "states in its header that its pixels are not square";
+    assert!(message.contains(reason), "{message}");
+    assert!(!report.exists());
 }
 
 /// The height decides the colours of a video without tags, so this one changes its shape and its colours at the
@@ -2667,20 +2657,6 @@ fn a_larger_picture_after_a_time_range_does_not_count() {
         assert_eq!(report["video"]["width"], size.0, "to {to}");
         assert_eq!(report["video"]["height"], size.1, "to {to}");
     }
-}
-
-#[test]
-fn interlaced_video_whose_picture_size_changes_gets_no_verdict() {
-    let output = seizurecheck([fixture("h264-interlaced-picture-grows-partway.h264").as_os_str()]);
-    assert_refused(&output);
-    let message = stderr(&output);
-    assert!(
-        message.contains(
-            "the picture size of interlaced video changes within the video: it is 64 by 64 in one \
-             picture and 96 by 96 at frame 5"
-        ),
-        "{message}"
-    );
 }
 
 #[test]

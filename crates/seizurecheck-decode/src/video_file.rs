@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use seizurecheck_core::colour::{ColourDescription, Transfer};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
+use seizurecheck_core::presentation::PictureMetadata;
 
 use crate::apng::{self, Delays, Timing};
 use crate::colour::{self, Medium, Tags};
@@ -130,8 +131,8 @@ impl Default for Options {
 }
 
 /// The size of a picture in stored pixels, and their shape when the file states it.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct StoredSize {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct StoredSize {
     width: u32,
     height: u32,
     pixel_shape: Option<Rational>,
@@ -187,8 +188,6 @@ impl fmt::Display for StoredSize {
 /// What keeps pictures from being enlarged or measured beside enlarged ones.
 #[derive(Clone, Copy)]
 enum Obstacle {
-    /// A picture or the stream is interlaced.
-    Interlaced,
     /// A picture has another shape than the frames.
     Shape(StoredSize),
     /// A picture has a pixel shape too far from square.
@@ -296,7 +295,7 @@ pub struct VideoFile {
     clock: Clock,
     /// `None` after the last frame or an error.
     source: Option<Source>,
-    /// The frame decoded while opening.
+    /// The picture decoded while opening, with a frame as it is stored.
     first: Option<DecodedPicture>,
     /// Ordinal of the next raw picture, across animated-image passes too.
     decoded_pictures: u64,
@@ -916,11 +915,6 @@ impl VideoFile {
         stored: StoredSize,
         frames: StoredSize,
     ) -> Option<Obstacle> {
-        // Enlarging a woven picture would mix the lines of its two fields, and with them the light
-        // of two moments.
-        if self.is_interlaced(facts) {
-            return Some(Obstacle::Interlaced);
-        }
         if facts.pixel_shape == PixelShape::InAPictureHeader {
             return Some(Obstacle::ShapeInAPictureHeader);
         }
@@ -937,7 +931,6 @@ impl VideoFile {
     fn refused(&self, obstacle: Obstacle, stored: StoredSize, elsewhere: String) -> DecodeError {
         let position = self.here();
         let (property, elsewhere) = match obstacle {
-            Obstacle::Interlaced => ("the picture size of interlaced video", elsewhere),
             Obstacle::Shape(shape) => {
                 return DecodeError::ShapeChanges {
                     position,
@@ -971,14 +964,6 @@ impl VideoFile {
         }
     }
 
-    /// Whether a picture, the first picture or the stream is interlaced.
-    fn is_interlaced(&self, facts: &FrameFacts) -> bool {
-        let interlaced = |order| order != FieldOrder::Progressive;
-        interlaced(self.info.format.field_order)
-            || interlaced(field_order(facts))
-            || self.info.stated_field_order.is_some_and(interlaced)
-    }
-
     /// Fails when a picture is stored in colours that can't be measured among those of the others.
     fn check_colours(&mut self, facts: &FrameFacts) -> Result<(), DecodeError> {
         let fixed = &self.fixed;
@@ -987,8 +972,7 @@ impl VideoFile {
         } else {
             self.colours_of(facts)?
         };
-        let (interlaced, position) = (self.is_interlaced(facts), self.here());
-        self.colours.take(colour, interlaced, position)
+        self.colours.take(colour, self.here())
     }
 
     /// The colours of a picture whose tags or height differ from those of the first.
@@ -1066,16 +1050,21 @@ impl VideoFile {
         })
     }
 
-    /// A picture as a frame of the size all frames have.
-    fn sized(
+    /// A picture as a frame of its own size, in the colours it is stored in.
+    fn as_stored(
         &self,
         picture: &Picture,
         position: Position,
         timestamp: Timestamp,
     ) -> Result<(Frame, bool), DecodeError> {
         let facts = picture.facts();
-        let format = self.info.format;
         let colour = self.colours.current();
+        let format = FrameFormat {
+            width: facts.width,
+            height: facts.height,
+            colour,
+            ..self.info.format
+        };
         let reading = Reading {
             size: side_lengths(StoredSize::of(facts), position)?,
             grey_is_rgb: colour::grey_is_rgb(self.fixed.plan.components(), colour),
@@ -1085,33 +1074,63 @@ impl VideoFile {
             .fixed
             .plan
             .read(picture, reading, self.plane_pool.as_ref())?;
-        let stored = FrameFormat {
-            width: facts.width,
-            height: facts.height,
-            ..format
-        };
-        let frame = Frame::new(FrameFormat { colour, ..stored }, timestamp, read.pixels)
+        let frame = Frame::new(format, timestamp, read.pixels)
             .map_err(|error| DecodeError::Frame { position, error })?;
-        let frame = self.colours.as_the_frames(frame);
+        Ok((frame, read.transparent))
+    }
+
+    /// The size a picture of the size `stored` gets, and that of the frames around it.
+    fn size_among_the_frames(&self, stored: StoredSize) -> (PictureSize, PictureSize) {
         let frames = PictureSize {
-            width: format.width,
-            height: format.height,
+            width: self.info.format.width,
+            height: self.info.format.height,
         };
-        let size = match (self.options.other_shapes, StoredSize::of(facts).square()) {
+        let size = match (self.options.other_shapes, stored.square()) {
             (OtherShapes::Fitted, Some(size)) => size.fitted_into(frames),
             _ => frames,
         };
-        let frame = if stored == format && size == frames {
+        (size, frames)
+    }
+
+    /// `frame`, a picture of the size `stored` or one of its fields, with the size and the colours that
+    /// all frames have. A field comes here on its own, because repeating rows of a woven picture would
+    /// give them to the other field. Why:
+    /// `docs/adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md`.
+    pub(crate) fn as_the_frames(&self, frame: Frame, stored: StoredSize) -> Frame {
+        let format = FrameFormat {
+            field_order: frame.format().field_order,
+            ..self.info.format
+        };
+        let frame = self.colours.as_the_frames(frame);
+        let (size, frames) = self.size_among_the_frames(stored);
+        let frame = if *frame.format() == format && size == frames {
             frame
         } else {
             Orientation::AS_STORED.show_square(&frame, (size.width, size.height))
         };
-        let frame = if size == frames {
+        if size == frames {
             frame
         } else {
             in_black(&frame, format)
-        };
-        Ok((frame, read.transparent))
+        }
+    }
+
+    /// `picture` with a frame like all others.
+    fn like_the_others(&self, picture: DecodedPicture) -> DecodedPicture {
+        let (size, frames) = self.size_among_the_frames(picture.stored);
+        let is_like_them = *picture.frame.format() == self.info.format && size == frames;
+        let frame = self.as_the_frames(picture.frame, picture.stored);
+        DecodedPicture {
+            // Repeated rows and columns no longer say which field they are of.
+            presentation_metadata: picture
+                .presentation_metadata
+                .map(|metadata| PictureMetadata {
+                    known_row_parity: metadata.known_row_parity && is_like_them,
+                    ..metadata
+                }),
+            frame,
+            ..picture
+        }
     }
 
     /// Notes a frame whose picture was stored in another size than the frames: whether its pixels were
@@ -1140,8 +1159,8 @@ impl VideoFile {
         });
     }
 
-    /// Turns a decoded picture into a frame. `None` means the picture starts after the end of
-    /// the loop tail.
+    /// Turns a decoded picture into a frame [as it is stored](Self::as_stored). `None` means the picture
+    /// starts after the end of the loop tail.
     fn frame(
         &mut self,
         picture: &Picture,
@@ -1193,7 +1212,7 @@ impl VideoFile {
             self.decoded_pictures += 1;
             return Ok(None);
         }
-        let (frame, transparent) = self.sized(picture, position, timestamp)?;
+        let (frame, transparent) = self.as_stored(picture, position, timestamp)?;
         self.note_enlarged(facts, timestamp);
         self.notes.transparent_frames += u64::from(transparent);
         self.notes.frames_with_other_field_order +=
@@ -1221,6 +1240,7 @@ impl VideoFile {
         let decoded = DecodedPicture {
             index: self.decoded_pictures,
             frame,
+            stored: StoredSize::of(facts),
             flags: PictureFlags::of(facts),
             timing: PictureTiming {
                 decoder_pts: facts.pts,
@@ -1463,11 +1483,13 @@ impl VideoFile {
                     self.pass_frames -= 1;
                     self.decoded_pictures -= 1;
                     let held = self.frame(&held, false).ok()??;
+                    let held = self.as_the_frames(held.frame, held.stored);
                     self.first = Some(self.frame(&picture, false).ok()??);
-                    return Some(held.frame);
+                    return Some(held);
                 }
                 if pts == target.pts {
-                    return Some(self.frame(&picture, false).ok()??.frame);
+                    let picture = self.frame(&picture, false).ok()??;
+                    return Some(self.as_the_frames(picture.frame, picture.stored));
                 }
                 let clock_before = std::mem::replace(&mut self.clock, clock);
                 on_screen = (landing == Landing::OnScreenAt).then_some((picture, clock_before));
@@ -1487,10 +1509,13 @@ impl VideoFile {
     /// `flags` retains each picture's actual decoder flags. After an error, neither method
     /// yields another picture. Decoder facts alone do not establish presentation admission.
     pub fn next_picture(&mut self) -> Option<Result<DecodedPicture, DecodeError>> {
-        self.next_picture_with(|error, _| error)
+        let picture = self.next_as_stored(|error, _| error)?;
+        Some(picture.map(|picture| self.like_the_others(picture)))
     }
 
-    pub(crate) fn next_picture_with<E>(
+    /// Reads the next picture with a frame of its own size and colours, for
+    /// [`Self::as_the_frames`].
+    pub(crate) fn next_as_stored<E>(
         &mut self,
         on_error: impl FnOnce(DecodeError, Option<&Source>) -> E,
     ) -> Option<Result<DecodedPicture, E>> {
@@ -1524,8 +1549,8 @@ impl std::iter::FusedIterator for VideoFile {}
 mod tests {
     use seizurecheck_core::frame::{TimeBase, Timestamp};
 
-    use super::{StoredSize, whole_frames};
-    use crate::Rational;
+    use super::{StoredSize, VideoFile, whole_frames};
+    use crate::{Options, Rational};
 
     #[test]
     fn a_length_is_a_number_of_frames_give_or_take_a_tick() {
@@ -1564,5 +1589,23 @@ mod tests {
         assert_eq!(square(1280, 720, 1, 1), Some((1280, 720)));
         assert_eq!(square(100, 100, 4, 1), Some((400, 100)));
         assert_eq!(square(100, 100, 5, 1), None);
+    }
+
+    /// The rows of an enlarged woven picture no longer say which field they are of.
+    #[test]
+    fn an_enlarged_picture_has_no_known_rows_of_its_fields() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/media/h264-interlaced-field-colours-shrink.ts"
+        );
+        let mut video = VideoFile::open_with_source_clock(path, &Options::default(), true)
+            .expect("the video opens");
+        let known: Vec<bool> = std::iter::from_fn(|| video.next_picture())
+            .map(|picture| {
+                let metadata = picture.expect("a picture").presentation_metadata;
+                metadata.expect("a proven picture").known_row_parity
+            })
+            .collect();
+        assert_eq!(known, [true, true, false, false]);
     }
 }
