@@ -5,7 +5,9 @@
 //! only when the header has a video signal type, and the primaries, the transfer function and
 //! the matrix only when it states them (`mpeg4_decode_visual_object` in
 //! `libavcodec/mpeg4videodec.c`). A frame takes its tags from the context, so a frame whose header
-//! states no colours, or that has no header before it, carries those of another header. Why:
+//! states no colours, or that has no header before it, carries those of another header. FFmpeg reads a
+//! packet up to its first picture (`ff_mpeg4_parse_picture_header`), so it passes over a header after one,
+//! unless the packet holds packed B-frames. Why:
 //! `docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
 
 use crate::colour_descriptions::{self, Description, Descriptions, Headers, Mixed};
@@ -62,6 +64,7 @@ impl ColourDescriptions {
     /// Takes the headers among the units of some bytes, which follow start codes.
     fn units(&mut self, data: &[u8]) {
         let mut rest = data;
+        let mut after_a_picture = false;
         while let Some(at) = rest.windows(3).position(|window| window == [0, 0, 1]) {
             let Some((&code, after)) = rest[at + 3..].split_first() else {
                 return;
@@ -78,14 +81,22 @@ impl ColourDescriptions {
                     }
                 }
                 VISUAL_OBJECT if !self.studio => {
-                    if let Some(description) = visual_object(&mut Bits::new(after)) {
-                        self.descriptions.take(description);
+                    match visual_object(&mut Bits::new(after)) {
+                        // Another decoder can read this header, and FFmpeg passes it over.
+                        Some(description) if after_a_picture => {
+                            self.descriptions.take_and_require_alike(description);
+                        }
+                        Some(description) => self.descriptions.take(description),
+                        None => {}
                     }
                 }
                 // A frame before any header takes the tags the context holds, which may come
                 // from a later header.
-                PICTURE if self.descriptions.is_empty() => {
-                    self.descriptions.take(Description::None);
+                PICTURE => {
+                    after_a_picture = true;
+                    if self.descriptions.is_empty() {
+                        self.descriptions.take(Description::None);
+                    }
                 }
                 _ => {}
             }
@@ -256,6 +267,22 @@ mod tests {
              ways (none, then narrow range, primaries 1, transfer function 1, matrix 1), and \
              FFmpeg can give a frame the colour tags of another header than its own"
         );
+    }
+
+    #[test]
+    fn a_header_after_a_picture_of_its_packet_has_to_describe_the_colours_alike() {
+        const BT601: &str = "0001 1 101 0 1 00000110 00000110 00000110";
+        let configuration = visual_object_header(BT709);
+        for (packet, read) in [
+            ([visual_object_header(BT601), A_PICTURE.to_vec()], true),
+            ([A_PICTURE.to_vec(), visual_object_header(BT709)], true),
+            ([A_PICTURE.to_vec(), visual_object_header(BT601)], false),
+        ] {
+            let mut descriptions = ColourDescriptions::new(&configuration);
+            assert_eq!(descriptions.packet(&A_PICTURE), Ok(()));
+            let packet = packet.concat();
+            assert_eq!(descriptions.packet(&packet).is_ok(), read, "{packet:02x?}");
+        }
     }
 
     #[test]

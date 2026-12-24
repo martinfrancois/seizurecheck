@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A video whose shape changes is measured in frames of the shape of the screen
 
+Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md),
+which gives a video whose shape and colours change a verdict.
+
 ## Context and Problem Statement
 
 A browser that records a window writes another picture size when the window is resized, and a phone does when it

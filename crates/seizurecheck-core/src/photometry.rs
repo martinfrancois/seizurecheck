@@ -600,6 +600,11 @@ pub(crate) fn reads_the_red_share_in_bt709(primaries: Primaries) -> bool {
     matches!(constants(primaries).red_share, RedShareLight::Bt709(_))
 }
 
+/// Linear R, G, B in `primaries` to CIE X, Y, Z, in units of 1/65,536.
+pub(crate) fn xyz_of(primaries: Primaries) -> [[u64; 3]; 3] {
+    constants(primaries).xyz
+}
+
 fn constants(primaries: Primaries) -> &'static PrimaryConstants {
     match primaries {
         Primaries::Bt709 => &BT709,

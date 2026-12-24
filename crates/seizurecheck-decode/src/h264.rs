@@ -157,9 +157,11 @@ struct Sequence {
     visible: Option<VisiblePicture>,
     /// Absent when this set cannot describe an interlaced frame for the field model.
     presentation: Option<Presentation>,
-    /// How the set describes the colours when FFmpeg made it up, which counts once a slice uses
-    /// the set. `None` for every other set, whose description counted when the set was read.
-    made_up: Option<Description>,
+    /// How the set describes the colours.
+    colours: Description,
+    /// Whether FFmpeg made up the set. Its description counts once a slice uses the set, and that
+    /// of every other set counts when the set is read.
+    made_up: bool,
 }
 
 /// What this reader takes from a picture parameter set.
@@ -657,13 +659,17 @@ impl FrameNumbers {
                     return;
                 };
                 self.rates.take(rate);
+                let sequence = sequence.map(|sequence| Sequence {
+                    colours,
+                    ..sequence
+                });
                 let sequence = match (sequence, &mut self.held_back) {
                     (Some(sequence), Some(held_back))
                         if origin == Origin::FirstConfiguration && made_up(unit).is_some() =>
                     {
                         held_back.push(colours);
                         Some(Sequence {
-                            made_up: Some(colours),
+                            made_up: true,
                             ..sequence
                         })
                     }
@@ -698,7 +704,7 @@ impl FrameNumbers {
     /// stream has replaced the set, and holds no made-up set back from here on.
     fn count_made_up_sets(&mut self) {
         for colours in self.held_back.take().unwrap_or_default() {
-            self.colours.take(colours);
+            self.colours.take_and_require_alike(colours);
         }
     }
 
@@ -747,9 +753,9 @@ impl FrameNumbers {
             }
             return Ok(());
         };
-        if let Some(colours) = sequence.made_up {
+        if sequence.made_up {
             // FFmpeg decodes this slice with a set it made up, whose colours the frame gets.
-            self.colours.take(colours);
+            self.colours.take_and_require_alike(sequence.colours);
         }
         let stated = (number, sequence.frame_number_bits, sequence.gaps_allowed);
         // FFmpeg leaves such a slice out before it looks for the start of a picture
@@ -1043,12 +1049,19 @@ impl FrameNumbers {
             ..
         } = self.pictures.get(&picture_set)?;
         // Keep reading frame numbers with FFmpeg's bound set. A decoder that resolves the
-        // same number at the slice can show different pixels. See ADR 0460.
-        if let Some(bound) = sequence.visible
-            && let Some(current) = self.sequences.get(&sequence_id).and_then(|set| set.visible)
-            && current != bound
-        {
-            self.conflicting_crop = true;
+        // same number at the slice can show different pixels, see ADR 0460, or the same pixels in
+        // other colours, see ADR 0614.
+        if let Some(&current) = self.sequences.get(&sequence_id) {
+            if let (Some(bound), Some(current)) = (sequence.visible, current.visible)
+                && current != bound
+            {
+                self.conflicting_crop = true;
+            }
+            if current.colours != sequence.colours {
+                for set in [sequence, current] {
+                    self.colours.take_and_require_alike(set.colours);
+                }
+            }
         }
         let number = bits.take(sequence.frame_number_bits)?;
         // Only interlace-capable sets carry presentation evidence. Their
@@ -1480,7 +1493,8 @@ fn sequence_fields(profile: u32, bits: &mut Bits) -> Option<(Sequence, u32)> {
             frames_only: None,
             visible: None,
             presentation: None,
-            made_up: None,
+            colours: Description::None,
+            made_up: false,
         },
         chroma,
     ))
@@ -2414,7 +2428,8 @@ pub(crate) mod tests {
             frames_only: None,
             visible: None,
             presentation: None,
-            made_up: None,
+            colours: Description::None,
+            made_up: false,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -2453,7 +2468,8 @@ pub(crate) mod tests {
             frames_only: None,
             visible: None,
             presentation: None,
-            made_up: None,
+            colours: Description::None,
+            made_up: false,
         };
         let taken = rest_of_set(set_444().put(0, 1), 2);
         assert_eq!(frame_fields(&taken), Some((0, Some(expected))));
@@ -2507,7 +2523,8 @@ pub(crate) mod tests {
             frames_only: None,
             visible: None,
             presentation: None,
-            made_up: None,
+            colours: Description::None,
+            made_up: false,
         };
         assert_eq!(frame_fields(&set.bytes()), Some((0, Some(expected))));
     }
@@ -2740,14 +2757,17 @@ pub(crate) mod tests {
     }
 
     fn bt709(vui: Writer) -> Writer {
-        before_colours(vui)
-            .put(1, 1)
-            .put(5, 3)
-            .put(0, 1)
-            .put(1, 1)
-            .put(1, 8)
-            .put(1, 8)
-            .put(1, 8)
+        narrow_with_numbers(vui, 1)
+    }
+
+    fn bt601(vui: Writer) -> Writer {
+        narrow_with_numbers(vui, 6)
+    }
+
+    /// The narrow range and one number for the primaries, the transfer function and the matrix.
+    fn narrow_with_numbers(vui: Writer, number: u32) -> Writer {
+        let vui = before_colours(vui).put(1, 1).put(5, 3).put(0, 1);
+        vui.put(1, 1).put(number, 8).put(number, 8).put(number, 8)
     }
 
     fn colours_of(set: &[u8]) -> Description {
@@ -3193,6 +3213,29 @@ pub(crate) mod tests {
         ] {
             numbers.packet(&with_start_codes(&units)).unwrap();
             assert_eq!(numbers.conflicting_crop(), conflict);
+        }
+    }
+
+    /// A picture parameter set keeps the sequence parameter set it was read with in FFmpeg, and another
+    /// decoder takes the latest one of that number.
+    #[test]
+    fn a_slice_has_the_colours_of_one_set_in_every_decoder() {
+        let hd = || described_set(0, Some(bt709));
+        let sd = || described_set(0, Some(bt601));
+        let idr = || slice(IDR, 0, 4);
+        for (units, alike) in [
+            (vec![sd(), picture_set(), idr()], true),
+            // No slice uses the new set.
+            (vec![sd()], true),
+            (vec![sd(), hd(), idr()], true),
+            // The old picture parameter set has the old colours in FFmpeg alone.
+            (vec![sd(), idr()], false),
+        ] {
+            let mut numbers = FrameNumbers::new(&[]);
+            for units in [&vec![hd(), picture_set(), idr()], &units] {
+                assert_eq!(numbers.packet(&with_start_codes(units)), Ok(()));
+            }
+            assert_eq!(numbers.colours().is_ok(), alike, "{units:02x?}");
         }
     }
 
@@ -4383,7 +4426,8 @@ pub(crate) mod tests {
             frames_only: Some(false),
             visible: None,
             presentation: None,
-            made_up: None,
+            colours: Description::None,
+            made_up: false,
         };
         let unit = picture(REFERENCE, 3, Some(1), 0);
         let (field, shown) = shown_at(&unit[1..], sequence, false, false).expect("a whole header");

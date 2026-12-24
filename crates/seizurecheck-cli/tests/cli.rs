@@ -2558,10 +2558,6 @@ fn a_shape_that_changes_with_another_reason_to_refuse_the_file_gets_no_verdict()
     let directory = scratch("a_shape_that_changes_with_another_reason_to_refuse_the_file");
     for (name, reason) in [
         (
-            "h264-untagged-picture-changes-shape-from-hd.h264",
-            "the picture size of a video without full colour tags",
-        ),
-        (
             "h264-interlaced-pictures-before-another-shape.h264",
             "the picture size of interlaced video",
         ),
@@ -2582,6 +2578,19 @@ fn a_shape_that_changes_with_another_reason_to_refuse_the_file_gets_no_verdict()
         assert!(message.contains(reason), "{name}: {message}");
         assert!(!report.exists(), "{name}");
     }
+}
+
+/// The height decides the colours of a video without tags, so this one changes its shape and its colours at the
+/// same picture. Four pictures that go between black and grey come before one of stripes, which makes four scene
+/// changes with the one at the change, more than NHK allows.
+#[test]
+fn a_shape_and_colours_that_change_together_get_a_verdict() {
+    let name = "h264-untagged-picture-changes-shape-from-hd.h264";
+    let output = seizurecheck(["--no-html".as_ref(), fixture(name).as_os_str()]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let summary = String::from_utf8_lossy(&output.stdout);
+    assert!(summary.contains("Fails 1 of 6 rule sets"), "{summary}");
+    assert!(summary.contains("4+ scene changes a second"), "{summary}");
 }
 
 #[test]

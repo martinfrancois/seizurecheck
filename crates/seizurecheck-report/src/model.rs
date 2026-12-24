@@ -1007,40 +1007,9 @@ impl RuleSetResult {
         combined.failures = failures.collect();
         combined.warnings = warnings.collect();
         for mut other in others {
-            combined.verdict = either(combined.verdict, other.verdict);
-            combined.moving_flashes_elsewhere |= other.moving_flashes_elsewhere;
-            combined.verdict_under_lenient_readings = either(
-                combined.verdict_under_lenient_readings,
-                other.verdict_under_lenient_readings,
-            );
-            combined.transition_counts =
-                higher_counts(&combined.transition_counts, &other.transition_counts)?;
-            for interpretation in &other.interpretations {
-                if !combined
-                    .interpretations
-                    .iter()
-                    .any(|listed| listed.id == interpretation.id)
-                {
-                    combined.interpretations.push(interpretation.clone());
-                }
-            }
-            for note in &other.evidence_notes {
-                if !combined
-                    .evidence_notes
-                    .iter()
-                    .any(|listed| listed.id == note.id)
-                {
-                    combined.evidence_notes.push(note.clone());
-                }
-            }
-            combined.flash_map = FlashMap::joined(combined.flash_map, other.flash_map.take())
-                .map_err(|OtherGrid| {
-                    refused("the flash maps to combine must divide the picture the same way")
-                })?;
-            combined.largest_flash_areas = larger_flash_areas(
-                combined.largest_flash_areas.take(),
-                other.largest_flash_areas.as_deref(),
-            );
+            let other_grid =
+                refused("the flash maps to combine must divide the picture the same way");
+            combined.take_in(&mut other, other_grid)?;
             let (failures, warnings) = with_display(other);
             combined.failures.extend(failures);
             combined.warnings.extend(warnings);
@@ -1048,6 +1017,71 @@ impl RuleSetResult {
         combined.leave_out_areas_of_failing_kinds();
         combined.leave_out_large_flashes_over_the_limit();
         Ok(combined)
+    }
+
+    /// The result of one rule set for a video whose colours change partway: this one for the parts in one
+    /// colour description, `other` for those in another. The rule set fails when either fails. The
+    /// failures and warnings of `other` come after those listed already. The transition count is the
+    /// higher one at each time. Why:
+    /// `docs/adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md`.
+    ///
+    /// # Errors
+    ///
+    /// [`ReportError::Colours`] when the results are not of one rule set with the same limits and
+    /// window, were measured on different displays, or divide the picture into other cells for the
+    /// flash map.
+    pub fn measured_in_other_colours(mut self, mut other: Self) -> Result<Self, ReportError> {
+        if !self.same_rule_set(&other)
+            || self.photometric_model != other.photometric_model
+            || self.also_measured_with != other.also_measured_with
+        {
+            return Err(ReportError::Colours { rule_set: self.id });
+        }
+        let other_grid = ReportError::Colours {
+            rule_set: self.id.clone(),
+        };
+        self.take_in(&mut other, other_grid)?;
+        self.failures.extend(other.failures);
+        self.warnings.extend(other.warnings);
+        self.leave_out_areas_of_failing_kinds();
+        self.leave_out_large_flashes_over_the_limit();
+        Ok(self)
+    }
+
+    /// Takes over what `other`, another measurement for the same rule set, says besides its failures and
+    /// warnings: the verdicts, the higher transition count at each time, the interpretations, the
+    /// evidence notes, the higher number in each cell of the flash map and the larger flash area. It
+    /// fails with `other_grid` when the two maps have other cells.
+    fn take_in(&mut self, other: &mut Self, other_grid: ReportError) -> Result<(), ReportError> {
+        self.verdict = either(self.verdict, other.verdict);
+        self.moving_flashes_elsewhere |= other.moving_flashes_elsewhere;
+        self.verdict_under_lenient_readings = either(
+            self.verdict_under_lenient_readings,
+            other.verdict_under_lenient_readings,
+        );
+        self.transition_counts = higher_counts(&self.transition_counts, &other.transition_counts)?;
+        for interpretation in &other.interpretations {
+            let listed = |listed: &Interpretation| listed.id == interpretation.id;
+            if !self.interpretations.iter().any(listed) {
+                self.interpretations.push(interpretation.clone());
+            }
+        }
+        for note in &other.evidence_notes {
+            if !self
+                .evidence_notes
+                .iter()
+                .any(|listed| listed.id == note.id)
+            {
+                self.evidence_notes.push(note.clone());
+            }
+        }
+        self.flash_map = FlashMap::joined(self.flash_map.take(), other.flash_map.take())
+            .map_err(|OtherGrid| other_grid)?;
+        self.largest_flash_areas = larger_flash_areas(
+            self.largest_flash_areas.take(),
+            other.largest_flash_areas.as_deref(),
+        );
+        Ok(())
     }
 
     /// Whether `other` is a result of the same rule set with the same limits and window.

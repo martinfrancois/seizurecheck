@@ -54,9 +54,9 @@ interpretation, recorded in ADR 0432 and ADR 0436.
 
 The decoder SHALL yield the frames of the stream one at a time, in the order they are shown, as
 frames the analysis core accepts. Every frame SHALL have the frame format reported for the file.
-The code values of a picture of that size SHALL be the ones the decoder produced: no colour
-conversion, no scaling and no change of bit depth. Only a picture with opacity gets other code
-values, by the requirement "Transparent pixels on a backdrop" (ADR 0076).
+The code values of a picture of that size and colour description SHALL be the ones the decoder
+produced: no colour conversion, no scaling and no change of bit depth. Only a picture with opacity
+gets other code values, by the requirement "Transparent pixels on a backdrop" (ADR 0076).
 
 #### Scenario: A lossless file
 
@@ -1669,11 +1669,10 @@ seizurecheck does not read the layout and names the element they follow. Why:
 ### Requirement: Sequence parameter sets that describe the colours differently
 
 The decoder SHALL end with an error that it does not read an H.264 or HEVC video when a sequence
-parameter set states another colour description than the first, naming both, or cannot be read
-that far. A set FFmpeg made up, in the first configuration of an H.264 stream, SHALL count from
-the first slice that uses it or the first unit FFmpeg reads otherwise than the reader. Why: ADR
-0192 and
-`docs/adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md`.
+parameter set cannot be read as far as the colours, or describes others than the first without both
+stating every number that differs, in one range. The error SHALL name both. No difference SHALL be
+allowed once an H.264 slice uses a set FFmpeg made up or one the stream replaced, or FFmpeg reads a
+unit otherwise than the reader beside a made-up set. Why: ADRs 0192, 0340, 0614.
 
 #### Scenario: Colours stated after a set that states none
 
@@ -1745,6 +1744,17 @@ the first slice that uses it or the first unit FFmpeg reads otherwise than the r
 - **THEN** decoding ends before the first frame with an error that it does not read the video,
   which names both descriptions
 
+#### Scenario: Sets that each state their colours
+
+- **WHEN** an H.264 stream whose sets state BT.709 goes on with sets that state BT.601 in the same range
+- **THEN** the frames of both are yielded, each with the colours of its own set
+
+#### Scenario: A slice whose picture parameter set names a replaced set
+
+- **WHEN** an H.264 stream brings a sequence parameter set of the same number with other stated colours, and
+  a slice follows whose picture parameter set came before it
+- **THEN** decoding ends with an error that it does not read the video, which names both descriptions
+
 ### Requirement: In HEVC the sets the base layer uses count
 
 In an HEVC stream the decoder SHALL compare the sequence parameter sets that slices of the base
@@ -1768,8 +1778,9 @@ keeps the sets of all layers in one list by their number.
 The decoder SHALL end with an error that it does not read an AV1, MPEG-4 Part 2, PNG or Motion
 JPEG video when a header that states its colours (a sequence header, a visual object header, the
 colour chunks of a picture, the comment `CS=ITU601`) differs from the first or cannot be read as
-far as the colours, and the error SHALL name both. Why:
-`docs/adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md`.
+far as the colours, and the error SHALL name both. AV1 and MPEG-4 Part 2 headers of one range
+that each state every number in which they differ SHALL be read where FFmpeg reads each. Why: ADRs
+0196 and 0614.
 
 #### Scenario: Colours stated after a header that states none
 
@@ -1802,6 +1813,12 @@ far as the colours, and the error SHALL name both. Why:
 - **WHEN** two AV1 streams, two MPEG-4 Part 2 streams, two PNG streams or two Motion JPEG
   streams whose headers describe the colours alike are joined
 - **THEN** the six frames are yielded
+
+#### Scenario: An MPEG-4 header after a picture of its packet
+
+- **WHEN** a visual object header with other stated colours follows a picture in the same packet, where
+  FFmpeg passes over it
+- **THEN** decoding ends with an error that it does not read the video
 
 #### Scenario: MPEG-4 frames before the first visual object header
 
@@ -5015,8 +5032,14 @@ another shape fill the frames, it SHALL end at any other change of the size. The
 #### Scenario: A video without colour tags goes from SD to HD
 
 - **WHEN** a video without colour tags goes from 480 to 720 lines
-- **THEN** decoding ends with an error that says the size changes the colours the video is read in, also where
-  the size is given
+- **THEN** a reading at 720 lines gives every frame in the colours of the first pictures, and names the parts
+  read as BT.601 and as BT.709
+
+#### Scenario: An ICC profile beside pictures that go from SD to HD
+
+- **WHEN** a MOV video without colour tags has a Display P3 profile, and its pictures grow from 480 to 720 lines
+- **THEN** both parts have the primaries and the transfer function of the profile, and each has the matrix its
+  height decides
 
 #### Scenario: A later picture states pixels that are not square
 
@@ -5031,8 +5054,8 @@ another shape fill the frames, it SHALL end at any other change of the size. The
 
 #### Scenario: Another reason to refuse the file where the shape changes
 
-- **WHEN** the shape changes in a video without colour tags that goes from 720 to 48 lines, or after pictures of
-  the first size that are interlaced or state in their headers that their pixels are not square
+- **WHEN** the shape changes after pictures of the first size that are interlaced or state in their headers that
+  their pixels are not square
 - **THEN** the error names that reason and not the shape
 
 ### Requirement: Repeated rows and columns keep the share of single ones
@@ -5083,3 +5106,33 @@ same frames at the same times. The record is ADR 0613.
 
 - **WHEN** the same pictures are stretched to frames of 113 by 64
 - **THEN** the same eight frames are yielded at the same times, and each picture fills its frame
+
+### Requirement: Pictures in other colours
+
+The decoder SHALL give every frame in the colours of the first picture, or in ones the caller names. It SHALL
+convert a picture stored in others, keep the light of each pixel, and name the parts of the video. It SHALL end
+with an error where the transfer function changes, the primaries change outside SDR video, the matrix cannot be
+converted, the video is interlaced, or the tags change in another codec than H.264, HEVC, AV1 and MPEG-4 Part 2.
+The record is ADR 0614.
+
+#### Scenario: A video in two colour descriptions
+
+- **WHEN** three pictures stored in BT.709 and three stored in BT.601 are read once in each of the two
+- **THEN** each reading yields six frames at the same times, and the three stored in its description keep every
+  sample
+
+#### Scenario: A container that states the first colours
+
+- **WHEN** a Matroska file states BT.709 for such an H.264 stream
+- **THEN** three frames are yielded and then an error that the container and the stream describe the colours
+  differently
+
+#### Scenario: From SDR to HDR
+
+- **WHEN** a video goes from BT.709 to BT.2020 with the PQ transfer function
+- **THEN** decoding ends with an error that says the transfer function changes
+
+#### Scenario: Interlaced video
+
+- **WHEN** the colour tags of an interlaced video change
+- **THEN** decoding ends with an error that names both descriptions

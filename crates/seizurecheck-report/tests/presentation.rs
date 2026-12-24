@@ -230,6 +230,84 @@ fn a_result_measured_on_its_stated_display_alone_names_no_display() {
     assert_eq!(combined, support::wcag());
 }
 
+/// The first part of a video passes in its own colours and the second fails in its own, or the other way
+/// round.
+#[test]
+fn a_rule_set_fails_when_it_fails_in_one_of_two_colour_descriptions() {
+    let quiet = passing(support::itu());
+    for (first, second) in [
+        (quiet.clone(), support::itu()),
+        (support::itu(), quiet.clone()),
+    ] {
+        let joined = first.measured_in_other_colours(second).unwrap();
+        assert_eq!(joined.verdict, Verdict::Fail);
+        assert_eq!(joined.failures, support::itu().failures);
+        assert_eq!(joined.transition_counts, support::itu().transition_counts);
+        assert_eq!(
+            joined.interpretations.len(),
+            support::itu().interpretations.len()
+        );
+    }
+    let both = support::itu()
+        .measured_in_other_colours(support::itu())
+        .unwrap();
+    let twice = [support::itu().failures, support::itu().failures].concat();
+    assert_eq!(both.failures, twice);
+    let neither = quiet.clone().measured_in_other_colours(quiet).unwrap();
+    assert_eq!(neither.verdict, Verdict::Pass);
+}
+
+/// The flash maps and the flash areas of the two runs join as those of two displays do, and no area stands
+/// beside a failure of its kind.
+#[test]
+fn the_larger_numbers_of_two_colour_descriptions_stand() {
+    let area = |pixels| LargestFlashArea {
+        kind: FailureKind::LuminanceFlash,
+        at: support::time(1, 1),
+        area: Area::whole_frame(
+            pixels,
+            NonZeroU32::new(1_000).unwrap(),
+            Number::new(0.25).unwrap(),
+            Comparison::MoreThan,
+        ),
+    };
+    let with = |pixels, transitions| {
+        let mut result = passing(support::wcag());
+        result.largest_flash_areas = Some(vec![area(pixels)]);
+        result.flash_map = Some(support::flash_map(transitions, false));
+        result
+    };
+    let joined = with(200, 8)
+        .measured_in_other_colours(with(240, 5))
+        .unwrap();
+    assert_eq!(joined.largest_flash_areas, Some(vec![area(240)]));
+    assert_eq!(joined.flash_map, Some(support::flash_map(8, false)));
+
+    let failing = RuleSetResult {
+        largest_flash_areas: Some(vec![]),
+        ..support::wcag()
+    };
+    assert_eq!(failing.failures[0].kind, FailureKind::LuminanceFlash);
+    let joined = with(200, 8).measured_in_other_colours(failing).unwrap();
+    assert_eq!(joined.largest_flash_areas, Some(vec![]));
+}
+
+#[test]
+fn results_measured_in_two_ways_are_not_joined_over_two_colour_descriptions() {
+    let mut other_display = support::wcag();
+    other_display.photometric_model.curve = Curve::Gamma28;
+    for other in [support::itu(), other_display] {
+        let error = support::wcag()
+            .measured_in_other_colours(other)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            "rule set wcag-2-3-1 was measured in two ways in two colour descriptions of the video"
+        );
+    }
+}
+
 /// A caller can supply a single field measurement on one of the displays used for the frames.
 #[test]
 fn fields_measured_on_another_display_of_the_frames_name_it() {
