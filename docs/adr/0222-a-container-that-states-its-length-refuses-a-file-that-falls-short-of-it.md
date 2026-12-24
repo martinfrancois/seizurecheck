@@ -13,6 +13,9 @@ Narrowed by [ADR 0251](0251-flv-tags-must-fit-and-agree-with-their-backward-size
 Narrowed by [ADR 0304](0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md): a GIF without its trailer and an animated PNG without its `IEND`
 chunk are refused the same way.
 
+Narrowed by [ADR 0615](0615-an-animated-webp-is-held-against-the-length-its-header-states.md): an animated WebP is held
+against the length in its header.
+
 ## Context and Problem Statement
 
 A file cut at a packet boundary decodes without an error, and seizurecheck analyses the frames it has

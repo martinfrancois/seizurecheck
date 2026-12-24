@@ -1983,7 +1983,7 @@
       ]
     },
     "UnstatedLength": {
-      "description": "What the file shows about its end when the selected video stream has no verified total\nlength or frame count. This includes elementary streams, MPEG transport or program\nstreams, AVI, IVF, FLV and ASF written without a length, and fragmented MP4. A cut at a\nframe boundary can leave a file that looks complete. A pass says nothing about frames\nafter its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,\n`docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,\nand `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`.",
+      "description": "What the file shows about its end when the selected video stream has no verified total\nlength or frame count. This includes elementary streams, MPEG transport or program\nstreams, AVI, IVF, FLV, ASF and animated WebP written without a length, and fragmented MP4. A\ncut at a frame boundary can leave a file that looks complete. A pass says nothing about frames\nafter its end. Why:\n`docs/adr/0217-a-cut-at-a-frame-boundary-of-a-stream-that-states-no-length-is-named.md`,\n`docs/adr/0222-a-container-that-states-its-length-refuses-a-file-that-falls-short-of-it.md`,\nand `docs/adr/0236-fragmented-mp4-box-sizes-show-cuts.md`.",
       "type": "object",
       "properties": {
         "missing_at_the_end": {
