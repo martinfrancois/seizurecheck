@@ -1811,6 +1811,52 @@ impl Counter {
         self
     }
 
+    /// The runs `pixel` has since the frame `from`, newest first, and how many of them are kept
+    /// at most. Each has its first frame and whether it started after a pause, where the layout
+    /// says so for each run. A block that is not in `detached` of a counter with a `parent` has
+    /// its runs there.
+    #[cfg(test)]
+    pub(crate) fn runs_since(
+        &self,
+        pixel: usize,
+        from: FrameNumber,
+        parent: Option<(&Self, &[Vec<u64>])>,
+    ) -> (Vec<(FrameNumber, Option<bool>)>, usize) {
+        let band_pixels = self.width as usize * crate::bands::BAND_ROWS;
+        let (band, in_band) = (pixel / band_pixels, pixel % band_pixels);
+        let block = in_band / RING_BLOCK;
+        let shares = |detached: &[Vec<u64>]| (detached[band][block >> 6] >> (block & 63)) & 1 == 0;
+        let of = match parent {
+            Some((parent, detached)) if shares(detached) => parent,
+            _ => self,
+        };
+        if let Some(bits) = of.bs.get(band) {
+            let mask = 1_u64 << (in_band % RING_BLOCK);
+            let runs = (from..=bits.last_now)
+                .rev()
+                .filter(|&frame| bits.starts_at(frame, block) & mask != 0)
+                .take(self.ring);
+            return (runs.map(|frame| (frame, None)).collect(), self.ring);
+        }
+        if of.heads.is_empty() {
+            return (Vec::new(), self.ring);
+        }
+        let pixel = of.representative(pixel);
+        let run = |place| {
+            if place < of.ring {
+                of.run_at(pixel, place)
+            } else {
+                let slot = of.heads[pixel];
+                unpack_run(slot.head, slot.last, place)
+            }
+        };
+        let runs = (0..self.ring)
+            .map(run)
+            .take_while(|&run| run != Run::NONE && run.frame() >= from)
+            .map(|run| (run.frame(), Some(run.started_after_a_pause())));
+        (runs.collect(), self.ring)
+    }
+
     /// What the kept histograms say that a recount of the runs doesn't, or nothing when the
     /// counter keeps none any more. A block that is not in `detached` of a counter with a
     /// `parent` has its runs there.

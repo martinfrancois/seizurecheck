@@ -1510,6 +1510,15 @@ these rule sets count the flash area per pixel (ADR 0325).
   curved path
 - **THEN** the four rule sets fail it for red flashes too
 
+#### Scenario: A slow red change after a colour that came back
+
+- **WHEN** a video at 25 frames per second shows a weak red, a brown close to it, an orange, the
+  brown again for ten frames, then turns slowly into a full red and changes six times quickly
+  between the two
+- **AND** the last change comes 24 frames after the last frame of the brown that was held
+- **THEN** WCAG 2.3.1 and the four rule sets fail it for red flashes
+- **AND** they pass it when the last change comes one frame later
+
 ### Requirement: The red rule is read under each red test apart
 
 For content with two red tests, every reading of the red rule SHALL run once under each test,
