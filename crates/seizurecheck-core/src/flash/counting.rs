@@ -14892,8 +14892,8 @@ fn record_twin_pair_mixed_bs_slow(
 }
 
 /// Returns bitmask of places `p in 5..max_ring` that currently have at least one active pixel
-/// (`cnt >= p + 1`). Places `0..5` are never queried via `Recorded::newest` in BS mode
-/// (`apply_batch_frame_record` refreshes `band_newest` from `band_hist_total`).
+/// (`cnt >= p + 1`). `Recorded::newest` leaves places `0..5` out in BS mode, so nothing may
+/// read them there (`apply_batch_frame_record` refreshes `band_newest` from `band_hist_total`).
 #[inline(always)]
 #[expect(clippy::inline_always, reason = "4-op bit-sliced check for cnt >= 6")]
 fn bs_active_levels_mask(cnt: &[u64; 6], max_ring: usize) -> u16 {

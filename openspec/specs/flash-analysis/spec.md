@@ -1171,6 +1171,14 @@ warnings of luminance and of red flashes whose frames overlap or touch SHALL be 
   and from frame 200 to frame 277 of a 10 s video, 4.33 s near the limit in all
 - **THEN** no rule set warns of extended flashing
 
+#### Scenario: A part of the picture that is near the limit at some frames only
+
+- **WHEN** the upper half of a 128 by 64 video changes at every third frame at 15 frames per second
+  for 10 s, and its lowest quarter four times within 15 frames and then not for two seconds, again
+  and again
+- **THEN** the warning of extended flashing of ITU-R BT.1702-3 gives the same area and place in
+  batches as one frame at a time, with the lowest quarter in it
+
 ### Requirement: A time range reads the span of the warning before it
 
 Under a rule set that warns of extended flashing, a time range SHALL read at least the five
