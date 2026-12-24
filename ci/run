@@ -81,6 +81,8 @@ fi
 # SEIZURECHECK_TEST_MEMORY_MB, when set, is the memory the flash and pattern tests of the core
 # analyse within, in place of 1.8 GB for a single command and of the limit ci/check.sh works out
 # for the complete check (docs/agents/testing.md).
+# SEIZURECHECK_SEEDS, when set, is the range of seeds the ignored tests on random clips use
+# (docs/agents/testing.md).
 # SEIZURECHECK_WRITE_SCHEMA, SEIZURECHECK_WRITE_EXAMPLE_JSON and SEIZURECHECK_WRITE_EXAMPLE_HTML, when set,
 # make the report crate's tests write the pinned schema and example reports again
 # (docs/agents/testing.md).
@@ -96,6 +98,7 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   --env CARGO_BUILD_JOBS \
   --env SOURCE_DATE_EPOCH \
   --env SEIZURECHECK_TEST_MEMORY_MB \
+  --env SEIZURECHECK_SEEDS \
   --env SEIZURECHECK_WRITE_SCHEMA \
   --env SEIZURECHECK_WRITE_EXAMPLE_JSON \
   --env SEIZURECHECK_WRITE_EXAMPLE_HTML \

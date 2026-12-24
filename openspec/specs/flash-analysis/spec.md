@@ -103,6 +103,12 @@ thread counts.
 - **THEN** the balanced transitions of each failure are the same as when the video is analysed
   against that rule set alone
 
+#### Scenario: A video with a grey start
+
+- **WHEN** a video at 24 frames per second changes at five frames in a row between two greys, holds
+  still, gets its first colour at frame 50, 56 or 62 and then makes six slow changes
+- **THEN** each result is the same in batches as one frame at a time, and ITU-R BT.1702-3 passes it
+
 #### Scenario: WCAG counts a transition on a 720p video
 
 - **WHEN** all six rule sets analyse `bird-720p.webm` with four threads and the default
