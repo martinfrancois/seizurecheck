@@ -58,8 +58,8 @@ use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
 use crate::stuffing::{HeldPackets, LeftOut};
-use crate::video_file::AVIF_SEQUENCE_BRAND;
-use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf, vvc};
+use crate::video_file::{ANIMATED_WEBP, AVIF_SEQUENCE_BRAND};
+use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf, vvc, webp};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -327,6 +327,9 @@ pub(crate) struct StreamFacts {
     pub(crate) major_brand: Option<String>,
     /// The colour tags the container states for the stream, before FFmpeg reads into it.
     pub(crate) container_colours: Option<Tags>,
+    /// The ICC profile that an animated WebP or an AVIF image sequence embeds. `Source` reads that of a
+    /// PNG with its other colour chunks.
+    pub(crate) icc_profile: Option<Vec<u8>>,
     /// The start timecode the container states for the stream, as FFmpeg's readers write it,
     /// such as `10:00:00:00`.
     pub(crate) timecode: Option<String>,
@@ -1499,6 +1502,7 @@ impl Source {
             }
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
+            facts.icc_profile = icc_profile_of(path, length, &stream, &facts, &stated)?;
             // Frame threads read ahead. Keep the last provable field before a missing
             // PES time independent of the worker count (ADR 0425).
             let decode_threads = if presentation
@@ -3511,6 +3515,7 @@ fn stream_facts(
         container_crop: container_crop(&parameters),
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
         container_colours: None,
+        icc_profile: None,
         timecode: stated_timecode(input, stream),
         described: None,
         jp2_header: None,
@@ -3810,6 +3815,38 @@ fn jp2_header_of(
     } else {
         header
     })
+}
+
+/// The ICC profile that an animated WebP or an AVIF image sequence embeds, or `None` for another file.
+/// Why: `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`.
+fn icc_profile_of(
+    path: &Path,
+    length: u64,
+    stream: &format::stream::Stream,
+    facts: &StreamFacts,
+    stated: &Statement,
+) -> Result<Option<Vec<u8>>, OpenFault> {
+    if facts.container == ANIMATED_WEBP {
+        return webp::icc_profile(path)
+            .map_err(OpenFault::from)?
+            .map_err(|message| {
+                OpenFault::Stopped(Fault {
+                    message,
+                    byte: None,
+                    cause: FaultCause::NotRead,
+                })
+            });
+    }
+    // `edits_of` refuses a track without a number first.
+    let (Some(AVIF_SEQUENCE_BRAND), Ok(track)) =
+        (facts.major_brand.as_deref(), u32::try_from(stream.id()))
+    else {
+        return Ok(None);
+    };
+    let file = std::fs::File::open(path).map_err(OpenFault::from)?;
+    let mut file = BufReader::new(file);
+    let profile = read_mp4_boxes(mp4::colour_profile(&mut file, length, track), stated)?;
+    Ok(profile.flatten())
 }
 
 /// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut

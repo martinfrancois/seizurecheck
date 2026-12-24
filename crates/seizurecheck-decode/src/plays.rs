@@ -73,12 +73,12 @@ const LOOPING_SUB_BLOCK_LENGTH: usize = 3;
 const LOOPING_SUB_BLOCK_ID: u8 = 1;
 
 /// The length of the name of a RIFF chunk, of its size, and of its header: the name and the size.
-const RIFF_NAME_LENGTH: usize = 4;
+pub(crate) const RIFF_NAME_LENGTH: usize = 4;
 const RIFF_SIZE_LENGTH: usize = 4;
-const RIFF_CHUNK_HEADER_LENGTH: usize = RIFF_NAME_LENGTH + RIFF_SIZE_LENGTH;
+pub(crate) const RIFF_CHUNK_HEADER_LENGTH: usize = RIFF_NAME_LENGTH + RIFF_SIZE_LENGTH;
 
 /// The RIFF header of a WebP file: `RIFF`, the size, `WEBP`.
-const WEBP_HEADER_LENGTH: usize = RIFF_CHUNK_HEADER_LENGTH + RIFF_NAME_LENGTH;
+pub(crate) const WEBP_HEADER_LENGTH: usize = RIFF_CHUNK_HEADER_LENGTH + RIFF_NAME_LENGTH;
 
 /// The length of the data of an `ANIM` chunk: a background colour and the number of plays.
 /// FFmpeg refuses an animated WebP whose `ANIM` chunk has another length
@@ -181,7 +181,7 @@ fn byte(file: &mut impl Read) -> io::Result<Option<u8>> {
 }
 
 /// Passes over `length` bytes, or gives `false` when the file ends first.
-fn skipped(file: &mut impl Read, length: u64) -> io::Result<bool> {
+pub(crate) fn skipped(file: &mut impl Read, length: u64) -> io::Result<bool> {
     Ok(io::copy(&mut file.by_ref().take(length), &mut io::sink())? == length)
 }
 

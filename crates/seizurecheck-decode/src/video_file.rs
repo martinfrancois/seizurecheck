@@ -16,6 +16,7 @@ use crate::ffi::{
     Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts,
 };
 use crate::frame_slots::FrameSlots;
+use crate::icc;
 use crate::info::{
     DroppedPictures, EnlargedFrames, Notes, PlacedFrames, PlayCount, Rational, StartTimecode,
     TimecodeSource, UnstatedLength, VideoInfo,
@@ -48,7 +49,7 @@ pub(crate) const MOST_PASSES: u32 = 1_000;
 /// The containers FFmpeg reads animated images from, by its names for them.
 pub(crate) const GIF: &str = "gif";
 pub(crate) const APNG: &str = "apng";
-const ANIMATED_WEBP: &str = "webp_anim";
+pub(crate) const ANIMATED_WEBP: &str = "webp_anim";
 const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = [GIF, APNG, ANIMATED_WEBP];
 
 /// The brand of an AVIF image sequence, which is stored like an MP4 file.
@@ -558,8 +559,16 @@ impl VideoFile {
         } else {
             Medium::Video
         };
+        let profile = facts.icc_profile.as_deref();
+        let tags =
+            icc::with_profile(first.tags, facts.container_colours, profile).map_err(|reason| {
+                DecodeError::NotRead {
+                    position: start,
+                    reason,
+                }
+            })?;
         let (mut colour, mut tagged) =
-            colour::describe(plan.components(), first.tags, first.height, medium)?;
+            colour::describe(plan.components(), tags, first.height, medium)?;
         // A player that follows the container shows other light levels than one that follows
         // the stream. Why:
         // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.

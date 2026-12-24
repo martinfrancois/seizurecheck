@@ -26,7 +26,8 @@ image get that states none?
 * The verdict is about what a viewer sees, and an animated image is seen in a browser or an app that
   reads it by the rules for images.
 * How a file stores its samples says nothing about the screen its maker looked at.
-* A tag the file states stays as it is (ADR 0075).
+* A tag the file states stays as it is (ADR 0075). An ICC profile states colours too
+  ([ADR 0611](0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md)).
 
 ## Considered Options
 

@@ -7,10 +7,14 @@
 //!
 //! The edit list of the video track, which seizurecheck applies to the frames itself. Why:
 //! `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
+//!
+//! The ICC profiles of an AVIF image sequence, of which FFmpeg hands on one kind and the last. Why:
+//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`.
 
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Range;
 
+use crate::icc::MOST_BYTES;
 use crate::stated_length::Statement;
 
 pub(crate) fn statement<R: Read + Seek>(
@@ -52,6 +56,11 @@ struct BoxHeader {
 impl BoxHeader {
     fn body(&self) -> Range<u64> {
         self.body..self.end
+    }
+
+    /// The body after its first `bytes`, empty when it is no longer than that.
+    fn after(&self, bytes: u64) -> Range<u64> {
+        self.body.saturating_add(bytes).min(self.end)..self.end
     }
 
     fn next<R: Read + Seek>(
@@ -597,6 +606,58 @@ pub(crate) fn sample_durations<R: Read + Seek>(
     }))
 }
 
+/// The ICC profile of the track whose `tkhd` box holds `track_id`: the `colr` box of the type `prof` or
+/// `rICC` in its sample entry (ISO/IEC 14496-12:2015, 12.1.5). Two profiles in one entry, and entries
+/// that differ, are an error, as nothing says which colours all pictures have.
+pub(crate) fn colour_profile<R: Read + Seek>(
+    file: &mut R,
+    length: u64,
+    track_id: u32,
+) -> io::Result<Option<Vec<u8>>> {
+    /// The version and flags of an `stsd` box, and how many entries it holds.
+    const DESCRIPTION_HEADER: u64 = 8;
+    /// What a visual sample entry holds before its boxes (12.1.3.2).
+    const VISUAL_ENTRY: u64 = 78;
+
+    let mut of_the_track: Option<Option<Vec<u8>>> = None;
+    let mut top = 0..length;
+    let Some(movie) = find_box(file, &mut top, length, *b"moov")? else {
+        return Ok(None);
+    };
+    let mut boxes = movie.body();
+    while let Some(trak) = find_box(file, &mut boxes, length, *b"trak")? {
+        let Some((_, samples)) = sample_table(file, &trak, length, track_id)? else {
+            continue;
+        };
+        let descriptions = find_box(file, &mut samples.body(), length, *b"stsd")?
+            .ok_or_else(|| missing_in_track("stsd"))?;
+        let mut entries = descriptions.after(DESCRIPTION_HEADER);
+        while let Some(entry) = BoxHeader::next(file, &mut entries, length)? {
+            let mut of_the_entry = None;
+            let mut properties = entry.after(VISUAL_ENTRY);
+            while let Some(colour) = find_box(file, &mut properties, length, *b"colr")? {
+                if matches!(&read_at::<_, 4>(file, &colour, 0)?, b"prof" | b"rICC") {
+                    let mut profile = Vec::new();
+                    let bytes = (colour.end - colour.body - 4).min(MOST_BYTES);
+                    file.by_ref().take(bytes).read_to_end(&mut profile)?;
+                    if of_the_entry.replace(profile).is_some() {
+                        return Err(invalid(
+                            "the image has more than one ICC profile".to_owned(),
+                        ));
+                    }
+                }
+            }
+            if *of_the_track.get_or_insert_with(|| of_the_entry.clone()) != of_the_entry {
+                return Err(invalid(
+                    "the sample entries of the image do not all have the same ICC profile"
+                        .to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(of_the_track.flatten())
+}
+
 /// How many entries an `stts` box holds (8.6.1.2). The box must be version 0 without flags. A box
 /// whose length contradicts its count gives what is damaged.
 fn time_entries<R: Read + Seek>(
@@ -714,6 +775,7 @@ fn invalid(reason: String) -> io::Error {
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;
+    use std::slice;
 
     use super::*;
 
@@ -744,6 +806,58 @@ mod tests {
             .concat()
             .concat();
         [boxed(*b"ftyp", b"isom"), boxed(*b"moov", &body)].concat()
+    }
+
+    /// A track of an image with a sample entry for each of `entries`, which holds those boxes after what
+    /// every visual entry holds.
+    fn track_of_an_image(id: u32, entries: &[&[Vec<u8>]]) -> Vec<u8> {
+        let count = u32::try_from(entries.len()).unwrap();
+        let entries: Vec<u8> = entries
+            .iter()
+            .flat_map(|properties| boxed(*b"av01", &[vec![0; 78], properties.concat()].concat()))
+            .collect();
+        let descriptions = boxed(
+            *b"stsd",
+            &[&[0; 4][..], &count.to_be_bytes(), &entries].concat(),
+        );
+        let samples = boxed(*b"minf", &boxed(*b"stbl", &descriptions));
+        let media = boxed(*b"mdia", &[header(*b"mdhd", 1000), samples].concat());
+        boxed(*b"trak", &[header(*b"tkhd", id), media].concat())
+    }
+
+    #[test]
+    fn the_icc_profile_of_the_track_with_the_number_is_the_one_all_its_entries_have() {
+        let colour = |kind: &[u8; 4], data: &[u8]| boxed(*b"colr", &[&kind[..], data].concat());
+        let (one, other) = (colour(b"prof", b"one"), colour(b"rICC", b"other"));
+        let nclx = colour(b"nclx", &[0; 7]);
+        let file = movie(&[
+            track_of_an_image(1, &[slice::from_ref(&other)]),
+            track_of_an_image(2, &[&[boxed(*b"av1C", &[0; 4]), nclx.clone(), one.clone()]]),
+            track_of_an_image(3, &[&[nclx]]),
+            track_of_an_image(4, &[slice::from_ref(&one), &[colour(b"rICC", b"one")]]),
+            track_of_an_image(5, &[&[one.clone(), one.clone()]]),
+            track_of_an_image(6, &[slice::from_ref(&one), slice::from_ref(&other)]),
+            track_of_an_image(7, &[&[], slice::from_ref(&one)]),
+            track_of_an_image(8, &[&[one], &[]]),
+        ]);
+        let profile = |file: &[u8], track_id| {
+            colour_profile(&mut Cursor::new(file), file.len() as u64, track_id)
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(profile(&file, 1), Ok(Some(b"other".to_vec())));
+        for track in [2, 4] {
+            assert_eq!(profile(&file, track), Ok(Some(b"one".to_vec())), "{track}");
+        }
+        for track in [3, 9] {
+            assert_eq!(profile(&file, track), Ok(None), "{track}");
+        }
+        assert_eq!(profile(b"", 1), Ok(None));
+        let two = "the image has more than one ICC profile";
+        assert_eq!(profile(&file, 5), Err(two.to_owned()));
+        for track in [6, 7, 8] {
+            let differ = "the sample entries of the image do not all have the same ICC profile";
+            assert_eq!(profile(&file, track), Err(differ.to_owned()), "{track}");
+        }
     }
 
     fn read(file: &[u8], track_id: u32) -> io::Result<Option<StoredEditList>> {

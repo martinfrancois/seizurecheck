@@ -16,9 +16,9 @@ use std::fmt;
 
 use ffmpeg_next::color;
 use seizurecheck_core::colour::PngGamma;
-use sha3::{Digest as _, Sha3_256};
 
 use crate::colour::{Tag, Tags};
+use crate::icc;
 
 /// The chunks that state colours or that keep FFmpeg from reading a `gAMA` chunk.
 const COLOUR_CHUNKS: [&[u8; 4]; 5] = [b"cICP", b"iCCP", b"sRGB", b"cHRM", b"gAMA"];
@@ -266,7 +266,7 @@ impl Profile {
             }
             Self::Single { name, rgb } => (name, *rgb),
         };
-        let Some(primaries) = bytes.filter(|_| rgb).and_then(profile_primaries) else {
+        let Some(primaries) = bytes.filter(|_| rgb).and_then(icc::primaries) else {
             return Err(format!(
                 "the PNG has an unsupported ICC profile named {name:?}. Convert the image to \
                  sRGB and export it with an sRGB chunk"
@@ -310,30 +310,6 @@ fn check_srgb(data: &[u8]) -> Result<(), String> {
             "the sRGB chunk of the PNG holds {} bytes, where a rendering intent takes 1",
             data.len()
         )),
-    }
-}
-
-/// SHA3-256 over the entire decompressed Compact ICC Profiles v4 file. Both files
-/// have 480 bytes. Skip hashing anything larger.
-fn profile_primaries(bytes: &[u8]) -> Option<color::Primaries> {
-    const SRGB: [u8; 32] = [
-        0x2b, 0xd3, 0x57, 0xe1, 0x8c, 0x4a, 0xfc, 0xe5, 0xfd, 0x84, 0x7e, 0x61, 0x04, 0x14, 0x40,
-        0xf9, 0x08, 0xcb, 0xe3, 0x7c, 0xe5, 0x74, 0xce, 0x52, 0xb0, 0x32, 0x42, 0x75, 0x6a, 0x42,
-        0x47, 0xc7,
-    ];
-    const DISPLAY_P3: [u8; 32] = [
-        0x92, 0xcf, 0x43, 0xcc, 0x54, 0x39, 0xde, 0xef, 0x73, 0x54, 0x2b, 0xb2, 0xe4, 0x32, 0xac,
-        0x02, 0x41, 0x76, 0x6c, 0x58, 0x4d, 0xc9, 0xee, 0x12, 0xda, 0x3a, 0x11, 0xd4, 0x9d, 0x8d,
-        0xe6, 0xdb,
-    ];
-    if bytes.len() != 480 {
-        return None;
-    }
-    let digest: [u8; 32] = Sha3_256::digest(bytes).into();
-    match digest {
-        SRGB => Some(color::Primaries::BT709),
-        DISPLAY_P3 => Some(color::Primaries::SMPTE432),
-        _ => None,
     }
 }
 
