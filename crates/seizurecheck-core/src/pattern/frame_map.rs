@@ -537,7 +537,8 @@ pub(super) fn build_detailed(
                 .map_or(1, |(_, dy)| dy.unsigned_abs().max(1).min(height));
             let start = first_row.saturating_sub(halo);
             let end = (first_row + rows + halo).min(height);
-            let (planes, wrote) = detailed.read(width, b, halo, start, end, temp);
+            let (planes, wrote) =
+                detailed.read(width, b, halo, start, end, rule.strong_pairs > 0, temp);
             if wrote[0] || wrote[1] || wrote[2] || wrote[3] {
                 read_all(
                     planes,
@@ -559,6 +560,7 @@ pub(super) fn build_detailed(
 
 #[expect(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "planes, active-plane flags, row bounds, tile geometry, map rule, output chunk and tile tests"
 )]
 fn read_all(
@@ -577,10 +579,26 @@ fn read_all(
     for (row, of_row) in (first_row..).zip(chunk.chunks_exact_mut(width)) {
         let local = row - start;
         let row_off = local * width;
-        let horizontal = &planes[0][row_off..][..width];
-        let vertical = &planes[1][row_off..][..width];
-        let down_right = &planes[2][row_off..][..width];
-        let down_left = &planes[3][row_off..][..width];
+        let horizontal = if wrote[0] {
+            &planes[0][row_off..][..width]
+        } else {
+            &[]
+        };
+        let vertical = if wrote[1] {
+            &planes[1][row_off..][..width]
+        } else {
+            &[]
+        };
+        let down_right = if wrote[2] {
+            &planes[2][row_off..][..width]
+        } else {
+            &[]
+        };
+        let down_left = if wrote[3] {
+            &planes[3][row_off..][..width]
+        } else {
+            &[]
+        };
         let tile_row = row / tiles.side;
         let edge = row % tiles.side == 0 || row % tiles.side + 1 == tiles.side;
         for (tx, pixels) in of_row.chunks_mut(tiles.side).enumerate() {
@@ -5509,5 +5527,67 @@ mod tests {
         assert_eq!(with_dom, without_dom);
         assert_eq!(tf_with, tf_without);
         assert_eq!(any_tf_with, any_tf_without);
+    }
+
+    #[test]
+    fn build_detailed_handles_pure_vertical_and_horizontal_stripes_with_empty_buckets() {
+        use super::{Band, build_detailed};
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::ITU_R_BT1702_3;
+        use crate::viewing_condition::ViewingCondition;
+
+        let width = 160_usize;
+        let height = 96_usize;
+        let band = Band::new(ViewingCondition::Default, 160, 96);
+        let tiles = Tiles::new(band.tile, width, height);
+        let bands = Bands::new(width);
+        let critical = ITU_R_BT1702_3.luminance_flash.critical_difference;
+        let rule = MapRule {
+            strong_pairs: 5,
+            finest: band.finest,
+            checkerboards_exempt: false,
+            dot_pitch: None,
+        };
+
+        for vertical_stripes in [true, false] {
+            let mut lum = vec![0_u32; width * height];
+            for y in 0..height {
+                for x in 0..width {
+                    let coord = if vertical_stripes { x } else { y };
+                    lum[y * width + x] = if (coord / 6).is_multiple_of(2) {
+                        200 * LUMINANCE_UNITS_PER_CD_M2
+                    } else {
+                        0
+                    };
+                }
+            }
+            let mut chains = Chains::new(width, height);
+            let mut samples = Vec::new();
+            let detailed = chains.detailed_with_small(
+                &lum,
+                critical,
+                &band,
+                &bands,
+                &mut samples,
+                None,
+                Some(true),
+            );
+            let mut map = vec![MapPixel::default(); width * height];
+            let mut roles = Vec::new();
+            let mut band_tests = Vec::new();
+            let _ = build_detailed(
+                &detailed,
+                tiles,
+                rule,
+                &bands,
+                &mut map,
+                &mut roles,
+                &mut band_tests,
+            );
+            assert!(
+                map.iter().any(|p| p.pairs >= rule.strong_pairs),
+                "expected detected stripes for vertical_stripes={vertical_stripes}"
+            );
+        }
     }
 }

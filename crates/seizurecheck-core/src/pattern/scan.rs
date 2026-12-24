@@ -15854,6 +15854,10 @@ impl Detailed<'_> {
     pub(super) fn is_empty(&self) -> bool {
         self.rows_empty && self.edged.iter().all(Vec::is_empty)
     }
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "band geometry, empty-skip flag and reusable per-direction scratch"
+    )]
     pub(super) fn read<'a>(
         &'a self,
         width: usize,
@@ -15861,6 +15865,7 @@ impl Detailed<'_> {
         halo: usize,
         first: usize,
         end: usize,
+        allow_empty_skip: bool,
         temp: &'a mut [Vec<ChainSample>; 3],
     ) -> ([&'a [ChainSample]; 4], [bool; 4]) {
         let len = (end - first) * width;
@@ -15869,7 +15874,7 @@ impl Detailed<'_> {
             && let Some(buckets) = self.halo1_bands.as_ref()
         {
             for (i, of_band) in temp.iter_mut().enumerate() {
-                if buckets[i][band].is_empty() {
+                if allow_empty_skip && buckets[i][band].is_empty() {
                     continue;
                 }
                 of_band.resize(len, ChainSample::default());
@@ -15891,7 +15896,24 @@ impl Detailed<'_> {
         let rows = &self.rows[first * width..end * width];
         let rows_any = !self.rows_empty && rows.iter().any(|s| s.pairs != 0);
         (
-            [rows, &temp[0], &temp[1], &temp[2]],
+            [
+                rows,
+                if !allow_empty_skip || wrote[0] {
+                    &temp[0]
+                } else {
+                    &[]
+                },
+                if !allow_empty_skip || wrote[1] {
+                    &temp[1]
+                } else {
+                    &[]
+                },
+                if !allow_empty_skip || wrote[2] {
+                    &temp[2]
+                } else {
+                    &[]
+                },
+            ],
             [rows_any, wrote[0], wrote[1], wrote[2]],
         )
     }
@@ -16169,8 +16191,8 @@ pub(crate) mod tests {
                         first.detailed(&plane, later, &band, &bands, &mut a, Some(cd(180)));
                     let independent = fresh.detailed(&plane, later, &band, &bands, &mut b, None);
                     assert_eq!(
-                        shared.read(width, 0, height, 0, height, &mut one),
-                        independent.read(width, 0, height, 0, height, &mut two),
+                        shared.read(width, 0, height, 0, height, false, &mut one),
+                        independent.read(width, 0, height, 0, height, false, &mut two),
                         "patch at {left},{top} in direction {direction}"
                     );
                 }
