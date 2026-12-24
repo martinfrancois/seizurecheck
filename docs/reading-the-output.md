@@ -1122,10 +1122,12 @@ then turn out not to keep the rate the file states: give that range in seconds.
 
 ## How many threads the analysis takes
 
-seizurecheck decodes on one thread and analyses each frame on one thread per processor
-([ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md)). `--threads N` holds the analysis to N
-threads, for example to leave the machine free for other work. The verdicts and the reports are
-the same for every N, in every run and on any number of processors.
+seizurecheck analyses each frame on one thread per processor. When it checks a whole file on at least
+four threads, it also decodes H.264, HEVC, VP9, AV1 and ProRes on several
+([ADR 0395](adr/0395-frame-threaded-decoding-with-single-thread-fallback.md)). Everything else decodes
+on one thread. `--threads N` holds the analysis to N threads, for example to leave the machine free for
+other work. The verdicts and the reports are the same for every N, in every run and on any number of
+processors.
 
 ## How much memory the analysis takes
 
@@ -1167,6 +1169,11 @@ With much more memory than that and at least four threads, seizurecheck keeps mo
 go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.8 GB
 available, and a flashing video then peaked at 8.0 GB without an HTML report.
 The pictures for the report can take up to 4.3 GB more of what is free.
+
+A ProRes file decodes on several threads only when their pictures fit beside the second estimate: up to
+0.4 GB at 1920 by 1080 and 1.4 GB at 3840 by 2160. For interlaced video that estimate counts the
+fields, at twice the frame rate. With less memory it decodes on one thread, which is
+slower ([ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md)).
 
 To hold seizurecheck to less, for example under the limit of a service or when several checks run
 side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or

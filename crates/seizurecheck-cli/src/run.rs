@@ -527,6 +527,21 @@ fn check_using(
         }
     };
     let info = video.info().clone();
+    // Several decoder threads hold more pictures. They are for spare memory only: without this,
+    // they could make the system end a run that one thread finishes. Why:
+    // docs/adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md
+    if decoder_threads(check, &info, parallel, decode_threads, available) < decode_threads {
+        drop(video);
+        return check_using(
+            check,
+            input,
+            parallel,
+            one_thread,
+            warned_memory,
+            available,
+            progress,
+        );
+    }
     // A range given with a timecode or a frame number becomes a range in time once the file says
     // its frame rate and timecode.
     let resolved;
@@ -591,9 +606,15 @@ fn check_using(
         None => return Err(NoVerdict::refused(path, "the file has no frames")),
         Some(Err(error)) => return Err(NoVerdict::decoding(path, &error)),
     };
-    let (mut analyzer, mut pictures, frames_ahead) =
-        analyzer_for_with(check, *first.format(), &info, parallel, available)
-            .map_err(|error| NoVerdict::analysis(path, &error))?;
+    let (mut analyzer, mut pictures, frames_ahead) = analyzer_for_with(
+        check,
+        *first.format(),
+        &info,
+        parallel,
+        decode_threads,
+        available,
+    )
+    .map_err(|error| NoVerdict::analysis(path, &error))?;
     pictures.map_frame_at =
         (check.pictures && check.flash_maps).then(|| map_frame_position(&info, check.time_range));
     let limited = time_range::with_margins(check.time_range, &check.rule_sets);
@@ -1255,7 +1276,7 @@ fn analyzer_for(
     parallel: bool,
 ) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
     let available = system_allowance(check, memory::available);
-    analyzer_for_with(check, format, info, parallel, available)
+    analyzer_for_with(check, format, info, parallel, 1, available)
         .map(|(analyzer, pictures, _)| (analyzer, pictures))
 }
 
@@ -1264,31 +1285,14 @@ fn analyzer_for_with(
     format: seizurecheck_core::frame::FrameFormat,
     info: &VideoInfo,
     parallel: bool,
+    decode_threads: usize,
     available_memory: Option<u64>,
 ) -> Result<(ParallelAnalyzer, stills::Pictures, usize), AnalysisError> {
     let bytes = check.memory.or(available_memory).unwrap_or(0);
-    let fps = info
-        .frame_rate
-        .map(|rate| u64::from(rate.numerator).div_ceil(u64::from(rate.denominator)));
-    let estimate = memory::needed_at_most(
-        format.width,
-        format.height,
-        fps,
-        &check.rule_sets,
-        check.flash_maps,
-    );
     let pixels = u64::from(format.width) * u64::from(format.height);
-    let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
-    let reserve = estimate.saturating_mul(2).saturating_add(queues);
-    let parallel = parallel
-        && check.time_range.is_none()
-        && bytes >= reserve
-        && format.field_order == seizurecheck_core::frame::FieldOrder::Progressive
-        && matches!(
-            format.colour.transfer,
-            seizurecheck_core::colour::Transfer::SdrVideo
-                | seizurecheck_core::colour::Transfer::Srgb
-        );
+    let size = (format.width, format.height);
+    let reserve = parallel_reserve(check, size, info, decode_threads);
+    let parallel = parallel && bytes >= reserve && has_a_parallel_pass(check, &format);
     let has_patterns = check.rule_sets.iter().any(|rule| rule.pattern.is_some());
     let schedule = plan_parallel_schedule(
         parallel,
@@ -1327,9 +1331,108 @@ fn analyzer_for_with(
     })
 }
 
+/// Whether the parallel pass can measure pictures of `format` in this check, given the memory.
+fn has_a_parallel_pass(check: &Check, format: &seizurecheck_core::frame::FrameFormat) -> bool {
+    check.time_range.is_none()
+        && format.field_order == seizurecheck_core::frame::FieldOrder::Progressive
+        && matches!(
+            format.colour.transfer,
+            seizurecheck_core::colour::Transfer::SdrVideo
+                | seizurecheck_core::colour::Transfer::Srgb
+        )
+}
+
+/// The memory from which the parallel pass runs on pictures of `width` by `height` pixels, with
+/// those that `decode_threads` decoder threads hold.
+fn parallel_reserve(
+    check: &Check,
+    (width, height): (u32, u32),
+    info: &VideoInfo,
+    decode_threads: usize,
+) -> u64 {
+    let estimate = memory::needed_at_most(
+        width,
+        height,
+        frames_per_second(info, 1),
+        &check.rule_sets,
+        check.flash_maps,
+    );
+    let pixels = u64::from(width) * u64::from(height);
+    let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
+    let pictures = pictures_in_decoding(check.threads.get(), decode_threads);
+    estimate
+        .saturating_mul(2)
+        .saturating_add(queues)
+        .saturating_add(memory::decoder_pictures(
+            &info.codec,
+            width,
+            height,
+            pictures,
+        ))
+}
+
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
 fn replay_worker_count(threads: usize) -> Option<usize> {
     (threads >= 8).then(|| (threads / 6).clamp(2, 4))
+}
+
+/// The most pictures that decoders with several threads hold at once in a check on `threads`
+/// threads whose main pass decodes on `decode_threads`, one picture for each decoder thread: in
+/// the main pass, in the readers of the parallel replay, or in the readers of the missing stills.
+/// These come one after the other.
+fn pictures_in_decoding(threads: usize, decode_threads: usize) -> usize {
+    if decode_threads <= 1 {
+        return 0;
+    }
+    // The readers open their decoders with 4 threads while there are several of them. The last one
+    // left can open its decoder again with 8, while the others still close theirs.
+    let replay = replay_worker_count(threads).map_or(0, |readers| {
+        replay_decode_threads(1, threads) + (readers - 1) * replay_decode_threads(readers, threads)
+    });
+    let stills = stills::seeking_workers(threads) * stills::SEEKING_DECODER_THREADS;
+    decode_threads.max(replay).max(stills)
+}
+
+/// The threads that decode the main pass: the `offered` ones, or one when the memory is too small for
+/// the pictures that several hold beside the estimate for video that flashes over the whole frame,
+/// with the fields of interlaced video counted. Also one when the pictures would take the memory
+/// that a `parallel` pass needs to run.
+fn decoder_threads(
+    check: &Check,
+    info: &VideoInfo,
+    parallel: bool,
+    offered: usize,
+    available_memory: Option<u64>,
+) -> usize {
+    let (width, height) = info.shown_size();
+    let in_decoding = pictures_in_decoding(check.threads.get(), offered);
+    let pictures = memory::decoder_pictures(&info.codec, width, height, in_decoding);
+    let Some(allowed) = check.memory.or(available_memory).filter(|_| pictures > 0) else {
+        return offered;
+    };
+    let interlaced = info.format.field_order != FieldOrder::Progressive;
+    let analysis = memory::needed_at_most(
+        width,
+        height,
+        frames_per_second(info, if interlaced { 2 } else { 1 }),
+        &check.rule_sets,
+        check.flash_maps,
+    );
+    let reserve = |threads| parallel_reserve(check, (width, height), info, threads);
+    let end_the_parallel_pass = parallel
+        && has_a_parallel_pass(check, &info.format)
+        && (reserve(1)..reserve(offered)).contains(&allowed);
+    if analysis.saturating_add(pictures) > allowed || end_the_parallel_pass {
+        1
+    } else {
+        offered
+    }
+}
+
+/// The stated frame rate times `factor`, rounded up to whole frames per second.
+fn frames_per_second(info: &VideoInfo, factor: u64) -> Option<u64> {
+    info.frame_rate
+        .map(|rate| (u64::from(rate.numerator) * factor).div_ceil(u64::from(rate.denominator)))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1456,9 +1559,7 @@ fn memory_fit_with(
     memory::fit(
         width,
         height,
-        info.frame_rate.map(|rate| {
-            (u64::from(rate.numerator) * rate_factor).div_ceil(u64::from(rate.denominator))
-        }),
+        frames_per_second(info, rate_factor),
         &check.rule_sets,
         check.flash_maps,
         allowed,
@@ -1576,7 +1677,7 @@ fn measure_on_another_display(
         None => return Err(NoVerdict::unfinished(path, "the file has no frames")),
     };
     let (mut analyzer, mut pictures, frames_ahead) =
-        analyzer_for_with(&again, *first.format(), info, false, available_memory)
+        analyzer_for_with(&again, *first.format(), info, false, 1, available_memory)
             .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = time_range::with_margins(again.time_range, &again.rule_sets);
     progress.pass(
@@ -1728,7 +1829,7 @@ fn measure_fields_on_display(
         warn_of_memory(path, warning, progress);
     }
     let (mut analyzer, mut pictures, frames_ahead) =
-        analyzer_for_with(check, *first.format(), info, false, available_memory)
+        analyzer_for_with(check, *first.format(), info, false, 1, available_memory)
             .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = time_range::with_margins(check.time_range, &check.rule_sets);
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
@@ -2461,6 +2562,147 @@ mod tests {
     }
 
     #[test]
+    fn the_decoders_of_a_check_hold_the_pictures_of_their_busiest_stage() {
+        // One decoder thread holds the one picture that the estimates count.
+        assert_eq!(super::pictures_in_decoding(24, 1), 0);
+        // On 4 threads there is no parallel replay: 2 readers of stills with 2 threads each.
+        assert_eq!(super::pictures_in_decoding(4, 2), 4);
+        // Two replay readers with 4 threads, of which the last one left can open again with 8.
+        assert_eq!(super::pictures_in_decoding(8, 2), 12);
+        // Four of them: 3 times 4 and 8.
+        assert_eq!(super::pictures_in_decoding(24, 5), 20);
+    }
+
+    #[test]
+    fn prores_decodes_on_several_threads_only_when_their_pictures_fit_beside_the_analysis() {
+        let info = |name: &str| {
+            let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../seizurecheck-decode/tests/fixtures/media")
+                .join(name);
+            seizurecheck_decode::VideoFile::open(path)
+                .expect("the fixture opens")
+                .info()
+                .clone()
+        };
+        let threads_with = |rule_set, info: &super::VideoInfo, memory| {
+            let mut check = whole_file(Some(rule_set), 4);
+            check.memory = Some(memory);
+            super::decoder_threads(&check, info, true, 2, None)
+        };
+
+        // 160 MB, and 50 shared bytes, 125 for the rule set, 15 for its map and 4 pictures of 8
+        // on each of 128 pixels.
+        let prores = info("prores-4444-alpha.mov");
+        assert_eq!((prores.format.width, prores.format.height), (16, 8));
+        assert_eq!(threads_with("trace", &prores, 160_028_416), 2);
+        assert_eq!(threads_with("trace", &prores, 160_028_415), 1);
+        // The estimate counts the pictures of the other codecs already.
+        assert_eq!(threads_with("trace", &info("h264-at-30.h264"), 1), 2);
+        // A system that does not say what it has.
+        let check = whole_file(Some("trace"), 4);
+        assert_eq!(super::decoder_threads(&check, &prores, true, 2, None), 2);
+
+        // The fields of video with 50 pictures a second come at 100, and above 60 the estimate grows
+        // by 10 bytes per pixel for each.
+        let mut interlaced = info("prores-field-patch-tff.mov");
+        interlaced.frame_rate = Some(seizurecheck_decode::Rational {
+            numerator: 50,
+            denominator: 1,
+        });
+        let mut progressive = interlaced.clone();
+        progressive.format.field_order = super::FieldOrder::Progressive;
+        let (width, height) = interlaced.shown_size();
+        let pixels = u64::from(width) * u64::from(height);
+        let progressive_needs = 160_000_000 + (50 + 125 + 15 + 4 * 8) * pixels;
+        assert_eq!(threads_with("trace", &progressive, progressive_needs), 2);
+        assert_eq!(
+            threads_with("trace", &progressive, progressive_needs - 1),
+            1
+        );
+        let interlaced_needs = progressive_needs + 400 * pixels;
+        assert_eq!(threads_with("trace", &interlaced, interlaced_needs), 2);
+        assert_eq!(threads_with("trace", &interlaced, interlaced_needs - 1), 1);
+    }
+
+    /// Notes whether a check started again because of an error on several decoder threads.
+    #[derive(Default)]
+    struct Restarts(std::sync::atomic::AtomicBool);
+
+    impl super::Progress for Restarts {
+        fn step(&self, stage: &str, _percent: u64) {
+            if stage == "retrying with one decoder thread" {
+                self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_without_the_memory_for_the_pictures_analyses_on_one_decoder_thread() {
+        // A damaged picture makes a check on several decoder threads start again on one.
+        const PICTURE_200: usize = 42_224;
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/prores-bursts-at-100.mov");
+        let mut video = std::fs::read(&fixture).expect("read the video");
+        video[PICTURE_200 + 4] = 0;
+        let clip = scratch("prores_memory").join("damaged.mov");
+        std::fs::write(&clip, video).expect("write the damaged video");
+        let info = seizurecheck_decode::VideoFile::open(&clip)
+            .expect("the damaged video opens")
+            .info()
+            .clone();
+
+        let mut check = whole_file(Some("trace"), 4);
+        check.file = clip;
+        let (width, height) = info.shown_size();
+        let analysis = super::memory::needed_at_most(
+            width,
+            height,
+            super::frames_per_second(&info, 1),
+            &check.rule_sets,
+            check.flash_maps,
+        );
+        let pictures = super::memory::decoder_pictures("prores", width, height, 4);
+        for (memory, starts_again) in [
+            (analysis + pictures - 1, false),
+            (analysis + pictures, true),
+        ] {
+            check.memory = Some(memory);
+            let restarts = Restarts::default();
+            assert!(super::measure(&check, &restarts, || None).is_err());
+            assert_eq!(restarts.0.into_inner(), starts_again, "{memory}");
+        }
+    }
+
+    #[test]
+    fn the_pictures_of_the_decoder_threads_never_cost_the_parallel_pass() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/prores-4444-alpha.mov");
+        let prores = seizurecheck_decode::VideoFile::open(path)
+            .expect("the fixture opens")
+            .info()
+            .clone();
+        let run = |memory, parallel| {
+            let mut check = whole_file(Some("ofcom"), 4);
+            check.memory = Some(memory);
+            let threads = super::decoder_threads(&check, &prores, parallel, 2, None);
+            let (analyzer, _, _) =
+                super::analyzer_for_with(&check, prores.format, &prores, parallel, threads, None)
+                    .expect("the analyzer starts");
+            (threads, analyzer.uses_bounds_pass())
+        };
+        // The estimate for Ofcom is 160 MB and 50 + 475 + 15 bytes on each of 128 pixels. The
+        // parallel pass asks for twice that and 832 bytes per pixel for its queues, and with two
+        // decoder threads for the 4,096 bytes of their pictures.
+        let one_thread = 2 * 160_069_120 + 832 * 128;
+        assert_eq!(run(one_thread - 1, true), (2, false));
+        assert_eq!(run(one_thread, true), (1, true));
+        assert_eq!(run(one_thread + 4_095, true), (1, true));
+        assert_eq!(run(one_thread + 4_096, true), (2, true));
+        // A pass that is not parallel has nothing to lose.
+        assert_eq!(run(one_thread, false), (2, false));
+    }
+
+    #[test]
     fn one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits() {
         use seizurecheck_core::colour::Transfer;
         use seizurecheck_decode::{Rational, VideoFile};
@@ -3043,7 +3285,7 @@ mod tests {
             super::TimeRange::new(super::Seconds::ZERO, Some(to)).expect("a range")
         });
         let (analyzer, _, frames_ahead) =
-            super::analyzer_for_with(&check, format, info, true, Some(expect.ram_gib * gib))
+            super::analyzer_for_with(&check, format, info, true, 1, Some(expect.ram_gib * gib))
                 .expect("analyzer builds");
         let label = format!("{expect:?}");
         assert_eq!(analyzer.uses_bounds_pass(), expect.bounds, "{label}");

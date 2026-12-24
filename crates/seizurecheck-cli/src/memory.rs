@@ -137,6 +137,10 @@ const PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60: u64 = 4;
 /// `docs/adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md`.
 const PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST: u64 = 10;
 
+/// The bytes per pixel of the largest decoded `ProRes` picture: two for each of Y', Cb, Cr and alpha.
+/// A picture without alpha, or with less colour detail, has fewer.
+const PRORES_PICTURE_PER_PIXEL: u64 = 8;
+
 /// The bytes an analysis of typical video of pictures of `width` by `height` pixels at
 /// `frames_per_second`, when the file states a rate, under `rule_sets` holds, by the figures
 /// above, with flash maps when `maps`.
@@ -222,6 +226,18 @@ fn estimate(
     (u64::from(width) * u64::from(height))
         .saturating_mul(per_pixel)
         .saturating_add(FIXED)
+}
+
+/// The bytes of `pictures` decoded pictures of `width` by `height` pixels, which the decoder
+/// threads of a file with this `codec` hold beside what the estimates count. The estimates cover the
+/// other codecs that decode on several threads, because they were measured with those.
+pub fn decoder_pictures(codec: &str, width: u32, height: u32, pictures: usize) -> u64 {
+    if codec != "prores" {
+        return 0;
+    }
+    (u64::from(width) * u64::from(height))
+        .saturating_mul(PRORES_PICTURE_PER_PIXEL)
+        .saturating_mul(pictures as u64)
 }
 
 /// How much memory the analysis may take, and who said so.
@@ -370,7 +386,7 @@ fn tenths(tenths: u64) -> String {
 mod tests {
     use seizurecheck_core::rule_set::RuleSet;
 
-    use super::{Allowed, Fit, fit, may_hold, needed, needed_at_most};
+    use super::{Allowed, Fit, decoder_pictures, fit, may_hold, needed, needed_at_most};
     use crate::mapping::offered_rule_sets;
     use crate::setting_names::SettingNames;
 
@@ -500,6 +516,18 @@ mod tests {
         assert_eq!(
             needed_at_most(3840, 2160, Some(60), &offered_rule_sets(), false),
             13_472_512_000
+        );
+    }
+
+    #[test]
+    fn the_pictures_of_the_decoder_threads_count_8_bytes_per_pixel_for_prores_only() {
+        // 8 bytes on each of 2,073,600 pixels, 5 times.
+        assert_eq!(decoder_pictures("prores", 1920, 1080, 5), 82_944_000);
+        assert_eq!(decoder_pictures("prores", 1920, 1080, 0), 0);
+        assert_eq!(decoder_pictures("h264", 1920, 1080, 5), 0);
+        assert_eq!(
+            decoder_pictures("prores", u32::MAX, u32::MAX, usize::MAX),
+            u64::MAX
         );
     }
 

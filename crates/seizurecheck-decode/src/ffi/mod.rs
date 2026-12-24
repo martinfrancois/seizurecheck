@@ -3837,11 +3837,11 @@ unsafe fn open_decoder(
     let multi_threaded = decode_threads > 1
         && matches!(
             codec_id,
-            codec::Id::H264 | codec::Id::HEVC | codec::Id::VP9 | codec::Id::AV1
+            codec::Id::H264 | codec::Id::HEVC | codec::Id::VP9 | codec::Id::AV1 | codec::Id::PRORES
         );
     // Default to one thread for deterministic error reporting and H.264 alternative transfer
     // handling (ADR 0200, ADR 0201). Callers checking a full undamaged file may opt into frame
-    // threading for H.264/HEVC/VP9/AV1 and fall back to one thread on any error.
+    // threading for these codecs and fall back to one thread on any error (ADR 0395, ADR 0603).
     context.set_threading(if multi_threaded {
         codec::threading::Config {
             kind: codec::threading::Type::Frame,
@@ -5330,6 +5330,25 @@ mod tests {
             }
             assert_eq!(count, 9);
             assert!(source.next_picture().unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn only_codecs_whose_pictures_do_not_depend_on_the_threads_get_several() {
+        use ffmpeg::codec::threading::Type;
+
+        for (name, expected) in [
+            ("h264-at-30.h264", (Type::Frame, 4)),
+            ("prores-422-10.mov", (Type::Frame, 4)),
+            ("prores-4444-alpha.mov", (Type::Frame, 4)),
+            ("damaged-data-ffv1.mkv", (Type::None, 1)),
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/media")
+                .join(name);
+            let source = Source::open_with_threads(&path, None, 4).unwrap();
+            let threading = source.decoder.threading();
+            assert_eq!((threading.kind, threading.count), expected, "{name}");
         }
     }
 
