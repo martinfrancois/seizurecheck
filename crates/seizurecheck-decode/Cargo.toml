@@ -16,6 +16,8 @@ ffmpeg-sys-next = { version = "=9.1.1", default-features = false, features = ["a
 # Digests that tell the parameter sets FFmpeg makes up for H.264 from a stream's own, and in the
 # tests the digests that pin the decoded frames of every fixture.
 sha3 = { version = "=0.12.0", default-features = false }
+# The same powers on every platform, to compare the curves of an ICC profile with that of sRGB.
+libm = { version = "=0.2.16", default-features = false }
 
 [dev-dependencies]
 # Renders the frames the lossless fixtures must decode to.

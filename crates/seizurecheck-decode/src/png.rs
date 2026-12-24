@@ -247,8 +247,8 @@ impl Profile {
         }))
     }
 
-    /// The two profiles use the sRGB curve. Any other curve needs its own evidence.
-    /// See `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
+    /// The colours of a recognised profile, or why the file gets no verdict. See
+    /// `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`.
     pub(crate) fn tags(&self, tags: Tags, bytes: Option<&[u8]>) -> Result<Tags, String> {
         let (name, rgb) = match self {
             Self::WithCicp(name) => {

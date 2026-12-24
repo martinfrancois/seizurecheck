@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): the profile of a file with
 another major brand is read too.
 
+Narrowed by [ADR 0618](0618-an-icc-profile-is-recognised-by-its-primaries-and-curves.md): each profile that means
+sRGB or Display P3 is recognised.
+
 ## Context and Problem Statement
 
 An animated WebP or an AVIF image sequence can state its colours with an embedded ICC profile. FFmpeg
