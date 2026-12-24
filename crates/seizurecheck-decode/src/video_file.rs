@@ -559,9 +559,15 @@ impl VideoFile {
         } else {
             Medium::Video
         };
-        let profile = facts.icc_profile.as_deref();
+        // The profile beside the pictures comes last, so that the colours of the one in the pictures count
+        // as what the pictures state.
+        let profiles = [source.picture_profile(), facts.icc_profile.as_deref()];
         let container = facts.container_colours;
-        let tags = icc::with_profile(medium, first.tags, first.png_gamma, container, profile)
+        let tags = profiles
+            .into_iter()
+            .try_fold(first.tags, |tags, profile| {
+                icc::with_profile(medium, tags, first.png_gamma, container, profile)
+            })
             .map_err(|reason| DecodeError::NotRead {
                 position: start,
                 reason,

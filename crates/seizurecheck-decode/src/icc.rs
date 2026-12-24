@@ -5,7 +5,8 @@
 //! `docs/adr/0618-an-icc-profile-is-recognised-by-its-primaries-and-curves.md`. What it means for a file:
 //! `docs/adr/0424-png-icc-profiles-are-recognised-by-their-contents.md`,
 //! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`, and
-//! for a video `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
+//! for a video `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md` and
+//! `docs/adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md`.
 
 use std::iter;
 
@@ -267,8 +268,8 @@ fn tag(profile: &[u8], name: [u8; 4]) -> Option<&[u8]> {
     profile.get(start..start.checked_add(field(8)?)?)
 }
 
-/// The colour tags of an animated image or a video whose pictures carry `tags` and whose container
-/// embeds `profile` and can state tags of its own. `gamma` is the one that PNG pictures state. A
+/// The colour tags of an animated image or a video whose pictures carry `tags`, whose container or pictures
+/// hold `profile`, and whose container can state tags of its own. `gamma` is the one that PNG pictures state. A
 /// profile states the primaries and the transfer function. The matrix and the range say how the
 /// samples are stored, which no profile does, so those stay.
 ///

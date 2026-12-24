@@ -70,6 +70,7 @@ mod mxf;
 mod orientation;
 mod picture;
 mod picture_metadata;
+mod picture_profiles;
 pub mod pixel_shape;
 mod plays;
 mod png;

@@ -41,6 +41,7 @@ mod motion_codes;
 mod mpeg_set;
 mod orientation;
 mod other_streams;
+mod picture_profiles;
 mod presentation;
 mod quantisers;
 mod refusals;
