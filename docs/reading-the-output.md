@@ -1299,6 +1299,10 @@ elementary stream. Why:
 A GIF file ends with a trailer and an APNG file with an `IEND` chunk, and seizurecheck refuses one
 that ends without it as damaged. Why:
 [ADR 0304](adr/0304-a-gif-without-its-trailer-and-an-animated-png-without-its-iend-chunk-are-refused-as-cut.md).
+An animated WebP states its length in its header. seizurecheck refuses one that is shorter, or that has
+frames after the stated end, and passes over other data there, unless FFmpeg cannot read it. One whose writer
+left the length out, as the encoder `libwebp` of FFmpeg does in a pipe, gets the note. Why:
+[ADR 0615](adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md).
 
 If a file contains two PNGs in a row, a viewer that stops at the first `IEND` chunk shows only
 the first picture. seizurecheck [refuses the file](adr/0412-a-png-file-that-holds-a-second-png-after-the-first-is-refused.md)

@@ -1778,7 +1778,7 @@ fn a_file_damaged_in_its_last_frame_gets_no_verdict() {
 }
 
 #[test]
-fn a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict() {
+fn an_animated_image_that_is_cut_short_between_two_frames_gets_no_verdict() {
     for (name, reason) in [
         (
             "damaged-gif-without-its-trailer.gif",
@@ -1787,6 +1787,10 @@ fn a_gif_or_animated_png_without_the_mark_that_ends_it_gets_no_verdict() {
         (
             "damaged-apng-cut-inside-its-iend-chunk.apng",
             "the animated PNG ends without the IEND chunk that ends every PNG",
+        ),
+        (
+            "damaged-webp-cut-between-two-frames.webp",
+            "the WebP header states a file of 1104 bytes, and the file has 150",
         ),
     ] {
         let output = seizurecheck([fixture(name).as_os_str()]);
