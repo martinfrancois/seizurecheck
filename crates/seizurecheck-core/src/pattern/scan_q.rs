@@ -26,7 +26,8 @@
 //!   run returns `ProbeQ::NeedExact` to run exact `u32` refinement on that single line.
 
 use std::borrow::Borrow;
-use std::ops::Range;
+use std::iter;
+use std::ops::{BitXor, Range, RangeInclusive};
 use std::sync::Arc;
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
@@ -1112,16 +1113,13 @@ impl HotLaneQ {
                             peer.peer_lo = l;
                             peer.peer_hi = nh;
                             self.state = STATE_DIVERGED;
-                            self.take_diverged_one(
-                                at,
-                                value,
-                                prev,
+                            self.take_diverged(
+                                iter::once((at, value, prev, plane_cur)),
                                 lo,
                                 hi,
                                 watch,
                                 peer_pool,
                                 view,
-                                plane_cur,
                                 plane_stride,
                                 limits,
                             );
@@ -1175,16 +1173,13 @@ impl HotLaneQ {
                             peer.peer_lo = nl;
                             peer.peer_hi = h;
                             self.state = STATE_DIVERGED;
-                            self.take_diverged_one(
-                                at,
-                                value,
-                                prev,
+                            self.take_diverged(
+                                iter::once((at, value, prev, plane_cur)),
                                 lo,
                                 hi,
                                 watch,
                                 peer_pool,
                                 view,
-                                plane_cur,
                                 plane_stride,
                                 limits,
                             );
@@ -1273,38 +1268,34 @@ impl HotLaneQ {
             }
             return;
         }
-        self.take_diverged_one(
-            at,
-            value,
-            prev,
+        self.take_diverged(
+            iter::once((at, value, prev, plane_cur)),
             lo,
             hi,
             watch,
             peer_pool,
             view,
-            plane_cur,
             plane_stride,
             limits,
         );
     }
 
+    /// Takes samples into both lanes of a pair that differ. Each sample is its place on the line, its
+    /// value, the value before it and its place in the plane.
     #[cold]
     #[inline(never)]
     #[expect(
         clippy::too_many_arguments,
-        reason = "cold unsynced/dormant 3-state single-sample step"
+        reason = "cold unsynced/dormant 3-state step"
     )]
-    fn take_diverged_one(
+    fn take_diverged(
         &mut self,
-        at: usize,
-        value: i16,
-        prev: i16,
+        samples: impl Iterator<Item = (usize, i16, i16, usize)>,
         lo: &mut i16,
         hi: &mut i16,
         watch: &mut u8,
         peer_pool: &mut [PeerLaneQ],
         view: PlaneView<'_>,
-        plane_cur: usize,
         plane_stride: usize,
         limits: FastLaneLimitsQ,
     ) {
@@ -1317,39 +1308,41 @@ impl HotLaneQ {
             (peer.peer_lo, peer.peer_hi)
         };
         let change_u32 = limits.raw.change.cast_unsigned();
-        Self::step_lane_3state(
-            &mut self.edges,
-            &mut wlo,
-            &mut whi,
-            at,
-            value,
-            prev,
-            view,
-            plane_cur,
-            plane_stride,
-            limits.change_q,
-            change_u32,
-            limits.dark_q,
-        );
-        Self::step_lane_3state(
-            &mut peer.edges,
-            &mut plo,
-            &mut phi,
-            at,
-            value,
-            prev,
-            view,
-            plane_cur,
-            plane_stride,
-            limits.change_q,
-            change_u32,
-            limits.peer_q,
-        );
+        for (at, value, prev, plane_cur) in samples {
+            Self::step_lane_3state(
+                &mut self.edges,
+                &mut wlo,
+                &mut whi,
+                at,
+                value,
+                prev,
+                view,
+                plane_cur,
+                plane_stride,
+                limits.change_q,
+                change_u32,
+                limits.dark_q,
+            );
+            Self::step_lane_3state(
+                &mut peer.edges,
+                &mut plo,
+                &mut phi,
+                at,
+                value,
+                prev,
+                view,
+                plane_cur,
+                plane_stride,
+                limits.change_q,
+                change_u32,
+                limits.peer_q,
+            );
+        }
         self.store_diverged_peer(wlo, whi, plo, phi, lo, hi, watch, peer, limits);
     }
 
-    #[cold]
-    #[inline(never)]
+    /// Takes the samples from `t_start` on of a strip of eight.
+    #[inline]
     #[expect(
         clippy::too_many_arguments,
         reason = "cold 8-sample unsynced/dormant 3-state diverged step"
@@ -1368,50 +1361,84 @@ impl HotLaneQ {
         plane_stride: usize,
         limits: FastLaneLimitsQ,
     ) {
-        let peer = &mut peer_pool[self.peer_idx as usize];
-        let mut wlo = *lo;
-        let mut whi = *hi;
-        let (mut plo, mut phi) = if self.is_dormant_peer() {
-            (peer.peer_lo, peer.peer_hi.max(whi))
-        } else {
-            (peer.peer_lo, peer.peer_hi)
-        };
-        let change_u32 = limits.raw.change.cast_unsigned();
-        for t in t_start..8 {
-            let v = vals[t];
-            let at = at0 + t;
-            let plane_cur = plane_base_lane + t * plane_stride;
+        let samples = (t_start..8).map(|t| {
             let prev_or_sentinel = if t == 0 { i16::MIN } else { vals[t - 1] };
-            Self::step_lane_3state(
-                &mut self.edges,
-                &mut wlo,
-                &mut whi,
-                at,
-                v,
+            (
+                at0 + t,
+                vals[t],
                 prev_or_sentinel,
-                view,
-                plane_cur,
-                plane_stride,
-                limits.change_q,
-                change_u32,
-                limits.dark_q,
-            );
-            Self::step_lane_3state(
-                &mut peer.edges,
-                &mut plo,
-                &mut phi,
-                at,
-                v,
-                prev_or_sentinel,
-                view,
-                plane_cur,
-                plane_stride,
-                limits.change_q,
-                change_u32,
-                limits.peer_q,
-            );
+                plane_base_lane + t * plane_stride,
+            )
+        });
+        self.take_diverged(
+            samples,
+            lo,
+            hi,
+            watch,
+            peer_pool,
+            view,
+            plane_stride,
+            limits,
+        );
+    }
+
+    /// Takes a whole strip of eight, without a step for each sample if none of them can end a stripe
+    /// on either lane.
+    #[inline]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "8-sample 3-state diverged step with a no-crossing fast path"
+    )]
+    fn take_diverged_strip_step8(
+        &mut self,
+        vals: [i16; 8],
+        at0: usize,
+        lo: &mut i16,
+        hi: &mut i16,
+        watch: &mut u8,
+        peer_pool: &mut [PeerLaneQ],
+        view: PlaneView<'_>,
+        plane_base_lane: usize,
+        plane_stride: usize,
+        limits: FastLaneLimitsQ,
+    ) {
+        if !self.is_dormant_peer() {
+            let quiet = |low: i16, high: i16, dark: i16| {
+                high.wrapping_sub(low).cast_unsigned() < limits.change_q || low > dark
+            };
+            // A bound without a sample yet stays unset.
+            let widened = |low: i16, high: i16, to: (i16, i16)| {
+                (
+                    if low == i16::MAX { low } else { to.0 },
+                    if high == i16::MIN { high } else { to.1 },
+                )
+            };
+            let (smin, smax) = minmax_i16_8(&vals);
+            let wide = ((*lo).min(smin), (*hi).max(smax));
+            if quiet(wide.0, wide.1, limits.dark_q) {
+                let peer = &mut peer_pool[self.peer_idx as usize];
+                let narrow = (peer.peer_lo.min(smin), peer.peer_hi.max(smax));
+                if quiet(narrow.0, narrow.1, limits.peer_q) {
+                    let (wlo, whi) = widened(*lo, *hi, wide);
+                    let (plo, phi) = widened(peer.peer_lo, peer.peer_hi, narrow);
+                    self.store_diverged_peer(wlo, whi, plo, phi, lo, hi, watch, peer, limits);
+                    return;
+                }
+            }
         }
-        self.store_diverged_peer(wlo, whi, plo, phi, lo, hi, watch, peer, limits);
+        self.take_diverged_tail_step8(
+            vals,
+            0,
+            at0,
+            lo,
+            hi,
+            watch,
+            peer_pool,
+            view,
+            plane_base_lane,
+            plane_stride,
+            limits,
+        );
     }
 
     #[inline]
@@ -1812,83 +1839,57 @@ fn ensure_refined_q(
     }
 }
 
+/// Where the edge at `at` is exactly, `None` if a pixel within the rounding of the thresholds needs
+/// the `u32` samples to decide.
 #[inline(never)]
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "s in -65534..=+65024 so below_q and above_q lie strictly in -32767..=+32513"
-)]
-fn refine_single_edge_q_i16(
-    edges: &mut [EdgeQ],
-    pq: &[i16],
-    view: PlaneView<'_>,
+fn exact_place_on<T: Copy + Ord + BitXor<Output = T>>(
+    plane: &[T],
+    ramp: Ramp<T>,
     base: usize,
     stride: usize,
-    k: usize,
-) {
-    let edge = edges[k];
-    let s = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
-    let below_q = (s >> 1) as i16;
-    let above_q = ((s + 3) >> 1) as i16;
-    let rising = edge.rising();
-    let flip: i16 = if rising { 0 } else { -1 };
-    let hi_t: i16 = if rising { above_q } else { -below_q };
-    let lo_t: i16 = if rising { below_q } else { -above_q };
-    let mut at = edge.at();
-    let cur_f = edge.cur ^ flip;
-    let prev_f = edge.prev ^ flip;
-    if cur_f >= hi_t {
-        if prev_f < lo_t {
-            edges[k].mark_refined();
-            return;
+    mut at: usize,
+) -> Option<usize> {
+    if ramp.at_edge >= ramp.high {
+        if ramp.before_edge < ramp.low {
+            return Some(at);
         }
-        if prev_f < hi_t {
-            refine_single_edge_q_tie(edges, view, base, stride, k);
-            return;
+        if ramp.before_edge < ramp.high {
+            return None;
         }
         at -= 1;
         let mut idx = base + at * stride;
         loop {
-            let p = pq[idx - stride] ^ flip;
-            if p < lo_t {
-                edges[k].set_at_refined(at);
-                return;
+            let p = plane[idx - stride] ^ ramp.flip;
+            if p < ramp.low {
+                return Some(at);
             }
-            if p < hi_t {
-                refine_single_edge_q_tie(edges, view, base, stride, k);
-                return;
+            if p < ramp.high {
+                return None;
             }
             at -= 1;
             idx -= stride;
         }
     }
-    if cur_f < lo_t {
-        at += 1;
-        let mut idx = base + at * stride;
-        loop {
-            let p = pq[idx] ^ flip;
-            if p >= hi_t {
-                edges[k].set_at_refined(at);
-                return;
-            }
-            if p >= lo_t {
-                refine_single_edge_q_tie(edges, view, base, stride, k);
-                return;
-            }
-            at += 1;
-            idx += stride;
-        }
+    if ramp.at_edge >= ramp.low {
+        return None;
     }
-    refine_single_edge_q_tie(edges, view, base, stride, k);
+    at += 1;
+    let mut idx = base + at * stride;
+    loop {
+        let p = plane[idx] ^ ramp.flip;
+        if p >= ramp.high {
+            return Some(at);
+        }
+        if p >= ramp.low {
+            return None;
+        }
+        at += 1;
+        idx += stride;
+    }
 }
 
-/// Refines `edges[k]` **exactly** in-place on `EdgeQ` using threshold-hoisted rising/falling
-/// ramp walks (no per-step shifts, multiplies, or direction branches), falling back to the cold
+/// Refines `edges[k]` **exactly** in-place on `EdgeQ` by walking its ramp, falling back to the cold
 /// local-stripe `u32` tie-breaker ONLY on the `< 0.5%` of edges hitting `2*q in {S, S+1}`.
-#[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "threshold-hoisted rising/falling u32 ramp walk for single-edge refinement"
-)]
 fn refine_single_edge_q(
     edges: &mut [EdgeQ],
     view: PlaneView<'_>,
@@ -1900,307 +1901,80 @@ fn refine_single_edge_q(
     if edge.is_refined() {
         return;
     }
-    if let Some(pq) = view.plane_q {
-        refine_single_edge_q_i16(edges, pq, view, base, stride, k);
-        return;
-    }
-    let ExactLuminance::Plane(plane) = view.oracle else {
-        unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
+    let place = if let Some(pq) = view.plane_q {
+        exact_place_on(pq, Ramp::in_q(edges, k), base, stride, edge.at())
+    } else {
+        let ExactLuminance::Plane(plane) = view.oracle else {
+            unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
+        };
+        exact_place_on(plane, Ramp::in_u32(edges, k), base, stride, edge.at())
     };
-    let s = from_q_u32(edges[k - 1].extreme) + from_q_u32(edge.extreme);
-    let below_thresh = (s >> 1) << 8;
-    let above_thresh = u32::midpoint(s, 3) << 8;
-    let rising = edge.rising();
-    let mut at = edge.at();
-    let cur = from_q_u32(edge.cur) << 8;
-    let prev = from_q_u32(edge.prev) << 8;
-    if rising {
-        if cur >= above_thresh {
-            if prev < below_thresh {
-                edges[k].mark_refined();
-                return;
-            }
-            if prev < above_thresh {
-                refine_single_edge_q_tie(edges, view, base, stride, k);
-                return;
-            }
-            at -= 1;
-            let mut idx = base + at * stride;
-            loop {
-                let p = plane[idx - stride];
-                if p < below_thresh {
-                    edges[k].set_at_refined(at);
-                    return;
-                }
-                if p < above_thresh {
-                    refine_single_edge_q_tie(edges, view, base, stride, k);
-                    return;
-                }
-                at -= 1;
-                idx -= stride;
-            }
-        }
-        if cur < below_thresh {
-            at += 1;
-            let mut idx = base + at * stride;
-            loop {
-                let p = plane[idx];
-                if p >= above_thresh {
-                    edges[k].set_at_refined(at);
-                    return;
-                }
-                if p >= below_thresh {
-                    refine_single_edge_q_tie(edges, view, base, stride, k);
-                    return;
-                }
-                at += 1;
-                idx += stride;
-            }
-        }
-        refine_single_edge_q_tie(edges, view, base, stride, k);
-    } else if cur < below_thresh {
-        if prev >= above_thresh {
-            edges[k].mark_refined();
-            return;
-        }
-        if prev >= below_thresh {
-            refine_single_edge_q_tie(edges, view, base, stride, k);
-            return;
-        }
-        at -= 1;
-        let mut idx = base + at * stride;
-        loop {
-            let p = plane[idx - stride];
-            if p >= above_thresh {
-                edges[k].set_at_refined(at);
-                return;
-            }
-            if p >= below_thresh {
-                refine_single_edge_q_tie(edges, view, base, stride, k);
-                return;
-            }
-            at -= 1;
-            idx -= stride;
-        }
-    } else if cur >= above_thresh {
-        at += 1;
-        let mut idx = base + at * stride;
-        loop {
-            let p = plane[idx];
-            if p < below_thresh {
-                edges[k].set_at_refined(at);
-                return;
-            }
-            if p < above_thresh {
-                refine_single_edge_q_tie(edges, view, base, stride, k);
-                return;
-            }
-            at += 1;
-            idx += stride;
-        }
+    if let Some(at) = place {
+        edges[k].set_at_refined(at);
     } else {
         refine_single_edge_q_tie(edges, view, base, stride, k);
     }
 }
 
-/// Bounded probe-time refinement directly over 2 B/px `plane_q: &[i16]` (half the cache lines
-/// and TLB misses of walking `plane: &[u32]`), mathematically identical to the `u32` walk.
-#[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    clippy::cast_possible_truncation,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    reason = "bounded 4-wide MLP strided i16 ramp walk for probe_step_q"
-)]
-fn refine_for_probe_q_walk_i16(
-    edges: &mut [EdgeQ],
-    pq: &[i16],
-    base: usize,
-    stride: usize,
-    k: usize,
-    need_lo: usize,
-    need_hi: usize,
-) -> (usize, usize) {
-    let edge = edges[k];
-    let raw_at = edge.at();
-    let s = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
-    let below_q = (s >> 1) as i16;
-    let above_q = ((s + 3) >> 1) as i16;
-    let rising = edge.rising();
-    let min_at = edges[k - 1].at();
-    let max_at = edges[k + 1].at();
-    if stride == 0 || stride > (isize::MAX as usize) / 4 {
-        return (min_at, max_at);
+/// The pixels around one unrefined edge as a climb from below `low` to at least `high`: a rising
+/// edge as it is, a falling one with every bit flipped.
+///
+/// With all bits flipped, `!v >= !(t - 1)` says `v < t` and `!v < !t + 1` says `v >= t`.
+#[derive(Clone, Copy)]
+struct Ramp<T> {
+    flip: T,
+    high: T,
+    low: T,
+    /// The flipped pixel at the edge and the one before it.
+    at_edge: T,
+    before_edge: T,
+}
+
+impl Ramp<i16> {
+    #[inline]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the sum is in -65534..=+65024, so both thresholds lie strictly in -32767..=+32513"
+    )]
+    fn in_q(edges: &[EdgeQ], k: usize) -> Self {
+        let edge = edges[k];
+        let sum = i32::from(edges[k - 1].extreme) + i32::from(edge.extreme);
+        let below = (sum >> 1) as i16;
+        let above = ((sum + 3) >> 1) as i16;
+        let (flip, high, low) = if edge.rising() {
+            (0, above, below)
+        } else {
+            (-1, -below, -above)
+        };
+        Self {
+            flip,
+            high,
+            low,
+            at_edge: edge.cur ^ flip,
+            before_edge: edge.prev ^ flip,
+        }
     }
-    let s2 = 2 * stride;
-    let s3 = 3 * stride;
-    let s4 = 4 * stride;
-    // For `rising == true`:  `flip = 0`,  `v ^ flip >= above_q` <=> `v >= above_q`,
-    //                                     `v ^ flip < below_q`  <=> `v < below_q`.
-    // For `rising == false`: `flip = -1`, `!v = -v - 1 >= -below_q` <=> `v < below_q`,
-    //                                     `!v = -v - 1 < -above_q`  <=> `v >= above_q`.
-    let flip: i16 = if rising { 0 } else { -1 };
-    let hi_t: i16 = if rising { above_q } else { -below_q };
-    let lo_t: i16 = if rising { below_q } else { -above_q };
-    let cur_f = edge.cur ^ flip;
-    let prev_f = edge.prev ^ flip;
-    if cur_f >= hi_t {
-        if prev_f < lo_t {
-            edges[k].mark_refined();
-            return (raw_at, raw_at);
+}
+
+impl Ramp<u32> {
+    #[inline]
+    fn in_u32(edges: &[EdgeQ], k: usize) -> Self {
+        let edge = edges[k];
+        let sum = from_q_u32(edges[k - 1].extreme) + from_q_u32(edge.extreme);
+        let below = (sum >> 1) << 8;
+        let above = u32::midpoint(sum, 3) << 8;
+        let (flip, high, low) = if edge.rising() {
+            (0, above, below)
+        } else {
+            (u32::MAX, !(below - 1), !above + 1)
+        };
+        Self {
+            flip,
+            high,
+            low,
+            at_edge: (from_q_u32(edge.cur) << 8) ^ flip,
+            before_edge: (from_q_u32(edge.prev) << 8) ^ flip,
         }
-        let mut at = raw_at;
-        if prev_f >= hi_t {
-            at -= 1;
-            let mut idx = base + at * stride;
-            if at < need_lo {
-                return (min_at, at);
-            }
-            let p0 = pq[idx - stride] ^ flip;
-            if p0 < lo_t {
-                edges[k].set_at_refined(at);
-                return (at, at);
-            }
-            if p0 >= hi_t {
-                at -= 1;
-                idx -= stride;
-                let lo_stop = need_lo.max(min_at);
-                let steps4 = at.saturating_sub(lo_stop) >> 2;
-                if steps4 > 0
-                    && let Some(span) = steps4.checked_mul(s4)
-                    && let Some(start_idx) = idx.checked_sub(span)
-                    && let Some(mut win) = pq.get(start_idx..idx)
-                {
-                    for _ in 0..steps4 {
-                        let (rest, chunk) = win.split_at(win.len() - s4);
-                        let a = chunk[s3] ^ flip;
-                        let b = chunk[s2] ^ flip;
-                        let c = chunk[stride] ^ flip;
-                        let d = chunk[0] ^ flip;
-                        if a.min(b).min(c.min(d)) < hi_t {
-                            break;
-                        }
-                        at -= 4;
-                        idx -= s4;
-                        win = rest;
-                    }
-                }
-                loop {
-                    if at < need_lo {
-                        edges[k].set_at_unrefined(at + 1);
-                        return (min_at, at);
-                    }
-                    let p = pq[idx - stride] ^ flip;
-                    if p < lo_t {
-                        edges[k].set_at_refined(at);
-                        return (at, at);
-                    }
-                    if p < hi_t {
-                        break;
-                    }
-                    at -= 1;
-                    idx -= stride;
-                }
-            }
-        }
-        let hi_at = at;
-        if hi_at < need_lo {
-            if hi_at < raw_at {
-                edges[k].set_at_unrefined(hi_at + 1);
-            }
-            return (min_at, hi_at);
-        }
-        let mut lo_at = at - 1;
-        let mut idx = base + lo_at * stride;
-        while lo_at > min_at && (pq[idx - stride] ^ flip) >= lo_t {
-            lo_at -= 1;
-            idx -= stride;
-        }
-        (lo_at, hi_at)
-    } else if cur_f < lo_t {
-        let mut at = raw_at + 1;
-        let mut idx = base + at * stride;
-        if at > need_hi {
-            return (at, max_at);
-        }
-        let p0 = pq[idx] ^ flip;
-        if p0 >= hi_t {
-            edges[k].set_at_refined(at);
-            return (at, at);
-        }
-        if p0 < lo_t {
-            at += 1;
-            idx += stride;
-            let hi_stop = need_hi.min(max_at);
-            let steps4 = hi_stop.saturating_sub(at) >> 2;
-            if steps4 > 0
-                && let Some(span) = steps4.checked_mul(s4)
-                && let Some(end_idx) = idx.checked_add(span)
-                && let Some(mut win) = pq.get(idx..end_idx)
-            {
-                for _ in 0..steps4 {
-                    let (chunk, rest) = win.split_at(s4);
-                    let a = chunk[0] ^ flip;
-                    let b = chunk[stride] ^ flip;
-                    let c = chunk[s2] ^ flip;
-                    let d = chunk[s3] ^ flip;
-                    if a.max(b).max(c.max(d)) >= lo_t {
-                        break;
-                    }
-                    at += 4;
-                    idx += s4;
-                    win = rest;
-                }
-            }
-            loop {
-                if at > need_hi {
-                    edges[k].set_at_unrefined(at - 1);
-                    return (at, max_at);
-                }
-                let p = pq[idx] ^ flip;
-                if p >= hi_t {
-                    edges[k].set_at_refined(at);
-                    return (at, at);
-                }
-                if p >= lo_t {
-                    break;
-                }
-                at += 1;
-                idx += stride;
-            }
-        }
-        let lo_at = at;
-        if lo_at > need_hi {
-            if lo_at > raw_at + 1 {
-                edges[k].set_at_unrefined(lo_at - 1);
-            }
-            return (lo_at, max_at);
-        }
-        let mut hi_at = at + 1;
-        let mut hidx = base + hi_at * stride;
-        while hi_at < max_at && (pq[hidx] ^ flip) < hi_t {
-            hi_at += 1;
-            hidx += stride;
-        }
-        (lo_at, hi_at)
-    } else {
-        let mut lo_at = raw_at;
-        let mut lidx = base + lo_at * stride;
-        while lo_at > min_at && (pq[lidx - stride] ^ flip) >= lo_t {
-            lo_at -= 1;
-            lidx -= stride;
-        }
-        if lo_at > need_hi {
-            return (lo_at, max_at);
-        }
-        let mut hi_at = raw_at + 1;
-        let mut hidx = base + hi_at * stride;
-        while hi_at < max_at && (pq[hidx] ^ flip) < hi_t {
-            hi_at += 1;
-            hidx += stride;
-        }
-        (lo_at, hi_at)
     }
 }
 
@@ -2209,34 +1983,22 @@ fn refine_for_probe_q_walk_i16(
 /// `k+1, k+2, k+3` never re-walk already-checked strided pixels.
 #[inline(never)]
 #[expect(
+    clippy::too_many_arguments,
     clippy::too_many_lines,
     clippy::many_single_char_names,
-    clippy::similar_names,
     reason = "bounded 4-wide MLP strided ramp walk for probe_step_q"
 )]
-fn refine_for_probe_q_walk(
+fn refine_for_probe_on<T: Copy + Ord + BitXor<Output = T>>(
     edges: &mut [EdgeQ],
-    view: PlaneView<'_>,
+    plane: &[T],
+    ramp: Ramp<T>,
     base: usize,
     stride: usize,
     k: usize,
     need_lo: usize,
     need_hi: usize,
 ) -> (usize, usize) {
-    if let Some(pq) = view.plane_q {
-        return refine_for_probe_q_walk_i16(edges, pq, base, stride, k, need_lo, need_hi);
-    }
-    let ExactLuminance::Plane(plane) = view.oracle else {
-        unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
-    };
-    let edge = edges[k];
-    let raw_at = edge.at();
-    let s = from_q_u32(edges[k - 1].extreme) + from_q_u32(edge.extreme);
-    let below_thresh = (s >> 1) << 8;
-    let above_thresh = u32::midpoint(s, 3) << 8;
-    let rising = edge.rising();
-    let cur = from_q_u32(edge.cur) << 8;
-    let prev = from_q_u32(edge.prev) << 8;
+    let raw_at = edges[k].at();
     let min_at = edges[k - 1].at();
     let max_at = edges[k + 1].at();
     if stride == 0 || stride > (isize::MAX as usize) / 4 {
@@ -2245,42 +2007,24 @@ fn refine_for_probe_q_walk(
     let s2 = 2 * stride;
     let s3 = 3 * stride;
     let s4 = 4 * stride;
-    // Unified branchless XOR-flip walk: cuts E-core L1I footprint in half and removes the
-    // 50/50 alternating `if rising` branch.
-    // For `rising == true`:  `flip = 0`, `hi_t = above_thresh`, `lo_t = below_thresh`.
-    // For `rising == false`: `flip = !0`, `v ^ flip >= hi_t <=> v < below_thresh`,
-    //                        `v ^ flip < lo_t <=> v >= above_thresh`.
-    let flip = u32::from(rising).wrapping_sub(1);
-    let hi_t = if rising {
-        above_thresh
-    } else {
-        !(below_thresh - 1)
-    };
-    let lo_t = if rising {
-        below_thresh
-    } else {
-        !above_thresh + 1
-    };
-    let cur_f = cur ^ flip;
-    let prev_f = prev ^ flip;
-    if cur_f >= hi_t {
-        if prev_f < lo_t {
+    if ramp.at_edge >= ramp.high {
+        if ramp.before_edge < ramp.low {
             edges[k].mark_refined();
             return (raw_at, raw_at);
         }
         let mut at = raw_at;
-        if prev_f >= hi_t {
+        if ramp.before_edge >= ramp.high {
             at -= 1;
             let mut idx = base + at * stride;
             if at < need_lo {
                 return (min_at, at);
             }
-            let p0 = plane[idx - stride] ^ flip;
-            if p0 < lo_t {
+            let p0 = plane[idx - stride] ^ ramp.flip;
+            if p0 < ramp.low {
                 edges[k].set_at_refined(at);
                 return (at, at);
             }
-            if p0 >= hi_t {
+            if p0 >= ramp.high {
                 at -= 1;
                 idx -= stride;
                 let lo_stop = need_lo.max(min_at);
@@ -2292,11 +2036,11 @@ fn refine_for_probe_q_walk(
                 {
                     for _ in 0..steps4 {
                         let (rest, chunk) = win.split_at(win.len() - s4);
-                        let a = chunk[s3] ^ flip;
-                        let b = chunk[s2] ^ flip;
-                        let c = chunk[stride] ^ flip;
-                        let d = chunk[0] ^ flip;
-                        if a.min(b).min(c.min(d)) < hi_t {
+                        let a = chunk[s3] ^ ramp.flip;
+                        let b = chunk[s2] ^ ramp.flip;
+                        let c = chunk[stride] ^ ramp.flip;
+                        let d = chunk[0] ^ ramp.flip;
+                        if a.min(b).min(c.min(d)) < ramp.high {
                             break;
                         }
                         at -= 4;
@@ -2309,12 +2053,12 @@ fn refine_for_probe_q_walk(
                         edges[k].set_at_unrefined(at + 1);
                         return (min_at, at);
                     }
-                    let p = plane[idx - stride] ^ flip;
-                    if p < lo_t {
+                    let p = plane[idx - stride] ^ ramp.flip;
+                    if p < ramp.low {
                         edges[k].set_at_refined(at);
                         return (at, at);
                     }
-                    if p < hi_t {
+                    if p < ramp.high {
                         break;
                     }
                     at -= 1;
@@ -2331,23 +2075,23 @@ fn refine_for_probe_q_walk(
         }
         let mut lo_at = at - 1;
         let mut idx = base + lo_at * stride;
-        while lo_at > min_at && (plane[idx - stride] ^ flip) >= lo_t {
+        while lo_at > min_at && (plane[idx - stride] ^ ramp.flip) >= ramp.low {
             lo_at -= 1;
             idx -= stride;
         }
         (lo_at, hi_at)
-    } else if cur_f < lo_t {
+    } else if ramp.at_edge < ramp.low {
         let mut at = raw_at + 1;
         let mut idx = base + at * stride;
         if at > need_hi {
             return (at, max_at);
         }
-        let p0 = plane[idx] ^ flip;
-        if p0 >= hi_t {
+        let p0 = plane[idx] ^ ramp.flip;
+        if p0 >= ramp.high {
             edges[k].set_at_refined(at);
             return (at, at);
         }
-        if p0 < lo_t {
+        if p0 < ramp.low {
             at += 1;
             idx += stride;
             let hi_stop = need_hi.min(max_at);
@@ -2359,11 +2103,11 @@ fn refine_for_probe_q_walk(
             {
                 for _ in 0..steps4 {
                     let (chunk, rest) = win.split_at(s4);
-                    let a = chunk[0] ^ flip;
-                    let b = chunk[stride] ^ flip;
-                    let c = chunk[s2] ^ flip;
-                    let d = chunk[s3] ^ flip;
-                    if a.max(b).max(c.max(d)) >= lo_t {
+                    let a = chunk[0] ^ ramp.flip;
+                    let b = chunk[stride] ^ ramp.flip;
+                    let c = chunk[s2] ^ ramp.flip;
+                    let d = chunk[s3] ^ ramp.flip;
+                    if a.max(b).max(c.max(d)) >= ramp.low {
                         break;
                     }
                     at += 4;
@@ -2376,12 +2120,12 @@ fn refine_for_probe_q_walk(
                     edges[k].set_at_unrefined(at - 1);
                     return (at, max_at);
                 }
-                let p = plane[idx] ^ flip;
-                if p >= hi_t {
+                let p = plane[idx] ^ ramp.flip;
+                if p >= ramp.high {
                     edges[k].set_at_refined(at);
                     return (at, at);
                 }
-                if p >= lo_t {
+                if p >= ramp.low {
                     break;
                 }
                 at += 1;
@@ -2397,7 +2141,7 @@ fn refine_for_probe_q_walk(
         }
         let mut hi_at = at + 1;
         let mut hidx = base + hi_at * stride;
-        while hi_at < max_at && (plane[hidx] ^ flip) < hi_t {
+        while hi_at < max_at && (plane[hidx] ^ ramp.flip) < ramp.high {
             hi_at += 1;
             hidx += stride;
         }
@@ -2405,7 +2149,7 @@ fn refine_for_probe_q_walk(
     } else {
         let mut lo_at = raw_at;
         let mut lidx = base + lo_at * stride;
-        while lo_at > min_at && (plane[lidx - stride] ^ flip) >= lo_t {
+        while lo_at > min_at && (plane[lidx - stride] ^ ramp.flip) >= ramp.low {
             lo_at -= 1;
             lidx -= stride;
         }
@@ -2414,12 +2158,34 @@ fn refine_for_probe_q_walk(
         }
         let mut hi_at = raw_at + 1;
         let mut hidx = base + hi_at * stride;
-        while hi_at < max_at && (plane[hidx] ^ flip) < hi_t {
+        while hi_at < max_at && (plane[hidx] ^ ramp.flip) < ramp.high {
             hi_at += 1;
             hidx += stride;
         }
         (lo_at, hi_at)
     }
+}
+
+/// Refines `edges[k]` as far as a probe needs it, over the 2-byte plane if there is one: that is
+/// half the cache lines of the `u32` plane.
+fn refine_for_probe_q_walk(
+    edges: &mut [EdgeQ],
+    view: PlaneView<'_>,
+    base: usize,
+    stride: usize,
+    k: usize,
+    need_lo: usize,
+    need_hi: usize,
+) -> (usize, usize) {
+    if let Some(pq) = view.plane_q {
+        let ramp = Ramp::in_q(edges, k);
+        return refine_for_probe_on(edges, pq, ramp, base, stride, k, need_lo, need_hi);
+    }
+    let ExactLuminance::Plane(plane) = view.oracle else {
+        unreachable!("PlaneView without plane_q always wraps ExactLuminance::Plane");
+    };
+    let ramp = Ramp::in_u32(edges, k);
+    refine_for_probe_on(edges, plane, ramp, base, stride, k, need_lo, need_hi)
 }
 
 #[inline(always)]
@@ -2546,14 +2312,16 @@ fn div_q16_by_intervals(q16: u64, intervals: u64) -> u64 {
     }
 }
 
+/// The pairs of a run, a sixteenth of its twice span and its number of intervals, or `None` if it has
+/// too few pairs or its period is above the band.
 #[inline]
-fn in_band_q(
+fn pairs_in_band_q(
     edges: &[EdgeQ],
     start: usize,
     end: usize,
     cut: [bool; 2],
     limits: ChainLimits,
-) -> Option<(u8, u16)> {
+) -> Option<(u8, u64, u64)> {
     const UNIT_SCALE: u64 = PERIOD_UNITS / (CHAIN_PERIOD_UNITS as u64);
     const _: () = assert!(UNIT_SCALE == 16);
     let first = start + usize::from(cut[0]);
@@ -2574,10 +2342,26 @@ fn in_band_q(
     if over_coarsest {
         return None;
     }
-    let q16 = twice_span >> 4;
+    Some((
+        u8::try_from(pairs).unwrap_or(u8::MAX),
+        twice_span >> 4,
+        intervals,
+    ))
+}
+
+#[inline]
+fn in_band_q(
+    edges: &[EdgeQ],
+    start: usize,
+    end: usize,
+    cut: [bool; 2],
+    limits: ChainLimits,
+) -> Option<(u8, u16)> {
+    let (pairs, q16, intervals) = pairs_in_band_q(edges, start, end, cut, limits)?;
+
     let period_u64 = div_q16_by_intervals(q16, intervals);
     let period = u16::try_from(period_u64).unwrap_or(u16::MAX);
-    Some((u8::try_from(pairs).unwrap_or(u8::MAX), period))
+    Some((pairs, period))
 }
 
 /// Division-free band + fineness check returning `(pairs, fine_unit * (period + 1) > band_finest)`.
@@ -2596,27 +2380,8 @@ fn in_band_fine_q(
     limits: ChainLimits,
     band_finest: u64,
 ) -> Option<(u8, bool)> {
-    const UNIT_SCALE: u64 = PERIOD_UNITS / (CHAIN_PERIOD_UNITS as u64);
-    const _: () = assert!(UNIT_SCALE == 16);
-    let first = start + usize::from(cut[0]);
-    let last = end - usize::from(cut[1]);
-    let length = last.saturating_sub(first) + 1;
-    let pairs = length / 2;
-    if pairs < super::scan::LEAST_PAIRS {
-        return None;
-    }
-    let span = u64::try_from(edges[last].at() - edges[first].at()).expect("line fits u64");
-    let intervals = u64::try_from(length - 1).expect("line fits u64");
-    let twice_span = 2 * span * limits.step;
-    let over_coarsest = if let Some(bound) = limits.coarsest.checked_mul(intervals) {
-        twice_span > bound
-    } else {
-        u128::from(twice_span) > u128::from(limits.coarsest) * u128::from(intervals)
-    };
-    if over_coarsest {
-        return None;
-    }
-    let q16 = twice_span >> 4;
+    let (pairs, q16, intervals) = pairs_in_band_q(edges, start, end, cut, limits)?;
+
     let fine_thresh = band_finest >> 4;
     let is_fine = if fine_thresh > u64::from(u16::MAX) {
         false
@@ -2625,7 +2390,7 @@ fn in_band_fine_q(
     } else {
         u128::from(q16) >= u128::from(fine_thresh) * u128::from(intervals)
     };
-    Some((u8::try_from(pairs).unwrap_or(u8::MAX), is_fine))
+    Some((pairs, is_fine))
 }
 
 #[inline]
@@ -2812,7 +2577,6 @@ fn probe_step_q_bracket(
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     clippy::similar_names,
     reason = "outlined strided ramp-walk refinement keeps probe_step_q_bracket tiny and spill-free"
 )]
@@ -2840,94 +2604,53 @@ fn probe_step_q_refine(
     unr_p: usize,
 ) -> bool {
     assert!(k >= 3 && k < edges.len());
-    if unr_p < unr_k || (unr_p == unr_k && (rk1 - lk1) + (rk3 - lk3) < (rk - lk) + (rk2 - lk2)) {
-        if !refine_probe_pair_q(
-            edges,
-            view,
-            base,
-            stride,
-            k - 1,
-            k - 3,
-            false,
-            k,
-            m,
-            longest,
-            &mut lk1,
-            &mut rk1,
-            &mut lk3,
-            &mut rk3,
-            &mut pp_min,
-            &mut pp_max,
-            pk_min,
-            pk_max,
-        ) {
-            return false;
-        }
-        if !refine_probe_pair_q(
-            edges,
-            view,
-            base,
-            stride,
-            k,
-            k - 2,
-            true,
-            k,
-            m,
-            longest,
-            &mut lk,
-            &mut rk,
-            &mut lk2,
-            &mut rk2,
-            &mut pk_min,
-            &mut pk_max,
-            pp_min,
-            pp_max,
-        ) {
-            return false;
-        }
-    } else {
-        if !refine_probe_pair_q(
-            edges,
-            view,
-            base,
-            stride,
-            k,
-            k - 2,
-            true,
-            k,
-            m,
-            longest,
-            &mut lk,
-            &mut rk,
-            &mut lk2,
-            &mut rk2,
-            &mut pk_min,
-            &mut pk_max,
-            pp_min,
-            pp_max,
-        ) {
-            return false;
-        }
-        if !refine_probe_pair_q(
-            edges,
-            view,
-            base,
-            stride,
-            k - 1,
-            k - 3,
-            false,
-            k,
-            m,
-            longest,
-            &mut lk1,
-            &mut rk1,
-            &mut lk3,
-            &mut rk3,
-            &mut pp_min,
-            &mut pp_max,
-            pk_min,
-            pk_max,
-        ) {
+    let k_last =
+        unr_p < unr_k || (unr_p == unr_k && (rk1 - lk1) + (rk3 - lk3) < (rk - lk) + (rk2 - lk2));
+    for is_k_pair in [!k_last, k_last] {
+        let fits = if is_k_pair {
+            refine_probe_pair_q(
+                edges,
+                view,
+                base,
+                stride,
+                k,
+                k - 2,
+                true,
+                k,
+                m,
+                longest,
+                &mut lk,
+                &mut rk,
+                &mut lk2,
+                &mut rk2,
+                &mut pk_min,
+                &mut pk_max,
+                pp_min,
+                pp_max,
+            )
+        } else {
+            refine_probe_pair_q(
+                edges,
+                view,
+                base,
+                stride,
+                k - 1,
+                k - 3,
+                false,
+                k,
+                m,
+                longest,
+                &mut lk1,
+                &mut rk1,
+                &mut lk3,
+                &mut rk3,
+                &mut pp_min,
+                &mut pp_max,
+                pk_min,
+                pk_max,
+            )
+        };
+        if !fits {
             return false;
         }
     }
@@ -2955,6 +2678,57 @@ fn probe_step_q_refine(
         && !(k == m && pk > pp)
 }
 
+/// Ends the edges of a line: gives the first edge its direction and the last stripe its extreme, and
+/// puts the edge of the line's end behind them.
+#[inline]
+fn close_edges_q(edges: &mut Vec<EdgeQ>, len: usize, (lo, hi): (i16, i16)) {
+    let first_rising = !edges[1].rising();
+    edges[0].set_rising(first_rising);
+    let end = edges.last_mut().expect("stripe");
+    let end_rising = !end.rising();
+    end.extreme = if end_rising { lo } else { hi };
+    let mut end_edge = EdgeQ::new(len, end_rising, i16::MIN, i16::MIN);
+    end_edge.mark_refined();
+    edges.push(end_edge);
+}
+
+/// Probes the edges of a window from its last to its first. Returns where the next window starts if
+/// one of them breaks the pattern, `None` if none does.
+///
+/// Bit `i` of `ok_bits` says that the edge `i` places after the window's start passed already.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::too_many_arguments,
+    reason = "the inner step of every Boyer-Moore search over a line"
+)]
+fn window_failing_q(
+    edges: &mut [EdgeQ],
+    view: PlaneView<'_>,
+    base: usize,
+    stride: usize,
+    window: RangeInclusive<usize>,
+    m: usize,
+    longest: usize,
+    ok_bits: &mut u32,
+) -> Option<usize> {
+    let w = *window.start();
+    for k in window.rev() {
+        let bit = k - w;
+        if (*ok_bits >> bit) & 1 != 0 {
+            continue;
+        }
+        if probe_step_q(edges, view, base, stride, k, m, longest) {
+            *ok_bits |= 1_u32 << bit;
+        } else {
+            let adv = (k + 1) - w;
+            *ok_bits = if adv < 32 { *ok_bits >> adv } else { 0 };
+            return Some(k + 1);
+        }
+    }
+    None
+}
+
 /// Exact Boyer-Moore probe + full interior refinement over non-ambiguous `EdgeQ` (ZERO rescan!).
 #[expect(
     clippy::too_many_arguments,
@@ -2975,15 +2749,7 @@ pub(super) fn probe_and_finish_q(
     if m + 1 < min_edges {
         return false;
     }
-    let first_rising = !edges[1].rising();
-    edges[0].set_rising(first_rising);
-    let end = edges.last_mut().expect("stripe");
-    let end_rising = !end.rising();
-    let (lo, hi) = bounds_q;
-    end.extreme = if end_rising { lo } else { hi };
-    let mut end_edge = EdgeQ::new(len, end_rising, i16::MIN, i16::MIN);
-    end_edge.mark_refined();
-    edges.push(end_edge);
+    close_edges_q(edges, len, bounds_q);
 
     if least < 2 || m >= 2048 {
         for k in 1..m {
@@ -2999,23 +2765,17 @@ pub(super) fn probe_and_finish_q(
     let mut found = false;
     while w + w_len - 1 <= m {
         let end_w = w + w_len - 1;
-        let mut failed_at = None;
-        for k in (w..=end_w).rev() {
-            let bit = k - w;
-            if (ok_bits >> bit) & 1 != 0 {
-                continue;
-            }
-            if probe_step_q(edges, view, base, stride, k, m, longest) {
-                ok_bits |= 1_u32 << bit;
-            } else {
-                failed_at = Some(k);
-                break;
-            }
-        }
-        if let Some(k) = failed_at {
-            let adv = (k + 1) - w;
-            w = k + 1;
-            ok_bits = if adv < 32 { ok_bits >> adv } else { 0 };
+        if let Some(next) = window_failing_q(
+            edges,
+            view,
+            base,
+            stride,
+            w..=end_w,
+            m,
+            longest,
+            &mut ok_bits,
+        ) {
+            w = next;
         } else {
             found = true;
             break;
@@ -3032,14 +2792,17 @@ pub(super) fn probe_and_finish_q(
     true
 }
 
-#[cold]
+/// Finds the ends of the runs around the window `w..=end_w`, which passed, and hands each run to
+/// `visit` with its first and last edge and whether it's cut there. Refines no edge farther away.
+///
+/// Returns the start of the next window to probe, `None` at the end of the line.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "outlined cold found-window run emitter for strong-pixel collection"
+    reason = "outlined found-window refinement + O(1) interior skip keeps Boyer-Moore loop tiny in L1I"
 )]
-fn collect_found_window_strong_pixels_q(
+fn runs_around_window_q(
     edges: &mut [EdgeQ],
     view: PlaneView<'_>,
     base: usize,
@@ -3047,16 +2810,12 @@ fn collect_found_window_strong_pixels_q(
     m: usize,
     w: usize,
     end_w: usize,
-    limits: ChainLimits,
-    least: u8,
-    band_finest: u64,
-    runs_out: &mut Vec<(u16, u16)>,
-    pixels: &mut usize,
-    prev_end: &mut usize,
+    longest: usize,
     emitted_through: &mut usize,
+    mut visit: impl FnMut(&[EdgeQ], usize, usize, [bool; 2]),
 ) -> Option<usize> {
     let count = m + 1;
-    let longest = limits.longest;
+
     let mut w1 = end_w;
     while w1 < m {
         let k = w1 + 1;
@@ -3159,60 +2918,102 @@ fn collect_found_window_strong_pixels_q(
         }
         if let Some(next_start) = restart {
             let run_last = if last_cut { next } else { run_end };
-            if let Some((pairs, is_fine)) = in_band_fine_q(
-                edges,
-                start,
-                run_last,
-                [first_cut, last_cut],
-                limits,
-                band_finest,
-            ) && pairs >= least
-            {
-                let from = edges[start].at();
-                let to = edges[run_last].at();
-                let fine_bit = if is_fine { 0x8000_u16 } else { 0_u16 };
-                #[expect(clippy::cast_possible_truncation, reason = "MAX_Q_DIM=16383")]
-                runs_out.push((from as u16, (to as u16) | fine_bit));
-                let clipped = (*prev_end).max(from);
-                if to > clipped {
-                    *pixels += to - clipped;
-                    *prev_end = to;
-                }
-            }
+            visit(edges, start, run_last, [first_cut, last_cut]);
             (start, first_cut) = (next_start, false);
         }
         run_end = next;
     }
     if run_end == m {
-        if let Some((pairs, is_fine)) = in_band_fine_q(
-            edges,
-            start,
-            run_end,
-            [first_cut, false],
-            limits,
-            band_finest,
-        ) && pairs >= least
-        {
-            let from = edges[start].at();
-            let to = edges[run_end].at();
-            let fine_bit = if is_fine { 0x8000_u16 } else { 0_u16 };
-            #[expect(clippy::cast_possible_truncation, reason = "MAX_Q_DIM=16383")]
-            runs_out.push((from as u16, (to as u16) | fine_bit));
-            let clipped = (*prev_end).max(from);
-            if to > clipped {
-                *pixels += to - clipped;
-            }
-        }
+        visit(edges, start, run_end, [first_cut, false]);
         return None;
     }
     *emitted_through = start;
     Some((w1 + 2).max(start + 3))
 }
 
-/// Window-local exact Boyer-Moore probe + strong-pixel collector directly on non-ambiguous `EdgeQ`
-/// (ZERO `rescan_line_exact_u32`, refines ONLY edges inside qualifying `>= least` runs!).
-/// Each entry pushed to `runs_out` is `(from_u16, to_u16 | fine_bit)` where bit 15 (`0x8000`)
-/// is set iff `fine_unit * (period + 1) > band.finest`.
+/// Finds the runs of at least `least` pairs on a line without a look at the `u32` samples, and hands
+/// every run around a window of that length to `visit`, with its first and last edge and whether
+/// it's cut there. A line with too many edges for the search is refined whole.
+///
+/// `closed` says that the edge of the line's end is there already, as after the first pass.
+/// Returns whether the line was refined whole, `None` if it can't hold such a run.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "window-local exact EdgeQ refinement avoids noise-edge refinement and full-line rescans"
+)]
+fn probe_runs_q(
+    edges: &mut Vec<EdgeQ>,
+    view: PlaneView<'_>,
+    base: usize,
+    stride: usize,
+    len: usize,
+    bounds_q: (i16, i16),
+    limits: ChainLimits,
+    least: u8,
+    closed: bool,
+    mut visit: impl FnMut(&[EdgeQ], usize, usize, [bool; 2]),
+) -> Option<bool> {
+    let m = edges.len().saturating_sub(usize::from(closed));
+    if m + 1 < 2 * usize::from(least) {
+        return None;
+    }
+    if least < 2 || m >= 2048 {
+        if closed {
+            finish_unrefined_q(edges, view, base, stride);
+        } else if !probe_and_finish_q(edges, view, base, stride, len, bounds_q, limits, least) {
+            return None;
+        }
+        regular_runs_q(edges, limits, |start, end, cut| {
+            visit(edges, start, end, cut);
+        });
+        return Some(true);
+    }
+    if !closed {
+        close_edges_q(edges, len, bounds_q);
+    }
+    let w_len = 2 * usize::from(least) - 3;
+    let longest = limits.longest;
+    let mut ok_bits: u32 = 0;
+    let mut w = 3_usize;
+    let mut emitted_through = 0_usize;
+    while w + w_len - 1 <= m {
+        let end_w = w + w_len - 1;
+        if let Some(next) = window_failing_q(
+            edges,
+            view,
+            base,
+            stride,
+            w..=end_w,
+            m,
+            longest,
+            &mut ok_bits,
+        ) {
+            w = next;
+            continue;
+        }
+        let Some(next_w) = runs_around_window_q(
+            edges,
+            view,
+            base,
+            stride,
+            m,
+            w,
+            end_w,
+            longest,
+            &mut emitted_through,
+            &mut visit,
+        ) else {
+            break;
+        };
+        w = next_w;
+        ok_bits = 0;
+    }
+    Some(false)
+}
+
+/// Collects the pixels of the strong runs of a line. Each entry pushed to `runs_out` is
+/// `(from_u16, to_u16 | fine_bit)` where bit 15 (`0x8000`) is set iff
+/// `fine_unit * (period + 1) > band.finest`.
 #[expect(
     clippy::too_many_arguments,
     reason = "window-local exact EdgeQ refinement avoids noise-edge refinement and full-line rescans"
@@ -3229,107 +3030,32 @@ pub(super) fn probe_and_collect_strong_pixels_q(
     band_finest: u64,
     runs_out: &mut Vec<(u16, u16)>,
 ) -> (bool, usize) {
-    let m = edges.len();
-    let min_edges = 2 * usize::from(least);
-    if m + 1 < min_edges {
-        return (false, 0);
-    }
-    if least < 2 || m >= 2048 {
-        if probe_and_finish_q(edges, view, base, stride, len, bounds_q, limits, least) {
-            let mut pixels = 0_usize;
-            let mut prev_end = 0_usize;
-            regular_runs_q(edges, limits, |start, end, cut| {
-                if let Some((pairs, is_fine)) =
-                    in_band_fine_q(edges, start, end, cut, limits, band_finest)
-                    && pairs >= least
-                {
-                    let from = edges[start].at();
-                    let to = edges[end].at();
-                    let fine_bit = if is_fine { 0x8000_u16 } else { 0_u16 };
-                    #[expect(clippy::cast_possible_truncation, reason = "MAX_Q_DIM=16383")]
-                    runs_out.push((from as u16, (to as u16) | fine_bit));
-                    let clipped = prev_end.max(from);
-                    if to > clipped {
-                        pixels += to - clipped;
-                        prev_end = to;
-                    }
-                }
-            });
-            return (true, pixels);
-        }
-        return (false, 0);
-    }
-    let first_rising = !edges[1].rising();
-    edges[0].set_rising(first_rising);
-    let end = edges.last_mut().expect("stripe");
-    let end_rising = !end.rising();
-    let (lo, hi) = bounds_q;
-    end.extreme = if end_rising { lo } else { hi };
-    let mut end_edge = EdgeQ::new(len, end_rising, i16::MIN, i16::MIN);
-    end_edge.mark_refined();
-    edges.push(end_edge);
-
-    let w_len = 2 * usize::from(least) - 3;
-    let longest = limits.longest;
-    let mut ok_bits: u32 = 0;
-    let mut w = 3_usize;
     let mut pixels = 0_usize;
     let mut prev_end = 0_usize;
-    let mut emitted_through = 0_usize;
-
-    while w + w_len - 1 <= m {
-        let end_w = w + w_len - 1;
-        let mut failed_at = None;
-        for k in (w..=end_w).rev() {
-            let bit = k - w;
-            if (ok_bits >> bit) & 1 != 0 {
-                continue;
-            }
-            if probe_step_q(edges, view, base, stride, k, m, longest) {
-                ok_bits |= 1_u32 << bit;
-            } else {
-                failed_at = Some(k);
-                break;
-            }
+    let visit = |edges: &[EdgeQ], start: usize, end: usize, cut| {
+        if let Some((pairs, is_fine)) = in_band_fine_q(edges, start, end, cut, limits, band_finest)
+            && pairs >= least
+        {
+            let from = edges[start].at();
+            let to = edges[end].at();
+            let fine_bit = if is_fine { 0x8000_u16 } else { 0_u16 };
+            #[expect(clippy::cast_possible_truncation, reason = "MAX_Q_DIM=16383")]
+            runs_out.push((from as u16, (to as u16) | fine_bit));
+            pixels += to.saturating_sub(prev_end.max(from));
+            prev_end = prev_end.max(to);
         }
-        if let Some(k) = failed_at {
-            let adv = (k + 1) - w;
-            w = k + 1;
-            ok_bits = if adv < 32 { ok_bits >> adv } else { 0 };
-            continue;
-        }
-        let Some(next_w) = collect_found_window_strong_pixels_q(
-            edges,
-            view,
-            base,
-            stride,
-            m,
-            w,
-            end_w,
-            limits,
-            least,
-            band_finest,
-            runs_out,
-            &mut pixels,
-            &mut prev_end,
-            &mut emitted_through,
-        ) else {
-            break;
-        };
-        w = next_w;
-        ok_bits = 0;
-    }
-
-    (pixels > 0, pixels)
+    };
+    let whole = probe_runs_q(
+        edges, view, base, stride, len, bounds_q, limits, least, false, visit,
+    );
+    (whole == Some(true) || pixels > 0, pixels)
 }
 
-/// Window-local exact Boyer-Moore probe + direct run & extent collector on non-ambiguous `EdgeQ`.
-/// Refines ONLY edges around actual qualifying windows (never refining non-run noise edges!).
+/// Collects the strong runs of a line: widens `extent` by each and pushes the fine ones to `runs`.
 /// Set `already_finalized = true` when the trailing sentinel was already pushed (e.g. Pass 1).
 /// Returns `(any_strong_run, strong_pixels_union)`.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "window-local exact EdgeQ refinement + run collection without refining noise edges"
 )]
 pub(super) fn probe_and_collect_runs_q(
@@ -3346,229 +3072,37 @@ pub(super) fn probe_and_collect_runs_q(
     extent: &mut (usize, usize),
     runs: &mut Vec<(usize, usize)>,
 ) -> (bool, usize) {
-    let m = if already_finalized {
-        edges.len().saturating_sub(1)
-    } else {
-        edges.len()
-    };
-    let min_edges = 2 * usize::from(least);
-    if m + 1 < min_edges {
-        return (false, 0);
-    }
-    if least < 2 || m >= 2048 {
-        if already_finalized {
-            finish_unrefined_q(edges, view, base, stride);
-        } else if !probe_and_finish_q(edges, view, base, stride, len, bounds_q, limits, least) {
-            return (false, 0);
-        }
-        let mut pixels = 0_usize;
-        let mut prev_end = 0_usize;
-        let mut any = false;
-        regular_runs_q(edges, limits, |start, end, cut| {
-            if let Some((pairs, is_fine)) =
-                in_band_fine_q(edges, start, end, cut, limits, band.finest)
-                && pairs >= least
-            {
-                any = true;
-                let range = (edges[start].at(), edges[end].at());
-                extent.0 = extent.0.min(range.0);
-                extent.1 = extent.1.max(range.1);
-                pixels += range.1.saturating_sub(prev_end.max(range.0));
-                prev_end = prev_end.max(range.1);
-                if is_fine {
-                    runs.push(range);
-                }
-            }
-        });
-        return (any, pixels);
-    }
-    if !already_finalized {
-        let first_rising = !edges[1].rising();
-        edges[0].set_rising(first_rising);
-        let end = edges.last_mut().expect("stripe");
-        let end_rising = !end.rising();
-        let (lo, hi) = bounds_q;
-        end.extreme = if end_rising { lo } else { hi };
-        let mut end_edge = EdgeQ::new(len, end_rising, i16::MIN, i16::MIN);
-        end_edge.mark_refined();
-        edges.push(end_edge);
-    }
-
-    let count = m + 1;
-    let w_len = 2 * usize::from(least) - 3;
-    let longest = limits.longest;
-    let mut ok_bits: u32 = 0;
-    let mut w = 3_usize;
-    let mut any_strong = false;
+    let mut any = false;
     let mut pixels = 0_usize;
     let mut prev_end = 0_usize;
-    let mut emitted_through = 0_usize;
-
-    while w + w_len - 1 <= m {
-        let end_w = w + w_len - 1;
-        let mut failed_at = None;
-        for k in (w..=end_w).rev() {
-            let bit = k - w;
-            if (ok_bits >> bit) & 1 != 0 {
-                continue;
-            }
-            if probe_step_q(edges, view, base, stride, k, m, longest) {
-                ok_bits |= 1_u32 << bit;
-            } else {
-                failed_at = Some(k);
-                break;
+    let visit = |edges: &[EdgeQ], start: usize, end: usize, cut| {
+        if let Some((pairs, is_fine)) = in_band_fine_q(edges, start, end, cut, limits, band.finest)
+            && pairs >= least
+        {
+            any = true;
+            let range = (edges[start].at(), edges[end].at());
+            extent.0 = extent.0.min(range.0);
+            extent.1 = extent.1.max(range.1);
+            pixels += range.1.saturating_sub(prev_end.max(range.0));
+            prev_end = prev_end.max(range.1);
+            if is_fine {
+                runs.push(range);
             }
         }
-        if let Some(k) = failed_at {
-            let adv = (k + 1) - w;
-            w = k + 1;
-            ok_bits = if adv < 32 { ok_bits >> adv } else { 0 };
-            continue;
-        }
-        let mut w1 = end_w;
-        while w1 < m {
-            let k = w1 + 1;
-            if probe_step_q(edges, view, base, stride, k, m, longest) {
-                w1 = k;
-            } else {
-                break;
-            }
-        }
-        let (mut start, mut first_cut) = if w <= 3 {
-            (0_usize, false)
-        } else {
-            let mut r = w - 1;
-            loop {
-                let (lr, rr) = fast_edge_bracket_q(edges, r);
-                let (lr2, rr2) = fast_edge_bracket_q(edges, r - 2);
-                if rr - lr2 < SHORTEST_PERIOD_STEPS || lr.saturating_sub(rr2) > longest {
-                    break (r - 1, false);
-                }
-                ensure_refined_q(edges, view, base, stride, r);
-                ensure_refined_q(edges, view, base, stride, r - 2);
-                let pr = period_q(edges, r);
-                if !(SHORTEST_PERIOD_STEPS..=longest).contains(&pr) {
-                    break (r - 1, false);
-                }
-                if r >= 3 {
-                    ensure_refined_q(edges, view, base, stride, r - 1);
-                    ensure_refined_q(edges, view, base, stride, r - 3);
-                    let pr1 = period_q(edges, r - 1);
-                    let joins_r = within(pr, pr1, REGULARITY_TOLERANCE)
-                        && !(r == 3 && pr1 > pr)
-                        && !(r == m && pr > pr1);
-                    if !joins_r && (r <= 3 || pr1 > pr) {
-                        break (r - 2, false);
-                    }
-                }
-                if r <= emitted_through + 2 || r <= 3 {
-                    break (emitted_through, false);
-                }
-                r -= 1;
-            }
-        };
-        let mut run_end = start;
-        let stop_next = (w1 + 1).min(m);
-        while run_end < stop_next {
-            let next = run_end + 1;
-            let mut restart = None;
-            let mut last_cut = false;
-            let skip_refine = next == stop_next
-                && w1 + 1 < m
-                && !edges[next].is_refined()
-                && next - start >= 3
-                && {
-                    let (lk, rk) = fast_edge_bracket_q(edges, next);
-                    let e2 = edges[next - 2].at();
-                    if lk.saturating_sub(e2) > longest || rk < e2 + SHORTEST_PERIOD_STEPS {
-                        restart = Some(next - 1);
-                        true
-                    } else if lk.saturating_sub(e2) > period_q(edges, next - 1) {
-                        restart = Some(next - 2);
-                        true
-                    } else {
-                        false
-                    }
-                };
-            if !skip_refine {
-                ensure_refined_q(edges, view, base, stride, next);
-                if next - start >= 2 {
-                    ensure_refined_q(edges, view, base, stride, next - 2);
-                    let next_period = period_q(edges, next);
-                    if !(SHORTEST_PERIOD_STEPS..=longest).contains(&next_period) {
-                        restart = Some(next - 1);
-                    } else if next - start >= 3 {
-                        ensure_refined_q(edges, view, base, stride, next - 1);
-                        ensure_refined_q(edges, view, base, stride, next - 3);
-                        let prev_period = period_q(edges, next - 1);
-                        let joins_next = within(next_period, prev_period, REGULARITY_TOLERANCE)
-                            && !(next == 3 && prev_period > next_period)
-                            && !(next == m && next_period > prev_period);
-                        if !joins_next {
-                            if next - start == 3 && start > 0 && prev_period <= next_period {
-                                first_cut = true;
-                            } else {
-                                last_cut = next - start >= 4
-                                    && next + 1 < count
-                                    && next_period <= prev_period;
-                                restart = Some(next - 2);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(next_start) = restart {
-                let end_idx = if last_cut { next } else { run_end };
-                if let Some((pairs, is_fine)) = in_band_fine_q(
-                    edges,
-                    start,
-                    end_idx,
-                    [first_cut, last_cut],
-                    limits,
-                    band.finest,
-                ) && pairs >= least
-                {
-                    any_strong = true;
-                    let range = (edges[start].at(), edges[end_idx].at());
-                    extent.0 = extent.0.min(range.0);
-                    extent.1 = extent.1.max(range.1);
-                    pixels += range.1.saturating_sub(prev_end.max(range.0));
-                    prev_end = prev_end.max(range.1);
-                    if is_fine {
-                        runs.push(range);
-                    }
-                }
-                (start, first_cut) = (next_start, false);
-            }
-            run_end = next;
-        }
-        if run_end == m {
-            if let Some((pairs, is_fine)) = in_band_fine_q(
-                edges,
-                start,
-                run_end,
-                [first_cut, false],
-                limits,
-                band.finest,
-            ) && pairs >= least
-            {
-                any_strong = true;
-                let range = (edges[start].at(), edges[run_end].at());
-                extent.0 = extent.0.min(range.0);
-                extent.1 = extent.1.max(range.1);
-                pixels += range.1.saturating_sub(prev_end.max(range.0));
-                if is_fine {
-                    runs.push(range);
-                }
-            }
-            break;
-        }
-        emitted_through = start;
-        w = (w1 + 2).max(start + 3);
-        ok_bits = 0;
-    }
-
-    (any_strong, pixels)
+    };
+    probe_runs_q(
+        edges,
+        view,
+        base,
+        stride,
+        len,
+        bounds_q,
+        limits,
+        least,
+        already_finalized,
+        visit,
+    );
+    (any, pixels)
 }
 
 /// Sets the trailing stripe extreme on `lane` from final `(lo, hi)` and returns whether `lane`
@@ -3623,16 +3157,13 @@ fn scan_row_chunk_cross_q<const PAIR: bool>(
             while t < n && !lane.is_synced() {
                 let v = chunk[t];
                 let pos = pos0 + t;
-                lane.take_diverged_one(
-                    pos,
-                    v,
-                    prev_v,
+                lane.take_diverged(
+                    iter::once((pos, v, prev_v, row_base + pos)),
                     &mut lower,
                     &mut upper,
                     watch,
                     peer_pool,
                     view,
-                    row_base + pos,
                     1,
                     limits,
                 );
@@ -4887,173 +4418,6 @@ fn emit_compact_run_q(
     }
 }
 
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "outlined found-window refinement + O(1) interior skip keeps Boyer-Moore loop tiny in L1I"
-)]
-fn process_found_window_compact_q(
-    edges: &mut [EdgeQ],
-    view: PlaneView<'_>,
-    base: usize,
-    stride: usize,
-    m: usize,
-    w: usize,
-    end_w: usize,
-    limits: ChainLimits,
-    least: u8,
-    mode: &mut CompactWriteMode<'_>,
-    state: &mut CompactEmitState,
-    target: &mut [u16],
-    out_base: usize,
-    out_step: usize,
-    emitted_through: &mut usize,
-    recorder: &mut Option<&mut StrongRunRecorder<'_>>,
-) -> Option<usize> {
-    let count = m + 1;
-    let longest = limits.longest;
-    let mut w1 = end_w;
-    while w1 < m {
-        let k = w1 + 1;
-        if probe_step_q(edges, view, base, stride, k, m, longest) {
-            w1 = k;
-        } else {
-            break;
-        }
-    }
-    let (mut start, mut first_cut) = if w <= 3 {
-        (0_usize, false)
-    } else {
-        let mut r = w - 1;
-        loop {
-            let (lr, rr) = fast_edge_bracket_q(edges, r);
-            let (lr2, rr2) = fast_edge_bracket_q(edges, r - 2);
-            if rr - lr2 < SHORTEST_PERIOD_STEPS || lr.saturating_sub(rr2) > longest {
-                break (r - 1, false);
-            }
-            ensure_refined_q(edges, view, base, stride, r);
-            ensure_refined_q(edges, view, base, stride, r - 2);
-            let pr = period_q(edges, r);
-            if !(SHORTEST_PERIOD_STEPS..=longest).contains(&pr) {
-                break (r - 1, false);
-            }
-            if r >= 3 {
-                ensure_refined_q(edges, view, base, stride, r - 1);
-                ensure_refined_q(edges, view, base, stride, r - 3);
-                let pr1 = period_q(edges, r - 1);
-                let joins_r = within(pr, pr1, REGULARITY_TOLERANCE)
-                    && !(r == 3 && pr1 > pr)
-                    && !(r == m && pr > pr1);
-                if !joins_r && (r <= 3 || pr1 > pr) {
-                    break (r - 2, false);
-                }
-            }
-            if r <= *emitted_through + 2 || r <= 3 {
-                break (*emitted_through, false);
-            }
-            r -= 1;
-        }
-    };
-    let mut run_end = start;
-    let stop_next = (w1 + 1).min(m);
-    loop {
-        let next = if w > 3 && run_end < w - 1 {
-            run_end + 1
-        } else {
-            // Every `next` in `w..=w1` was already refined and validated by `probe_step_q`!
-            if run_end < w1 {
-                run_end = w1;
-            }
-            if run_end < stop_next {
-                stop_next
-            } else {
-                break;
-            }
-        };
-        let mut restart = None;
-        let mut last_cut = false;
-        let skip_refine =
-            next == stop_next && w1 + 1 < m && !edges[next].is_refined() && next - start >= 3 && {
-                let (lk, rk) = fast_edge_bracket_q(edges, next);
-                let e2 = edges[next - 2].at();
-                if lk.saturating_sub(e2) > longest || rk < e2 + SHORTEST_PERIOD_STEPS {
-                    restart = Some(next - 1);
-                    true
-                } else if lk.saturating_sub(e2) > period_q(edges, next - 1) {
-                    restart = Some(next - 2);
-                    true
-                } else {
-                    false
-                }
-            };
-        if !skip_refine {
-            ensure_refined_q(edges, view, base, stride, next);
-            if next - start >= 2 {
-                ensure_refined_q(edges, view, base, stride, next - 2);
-                let next_period = period_q(edges, next);
-                if !(SHORTEST_PERIOD_STEPS..=longest).contains(&next_period) {
-                    restart = Some(next - 1);
-                } else if next - start >= 3 {
-                    ensure_refined_q(edges, view, base, stride, next - 1);
-                    ensure_refined_q(edges, view, base, stride, next - 3);
-                    let prev_period = period_q(edges, next - 1);
-                    let joins_next = within(next_period, prev_period, REGULARITY_TOLERANCE)
-                        && !(next == 3 && prev_period > next_period)
-                        && !(next == m && next_period > prev_period);
-                    if !joins_next {
-                        if next - start == 3 && start > 0 && prev_period <= next_period {
-                            first_cut = true;
-                        } else {
-                            last_cut =
-                                next - start >= 4 && next + 1 < count && next_period <= prev_period;
-                            restart = Some(next - 2);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(next_start) = restart {
-            let run_last = if last_cut { next } else { run_end };
-            emit_compact_run_q(
-                edges,
-                start,
-                run_last,
-                [first_cut, last_cut],
-                limits,
-                least,
-                mode,
-                state,
-                target,
-                out_base,
-                out_step,
-                recorder,
-            );
-            (start, first_cut) = (next_start, false);
-        }
-        run_end = next;
-    }
-    if run_end == m {
-        emit_compact_run_q(
-            edges,
-            start,
-            run_end,
-            [first_cut, false],
-            limits,
-            least,
-            mode,
-            state,
-            target,
-            out_base,
-            out_step,
-            recorder,
-        );
-        return None;
-    }
-    *emitted_through = start;
-    Some((w1 + 2).max(start + 3))
-}
-
 /// (ZERO `rescan_line_exact_u32`!).
 #[cfg(test)]
 #[expect(
@@ -5170,15 +4534,7 @@ fn probe_and_write_compact_chains_q_impl(
     }
 
     if !already_finalized {
-        let first_rising = !edges[1].rising();
-        edges[0].set_rising(first_rising);
-        let end = edges.last_mut().expect("stripe");
-        let end_rising = !end.rising();
-        let (lo, hi) = bounds_q;
-        end.extreme = if end_rising { lo } else { hi };
-        let mut end_edge = EdgeQ::new(len, end_rising, i16::MIN, i16::MIN);
-        end_edge.mark_refined();
-        edges.push(end_edge);
+        close_edges_q(edges, len, bounds_q);
     }
 
     let w_len = 2 * usize::from(active_least) - 3;
@@ -5249,26 +4605,36 @@ fn probe_and_write_compact_chains_q_impl(
             }
         }
         let end_w = w + w_len - 1;
-        let mut failed_at = None;
-        for k in (w..=end_w).rev() {
-            let bit = k - w;
-            if (ok_bits >> bit) & 1 != 0 {
-                continue;
-            }
-            if probe_step_q(edges, view, base, stride, k, m, longest) {
-                ok_bits |= 1_u32 << bit;
-            } else {
-                failed_at = Some(k);
-                break;
-            }
-        }
-        if let Some(k) = failed_at {
-            let adv = (k + 1) - w;
-            w = k + 1;
-            ok_bits = if adv < 32 { ok_bits >> adv } else { 0 };
+        if let Some(next) = window_failing_q(
+            edges,
+            view,
+            base,
+            stride,
+            w..=end_w,
+            m,
+            longest,
+            &mut ok_bits,
+        ) {
+            w = next;
             continue;
         }
-        let Some(next_w) = process_found_window_compact_q(
+        let visit = |edges: &[EdgeQ], start, end, cut| {
+            emit_compact_run_q(
+                edges,
+                start,
+                end,
+                cut,
+                limits,
+                least,
+                &mut mode,
+                &mut emit_state,
+                target,
+                out_base,
+                out_step,
+                &mut recorder,
+            );
+        };
+        let Some(next_w) = runs_around_window_q(
             edges,
             view,
             base,
@@ -5276,15 +4642,9 @@ fn probe_and_write_compact_chains_q_impl(
             m,
             w,
             end_w,
-            limits,
-            least,
-            &mut mode,
-            &mut emit_state,
-            target,
-            out_base,
-            out_step,
+            longest,
             &mut emitted_through,
-            &mut recorder,
+            visit,
         ) else {
             break;
         };
@@ -5670,6 +5030,15 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
     let dark_q = limits.dark_q;
     let peer_q = limits.peer_q;
     let change_u32 = limits.raw.change.cast_unsigned();
+    let value_before = |t: usize, v: i16| {
+        if t > 0 {
+            vals[t - 1]
+        } else if at0 > 0 {
+            ctx.view.get_q(plane_lane_base - ctx.plane_stride)
+        } else {
+            v
+        }
+    };
     let mut t = t_start;
     while t < 8 {
         if lower == i16::MAX {
@@ -5707,15 +5076,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                             continue;
                         }
                     }
-                    let prev = if t == 0 {
-                        if at0 > 0 {
-                            ctx.view.get_q(plane_lane_base - ctx.plane_stride)
-                        } else {
-                            v
-                        }
-                    } else {
-                        vals[t - 1]
-                    };
+                    let prev = value_before(t, v);
                     if PAIR && v > peer_q {
                         lane.diverge_and_finish_step8(
                             vals,
@@ -5794,15 +5155,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                             continue;
                         }
                     }
-                    let prev = if t == 0 {
-                        if at0 > 0 {
-                            ctx.view.get_q(plane_lane_base - ctx.plane_stride)
-                        } else {
-                            v
-                        }
-                    } else {
-                        vals[t - 1]
-                    };
+                    let prev = value_before(t, v);
                     if PAIR && lower > peer_q {
                         lane.diverge_and_finish_step8(
                             vals,
@@ -5864,15 +5217,7 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
                             change_u32,
                         );
                     if ok {
-                        let prev = if t == 0 {
-                            if at0 > 0 {
-                                ctx.view.get_q(plane_lane_base - ctx.plane_stride)
-                            } else {
-                                v
-                            }
-                        } else {
-                            vals[t - 1]
-                        };
+                        let prev = value_before(t, v);
                         let extreme = if rising { nl } else { nh };
                         if PAIR && nl > peer_q {
                             lane.diverge_and_finish_step8(
@@ -5919,15 +5264,13 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
     (lower, upper)
 }
 
-/// Outlined `-O3` crossing handler for `scan_row_slice_step8_masked_q`: uses Tier-2 direct
+/// Outlined `-O3` crossing handler for [`scan_step8_q`]: uses Tier-2 direct
 /// single-crossing extraction (`cross_tr`/`cross_ext`/`after_min`/`after_max`/`single_mask`)
 /// for a zero-loop, branchless >90% fast path, delegating multi-crossing lanes and `d == change_q`
 /// ties to `#[cold] handle_crossing_scalar_one_q`.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::similar_names,
     reason = "outlined zero-loop single-crossing handler with cold scalar multi-crossing fallback"
 )]
 fn handle_crossings_step8_q<const PAIR: bool>(
@@ -5946,7 +5289,6 @@ fn handle_crossings_step8_q<const PAIR: bool>(
 ) {
     let limits = ctx.limits;
     let change_q = limits.change_q;
-    let dark_q = limits.dark_q;
     let peer_q = limits.peer_q;
     let single_mask = t2.single_mask;
     while mask != 0 {
@@ -5962,58 +5304,9 @@ fn handle_crossings_step8_q<const PAIR: bool>(
         let plane_lane_base = ctx.plane_base + idx;
         let at0 = ctx.at0(idx);
         if PAIR && !lane.is_synced() {
-            let vals = [
-                rows[0][k], rows[1][k], rows[2][k], rows[3][k], rows[4][k], rows[5][k], rows[6][k],
-                rows[7][k],
-            ];
-            if !lane.is_dormant_peer() {
-                let smin = vals[0]
-                    .min(vals[1])
-                    .min(vals[2].min(vals[3]))
-                    .min(vals[4].min(vals[5]).min(vals[6].min(vals[7])));
-                let smax = vals[0]
-                    .max(vals[1])
-                    .max(vals[2].max(vals[3]))
-                    .max(vals[4].max(vals[5]).max(vals[6].max(vals[7])));
-                let wnl = lower.min(smin);
-                let wnh = upper.max(smax);
-                if wnh.wrapping_sub(wnl).cast_unsigned() < change_q || wnl > dark_q {
-                    let peer = &mut peer_pool[lane.peer_idx as usize];
-                    let pnl = peer.peer_lo.min(smin);
-                    let pnh = peer.peer_hi.max(smax);
-                    if pnh.wrapping_sub(pnl).cast_unsigned() < change_q || pnl > peer_q {
-                        let new_wlo = if lower == i16::MAX { i16::MAX } else { wnl };
-                        let new_whi = if upper == i16::MIN { i16::MIN } else { wnh };
-                        let new_plo = if peer.peer_lo == i16::MAX {
-                            i16::MAX
-                        } else {
-                            pnl
-                        };
-                        let new_phi = if peer.peer_hi == i16::MIN {
-                            i16::MIN
-                        } else {
-                            pnh
-                        };
-                        lane.store_diverged_peer(
-                            new_wlo,
-                            new_whi,
-                            new_plo,
-                            new_phi,
-                            &mut lower,
-                            &mut upper,
-                            &mut watch8[k],
-                            peer,
-                            limits,
-                        );
-                        lo8[k] = lower;
-                        hi8[k] = upper;
-                        continue;
-                    }
-                }
-            }
-            lane.take_diverged_tail_step8(
+            let vals = rows.map(|row| row[k]);
+            lane.take_diverged_strip_step8(
                 vals,
-                0,
                 at0,
                 &mut lower,
                 &mut upper,
@@ -6069,10 +5362,7 @@ fn handle_crossings_step8_q<const PAIR: bool>(
                 t_start = t_cross + 1;
             }
         }
-        let vals = [
-            rows[0][k], rows[1][k], rows[2][k], rows[3][k], rows[4][k], rows[5][k], rows[6][k],
-            rows[7][k],
-        ];
+        let vals = rows.map(|row| row[k]);
         let (nl, nh) = handle_crossing_scalar_one_q::<PAIR>(
             ctx,
             vals,
@@ -6091,14 +5381,13 @@ fn handle_crossings_step8_q<const PAIR: bool>(
     }
 }
 
-/// Fast 1–2-lane (and wake-only) scalar crossing handler for `scan_row_slice_step8_core_q`.
+/// Fast 1–2-lane (and wake-only) scalar crossing handler for [`scan_step8_q`].
 /// Bypasses the 8-lane 12-array Tier-2 SIMD extractor when only 1 or 2 lanes trigger in an
 /// 8-pixel chunk (50–70% of natural-video edge chunks), touching zero quiet lanes and avoiding
 /// all Tier-2 stack spills.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::similar_names,
     reason = "outlined 1-2-lane scalar crossing handler bypasses 8-lane Tier-2 SIMD extractor"
 )]
 fn handle_crossings_1or2_step8_q<const PAIR: bool>(
@@ -6117,9 +5406,6 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
     peer_used: &mut usize,
 ) {
     let limits = ctx.limits;
-    let change_q = limits.change_q;
-    let dark_q = limits.dark_q;
-    let peer_q = limits.peer_q;
     while mask != 0 {
         let k = (mask.trailing_zeros() as usize) & 7;
         mask &= mask - 1;
@@ -6130,61 +5416,12 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
         }
         let mut lower = init_lo[k];
         let mut upper = init_hi[k];
-        let vals = [
-            rows[0][k], rows[1][k], rows[2][k], rows[3][k], rows[4][k], rows[5][k], rows[6][k],
-            rows[7][k],
-        ];
+        let vals = rows.map(|row| row[k]);
         let plane_lane_base = ctx.plane_base + idx;
         let at0 = ctx.at0(idx);
         if PAIR && !lane.is_synced() {
-            if !lane.is_dormant_peer() {
-                let smin = vals[0]
-                    .min(vals[1])
-                    .min(vals[2].min(vals[3]))
-                    .min(vals[4].min(vals[5]).min(vals[6].min(vals[7])));
-                let smax = vals[0]
-                    .max(vals[1])
-                    .max(vals[2].max(vals[3]))
-                    .max(vals[4].max(vals[5]).max(vals[6].max(vals[7])));
-                let wnl = lower.min(smin);
-                let wnh = upper.max(smax);
-                if wnh.wrapping_sub(wnl).cast_unsigned() < change_q || wnl > dark_q {
-                    let peer = &mut peer_pool[lane.peer_idx as usize];
-                    let pnl = peer.peer_lo.min(smin);
-                    let pnh = peer.peer_hi.max(smax);
-                    if pnh.wrapping_sub(pnl).cast_unsigned() < change_q || pnl > peer_q {
-                        let new_wlo = if lower == i16::MAX { i16::MAX } else { wnl };
-                        let new_whi = if upper == i16::MIN { i16::MIN } else { wnh };
-                        let new_plo = if peer.peer_lo == i16::MAX {
-                            i16::MAX
-                        } else {
-                            pnl
-                        };
-                        let new_phi = if peer.peer_hi == i16::MIN {
-                            i16::MIN
-                        } else {
-                            pnh
-                        };
-                        lane.store_diverged_peer(
-                            new_wlo,
-                            new_whi,
-                            new_plo,
-                            new_phi,
-                            &mut lower,
-                            &mut upper,
-                            &mut watch8[k],
-                            peer,
-                            limits,
-                        );
-                        lo8[k] = lower;
-                        hi8[k] = upper;
-                        continue;
-                    }
-                }
-            }
-            lane.take_diverged_tail_step8(
+            lane.take_diverged_strip_step8(
                 vals,
-                0,
                 at0,
                 &mut lower,
                 &mut upper,
@@ -8151,60 +7388,37 @@ fn scan_frame_q<const PAIR: bool, S: Pass>(
             };
 
             let cd_todo = u32::from(col_todo) | dr_todo | dl_todo;
-            if !rows_need_tile && cd_todo == 0 {
-                if S::WATCHES_ODD_ROWS && view.plane_q.is_none() && rows_active_strip {
-                    if let Some(rb) = row_blocks_q {
-                        accum_unquant_odd_plat(
-                            view,
-                            width,
-                            y,
-                            rb,
-                            rb_hot,
-                            bx_start,
-                            r_bx1_tile,
-                            tx > 0,
-                            limits.change_m1_i16,
-                            limits.dark_q,
-                            odd_row_plat,
-                        );
-                    } else {
-                        for t in (1..8).step_by(2) {
-                            odd_row_plat[y + t].max_streak = 255;
-                        }
-                    }
-                }
-                tx += t_mid;
-                continue;
-            }
             if cd_todo == 0 {
-                for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
-                    let ry = y + t;
-                    let row_q: &[i16] = if let Some(pq) = view.plane_q {
-                        &pq[ry * width + tx..][..row_seg_len]
-                    } else {
-                        let ExactLuminance::Plane(plane) = view.oracle else {
-                            unreachable!();
+                if rows_need_tile {
+                    for t in (S::FIRST_ROW..8).step_by(S::ROW_STEP) {
+                        let ry = y + t;
+                        let row_q: &[i16] = if let Some(pq) = view.plane_q {
+                            &pq[ry * width + tx..][..row_seg_len]
+                        } else {
+                            let ExactLuminance::Plane(plane) = view.oracle else {
+                                unreachable!();
+                            };
+                            quantize_row(
+                                &plane[ry * width + tx..][..row_seg_len],
+                                &mut tile_q[t * TILE_STRIDE..][..row_seg_len],
+                            );
+                            &tile_q[t * TILE_STRIDE..t * TILE_STRIDE + row_seg_len]
                         };
-                        quantize_row(
-                            &plane[ry * width + tx..][..row_seg_len],
-                            &mut tile_q[t * TILE_STRIDE..][..row_seg_len],
+                        scan_row_tile_q::<PAIR>(
+                            view,
+                            ry * width,
+                            row_q,
+                            tx,
+                            row_blocks_q,
+                            limits,
+                            &mut row_lo[ry],
+                            &mut row_hi[ry],
+                            &mut row_watch[ry],
+                            &mut row_lanes[ry],
+                            peer_pool,
+                            peer_used,
                         );
-                        &tile_q[t * TILE_STRIDE..t * TILE_STRIDE + row_seg_len]
-                    };
-                    scan_row_tile_q::<PAIR>(
-                        view,
-                        ry * width,
-                        row_q,
-                        tx,
-                        row_blocks_q,
-                        limits,
-                        &mut row_lo[ry],
-                        &mut row_hi[ry],
-                        &mut row_watch[ry],
-                        &mut row_lanes[ry],
-                        peer_pool,
-                        peer_used,
-                    );
+                    }
                 }
                 if S::WATCHES_ODD_ROWS && view.plane_q.is_none() && rows_active_strip {
                     if let Some(rb) = row_blocks_q {
