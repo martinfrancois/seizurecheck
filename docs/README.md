@@ -439,6 +439,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0302](adr/0302-a-3840-by-2160-analysis-under-the-pattern-rule-sets-stays-above-1-gb.md): a 3840 by 2160 analysis under the pattern rule sets stays above 1 GB, with what it holds per pixel, narrowed by ADR 0323, ADR 0325 and ADR 0326
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower, narrowed by ADR 0359
 - [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time
+- [ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md): pixels that turned together share one red history, 4 bytes per pixel and count
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.

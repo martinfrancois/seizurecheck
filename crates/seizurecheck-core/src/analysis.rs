@@ -50,6 +50,7 @@ mod pattern_async;
 #[cfg(test)]
 mod plain;
 mod red_cohorts;
+mod red_histories;
 mod replay;
 mod result;
 mod rule_state;
