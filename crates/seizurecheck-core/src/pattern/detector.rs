@@ -1290,8 +1290,8 @@ impl PatternDetector {
             projection: None,
             before: Arc::new(Vec::new()),
             spare_map: None,
-            first: vec![0; pixels],
-            last: vec![0; pixels],
+            first: Vec::new(),
+            last: Vec::new(),
             motion: None,
             history_only: false,
             known_empty_map: false,
@@ -2958,8 +2958,8 @@ impl PatternDetector {
             || self.motion.is_some()
             || peer.motion.is_some()
         {
-            self.first.copy_from_slice(&peer.first);
-            self.last.copy_from_slice(&peer.last);
+            self.first.clone_from(&peer.first);
+            self.last.clone_from(&peer.last);
         }
         self.last_non_empty_frame = peer.last_non_empty_frame;
         self.motion.clone_from(&peer.motion);
@@ -3794,6 +3794,10 @@ impl PatternDetector {
         let skip_window_counters = history_only && self.skip_motion_counters;
         self.stillness.history_only = history_only;
         let still_trivial = history_only && self.stillness.skip_mode == StillMode::SkipAll;
+        if self.first.len() != luminance.len() {
+            self.first.resize(luminance.len(), 0);
+            self.last.resize(luminance.len(), 0);
+        }
 
         let fused_hold = if synced_peer.is_none()
             && !still_trivial
@@ -4209,20 +4213,25 @@ impl PatternDetector {
                     Vec::new(),
                 )
             }
-            Some(held::Observation::Dots(panel)) => (
-                None,
-                panel.areas(&held::Native {
-                    width: self.width,
-                    tiles: self.tiles,
-                    classes: &self.classes,
-                    map: &self.map,
-                    first: &self.first,
-                    area: &self.area,
-                    claims,
-                    pairs: &self.pairs,
-                    on_screen_from,
-                }),
-            ),
+            Some(held::Observation::Dots(panel)) => {
+                if self.first.len() != self.map.len() {
+                    self.first.resize(self.map.len(), 0);
+                }
+                (
+                    None,
+                    panel.areas(&held::Native {
+                        width: self.width,
+                        tiles: self.tiles,
+                        classes: &self.classes,
+                        map: &self.map,
+                        first: &self.first,
+                        area: &self.area,
+                        claims,
+                        pairs: &self.pairs,
+                        on_screen_from,
+                    }),
+                )
+            }
             _ => (None, Vec::new()),
         };
         Some(Measured {
@@ -4522,6 +4531,10 @@ impl PatternDetector {
     fn update_presence(&mut self, number: u32, gap_from: u32, can_reuse_map: bool, bands: &Bands) {
         if can_reuse_map {
             return;
+        }
+        if self.first.len() != self.map.len() {
+            self.first.resize(self.map.len(), 0);
+            self.last.resize(self.map.len(), 0);
         }
         let width = self.width;
         let height = self.map.len() / width;

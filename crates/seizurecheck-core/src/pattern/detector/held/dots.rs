@@ -208,7 +208,8 @@ impl Dots {
                 let x = self.left + col;
                 let i = y * native.width + x;
                 let mapped = native.map[i].pairs;
-                let short = mapped > 0 && native.first[i] > native.on_screen_from;
+                let short =
+                    mapped > 0 && native.first.get(i).copied().unwrap_or(0) > native.on_screen_from;
                 let kept = !short
                     && mapped >= native.pairs[0]
                     && native.area.counted(native.tiles.of(x, y));

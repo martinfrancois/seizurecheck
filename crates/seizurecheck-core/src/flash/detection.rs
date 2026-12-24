@@ -6013,13 +6013,34 @@ pub(crate) fn detect_extrema_band(
 /// Like [`detect_extrema_band`], operating on `SoA` [`ExtremaSliceMut`], writing `origins[i]`
 /// only where `transitions[i]` is `Some`, skipping redundant `None` clears when `!prev_band_any`,
 /// and returning `(any, any_gradual)`.
+pub(crate) fn detect_extrema_band_sparse(
+    extrema: ExtremaSliceMut<'_>,
+    transitions: &mut [Option<Direction>],
+    origins: Option<&mut [u32]>,
+    before: Option<&[u32]>,
+    now: &[u32],
+    critical: CriticalDifference,
+    prev_band_any: bool,
+) -> (bool, bool) {
+    let (any, any_gradual, _) = detect_extrema_band_sparse_counted(
+        extrema,
+        transitions,
+        origins,
+        before,
+        now,
+        critical,
+        prev_band_any,
+    );
+    (any, any_gradual)
+}
+
 #[expect(
     clippy::cast_possible_wrap,
     clippy::too_many_lines,
     clippy::needless_pass_by_value,
-    reason = "SoA band slices, luminance inputs, threshold and previous-band hint"
+    reason = "SoA band slices, luminance inputs, threshold and previous-band hint with inline direction counts"
 )]
-pub(crate) fn detect_extrema_band_sparse(
+pub(crate) fn detect_extrema_band_sparse_counted(
     extrema: ExtremaSliceMut<'_>,
     transitions: &mut [Option<Direction>],
     mut origins: Option<&mut [u32]>,
@@ -6027,7 +6048,7 @@ pub(crate) fn detect_extrema_band_sparse(
     now: &[u32],
     critical: CriticalDifference,
     prev_band_any: bool,
-) -> (bool, bool) {
+) -> (bool, bool, [usize; 2]) {
     const BLOCK: usize = 64;
     let Some(before) = before else {
         extrema.all_directed.fill(0);
@@ -6042,11 +6063,12 @@ pub(crate) fn detect_extrema_band_sparse(
             *o = value as i32;
             *transition = None;
         }
-        return (false, false);
+        return (false, false, [0, 0]);
     };
     let fast = FastCritical::new(critical);
     let mut any = false;
     let mut any_gradual = false;
+    let mut dirs = [0_usize; 2];
     if let Some((change, max_dark)) = fast.absolute_only() {
         let can_turn_mask = (1..=(1_u32 << 28)).contains(&change);
         for (block_idx, ((((act_blk, oth_blk), tr_blk), bef_blk), now_blk)) in extrema
@@ -6079,14 +6101,15 @@ pub(crate) fn detect_extrema_band_sparse(
                         change,
                         max_dark,
                     );
-                    if dir.is_some() {
+                    if let Some(d) = dir {
                         let origin = origin_soa(oth_blk[k]);
-                        tr_blk[k] = dir;
+                        tr_blk[k] = Some(d);
                         if let Some(org) = origins.as_deref_mut() {
                             org[base + k] = origin;
                         }
                         any = true;
                         any_gradual |= origin != bef_blk[k];
+                        dirs[usize::from(d == Direction::Falling)] += 1;
                     }
                 }
             } else {
@@ -6104,19 +6127,20 @@ pub(crate) fn detect_extrema_band_sparse(
                         change,
                         max_dark,
                     );
-                    if dir.is_some() {
+                    if let Some(d) = dir {
                         let origin = origin_soa(oth_blk[k]);
-                        tr_blk[k] = dir;
+                        tr_blk[k] = Some(d);
                         if let Some(org) = origins.as_deref_mut() {
                             org[base + k] = origin;
                         }
                         any = true;
                         any_gradual |= origin != b;
+                        dirs[usize::from(d == Direction::Falling)] += 1;
                     }
                 }
             }
         }
-        return (any, any_gradual);
+        return (any, any_gradual, dirs);
     }
     let wrap_change = fast
         .min_change()
@@ -6148,14 +6172,15 @@ pub(crate) fn detect_extrema_band_sparse(
                 let (na, no) = state.to_soa();
                 act_blk[k] = na;
                 oth_blk[k] = no;
-                if dir.is_some() {
+                if let Some(d) = dir {
                     let origin = origin_soa(no);
-                    tr_blk[k] = dir;
+                    tr_blk[k] = Some(d);
                     if let Some(org) = origins.as_deref_mut() {
                         org[base + k] = origin;
                     }
                     any = true;
                     any_gradual |= origin != bef_blk[k];
+                    dirs[usize::from(d == Direction::Falling)] += 1;
                 }
             }
         } else {
@@ -6170,19 +6195,20 @@ pub(crate) fn detect_extrema_band_sparse(
                 let (na, no) = state.to_soa();
                 act_blk[k] = na;
                 oth_blk[k] = no;
-                if dir.is_some() {
+                if let Some(d) = dir {
                     let origin = origin_soa(no);
-                    tr_blk[k] = dir;
+                    tr_blk[k] = Some(d);
                     if let Some(org) = origins.as_deref_mut() {
                         org[base + k] = origin;
                     }
                     any = true;
                     any_gradual |= origin != b;
+                    dirs[usize::from(d == Direction::Falling)] += 1;
                 }
             }
         }
     }
-    (any, any_gradual)
+    (any, any_gradual, dirs)
 }
 
 #[cfg(test)]
