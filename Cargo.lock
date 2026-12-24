@@ -936,6 +936,7 @@ version = "0.7.0"
 dependencies = [
  "ffmpeg-next",
  "ffmpeg-sys-next",
+ "libm",
  "seizurecheck-core",
  "seizurecheck-testgen",
  "sha3",
