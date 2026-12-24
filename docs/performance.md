@@ -1875,6 +1875,67 @@ seizurecheck --threads 8 --json report.json --html report.html long-bursts.mp4
 
 The file flashes. Check it without playing it.
 
+## Special ways that stay beside a general one
+
+The pattern scans, the flash counters and the red-share certification held many copies of the same
+work, each written for one case. Copies that differed only in the case now share one piece of code.
+The ways below stay apart. Before you add another one, check whether a type parameter or a shared
+helper does the job, and before you join two of these, read why they are apart.
+
+### Pattern scans
+
+* **`scan_fast.rs` beside `scan_q.rs`.** The first reads the 32-bit light values, the second
+  16-bit ones. The 16-bit scan is the reason that a feature film with all six rules stays affordable
+  ([ADR 0402](adr/0402-quantized-row-major-pattern-bounding-and-compaction.md)), but it can hold
+  neither the light range of HDR video nor every threshold, and `FastLaneLimitsQ::try_new` then
+  sends the frame to the 32-bit scan. Their lanes, edges and tie rules differ in type and in
+  meaning, because a 16-bit difference at the limit must be looked up again in the exact values.
+* **`scan_row_chunk_cross_q` beside `handle_crossing_scalar_one_q`.** Both take a line over an edge
+  one sample at a time. The first walks a chunk of a row, where the next sample is the next value in
+  memory. The second finishes one of eight lines of a strip from the sample at which the strip's
+  vectors stopped. One shared step would put a call or a check into the scan's hot code, which has to
+  fit into 32 KiB of instruction cache (see the rejected attempt on `scan_row_slice_step8_core_q`
+  below).
+* **The rising and the falling branch of one step.** `take_pair` and the two functions above hold
+  mirrored branches for a line whose last edge rose and one whose last edge fell. In the two functions
+  each branch is a loop of its own that knows the direction, so that no sample has to ask for it.
+  `take_pair` takes a single sample and chooses the branch each time.
+* **The sampled scan, the full scan and the bounds before both.** They are not copies: each proves
+  a frame clean at a lower price than the next one. They share the scanner, the counts of a lane
+  (`LaneCounts`) and the numbering of the lanes (`sampled_slot`).
+
+### Flash counters
+
+* **Counters in bits beside counters in numbers** (`counting_bs.rs` and `counting.rs`). 64 pixels
+  share one block of bit planes with 6 bits a pixel and a ring of 64 frames. A counting window that
+  does not fit into the ring needs the counters that keep the frame number of each run
+  ([ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md)).
+* **The short way through `close_edges_masks_with_slots_cur`.** Seven runs hold four even ones. In a
+  window of less than three times the allowance, two of those four are always close enough, so only
+  the odd ones are looked at. Most blocks end there. The long way also handles pauses.
+* **Blocks named by the walker in `over_snapshot_at_frame_band`.** From four runs on, the walker
+  over a batch already knows which blocks can hold a pixel over the limit. The snapshot then visits
+  those, with the same code for each block.
+* **`tiles_at_frames` with one level or with seven.** The usual case asks for one level. It is the
+  same code with a type parameter, so that a block costs one word of sums and not seven.
+* **Windows of more than 64 frames in `update_since_block_with_slots`.** The table of ring slots has
+  64 entries. Longer windows look each frame up.
+
+### Red-share certification
+
+* **`compute_chg_opp_range_ycbcr8_aligned` beside `compute_chg_opp_range_general`.** The first
+  compares the 8-bit samples of the file directly, 64 pixels of a row at a time, and turns only the
+  pixels that changed into RGB. Other widths, 16-bit samples and RGB frames take the general way.
+* **The way in tiles beside `turned_since` in the exact pass of Level 1.** Both decide which pixels
+  made a transition since each origin frame. With 8-bit Y'CbCr frames of one layout, a width that is
+  a multiple of 64 and at most 64 origins, the pass collects up to 512 pixels with their colours
+  worked out once, compares them with one origin after the other, and drops an origin as soon as it
+  has too many transitions. Every other source asks `turned_since` for one pixel and one origin at a
+  time.
+* **The table of u' and v' beside `red::is_far_pair_8`.** With BT.709 colours and a distance of 1/5
+  a table and a few integers decide almost every pair of colours. The pairs too near the limit, and
+  every other rule, take the exact comparison.
+
 ## Unsuccessful and rejected optimizations
 
 During the single-standard (Ofcom) and all-six optimization passes against the 1080p 25 fps
@@ -2316,7 +2377,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     sub-blocks only if computed for zero extra memory reads during an existing pass.
 
 * **50% even-row sampling (`y % 2 == 0`, `mult = 2`) with lazy/deferred odd-row plateau checks.**
-  * *Tried:* Four attempts to scan only even rows inside `scan_all4_sampled_q` and defer odd-row
+  * *Tried:* Four attempts to scan only even rows in the sampled pass of `scan_all4_q` and defer odd-row
     plateau verification to `has_possible_plateau_run` / `check_lazy_row_plateau` (both
     unconditionally and guarded behind `cb > 0 && !any_row_plateau && ub > 10`), or to elide SIMD
     `scan_odd_plat_slice_q`.
