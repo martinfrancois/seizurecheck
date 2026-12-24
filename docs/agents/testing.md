@@ -116,10 +116,15 @@ slices, tables. Two kinds of test hold them against something slower, on random 
 `tests/agreement/scenes.rs` of the core crate makes from a seed. Each clip is made of scenes, such
 as grey openings, still pictures, flashes, ramps, held reds, cuts, fades and gaps in time.
 
-- `tests/agreement.rs` compares the complete result of each rule set across the ways: alone or
-  with the others, one frame at a time, in batches, and as the command does it. It does so on the
-  scenes and on a second set of clips, made of still, moving, bright and dark stripes. This is
-  the only check here that reaches the patterns.
+- `tests/agreement.rs` compares the complete result of each rule set across the ways: alone or with
+  the others, one frame at a time, in batches, and as the command does it. It does so on the scenes
+  and on more sets of clips. `tests/agreement/varied.rs` changes the scenes: frames shown again,
+  grey frames between coloured ones, codes outside the nominal range, dark halves, flat rows beside
+  mixed ones, very wide pictures, full range and R'G'B' input. It also makes flashes that cross the
+  picture, quick red flashes, without which a failing frame is seldom part of a batch of Ofcom
+  alone, and flashes just around a limit, of which about half fail. `tests/agreement/stripes.rs`
+  makes still, moving, bright and dark stripes, and stripes that pulse while they move. This is the
+  only check here that reaches the patterns.
 - `src/analysis/plain.rs` holds the analyzer against a plain analysis that follows each pixel by
   itself, after every frame, and at every frame of a batch. It covers the detection of luminance
   and red changes, the start of each gradual red change, the fine-pattern test, the synchrony gate,
@@ -139,7 +144,17 @@ before, in debug and in release:
 SEIZURECHECK_SEEDS=20000..30000 ci/run cargo test --release -p seizurecheck-core -- --ignored many_random_scenes
 ```
 
-For a change to how patterns are measured, do the same with `many_stripes`.
+Do the same with `many_varied_scenes`, `many_moving_flashes`, `many_quick_flashes` and
+`many_flashes_around_a_limit`. For a change to how patterns are measured, use `many_stripes` and
+`many_pulsing_stripes`.
+
+A fault in code that every way uses shows in neither test, unless the plain analysis covers it. For
+a large rewrite, print a digest of each result for the same seeds with the code before it and with
+the code after it, and compare the two.
+
+A loop that runs only under some conditions needs a test that counts how many clips take it, as
+`random_quick_flashes_take_the_loop_on_compact_bits` in `src/analysis/batch.rs` does. The count
+shows that the loop runs, not that a failing frame goes through it. For that, put a fault in.
 
 A new fast path needs a check that a fault in it fails one of these tests. Put the fault in, see
 the test fail, and change the scenes when it doesn't. When the scenes still miss it, or show it in

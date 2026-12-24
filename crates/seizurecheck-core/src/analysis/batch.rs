@@ -3006,7 +3006,9 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::analysis::ParallelAnalyzer;
+    use crate::analysis::plain::scenes::{self, Clip};
+    use crate::analysis::plain::varied;
+    use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition};
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
     use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
@@ -3633,5 +3635,130 @@ mod tests {
         let actual = parallel.finish(None).expect("finish").expect("resolved");
         assert!(expected.results[0].flash_map.is_some());
         assert_eq!(actual, expected);
+    }
+
+    /// Ofcom's result for `frames`, one frame at a time.
+    fn ofcom_one_at_a_time(frames: &[Frame]) -> Analysis {
+        let format = *frames[0].format();
+        let mut analyzer = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format)
+            .expect("content Ofcom measures")
+            .map_flashes();
+        for frame in frames {
+            analyzer.push(frame).expect("frames in order");
+        }
+        analyzer.finish().expect("frames")
+    }
+
+    /// Ofcom's result for `frames` in batches, which arrive in `ranges`, and whether a batch took
+    /// the loop on compact bits. There is no result when the frames have to be analysed again one
+    /// at a time.
+    fn ofcom_in_batches(
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+    ) -> (Option<Analysis>, bool) {
+        let mut analyzer = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("content Ofcom measures")
+        .map_flashes();
+        analyzer.set_queue_capacity(64);
+        for range in ranges {
+            analyzer
+                .feed(|offer| {
+                    for index in range.clone() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frames[index].clone(), next).expect("frames in order");
+                    }
+                })
+                .expect("a feed");
+        }
+        let compact = analyzer.primary_mut().used_soa_bits_band_batch;
+        for (first, last) in analyzer.replay_stretches(None) {
+            for position in first..=last {
+                analyzer.replay(position, &frames[usize::try_from(position).unwrap()]);
+            }
+        }
+        (analyzer.finish(None).expect("frames"), compact)
+    }
+
+    #[test]
+    fn a_batch_of_compact_bits_reports_the_luminances_of_a_red_change() {
+        // The full red and the grey are about as bright, so only the red limit is broken.
+        const RED: [u8; 3] = [63, 102, 240];
+        const GREY: [u8; 3] = [131, 128, 128];
+        let frames: Vec<Frame> = (0..40_i64)
+            .map(|i| {
+                let changes = (4..24).contains(&i) && i % 2 == 0;
+                let bottom = if changes { RED } else { GREY };
+                make_yuv8_frame(128, 32, i, 25, GREY, bottom)
+            })
+            .collect();
+        let (result, compact) = ofcom_in_batches(&frames, std::slice::from_ref(&(0..40)));
+        assert!(compact);
+        let result = result.expect("a result");
+        let failures = &result.results[0].failures;
+        assert_eq!(failures.len(), 1);
+        assert!(
+            matches!(
+                failures[0].red_transition,
+                Some(RedTransition::Measured { .. })
+            ),
+            "{:?}",
+            failures[0].red_transition
+        );
+        assert_eq!(result, ofcom_one_at_a_time(&frames));
+    }
+
+    /// Compares Ofcom's result in batches with the one of one frame at a time, and gives how many
+    /// of the compared clips took the loop on compact bits.
+    fn compact_clips(seeds: std::ops::Range<u64>, clip: impl Fn(u64) -> Clip) -> usize {
+        seeds
+            .filter(|&seed| {
+                let clip = clip(seed);
+                let (result, compact) = ofcom_in_batches(&clip.frames, &clip.ranges);
+                let Some(result) = result else {
+                    return false;
+                };
+                assert_eq!(result, ofcom_one_at_a_time(&clip.frames), "{}", clip.name);
+                compact
+            })
+            .count()
+    }
+
+    #[test]
+    fn random_quick_flashes_take_the_loop_on_compact_bits() {
+        let compact = compact_clips(1..41, |seed| varied::quick(seed, 100));
+        assert!(compact >= 30, "{compact} of 40 clips");
+    }
+
+    /// A name and the clip of a seed.
+    type Kind = (&'static str, fn(u64) -> Clip);
+
+    /// Reads `SEIZURECHECK_SEEDS`, such as `5000..6000`.
+    #[test]
+    #[ignore = "counts the clips of each kind that take the loop on compact bits"]
+    fn how_many_random_clips_take_the_loop_on_compact_bits() {
+        let seeds = scenes::seeds(1_000..1_100);
+        let kinds: [Kind; 5] = [
+            ("scenes", |seed| scenes::clip(seed, 300)),
+            ("varied", |seed| varied::clip(seed, 250)),
+            ("moving", |seed| varied::moving(seed, 200)),
+            ("quick", |seed| varied::quick(seed, 300)),
+            ("around a limit", varied::around_a_limit),
+        ];
+        std::thread::scope(|scope| {
+            for (kind, clip) in kinds {
+                let seeds = seeds.clone();
+                scope.spawn(move || {
+                    let clips = seeds.end - seeds.start;
+                    println!("{kind}: {} of {clips} clips", compact_clips(seeds, clip));
+                });
+            }
+        });
     }
 }

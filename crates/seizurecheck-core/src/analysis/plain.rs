@@ -27,7 +27,13 @@ use crate::rule_set::{
 use crate::viewing_condition::Window;
 
 #[path = "../../tests/agreement/scenes.rs"]
-mod scenes;
+pub(super) mod scenes;
+#[path = "../../tests/agreement/varied.rs"]
+#[expect(
+    clippy::float_arithmetic,
+    reason = "a clip is chosen with floats, and only its whole code values reach the analysis"
+)]
+pub(super) mod varied;
 
 type Rgb = [u16; 3];
 type Transitions = Vec<Option<Direction>>;
@@ -1002,6 +1008,7 @@ mod tests {
     use super::super::{Analyzer, ParallelAnalyzer};
     use super::Plain;
     use super::scenes::{self, Clip};
+    use super::varied;
     use crate::frame::Frame;
     use crate::rule_set::RULE_SETS;
     use crate::viewing_condition::ViewingCondition;
@@ -1050,8 +1057,8 @@ mod tests {
         })
     }
 
-    /// Holds the analysis of the clips of `seeds` against the plain one.
-    fn check(seeds: std::ops::Range<u64>, longest: usize, workers: usize) {
+    /// Holds the analysis of the clips `clip` gives for `seeds` against the plain one.
+    fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
         let next = AtomicU64::new(seeds.start);
         let batch = AtomicUsize::new(0);
         let wrong = Mutex::new(Vec::new());
@@ -1063,7 +1070,7 @@ mod tests {
                         if seed >= seeds.end {
                             break;
                         }
-                        let clip = scenes::clip(seed, longest);
+                        let clip = clip(seed);
                         let found = catch_unwind(AssertUnwindSafe(|| difference(&clip, &batch)));
                         let found = found.unwrap_or_else(|_| Some("panicked".to_owned()));
                         if let Some(difference) = found {
@@ -1082,16 +1089,39 @@ mod tests {
 
     #[test]
     fn the_analysis_agrees_with_a_plain_one_on_random_scenes() {
-        check(1..21, 150, 4);
+        check(1..21, 4, |seed| scenes::clip(seed, 150));
+    }
+
+    #[test]
+    fn the_analysis_agrees_with_a_plain_one_on_varied_scenes() {
+        check(1..21, 4, |seed| varied::clip(seed, 100));
+        check(1..5, 4, |seed| varied::moving(seed, 60));
+        check(1..11, 4, |seed| varied::quick(seed, 100));
+        check(1..41, 4, varied::around_a_limit);
     }
 
     /// Reads `SEIZURECHECK_SEEDS`, such as `5000..6000`.
     #[test]
-    #[ignore = "the test before it on many more clips, for a change to how frames are counted"]
+    #[ignore = "the random scenes on many more clips, for a change to how frames are counted"]
     fn the_analysis_agrees_with_a_plain_one_on_many_random_scenes() {
-        let seeds = std::env::var("SEIZURECHECK_SEEDS").unwrap_or_else(|_| "1000..1100".to_owned());
-        let (from, to) = seeds.split_once("..").expect("two seeds, as in 5000..6000");
-        let seed = |text: &str| text.parse().expect("a seed");
-        check(seed(from)..seed(to), 400, 6);
+        check(many_seeds(), 6, |seed| scenes::clip(seed, 400));
+    }
+
+    /// Reads `SEIZURECHECK_SEEDS` too.
+    #[test]
+    #[ignore = "the varied scenes on many more clips, for a change to how frames are measured"]
+    fn the_analysis_agrees_with_a_plain_one_on_many_varied_scenes() {
+        check(many_seeds(), 6, |seed| varied::clip(seed, 300));
+    }
+
+    /// Reads `SEIZURECHECK_SEEDS` too.
+    #[test]
+    #[ignore = "flashes around a limit on many more clips, for a change to how a limit is compared"]
+    fn the_analysis_agrees_with_a_plain_one_on_many_flashes_around_a_limit() {
+        check(many_seeds(), 6, varied::around_a_limit);
+    }
+
+    fn many_seeds() -> std::ops::Range<u64> {
+        scenes::seeds(1_000..1_100)
     }
 }
