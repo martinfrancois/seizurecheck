@@ -70,8 +70,8 @@ The refusal says that seizurecheck does not read the stream, as for H.264
 * Bad, because such a join goes unnoticed where a picture of the first recording comes back after it with a
   higher count than the picture at the join. FFmpeg reports an error where the second recording has a picture
   with the same count. No such file is known.
-* Bad, because VVC, which FFmpeg returns by the same rule, is not checked yet
-  ([issue 945](https://github.com/martinfrancois/seizurecheck/issues/945)).
+* Neutral, because FFmpeg returns the pictures of a VVC stream by the same rule. They are checked in another way
+  ([ADR 0620](0620-the-pictures-of-a-vvc-stream-are-held-against-the-order-counts-ffmpeg-logs.md)).
 * Neutral, because the analysis versions stay: a file only loses a verdict
   ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)).
 

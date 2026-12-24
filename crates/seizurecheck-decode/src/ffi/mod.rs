@@ -59,7 +59,7 @@ use crate::stated_rates::Unstated;
 use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
 use crate::stuffing::{HeldPackets, LeftOut};
 use crate::video_file::AVIF_SEQUENCE_BRAND;
-use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf};
+use crate::{av1, avi_indexes, hevc, jp2_header, jpeg2000, mp4, mpeg4, mxf, vvc};
 use log::Sink;
 
 // FFmpeg's libraries take random numbers from this Windows library, and the bindings crate does
@@ -1346,6 +1346,8 @@ enum PacketRule {
     /// coded video sequence must carry the same alternative transfer characteristics message or
     /// none.
     Hevc(hevc::ColourDescriptions),
+    /// FFmpeg must return the pictures of a VVC stream in the order they are shown in.
+    Vvc(vvc::PictureOrder),
     /// The sequence headers of an AV1 stream must describe the colours alike.
     Av1(av1::ColourDescriptions),
     /// The visual object headers of an MPEG-4 Part 2 stream must describe the colours alike.
@@ -1374,6 +1376,19 @@ enum PacketRule {
     /// A JPEG 2000 packet with two code streams has a picture FFmpeg leaves out. Holds what the JP2
     /// header of the last packet names.
     Jpeg2000(Option<jp2_header::Stated>),
+}
+
+impl PacketRule {
+    /// Gives `packet`, the next one for the decoder, its number in the stream, where the picture FFmpeg
+    /// makes from it has to be known again.
+    fn number(&mut self, packet: &mut Packet) {
+        let next = match self {
+            Self::Hevc(descriptions) => descriptions.sequence_starts().number(),
+            Self::Vvc(order) => order.number(),
+            _ => return,
+        };
+        number(packet, next);
+    }
 }
 
 enum PacketFault {
@@ -1517,6 +1532,7 @@ impl Source {
             codec::Id::THEORA => PacketRule::Theora,
             codec::Id::H264 => PacketRule::H264(FrameNumbers::new(&configuration)),
             codec::Id::HEVC => PacketRule::Hevc(hevc::ColourDescriptions::new(&configuration)),
+            codec::Id::VVC => PacketRule::Vvc(vvc::PictureOrder::new(&configuration)),
             codec::Id::AV1 => PacketRule::Av1(av1::ColourDescriptions::new(&configuration)),
             codec::Id::MPEG4 => PacketRule::Mpeg4(mpeg4::ColourDescriptions::new(&configuration)),
             codec::Id::PNG if facts.container == "png_pipe" => PacketRule::PngPipe {
@@ -2329,6 +2345,22 @@ impl Source {
         }
     }
 
+    /// Fails where FFmpeg does not return the pictures of an HEVC or VVC stream in the order they are
+    /// shown in, or where that is not known.
+    fn check_order(&mut self, frame: &Video) -> Result<(), Fault> {
+        let (order, stream) = match &mut self.packet_rule {
+            PacketRule::Hevc(descriptions) => {
+                (descriptions.returned(packet_of(frame)), "an HEVC stream")
+            }
+            PacketRule::Vvc(order) => (
+                order.returned(packet_of(frame), self.sink.take_order_count()),
+                "a VVC stream",
+            ),
+            _ => return Ok(()),
+        };
+        order.map_err(|misplaced| self.not_read(misplaced.reason(stream)))
+    }
+
     /// The next frame FFmpeg returns, before an edit list is applied.
     fn decoded_picture(&mut self) -> Result<Option<Picture>, Fault> {
         loop {
@@ -2340,11 +2372,7 @@ impl Source {
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
                     }
-                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule
-                        && let Err(misplaced) = descriptions.returned(packet_of(&frame))
-                    {
-                        return Err(self.not_read(misplaced.to_string()));
-                    }
+                    self.check_order(&frame)?;
                     let mut picture = self.picture(frame)?;
                     if self.first_picture == FirstPicture::Awaited {
                         self.first_picture = FirstPicture::Returned;
@@ -2606,6 +2634,7 @@ impl Source {
             PacketRule::Jpeg2000(_) if jpeg2000::holds_two_pictures(data) => {
                 Err(TWO_JPEG_2000_PICTURES.to_owned())
             }
+            PacketRule::Vvc(order) => order.packet(data).map_err(str::to_owned),
             PacketRule::Jpeg2000(stated) => {
                 *stated = jp2_header::in_packet(data);
                 Ok(())
@@ -2720,9 +2749,7 @@ impl Source {
                     if let Err(unstated) = self.stated_rates() {
                         return Err(self.not_read(unstated.to_string()));
                     }
-                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
-                        number(&mut packet, descriptions.sequence_starts().number());
-                    }
+                    self.packet_rule.number(&mut packet);
                     let h264 = match &self.packet_rule {
                         PacketRule::H264(numbers) if self.mpeg_timestamps.is_some() => {
                             numbers.presentation()
@@ -3895,7 +3922,7 @@ unsafe fn open_decoder(
     // FFmpeg only copies to the contexts of its worker threads. The caller keeps the sink where
     // it is for as long as the decoder lives.
     unsafe { (*context.as_mut_ptr()).opaque = sink.as_opaque() };
-    if codec_id == codec::Id::HEVC {
+    if matches!(codec_id, codec::Id::HEVC | codec::Id::VVC) {
         // SAFETY: the context is valid and not open yet. The flag makes FFmpeg copy the number of
         // each packet to its frame.
         unsafe { (*context.as_mut_ptr()).flags |= sys::AV_CODEC_FLAG_COPY_OPAQUE.cast_signed() };

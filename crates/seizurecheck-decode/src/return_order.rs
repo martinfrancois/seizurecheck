@@ -1,17 +1,17 @@
-//! Holds the pictures of an HEVC stream, as FFmpeg returns them, against the order they are shown in.
+//! Holds the pictures of an HEVC or VVC stream, as FFmpeg returns them, against the order they are shown in.
 //!
-//! A stream states how many pictures can come before one that is shown earlier, and how many the
-//! decoder has to keep. FFmpeg returns the waiting picture that is shown first as soon as more wait
-//! or are kept than that (`ff_hevc_output_frames` in `libavcodec/hevc/refs.c`). Where a stream states
-//! too few, a picture comes back after one that is shown later, and FFmpeg does not say so. The same
-//! happens where FFmpeg overlooks the end of a sequence. Why:
-//! `docs/adr/0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md`.
+//! A stream states how many pictures can come before one that is shown earlier. FFmpeg returns the waiting
+//! picture that is shown first as soon as more wait than that (`ff_hevc_output_frames` in
+//! `libavcodec/hevc/refs.c`, `ff_vvc_output_frame` in `libavcodec/vvc/refs.c`), and for HEVC also as soon as it
+//! keeps more pictures than the stream states. Where a stream states too few, a picture comes back after one that is shown
+//! later, and FFmpeg does not say so. The same happens where FFmpeg overlooks the end of a sequence. Why:
+//! `docs/adr/0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md` and
+//! `docs/adr/0620-the-pictures-of-a-vvc-stream-are-held-against-the-order-counts-ffmpeg-logs.md`.
 //!
 //! Each packet gets a number that FFmpeg hands on to the frame it decodes from the packet, see
 //! [`crate::sequence_starts`].
 
 use std::collections::BTreeMap;
-use std::fmt;
 
 /// Where a picture is shown: the number of its coded video sequence and its picture order count.
 type Place = (u64, i64);
@@ -21,9 +21,9 @@ type Place = (u64, i64);
 pub(crate) struct ReturnOrder {
     /// The number of the coded video sequence read last.
     sequence: u64,
-    /// The place of the picture of each packet, `None` where seizurecheck cannot read it. One that
-    /// FFmpeg discards stays.
-    awaited: BTreeMap<u64, Option<Place>>,
+    /// The sequence of the picture of each packet and its picture order count, `None` where seizurecheck
+    /// cannot read it. One that FFmpeg discards stays.
+    awaited: BTreeMap<u64, (u64, Option<i64>)>,
     last: Option<Place>,
 }
 
@@ -32,22 +32,23 @@ pub(crate) struct ReturnOrder {
 pub(crate) enum Misplaced {
     /// A frame came back after one that is shown later.
     TooLate,
-    /// The slice header of a picture cannot be read as far as its order count, or a frame came back
-    /// for which no picture was awaited.
+    /// The order count of a picture is not known, or a frame came back for which no picture was
+    /// awaited.
     Unread,
 }
 
-impl fmt::Display for Misplaced {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::TooLate => {
-                "an HEVC stream whose pictures FFmpeg returns in another order than they are shown in"
-            }
-            Self::Unread => {
-                "an HEVC stream with a picture whose place in the order seizurecheck cannot read, so \
-                 it cannot tell whether FFmpeg returns the pictures in the order they are shown in"
-            }
-        })
+impl Misplaced {
+    /// The reason for a user. `stream` names the kind of stream, such as "an HEVC stream".
+    pub(crate) fn reason(self, stream: &str) -> String {
+        match self {
+            Self::TooLate => format!(
+                "{stream} whose pictures FFmpeg returns in another order than they are shown in"
+            ),
+            Self::Unread => format!(
+                "{stream} with a picture whose place in the order seizurecheck cannot read, so it \
+                 cannot tell whether FFmpeg returns the pictures in the order they are shown in"
+            ),
+        }
     }
 }
 
@@ -59,16 +60,25 @@ impl ReturnOrder {
 
     /// Takes the picture of `packet`, which its header says is shown at `count` in its sequence.
     pub(crate) fn picture(&mut self, packet: u64, count: Option<i64>) {
-        let place = count.map(|count| (self.sequence, count));
-        self.awaited.insert(packet, place);
+        self.awaited.insert(packet, (self.sequence, count));
+    }
+
+    /// Whether the picture of `packet` was taken and has not come back.
+    pub(crate) fn awaits(&self, packet: u64) -> bool {
+        self.awaited.contains_key(&packet)
     }
 
     /// Takes the frame FFmpeg returned for `packet`. An error where it is shown before the frame
     /// returned last, or where that is not known.
     pub(crate) fn returned(&mut self, packet: u64) -> Result<(), Misplaced> {
-        let place = self.awaited.remove(&packet).flatten();
-        let place = place.ok_or(Misplaced::Unread)?;
-        // No two pictures of a sequence have the same count (ITU-T H.265 8.3.1).
+        self.returned_at(packet, None)
+    }
+
+    /// As [`Self::returned`], for a picture whose order count is only known now that it came back.
+    pub(crate) fn returned_at(&mut self, packet: u64, count: Option<i64>) -> Result<(), Misplaced> {
+        let (sequence, read) = self.awaited.remove(&packet).ok_or(Misplaced::Unread)?;
+        let place: Place = (sequence, read.or(count).ok_or(Misplaced::Unread)?);
+        // No two pictures of a sequence have the same count (ITU-T H.265 and H.266, 8.3.1).
         if self.last.is_some_and(|last| place <= last) {
             return Err(Misplaced::TooLate);
         }

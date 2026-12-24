@@ -883,6 +883,11 @@ refused  vp9-alpha-not-stated.webm
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-alpha-stated-without-alpha.webm
 refused  vp9-alpha.webm
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-block-addition-2.webm
+85120ab138709d881fac70577f7d797328d15f8ecdab282d2192fe67599201b2  vvc-first-time-alone.ts
+refused  vvc-pictures-further-out-of-order-than-stated.mp4
+refused  vvc-pictures-further-out-of-order-than-stated.ts
+refused  vvc-sequence-end-in-the-packet-before.ts
+d83de8dc5ea5dc0e0eebf30101b3d0e75b4bf5bedcccdefb132e3ace649e3b84  vvc.mp4
 59296622975bc765e2cea4e9bb2095ee78cc1a590983caf9e3f423c446929670  webp-delays-of-0-ms.webp
 59296622975bc765e2cea4e9bb2095ee78cc1a590983caf9e3f423c446929670  webp-delays-of-10-ms.webp
 247721bdb789a6cac3e1a6cbccbe5a3cc7b0fb5fcea6d65cd71e8d67fc86236d  webp-delays-of-11-ms.webp

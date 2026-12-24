@@ -82,6 +82,7 @@ mod stream_start;
 mod stuffing;
 mod timing;
 mod video_file;
+mod vvc;
 
 pub use colour::ColourTags;
 pub use composition_playlist::Package;
