@@ -7,6 +7,12 @@
     "input": {
       "$ref": "#/$defs/InputFile"
     },
+    "interpretation_count": {
+      "description": "How many different interpretations the verdicts of `rule_sets` rely on: each `id` of their\n`interpretations` counts once, however many rule sets list it. In the report since schema\nversion 4.0.",
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
     "not_covered": {
       "description": "Everything in this file that a pass says nothing about, one entry each: a kind of flashing\nseizurecheck does not look for yet, such as flashes on an object that moves across the\npicture, or a part of the video it did not analyse. Decide once which `id` you accept in a\npass, and have a person look at a pass with any other, also one that a later release adds.\nAn `id` appears once at most. Some rule sets have no limit on patterns, which\n`pattern_rule` says. `what_a_pass_does_not_cover` names the page of every known case, also\nof those that hold for any file.",
       "type": "array",
@@ -73,6 +79,7 @@
     "viewing_condition",
     "not_covered",
     "what_a_pass_does_not_cover",
+    "interpretation_count",
     "rule_sets"
   ],
   "$defs": {

@@ -12,7 +12,7 @@ use seizurecheck_report::{
 use support::{
     default_viewing_condition, dropped_pictures, input, iso, itu, itu_pattern,
     itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_covered, number,
-    one_to_seven_seconds, time, video, wcag, whole_frame_over_a_quarter,
+    one_to_seven_seconds, sharing_an_interpretation, time, video, wcag, whole_frame_over_a_quarter,
 };
 
 fn example() -> Report {
@@ -70,6 +70,7 @@ fn has_no_overall_verdict() {
         keys,
         [
             "input",
+            "interpretation_count",
             "not_covered",
             "presentation",
             "rule_sets",
@@ -1709,4 +1710,18 @@ fn refuses_a_flash_map_that_does_not_fit_the_picture_or_holds_no_transition() {
             }
         );
     }
+}
+
+#[test]
+fn counts_each_interpretation_once_across_the_rule_sets() {
+    let value = json_value(&sharing_an_interpretation());
+
+    let listed = [0, 1].map(|rule_set| {
+        value["rule_sets"][rule_set]["interpretations"]
+            .as_array()
+            .expect("a list")
+            .len()
+    });
+    assert_eq!(listed, [2, 3]);
+    assert_eq!(value["interpretation_count"], 4);
 }
