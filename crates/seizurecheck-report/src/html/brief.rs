@@ -400,8 +400,10 @@ fn against_limit(measurement: &Measurement, broken: &Limit) -> String {
         }
         Quantity::DurationSeconds => {
             let since = match broken {
-                Limit::RelaxedDuration { since, .. } => {
-                    format!(" from {}", format::time(*since))
+                Limit::RelaxedDuration {
+                    first_transition, ..
+                } => {
+                    format!(" from {}", format::time(*first_transition))
                 }
                 Limit::FlashLimit
                 | Limit::RelaxedFlashes

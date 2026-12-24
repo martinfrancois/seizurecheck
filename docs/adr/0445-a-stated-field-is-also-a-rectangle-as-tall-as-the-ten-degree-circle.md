@@ -95,7 +95,7 @@ windows next to the rule set's own.
   depend on the viewing condition and does not count the extra windows.
 * Neutral, because the flash area of a failure found in another window is a share of that window,
   which the report gives with its size. The JSON report lists the other windows in
-  `other_windows`, an optional field in schema 2.0. The HTML report names every window.
+  `other_windows`, a list that is empty where there are none. The HTML report names every window.
 
 ### Confirmation
 

@@ -439,7 +439,7 @@ fn transition_counts(
                     CountKind::SceneChange => report::FailureKind::SceneChange,
                 },
                 start: clock.time(stretch.start)?,
-                end: stretch_end(clock, stretch.end, range_end)?,
+                until: stretch_until(clock, stretch.end, range_end)?,
                 count: stretch.count,
                 lower_bound: stretch.lower_bound,
             })
@@ -447,9 +447,10 @@ fn transition_counts(
         .collect()
 }
 
-/// Where a count stretch ends: the frame time where the next one starts, which names the same
-/// frame as that start, or the requested end of the range, exact, when it comes first.
-fn stretch_end(
+/// Where a count stretch stops: the frame time where the next one starts, which names the same
+/// frame as that start, or the requested end of the range, exact, when it comes first. The frame
+/// shown at that end is still part of the stretch.
+fn stretch_until(
     clock: Clock,
     end: Timestamp,
     range_end: Option<Seconds>,
@@ -617,8 +618,8 @@ impl Mapping<'_> {
             (FlashKind::Luminance, Limit::RelaxedDuration { since, until }) => (
                 report::FailureKind::LuminanceFlash,
                 report::Limit::RelaxedDuration {
-                    since: self.clock.time(since.timestamp)?,
-                    until: self.clock.time(until.timestamp)?,
+                    first_transition: self.clock.time(since.timestamp)?,
+                    last_transition: self.clock.time(until.timestamp)?,
                 },
                 vec![
                     transitions(flash.transition_limit())?,
@@ -1446,10 +1447,9 @@ fn colour(colour: ColourDescription) -> report::ColourDescription {
         }
         .to_owned(),
         range: match colour.range {
-            Range::Narrow => "limited",
-            Range::Full => "full",
-        }
-        .to_owned(),
+            Range::Narrow => report::CodeValueRange::Limited,
+            Range::Full => report::CodeValueRange::Full,
+        },
     }
 }
 
@@ -1525,7 +1525,7 @@ pub(crate) mod tests {
 
     use seizurecheck_core::time_range::Seconds;
 
-    use super::{Clock, Grid, count_limits, entries, offered_rule_sets, stretch_end};
+    use super::{Clock, Grid, count_limits, entries, offered_rule_sets, stretch_until};
 
     /// A failing result for tests of how the report joins the frame and field checks.
     pub(crate) fn flash_entries() -> (FrameFormat, Clock, Vec<super::Entry>) {
@@ -1554,7 +1554,7 @@ pub(crate) mod tests {
         ("Analysis", "results", "one entry per rule set"),
         ("CountStretch", "kind", "the counted kind"),
         ("CountStretch", "start", "the stretch start"),
-        ("CountStretch", "end", "the exclusive stretch end"),
+        ("CountStretch", "end", "where the stretch stops"),
         ("CountStretch", "count", "the measured count"),
         ("CountStretch", "lower_bound", "count saturation"),
         (
@@ -2349,18 +2349,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_count_stretch_ends_at_the_frame_the_next_one_starts_at() {
+    fn a_count_stretch_goes_until_the_frame_the_next_one_starts_at() {
         // Frame 1 is stored at 33 ms, before its slot at 33.3 ms.
         let clock = thirty_frames_a_second();
         let at = Timestamp {
             pts: 33,
             time_base: TimeBase::new(1, 1000).expect("a time base"),
         };
-        let end = stretch_end(clock, at, None).expect("a time");
+        let end = stretch_until(clock, at, None).expect("a time");
         assert_eq!(end, clock.time(at).expect("a time"));
         assert_eq!(end.frame(), Some(1));
         // A range that ends before it cuts the stretch at the frame shown at its end.
-        let cut = stretch_end(
+        let cut = stretch_until(
             clock,
             at,
             Some(Seconds::new(1, NonZeroU64::new(50).unwrap())),

@@ -89,7 +89,7 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
         .collect();
     let ends: Vec<_> = counts
         .iter()
-        .map(|stretch| stretch["end"]["seconds"].as_f64().unwrap())
+        .map(|stretch| stretch["until"]["seconds"].as_f64().unwrap())
         .collect();
     assert_eq!(
         starts,
@@ -120,8 +120,8 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
         [3, 4, 5, 6]
     );
     assert_eq!(counts[0]["start"]["seconds"], 0.3);
-    assert_eq!(counts.last().unwrap()["end"]["numerator"], 18);
-    assert_eq!(counts.last().unwrap()["end"]["denominator"], 30);
+    assert_eq!(counts.last().unwrap()["until"]["numerator"], 18);
+    assert_eq!(counts.last().unwrap()["until"]["denominator"], 30);
     let fractional = seizurecheck([
         "--from".as_ref(),
         "0.3".as_ref(),
@@ -138,7 +138,7 @@ fn a_passing_video_reports_counts_rising_to_the_limit_then_falling() {
     let counts = rule_set(&fractional, "itu-r-bt1702")["transition_counts"]
         .as_array()
         .unwrap();
-    assert_eq!(counts.last().unwrap()["end"]["seconds"], 0.61);
+    assert_eq!(counts.last().unwrap()["until"]["seconds"], 0.61);
 }
 
 #[test]
@@ -615,11 +615,11 @@ fn each_entry_names_the_photometric_model_its_verdict_measured_with() {
     // 200 cd/m2.
     assert_eq!(
         model("itu-r-bt1702"),
-        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
+        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200, "stated_gamma": null })
     );
     assert_eq!(
         model("ofcom"),
-        serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 })
+        serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200, "stated_gamma": null })
     );
 }
 
@@ -1610,7 +1610,7 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
         let entry = rule_set(&report, id);
         assert_eq!(
             entry["photometric_model"],
-            serde_json::json!({ "curve": "gamma22", "peak_cd_m2": 200 }),
+            serde_json::json!({ "curve": "gamma22", "peak_cd_m2": 200, "stated_gamma": null }),
             "{id}"
         );
         // The Trace proposal names the BT.1886 display for SDR television itself, and lists the
@@ -1632,7 +1632,7 @@ fn a_stated_gamma_of_2_2_is_reported_with_its_model_under_each_rule_set() {
         let entry = rule_set(&report, id);
         assert_eq!(
             entry["photometric_model"],
-            serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200 }),
+            serde_json::json!({ "curve": "ofcom_table", "peak_cd_m2": 200, "stated_gamma": null }),
             "{id}"
         );
         assert_eq!(
@@ -1655,7 +1655,7 @@ const BELOW_160_RULE_SETS: [&str; 2] = ["itu-r-bt1702", "wcag-2-3-1"];
 
 /// The photometric model with `curve` and white at 200 cd/m2, as the JSON report writes it.
 fn sdr_model(curve: &str) -> Value {
-    serde_json::json!({ "curve": curve, "peak_cd_m2": 200 })
+    serde_json::json!({ "curve": curve, "peak_cd_m2": 200, "stated_gamma": null })
 }
 
 /// The `measured_with` of each failure of the entry `id` of `report`, in the report's order.
@@ -1720,7 +1720,7 @@ fn a_stated_display_gamma_of_2_2_is_also_measured_on_a_television() {
     for id in OFCOM_TABLE_RULE_SETS {
         let entry = rule_set(&fails, id);
         assert_eq!(entry["photometric_model"], sdr_model("ofcom_table"), "{id}");
-        assert_eq!(entry["also_measured_with"], Value::Null, "{id}");
+        assert_eq!(entry["also_measured_with"], serde_json::json!([]), "{id}");
         assert!(
             failures_measured_with(&fails, id)
                 .iter()
@@ -1772,7 +1772,7 @@ fn a_stated_display_gamma_of_2_8_is_measured_with_that_power_and_on_a_television
     for id in OFCOM_TABLE_RULE_SETS {
         let entry = rule_set(&fails, id);
         assert_eq!(entry["photometric_model"], sdr_model("ofcom_table"), "{id}");
-        assert_eq!(entry["also_measured_with"], Value::Null, "{id}");
+        assert_eq!(entry["also_measured_with"], serde_json::json!([]), "{id}");
         assert_eq!(
             display_interpretations(entry),
             ["gamma-2-8-content-on-the-ofcom-table"],
@@ -3974,7 +3974,7 @@ fn the_reports_name_the_sequence_timing_of_h264_in_a_transport_stream() {
     ]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    assert_eq!(report["presentation"]["interval_origin"], "h264-vui");
+    assert_eq!(report["presentation"]["interval_origin"], "h264_vui");
     let html = fs::read_to_string(html).unwrap();
     assert!(html.contains("Duration provenance: H.264 sequence timing"));
 }
@@ -4095,7 +4095,7 @@ fn a_file_the_field_model_refuses_at_its_first_picture_is_measured_as_frames() {
     // The woven comb of the frames fails the pattern rules.
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = json(&output);
-    assert!(report.get("presentation").is_none());
+    assert!(report["presentation"].is_null());
     assert_eq!(
         support::not_checked(&report),
         ["moving-flashes", "flashes-between-fields"]
@@ -4108,7 +4108,7 @@ fn a_file_the_field_model_refuses_at_its_first_picture_is_measured_as_frames() {
     assert!(
         failures
             .into_iter()
-            .all(|failure| failure.get("found_in").is_none())
+            .all(|failure| failure["found_in"].is_null())
     );
 }
 

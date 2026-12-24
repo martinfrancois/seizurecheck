@@ -388,7 +388,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   times give the fields of a program stream their times in display order
 - [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): an interlaced
   file the field model admits is measured as frames and as fields, a rule set fails when either
-  fails, and each failure names the measurement that found it
+  fails, and each failure names the measurement that found it, narrowed by ADR 0631
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
   and a file it refuses names the condition it does not meet, narrowed by ADR 0428, ADR 0414 and
@@ -552,7 +552,8 @@ The program:
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
 - [ADR 0060](adr/0060-json-report-is-a-versioned-contract-with-a-generated-schema.md): the JSON
-  report's generated schema and what counts as a breaking change, narrowed by ADR 0329
+  report's generated schema and what counts as a breaking change, narrowed by ADR 0329 and
+  ADR 0631
 - [ADR 0061](adr/0061-report-crate-has-its-own-input-model.md): the report's own input model, which
   refuses contradictions
 - [ADR 0062](adr/0062-html-report-is-one-templated-file-with-stills-from-the-caller.md): the HTML
@@ -635,6 +636,9 @@ The program:
 - [ADR 0630](adr/0630-one-list-with-ids-names-everything-a-pass-leaves-out.md): one list with an
   id per entry names everything in a file that a pass leaves out, and the pipeline program decides
   by it
+- [ADR 0631](adr/0631-the-report-says-one-thing-in-one-way.md): in the JSON report `end` is the last
+  frame and `until` the first one after, every field is always there, and identifiers and fixed
+  values are stable while texts are for people
 - [ADR 0491](adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md):
   `video.duration` is one pass of an animated image, `video.loop_duration` the loop it was analysed
   as, and each time names its pass

@@ -71,6 +71,7 @@ fn has_no_overall_verdict() {
         [
             "input",
             "not_covered",
+            "presentation",
             "rule_sets",
             "schema_version",
             "time_range",
@@ -250,7 +251,7 @@ fn refuses_a_warning_or_a_stretch_that_ends_before_it_starts() {
     let mut warning = nhk();
     warning.warnings[0].end = time(0, 1);
     let mut stretch = nhk();
-    stretch.transition_counts[0].end = time(1, 1);
+    stretch.transition_counts[0].until = time(1, 1);
 
     for rule_set in [warning, stretch] {
         let error = Report::new(
@@ -507,7 +508,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
     rule_set.transition_counts = vec![CountStretch {
         kind: FailureKind::LuminanceFlash,
         start: time(1, 1),
-        end: time(2, 1),
+        until: time(2, 1),
         count: 4,
         lower_bound: false,
     }];
@@ -546,7 +547,9 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
                 "comparison": "more_than"
             },
             "interpretations": [],
-            "uncounted": null
+            "uncounted": null,
+            "found_in": null,
+            "measured_with": null
         }])
     );
     assert_eq!(
@@ -557,7 +560,7 @@ fn reports_extended_flashing_as_a_warning_beside_a_pass() {
                 "seconds": 1, "numerator": 1, "denominator": 1,
                 "frame": null, "timecode": null, "pass": null
             },
-            "end": {
+            "until": {
                 "seconds": 2, "numerator": 2, "denominator": 1,
                 "frame": null, "timecode": null, "pass": null
             },
@@ -639,21 +642,21 @@ fn refuses_overlapping_stretches_of_one_kind() {
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(2, 1),
-            end: time(4, 1),
+            until: time(4, 1),
             count: 7,
             lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::RedFlash,
             start: time(2, 1),
-            end: time(4, 1),
+            until: time(4, 1),
             count: 3,
             lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(1, 1),
-            end: time(5, 2),
+            until: time(5, 2),
             count: 4,
             lower_bound: false,
         },
@@ -937,7 +940,7 @@ fn gives_the_window_of_a_rule_set_and_none_for_the_whole_frame() {
 }
 
 #[test]
-fn gives_the_other_windows_of_a_rule_set_only_when_it_has_any() {
+fn gives_the_other_windows_of_a_rule_set_or_an_empty_list() {
     let mut stated = wcag();
     stated.other_windows = vec![WindowSize {
         width: NonZeroU32::new(369).expect("non-zero"),
@@ -959,7 +962,10 @@ fn gives_the_other_windows_of_a_rule_set_only_when_it_has_any() {
         value["rule_sets"][0]["other_windows"],
         serde_json::json!([{ "width": 369, "height": 470, "field_pixels": 173_343 }])
     );
-    assert!(value["rule_sets"][1].get("other_windows").is_none());
+    assert_eq!(
+        value["rule_sets"][1]["other_windows"],
+        serde_json::json!([])
+    );
 }
 
 #[test]
@@ -968,11 +974,11 @@ fn names_the_photometric_model_of_each_verdict() {
 
     assert_eq!(
         value["rule_sets"][1]["photometric_model"],
-        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200 })
+        serde_json::json!({ "curve": "bt1886", "peak_cd_m2": 200, "stated_gamma": null })
     );
     assert_eq!(
         value["rule_sets"][2]["photometric_model"],
-        serde_json::json!({ "curve": "pq", "peak_cd_m2": 10000 })
+        serde_json::json!({ "curve": "pq", "peak_cd_m2": 10000, "stated_gamma": null })
     );
 }
 
@@ -1202,11 +1208,11 @@ fn names_the_limit_each_failure_of_the_nhk_jba_guideline_breaks() {
             &serde_json::json!({ "type": "relaxed_flashes" }),
             &serde_json::json!({
                 "type": "relaxed_duration",
-                "since": {
+                "first_transition": {
                     "seconds": 0.5, "numerator": 2, "denominator": 4,
                     "frame": null, "timecode": null, "pass": null
                 },
-                "until": {
+                "last_transition": {
                     "seconds": 2.75, "numerator": 11, "denominator": 4,
                     "frame": null, "timecode": null, "pass": null
                 }
@@ -1316,8 +1322,8 @@ fn refuses_a_limit_that_does_not_fit_the_kind_of_failure() {
 fn refuses_a_duration_limit_that_ends_before_it_starts() {
     let mut backwards = nhk_failing();
     backwards.failures[2].limit = Limit::RelaxedDuration {
-        since: time(11, 4),
-        until: time(2, 4),
+        first_transition: time(11, 4),
+        last_transition: time(2, 4),
     };
 
     let error = Report::new(
