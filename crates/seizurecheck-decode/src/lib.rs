@@ -73,6 +73,7 @@ pub mod pixel_shape;
 mod plays;
 mod png;
 mod presentation;
+mod return_order;
 mod sequence_starts;
 mod shown_delays;
 mod stated_length;

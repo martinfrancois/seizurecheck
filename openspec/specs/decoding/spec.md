@@ -4313,8 +4313,8 @@ Pictures the edit list leaves out SHALL NOT count. The notes SHALL give none for
 #### Scenario: An end of sequence that FFmpeg overlooks
 
 - **WHEN** a unit that ends a sequence comes behind an access unit delimiter, in the packet of a clean
-  random access picture
-- **THEN** all pictures are yielded, and the notes give no dropped pictures
+  random access picture, and pictures shown before that picture follow it
+- **THEN** decoding ends with an error that says that FFmpeg returns the pictures in another order
 
 #### Scenario: A skipped picture that is not shown
 
@@ -4585,6 +4585,34 @@ turns. It SHALL do so at a slice header it cannot read far enough. Why:
 - **WHEN** the fourth picture of a stream does so with the order count 130 of 256, and the next two
   pictures, of which the first is no reference picture, have the counts 2 and 4
 - **THEN** decoding ends with the same error
+
+### Requirement: The pictures of an HEVC stream in the order they are shown in
+
+The decoder SHALL end the decoding, as for a layout it does not read, at a frame of an HEVC stream that FFmpeg
+returns after one that is shown later or has the same picture order count, or whose own count is not known.
+Why:
+`docs/adr/0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md`.
+
+#### Scenario: Too few pictures stated out of order
+
+- **WHEN** an HEVC stream states that 1 picture can come before one that is shown earlier and 2 do, in a bare
+  stream, a transport stream or MP4
+- **THEN** decoding ends with an error that says that FFmpeg returns the pictures in another order
+
+#### Scenario: Too few pictures stated to keep
+
+- **WHEN** the same stream states 2 and that 4 pictures have to be kept, where it needs 5
+- **THEN** decoding ends with the same error
+
+#### Scenario: A count that cannot be read
+
+- **WHEN** a frame comes back whose slice header ends before its picture order count
+- **THEN** decoding ends with an error that says that the order of the pictures cannot be read
+
+#### Scenario: The right numbers
+
+- **WHEN** the same stream states the numbers it needs
+- **THEN** all 24 frames are yielded in the order they are shown in
 ### Requirement: JPEG 2000 with whole chroma outside MXF
 
 In a container other than MXF, the decoder SHALL yield a JPEG 2000 picture whose three components have

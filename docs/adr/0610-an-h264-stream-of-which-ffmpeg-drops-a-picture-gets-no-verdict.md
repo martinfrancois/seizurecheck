@@ -83,9 +83,9 @@ Each refusal says that seizurecheck does not read the stream. It does not call t
 a valid stream can be the reason.
 
 FFmpeg's HEVC decoder drops no picture there. It returns one that comes too late after the later one
-(`ff_hevc_output_frames` in `libavcodec/hevc/refs.c`), so an HEVC stream that states too small a number is
-analysed whole and in the wrong order
-([issue 932](https://github.com/martinfrancois/seizurecheck/issues/932)).
+(`ff_hevc_output_frames` in `libavcodec/hevc/refs.c`), so an HEVC stream that states too small a number comes
+back whole and in the wrong order. [ADR 0616](0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md)
+is about that.
 
 ### Consequences
 

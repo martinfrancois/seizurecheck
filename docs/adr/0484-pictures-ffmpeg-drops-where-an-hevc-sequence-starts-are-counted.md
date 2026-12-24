@@ -56,7 +56,8 @@ skips there, and models nothing of the order in which FFmpeg returns the others.
 * FFmpeg returns or discards every picture before the start of a sequence before the first frame after
   it. When that frame comes back, the pictures before the start that are still missing were dropped.
   The skipped leading pictures of the start are added, which seizurecheck reads from their unit type.
-  A frame that came back later all the same would lower the count.
+  A frame that came back later all the same would end the decoding
+  ([ADR 0616](0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md)).
 * A picture that the edit list of an MP4 or MOV file leaves out does not count, as the file does not
   show it. An edit starts with the last picture at or before its start, by the times of the pictures.
   The duration of a packet is not used, as at a variable frame rate it can be the step of the decoding
@@ -91,8 +92,8 @@ The verdicts do not change, nor do the analysis versions.
 `crates/seizurecheck-decode/src/sequence_starts.rs` tests the counting.
 `crates/seizurecheck-decode/tests/decode/sequence_starts.rs` decodes
 `hevc-joined-at-a-broken-link.hevc`, the same in a transport stream, and
-`hevc-joined-after-an-end-of-sequence.hevc`, on one thread and on four, one with an end of a sequence
-that FFmpeg overlooks, and two in MP4 whose edit lists show a part of the dropped pictures and none. It
+`hevc-joined-after-an-end-of-sequence.hevc`, on one thread and on four, and two in MP4 whose edit lists
+show a part of the dropped pictures and none. It
 fails when any other fixture gets the note. `crates/seizurecheck-cli/tests/reports.rs` checks the summary, the JSON field and
 the interpretation, and the tests of the report crate the words of the HTML report.
 

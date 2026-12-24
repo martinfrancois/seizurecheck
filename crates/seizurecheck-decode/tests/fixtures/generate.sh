@@ -3018,6 +3018,25 @@ edited "$scratch/hevc-joined.mp4" hevc-joined-behind-the-end-of-the-edit.mp4 \
   "00 00 01 b8 00 00 1c 20 00 01 00 00"
 edited "$scratch/hevc-joined.mp4" hevc-joined-before-the-start-of-the-edit.mp4 \
   "00 00 01 e0 00 00 c4 e0 00 01 00 00"
+# The stream again with sequence parameter sets that state too few pictures: 1 before a picture that is
+# shown earlier (`sps_max_num_reorder_pics`), or 4 to keep (`sps_max_dec_pic_buffering_minus1` of 3). It
+# needs 2 and 5. One bit makes the difference, in the byte 23 bytes after the start of each set.
+# Arguments: the source, the name of the copy and the byte.
+understated() {
+  local at sets
+  log "$2"
+  cp "$1" "$media/$2"
+  sets=$(offsets_of "$1" "42 01 01 01 60")
+  for at in $sets; do
+    written_over "$2" "$((at + 23))" "$3"
+  done
+}
+name=hevc-pictures-further-out-of-order-than-stated
+understated "$bare" "$name.hevc" '\x54'
+understated "$media/hevc-open-groups.ts" "$name.ts" '\x54'
+log "$name.mp4"
+ff -i "$media/$name.ts" -c copy -map_metadata -1 -fflags +bitexact "$media/$name.mp4"
+understated "$bare" hevc-more-pictures-to-keep-than-stated.hevc '\x46'
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

@@ -52,13 +52,6 @@ fn the_pictures_that_waited_at_the_end_of_a_sequence_are_counted_too() {
 }
 
 #[test]
-fn an_end_of_a_sequence_that_ffmpeg_overlooks_drops_nothing() {
-    let (frames, notes) = decoded("hevc-end-of-sequence-behind-a-delimiter.hevc");
-    assert_eq!(frames.len(), 24);
-    assert_eq!(notes.dropped_pictures, None);
-}
-
-#[test]
 fn a_picture_that_the_edit_list_leaves_out_is_not_counted() {
     // Of the dropped frames 9, 10 and 11 the edit shows two. No frame comes after them.
     let (shown, notes) = decoded("hevc-joined-behind-the-end-of-the-edit.mp4");
@@ -76,7 +69,6 @@ fn a_decoder_with_threads_counts_the_same() {
     for name in [
         "hevc-joined-at-a-broken-link.hevc",
         "hevc-joined-after-an-end-of-sequence.hevc",
-        "hevc-end-of-sequence-behind-a-delimiter.hevc",
         "hevc-joined-behind-the-end-of-the-edit.mp4",
         "hevc-joined-before-the-start-of-the-edit.mp4",
     ] {
