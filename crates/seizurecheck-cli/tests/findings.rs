@@ -1900,6 +1900,120 @@ fn a_flash_in_every_second_line_keeps_its_share_where_lines_are_repeated() {
     }
 }
 
+/// The names of the rule sets that a report says failed.
+fn failed(report: &Value) -> Vec<&str> {
+    report["rule_sets"]
+        .as_array()
+        .expect("the rule sets")
+        .iter()
+        .filter(|entry| entry["verdict"] == "fail")
+        .map(|entry| entry["id"].as_str().expect("a name"))
+        .collect()
+}
+
+/// Each part of a file whose picture changes from portrait to landscape, or back, gets the verdicts it
+/// has on its own. A block that covers a quarter of the window of WCAG and Trace covers 7 % of its
+/// picture. Stretched to the frame, the small block would cover that much too. The top 30 % of the
+/// portrait picture would be 10 % of the frame with black beside it. Why:
+/// `docs/adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md`.
+#[test]
+fn a_flash_in_a_portrait_part_counts_before_and_after_a_landscape_one() {
+    const WINDOWS: [&str; 2] = ["wcag-2-3-1", "trace"];
+    const ALL: [&str; 6] = [
+        "wcag-2-3-1",
+        "trace",
+        "iso-9241-391",
+        "itu-r-bt1702",
+        "ofcom",
+        "nhk-jba",
+    ];
+    let directory = scratch("a_flash_in_a_portrait_part_counts_before_and_after_a_landscape_one");
+    let read = |name: &str| fs::read(fixture(name)).expect("read the fixture");
+    let landscape = read("h264-landscape-black.h264");
+    for (part, failing) in [
+        ("block", &WINDOWS[..]),
+        ("small-block", &[]),
+        ("top-part", &ALL),
+    ] {
+        let portrait = read(&format!("h264-portrait-with-a-flash-in-its-{part}.h264"));
+        for (order, parts) in [
+            ("alone", vec![&portrait]),
+            ("first", vec![&portrait, &landscape]),
+            ("last", vec![&landscape, &portrait]),
+        ] {
+            let video = directory.join(format!("{part}-{order}.h264"));
+            let bytes: Vec<u8> = parts.into_iter().flatten().copied().collect();
+            fs::write(&video, bytes).expect("write the video");
+            let (_, report, html, summary) = run(&directory, &video, &[]);
+            assert_eq!(failed(&report), failing, "{part} {order}: {summary}");
+            if order != "alone" {
+                // From a second before the change of the shape to a second after it.
+                let range = ["--from", "1", "--to", "3"];
+                let (_, report, _, summary) = run(&directory, &video, &range);
+                assert_eq!(
+                    failed(&report),
+                    failing,
+                    "{part} {order}, a range: {summary}"
+                );
+            }
+            // Drawn at one size, the pictures keep the verdicts of the part drawn at that size.
+            let page = ["--shown-at", "1920x1080px"];
+            let (_, report, _, summary) = run(&directory, &video, &page);
+            // The small block is 315 by 100 CSS pixels there: above a quarter of the window of WCAG, and
+            // below that of Trace.
+            let on_the_page = match part {
+                "small-block" => &["wcag-2-3-1"][..],
+                _ => failing,
+            };
+            assert_eq!(
+                failed(&report),
+                on_the_page,
+                "{part} {order}, a page: {summary}"
+            );
+            let size = if order == "alone" {
+                (360, 640)
+            } else {
+                (1137, 640)
+            };
+            assert_eq!(report["video"]["width"], size.0, "{part} {order}");
+            assert_eq!(report["video"]["height"], size.1, "{part} {order}");
+            // WCAG and Trace read the file in other frames than the rest, and their failures have marked
+            // pictures too.
+            let marked = html.contains("in white:");
+            assert_eq!(marked, !failing.is_empty(), "{part} {order}");
+            // The maps of the two kinds of frames can't share the picture below them.
+            let has_a_frame = html.contains(", over the darkened frame at");
+            assert_eq!(has_a_frame, order == "alone", "{part} {order}");
+        }
+    }
+}
+
+/// The window of a picture of 360 by 640 pixels is a quarter full above 7,663.75 of them, and it stays so
+/// in the frames of a file whose shape changes.
+#[test]
+fn a_portrait_part_keeps_the_exact_area_limit_of_wcag_beside_a_landscape_one() {
+    let directory =
+        scratch("a_portrait_part_keeps_the_exact_area_limit_of_wcag_beside_a_landscape_one");
+    let read = |name: &str| fs::read(fixture(name)).expect("read the fixture");
+    let landscape = read("h264-landscape-black.h264");
+    for (pixels, verdict) in [(7663, "pass"), (7665, "fail")] {
+        let part = read(&format!(
+            "h264-portrait-with-a-flash-in-its-block-of-{pixels}-pixels.h264"
+        ));
+        for (order, bytes) in [
+            ("alone", part.clone()),
+            ("first", [&part[..], &landscape].concat()),
+            ("last", [&landscape[..], &part].concat()),
+        ] {
+            let video = directory.join(format!("{pixels}-{order}.h264"));
+            fs::write(&video, bytes).expect("write the video");
+            let (_, report, _, summary) = run(&directory, &video, &["--rule-set", "wcag-2-3-1"]);
+            let entry = rule_set(&report, "wcag-2-3-1");
+            assert_eq!(entry["verdict"], verdict, "{pixels} {order}: {summary}");
+        }
+    }
+}
+
 #[test]
 fn a_pixel_shape_that_stretches_the_picture_more_than_four_times_gets_no_verdict() {
     let video = fixture("grey-pixels-5-1.nut");

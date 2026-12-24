@@ -782,7 +782,11 @@ Platform, language and decoding:
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
   ADR 0440, ADR 0562 and ADR 0617
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
-  the picture size changes partway, every picture is enlarged to the size of the largest one
+  the picture size changes partway, every picture is enlarged to the size of the largest one;
+  narrowed by ADR 0613
+- [ADR 0613](adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md): where
+  the shape of the picture changes too, the frames have the shape of the screen; WCAG and Trace get each
+  picture with black beside it, the other rule sets get it stretched; narrows ADR 0563
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
   that states no colours, such as a lossy WebP or an AVIF, is read as sRGB and not as television
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
@@ -1255,4 +1259,3 @@ How the work is run:
   the docs name martinfrancois for his decisions and the maintainer for role rules
 - [ADR 0363](adr/0363-the-demo-is-two-recordings-that-play-once.md): the demo is two recordings,
   of a clip that passes and of one that fails, that play once and stop on their last frame
-

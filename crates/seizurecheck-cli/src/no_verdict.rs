@@ -219,6 +219,14 @@ mod tests {
                 EXIT_REFUSED,
             ),
             (
+                PresentationDecodeError::Decode(DecodeError::ShapeChanges {
+                    position,
+                    here: "96 by 64".to_owned(),
+                    elsewhere: "64 by 48".to_owned(),
+                }),
+                EXIT_REFUSED,
+            ),
+            (
                 PresentationDecodeError::Decode(DecodeError::CompositionPlaylist {
                     package: Package::Imf,
                 }),

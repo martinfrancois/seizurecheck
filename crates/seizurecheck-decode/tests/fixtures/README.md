@@ -1318,14 +1318,21 @@ pixels flashes for two seconds, 30 % of the picture, and five black pictures of 
 pixel light and eleven dark, that slant by a pixel from row to row, and then a second of black pictures of 480 by
 270.
 
+The files whose names start with `h264-portrait-with-a-flash-in-its-` hold two seconds of 360 by 640 pixels, of
+which a part flashes: a block of 129 by 129 pixels, one of 59 by 59, the top 30 %, or a block of 97 by 79 or
+105 by 73 pixels, just under and just over a quarter of the window of WCAG. The tests join them with
+`h264-landscape-black.h264`, two seconds of 640 by 360 black pixels, in both orders.
+
 The other files flash in the same way and are refused, most of them at their fifth frame:
 
-- `vp8-picture-changes-shape-partway.webm` goes from 64 by 48 to 96 by 64 pixels.
+- `vp8-picture-changes-shape-partway.webm` goes from 64 by 48 to 96 by 64 pixels. It is refused unless the
+  frames may hold pictures of several shapes.
 - `vp8-picture-widens-twice.webm` goes from 200 to 202 and 204 by 100 pixels, less than 1 part in 100 at a
   time. It is refused at the size of its last pictures, at its first frame.
 - `h264-interlaced-picture-grows-partway.h264` is interlaced. In
   `vp8-interlaced-track-picture-grows-partway.mkv` only the track says so.
 - `h264-untagged-picture-grows-to-hd.h264` states no colours and goes from 480 to 720 lines.
+  `h264-untagged-picture-changes-shape-from-hd.h264` goes from 48 by 720 to 64 by 48 pixels, another shape.
 - `mjpeg-larger-pictures-with-a-pixel-shape.mkv` states in the headers of its larger pictures that their
   pixels are twice as wide as high.
 - Four files start with eight large pictures and are refused at the ninth, which is smaller. The fifth to the
@@ -1333,3 +1340,13 @@ The other files flash in the same way and are refused, most of them at their fif
   `h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264` their pixels are 4:3, which the smaller pictures
   of the second file keep, in `h264-interlaced-pictures-before-smaller-ones.h264` they are interlaced, and in
   `mjpeg-pixel-shape-before-smaller-pictures.mkv` their headers state pixels twice as wide as high.
+- `h264-interlaced-pictures-before-another-shape.h264` and `mjpeg-pixel-shape-before-another-shape.mkv` are like
+  the last two of those, and their last four pictures have another shape.
+
+A seek to the last part of two more files passes over a header, because its key frame does not repeat it. Both are
+read:
+
+- `h264-pixel-shape-in-a-header-that-is-not-repeated.flv` holds four pictures with pixels of 4:3 and eight as
+  large with square ones, and flashes from the start.
+- `h264-crop-in-a-header-that-is-not-repeated.flv` holds four pictures of 128 by 96 pixels and 58 that a header
+  crops to 64 by 48. The part inside the crop flashes from the 40th picture on, and the part around it stays grey.

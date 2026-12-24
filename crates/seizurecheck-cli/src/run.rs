@@ -16,13 +16,12 @@ use seizurecheck_core::analysis::{
     Analysis, AnalysisError, FrameTime, NotChecked, Offered, not_checked, unchecked_field_order,
 };
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, SharedPatternScans};
-use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{
-    DecodeError, Notes, Options, PictureSize, Presentation, PresentationDecodeError,
+    DecodeError, DisplayMatrix, Notes, Options, OtherShapes, Presentation, PresentationDecodeError,
     PresentationState, PresentedVideo, VideoFile, VideoInfo,
 };
 use seizurecheck_report::{
@@ -37,6 +36,7 @@ use crate::marks;
 use crate::memory;
 use crate::no_verdict::{EXIT_FAIL, EXIT_PASS, NoVerdict, with_causes};
 use crate::setting_names::SettingNames;
+use crate::shapes::{self, Frames, NoFrames};
 use crate::steps::{Progress, Silent};
 use crate::stills::{self, EncodedStill, KeptFrame, Wanted};
 use crate::time_range::{self, Asked, RequestedRange};
@@ -225,6 +225,9 @@ struct Check {
     /// [`Self::positions`].
     time_range: Option<TimeRange>,
     positions: Option<time_range::Positions>,
+    /// What the analysis reads around the time range, or `None` for the margins that
+    /// [`Self::rule_sets`] need.
+    margins: Option<Margins>,
     threads: NonZeroUsize,
     memory: Option<u64>,
     /// The bytes the process may hold in all: `memory`, and no more than the system had before the
@@ -249,6 +252,7 @@ impl Check {
             viewing_condition: options.viewing_condition,
             time_range,
             positions,
+            margins: None,
             threads: options.threads,
             memory: options.memory,
             most_memory: options.memory,
@@ -256,6 +260,25 @@ impl Check {
             flash_maps: options.flash_maps,
             names: options.names,
             picture_cache_dir: options.picture_cache_dir.clone(),
+        }
+    }
+
+    /// The time range with the margins the analysis reads around it.
+    fn limited(&self) -> Option<(TimeRange, Margins)> {
+        self.time_range.map(|range| (range, self.margins()))
+    }
+
+    fn margins(&self) -> Margins {
+        self.margins
+            .unwrap_or_else(|| Margins::for_rule_sets(&self.rule_sets))
+    }
+
+    /// The same check under `rule_sets`, some of its own, that reads the same frames.
+    fn of_the_same_frames(&self, rule_sets: Vec<RuleSet>) -> Self {
+        Self {
+            rule_sets,
+            margins: Some(self.margins()),
+            ..self.clone()
         }
     }
 }
@@ -409,7 +432,7 @@ fn measure(
         true,
         Decoding {
             threads: decode_threads,
-            picture_size: None,
+            frames: None,
         },
         &mut warned_memory,
         available,
@@ -517,18 +540,21 @@ fn should_reopen_replay_decoder(
             && last.saturating_sub(first) >= seek_threshold)
 }
 
-/// The size of the largest picture of a file with one of `size`, up to the first picture after the
-/// margin of the time range, which the analysis reads to learn that the range ended. Found before the
-/// analysis starts again, so that a file whose size grows many times is analysed again once.
-fn largest_picture(
-    path: &Path,
+/// The frames that hold every picture of a file whose picture size changes, up to the first picture
+/// after the margin of the time range, which the analysis reads to learn that the range ended. Found
+/// before the analysis starts again, so that a file whose size changes many times is analysed again
+/// once. An error where a reading into these frames needs more memory than there is: the decoder holds
+/// the first frame before the analysis asks.
+fn frames_for_every_picture(
+    check: &Check,
     options: &Options,
-    size: PictureSize,
     start: Timestamp,
     limited: Option<(TimeRange, Margins)>,
-) -> PictureSize {
+    available_memory: Option<u64>,
+) -> Result<Frames, NoVerdict> {
     let options = Options {
-        picture_size: Some(size),
+        picture_size: None,
+        other_shapes: OtherShapes::Refused,
         ..options.clone()
     };
     let clock = Clock {
@@ -537,20 +563,48 @@ fn largest_picture(
         pass: None,
     };
     let end = limited.and_then(|(range, margins)| range.to()?.checked_add(margins.after));
-    // The analysis at this size meets an error of the file again and says it.
-    VideoFile::open_with(path, &options).map_or(size, |video| {
-        video.largest_picture(|time| {
-            end.is_some_and(|end| clock.seconds(time).is_ok_and(|time| time > end))
-        })
-    })
+    let video = VideoFile::open_with(&check.file, &options).map_err(|error| {
+        NoVerdict::decoding(&check.file, &PresentationDecodeError::Decode(error))
+    })?;
+    let info = video.info().clone();
+    let on_its_side = matches!(
+        info.display_matrix,
+        Some(DisplayMatrix::Orientation(orientation)) if orientation.transposed
+    );
+    let sizes = video.picture_sizes(|time| {
+        end.is_some_and(|end| clock.seconds(time).is_ok_and(|time| time > end))
+    });
+    let frames = Frames::holding(
+        &check.rule_sets,
+        sizes,
+        on_its_side,
+        check.viewing_condition,
+    )
+    .map_err(|reason| match reason {
+        NoFrames::Refused(reason) => NoVerdict::refused(&check.file, reason),
+        NoFrames::Unfinished(reason) => NoVerdict::unfinished(&check.file, reason),
+    })?;
+    let (first, second) = shapes::readings(&check.rule_sets, Some(frames), &options);
+    for reading in std::iter::once(first).chain(second) {
+        let Some(size) = reading.options.picture_size else {
+            continue;
+        };
+        let measured = check.of_the_same_frames(reading.rule_sets);
+        let size = (size.width, size.height);
+        let fit = memory_fit_of(&measured, size, &info, 1, available_memory);
+        if let memory::Fit::Short(refusal) = fit {
+            return Err(NoVerdict::unfinished(&check.file, refusal));
+        }
+    }
+    Ok(frames)
 }
 
 /// How one run of the check decodes the file.
 #[derive(Clone, Copy)]
 struct Decoding {
     threads: usize,
-    /// The size every frame gets, once a picture larger than the first was found.
-    picture_size: Option<PictureSize>,
+    /// The frames that hold every picture, once one of another size asked for them.
+    frames: Option<Frames>,
 }
 
 #[expect(
@@ -569,18 +623,22 @@ fn check_using(
     let path = &check.file;
     let Decoding {
         threads: decode_threads,
-        picture_size,
+        frames,
     } = decoding;
     // The decoding that gives an error the last word: one thread, with the size found so far.
     let one_thread = Decoding {
         threads: 1,
         ..decoding
     };
-    let options = Options {
-        decode_threads,
-        picture_size,
-        ..decoder_options()
-    };
+    let (reading, other_reading) = shapes::readings(
+        &check.rule_sets,
+        frames,
+        &Options {
+            decode_threads,
+            ..decoder_options()
+        },
+    );
+    let options = reading.options;
     let mut video = match PresentedVideo::open_with(path, &options, Presentation::StoredPictures) {
         Ok(video) => video,
         Err(_) if decode_threads > 1 => {
@@ -631,6 +689,8 @@ fn check_using(
         }
         None => check,
     };
+    // The rule sets that measure these frames. The others measure theirs after them.
+    let measured = &check.of_the_same_frames(reading.rule_sets);
     // Without this, a verdict could rest on a picture that a player crops before showing it.
     if let Some(refusal) = decoder::container_crop_refusal(&info) {
         return Err(NoVerdict::refused(path, refusal));
@@ -649,7 +709,7 @@ fn check_using(
     }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
-    let frames_fit = memory_fit_with(check, &info, 1, available);
+    let frames_fit = memory_fit_with(measured, &info, 1, available);
     match &frames_fit {
         memory::Fit::Enough => {}
         memory::Fit::Perhaps(warning) => {
@@ -683,7 +743,7 @@ fn check_using(
     // The bounded pass doesn't read such frames and would only ask for the full analysis.
     let parallel = parallel && first.stripe_lines().is_none();
     let (mut analyzer, mut pictures, frames_ahead) = analyzer_for_with(
-        check,
+        measured,
         *first.format(),
         &info,
         parallel,
@@ -693,7 +753,7 @@ fn check_using(
     .map_err(|error| NoVerdict::analysis(path, &error))?;
     pictures.map_frame_at =
         (check.pictures && check.flash_maps).then(|| map_frame_position(&info, check.time_range));
-    let limited = time_range::with_margins(check.time_range, &check.rule_sets);
+    let limited = check.limited();
     let stage = if parallel {
         "analysing"
     } else {
@@ -727,22 +787,30 @@ fn check_using(
         }
         Err(error) => return Err(error),
     };
-    // Shrinking a larger picture would lose detail of it. Why:
-    // docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md.
-    if let Some(PresentationDecodeError::Decode(DecodeError::LargerPicture { size, .. })) =
-        read.refused
+    // Shrinking a larger picture would lose detail of it, and one frame can't stand for two shapes. Why:
+    // docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md and
+    // docs/adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md.
+    if let Some(
+        error @ PresentationDecodeError::Decode(
+            DecodeError::LargerPicture { .. } | DecodeError::ShapeChanges { .. },
+        ),
+    ) = &read.refused
     {
         drop(analyzer);
         drop(pictures);
         progress.step("looking for the largest picture", 0);
-        let size = largest_picture(path, &options, size, start, limited);
+        let frames = frames_for_every_picture(check, &options, start, limited, available)?;
+        // The same frames would end at the same picture, again and again.
+        if decoding.frames == Some(frames) {
+            return Err(NoVerdict::decoding(path, error));
+        }
         progress.step("restarting at the size of the largest picture", 0);
         return check_using(
             check,
             input,
             parallel,
             Decoding {
-                picture_size: Some(size),
+                frames: Some(frames),
                 ..decoding
             },
             warned_memory,
@@ -1079,6 +1147,12 @@ fn check_using(
         );
     };
     memory::reclaim_heap();
+    // Every later reading of a video whose picture sizes change says so, and so never seeks past the headers of a
+    // part. The replay above may do so: it compares each frame with the one analysed before.
+    let options = Options {
+        sizes_change: notes.enlarged_frames.is_some() || notes.pixels_made_square.is_some(),
+        ..options.clone()
+    };
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
@@ -1088,28 +1162,35 @@ fn check_using(
     // why a PNG that states a gamma is measured on the sRGB curve too:
     // docs/adr/0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md.
     let stated_transfer = analysis.format.colour.transfer;
-    let other_displays = displays::other_displays(stated_transfer, info.png_gamma_tag);
-    let one_display = other_displays.is_empty();
-    let frame_entries = if other_displays.is_empty() {
-        stated_entries
-    } else {
-        let others = other_displays
-            .iter()
-            .enumerate()
-            .map(|(at, &display)| {
-                measure_on_another_display(
-                    check,
-                    path,
-                    &options,
-                    &info,
-                    progress,
-                    available,
-                    (&other_displays[..at], display),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        displays::combined(&stated_entries, &others).map_err(NoVerdict::run)?
-    };
+    let one_display = displays::other_displays(stated_transfer, info.png_gamma_tag).is_empty();
+    let main_entries = on_every_display(
+        measured,
+        &options,
+        &info,
+        progress,
+        available,
+        stated_entries,
+    )?;
+    let in_other_frames = other_reading
+        .map(|reading| measure_other_frames(check, reading, &info, progress, available))
+        .transpose()?;
+    // One report joins both readings, so both have to hold every frame.
+    if let Some(other) = &in_other_frames
+        && other.analysis.frames != analysis.frames
+    {
+        return Err(NoVerdict::unfinished(
+            path,
+            format!(
+                "it gave {} frames when it was read first and {} when it was read again",
+                analysis.frames, other.analysis.frames
+            ),
+        ));
+    }
+    let frame_entries = shapes::in_order(
+        &check.rule_sets,
+        main_entries.clone(),
+        in_other_frames.as_ref().map_or(&[], |other| &other.entries),
+    );
     let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
     let waiting = pictures.waiting().clone();
     let mut pictures = Some(pictures);
@@ -1147,11 +1228,13 @@ fn check_using(
     if !is_interlaced {
         if check.pictures {
             let wanted =
-                wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+                wanted_stills(&main_entries, None, file_read.clock).map_err(NoVerdict::run)?;
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
-            let plan = marks::plan(&analysis, &frame_entries, one_display);
-            let no_more_reads = pics.finish_and_check_all(&wanted) && !plan.reads_the_file();
+            let plan = marks::plan(&analysis, &main_entries, one_display);
+            let no_more_reads = pics.finish_and_check_all(&wanted)
+                && !plan.reads_the_file()
+                && in_other_frames.is_none();
             if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1159,7 +1242,7 @@ fn check_using(
             // The analysis is over, so the pictures may take what memory is left.
             let left = memory::left(check.most_memory);
             waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
-            preloaded_stills = Some(stills::read_encoded_with_cache(
+            let mut stills = stills::read_encoded_with_cache(
                 path,
                 &options,
                 progress,
@@ -1167,8 +1250,34 @@ fn check_using(
                 &wanted,
                 pics,
                 check.threads,
-            )?);
+            )?;
             marks = plan.carry_out(&marks_source, &analysis, progress);
+            if let Some(other) = &in_other_frames {
+                let wanted =
+                    wanted_stills(&other.entries, None, other.clock).map_err(NoVerdict::run)?;
+                wants_stills |= !wanted.is_empty();
+                stills.extend(stills::read_encoded(
+                    path,
+                    &other.options,
+                    progress,
+                    None,
+                    &wanted,
+                    waiting.clone(),
+                    check.threads,
+                )?);
+                let source = marks::Source {
+                    options: &other.options,
+                    ..marks_source
+                };
+                marks.extend(
+                    marks::plan(&other.analysis, &other.entries, one_display).carry_out(
+                        &source,
+                        &other.analysis,
+                        progress,
+                    ),
+                );
+            }
+            preloaded_stills = Some(stills);
             if !no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1284,6 +1393,8 @@ fn check_using(
     // has the frame kept from the analysis.
     // Pictures that were given up leave the maps without one.
     let map_frame = match (stills.first(), kept_frame) {
+        // A map lies in the frames its rule set measured, and one picture can't show both kinds.
+        _ if in_other_frames.is_some() => None,
         (Some(still), _) => still
             .data
             .to_validated_uri()
@@ -1408,6 +1519,7 @@ fn analyzer_for_with(
         format,
         ParallelOptions {
             time_range: check.time_range,
+            margins: check.margins,
             threads: check.threads,
             pattern_bounds: parallel,
             image_bytes: schedule.image_bytes,
@@ -1671,6 +1783,24 @@ fn memory_fit_with(
     rate_factor: u64,
     available_memory: Option<u64>,
 ) -> memory::Fit {
+    // The frames the analysis holds are those as shown, stretched to square pixels.
+    memory_fit_of(
+        check,
+        info.shown_size(),
+        info,
+        rate_factor,
+        available_memory,
+    )
+}
+
+/// The same for frames of `size` square pixels, whatever `info` says of the size.
+fn memory_fit_of(
+    check: &Check,
+    size: (u32, u32),
+    info: &VideoInfo,
+    rate_factor: u64,
+    available_memory: Option<u64>,
+) -> memory::Fit {
     let Some(allowed) = check
         .memory
         .map(memory::Allowed::Stated)
@@ -1678,13 +1808,8 @@ fn memory_fit_with(
     else {
         return memory::Fit::Enough;
     };
-    // The frames the analysis holds are those as shown, stretched to square pixels.
     let rate = frames_per_second(info, rate_factor);
-    memory::fit(
-        &planned(check, info.shown_size(), rate),
-        allowed,
-        check.names,
-    )
+    memory::fit(&planned(check, size, rate), allowed, check.names)
 }
 
 /// The analysis of `check` whose memory is estimated.
@@ -1775,36 +1900,28 @@ impl FieldMeasurement {
     }
 }
 
-/// Measures the frames of `path` again with the transfer function `display`, under the rule sets
-/// of `check` whose model of it differs from their model of the file's own transfer function and
-/// of each display measured before it, `earlier`, over the time range of `check`. The entries hold those rule sets alone.
-/// The first pass decoded these frames, so an error here is not the file's fault.
-fn measure_on_another_display(
+/// The frames of a file measured another time.
+struct MeasuredAgain {
+    /// How the file was read.
+    options: Options,
+    analysis: Analysis,
+    clock: Clock,
+    /// What the rule sets measured again say.
+    entries: Vec<Entry>,
+}
+
+/// Measures the frames of the file as `options` read them, under the rule sets of `check` and over its
+/// time range. `stage` is what the progress line says meanwhile. The first pass decoded these pictures,
+/// so an error here is not the file's fault.
+fn measure_again(
     check: &Check,
-    path: &Path,
-    options: &Options,
+    options: Options,
     info: &VideoInfo,
     progress: &dyn Progress,
     available_memory: Option<u64>,
-    (earlier, display): (&[Transfer], Transfer),
-) -> Result<Vec<Entry>, NoVerdict> {
-    let rule_sets = displays::measured_again(
-        &check.rule_sets,
-        info.format.colour.transfer,
-        earlier,
-        display,
-    );
-    if rule_sets.is_empty() {
-        return Ok(Vec::new());
-    }
-    let again = Check {
-        rule_sets,
-        ..check.clone()
-    };
-    let options = Options {
-        transfer: Some(display),
-        ..options.clone()
-    };
+    stage: &'static str,
+) -> Result<MeasuredAgain, NoVerdict> {
+    let path = &check.file;
     let mut video = PresentedVideo::open_with(path, &options, Presentation::StoredPictures)
         .map_err(|error| NoVerdict::unfinished(path, error))?;
     let first = match video.next() {
@@ -1813,14 +1930,10 @@ fn measure_on_another_display(
         None => return Err(NoVerdict::unfinished(path, "the file has no frames")),
     };
     let (mut analyzer, mut pictures, frames_ahead) =
-        analyzer_for_with(&again, *first.format(), info, false, 1, available_memory)
+        analyzer_for_with(check, *first.format(), info, false, 1, available_memory)
             .map_err(|error| NoVerdict::analysis(path, &error))?;
-    let limited = time_range::with_margins(again.time_range, &again.rule_sets);
-    progress.pass(
-        displays::pass_label(display),
-        expected_frames(info, limited),
-        90,
-    );
+    let limited = check.limited();
+    progress.pass(stage, expected_frames(info, limited), 90);
     let read = decode(
         video,
         first,
@@ -1838,14 +1951,89 @@ fn measure_on_another_display(
         .finish(analyzer)
         .map_err(|error| NoVerdict::analysis(path, &error))?
         .expect("an analysis on one thread measures patterns in full detail");
-    let decided = decoder::interpretations(info, &read.notes, &options, read.decoded.clock);
-    mapping::entries(
+    let clock = read.decoded.clock;
+    let entries = mapping::entries(
         &analysis,
-        read.decoded.clock,
-        &decided,
-        again.time_range.and_then(TimeRange::to),
+        clock,
+        &decoder::interpretations(info, &read.notes, &options, clock),
+        check.time_range.and_then(TimeRange::to),
     )
-    .map_err(NoVerdict::run)
+    .map_err(NoVerdict::run)?;
+    Ok(MeasuredAgain {
+        options,
+        analysis,
+        clock,
+        entries,
+    })
+}
+
+/// `stated`, what the rule sets of `check` say of the file with the file's own transfer function,
+/// together with what they say of it on each other display it is measured on.
+fn on_every_display(
+    check: &Check,
+    options: &Options,
+    info: &VideoInfo,
+    progress: &dyn Progress,
+    available_memory: Option<u64>,
+    stated: Vec<Entry>,
+) -> Result<Vec<Entry>, NoVerdict> {
+    let transfer = info.format.colour.transfer;
+    let displays = displays::other_displays(transfer, info.png_gamma_tag);
+    let mut others = Vec::new();
+    for (at, &display) in displays.iter().enumerate() {
+        let rule_sets =
+            displays::measured_again(&check.rule_sets, transfer, &displays[..at], display);
+        // A rule set can have one model for both displays.
+        if rule_sets.is_empty() {
+            continue;
+        }
+        let again = Check {
+            rule_sets,
+            margins: None,
+            ..check.clone()
+        };
+        let options = Options {
+            transfer: Some(display),
+            ..options.clone()
+        };
+        let stage = displays::pass_label(display);
+        others
+            .push(measure_again(&again, options, info, progress, available_memory, stage)?.entries);
+    }
+    if others.is_empty() {
+        return Ok(stated);
+    }
+    displays::combined(&stated, &others).map_err(NoVerdict::run)
+}
+
+/// Measures the rule sets of `reading`, which need the pictures of the file in other frames than the
+/// rest of `check`. Why: [`shapes`].
+fn measure_other_frames(
+    check: &Check,
+    reading: shapes::Reading,
+    info: &VideoInfo,
+    progress: &dyn Progress,
+    available_memory: Option<u64>,
+) -> Result<MeasuredAgain, NoVerdict> {
+    let check = check.of_the_same_frames(reading.rule_sets);
+    let mut measured = measure_again(
+        &check,
+        reading.options,
+        info,
+        progress,
+        available_memory,
+        "analysing each shape as the screen shows it",
+    )?;
+    let stated = std::mem::take(&mut measured.entries);
+    measured.entries = on_every_display(
+        &check,
+        &measured.options,
+        info,
+        progress,
+        available_memory,
+        stated,
+    )?;
+    Ok(measured)
 }
 
 /// Measures the fields of the interlaced file `path`, each shown on its own as the
@@ -1967,7 +2155,7 @@ fn measure_fields_on_display(
     let (mut analyzer, mut pictures, frames_ahead) =
         analyzer_for_with(check, *first.format(), info, false, 1, available_memory)
             .map_err(|error| NoVerdict::analysis(path, &error))?;
-    let limited = time_range::with_margins(check.time_range, &check.rule_sets);
+    let limited = check.limited();
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
     let container_order = video.container_field_order();

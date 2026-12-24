@@ -377,6 +377,15 @@ fn a_diagonal_gives_a_picture_of_the_frame_s_own_shape() {
 }
 
 #[test]
+fn every_viewing_condition_but_a_diagonal_says_the_shape_of_the_screen() {
+    assert_eq!(ViewingCondition::Default.screen_shape(), Some((1920, 1080)));
+    let page = ViewingCondition::shown_at(400, 300).expect("a size above 0");
+    assert_eq!(page.screen_shape(), Some((400, 300)));
+    assert_eq!(desktop().screen_shape(), Some((509_000, 286_000)));
+    assert_eq!(diagonal_of_23_inches().screen_shape(), None);
+}
+
+#[test]
 fn a_diagonal_sizes_the_windows_on_its_picture() {
     // 1920 pixels on 509.175 mm are 3.7708 pixels per millimetre. 0.1745 and 0.1309 times
     // 711 mm are 467.8 by 350.9 pixels, 164,188.4 in all, in a window of 468 by 351, and the
