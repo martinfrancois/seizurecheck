@@ -188,6 +188,22 @@ pub(crate) struct PreScanScratch {
     fine_mask: Vec<u64>,
 }
 
+impl PreScanScratch {
+    /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
+    /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
+    pub(crate) fn trim_cold(&mut self) {
+        if self.dot_rows.capacity() > 65_536 {
+            self.dot_rows = Vec::new();
+        }
+        self.exact_u32 = Vec::new();
+        self.chains = None;
+        self.samples = Vec::new();
+        self.map = Vec::new();
+        self.raster = Vec::new();
+        self.touched = Vec::new();
+    }
+}
+
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
 #[derive(Clone, Debug)]
 pub(crate) enum PreScanned {

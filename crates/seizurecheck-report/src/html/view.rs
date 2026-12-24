@@ -5,9 +5,10 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::Arc;
 
 use askama::Template;
+
+use super::StillData;
 
 use super::brief;
 use super::format;
@@ -61,7 +62,7 @@ pub(crate) struct EncodedStill<'report> {
     pub(crate) width: NonZeroU32,
     pub(crate) height: NonZeroU32,
     pub(crate) outline: Option<crate::model::Window>,
-    pub(crate) data_uri: Arc<str>,
+    pub(crate) data_uri: StillData,
     pub(crate) source: Option<&'report crate::SourceSample>,
 }
 
@@ -182,7 +183,7 @@ struct FailureView {
 }
 
 pub(super) struct StillView {
-    pub(super) data_uri: Arc<str>,
+    pub(super) data_uri: StillData,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) outline: Option<Rectangle>,
@@ -1610,7 +1611,7 @@ fn still_view(encoded: &EncodedStill<'_>, failure: &Failure) -> StillView {
         .expect("writing into a string succeeds");
     }
     StillView {
-        data_uri: Arc::clone(&encoded.data_uri),
+        data_uri: encoded.data_uri.clone(),
         width: encoded.width.get(),
         height: encoded.height.get(),
         outline,

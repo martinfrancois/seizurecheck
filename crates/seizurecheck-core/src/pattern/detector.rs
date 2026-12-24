@@ -180,7 +180,7 @@ pub(crate) struct MapBufferPool {
 }
 
 impl MapBufferPool {
-    const MAX_POOLED: usize = 32;
+    const MAX_POOLED: usize = 8;
 
     pub(crate) fn take_full(&self, len: usize) -> (Vec<MapPixel>, [u64; 2]) {
         let maybe = self

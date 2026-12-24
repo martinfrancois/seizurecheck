@@ -17,10 +17,12 @@ pub use marks::{Mark, MarkedPicture, NotMarked};
 pub(crate) use view::{outside_the_time_range, repository_url};
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read as _, Seek as _, SeekFrom};
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use askama::Template as _;
@@ -86,7 +88,165 @@ impl ValidatedPngDataUri {
     }
 }
 
+/// Chunk size for streaming base64 encoding from raw or file-backed PNG bytes.
+/// Must be a multiple of 3 so intermediate chunks emit no `=` padding.
+const BASE64_STREAM_CHUNK: usize = 48 * 1024;
+
+/// A pre-encoded PNG still frame ready to stream as a `data:image/png;base64,...` URI into an
+/// HTML report without keeping the full base64 string in memory.
+#[derive(Clone)]
+pub struct StillData(StillDataRepr);
+
+#[derive(Clone)]
+enum StillDataRepr {
+    InlineUri(Arc<str>),
+    RawPng(Arc<[u8]>),
+    SpilledPng {
+        file: Arc<Mutex<File>>,
+        offset: u64,
+        len: u32,
+    },
+}
+
+impl fmt::Debug for StillData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            StillDataRepr::InlineUri(uri) => {
+                f.debug_tuple("StillData::InlineUri").field(&uri.len()).finish()
+            }
+            StillDataRepr::RawPng(bytes) => {
+                f.debug_tuple("StillData::RawPng").field(&bytes.len()).finish()
+            }
+            StillDataRepr::SpilledPng { offset, len, .. } => f
+                .debug_struct("StillData::SpilledPng")
+                .field("offset", offset)
+                .field("len", len)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+impl StillData {
+    /// Wraps a pre-validated `data:image/png;base64,...` URI.
+    #[must_use]
+    pub fn from_validated_uri(uri: ValidatedPngDataUri) -> Self {
+        Self(StillDataRepr::InlineUri(uri.0))
+    }
+
+    /// Wraps raw PNG bytes that will be base64-encoded on the fly when rendering HTML.
+    #[must_use]
+    pub fn from_png_bytes(bytes: Arc<[u8]>) -> Self {
+        Self(StillDataRepr::RawPng(bytes))
+    }
+
+    /// References `len` raw PNG bytes starting at `offset` in a shared file, streamed and
+    /// base64-encoded in fixed-size chunks when rendering HTML.
+    #[must_use]
+    pub fn from_png_file(file: Arc<Mutex<File>>, offset: u64, len: u32) -> Self {
+        Self(StillDataRepr::SpilledPng { file, offset, len })
+    }
+
+    /// Materializes this still as a [`ValidatedPngDataUri`] in memory (used for single-image
+    /// consumers such as the flash-map backdrop).
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`io::Error`] when reading a file-backed PNG fails.
+    pub fn to_validated_uri(&self) -> io::Result<ValidatedPngDataUri> {
+        match &self.0 {
+            StillDataRepr::InlineUri(uri) => Ok(ValidatedPngDataUri(Arc::clone(uri))),
+            StillDataRepr::RawPng(bytes) => {
+                let encoded_len = base64::encoded_len(bytes.len(), true).unwrap_or(0);
+                let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
+                uri.push_str(DATA_URI_PREFIX);
+                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut uri);
+                Ok(ValidatedPngDataUri(Arc::from(uri)))
+            }
+            StillDataRepr::SpilledPng { file, offset, len } => {
+                let byte_len = usize::try_from(*len)
+                    .map_err(|_| io::Error::other("spilled PNG length overflows usize"))?;
+                let mut raw = vec![0_u8; byte_len];
+                {
+                    let mut guard = file
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.seek(SeekFrom::Start(*offset))?;
+                    guard.read_exact(&mut raw)?;
+                }
+                let encoded_len = base64::encoded_len(raw.len(), true).unwrap_or(0);
+                let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
+                uri.push_str(DATA_URI_PREFIX);
+                base64::engine::general_purpose::STANDARD.encode_string(&raw, &mut uri);
+                Ok(ValidatedPngDataUri(Arc::from(uri)))
+            }
+        }
+    }
+}
+
+fn write_base64_chunk(chunk: &[u8], out: &mut [u8], f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let written = base64::engine::general_purpose::STANDARD
+        .encode_slice(chunk, out)
+        .map_err(|_| fmt::Error)?;
+    let text = std::str::from_utf8(&out[..written]).map_err(|_| fmt::Error)?;
+    f.write_str(text)
+}
+
+impl fmt::Display for StillData {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            StillDataRepr::InlineUri(uri) => f.write_str(uri),
+            StillDataRepr::RawPng(bytes) => {
+                f.write_str(DATA_URI_PREFIX)?;
+                let mut encoded = vec![0_u8; BASE64_STREAM_CHUNK / 3 * 4 + 4];
+                for chunk in bytes.chunks(BASE64_STREAM_CHUNK) {
+                    write_base64_chunk(chunk, &mut encoded, f)?;
+                }
+                Ok(())
+            }
+            StillDataRepr::SpilledPng { file, offset, len } => {
+                f.write_str(DATA_URI_PREFIX)?;
+                let mut remaining = usize::try_from(*len).map_err(|_| fmt::Error)?;
+                let mut pos = *offset;
+                let mut raw = vec![0_u8; BASE64_STREAM_CHUNK.min(remaining)];
+                let mut encoded = vec![0_u8; raw.len().div_ceil(3) * 4 + 4];
+                let mut guard = file
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                guard.seek(SeekFrom::Start(pos)).map_err(|_| fmt::Error)?;
+                while remaining > 0 {
+                    let take = remaining.min(raw.len());
+                    guard.read_exact(&mut raw[..take]).map_err(|_| fmt::Error)?;
+                    write_base64_chunk(&raw[..take], &mut encoded, f)?;
+                    pos += u64::try_from(take).map_err(|_| fmt::Error)?;
+                    remaining -= take;
+                }
+                let _ = pos;
+                Ok(())
+            }
+        }
+    }
+}
+
 impl StillImage {
+    /// Encodes the image as raw PNG bytes into `png` (clearing any previous contents).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `self.rgb.len()` does not match `self.width * self.height * 3`.
+    pub fn encode_png_into(&self, png: &mut Vec<u8>) {
+        png.clear();
+        let mut encoder = png::Encoder::new(&mut *png, self.width.get(), self.height.get());
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Eight);
+        // A plain PNG has one frame; the encoder writes an animation only when asked to.
+        let mut writer = encoder
+            .write_header()
+            .expect("writing a PNG header to memory can't fail");
+        writer
+            .write_image_data(&self.rgb)
+            .expect("the pixel data was checked against the size");
+    }
+
     /// Encodes the image as a `data:image/png;base64,...` URI using the report's PNG encoder.
     ///
     /// # Panics
@@ -344,6 +504,40 @@ impl Report {
         }))
     }
 
+    /// Like [`Self::html_writer_with_validated_stills`], accepting [`StillData`] values that can
+    /// stream raw or disk-spilled PNG bytes directly to the HTML writer without keeping base64
+    /// strings in memory.
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(ReportError)` for the same invalid still frames and marks as in
+    /// [`Self::html_writer_with_validated_stills`].
+    #[expect(
+        clippy::type_complexity,
+        reason = "returns a boxed streaming writer closure without adding a new public wrapper type"
+    )]
+    pub fn html_writer_with_still_data<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                StillData,
+            ),
+        >,
+        marks: &[Mark],
+        map_frame: Option<&MapFrame>,
+    ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
+        let page = self.page_with_still_data(stills, marks, map_frame)?;
+        Ok(Box::new(move |writer: &mut dyn io::Write| {
+            page.write_into(writer)
+        }))
+    }
+
     fn failure_and_presentation_tables(&self) -> FailureTables<'_> {
         let failure_counts: HashMap<&str, usize> = self
             .rule_sets
@@ -417,7 +611,7 @@ impl Report {
                 height: still.image.height,
                 outline: still.outline,
                 source,
-                data_uri: Arc::clone(&urls[index]),
+                data_uri: StillData(StillDataRepr::InlineUri(Arc::clone(&urls[index]))),
             })
             .collect();
         self.check_marks(marks)?;
@@ -457,16 +651,74 @@ impl Report {
         marks: &[Mark],
         map_frame: Option<&MapFrame>,
     ) -> Result<view::Page, ReportError> {
-        self.page_with_encoded_stills_inner(
+        self.page_with_still_data(
             stills.into_iter().map(
                 |(rule_set, failure, time, width, height, outline, data_uri)| {
-                    (rule_set, failure, time, width, height, outline, data_uri.0)
+                    (
+                        rule_set,
+                        failure,
+                        time,
+                        width,
+                        height,
+                        outline,
+                        StillData::from_validated_uri(data_uri),
+                    )
                 },
             ),
             marks,
             map_frame,
-            false,
         )
+    }
+
+    fn page_with_still_data<'a>(
+        &self,
+        stills: impl IntoIterator<
+            Item = (
+                &'a str,
+                usize,
+                Time,
+                NonZeroU32,
+                NonZeroU32,
+                Option<Window>,
+                StillData,
+            ),
+        >,
+        marks: &[Mark],
+        map_frame: Option<&MapFrame>,
+    ) -> Result<view::Page, ReportError> {
+        let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
+        let mut encoded = Vec::new();
+        for (rule_set, failure, time, width, height, outline, data_uri) in stills {
+            let failures = failure_counts.get(rule_set).copied().unwrap_or(0);
+            if failure >= failures {
+                return Err(ReportError::StillForUnknownFailure {
+                    rule_set: rule_set.to_owned(),
+                    failure,
+                });
+            }
+            let source = presentation_sources
+                .get(&(rule_set, failure))
+                .map(|presented| source_of(presented, time))
+                .transpose()?;
+            if outline.is_some_and(|outline| !fits(outline, width, height)) {
+                return Err(ReportError::OutlineOutsideStill {
+                    rule_set: rule_set.to_owned(),
+                    failure,
+                });
+            }
+            encoded.push(view::EncodedStill {
+                rule_set,
+                failure,
+                time,
+                width,
+                height,
+                outline,
+                data_uri,
+                source,
+            });
+        }
+        self.check_marks(marks)?;
+        Ok(view::Page::new(self, &encoded, marks, map_frame))
     }
 
     /// Refuses a mark for a failure the report does not have or with an outline outside its picture.
@@ -545,7 +797,7 @@ impl Report {
                 width,
                 height,
                 outline,
-                data_uri,
+                data_uri: StillData(StillDataRepr::InlineUri(data_uri)),
                 source,
             });
         }
@@ -1014,19 +1266,7 @@ fn encode_images(images: &[&StillImage], threads: NonZeroUsize) -> Vec<Arc<str>>
 /// The still frame as a `data:` address of a PNG image, so the report needs no other file.
 /// Reuses `png` across calls and encodes base64 directly into the final `String`.
 fn png_data_uri_into(image: &StillImage, png: &mut Vec<u8>) -> Arc<str> {
-    png.clear();
-    {
-        let mut encoder = png::Encoder::new(&mut *png, image.width.get(), image.height.get());
-        encoder.set_color(png::ColorType::Rgb);
-        encoder.set_depth(png::BitDepth::Eight);
-        // A plain PNG has one frame; the encoder writes an animation only when asked to.
-        let mut writer = encoder
-            .write_header()
-            .expect("writing a PNG header to memory can't fail");
-        writer
-            .write_image_data(&image.rgb)
-            .expect("the pixel data was checked against the size");
-    }
+    image.encode_png_into(png);
     let encoded_len = base64::encoded_len(png.len(), true).unwrap_or(0);
     let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
     uri.push_str(DATA_URI_PREFIX);
@@ -1444,5 +1684,68 @@ mod tests {
         let mut from_writer = Vec::new();
         writer(&mut from_writer).expect("writer succeeds");
         assert_eq!(from_writer, baseline.as_bytes());
+    }
+
+    #[test]
+    fn still_data_raw_and_spilled_stream_byte_identical_to_validated_uri() {
+        use std::io::Write as _;
+
+        // Large noisy image whose PNG exceeds BASE64_STREAM_CHUNK (48 KiB) to test multi-chunk streaming.
+        let width = 320_u32;
+        let height = 240_u32;
+        let mut state = 0x1234_5678_9ABC_DEF0_u64;
+        let mut rgb = Vec::with_capacity((width * height * 3) as usize);
+        for _ in 0..(width * height * 3) {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            rgb.push((state & 0xff) as u8);
+        }
+        let img = StillImage {
+            width: NonZeroU32::new(width).expect("non-zero"),
+            height: NonZeroU32::new(height).expect("non-zero"),
+            rgb,
+        };
+        let expected = img.encode_validated_png_data_uri();
+        let mut raw_png = Vec::new();
+        img.encode_png_into(&mut raw_png);
+        assert!(
+            raw_png.len() > super::BASE64_STREAM_CHUNK,
+            "test PNG should exceed one streaming chunk"
+        );
+
+        let from_raw = super::StillData::from_png_bytes(Arc::from(raw_png.as_slice()));
+        assert_eq!(from_raw.to_string(), expected.as_str());
+        assert_eq!(
+            from_raw.to_validated_uri().expect("raw to uri").as_str(),
+            expected.as_str()
+        );
+
+        let dir = std::env::temp_dir().join("seizurecheck-report-still-data-test");
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("spill.bin");
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("open spill test file");
+        let prefix = b"HEADER_BYTES_17!!";
+        file.write_all(prefix).expect("write prefix");
+        let offset = u64::try_from(prefix.len()).expect("offset fits");
+        file.write_all(&raw_png).expect("write png");
+        let _ = std::fs::remove_file(&path);
+
+        let spilled = super::StillData::from_png_file(
+            Arc::new(std::sync::Mutex::new(file)),
+            offset,
+            u32::try_from(raw_png.len()).expect("len fits u32"),
+        );
+        assert_eq!(spilled.to_string(), expected.as_str());
+        assert_eq!(
+            spilled.to_validated_uri().expect("spilled to uri").as_str(),
+            expected.as_str()
+        );
     }
 }

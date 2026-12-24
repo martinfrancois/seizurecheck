@@ -359,7 +359,7 @@ pub struct PlanePool {
 }
 
 impl PlanePool {
-    const MAX_CACHED: usize = 128;
+    const MAX_CACHED: usize = 48;
 
     /// Creates an empty plane pool.
     #[must_use]

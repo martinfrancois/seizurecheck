@@ -8118,7 +8118,7 @@ impl Analyzer {
                         &mut failed,
                     );
                 }
-                let final_spare_cap = current_batch_cap().saturating_mul(2).min(32);
+                let final_spare_cap = current_batch_cap().min(8);
                 if let Some(unused_ready) = ready_batch.take() {
                     fresh.recycle_precomputed_replay_batch(unused_ready, Some(final_spare_cap));
                 }

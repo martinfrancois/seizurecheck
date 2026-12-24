@@ -93,7 +93,7 @@ const HELD: u8 = 1;
 const LIGHT: u8 = 2;
 
 /// Maximum number of recycled grey-code planes kept per [`GreyCodePool`].
-const GREY_CODE_POOL_MAX: usize = 128;
+const GREY_CODE_POOL_MAX: usize = 24;
 
 /// Thread-safe reusable buffer pool for precomputed [`GreyCodePlane`]s across replay batches.
 #[derive(Debug, Default)]

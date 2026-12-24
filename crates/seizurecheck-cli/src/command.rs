@@ -113,6 +113,11 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     options.threads = check.threads;
     options.memory = check.memory;
     options.pictures = writes_html(check);
+    options.picture_cache_dir = check
+        .html
+        .path()
+        .map(|html| directory_of(html).to_path_buf())
+        .or_else(|| writes_automatic_html(check).then(|| PathBuf::from(".")));
     // The maps go into the reports alone, so a run that writes none spares their work.
     options.flash_maps = writes_html(check) || check.json.is_some();
     options.names = arguments::NAMES;

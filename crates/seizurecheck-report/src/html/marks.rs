@@ -3,12 +3,11 @@
 //! `docs/adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md`.
 
 use std::num::{NonZeroU32, NonZeroU64};
-use std::sync::Arc;
 
 use super::format;
 use super::palette::{MARKED, MARKED_GROUND};
 use super::view::{Rectangle, StillView};
-use super::{StillImage, ValidatedPngDataUri};
+use super::{StillData, StillImage, ValidatedPngDataUri};
 use crate::model::{Failure, FailureKind, Limit, Window};
 
 /// What the report shows of the pixels over the limit at the first frame of one failure.
@@ -158,7 +157,7 @@ pub(super) fn view(marked: &MarkedPicture, failure: &Failure) -> StillView {
         marked.transitions,
     );
     StillView {
-        data_uri: Arc::clone(&marked.data_uri.0),
+        data_uri: StillData::from_validated_uri(marked.data_uri.clone()),
         width: marked.width.get(),
         height: marked.height.get(),
         outline: marked.outline.map(Rectangle::from),

@@ -19,6 +19,29 @@ pub const MEGABYTE: u64 = 1_000_000;
 /// Bytes of a gigabyte, `GB` in the value of `--memory` and in every message about memory.
 pub const GIGABYTE: u64 = 1_000 * MEGABYTE;
 
+/// Returns freed heap arena pages to the operating system after a heavy analysis phase so later
+/// phases (such as parallel pattern replay or report rendering) do not stack their resident set on
+/// top of retained Pass-1 arenas.
+pub fn reclaim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        #[expect(
+            unsafe_code,
+            reason = "declares glibc malloc_trim, a thread-safe advisory function taking no pointers"
+        )]
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        #[expect(
+            unsafe_code,
+            reason = "malloc_trim(0) is safe to call from any thread at any time and releases free arena pages"
+        )]
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
 /// The bytes an analysis holds whatever the size of its pictures: the program, FFmpeg and the
 /// decoder's threads.
 const FIXED: u64 = 160 * MEGABYTE;
