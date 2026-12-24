@@ -4498,19 +4498,19 @@ two="$media/jpeg2000-rgb-8-flash-with-two-descriptions.mj2"
 descriptions=$(box_at "$one" "73 74 73 64" "$(stat -c %s "$one")")
 end=$((descriptions - 4 + $(big_endian_at "$one" $((descriptions - 4)) 4)))
 # The first description follows the type of the box, its version and flags, and the count.
-first=$((descriptions + 12))
+first_description=$((descriptions + 12))
 {
   head -c "$end" "$one"
-  tail -c "+$((first + 1))" "$one" | head -c $((end - first))
+  tail -c "+$((first_description + 1))" "$one" | head -c $((end - first_description))
   tail -c "+$((end + 1))" "$one"
 } >"$two"
 # The number of the colour space is the last field of the description's `colr` box.
-colour=$(box_at "$two" "63 6f 6c 72" $((end + end - first)))
+colour=$(box_at "$two" "63 6f 6c 72" $((end + end - first_description)))
 big_endian_written "$two" $((colour + 7)) 4 18
 big_endian_written "$two" $((descriptions + 8)) 4 2
 for box in "6d 6f 6f 76" "74 72 61 6b" "6d 64 69 61" "6d 69 6e 66" "73 74 62 6c" "73 74 73 64"; do
   size_at=$(($(box_at "$two" "$box" "$descriptions") - 4))
-  big_endian_written "$two" "$size_at" 4 $(($(big_endian_at "$two" "$size_at" 4) + end - first))
+  big_endian_written "$two" "$size_at" 4 $(($(big_endian_at "$two" "$size_at" 4) + end - first_description))
 done
 
 rm -r "$scratch"
