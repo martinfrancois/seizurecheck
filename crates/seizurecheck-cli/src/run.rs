@@ -1182,9 +1182,8 @@ fn check_using(
     )?;
     let mut frame_entries = main_entries.clone();
     let mut again = Vec::new();
-    for (reading, stage) in
-        further_readings(measured, &options, other_reading, &info, colours.as_ref())
-    {
+    let further = further_readings(measured, &options, other_reading, &info, colours.as_ref());
+    for (reading, stage) in further.iter().cloned() {
         let other = measure_reading(check, reading, &info, progress, available, stage)?;
         check_the_same_frames(path, &found, &other)?;
         let before = shapes::listed_before(&frame_entries, &other.entries);
@@ -1211,10 +1210,13 @@ fn check_using(
     // Why an interlaced file is measured twice:
     // docs/adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md.
     let fields = if is_interlaced {
+        let first = shapes::Reading {
+            rule_sets: measured.rule_sets.clone(),
+            options: options.clone(),
+        };
         measure_fields(
             check,
-            path,
-            &options,
+            std::iter::once(&first).chain(further.iter().map(|(reading, _)| reading)),
             &info,
             progress,
             &frames_fit,
@@ -1253,31 +1255,16 @@ fn check_using(
                 check.threads,
             )?;
             marks = plan.carry_out(&marks_source, &analysis, progress);
-            for (other, before) in &again {
-                let wanted =
-                    wanted_stills(&other.entries, before, other.clock).map_err(NoVerdict::run)?;
-                wants_stills |= !wanted.is_empty();
-                stills.extend(stills::read_encoded(
-                    path,
-                    &other.options,
-                    progress,
-                    None,
-                    &wanted,
-                    waiting.clone(),
-                    check.threads,
-                )?);
-                let source = marks::Source {
-                    options: &other.options,
-                    ..marks_source
-                };
-                marks.extend(
-                    marks::plan(&other.analysis, &other.entries, before, one_display).carry_out(
-                        &source,
-                        &other.analysis,
-                        progress,
-                    ),
-                );
-            }
+            let (read_again, any_wanted) =
+                stills_read_again(&again, &marks_source, &waiting, progress)?;
+            wants_stills |= any_wanted;
+            stills.extend(read_again);
+            marks.extend(marks_read_again(
+                &again,
+                &marks_source,
+                one_display,
+                progress,
+            ));
             preloaded_stills = Some(stills);
             if !no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
@@ -1354,9 +1341,9 @@ fn check_using(
         let left = memory::left(check.most_memory);
         waiting.may_take(left_beside_the_decoders(check, &info, decode_threads, left));
         progress.step("reading still frames", 93);
-        let none_before = vec![0; frame_entries.len()];
+        let none_before = vec![0; main_entries.len()];
         let wanted =
-            wanted_stills(&frame_entries, &none_before, file_read.clock).map_err(NoVerdict::run)?;
+            wanted_stills(&main_entries, &none_before, file_read.clock).map_err(NoVerdict::run)?;
         wants_stills = !wanted.is_empty();
         stills = stills::read_encoded_with_cache(
             path,
@@ -1367,27 +1354,44 @@ fn check_using(
             pictures,
             check.threads,
         )?;
+        let (read_again, any_wanted) =
+            stills_read_again(&again, &marks_source, &waiting, progress)?;
+        wants_stills |= any_wanted;
+        stills.extend(read_again);
         if let FieldMeasurement::Measured(fields) = &fields {
-            let before = shapes::listed_before(&frame_entries, &fields.entries);
-            let wanted = wanted_stills(&fields.entries, &before, fields.decoded.clock)
-                .map_err(NoVerdict::run)?;
-            wants_stills |= !wanted.is_empty();
             progress.step("reading field stills", 94);
-            stills.extend(stills::read_encoded(
-                path,
-                &options,
-                progress,
-                Some(fields.state),
-                &wanted,
-                waiting.clone(),
-                check.threads,
-            )?);
+            for reading in &fields.readings {
+                // The failures of the frames come first.
+                let before: Vec<usize> = shapes::listed_before(&frame_entries, &reading.entries)
+                    .into_iter()
+                    .zip(&reading.before)
+                    .map(|(of_the_frames, of_the_fields)| of_the_frames + of_the_fields)
+                    .collect();
+                let wanted = wanted_stills(&reading.entries, &before, fields.decoded.clock)
+                    .map_err(NoVerdict::run)?;
+                wants_stills |= !wanted.is_empty();
+                stills.extend(stills::read_encoded(
+                    path,
+                    &reading.options,
+                    progress,
+                    Some(fields.state),
+                    &wanted,
+                    waiting.clone(),
+                    check.threads,
+                )?);
+            }
         }
-        marks = marks::plan(&analysis, &frame_entries, &none_before, one_display).carry_out(
+        marks = marks::plan(&analysis, &main_entries, &none_before, one_display).carry_out(
             &marks_source,
             &analysis,
             progress,
         );
+        marks.extend(marks_read_again(
+            &again,
+            &marks_source,
+            one_display,
+            progress,
+        ));
         if let FieldMeasurement::Measured(fields) = &fields {
             marks.extend(marks::of_fields(&fields.entries, &frame_entries));
         }
@@ -1864,12 +1868,38 @@ enum FieldMeasurement {
 /// The measurement of the fields of an interlaced file.
 struct Fields {
     container_order: Option<FieldOrder>,
+    /// What the rule sets say of the fields in all [`Self::readings`] together.
     entries: Vec<Entry>,
+    /// Each reading of the fields, in the order in which their failures are listed.
+    readings: Vec<FieldReading>,
     decoded: Decoded,
     notes: Notes,
+    found: colours::Found,
     state: PresentationState,
     /// Where and why the model stopped before the end, when it did.
     stopped: Option<report::FieldsStopped>,
+}
+
+/// One reading of the fields.
+struct FieldReading {
+    /// How the file was read.
+    options: Options,
+    entries: Vec<Entry>,
+    /// How many failures the readings before it list for each rule set of [`Self::entries`].
+    before: Vec<usize>,
+}
+
+impl Fields {
+    /// Whether `other`, another reading of the fields, has the same fields, the same changes of the
+    /// colours and the same end. `found` is what this one has to be compared with.
+    fn are_those_of(&self, other: &Self, found: &colours::Found) -> bool {
+        self.state.samples == other.state.samples
+            && self.state.source_pictures == other.state.source_pictures
+            && self.state.field_order == other.state.field_order
+            && self.state.interval_origin == other.state.interval_origin
+            && self.stopped == other.stopped
+            && found.has_the_changes_of(&other.found)
+    }
 }
 
 impl FieldMeasurement {
@@ -2128,28 +2158,60 @@ fn measure_reading(
     Ok(measured)
 }
 
-/// Measures the fields of the interlaced file `path`, each shown on its own as the
-/// spatial-bob-repeat model reconstructs it, over the time range of `check`. A file the model
+/// Measures the fields of the interlaced file, each shown on its own as the spatial-bob-repeat model
+/// reconstructs it, over the time range of `check`, in each of `readings`. A file the model
 /// does not admit from its first pictures on is not measured, and the result says why. Where the
 /// model stops later, the fields before that point keep what they found.
-fn measure_fields(
+fn measure_fields<'a>(
     check: &Check,
-    path: &Path,
-    options: &Options,
+    readings: impl IntoIterator<Item = &'a shapes::Reading>,
     info: &VideoInfo,
     progress: &dyn Progress,
     frames_fit: &memory::Fit,
     available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
-    let mut measurement = measure_fields_on_display(
-        check,
-        path,
-        options,
-        info,
-        progress,
-        Some(frames_fit),
-        available_memory,
-    )?;
+    let mut first: Option<Box<Fields>> = None;
+    for reading in readings {
+        let fit = first.is_none().then_some(frames_fit);
+        let measured = measure_fields_read(check, reading, info, progress, fit, available_memory)?;
+        let Some(fields) = &mut first else {
+            match measured {
+                FieldMeasurement::Measured(measured) => first = Some(measured),
+                other => return Ok(other),
+            }
+            continue;
+        };
+        // One presentation record maps the failures of every reading back to source fields.
+        let FieldMeasurement::Measured(other) = measured else {
+            return Err(NoVerdict::run(
+                "another reading of the file could not measure the same fields",
+            ));
+        };
+        if !fields.are_those_of(&other, &fields.found) {
+            return Err(NoVerdict::run("the readings measured different fields"));
+        }
+        for mut reading in other.readings {
+            reading.before = shapes::listed_before(&fields.entries, &reading.entries);
+            let listed = std::mem::take(&mut fields.entries);
+            fields.entries = shapes::joined(&check.rule_sets, listed, &reading.entries)
+                .map_err(NoVerdict::run)?;
+            fields.readings.push(reading);
+        }
+    }
+    Ok(first.map_or(FieldMeasurement::NotInterlaced, FieldMeasurement::Measured))
+}
+
+/// Measures the fields in one reading, on each display the frames are measured on.
+fn measure_fields_read(
+    check: &Check,
+    reading: &shapes::Reading,
+    info: &VideoInfo,
+    progress: &dyn Progress,
+    frames_fit: Option<&memory::Fit>,
+    available_memory: Option<u64>,
+) -> Result<FieldMeasurement, NoVerdict> {
+    let mut measurement =
+        measure_fields_on_display(check, reading, info, progress, frames_fit, available_memory)?;
     let FieldMeasurement::Measured(fields) = &mut measurement else {
         return Ok(measurement);
     };
@@ -2158,39 +2220,26 @@ fn measure_fields(
     let mut others = Vec::new();
     for (at, &display) in displays.iter().enumerate() {
         let rule_sets =
-            displays::measured_again(&check.rule_sets, stated, &displays[..at], display);
+            displays::measured_again(&reading.rule_sets, stated, &displays[..at], display);
         if rule_sets.is_empty() {
             continue;
         }
-        let again = Check {
+        let again = shapes::Reading {
             rule_sets,
-            ..check.clone()
+            options: Options {
+                transfer: Some(display),
+                ..reading.options.clone()
+            },
         };
-        let override_display = Options {
-            transfer: Some(display),
-            ..options.clone()
-        };
-        let second = measure_fields_on_display(
-            &again,
-            path,
-            &override_display,
-            info,
-            progress,
-            None,
-            available_memory,
-        )?;
+        let second =
+            measure_fields_on_display(check, &again, info, progress, None, available_memory)?;
         // One presentation record maps every display's failures back to source fields.
         let FieldMeasurement::Measured(other) = second else {
             return Err(NoVerdict::run(
                 "the second display could not measure the same fields",
             ));
         };
-        if fields.state.samples != other.state.samples
-            || fields.state.source_pictures != other.state.source_pictures
-            || fields.state.field_order != other.state.field_order
-            || fields.state.interval_origin != other.state.interval_origin
-            || fields.stopped != other.stopped
-        {
+        if !fields.are_those_of(&other, &fields.found.on_display(display)) {
             return Err(NoVerdict::run("the displays measured different fields"));
         }
         others.push(other.entries);
@@ -2198,45 +2247,32 @@ fn measure_fields(
     if !others.is_empty() {
         fields.entries = displays::combined(&fields.entries, &others).map_err(NoVerdict::run)?;
     }
+    fields.readings = vec![FieldReading {
+        options: reading.options.clone(),
+        entries: fields.entries.clone(),
+        before: vec![0; fields.entries.len()],
+    }];
     Ok(measurement)
 }
 
 /// The first display checks the full set of rules and reports any extra memory the fields need.
-/// Each later display runs separately with only the rules whose photometric model changes.
+/// Each later display runs separately with only the rules whose photometric model changes. The time
+/// range has the margins that every rule set of `every_rule_set_of` needs, so that all readings have the
+/// same fields.
 fn measure_fields_on_display(
-    check: &Check,
-    path: &Path,
-    options: &Options,
+    every_rule_set_of: &Check,
+    reading: &shapes::Reading,
     info: &VideoInfo,
     progress: &dyn Progress,
     frames_fit: Option<&memory::Fit>,
     available_memory: Option<u64>,
 ) -> Result<FieldMeasurement, NoVerdict> {
-    let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
-        .map_err(|error| NoVerdict::decoding(path, &PresentationDecodeError::Decode(error)))?;
-    let first = match video.next() {
-        Some(Ok(first)) => first,
-        Some(Err(error)) if !model_refusal(&error) => {
-            return Err(NoVerdict::decoding(path, &error));
-        }
-        Some(Err(error)) => return Ok(FieldMeasurement::NotMeasured(refusal_words(&error))),
-        None => {
-            return Ok(FieldMeasurement::NotMeasured(
-                "the field model found no picture".to_owned(),
-            ));
-        }
+    let check = &every_rule_set_of.of_the_same_frames(reading.rule_sets.clone());
+    let (path, options) = (check.file.as_path(), &reading.options);
+    let (video, first) = match first_field(path, options)? {
+        Ok(opened) => opened,
+        Err(why) => return Ok(FieldMeasurement::NotMeasured(why)),
     };
-    // A model that splits no picture into fields measures the frames again and checks no field.
-    if video
-        .state()
-        .is_none_or(|state| state.field_order == FieldOrder::Progressive)
-    {
-        return Ok(FieldMeasurement::NotMeasured(
-            "the first picture is progressive, and the field model measures the fields from the \
-             first picture on"
-                .to_owned(),
-        ));
-    }
     let fields_fit = memory_fit_with(check, info, 2, available_memory);
     if let memory::Fit::Short(short) = fields_fit {
         return Ok(FieldMeasurement::NotMeasured(short));
@@ -2278,7 +2314,7 @@ fn measure_fields_on_display(
     let finished = read.decoded.finish(analyzer).map(|analysis| {
         analysis.expect("an analysis of the fields measures patterns in full detail")
     });
-    let analysis = match (finished, &stopped) {
+    let mut analysis = match (finished, &stopped) {
         (Ok(analysis), _) => analysis,
         // The frames of the range give the verdict; the fields of it were never read.
         (Err(AnalysisError::NoFrameInTheTimeRange), Some(stopped)) => {
@@ -2290,22 +2326,56 @@ fn measure_fields_on_display(
         }
         (Err(error), _) => return Err(NoVerdict::analysis(path, &error)),
     };
+    if let Some(parts) = &read.colours {
+        parts.keep_own(&mut analysis);
+    }
     let clock = read.decoded.clock;
     let entries = mapping::entries(
         &analysis,
         clock,
-        &decoder::interpretations(info, &read.notes, options, clock),
+        &every_interpretation(info, &read.notes, options, clock, read.colours.as_ref()),
         check.time_range.and_then(TimeRange::to),
     )
     .map_err(NoVerdict::run)?;
     Ok(FieldMeasurement::Measured(Box::new(Fields {
         container_order,
         entries,
+        readings: Vec::new(),
         decoded: read.decoded,
+        found: colours::Found::in_reading(&analysis, read.colours.as_ref()),
         notes: read.notes,
         state,
         stopped,
     })))
+}
+
+/// Opens the file for the field model and reads the first field, or says why the model measures none.
+fn first_field(
+    path: &Path,
+    options: &Options,
+) -> Result<Result<(PresentedVideo, Frame), String>, NoVerdict> {
+    let mut video = PresentedVideo::open_with(path, options, Presentation::SpatialBobRepeat)
+        .map_err(|error| NoVerdict::decoding(path, &PresentationDecodeError::Decode(error)))?;
+    let first = match video.next() {
+        Some(Ok(first)) => first,
+        Some(Err(error)) if !model_refusal(&error) => {
+            return Err(NoVerdict::decoding(path, &error));
+        }
+        Some(Err(error)) => return Ok(Err(refusal_words(&error))),
+        None => return Ok(Err("the field model found no picture".to_owned())),
+    };
+    // A model that splits no picture into fields measures the frames again and checks no field.
+    if video
+        .state()
+        .is_none_or(|state| state.field_order == FieldOrder::Progressive)
+    {
+        return Ok(Err(
+            "the first picture is progressive, and the field model measures the fields from the \
+             first picture on"
+                .to_owned(),
+        ));
+    }
+    Ok(Ok((video, first)))
 }
 
 fn field_state(state: Option<PresentationState>) -> Result<PresentationState, NoVerdict> {
@@ -2332,7 +2402,9 @@ fn field_stop(
 const fn model_refusal(error: &PresentationDecodeError) -> bool {
     matches!(
         error,
-        PresentationDecodeError::UnprovedSource(_) | PresentationDecodeError::Prepare(_)
+        PresentationDecodeError::UnprovedSource(_)
+            | PresentationDecodeError::TurnsProgressive
+            | PresentationDecodeError::Prepare(_)
     )
 }
 
@@ -2606,7 +2678,7 @@ fn decode(
     }
     Ok(Read {
         colours: colours::Parts::of(
-            video.colour_parts(),
+            &video.colour_parts(),
             (offers.first_read.unwrap_or(offers.first), offers.last),
             video.info().format.colour,
         ),
@@ -2914,6 +2986,56 @@ fn hash_open_file_cancellable(
 fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
     let (name, file) = open_input_file(path)?;
     hash_open_file(path, name, file)
+}
+
+/// The still frames of the readings `again` after the first one, each read as that reading was, and
+/// whether they want any.
+fn stills_read_again(
+    again: &[(MeasuredAgain, Vec<usize>)],
+    source: &marks::Source,
+    waiting: &WaitingPictures,
+    progress: &dyn Progress,
+) -> Result<(Vec<EncodedStill>, bool), NoVerdict> {
+    let mut stills = Vec::new();
+    let mut any_wanted = false;
+    for (other, before) in again {
+        let wanted = wanted_stills(&other.entries, before, other.clock).map_err(NoVerdict::run)?;
+        any_wanted |= !wanted.is_empty();
+        stills.extend(stills::read_encoded(
+            source.path,
+            &other.options,
+            progress,
+            None,
+            &wanted,
+            waiting.clone(),
+            source.threads,
+        )?);
+    }
+    Ok((stills, any_wanted))
+}
+
+/// The marks of the readings `again` after the first one.
+fn marks_read_again(
+    again: &[(MeasuredAgain, Vec<usize>)],
+    source: &marks::Source,
+    one_display: bool,
+    progress: &dyn Progress,
+) -> Vec<report::Mark> {
+    let mut marks = Vec::new();
+    for (other, before) in again {
+        let source = marks::Source {
+            options: &other.options,
+            ..*source
+        };
+        marks.extend(
+            marks::plan(&other.analysis, &other.entries, before, one_display).carry_out(
+                &source,
+                &other.analysis,
+                progress,
+            ),
+        );
+    }
+    marks
 }
 
 /// The still frames of the failures of `entries`: the first frame of each failure and, when it

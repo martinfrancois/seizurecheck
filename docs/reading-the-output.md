@@ -1014,6 +1014,10 @@ In a transport stream, MXF or MOV, seizurecheck also measures the fields when MP
 frame as two field pictures in one packet. The first coded field picture tells which field comes
 first.
 
+The fields are measured on where the pictures get another size, another shape or other colours, as in a recording
+that goes from 576i to 1080i. They end where interlaced pictures turn into progressive ones, and the report says
+when. In a file that starts with progressive pictures no field is measured.
+
 An elementary MPEG-2 stream (`.m2v`) has no container timing, so seizurecheck measures frames
 only. The same limit applies to a fragmented MP4 file, a file whose pictures last for different
 times and a program stream without a starting time. In an MPEG program stream the field

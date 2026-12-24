@@ -15,6 +15,9 @@ Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in
 a progressive video whose colour tags change, or whose height decides its colours and crosses 576 lines, gets a
 verdict.
 
+Narrowed by [ADR 0622](0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md),
+which gives interlaced video a verdict.
+
 ## Context and Problem Statement
 
 The picture size of a video can change partway. A recording of a live stream changes size where the player
