@@ -528,6 +528,13 @@ const SPILL_LOW_MASK: u32 = (1 << SPILL_BASE) - 1;
 const SPILL_STARTS: u16 = 0x7fff;
 const SPILL_PAUSE: u16 = 1 << 15;
 
+/// Whether the oldest of the runs of `history` in the window, `in_window`,
+/// started after a pause. The mark belongs to the oldest run of the history,
+/// so it says nothing once that run has left the window.
+const fn starts_after_a_pause(history: u32, in_window: u32) -> bool {
+    history & PAUSE != 0 && in_window == history & STARTS
+}
+
 /// Computes the shifted `spill` word when the previous `spill` word is known to be `0`
 /// (zero memory reads on the common non-spilling path).
 #[inline]
@@ -11237,7 +11244,7 @@ impl Counter {
                             if iw < min_bits {
                                 continue;
                             }
-                            (iw, (hist & PAUSE) != 0)
+                            (iw, starts_after_a_pause(hist, iw))
                         } else {
                             let sp = if has_sp { spill[idx] } else { 0 };
                             let (iw, p) = starts_in_win_at_frame(slot, sp, target_frame, target_wf);
@@ -11624,7 +11631,7 @@ impl Counter {
                                 if iw < min_bits {
                                     continue;
                                 }
-                                (iw, (hist & PAUSE) != 0)
+                                (iw, starts_after_a_pause(hist, iw))
                             } else {
                                 let sp = if has_sp { spill[idx] } else { 0 };
                                 let (iw, p) =
@@ -16197,6 +16204,15 @@ impl RingBand<'_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pause_counts_only_while_the_run_after_it_is_in_the_window() {
+        // Runs 0, 3 and 9 frames before the newest, the oldest after a pause.
+        let runs = 0b10_0000_1001;
+        assert!(starts_after_a_pause(PAUSE | runs, runs));
+        assert!(!starts_after_a_pause(PAUSE | runs, 0b1001));
+        assert!(!starts_after_a_pause(runs, runs));
+    }
 
     /// The pixels kept under the lenient readings of the leading edges, from
     /// every run of every pixel since the first frame, oldest first.
