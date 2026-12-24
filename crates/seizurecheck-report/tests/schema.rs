@@ -58,6 +58,86 @@ fn schema_version_in_the_schema_is_the_one_reports_carry() {
     assert_eq!(seizurecheck_report::SCHEMA_VERSION, "4.0");
 }
 
+/// Every schema of an object, with the path to it, wherever it stands in the report's schema.
+fn object_schemas<'a>(schema: &'a Value, path: &str, found: &mut Vec<(String, &'a Value)>) {
+    match schema {
+        Value::Object(members) => {
+            if members.contains_key("properties") {
+                found.push((path.to_owned(), schema));
+            }
+            for (name, member) in members {
+                object_schemas(member, &format!("{path}/{name}"), found);
+            }
+        }
+        Value::Array(members) => {
+            for (index, member) in members.iter().enumerate() {
+                object_schemas(member, &format!("{path}/{index}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A script reads a field without asking first whether it is there. ADR 0631.
+#[test]
+fn every_field_is_always_in_the_report() {
+    let schema: Value =
+        serde_json::from_str(&seizurecheck_report::json_schema()).expect("the schema is JSON");
+    let mut objects = Vec::new();
+    object_schemas(&schema, "", &mut objects);
+    assert!(objects.len() > 20, "{}", objects.len());
+    for (path, object) in objects {
+        let named = object["properties"].as_object().expect("an object").keys();
+        let required: Vec<&str> = object["required"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{path}: requires no field"))
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        for field in named {
+            assert!(required.contains(&field.as_str()), "{path}: {field}");
+        }
+    }
+}
+
+/// The values of an enumeration are spelled one way. An identifier, such as the one of a rule
+/// set or an interpretation, is another kind of name and has hyphens. ADR 0631.
+#[test]
+fn every_value_of_an_enumeration_is_in_snake_case() {
+    fn values<'a>(schema: &'a Value, found: &mut Vec<&'a str>) {
+        match schema {
+            Value::Object(members) => {
+                for (name, member) in members {
+                    match (name.as_str(), member) {
+                        ("enum", Value::Array(names)) => {
+                            found.extend(names.iter().filter_map(Value::as_str));
+                        }
+                        ("const", Value::String(value)) => found.push(value),
+                        _ => values(member, found),
+                    }
+                }
+            }
+            Value::Array(members) => members.iter().for_each(|member| values(member, found)),
+            _ => {}
+        }
+    }
+    let schema: Value =
+        serde_json::from_str(&seizurecheck_report::json_schema()).expect("the schema is JSON");
+    let mut found = Vec::new();
+    values(&schema, &mut found);
+    assert!(found.contains(&"spatial_bob_repeat"), "{found:?}");
+    assert!(found.contains(&"mxf_edit_rate"), "{found:?}");
+    let version = seizurecheck_report::SCHEMA_VERSION;
+    for value in found.into_iter().filter(|value| *value != version) {
+        assert!(
+            value
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'),
+            "{value}"
+        );
+    }
+}
+
 #[test]
 fn reports_are_valid_against_the_schema() {
     let schema: Value =
@@ -155,7 +235,7 @@ fn the_schema_check_finds_a_wrong_report() {
 }
 
 #[test]
-fn display_focus_is_an_optional_rectangle() {
+fn display_focus_is_a_rectangle_or_null() {
     let schema: Value = serde_json::from_str(&seizurecheck_report::json_schema()).unwrap();
     let report = Report::new(
         "0.1.0",
@@ -182,5 +262,5 @@ fn display_focus_is_an_optional_rectangle() {
         .remove("focus");
     let mut errors = vec![];
     check(&schema, &schema, &json, "", &mut errors);
-    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(errors, ["/rule_sets/0/failures/0: lacks the key focus"]);
 }

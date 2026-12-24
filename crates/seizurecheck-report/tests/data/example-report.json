@@ -40,6 +40,7 @@
     "start_left_out": null,
     "dropped_pictures": null
   },
+  "presentation": null,
   "time_range": null,
   "viewing_condition": {
     "source": "default",
@@ -124,7 +125,10 @@
             "transitions": 390000,
             "balanced": 7800,
             "share": 0.02
-          }
+          },
+          "red_transition": null,
+          "found_in": null,
+          "measured_with": null
         }
       ],
       "warnings": [],
@@ -140,9 +144,9 @@
             "timecode": null,
             "pass": null
           },
-          "end": {
-            "seconds": 3.5,
-            "numerator": 105,
+          "until": {
+            "seconds": 3.533333333333333,
+            "numerator": 106,
             "denominator": 30,
             "frame": null,
             "timecode": null,
@@ -170,10 +174,13 @@
         "height": 256,
         "field_pixels": 87296
       },
+      "other_windows": [],
       "photometric_model": {
         "curve": "srgb",
-        "peak_cd_m2": 200
+        "peak_cd_m2": 200,
+        "stated_gamma": null
       },
+      "also_measured_with": [],
       "evidence_notes": [
         {
           "id": "red-distance-has-thin-evidence",
@@ -251,7 +258,10 @@
             "transitions": 2400000,
             "balanced": 1464000,
             "share": 0.61
-          }
+          },
+          "red_transition": null,
+          "found_in": null,
+          "measured_with": null
         },
         {
           "kind": "red_flash",
@@ -312,7 +322,9 @@
             "status": "measured",
             "red_cd_m2": 0.00054931640625,
             "other_cd_m2": 0.0000152587890625
-          }
+          },
+          "found_in": null,
+          "measured_with": null
         }
       ],
       "warnings": [
@@ -346,7 +358,9 @@
             "comparison": "more_than"
           },
           "interpretations": [],
-          "uncounted": null
+          "uncounted": null,
+          "found_in": null,
+          "measured_with": null
         }
       ],
       "interpretations": [
@@ -383,9 +397,9 @@
             "timecode": null,
             "pass": null
           },
-          "end": {
-            "seconds": 3.5,
-            "numerator": 105,
+          "until": {
+            "seconds": 3.533333333333333,
+            "numerator": 106,
             "denominator": 30,
             "frame": null,
             "timecode": null,
@@ -404,9 +418,9 @@
             "timecode": null,
             "pass": null
           },
-          "end": {
-            "seconds": 6,
-            "numerator": 180,
+          "until": {
+            "seconds": 6.033333333333333,
+            "numerator": 181,
             "denominator": 30,
             "frame": null,
             "timecode": null,
@@ -430,10 +444,13 @@
       ],
       "transition_counts_scope": "whole_video",
       "window": null,
+      "other_windows": [],
       "photometric_model": {
         "curve": "bt1886",
-        "peak_cd_m2": 200
+        "peak_cd_m2": 200,
+        "stated_gamma": null
       },
+      "also_measured_with": [],
       "evidence_notes": [
         {
           "id": "red-distance-has-thin-evidence",
@@ -484,7 +501,9 @@
             "comparison": "more_than"
           },
           "interpretations": [],
-          "uncounted": null
+          "uncounted": null,
+          "found_in": null,
+          "measured_with": null
         }
       ],
       "interpretations": [],
@@ -499,9 +518,9 @@
             "timecode": null,
             "pass": null
           },
-          "end": {
-            "seconds": 3.5,
-            "numerator": 105,
+          "until": {
+            "seconds": 3.533333333333333,
+            "numerator": 106,
             "denominator": 30,
             "frame": null,
             "timecode": null,
@@ -535,10 +554,13 @@
       ],
       "transition_counts_scope": "whole_video",
       "window": null,
+      "other_windows": [],
       "photometric_model": {
         "curve": "pq",
-        "peak_cd_m2": 10000
+        "peak_cd_m2": 10000,
+        "stated_gamma": null
       },
+      "also_measured_with": [],
       "evidence_notes": [],
       "pattern_rule": true
     }

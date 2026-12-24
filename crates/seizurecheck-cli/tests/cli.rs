@@ -2061,7 +2061,7 @@ fn a_stream_of_field_pictures_gets_a_verdict_and_the_same_one_in_a_program_strea
         assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
         let report = support::json(&output);
         assert_eq!(report["video"]["duration"]["seconds"], 0.4, "{name}");
-        assert!(report.get("presentation").is_none(), "{name}");
+        assert!(report["presentation"].is_null(), "{name}");
         if std::path::Path::new(name)
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("mpg"))
@@ -2122,7 +2122,7 @@ fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
     let report = support::json(&output);
     let presentation = report["presentation"].clone();
     assert_eq!(
-        presentation["source_field_order"], "bottom-field-first",
+        presentation["source_field_order"], "bottom_field_first",
         "{report}"
     );
     assert_eq!(presentation["source_pictures"], 10, "{report}");
@@ -2137,12 +2137,12 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
         (
             "mpeg2-field-patch-tff.ts",
             "mpeg2-field-pictures-field-patch-tff.ts",
-            "top-field-first",
+            "top_field_first",
         ),
         (
             "mpeg2-field-patch-bff.ts",
             "mpeg2-field-pictures-field-patch-bff.ts",
-            "bottom-field-first",
+            "bottom_field_first",
         ),
     ] {
         let mut reports = Vec::new();
@@ -2157,7 +2157,7 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
             let report: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(&report_path).unwrap()).unwrap();
             assert_eq!(
-                report["presentation"]["model"], "spatial-bob-repeat",
+                report["presentation"]["model"], "spatial_bob_repeat",
                 "{name}"
             );
             assert_eq!(
@@ -2167,7 +2167,7 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
             assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
             assert_eq!(report["presentation"]["samples"], 50, "{name}");
             assert_eq!(
-                report["presentation"]["interval_origin"], "mpeg2-sequence",
+                report["presentation"]["interval_origin"], "mpeg2_sequence",
                 "{name}"
             );
             assert_eq!(
@@ -3277,7 +3277,7 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(
     assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
     let report = support::json(&output);
     assert_eq!(
-        report["presentation"]["model"], "spatial-bob-repeat",
+        report["presentation"]["model"], "spatial_bob_repeat",
         "{name}"
     );
     assert_eq!(report["presentation"]["source_pictures"], 25, "{name}");
@@ -3358,13 +3358,13 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
         // FFmpeg wrote 9, bottom shown first, for pictures flagged top field first.
         (
             fixture("prores-field-patch-tff.mov"),
-            "top-field-first",
+            "top_field_first",
             Some(BOTTOM_FIRST),
         ),
         // FFmpeg wrote 14, top shown first, for pictures flagged bottom field first.
         (
             fixture("prores-field-patch-bff.mov"),
-            "bottom-field-first",
+            "bottom_field_first",
             Some(TOP_FIRST),
         ),
         (
@@ -3373,7 +3373,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
                 &[(b"fiel\x02", &[1])],
                 &directory.join("tt.mov"),
             ),
-            "top-field-first",
+            "top_field_first",
             None,
         ),
         (
@@ -3382,14 +3382,14 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
                 &[(b"fiel\x02", &[6])],
                 &directory.join("bb.mov"),
             ),
-            "bottom-field-first",
+            "bottom_field_first",
             None,
         ),
         // FFmpeg's MXF writer gives no line map for a picture 64 rows high, so this file states no
         // order.
         (
             fixture("mpeg2-field-patch-tff.mxf"),
-            "top-field-first",
+            "top_field_first",
             None,
         ),
         (
@@ -3398,7 +3398,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
                 &[(LINE_MAP, LINES_21_AND_584), (DOMINANCE, &[1])],
                 &directory.join("tt.mxf"),
             ),
-            "top-field-first",
+            "top_field_first",
             None,
         ),
         (
@@ -3407,7 +3407,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
                 &[(LINE_MAP, LINES_21_AND_584), (DOMINANCE, &[2])],
                 &directory.join("tb.mxf"),
             ),
-            "top-field-first",
+            "top_field_first",
             Some(BOTTOM_FIRST),
         ),
     ];
@@ -3446,7 +3446,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
 fn an_interlaced_ffv1_tff_avi_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "ffv1-field-patch-tff.avi",
-        "avi-stream-header",
+        "avi_stream_header",
     );
 }
 
@@ -3454,7 +3454,7 @@ fn an_interlaced_ffv1_tff_avi_fails_a_flash_between_its_fields_without_an_option
 fn an_interlaced_ffv1_bff_avi_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "ffv1-field-patch-bff.avi",
-        "avi-stream-header",
+        "avi_stream_header",
     );
 }
 
@@ -3462,7 +3462,7 @@ fn an_interlaced_ffv1_bff_avi_fails_a_flash_between_its_fields_without_an_option
 fn an_interlaced_mpeg2_tff_ts_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-tff.ts",
-        "mpeg2-sequence",
+        "mpeg2_sequence",
     );
 }
 
@@ -3473,7 +3473,7 @@ fn an_interlaced_mpeg2_tff_ts_fails_a_flash_between_its_fields_without_an_option
 fn an_interlaced_file_of_pixels_wider_than_square_fails_a_flash_between_its_fields_as_shown() {
     let report = assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-tff-with-wide-pixels.ts",
-        "mpeg2-sequence",
+        "mpeg2_sequence",
     );
     for video in [&report["video"], &report["presentation"]["source_video"]] {
         assert_eq!(
@@ -3487,7 +3487,7 @@ fn an_interlaced_file_of_pixels_wider_than_square_fails_a_flash_between_its_fiel
 fn an_interlaced_mpeg2_bff_ts_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-bff.ts",
-        "mpeg2-sequence",
+        "mpeg2_sequence",
     );
 }
 
@@ -3495,7 +3495,7 @@ fn an_interlaced_mpeg2_bff_ts_fails_a_flash_between_its_fields_without_an_option
 fn an_interlaced_mpeg2_b_pictures_ts_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-b-pictures.ts",
-        "mpeg2-sequence",
+        "mpeg2_sequence",
     );
 }
 
@@ -3503,7 +3503,7 @@ fn an_interlaced_mpeg2_b_pictures_ts_fails_a_flash_between_its_fields_without_an
 fn mpeg_ps_b_pictures_share_a_packet_and_fail_a_flash_between_their_fields() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-b-pictures.mpg",
-        "mpeg2-sequence",
+        "mpeg2_sequence",
     );
 }
 
@@ -3519,7 +3519,7 @@ fn mpeg_ps_strobe_fails_a_luminance_flash_in_the_fields_and_a_pattern_in_the_fra
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
     let presentation = &report["presentation"];
-    assert_eq!(presentation["interval_origin"], "mpeg2-sequence");
+    assert_eq!(presentation["interval_origin"], "mpeg2_sequence");
     assert_eq!(presentation["source_pictures"], 27);
     assert_eq!(presentation["samples"], 54);
     assert_eq!(presentation.get("stopped"), Some(&serde_json::Value::Null));
@@ -3615,7 +3615,7 @@ fn mpeg_ps_checks_the_marker_and_prefix_of_the_start_time() {
         ]);
         assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
         let report = support::json(&output);
-        assert!(report.get("presentation").is_none());
+        assert!(report["presentation"].is_null());
         assert!(stdout(&output).contains("video PES header"));
     }
 }
@@ -3681,7 +3681,7 @@ fn mpeg_ps_without_a_first_pes_time_reports_why_only_frames_were_measured() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let report = support::json(&output);
     assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
-    assert!(report.get("presentation").is_none());
+    assert!(report["presentation"].is_null());
     assert_eq!(
         support::not_covered_text(&report, "flashes-between-fields"),
         "flashes between the two fields of an interlaced frame. The fields were not measured: the \
@@ -3694,7 +3694,7 @@ fn mpeg_ps_without_a_first_pes_time_reports_why_only_frames_were_measured() {
 fn an_interlaced_mpeg2_tff_mxf_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-tff.mxf",
-        "mxf-edit-rate",
+        "mxf_edit_rate",
     );
 }
 
@@ -3702,7 +3702,7 @@ fn an_interlaced_mpeg2_tff_mxf_fails_a_flash_between_its_fields_without_an_optio
 fn an_interlaced_prores_tff_mov_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "prores-field-patch-tff.mov",
-        "mp4-sample-table",
+        "mp4_sample_table",
     );
 }
 
@@ -3710,20 +3710,20 @@ fn an_interlaced_prores_tff_mov_fails_a_flash_between_its_fields_without_an_opti
 fn an_interlaced_prores_bff_mov_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "prores-field-patch-bff.mov",
-        "mp4-sample-table",
+        "mp4_sample_table",
     );
 }
 
 #[test]
 fn an_interlaced_h264_ts_with_b_pictures_fails_a_flash_between_its_fields() {
-    assert_interlaced_file_fails_a_flash_between_its_fields("h264-field-patch-tff.ts", "h264-vui");
+    assert_interlaced_file_fails_a_flash_between_its_fields("h264-field-patch-tff.ts", "h264_vui");
 }
 
 #[test]
 fn an_interlaced_h264_tff_mp4_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "h264-field-patch-tff.mp4",
-        "mp4-sample-table",
+        "mp4_sample_table",
     );
 }
 
@@ -3764,21 +3764,21 @@ fn assert_1080i25_strobe_fails_in_its_fields(name: &str, origin: &str) {
 
 #[test]
 fn a_strobe_near_the_frame_rate_in_a_1080i25_h264_ts_fails_in_its_fields() {
-    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.ts", "h264-vui");
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.ts", "h264_vui");
 }
 
 /// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
 /// in MXF: woven into frames, most frames hold a lit field and a dark one.
 #[test]
 fn a_strobe_near_the_frame_rate_in_a_1080i25_mxf_file_fails_in_its_fields() {
-    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mxf", "mxf-edit-rate");
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mxf", "mxf_edit_rate");
 }
 
 /// A strobe of 24 flashes a second, sampled as a 1080i25 camera takes its fields and delivered
 /// in MOV: woven into frames, most frames hold a lit field and a dark one.
 #[test]
 fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
-    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mov", "mp4-sample-table");
+    assert_1080i25_strobe_fails_in_its_fields("h264-strobe-1080i25.mov", "mp4_sample_table");
 }
 
 /// `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
@@ -3821,7 +3821,7 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
             html_path.as_os_str(),
         ]);
         let report = support::json(&output);
-        assert!(report.get("presentation").is_none(), "{name}");
+        assert!(report["presentation"].is_null(), "{name}");
         assert_eq!(
             support::not_covered_text(&report, "flashes-between-fields"),
             format!(
@@ -3919,8 +3919,8 @@ fn a_progressive_file_is_measured_once_and_names_no_measurement() {
     // A failure that would name its measurement if the file were measured twice.
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let json = String::from_utf8(output.stdout).unwrap();
-    assert!(!json.contains("\"presentation\""));
-    assert!(!json.contains("\"found_in\""));
+    assert!(json.contains("\"presentation\": null"));
+    assert!(!json.contains("\"found_in\": \""));
     assert!(!json.contains("flashes-between-fields"));
 }
 
@@ -4088,7 +4088,7 @@ fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     );
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
-    assert!(report.get("presentation").is_none());
+    assert!(report["presentation"].is_null());
     assert_eq!(
         support::not_checked(&report),
         ["moving-flashes", "flashes-between-fields"]
@@ -4174,7 +4174,7 @@ fn a_time_range_after_the_model_stopped_keeps_the_verdict_of_the_frames() {
     );
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
-    assert!(report.get("presentation").is_none());
+    assert!(report["presentation"].is_null());
     assert_eq!(
         support::not_checked(&report),
         ["moving-flashes", "flashes-between-fields"]
@@ -4203,7 +4203,11 @@ fn a_time_range_after_the_model_stopped_keeps_the_verdict_of_the_frames() {
             ("nhk-jba", "fail"),
         ]
     );
-    assert!(!serde_json::to_string(&report).unwrap().contains("found_in"));
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("\"found_in\":\"")
+    );
 }
 
 #[test]

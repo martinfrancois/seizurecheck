@@ -445,7 +445,7 @@ fn draws_a_timeline_and_a_count_chart_per_rule_set() {
     assert!(html.contains("Limit for scene changes: 3; more than 3 fails"));
     // NHK/JBA has two limits; each line has its own dash pattern, in the chart and the legend.
     assert_eq!(html.matches("class=\"limit limit-second\"").count(), 2);
-    assert!(html.contains("Highest count: 8 transitions in one second, from 0:01.23 to 0:03.50."));
+    assert!(html.contains("Highest count: 8 transitions in one second, from 0:01.23 to 0:03.53."));
 }
 
 #[test]
@@ -715,14 +715,14 @@ fn steps_between_touching_stretches_without_dropping_to_zero() {
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(6, 2),
-            end: time(4, 1),
+            until: time(4, 1),
             count: 5,
             lower_bound: false,
         },
         CountStretch {
             kind: FailureKind::LuminanceFlash,
             start: time(2, 1),
-            end: time(3, 1),
+            until: time(3, 1),
             count: 4,
             lower_bound: false,
         },

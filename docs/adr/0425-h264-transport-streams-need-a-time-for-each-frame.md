@@ -100,7 +100,7 @@ reordered pictures, missing times and a 30 Hz declaration on pictures timed at 2
 ### Match each picture time to its active sequence
 
 Use the picture's sequence timing for its duration and its packet timestamp for its
-start. The report names this interval origin as `h264-vui`.
+start. The report names this interval origin as `h264_vui`.
 
 - Good, because a missing time stays visible and the last picture has a duration.
 - Bad, because the decoder must retain a declaration for every pending picture.
