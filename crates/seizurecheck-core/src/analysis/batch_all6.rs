@@ -10060,7 +10060,7 @@ fn run_all6_fused_snaps(
                                     det[band_idx].as_slice(),
                                 )
                             });
-                            out[t_idx] = bs.over_snapshot_at_frame_band_with_walker(
+                            out[t_idx] = bs.over_snapshot_at_frame_band(
                                 p_bs,
                                 self_walker,
                                 parent_walker,
@@ -10088,10 +10088,8 @@ fn run_all6_fused_snaps(
                             }
                             continue;
                         } else {
-                            out[t_idx] = c_st.counter.over_snapshot_at_frame_band_with_cnt(
+                            out[t_idx] = c_st.counter.over_snapshot_at_frame_band(
                                 parent,
-                                self_cnt,
-                                parent_cnt,
                                 band_idx,
                                 task.ring,
                                 task.place,
@@ -10151,7 +10149,7 @@ fn run_all6_fused_snaps(
                                     det[band_idx].as_slice(),
                                 )
                             });
-                            bs.over_snapshot_at_frame_band_with_walker(
+                            bs.over_snapshot_at_frame_band(
                                 p_bs,
                                 self_walker,
                                 parent_walker,
@@ -10167,10 +10165,8 @@ fn run_all6_fused_snaps(
                                 task.target_wf,
                             )
                         } else {
-                            c_st.counter.over_snapshot_at_frame_band_with_cnt(
+                            c_st.counter.over_snapshot_at_frame_band(
                                 parent,
-                                self_cnt,
-                                parent_cnt,
                                 band_idx,
                                 task.ring,
                                 task.place,
@@ -10883,7 +10879,7 @@ fn run_fused_snaps_on_band(
                     };
                     (fast_place, strong_ref, need_since)
                 });
-                out[t_idx] = bs.over_snapshot_at_frame_band_with_walker(
+                out[t_idx] = bs.over_snapshot_at_frame_band(
                     p_bs,
                     self_walker,
                     parent_walker,
