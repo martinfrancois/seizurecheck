@@ -101,9 +101,7 @@ impl Default for TileRedSummary {
 #[cfg(test)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::similar_names,
-    reason = "L1-hot per-16px-tile summary kernel with unchanged-tile copy fast path"
+    reason = "plain pixel by pixel reference of the tile summaries"
 )]
 pub(crate) fn compute_tile_red_summary_strip(
     now_r: &[u8],
@@ -121,170 +119,6 @@ pub(crate) fn compute_tile_red_summary_strip(
     let bcols = width.div_ceil(COARSE_TILE);
     debug_assert!(out.len() >= bcols);
     let zero_only_at_0 = table_256[0] == 0 && table_256[1] > 0;
-
-    if width.is_multiple_of(64) {
-        let wpr = width / 64;
-        for col_w in 0..wpr {
-            let mut chg_or = u64::MAX;
-            if prev_strip.is_some() {
-                chg_or = 0;
-                for r in 0..t_rows {
-                    chg_or |= changed_mask[r * wpr + col_w];
-                }
-            }
-            for q in 0..4_usize {
-                let tx = (col_w << 2) + q;
-                let shift = q * 16;
-                if let Some(prev) = prev_strip
-                    && (chg_or >> shift).trailing_zeros() >= 16
-                {
-                    out[tx] = prev[tx];
-                    continue;
-                }
-                let x0 = tx * 16;
-                let mut min_r = 255_u8;
-                let mut min_g = 255_u8;
-                let mut min_b = 255_u8;
-                let mut max_r = 0_u8;
-                let mut max_g = 0_u8;
-                let mut max_b = 0_u8;
-                let mut flags = 0_u8;
-                for r in 0..t_rows {
-                    let base = r * width + x0;
-                    let rr = &now_r[base..base + 16];
-                    let gg = &now_g[base..base + 16];
-                    let bb = &now_b[base..base + 16];
-                    let red16 = if any_red {
-                        (now_red_bits[r * wpr + col_w] >> shift) & 0xFFFF
-                    } else {
-                        0
-                    };
-                    if red16 == 0 {
-                        let rr: &[u8; 16] = now_r[base..base + 16].try_into().expect("16");
-                        let gg: &[u8; 16] = now_g[base..base + 16].try_into().expect("16");
-                        let bb: &[u8; 16] = now_b[base..base + 16].try_into().expect("16");
-                        let mut rmin = 255_u8;
-                        let mut gmin = 255_u8;
-                        let mut bmin = 255_u8;
-                        let mut rmax = 0_u8;
-                        let mut gmax = 0_u8;
-                        let mut bmax = 0_u8;
-                        let mut min_or = 255_u8;
-                        let mut any_red_dom = 0_u8;
-                        for k in 0..16 {
-                            let rv = rr[k];
-                            let gv = gg[k];
-                            let bv = bb[k];
-                            rmin = rmin.min(rv);
-                            gmin = gmin.min(gv);
-                            bmin = bmin.min(bv);
-                            rmax = rmax.max(rv);
-                            gmax = gmax.max(gv);
-                            bmax = bmax.max(bv);
-                            min_or = min_or.min(rv | gv | bv);
-                            any_red_dom |= u8::from(rv > gv && rv > bv);
-                        }
-                        if (rmax | gmax | bmax) == 0 {
-                            continue;
-                        }
-                        if zero_only_at_0 && min_or != 0 && any_red_dom == 0 {
-                            flags |= TILE_FLAG_FNR | TILE_FLAG_ACTIVE;
-                            min_r = min_r.min(rmin);
-                            min_g = min_g.min(gmin);
-                            min_b = min_b.min(bmin);
-                            max_r = max_r.max(rmax);
-                            max_g = max_g.max(gmax);
-                            max_b = max_b.max(bmax);
-                            continue;
-                        }
-                        for k in 0..16 {
-                            let rv = rr[k];
-                            let gv = gg[k];
-                            let bv = bb[k];
-                            if zero_only_at_0 {
-                                if (rv | gv | bv) == 0 {
-                                    continue;
-                                }
-                            } else if (table_256[usize::from(rv)]
-                                | table_256[usize::from(gv)]
-                                | table_256[usize::from(bv)])
-                                == 0
-                            {
-                                continue;
-                            }
-                            if rv > gv
-                                && rv > bv
-                                && bt709_within_fifth_of_saturated_red_from_lin(
-                                    table_256[usize::from(rv)],
-                                    table_256[usize::from(gv)],
-                                    table_256[usize::from(bv)],
-                                )
-                            {
-                                continue;
-                            }
-                            flags |= TILE_FLAG_FNR | TILE_FLAG_ACTIVE;
-                            min_r = min_r.min(rv);
-                            min_g = min_g.min(gv);
-                            min_b = min_b.min(bv);
-                            max_r = max_r.max(rv);
-                            max_g = max_g.max(gv);
-                            max_b = max_b.max(bv);
-                        }
-                    } else {
-                        for k in 0..16 {
-                            let rv = rr[k];
-                            let gv = gg[k];
-                            let bv = bb[k];
-                            if ((red16 >> k) & 1) != 0 {
-                                flags |= TILE_FLAG_RED | TILE_FLAG_ACTIVE;
-                                min_r = min_r.min(rv);
-                                min_g = min_g.min(gv);
-                                min_b = min_b.min(bv);
-                                max_r = max_r.max(rv);
-                                max_g = max_g.max(gv);
-                                max_b = max_b.max(bv);
-                            } else {
-                                if zero_only_at_0 {
-                                    if (rv | gv | bv) == 0 {
-                                        continue;
-                                    }
-                                } else if (table_256[usize::from(rv)]
-                                    | table_256[usize::from(gv)]
-                                    | table_256[usize::from(bv)])
-                                    == 0
-                                {
-                                    continue;
-                                }
-                                if rv > gv
-                                    && rv > bv
-                                    && bt709_within_fifth_of_saturated_red_from_lin(
-                                        table_256[usize::from(rv)],
-                                        table_256[usize::from(gv)],
-                                        table_256[usize::from(bv)],
-                                    )
-                                {
-                                    continue;
-                                }
-                                flags |= TILE_FLAG_FNR | TILE_FLAG_ACTIVE;
-                                min_r = min_r.min(rv);
-                                min_g = min_g.min(gv);
-                                min_b = min_b.min(bv);
-                                max_r = max_r.max(rv);
-                                max_g = max_g.max(gv);
-                                max_b = max_b.max(bv);
-                            }
-                        }
-                    }
-                }
-                out[tx] = TileRedSummary {
-                    active_min: [min_r, min_g, min_b],
-                    active_max: [max_r, max_g, max_b],
-                    flags,
-                };
-            }
-        }
-        return;
-    }
 
     for tx in 0..bcols {
         let x0 = tx * COARSE_TILE;
@@ -425,27 +259,6 @@ pub(crate) fn bt709_within_fifth_of_saturated_red_from_lin(rl: u32, gl: u32, bl:
     let b = u64::from(bl);
     let r128 = r << 7;
     r128 >= 257 * g + 72 * b && r128 >= 206 * g + 122 * b && r128 >= 120 * g + 186 * b
-}
-
-/// Compact 32-bit BT.709 CIE 1976 `(u', v', d)` reduction from linear light `(rl, gl, bl)`,
-/// matching `flash::red::bt709_uvd32` bit-for-bit.
-#[inline(always)]
-#[expect(clippy::inline_always, reason = "hot per-pixel BT.709 uvd32 reduction")]
-fn bt709_uvd32_from_lin(mut rl: u32, mut gl: u32, mut bl: u32) -> [u32; 3] {
-    let mx = rl | gl | bl;
-    if mx == 0 {
-        return [0, 0, 0];
-    }
-    if mx >= (1_u32 << 19) {
-        rl >>= 5;
-        gl >>= 5;
-        bl >>= 5;
-    }
-    let u = 422 * rl + 366 * gl + 185 * bl;
-    let v = 490 * rl + 1648 * gl + 166 * bl;
-    let d = 937 * rl + 2929 * gl + 1053 * bl;
-    let sh = 17_u32.saturating_sub(d.leading_zeros());
-    [u >> sh, v >> sh, d >> sh]
 }
 
 /// Precomputed per-channel BT.709 CIE 1976 `(u', v', d)` weighted linear-light tables (`18 KiB`
@@ -709,7 +522,6 @@ fn bt709_uv_box_from_rgb8_bounds(
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    clippy::similar_names,
     reason = "split red/nonred 16x16 tile UV box with 7-corner fast path and exact dup-skip fallback"
 )]
 fn compute_single_tile_uv_half_ycbcr8(
@@ -721,7 +533,7 @@ fn compute_single_tile_uv_half_ycbcr8(
     red_bits: Option<&[u64]>,
     fnr_bits: Option<&[u64]>,
     table_256: &[u32; 256],
-    uvd_lut: Option<&Bt709UvdLut>,
+    uvd_lut: &Bt709UvdLut,
 ) -> [u8; 4] {
     if is_red && red_bits.is_none() {
         return EMPTY_UV_BOX;
@@ -774,20 +586,15 @@ fn compute_single_tile_uv_half_ycbcr8(
                         continue;
                     }
                     let off = table.chroma_offsets(cv.cb[crow + c_off], cv.cr[crow + c_off]);
-                    if has_row1 && b0 == 3 && b1 == 3 {
+                    let (ylo, yhi) = if has_row1 && b0 == 3 && b1 == 3 {
                         let y00 = cv.y[y0_base + sh];
                         let y01 = cv.y[y0_base + sh + 1];
                         let y10 = cv.y[y1_base + sh];
                         let y11 = cv.y[y1_base + sh + 1];
-                        let lo = SparseTable8::add_luma8(y00.min(y01).min(y10).min(y11), off);
-                        let hi = SparseTable8::add_luma8(y00.max(y01).max(y10).max(y11), off);
-                        any_fast = true;
-                        rgb_min[0] = rgb_min[0].min(lo[0]);
-                        rgb_min[1] = rgb_min[1].min(lo[1]);
-                        rgb_min[2] = rgb_min[2].min(lo[2]);
-                        rgb_max[0] = rgb_max[0].max(hi[0]);
-                        rgb_max[1] = rgb_max[1].max(hi[1]);
-                        rgb_max[2] = rgb_max[2].max(hi[2]);
+                        (
+                            y00.min(y01).min(y10).min(y11),
+                            y00.max(y01).max(y10).max(y11),
+                        )
                     } else {
                         let mut ylo = u8::MAX;
                         let mut yhi = 0_u8;
@@ -811,16 +618,17 @@ fn compute_single_tile_uv_half_ycbcr8(
                             ylo = ylo.min(v);
                             yhi = yhi.max(v);
                         }
-                        let lo = SparseTable8::add_luma8(ylo, off);
-                        let hi = SparseTable8::add_luma8(yhi, off);
-                        any_fast = true;
-                        rgb_min[0] = rgb_min[0].min(lo[0]);
-                        rgb_min[1] = rgb_min[1].min(lo[1]);
-                        rgb_min[2] = rgb_min[2].min(lo[2]);
-                        rgb_max[0] = rgb_max[0].max(hi[0]);
-                        rgb_max[1] = rgb_max[1].max(hi[1]);
-                        rgb_max[2] = rgb_max[2].max(hi[2]);
-                    }
+                        (ylo, yhi)
+                    };
+                    let lo = SparseTable8::add_luma8(ylo, off);
+                    let hi = SparseTable8::add_luma8(yhi, off);
+                    any_fast = true;
+                    rgb_min[0] = rgb_min[0].min(lo[0]);
+                    rgb_min[1] = rgb_min[1].min(lo[1]);
+                    rgb_min[2] = rgb_min[2].min(lo[2]);
+                    rgb_max[0] = rgb_max[0].max(hi[0]);
+                    rgb_max[1] = rgb_max[1].max(hi[1]);
+                    rgb_max[2] = rgb_max[2].max(hi[2]);
                 }
             }
             row += 2;
@@ -836,59 +644,12 @@ fn compute_single_tile_uv_half_ycbcr8(
         }
 
         // Exact 4:2:0 fallback with per-2x2 duplicate-luma skipping.
-        let mut any = false;
-        let mut umin_n = 1_u32;
-        let mut umin_d = 1_u32;
-        let mut umax_n = 0_u32;
-        let mut umax_d = 1_u32;
-        let mut vmin_n = 1_u32;
-        let mut vmin_d = 1_u32;
-        let mut vmax_n = 0_u32;
-        let mut vmax_d = 1_u32;
+        let mut bounds = UvBounds::default();
         let mut push_y = |yv: u8, off: [i16; 3]| {
             let rgb = SparseTable8::add_luma8(yv, off);
-            let [u, v, d] = if let Some(lut) = uvd_lut {
-                let res = lut.uvd32(rgb);
-                if res[2] == 0 {
-                    return;
-                }
-                res
-            } else {
-                let rl = table_256[usize::from(rgb[0])];
-                let gl = table_256[usize::from(rgb[1])];
-                let bl = table_256[usize::from(rgb[2])];
-                if (rl | gl | bl) == 0 {
-                    return;
-                }
-                bt709_uvd32_from_lin(rl, gl, bl)
-            };
-            if any {
-                if u * umin_d < umin_n * d {
-                    umin_n = u;
-                    umin_d = d;
-                }
-                if u * umax_d > umax_n * d {
-                    umax_n = u;
-                    umax_d = d;
-                }
-                if v * vmin_d < vmin_n * d {
-                    vmin_n = v;
-                    vmin_d = d;
-                }
-                if v * vmax_d > vmax_n * d {
-                    vmax_n = v;
-                    vmax_d = d;
-                }
-            } else {
-                any = true;
-                umin_n = u;
-                umin_d = d;
-                umax_n = u;
-                umax_d = d;
-                vmin_n = v;
-                vmin_d = d;
-                vmax_n = v;
-                vmax_d = d;
+            let uvd = uvd_lut.uvd32(rgb);
+            if uvd[2] != 0 {
+                bounds.push(uvd);
             }
         };
         let mut row = y0;
@@ -943,27 +704,10 @@ fn compute_single_tile_uv_half_ycbcr8(
             }
             row += 2;
         }
-        return if any {
-            [
-                ((umin_n << 8) / umin_d).min(255) as u8,
-                (umax_n << 8).div_ceil(umax_d).min(255) as u8,
-                ((vmin_n << 8) / vmin_d).min(255) as u8,
-                (vmax_n << 8).div_ceil(vmax_d).min(255) as u8,
-            ]
-        } else {
-            EMPTY_UV_BOX
-        };
+        return bounds.uv_box();
     }
 
-    let mut any = false;
-    let mut umin_n = 1_u32;
-    let mut umin_d = 1_u32;
-    let mut umax_n = 0_u32;
-    let mut umax_d = 1_u32;
-    let mut vmin_n = 1_u32;
-    let mut vmin_d = 1_u32;
-    let mut vmax_n = 0_u32;
-    let mut vmax_d = 1_u32;
+    let mut bounds = UvBounds::default();
     for row in y0..y1 {
         let mut active = mask_for_row(row);
         if active == 0 {
@@ -982,52 +726,47 @@ fn compute_single_tile_uv_half_ycbcr8(
                 last_off = table.chroma_offsets(cv.cb[ci], cv.cr[ci]);
             }
             let rgb = SparseTable8::add_luma8(cv.y[y_base + b], last_off);
-            let rl = table_256[usize::from(rgb[0])];
-            let gl = table_256[usize::from(rgb[1])];
-            let bl = table_256[usize::from(rgb[2])];
-            if (rl | gl | bl) == 0 {
-                continue;
-            }
-            let [u, v, d] = bt709_uvd32_from_lin(rl, gl, bl);
-            if any {
-                if u * umin_d < umin_n * d {
-                    umin_n = u;
-                    umin_d = d;
-                }
-                if u * umax_d > umax_n * d {
-                    umax_n = u;
-                    umax_d = d;
-                }
-                if v * vmin_d < vmin_n * d {
-                    vmin_n = v;
-                    vmin_d = d;
-                }
-                if v * vmax_d > vmax_n * d {
-                    vmax_n = v;
-                    vmax_d = d;
-                }
-            } else {
-                any = true;
-                umin_n = u;
-                umin_d = d;
-                umax_n = u;
-                umax_d = d;
-                vmin_n = v;
-                vmin_d = d;
-                vmax_n = v;
-                vmax_d = d;
+            let uvd = uvd_lut.uvd32(rgb);
+            if uvd[2] != 0 {
+                bounds.push(uvd);
             }
         }
     }
-    if any {
-        [
-            ((umin_n << 8) / umin_d).min(255) as u8,
-            (umax_n << 8).div_ceil(umax_d).min(255) as u8,
-            ((vmin_n << 8) / vmin_d).min(255) as u8,
-            (vmax_n << 8).div_ceil(vmax_d).min(255) as u8,
-        ]
-    } else {
-        EMPTY_UV_BOX
+    bounds.uv_box()
+}
+
+/// The smallest and the largest `u` and `v` of some pixels, each as a fraction.
+#[derive(Default)]
+struct UvBounds {
+    /// First `u`, then `v`: the smallest and the largest `[numerator, denominator]`.
+    ends: Option<[[[u32; 2]; 2]; 2]>,
+}
+
+impl UvBounds {
+    /// Takes in a pixel with `u / d` and `v / d`.
+    #[inline]
+    fn push(&mut self, [u, v, d]: [u32; 3]) {
+        let Some(ends) = &mut self.ends else {
+            self.ends = Some([[[u, d]; 2], [[v, d]; 2]]);
+            return;
+        };
+        for ([smallest, largest], n) in ends.iter_mut().zip([u, v]) {
+            if n * smallest[1] < smallest[0] * d {
+                *smallest = [n, d];
+            }
+            if n * largest[1] > largest[0] * d {
+                *largest = [n, d];
+            }
+        }
+    }
+
+    /// The bounds in 1/256, rounded outwards.
+    fn uv_box(&self) -> [u8; 4] {
+        let down = |[n, d]: [u32; 2]| ((n << 8) / d).min(255) as u8;
+        let up = |[n, d]: [u32; 2]| (n << 8).div_ceil(d).min(255) as u8;
+        self.ends.map_or(EMPTY_UV_BOX, |[u, v]| {
+            [down(u[0]), up(u[1]), down(v[0]), up(v[1])]
+        })
     }
 }
 
@@ -1141,6 +880,17 @@ struct Level1Stretch {
     done: bool,
 }
 
+/// What [`LazyRedShare::candidates_of`] found for one frame.
+#[derive(Default)]
+struct FrameCandidates {
+    /// The checks that Level 1 has to make.
+    checks: Vec<CandidateCheck>,
+    /// A cohort can merge its events, which only Level 2 can decide.
+    uncertified: bool,
+    /// A window starts before the oldest frame at hand. The other fields are incomplete then.
+    evicted: bool,
+}
+
 #[derive(Debug)]
 enum LazyPhase {
     /// Pass 1 is still running and recording per-frame metadata.
@@ -1188,6 +938,100 @@ enum ExactRedBits {
     /// Exact mask unavailable (missing from caller or ring memory cap exceeded); queries fall back
     /// conservatively to `win_sum`.
     Omitted,
+}
+
+impl ExactRedBits {
+    /// The mask, or `None` if it was omitted.
+    #[inline]
+    fn words(&self) -> Option<RedWords<'_>> {
+        match self {
+            Self::Omitted => None,
+            &Self::Mask {
+                min_w,
+                max_w,
+                ref words,
+            } => Some(RedWords {
+                from: min_w,
+                to: max_w,
+                words,
+            }),
+        }
+    }
+
+    /// Gives the buffer back to its pool, zeroed, unless somebody still reads it.
+    #[inline]
+    fn recycle(self, spares: &mut Vec<Vec<u64>>, allocated: &mut usize) {
+        if let Self::Mask {
+            min_w,
+            max_w,
+            words,
+        } = self
+        {
+            if let Ok(mut buf) = Arc::try_unwrap(words) {
+                buf[min_w..max_w].fill(0);
+                spares.push(buf);
+            } else {
+                *allocated = allocated.saturating_sub(1);
+            }
+        }
+    }
+}
+
+/// A full-frame bitmask that is zero outside the words `from..to`.
+#[derive(Clone, Copy)]
+struct RedWords<'a> {
+    from: usize,
+    to: usize,
+    words: &'a [u64],
+}
+
+impl RedWords<'_> {
+    #[inline]
+    fn at(self, w: usize) -> u64 {
+        if w >= self.from && w < self.to {
+            self.words[w]
+        } else {
+            0
+        }
+    }
+
+    fn popcount(self) -> u64 {
+        popcount_slice(&self.words[self.from..self.to])
+    }
+
+    /// Whether both are the same words of the same buffer.
+    fn is(self, other: Self) -> bool {
+        self.from == other.from && self.to == other.to && core::ptr::eq(self.words, other.words)
+    }
+
+    /// Whether at most `max_ok` pixels differ, given how many are set in each.
+    #[inline]
+    fn differs_by_at_most(self, other: Self, pop: u64, other_pop: u64, max_ok: u64) -> bool {
+        let from = self.from.max(other.from);
+        let to = self.to.min(other.to);
+        pop.abs_diff(other_pop) <= max_ok
+            && from < to
+            && !xor_exceeds_max_ok(
+                pop,
+                other_pop,
+                &self.words[from..to],
+                &other.words[from..to],
+                max_ok,
+            )
+    }
+}
+
+/// What one part of the two-stack window knows about its frames: the pixels that are red in any of
+/// them and those that are red in all of them. `None` stands for no pixel.
+type AnyAndAllRed<'a> = (Option<RedWords<'a>>, Option<RedWords<'a>>);
+
+/// When a cohort's red pixels are too few to matter.
+#[derive(Clone, Copy)]
+struct RedLimit {
+    is_windowed: bool,
+    window: Window,
+    max_ok: u64,
+    pigeonhole_bound: u64,
 }
 
 /// Suffix-AND state stored alongside suffix-OR in each `front_masks` entry.
@@ -1290,6 +1134,83 @@ fn window_pigeonhole_bound(frame_size: FrameSize, window: Window, max_ok: u64) -
     cover_x.saturating_mul(cover_y).saturating_mul(max_ok)
 }
 
+/// Adds the pixels of one mask word to the four `16×16` tiles from `first_tile` on.
+#[inline]
+fn add_word_to_tiles(tile_counts: &mut [u32], first_tile: usize, word: u64) {
+    let tiles = &mut tile_counts[first_tile..first_tile + 4];
+    tiles[0] += (word & 0xFFFF).count_ones();
+    tiles[1] += ((word >> 16) & 0xFFFF).count_ones();
+    tiles[2] += ((word >> 32) & 0xFFFF).count_ones();
+    tiles[3] += (word >> 48).count_ones();
+}
+
+/// Adds the pixels of one mask word to their `16×16` tiles in a frame whose rows don't start at a
+/// word. `(row, col)` is the pixel of the word's lowest bit.
+#[inline]
+fn add_pixels_to_tiles(
+    tile_counts: &mut [u32],
+    tiles_per_row: usize,
+    width: usize,
+    (mut row, mut col): (usize, usize),
+    mut word: u64,
+) {
+    let mut prev_bit = 0_usize;
+    while word != 0 {
+        let bit = word.trailing_zeros() as usize;
+        word &= word - 1;
+        col += bit - prev_bit;
+        prev_bit = bit;
+        while col >= width {
+            col -= width;
+            row += 1;
+        }
+        tile_counts[(row >> 4) * tiles_per_row + (col >> 4)] += 1;
+    }
+}
+
+/// The saturated-red and the far non-red bits of word `w`. Without far non-red bits every pixel
+/// that isn't saturated red counts as far.
+#[inline]
+fn red_and_far(red: Option<&[u64]>, far_non_red: Option<&[u64]>, w: usize) -> (u64, u64) {
+    let red = red.map_or(0, |bits| bits[w]);
+    (red, far_non_red.map_or(!red, |bits| bits[w]))
+}
+
+/// The pixels that are saturated red in one of two frames and far non-red in the other.
+#[inline]
+const fn opposite_colours(d: (u64, u64), o: (u64, u64)) -> u64 {
+    (d.0 & o.1) | (d.1 & o.0)
+}
+
+/// The saturated-red and the far non-red bits of a frame, as [`red_and_far`] reads them.
+type Colours<'a> = (Option<&'a [u64]>, Option<&'a [u64]>);
+
+/// Calls `f` with the first tile and the pixels of every word in which pixels changed between
+/// saturated red and far non-red from the frame with the colours `o` to the one with `d`.
+///
+/// Each entry of `changed` holds a word index, its first tile and the pixels to look at.
+/// `tile_masks` can leave out tiles.
+#[inline]
+fn for_changed_words(
+    changed: &[(u32, u32, u64)],
+    tile_masks: Option<&[u64]>,
+    d: Colours<'_>,
+    o: Colours<'_>,
+    mut f: impl FnMut(usize, u64),
+) {
+    for &(w, first_tile, pixels) in changed {
+        let (w, first_tile) = (w as usize, first_tile as usize);
+        let pixels = pixels & tile_masks.map_or(u64::MAX, |masks| masks[first_tile >> 2]);
+        if pixels == 0 {
+            continue;
+        }
+        let turned = pixels & opposite_colours(red_and_far(d.0, d.1, w), red_and_far(o.0, o.1, w));
+        if turned != 0 {
+            f(first_tile, turned);
+        }
+    }
+}
+
 /// Accumulates `16×16` coarse tile pixel counts from a 1-bit pixel bitmask across word range
 /// `min_w..max_w` into `tile_counts` (`th * tw`).
 fn accumulate_tile_counts_from_word_fn(
@@ -1314,10 +1235,7 @@ fn accumulate_tile_counts_from_word_fn(
                 let w = get_word(w_idx);
                 if w != 0 {
                     let ty_off = (row >> 4) * tw + (col_w << 2);
-                    tile_counts[ty_off] += (w & 0xFFFF).count_ones();
-                    tile_counts[ty_off + 1] += ((w >> 16) & 0xFFFF).count_ones();
-                    tile_counts[ty_off + 2] += ((w >> 32) & 0xFFFF).count_ones();
-                    tile_counts[ty_off + 3] += (w >> 48).count_ones();
+                    add_word_to_tiles(tile_counts, ty_off, w);
                 }
                 col_w += 1;
                 if col_w == words_per_row {
@@ -1338,20 +1256,7 @@ fn accumulate_tile_counts_from_word_fn(
                     } else if pixels - base < 64 {
                         w &= (1_u64 << (pixels - base)) - 1;
                     }
-                    let mut r = row;
-                    let mut c = col;
-                    let mut prev_b = 0_usize;
-                    while w != 0 {
-                        let b = w.trailing_zeros() as usize;
-                        w &= w - 1;
-                        c += b - prev_b;
-                        prev_b = b;
-                        while c >= width {
-                            c -= width;
-                            r += 1;
-                        }
-                        tile_counts[(r >> 4) * tw + (c >> 4)] += 1;
-                    }
+                    add_pixels_to_tiles(tile_counts, tw, width, (row, col), w);
                 }
                 col += 64;
                 while col >= width {
@@ -1398,10 +1303,7 @@ fn coarse_tiles_from_nz_words(
                 let row = w_idx / words_per_row;
                 let col_w = w_idx - row * words_per_row;
                 let ty_off = (row >> 4) * tw + (col_w << 2);
-                tile_counts[ty_off] += (w & 0xFFFF).count_ones();
-                tile_counts[ty_off + 1] += ((w >> 16) & 0xFFFF).count_ones();
-                tile_counts[ty_off + 2] += ((w >> 32) & 0xFFFF).count_ones();
-                tile_counts[ty_off + 3] += (w >> 48).count_ones();
+                add_word_to_tiles(tile_counts, ty_off, w);
             }
         }
     } else {
@@ -1418,20 +1320,7 @@ fn coarse_tiles_from_nz_words(
             if pixels - base < 64 {
                 w &= (1_u64 << (pixels - base)) - 1;
             }
-            let mut r = base / width;
-            let mut c = base % width;
-            let mut prev_b = 0_usize;
-            while w != 0 {
-                let b = w.trailing_zeros() as usize;
-                w &= w - 1;
-                c += b - prev_b;
-                prev_b = b;
-                while c >= width {
-                    c -= width;
-                    r += 1;
-                }
-                tile_counts[(r >> 4) * tw + (c >> 4)] += 1;
-            }
+            add_pixels_to_tiles(tile_counts, tw, width, (base / width, base % width), w);
         }
     }
     CoarseTiles::from_flat_counts(width, height, tile_counts)
@@ -1583,6 +1472,15 @@ fn xor_exceeds_max_ok(pop_a: u64, pop_b: u64, a_ov: &[u64], b_ov: &[u64], max_ok
     and_pop < needed_and
 }
 
+/// The pixels of an earlier frame, its saturated-red and far non-red bits and the tiles in which
+/// its colours can be far from the current ones.
+type OriginSource<'a> = (
+    PixelSource<'a>,
+    Option<&'a [u64]>,
+    Option<&'a [u64]>,
+    Option<&'a [u64]>,
+);
+
 /// Allocates a zeroed full-frame bitmask buffer from a pool while respecting `max_buffers`.
 #[inline]
 fn alloc_pooled_buf(
@@ -1600,6 +1498,20 @@ fn alloc_pooled_buf(
     } else {
         None
     }
+}
+
+/// Clears the bits of `words[from..to]` that `other` doesn't have. Returns the range of the words
+/// that aren't zero afterwards, `None` if there are none.
+#[inline]
+fn and_words(words: &mut [u64], other: &[u64], from: usize, to: usize) -> Option<(usize, usize)> {
+    let mut range = None;
+    for (w, (word, &keep)) in (from..).zip(words[from..to].iter_mut().zip(&other[from..to])) {
+        *word &= keep;
+        if *word != 0 {
+            range = Some((range.map_or(w, |(first, _)| first), w + 1));
+        }
+    }
+    range
 }
 
 /// Computes `a[ov_lo..ov_hi] & b[ov_lo..ov_hi]` into a pooled zeroed buffer, returning
@@ -1631,27 +1543,11 @@ fn build_and_mask(
     } else {
         return FrontAnd::Empty;
     };
-    let mut new_min = usize::MAX;
-    let mut new_max = 0_usize;
-    for (off, (dst, (&x, &y))) in buf[ov_lo..ov_hi]
-        .iter_mut()
-        .zip(a[ov_lo..ov_hi].iter().zip(&b[ov_lo..ov_hi]))
-        .enumerate()
-    {
-        let v = x & y;
-        *dst = v;
-        if v != 0 {
-            let w = ov_lo + off;
-            if new_min == usize::MAX {
-                new_min = w;
-            }
-            new_max = w + 1;
-        }
-    }
-    if new_min < new_max {
+    buf[ov_lo..ov_hi].copy_from_slice(&a[ov_lo..ov_hi]);
+    if let Some((min_w, max_w)) = and_words(&mut buf, b, ov_lo, ov_hi) {
         FrontAnd::Mask {
-            min_w: new_min,
-            max_w: new_max,
+            min_w,
+            max_w,
             words: buf,
         }
     } else {
@@ -2318,37 +2214,13 @@ impl LazyRedShare {
     /// Returns a pooled full-frame per-frame buffer to `red_bits_spares`, zeroing only its active range.
     #[inline]
     fn recycle_red_bits(&mut self, entry: ExactRedBits) {
-        if let ExactRedBits::Mask {
-            min_w,
-            max_w,
-            words,
-        } = entry
-        {
-            if let Ok(mut buf) = Arc::try_unwrap(words) {
-                buf[min_w..max_w].fill(0);
-                self.red_bits_spares.push(buf);
-            } else {
-                self.ring_buffers_allocated = self.ring_buffers_allocated.saturating_sub(1);
-            }
-        }
+        entry.recycle(&mut self.red_bits_spares, &mut self.ring_buffers_allocated);
     }
 
     /// Returns a pooled full-frame suffix-OR buffer to `or_bits_spares`, zeroing only its active range.
     #[inline]
     fn recycle_or_bits(&mut self, entry: ExactRedBits) {
-        if let ExactRedBits::Mask {
-            min_w,
-            max_w,
-            words,
-        } = entry
-        {
-            if let Ok(mut buf) = Arc::try_unwrap(words) {
-                buf[min_w..max_w].fill(0);
-                self.or_bits_spares.push(buf);
-            } else {
-                self.or_buffers_allocated = self.or_buffers_allocated.saturating_sub(1);
-            }
-        }
+        entry.recycle(&mut self.or_bits_spares, &mut self.or_buffers_allocated);
     }
 
     /// Returns a pooled full-frame AND buffer to `and_bits_spares`, zeroing only its active range.
@@ -2482,42 +2354,33 @@ impl LazyRedShare {
             .unwrap_or(0)
     }
 
+    /// The red bits of a frame that is still in the window or has just left it.
+    fn retained_red_bits(&self, number: FrameNumber) -> Option<&ExactRedBits> {
+        [&self.window_frames, &self.recent_evicted]
+            .into_iter()
+            .find_map(|frames| {
+                let pos = frames.binary_search_by_key(&number, |&(f, _)| f).ok()?;
+                Some(&frames[pos].1).filter(|bits| matches!(bits, ExactRedBits::Mask { .. }))
+            })
+    }
+
     fn lookup_pass1_red_bits_ref(&self, number: FrameNumber) -> Pass1RedBitsRef<'_> {
         let pop = u64::from(self.red_popcount[(number - 1) as usize]);
         if pop == 0 {
             return Pass1RedBitsRef::Empty;
         }
-        if let Ok(pos) = self
-            .window_frames
-            .binary_search_by_key(&number, |&(f, _)| f)
-            && let ExactRedBits::Mask {
+        match self.retained_red_bits(number) {
+            Some(ExactRedBits::Mask {
                 min_w,
                 max_w,
                 words,
-            } = &self.window_frames[pos].1
-        {
-            return Pass1RedBitsRef::Slice {
+            }) => Pass1RedBitsRef::Slice {
                 red_popcount: pop,
                 min_w: *min_w,
                 words: &words[*min_w..*max_w],
-            };
+            },
+            _ => Pass1RedBitsRef::Unknown,
         }
-        if let Ok(pos) = self
-            .recent_evicted
-            .binary_search_by_key(&number, |&(f, _)| f)
-            && let ExactRedBits::Mask {
-                min_w,
-                max_w,
-                words,
-            } = &self.recent_evicted[pos].1
-        {
-            return Pass1RedBitsRef::Slice {
-                red_popcount: pop,
-                min_w: *min_w,
-                words: &words[*min_w..*max_w],
-            };
-        }
-        Pass1RedBitsRef::Unknown
     }
 
     fn lookup_pass1_red_bits_owned(&self, number: FrameNumber) -> OwnedPass1RedBits {
@@ -2525,39 +2388,19 @@ impl LazyRedShare {
         if pop == 0 {
             return OwnedPass1RedBits::Empty;
         }
-        if let Ok(pos) = self
-            .window_frames
-            .binary_search_by_key(&number, |&(f, _)| f)
-            && let ExactRedBits::Mask {
+        match self.retained_red_bits(number) {
+            Some(ExactRedBits::Mask {
                 min_w,
                 max_w,
                 words,
-            } = &self.window_frames[pos].1
-        {
-            return OwnedPass1RedBits::Mask {
+            }) => OwnedPass1RedBits::Mask {
                 red_popcount: pop,
                 min_w: *min_w,
                 max_w: *max_w,
                 words: Arc::clone(words),
-            };
+            },
+            _ => OwnedPass1RedBits::Unknown,
         }
-        if let Ok(pos) = self
-            .recent_evicted
-            .binary_search_by_key(&number, |&(f, _)| f)
-            && let ExactRedBits::Mask {
-                min_w,
-                max_w,
-                words,
-            } = &self.recent_evicted[pos].1
-        {
-            return OwnedPass1RedBits::Mask {
-                red_popcount: pop,
-                min_w: *min_w,
-                max_w: *max_w,
-                words: Arc::clone(words),
-            };
-        }
-        OwnedPass1RedBits::Unknown
     }
 
     fn apply_bg_result(&mut self, res: BgL1Result) {
@@ -2978,10 +2821,12 @@ impl LazyRedShare {
                     window_from,
                     red_popcount,
                     prev_zero_red,
-                    is_windowed,
-                    window,
-                    max_ok,
-                    pigeonhole_bound,
+                    max_ok.map(|max_ok| RedLimit {
+                        is_windowed,
+                        window,
+                        max_ok,
+                        pigeonhole_bound,
+                    }),
                     &mut tile_counts,
                     &mut d_tile_counts,
                 )
@@ -3016,19 +2861,22 @@ impl LazyRedShare {
         window_from: FrameNumber,
         red_popcount: u32,
         prev_zero_red: FrameNumber,
-        is_windowed: bool,
-        window: Window,
-        max_ok: Option<u64>,
-        pigeonhole_bound: u64,
+        limit: Option<RedLimit>,
         tile_counts: &mut Vec<u32>,
         d_tile_counts: &mut Vec<u32>,
     ) -> FrameNumber {
         if number <= window_from {
             return 0;
         }
-        let Some(max_ok) = max_ok else {
+        let Some(limit) = limit else {
             return number - 1;
         };
+        let RedLimit {
+            is_windowed,
+            max_ok,
+            pigeonhole_bound,
+            ..
+        } = limit;
         if window_from <= self.evicted_up_to {
             return number - 1;
         }
@@ -3037,6 +2885,20 @@ impl LazyRedShare {
             .then(|| self.tile_summary_at(number))
             .flatten();
 
+        let retained = |o: FrameNumber| {
+            let pos = self
+                .window_frames
+                .binary_search_by_key(&o, |&(f, _)| f)
+                .ok()?;
+            self.window_frames[pos].1.words()
+        };
+        // From how many pixels on a change exceeds the limit wherever they are.
+        let enough_anywhere = if is_windowed {
+            pigeonhole_bound
+        } else {
+            max_ok
+        };
+
         if red_popcount == 0 {
             for o in (window_from..number).rev() {
                 let pop_o = u64::from(self.red_popcount[(o - 1) as usize]);
@@ -3044,52 +2906,20 @@ impl LazyRedShare {
                     continue;
                 }
                 let sum_o = sum_d.and_then(|_| self.tile_summary_at(o));
-                if sum_o.is_none() && (!is_windowed || pop_o > pigeonhole_bound) {
+                if sum_o.is_none() && pop_o > enough_anywhere {
                     return o;
                 }
-                if let Ok(pos) = self.window_frames.binary_search_by_key(&o, |&(f, _)| f)
-                    && let ExactRedBits::Mask {
-                        min_w,
-                        max_w,
-                        words,
-                    } = &self.window_frames[pos].1
-                {
-                    accumulate_tile_counts_from_word_fn(
-                        self.frame_size,
-                        *min_w,
-                        *max_w,
-                        |w| words[w],
-                        tile_counts,
-                    );
-                    if let (Some(sd), Some(so)) = (sum_d, sum_o) {
-                        let mut total = 0_u64;
-                        for (t, c) in tile_counts.iter_mut().enumerate() {
-                            if *c > 0 {
-                                if tile_pair_can_transition(sd[t], so[t], &self.table_256) {
-                                    total += u64::from(*c);
-                                } else {
-                                    *c = 0;
-                                }
-                            }
-                        }
-                        if total <= max_ok {
-                            continue;
-                        }
-                        if !is_windowed || total > pigeonhole_bound {
-                            return o;
-                        }
-                    }
-                    let coarse = CoarseTiles::from_flat_counts(
-                        self.frame_size.width,
-                        self.frame_size.height,
-                        tile_counts,
-                    );
-                    if u64::from(coarse.max_window_upper_bound(window.width, window.height))
-                        > max_ok
-                    {
-                        return o;
-                    }
-                } else {
+                let Some(red) = retained(o) else {
+                    return o;
+                };
+                accumulate_tile_counts_from_word_fn(
+                    self.frame_size,
+                    red.from,
+                    red.to,
+                    |w| red.words[w],
+                    tile_counts,
+                );
+                if self.changed_tiles_can_exceed(tile_counts, sum_d.zip(sum_o), limit) {
                     return o;
                 }
             }
@@ -3101,6 +2931,33 @@ impl LazyRedShare {
             return number - 1;
         };
         debug_assert_eq!(d_num, number);
+        let red_d = d_entry.words();
+        // Whether the pixels that differ between `d` and an origin with red can exceed the limit.
+        let can_exceed = |red_o: Option<RedWords<'_>>,
+                          pop_o: u64,
+                          summaries: Option<(&[TileRedSummary], &[TileRedSummary])>,
+                          tile_counts: &mut Vec<u32>| {
+            if summaries.is_none() && pop_d.abs_diff(pop_o) > enough_anywhere {
+                return true;
+            }
+            let (Some(red_d), Some(red_o)) = (red_d, red_o) else {
+                return true;
+            };
+            if red_d.differs_by_at_most(red_o, pop_d, pop_o, max_ok) {
+                return false;
+            }
+            if !is_windowed && summaries.is_none() {
+                return true;
+            }
+            accumulate_tile_counts_from_word_fn(
+                self.frame_size,
+                red_d.from.min(red_o.from),
+                red_d.to.max(red_o.to),
+                |w| red_d.at(w) ^ red_o.at(w),
+                tile_counts,
+            );
+            self.changed_tiles_can_exceed(tile_counts, summaries, limit)
+        };
 
         // When Pass-1 `TileRedSummary` is available for `d`, check frames `o in (window_from..number).rev()`
         // individually so zero-red frames with different colors (e.g., black vs white) are each
@@ -3109,161 +2966,35 @@ impl LazyRedShare {
             let mut d_tiles_built = false;
             for o in (window_from..number).rev() {
                 let pop_o = u64::from(self.red_popcount[(o - 1) as usize]);
-                if pop_o == 0 {
-                    if pop_d <= max_ok {
-                        continue;
-                    }
-                    let sum_o = self.tile_summary_at(o);
-                    if sum_o.is_none() && (!is_windowed || pop_d > pigeonhole_bound) {
-                        return o;
-                    }
-                    let ExactRedBits::Mask {
-                        min_w,
-                        max_w,
-                        words,
-                    } = d_entry
-                    else {
-                        return o;
-                    };
-                    if !d_tiles_built {
-                        accumulate_tile_counts_from_word_fn(
-                            self.frame_size,
-                            *min_w,
-                            *max_w,
-                            |w| words[w],
-                            d_tile_counts,
-                        );
-                        d_tiles_built = true;
-                    }
-                    if let Some(so) = sum_o {
-                        tile_counts.clear();
-                        tile_counts.resize(d_tile_counts.len(), 0);
-                        let mut total = 0_u64;
-                        for (t, &c) in d_tile_counts.iter().enumerate() {
-                            if c > 0 && tile_pair_can_transition(sd[t], so[t], &self.table_256) {
-                                tile_counts[t] = c;
-                                total += u64::from(c);
-                            }
-                        }
-                        if total <= max_ok {
-                            continue;
-                        }
-                        if !is_windowed || total > pigeonhole_bound {
-                            return o;
-                        }
-                        let coarse = CoarseTiles::from_flat_counts(
-                            self.frame_size.width,
-                            self.frame_size.height,
-                            tile_counts,
-                        );
-                        if u64::from(coarse.max_window_upper_bound(window.width, window.height))
-                            > max_ok
-                        {
-                            return o;
-                        }
-                    } else {
-                        let coarse = CoarseTiles::from_flat_counts(
-                            self.frame_size.width,
-                            self.frame_size.height,
-                            d_tile_counts,
-                        );
-                        if u64::from(coarse.max_window_upper_bound(window.width, window.height))
-                            > max_ok
-                        {
-                            return o;
-                        }
-                    }
-                    continue;
-                }
                 if pop_d.saturating_add(pop_o) <= max_ok {
                     continue;
                 }
-                let Ok(pos) = self.window_frames.binary_search_by_key(&o, |&(f, _)| f) else {
+                let summaries = self.tile_summary_at(o).map(|so| (sd, so));
+                if pop_o > 0 {
+                    if can_exceed(retained(o), pop_o, summaries, tile_counts) {
+                        return o;
+                    }
+                    continue;
+                }
+                if summaries.is_none() && pop_d > enough_anywhere {
+                    return o;
+                }
+                let Some(red_d) = red_d else {
                     return o;
                 };
-                let o_entry = &self.window_frames[pos].1;
-                let sum_o = self.tile_summary_at(o);
-                if sum_o.is_none() {
-                    if is_windowed && pop_d.abs_diff(pop_o) > pigeonhole_bound {
-                        return o;
-                    }
-                    if !is_windowed && pop_d.abs_diff(pop_o) > max_ok {
-                        return o;
-                    }
+                if !d_tiles_built {
+                    accumulate_tile_counts_from_word_fn(
+                        self.frame_size,
+                        red_d.from,
+                        red_d.to,
+                        |w| red_d.words[w],
+                        d_tile_counts,
+                    );
+                    d_tiles_built = true;
                 }
-                match (d_entry, o_entry) {
-                    (
-                        ExactRedBits::Mask {
-                            min_w: dm,
-                            max_w: dx,
-                            words: dw,
-                        },
-                        ExactRedBits::Mask {
-                            min_w: om,
-                            max_w: ox,
-                            words: ow,
-                        },
-                    ) => {
-                        let ov_lo = (*dm).max(*om);
-                        let ov_hi = (*dx).min(*ox);
-                        if pop_d.abs_diff(pop_o) <= max_ok
-                            && ov_lo < ov_hi
-                            && !xor_exceeds_max_ok(
-                                pop_d,
-                                pop_o,
-                                &dw[ov_lo..ov_hi],
-                                &ow[ov_lo..ov_hi],
-                                max_ok,
-                            )
-                        {
-                            continue;
-                        }
-                        if !is_windowed && sum_o.is_none() {
-                            return o;
-                        }
-                        let lo = (*dm).min(*om);
-                        let hi = (*dx).max(*ox);
-                        accumulate_tile_counts_from_word_fn(
-                            self.frame_size,
-                            lo,
-                            hi,
-                            |w| {
-                                let d_w = if w >= *dm && w < *dx { dw[w] } else { 0 };
-                                let o_w = if w >= *om && w < *ox { ow[w] } else { 0 };
-                                d_w ^ o_w
-                            },
-                            tile_counts,
-                        );
-                        if let Some(so) = sum_o {
-                            let mut total = 0_u64;
-                            for (t, c) in tile_counts.iter_mut().enumerate() {
-                                if *c > 0 {
-                                    if tile_pair_can_transition(sd[t], so[t], &self.table_256) {
-                                        total += u64::from(*c);
-                                    } else {
-                                        *c = 0;
-                                    }
-                                }
-                            }
-                            if total <= max_ok {
-                                continue;
-                            }
-                            if !is_windowed || total > pigeonhole_bound {
-                                return o;
-                            }
-                        }
-                        let coarse = CoarseTiles::from_flat_counts(
-                            self.frame_size.width,
-                            self.frame_size.height,
-                            tile_counts,
-                        );
-                        if u64::from(coarse.max_window_upper_bound(window.width, window.height))
-                            > max_ok
-                        {
-                            return o;
-                        }
-                    }
-                    _ => return o,
+                tile_counts.clone_from(d_tile_counts);
+                if self.changed_tiles_can_exceed(tile_counts, summaries, limit) {
+                    return o;
                 }
             }
             return 0;
@@ -3271,25 +3002,18 @@ impl LazyRedShare {
 
         let mut best_o: FrameNumber = 0;
         if prev_zero_red >= window_from && pop_d > max_ok {
-            if !is_windowed || pop_d > pigeonhole_bound {
-                best_o = prev_zero_red;
-            } else if let ExactRedBits::Mask {
-                min_w,
-                max_w,
-                words,
-            } = d_entry
-            {
-                let coarse = coarse_tiles_from_word_fn(
-                    self.frame_size,
-                    *min_w,
-                    *max_w,
-                    |w| words[w],
-                    tile_counts,
-                );
-                if u64::from(coarse.max_window_upper_bound(window.width, window.height)) > max_ok {
-                    best_o = prev_zero_red;
-                }
-            } else {
+            let can_exceed = pop_d > enough_anywhere
+                || red_d.is_none_or(|red_d| {
+                    accumulate_tile_counts_from_word_fn(
+                        self.frame_size,
+                        red_d.from,
+                        red_d.to,
+                        |w| red_d.words[w],
+                        tile_counts,
+                    );
+                    self.changed_tiles_can_exceed(tile_counts, None, limit)
+                });
+            if can_exceed {
                 best_o = prev_zero_red;
             }
         }
@@ -3300,99 +3024,48 @@ impl LazyRedShare {
                 break;
             }
             let pop_o = u64::from(self.red_popcount[(o - 1) as usize]);
-            if pop_d.saturating_add(pop_o) <= max_ok {
-                continue;
-            }
-            if is_windowed {
-                if pop_d.abs_diff(pop_o) > pigeonhole_bound {
-                    return o;
-                }
-                match (d_entry, o_entry) {
-                    (
-                        ExactRedBits::Mask {
-                            min_w: dm,
-                            max_w: dx,
-                            words: dw,
-                        },
-                        ExactRedBits::Mask {
-                            min_w: om,
-                            max_w: ox,
-                            words: ow,
-                        },
-                    ) => {
-                        let ov_lo = (*dm).max(*om);
-                        let ov_hi = (*dx).min(*ox);
-                        if pop_d.abs_diff(pop_o) <= max_ok
-                            && ov_lo < ov_hi
-                            && !xor_exceeds_max_ok(
-                                pop_d,
-                                pop_o,
-                                &dw[ov_lo..ov_hi],
-                                &ow[ov_lo..ov_hi],
-                                max_ok,
-                            )
-                        {
-                            continue;
-                        }
-                        let lo = (*dm).min(*om);
-                        let hi = (*dx).max(*ox);
-                        let coarse = coarse_tiles_from_word_fn(
-                            self.frame_size,
-                            lo,
-                            hi,
-                            |w| {
-                                let d_w = if w >= *dm && w < *dx { dw[w] } else { 0 };
-                                let o_w = if w >= *om && w < *ox { ow[w] } else { 0 };
-                                d_w ^ o_w
-                            },
-                            tile_counts,
-                        );
-                        if u64::from(coarse.max_window_upper_bound(window.width, window.height))
-                            > max_ok
-                        {
-                            return o;
-                        }
-                    }
-                    _ => return o,
-                }
-            } else {
-                if pop_d.abs_diff(pop_o) > max_ok {
-                    return o;
-                }
-                match (d_entry, o_entry) {
-                    (
-                        ExactRedBits::Mask {
-                            min_w: dm,
-                            max_w: dx,
-                            words: dw,
-                        },
-                        ExactRedBits::Mask {
-                            min_w: om,
-                            max_w: ox,
-                            words: ow,
-                        },
-                    ) => {
-                        let ov_lo = (*dm).max(*om);
-                        let ov_hi = (*dx).min(*ox);
-                        if ov_lo >= ov_hi {
-                            // Disjoint masks => xor_pop == pop_d + pop_o, already checked > max_ok.
-                            return o;
-                        }
-                        if xor_exceeds_max_ok(
-                            pop_d,
-                            pop_o,
-                            &dw[ov_lo..ov_hi],
-                            &ow[ov_lo..ov_hi],
-                            max_ok,
-                        ) {
-                            return o;
-                        }
-                    }
-                    _ => return o,
-                }
+            if pop_d.saturating_add(pop_o) > max_ok
+                && can_exceed(o_entry.words(), pop_o, None, tile_counts)
+            {
+                return o;
             }
         }
         best_o
+    }
+
+    /// Whether the changed pixels in `tile_counts` can exceed the limit. With the summaries of both
+    /// frames it first clears the tiles that can't hold a transition between them.
+    fn changed_tiles_can_exceed(
+        &self,
+        tile_counts: &mut [u32],
+        summaries: Option<(&[TileRedSummary], &[TileRedSummary])>,
+        limit: RedLimit,
+    ) -> bool {
+        if let Some((sd, so)) = summaries {
+            let mut total = 0_u64;
+            for (t, count) in tile_counts.iter_mut().enumerate() {
+                if *count > 0 {
+                    if tile_pair_can_transition(sd[t], so[t], &self.table_256) {
+                        total += u64::from(*count);
+                    } else {
+                        *count = 0;
+                    }
+                }
+            }
+            if total <= limit.max_ok {
+                return false;
+            }
+            if !limit.is_windowed || total > limit.pigeonhole_bound {
+                return true;
+            }
+        }
+        let coarse = CoarseTiles::from_flat_counts(
+            self.frame_size.width,
+            self.frame_size.height,
+            tile_counts,
+        );
+        u64::from(coarse.max_window_upper_bound(limit.window.width, limit.window.height))
+            > limit.max_ok
     }
 
     /// Level-0.5 exact 1-bit pairwise XOR DAG certifier: returns `true` iff every pixel has
@@ -3672,36 +3345,18 @@ impl LazyRedShare {
                                         if self.back_and_words.len() < self.frame_red_words {
                                             self.back_and_words.resize(self.frame_red_words, 0);
                                         }
-                                        let mut new_min = usize::MAX;
-                                        let mut new_max = 0_usize;
-                                        for (off, (dst, (&x, &y))) in self.back_and_words
-                                            [ov_lo..ov_hi]
-                                            .iter_mut()
-                                            .zip(
-                                                self.back_agg_words[ov_lo..ov_hi]
-                                                    .iter()
-                                                    .zip(&ewords[ov_lo..ov_hi]),
-                                            )
-                                            .enumerate()
-                                        {
-                                            let v = x & y;
-                                            *dst = v;
-                                            if v != 0 {
-                                                let w = ov_lo + off;
-                                                if new_min == usize::MAX {
-                                                    new_min = w;
-                                                }
-                                                new_max = w + 1;
-                                            }
-                                        }
-                                        self.back_and = if new_min < new_max {
-                                            BackAnd::Mask {
-                                                min_w: new_min,
-                                                max_w: new_max,
-                                            }
-                                        } else {
-                                            BackAnd::Empty
-                                        };
+                                        self.back_and_words[ov_lo..ov_hi]
+                                            .copy_from_slice(&self.back_agg_words[ov_lo..ov_hi]);
+                                        self.back_and = and_words(
+                                            &mut self.back_and_words,
+                                            ewords,
+                                            ov_lo,
+                                            ov_hi,
+                                        )
+                                        .map_or(BackAnd::Empty, |(min_w, max_w)| BackAnd::Mask {
+                                            min_w,
+                                            max_w,
+                                        });
                                     }
                                 }
                                 BackAnd::Mask {
@@ -3720,31 +3375,16 @@ impl LazyRedShare {
                                         if ov_hi < nx {
                                             self.back_and_words[ov_hi..nx].fill(0);
                                         }
-                                        let mut new_min = usize::MAX;
-                                        let mut new_max = 0_usize;
-                                        for (off, (dst, &y)) in self.back_and_words[ov_lo..ov_hi]
-                                            .iter_mut()
-                                            .zip(&ewords[ov_lo..ov_hi])
-                                            .enumerate()
-                                        {
-                                            let v = *dst & y;
-                                            *dst = v;
-                                            if v != 0 {
-                                                let w = ov_lo + off;
-                                                if new_min == usize::MAX {
-                                                    new_min = w;
-                                                }
-                                                new_max = w + 1;
-                                            }
-                                        }
-                                        self.back_and = if new_min < new_max {
-                                            BackAnd::Mask {
-                                                min_w: new_min,
-                                                max_w: new_max,
-                                            }
-                                        } else {
-                                            BackAnd::Empty
-                                        };
+                                        self.back_and = and_words(
+                                            &mut self.back_and_words,
+                                            ewords,
+                                            ov_lo,
+                                            ov_hi,
+                                        )
+                                        .map_or(BackAnd::Empty, |(min_w, max_w)| BackAnd::Mask {
+                                            min_w,
+                                            max_w,
+                                        });
                                     }
                                 }
                             }
@@ -3767,14 +3407,58 @@ impl LazyRedShare {
         }
     }
 
+    /// Which pixels are red in any and in all frames of the front and of the back of the window.
+    /// `None` if the bits of a frame were omitted. With a frame without red in the window no pixel
+    /// is red in all of them.
+    fn any_and_all_red(&self, any_zero_frame: bool) -> Option<[AnyAndAllRed<'_>; 2]> {
+        let front = match self.front_masks.last() {
+            None => (None, None),
+            Some(entry) => {
+                let any = entry.or_bits.words()?;
+                let all = match &entry.and_bits {
+                    FrontAnd::Empty => None,
+                    FrontAnd::SameAsOr => Some(any),
+                    &FrontAnd::Mask {
+                        min_w,
+                        max_w,
+                        ref words,
+                    } => Some(RedWords {
+                        from: min_w,
+                        to: max_w,
+                        words,
+                    }),
+                };
+                (Some(any), all.filter(|_| !any_zero_frame))
+            }
+        };
+        let back = match self.back_agg {
+            BackAgg::Omitted => return None,
+            BackAgg::Empty => (None, None),
+            BackAgg::Mask { min_w, max_w } => {
+                let any = RedWords {
+                    from: min_w,
+                    to: max_w,
+                    words: &self.back_agg_words,
+                };
+                let all = match self.back_and {
+                    BackAnd::Uninit | BackAnd::Empty => None,
+                    BackAnd::SameAsOr => Some(any),
+                    BackAnd::Mask { min_w, max_w } => Some(RedWords {
+                        from: min_w,
+                        to: max_w,
+                        words: &self.back_and_words,
+                    }),
+                };
+                (Some(any), all.filter(|_| !any_zero_frame))
+            }
+        };
+        Some([front, back])
+    }
+
     /// Computes the exact 1-bit changing-red count `|(OR_{t in W_T} Red(t)) & !(AND_{t in W_T} Red(t))|`
     /// using the amortized two-stack sliding-window `(OR, AND)` (`front_masks` + `back_agg`/`back_and`).
     /// Since `AND ⊆ OR` bitwise, `|OR & !AND| == |OR| - |AND|`. Falls back conservatively to `win_sum`
     /// if any active frame's mask was omitted, or to `|OR|` if any frame in `W_T` had `red_popcount == 0`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "evaluates exact OR and AND popcounts across front-only, back-only, and split windows"
-    )]
     fn compute_exact_union_ub(&mut self, window_from: FrameNumber, win_sum: u64) -> (u64, bool) {
         if window_from <= self.evicted_up_to {
             return (win_sum, false);
@@ -3785,143 +3469,57 @@ impl LazyRedShare {
             self.sync_back_agg();
         }
 
-        let front_top = self.front_masks.last();
         let any_zero_frame = self.last_zero_red_frame >= window_from;
+        let Some([(front_any, front_all), (back_any, back_all)]) =
+            self.any_and_all_red(any_zero_frame)
+        else {
+            return (win_sum, false);
+        };
 
-        let (exact_or, exact_and) = match (front_top, self.back_agg) {
-            (
-                Some(FrontEntry {
-                    or_bits: ExactRedBits::Omitted,
-                    ..
-                }),
-                _,
-            )
-            | (_, BackAgg::Omitted) => return (win_sum, false),
-            (None, BackAgg::Empty) => (0_u64, 0_u64),
-            (
-                Some(FrontEntry {
-                    or_bits:
-                        ExactRedBits::Mask {
-                            min_w,
-                            max_w,
-                            words,
-                        },
-                    and_bits,
-                    ..
-                }),
-                BackAgg::Empty,
-            ) => {
-                if !any_zero_frame && matches!(and_bits, FrontAnd::SameAsOr) {
+        let (exact_or, exact_and) = match (front_any, back_any) {
+            (None, None) => (0_u64, 0_u64),
+            (Some(any), None) | (None, Some(any)) => {
+                let all = front_all.or(back_all);
+                if all.is_some_and(|all| all.is(any)) {
                     return (0, true);
                 }
-                let or_pop = popcount_slice(&words[*min_w..*max_w]);
-                let and_pop = if any_zero_frame {
-                    0
-                } else {
-                    match and_bits {
-                        FrontAnd::Empty => 0,
-                        FrontAnd::SameAsOr => or_pop,
-                        FrontAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                            words: aw,
-                        } => popcount_slice(&aw[*am..*ax]),
-                    }
-                };
-                (or_pop, and_pop)
+                (any.popcount(), all.map_or(0, RedWords::popcount))
             }
-            (None, BackAgg::Mask { min_w, max_w }) => {
-                if !any_zero_frame && self.back_and == BackAnd::SameAsOr {
-                    return (0, true);
-                }
-                let or_pop = popcount_slice(&self.back_agg_words[min_w..max_w]);
-                let and_pop = if any_zero_frame {
-                    0
-                } else {
-                    match self.back_and {
-                        BackAnd::Uninit | BackAnd::Empty => 0,
-                        BackAnd::SameAsOr => or_pop,
-                        BackAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                        } => popcount_slice(&self.back_and_words[am..ax]),
-                    }
-                };
-                (or_pop, and_pop)
-            }
-            (
-                Some(FrontEntry {
-                    or_bits:
-                        ExactRedBits::Mask {
-                            min_w: fm,
-                            max_w: fx,
-                            words: fw,
-                        },
-                    and_bits,
-                    ..
-                }),
-                BackAgg::Mask {
-                    min_w: bm,
-                    max_w: bx,
-                },
-            ) => {
-                let fm = *fm;
-                let fx = *fx;
-                let ov_lo = fm.max(bm);
-                let ov_hi = fx.min(bx);
+            (Some(front), Some(back)) => {
+                let ov_lo = front.from.max(back.from);
+                let ov_hi = front.to.min(back.to);
                 let or_pop = if ov_lo < ov_hi {
                     let mut sum = 0_u64;
-                    if fm < ov_lo {
-                        sum += popcount_slice(&fw[fm..ov_lo]);
-                    } else if bm < ov_lo {
-                        sum += popcount_slice(&self.back_agg_words[bm..ov_lo]);
+                    if front.from < ov_lo {
+                        sum += popcount_slice(&front.words[front.from..ov_lo]);
+                    } else if back.from < ov_lo {
+                        sum += popcount_slice(&back.words[back.from..ov_lo]);
                     }
-                    for (&a, &b) in fw[ov_lo..ov_hi]
+                    for (&a, &b) in front.words[ov_lo..ov_hi]
                         .iter()
-                        .zip(&self.back_agg_words[ov_lo..ov_hi])
+                        .zip(&back.words[ov_lo..ov_hi])
                     {
                         sum += u64::from((a | b).count_ones());
                     }
-                    if ov_hi < fx {
-                        sum += popcount_slice(&fw[ov_hi..fx]);
-                    } else if ov_hi < bx {
-                        sum += popcount_slice(&self.back_agg_words[ov_hi..bx]);
+                    if ov_hi < front.to {
+                        sum += popcount_slice(&front.words[ov_hi..front.to]);
+                    } else if ov_hi < back.to {
+                        sum += popcount_slice(&back.words[ov_hi..back.to]);
                     }
                     sum
                 } else {
-                    popcount_slice(&fw[fm..fx]) + popcount_slice(&self.back_agg_words[bm..bx])
+                    front.popcount() + back.popcount()
                 };
-                let and_pop = if any_zero_frame {
-                    0
-                } else {
-                    let fa = match and_bits {
-                        FrontAnd::Empty => None,
-                        FrontAnd::SameAsOr => Some((fm, fx, fw.as_slice())),
-                        FrontAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                            words: aw,
-                        } => Some((*am, *ax, aw.as_slice())),
-                    };
-                    let ba = match self.back_and {
-                        BackAnd::Uninit | BackAnd::Empty => None,
-                        BackAnd::SameAsOr => Some((bm, bx, self.back_agg_words.as_slice())),
-                        BackAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                        } => Some((am, ax, self.back_and_words.as_slice())),
-                    };
-                    if let (Some((fam, fax, faw)), Some((bam, bax, baw))) = (fa, ba) {
-                        let a_lo = fam.max(bam);
-                        let a_hi = fax.min(bax);
-                        if a_lo < a_hi {
-                            popcount_and_slice(&faw[a_lo..a_hi], &baw[a_lo..a_hi])
-                        } else {
-                            0
-                        }
+                let and_pop = if let (Some(front), Some(back)) = (front_all, back_all) {
+                    let from = front.from.max(back.from);
+                    let to = front.to.min(back.to);
+                    if from < to {
+                        popcount_and_slice(&front.words[from..to], &back.words[from..to])
                     } else {
                         0
                     }
+                } else {
+                    0
                 };
                 (or_pop, and_pop)
             }
@@ -3935,97 +3533,36 @@ impl LazyRedShare {
     /// after [`Self::compute_exact_union_ub`] returned `(_, true)`, pruning any tile whose
     /// temporal `TileRedSummary` union across `[window_from..=number]` proves no `RedShare`
     /// transition can occur inside that tile.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "combines front/back 1-bit red masks into 16x16 CoarseTiles with optional TileRedSummary UV pruning"
-    )]
     fn compute_exact_changing_coarse_tiles(
         &mut self,
         window_from: FrameNumber,
         number: FrameNumber,
     ) -> Option<CoarseTiles> {
-        type WordSpan<'a> = Option<(usize, usize, &'a [u64])>;
         let any_zero_frame = self.last_zero_red_frame >= window_from;
-        let front_top = self.front_masks.last();
-        let (f_or, f_and): (WordSpan<'_>, WordSpan<'_>) = match front_top {
-            None => (None, None),
-            Some(FrontEntry {
-                or_bits: ExactRedBits::Omitted,
-                ..
-            }) => return None,
-            Some(FrontEntry {
-                or_bits:
-                    ExactRedBits::Mask {
-                        min_w,
-                        max_w,
-                        words,
-                    },
-                and_bits,
-                ..
-            }) => {
-                let fa = if any_zero_frame {
-                    None
-                } else {
-                    match and_bits {
-                        FrontAnd::Empty => None,
-                        FrontAnd::SameAsOr => Some((*min_w, *max_w, words.as_slice())),
-                        FrontAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                            words: aw,
-                        } => Some((*am, *ax, aw.as_slice())),
-                    }
-                };
-                (Some((*min_w, *max_w, words.as_slice())), fa)
-            }
-        };
-        let (b_or, b_and): (WordSpan<'_>, WordSpan<'_>) = match self.back_agg {
-            BackAgg::Omitted => return None,
-            BackAgg::Empty => (None, None),
-            BackAgg::Mask { min_w, max_w } => {
-                let ba = if any_zero_frame {
-                    None
-                } else {
-                    match self.back_and {
-                        BackAnd::Uninit | BackAnd::Empty => None,
-                        BackAnd::SameAsOr => Some((min_w, max_w, self.back_agg_words.as_slice())),
-                        BackAnd::Mask {
-                            min_w: am,
-                            max_w: ax,
-                        } => Some((am, ax, self.back_and_words.as_slice())),
-                    }
-                };
-                (Some((min_w, max_w, self.back_agg_words.as_slice())), ba)
-            }
-        };
-        let (min_w, max_w) = match (f_or, b_or) {
-            (None, None) => (0, 0),
-            (Some((fm, fx, _)), None) => (fm, fx),
-            (None, Some((bm, bx, _))) => (bm, bx),
-            (Some((fm, fx, _)), Some((bm, bx, _))) => (fm.min(bm), fx.max(bx)),
-        };
-        let has_both = f_or.is_some() && b_or.is_some();
-        let read_w = |s: Option<(usize, usize, &[u64])>, w: usize| -> u64 {
-            match s {
-                Some((lo, hi, slice)) if w >= lo && w < hi => slice[w],
-                _ => 0,
-            }
-        };
         let mut tile_counts = core::mem::take(&mut self.scratch_tile_counts);
+        let Some([(front_any, front_all), (back_any, back_all)]) =
+            self.any_and_all_red(any_zero_frame)
+        else {
+            self.scratch_tile_counts = tile_counts;
+            return None;
+        };
+        let (min_w, max_w) = match (front_any, back_any) {
+            (None, None) => (0, 0),
+            (Some(one), None) | (None, Some(one)) => (one.from, one.to),
+            (Some(front), Some(back)) => (front.from.min(back.from), front.to.max(back.to)),
+        };
+        let has_both = front_any.is_some() && back_any.is_some();
+        let read_w = |words: Option<RedWords<'_>>, w: usize| words.map_or(0, |words| words.at(w));
         accumulate_tile_counts_from_word_fn(
             self.frame_size,
             min_w,
             max_w,
             |w| {
-                let or_w = read_w(f_or, w) | read_w(b_or, w);
-                let and_w = if any_zero_frame {
-                    0
-                } else if has_both {
-                    read_w(f_and, w) & read_w(b_and, w)
-                } else if f_or.is_some() {
-                    read_w(f_and, w)
+                let or_w = read_w(front_any, w) | read_w(back_any, w);
+                let and_w = if has_both {
+                    read_w(front_all, w) & read_w(back_all, w)
                 } else {
-                    read_w(b_and, w)
+                    read_w(front_all.or(back_all), w)
                 };
                 or_w & !and_w
             },
@@ -4132,116 +3669,30 @@ impl LazyRedShare {
                 return;
             }
         }
-        let fpx = frame_pixels(self.frame_size);
-        let frame_rgb_bytes = fpx.saturating_mul(3);
 
         let start_num = self.online_checked_up_to + 1;
         let mut checks_by_frame: Vec<(FrameNumber, Vec<CandidateCheck>)> = Vec::new();
         let mut new_checked_up_to = newest_num;
 
         for num in start_num..=newest_num {
-            let t_idx = (num - 1) as usize;
-            let w_from = self.window_from[t_idx];
-            let win_sum = self.cum_red[t_idx + 1] - self.cum_red[(w_from - 1) as usize];
-            let tight_ub = self.window_red_union_ub[t_idx];
-            let cum_now = self.cum_red[t_idx + 1];
-            let pts = self.timestamps[t_idx].pts;
-
-            #[cfg(test)]
-            let mut frame_had_cond_a = false;
-            #[cfg(test)]
-            let mut frame_had_cond_b = false;
-            #[cfg(test)]
-            let mut frame_needs_l1 = false;
-            let mut frame_checks: Vec<CandidateCheck> = Vec::new();
-
-            for (slot, c) in self.cohorts.iter().enumerate() {
-                let cohort_ub = c.tight_ub_at(t_idx, tight_ub);
-                let cond_a = c.exceeds_count(cohort_ub);
-                let merge_possible = c.settings.merge_interval.is_some()
-                    && c.merge_froms[t_idx] <= num.saturating_sub(2);
-                let cond_b = merge_possible && win_sum > 0 && c.exceeds_count(cum_now);
-                if cond_b {
-                    #[cfg(test)]
-                    {
-                        frame_had_cond_b = true;
-                    }
-                    self.online_max_uncertified = self.online_max_uncertified.max(num);
-                } else if cond_a {
-                    #[cfg(test)]
-                    {
-                        frame_had_cond_a = true;
-                    }
-                    let pass1_min = c
-                        .affected_rules
-                        .iter()
-                        .map(|&r_idx| rules[r_idx].kinds[1].counts.count_at_pts(pts))
-                        .min()
-                        .unwrap_or(0) as usize;
-                    if pass1_min >= c.settings.cap && self.all_rules_have_earlier_sync_at(slot, num)
-                    {
-                        continue;
-                    }
-                    let k_break = (pass1_min + 1).min(c.settings.cap);
-                    let check = CandidateCheck {
-                        number: num,
-                        w_from,
-                        cohort_slot: slot,
-                        k_break,
-                        tight_ub_exact: !c.is_windowed && self.window_red_union_exact[t_idx],
-                    };
-                    // Level-0.5: certify directly from exact 1-bit pairwise XOR DAG (zero RGB extraction).
-                    if self.is_certified_by_bit_dag(check) {
-                        continue;
-                    }
-                    if w_from < oldest_num {
-                        // Required window prefix was already evicted; leave `num..=newest_num`
-                        // for post-Pass-1 replay planning.
-                        new_checked_up_to = num - 1;
-                        break;
-                    }
-                    #[cfg(test)]
-                    {
-                        frame_needs_l1 = true;
-                    }
-                    frame_checks.push(check);
-                }
+            let found = self.candidates_of(rules, num, Some(oldest_num));
+            if found.uncertified {
+                self.online_max_uncertified = self.online_max_uncertified.max(num);
             }
-            if new_checked_up_to < num {
+            if found.evicted {
+                // Leave `num..=newest_num` for post-Pass-1 replay planning.
+                new_checked_up_to = num - 1;
                 break;
             }
-            #[cfg(test)]
-            if frame_had_cond_a {
-                self.stats.cand_f += 1;
-                if !frame_needs_l1 && !frame_had_cond_b {
-                    self.stats.bit_cert_f += 1;
-                }
-            }
-            if !frame_checks.is_empty() {
-                checks_by_frame.push((num, frame_checks));
+            if !found.checks.is_empty() {
+                checks_by_frame.push((num, found.checks));
             }
         }
 
         checks_by_frame
             .retain(|&(num, _)| num <= new_checked_up_to && num > self.online_max_uncertified);
         if !checks_by_frame.is_empty() {
-            let mut stretches: Vec<Level1Stretch> = Vec::new();
-            for (num, list) in checks_by_frame {
-                let f0 = self.window_from[(num - 1) as usize];
-                if let Some(prev) = stretches.last_mut()
-                    && f0 <= prev.last.saturating_add(LEVEL1_COALESCE_GAP)
-                {
-                    prev.last = num;
-                    prev.checks.extend(list);
-                } else {
-                    stretches.push(Level1Stretch {
-                        first: f0,
-                        last: num,
-                        checks: list,
-                        done: false,
-                    });
-                }
-            }
+            let stretches = self.coalesce(checks_by_frame);
             let use_bg = bands.thread_count() >= 4 && oldest_num > 1 && self.in_memory_l2.is_none();
             if !use_bg && self.bg_worker.is_some() {
                 self.join_bg_worker();
@@ -4250,16 +3701,7 @@ impl LazyRedShare {
                 if st.last <= self.online_max_uncertified {
                     continue;
                 }
-                let max_span = st
-                    .checks
-                    .iter()
-                    .map(|c| {
-                        let wf = self.window_from[(c.number - 1) as usize];
-                        u64::from(c.number.saturating_sub(wf) + 1)
-                    })
-                    .max()
-                    .unwrap_or(1);
-                if max_span.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES {
+                if self.needs_too_large_a_ring(&st) {
                     self.online_max_uncertified = self.online_max_uncertified.max(st.last);
                     continue;
                 }
@@ -4489,12 +3931,114 @@ impl LazyRedShare {
         }
     }
 
+    /// Checks the cohorts of one frame against Theorem 1 and the 1-bit pairwise XOR DAG, without
+    /// reading a pixel. `oldest` is the oldest frame still at hand, `None` if a replay delivers all
+    /// of them again.
+    fn candidates_of(
+        &mut self,
+        rules: &[RuleState],
+        number: FrameNumber,
+        oldest: Option<FrameNumber>,
+    ) -> FrameCandidates {
+        let t_idx = (number - 1) as usize;
+        let w_from = self.window_from[t_idx];
+        let win_sum = self.cum_red[t_idx + 1] - self.cum_red[(w_from - 1) as usize];
+        let tight_ub = self.window_red_union_ub[t_idx];
+        let cum_now = self.cum_red[t_idx + 1];
+        let pts = self.timestamps[t_idx].pts;
+        let mut found = FrameCandidates::default();
+        #[cfg(test)]
+        let mut frame_had_cond_a = false;
+
+        for (slot, c) in self.cohorts.iter().enumerate() {
+            let merge_possible = c.settings.merge_interval.is_some()
+                && c.merge_froms[t_idx] <= number.saturating_sub(2);
+            if merge_possible && win_sum > 0 && c.exceeds_count(cum_now) {
+                found.uncertified = true;
+            } else if c.exceeds_count(c.tight_ub_at(t_idx, tight_ub)) {
+                #[cfg(test)]
+                {
+                    frame_had_cond_a = true;
+                }
+                let pass1_min = c
+                    .affected_rules
+                    .iter()
+                    .map(|&r_idx| rules[r_idx].kinds[1].counts.count_at_pts(pts))
+                    .min()
+                    .unwrap_or(0) as usize;
+                if pass1_min >= c.settings.cap && self.all_rules_have_earlier_sync_at(slot, number)
+                {
+                    continue;
+                }
+                let check = CandidateCheck {
+                    number,
+                    w_from,
+                    cohort_slot: slot,
+                    k_break: (pass1_min + 1).min(c.settings.cap),
+                    tight_ub_exact: !c.is_windowed && self.window_red_union_exact[t_idx],
+                };
+                if self.is_certified_by_bit_dag(check) {
+                    continue;
+                }
+                if oldest.is_some_and(|oldest| w_from < oldest) {
+                    found.evicted = true;
+                    return found;
+                }
+                found.checks.push(check);
+            }
+        }
+        #[cfg(test)]
+        if frame_had_cond_a {
+            self.stats.cand_f += 1;
+            if found.checks.is_empty() && !found.uncertified {
+                self.stats.bit_cert_f += 1;
+            }
+        }
+        found
+    }
+
+    /// Joins candidate frames into Level 1 stretches `[window_from(S)..=E]`.
+    fn coalesce(
+        &self,
+        checks_by_frame: Vec<(FrameNumber, Vec<CandidateCheck>)>,
+    ) -> Vec<Level1Stretch> {
+        let mut stretches: Vec<Level1Stretch> = Vec::new();
+        for (num, list) in checks_by_frame {
+            let first = self.window_from[(num - 1) as usize];
+            if let Some(prev) = stretches.last_mut()
+                && first <= prev.last.saturating_add(LEVEL1_COALESCE_GAP)
+            {
+                prev.last = num;
+                prev.checks.extend(list);
+            } else {
+                stretches.push(Level1Stretch {
+                    first,
+                    last: num,
+                    checks: list,
+                    done: false,
+                });
+            }
+        }
+        stretches
+    }
+
+    /// Whether the longest window of a stretch needs more than [`MAX_CERT_RING_BYTES`].
+    fn needs_too_large_a_ring(&self, stretch: &Level1Stretch) -> bool {
+        let longest = stretch
+            .checks
+            .iter()
+            .map(|c| {
+                let from = self.window_from[(c.number - 1) as usize];
+                u64::from(c.number.saturating_sub(from) + 1)
+            })
+            .max()
+            .unwrap_or(1);
+        let frame_rgb_bytes = frame_pixels(self.frame_size).saturating_mul(3);
+        longest.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES
+    }
+
     /// Evaluates Theorem 1 + Level-0.5 bit-DAG on the completed Pass-1 metadata and transitions
     /// from `Collecting` to `Settled`, `Level1`, or `Level2`. Idempotent once planned.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "evaluates Theorem 1 and Level-0.5 across all deferred cohorts, coalesces Level 1 stretches, and caps ring memory"
-    )]
     pub(super) fn ensure_planned(
         &mut self,
         rules: &mut [RuleState],
@@ -4515,134 +4059,30 @@ impl LazyRedShare {
             self.phase = LazyPhase::Settled;
             return;
         }
-        let fpx = frame_pixels(self.frame_size);
         let mut max_uncertified: FrameNumber = self.online_max_uncertified;
         let mut checks_by_frame: Vec<(FrameNumber, Vec<CandidateCheck>)> = Vec::new();
-        let start_idx = self.online_checked_up_to as usize;
-        for t_idx in start_idx..n {
-            let number = u32::try_from(t_idx + 1).expect("frame count fits u32");
-            let w_from = self.window_from[t_idx];
-            let win_sum = self.cum_red[t_idx + 1] - self.cum_red[(w_from - 1) as usize];
-            let tight_ub = self.window_red_union_ub[t_idx];
-            let cum_now = self.cum_red[t_idx + 1];
-            let pts = self.timestamps[t_idx].pts;
-
-            #[cfg(test)]
-            let mut frame_had_cond_a = false;
-            #[cfg(test)]
-            let mut frame_had_cond_b = false;
-            #[cfg(test)]
-            let mut frame_needs_l1 = false;
-            let mut frame_checks: Vec<CandidateCheck> = Vec::new();
-
-            for (slot, c) in self.cohorts.iter().enumerate() {
-                let cohort_ub = c.tight_ub_at(t_idx, tight_ub);
-                let cond_a = c.exceeds_count(cohort_ub);
-                let merge_possible = c.settings.merge_interval.is_some()
-                    && c.merge_froms[t_idx] <= number.saturating_sub(2);
-                let cond_b = merge_possible && win_sum > 0 && c.exceeds_count(cum_now);
-                if cond_b {
-                    #[cfg(test)]
-                    {
-                        frame_had_cond_b = true;
-                    }
-                    max_uncertified = max_uncertified.max(number);
-                } else if cond_a {
-                    #[cfg(test)]
-                    {
-                        frame_had_cond_a = true;
-                    }
-                    let pass1_min = c
-                        .affected_rules
-                        .iter()
-                        .map(|&r_idx| rules[r_idx].kinds[1].counts.count_at_pts(pts))
-                        .min()
-                        .unwrap_or(0) as usize;
-                    if pass1_min >= c.settings.cap
-                        && self.all_rules_have_earlier_sync_at(slot, number)
-                    {
-                        continue;
-                    }
-                    let k_break = (pass1_min + 1).min(c.settings.cap);
-                    let check = CandidateCheck {
-                        number,
-                        w_from,
-                        cohort_slot: slot,
-                        k_break,
-                        tight_ub_exact: !c.is_windowed && self.window_red_union_exact[t_idx],
-                    };
-                    if self.is_certified_by_bit_dag(check) {
-                        continue;
-                    }
-                    #[cfg(test)]
-                    {
-                        frame_needs_l1 = true;
-                    }
-                    frame_checks.push(check);
-                }
+        let last = u32::try_from(n).expect("frame count fits u32");
+        for number in self.online_checked_up_to + 1..=last {
+            let found = self.candidates_of(rules, number, None);
+            if found.uncertified {
+                max_uncertified = max_uncertified.max(number);
             }
-            #[cfg(test)]
-            if frame_had_cond_a {
-                self.stats.cand_f += 1;
-                if !frame_needs_l1 && !frame_had_cond_b {
-                    self.stats.bit_cert_f += 1;
-                }
-            }
-            if !frame_checks.is_empty() {
-                checks_by_frame.push((number, frame_checks));
+            if !found.checks.is_empty() {
+                checks_by_frame.push((number, found.checks));
             }
         }
 
         // Any candidate frame <= max_uncertified will already be evaluated exactly by Level 2.
         checks_by_frame.retain(|&(num, _)| num > max_uncertified);
 
-        if checks_by_frame.is_empty() {
-            if max_uncertified == 0 {
-                self.apply_local_exact_results(rules, red_cohorts, gate);
-                self.phase = LazyPhase::Settled;
-            } else {
-                self.phase = LazyPhase::Level2 {
-                    max_frame: max_uncertified,
-                    seq_runner: None,
-                };
-            }
-            return;
-        }
-
         // Coalesce candidate frames into Level 1 stretches `[window_from(S)..=E]`.
-        let mut stretches: Vec<Level1Stretch> = Vec::new();
-        for (num, list) in checks_by_frame {
-            let f0 = self.window_from[(num - 1) as usize];
-            if let Some(prev) = stretches.last_mut()
-                && f0 <= prev.last.saturating_add(LEVEL1_COALESCE_GAP)
-            {
-                prev.last = num;
-                prev.checks.extend(list);
-            } else {
-                stretches.push(Level1Stretch {
-                    first: f0,
-                    last: num,
-                    checks: list,
-                    done: false,
-                });
-            }
-        }
+        let stretches = self.coalesce(checks_by_frame);
 
         // Verify each Level 1 stretch's sliding window fits inside MAX_CERT_RING_BYTES.
         // Any stretch whose window exceeds the budget falls back directly to Level 2.
-        let frame_rgb_bytes = fpx.saturating_mul(3);
         let mut kept_stretches: Vec<Level1Stretch> = Vec::with_capacity(stretches.len());
         for st in stretches {
-            let max_span = st
-                .checks
-                .iter()
-                .map(|c| {
-                    let wf = self.window_from[(c.number - 1) as usize];
-                    u64::from(c.number.saturating_sub(wf) + 1)
-                })
-                .max()
-                .unwrap_or(1);
-            if max_span.saturating_mul(frame_rgb_bytes) > MAX_CERT_RING_BYTES {
+            if self.needs_too_large_a_ring(&st) {
                 max_uncertified = max_uncertified.max(st.last);
             } else {
                 kept_stretches.push(st);
@@ -5473,53 +4913,13 @@ enum L15FrameSource<'a> {
 
 impl<'a> L15FrameSource<'a> {
     fn from_frame(frame: &'a Frame) -> Option<Self> {
-        let format = frame.format();
-        if format.bit_depth.bits() != 8 {
-            return None;
+        if let Pixels::PackedRgb(samples) = frame.pixels() {
+            return (frame.format().bit_depth.bits() == 8).then_some(Self::PackedRgb8(samples));
         }
-        let width = frame.width();
-        let height = frame.height();
-        match frame.pixels() {
-            Pixels::PackedRgb(samples) => Some(Self::PackedRgb8(samples.as_slice())),
-            Pixels::PlanarYCbCr8 {
-                subsampling,
-                y,
-                cb,
-                cr,
-            } => {
-                let table =
-                    SparseTable8::for_matrix_range(format.colour.matrix, format.colour.range)?;
-                let (chroma_width, _) = subsampling.chroma_size(width, height);
-                Some(Self::YCbCr8(YCbCr8View {
-                    width,
-                    chroma_width,
-                    h_shift: subsampling.horizontal_shift(),
-                    v_shift: subsampling.vertical_shift(),
-                    table,
-                    y,
-                    cb,
-                    cr,
-                }))
-            }
-            Pixels::PlanarYCbCr {
-                subsampling,
-                y,
-                cb,
-                cr,
-            } => {
-                let table =
-                    SparseTable8::for_matrix_range(format.colour.matrix, format.colour.range)?;
-                let (chroma_width, _) = subsampling.chroma_size(width, height);
-                Some(Self::YCbCr16(YCbCr16View {
-                    chroma_width,
-                    h_shift: subsampling.horizontal_shift(),
-                    v_shift: subsampling.vertical_shift(),
-                    table,
-                    y,
-                    cb,
-                    cr,
-                }))
-            }
+        match PixelSource::of_planar(frame)? {
+            PixelSource::YCbCr8(view) => Some(Self::YCbCr8(view)),
+            PixelSource::YCbCr16(view) => Some(Self::YCbCr16(view)),
+            PixelSource::SoaRgb { .. } => None,
         }
     }
 
@@ -5972,7 +5372,6 @@ fn run_level15_check_with(
     let use_bt709_fifth = photometer.primaries() == crate::colour::Primaries::Bt709
         && distance.numerator == 1
         && distance.denominator == 5;
-    let use_bt709_fifth_fast = use_bt709_fifth && table_256[255] < (1_u32 << 24);
     let uvd_lut = cert.uvd_lut.as_deref();
     let can_collect_exact =
         allow_local_exact && cohort.settings.merge_interval.is_none() && span <= 64;
@@ -6027,37 +5426,26 @@ fn run_level15_check_with(
             let mut valley_stack: Vec<(FrameNumber, [u8; 3])> = Vec::with_capacity(16);
 
             let is_far_fn = |a: [u8; 3], b: [u8; 3], cache: &mut BeyondCache| -> bool {
-                if let Some(lut) = uvd_lut {
-                    let uvd_a = lut.uvd32(a);
-                    let uvd_b = lut.uvd32(b);
-                    match bt709_fifth_fast_pair_uvd(uvd_a, uvd_b) {
-                        Some(sep) => sep,
-                        None => red::is_far_pair_8(photometer, table_256, distance, a, b, cache),
+                uvd_lut
+                    .and_then(|lut| bt709_fifth_fast_pair_uvd(lut.uvd32(a), lut.uvd32(b)))
+                    .unwrap_or_else(|| {
+                        red::is_far_pair_8(photometer, table_256, distance, a, b, cache)
+                    })
+            };
+            // Drops the origins whose share `rgb` reaches or passes.
+            let drop_passed = |origins: &mut Vec<(FrameNumber, [u8; 3])>, rgb, kept| {
+                while let Some(&(_, top_rgb)) = origins.last() {
+                    if compare_rgb8_shares(top_rgb, rgb, table_256) == kept {
+                        break;
                     }
-                } else if use_bt709_fifth_fast {
-                    let uvd_a = bt709_uvd32_from_lin(
-                        table_256[usize::from(a[0])],
-                        table_256[usize::from(a[1])],
-                        table_256[usize::from(a[2])],
-                    );
-                    let uvd_b = bt709_uvd32_from_lin(
-                        table_256[usize::from(b[0])],
-                        table_256[usize::from(b[1])],
-                        table_256[usize::from(b[2])],
-                    );
-                    match bt709_fifth_fast_pair_uvd(uvd_a, uvd_b) {
-                        Some(sep) => sep,
-                        None => red::is_far_pair_8(photometer, table_256, distance, a, b, cache),
-                    }
-                } else {
-                    red::is_far_pair_8(photometer, table_256, distance, a, b, cache)
+                    origins.pop();
                 }
             };
             let within_fifth_non_red = |rgb: [u8; 3]| -> bool {
                 if !use_bt709_fifth || rgb[0] <= rgb[1] || rgb[0] <= rgb[2] {
                     return false;
                 }
-                if use_bt709_fifth_fast {
+                if uvd_lut.is_some() {
                     bt709_within_fifth_of_saturated_red_from_lin(
                         table_256[usize::from(rgb[0])],
                         table_256[usize::from(rgb[1])],
@@ -6172,6 +5560,117 @@ fn run_level15_check_with(
                         }
                     }
 
+                    // Theorem 1: Sound monotone-stack superset over `[w_from..=T]`, switching
+                    // immediately to exact `ShareExtrema` if zero-light is hit in `[w_from..=T]`.
+                    // Pushes `prev_rgb` only when the colour changes, so every changed frame is decoded
+                    // once (zero lookahead reads). Like `ShareExtrema`, it dates an origin by the last
+                    // frame that showed the colour. Areas that turn together can have held their
+                    // colours for different times, so only that date is the same for all of them.
+                    if exact_start.is_none() {
+                        peak_stack.clear();
+                        valley_stack.clear();
+                        let mut prev_rgb = sources_ref[w_off].rgb8(i, row, col);
+                        let mut prev_red =
+                            ring_win_red_ref[0].is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0);
+                        let mut prev_valid_origin = false;
+                        if is_zero_light_rgb8(prev_rgb, table_256) {
+                            exact_start = Some((w_off, ShareExtrema::with_continuous_from(w_from)));
+                        } else if in_chg {
+                            prev_valid_origin = prev_red
+                                || ring_win_fnr_ref[0].map_or_else(
+                                    || !within_fifth_non_red(prev_rgb),
+                                    |b| ((b[w_idx] >> bit) & 1) != 0,
+                                );
+                        }
+                        for d_off in 1..=span {
+                            if exact_start.is_some() {
+                                break;
+                            }
+                            let idx = w_off + d_off;
+                            if sources_ref[idx].raw_eq(sources_ref[idx - 1], i, row, col) {
+                                continue;
+                            }
+                            let cur_rgb = sources_ref[idx].rgb8(i, row, col);
+                            if cur_rgb == prev_rgb {
+                                continue;
+                            }
+                            let cur_num = w_from + d_off as u32;
+                            let cur_red = ring_win_red_ref[d_off]
+                                .is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0);
+                            // `prev_rgb != cur_rgb`: push `prev_rgb` onto peak/valley stack before
+                            // evaluating `cur_rgb` as a destination.
+                            if prev_valid_origin {
+                                if prev_red {
+                                    drop_passed(
+                                        &mut peak_stack,
+                                        prev_rgb,
+                                        core::cmp::Ordering::Greater,
+                                    );
+                                    peak_stack.push((cur_num - 1, prev_rgb));
+                                } else {
+                                    drop_passed(
+                                        &mut valley_stack,
+                                        prev_rgb,
+                                        core::cmp::Ordering::Less,
+                                    );
+                                    valley_stack.push((cur_num - 1, prev_rgb));
+                                }
+                            }
+
+                            if is_zero_light_rgb8(cur_rgb, table_256) {
+                                exact_start =
+                                    Some((idx, ShareExtrema::with_continuous_from(cur_num)));
+                                break;
+                            }
+
+                            drop_passed(&mut peak_stack, cur_rgb, core::cmp::Ordering::Greater);
+                            drop_passed(&mut valley_stack, cur_rgb, core::cmp::Ordering::Less);
+                            let cur_far_non_red = !cur_red
+                                && ring_win_fnr_ref[d_off].map_or_else(
+                                    || !within_fifth_non_red(cur_rgb),
+                                    |b| ((b[w_idx] >> bit) & 1) != 0,
+                                );
+                            let d_qual = d_has_qual_ref[d_off];
+                            let turn = if cur_red {
+                                Some((&mut valley_stack, 0_u8))
+                            } else if cur_far_non_red {
+                                Some((&mut peak_stack, 1))
+                            } else {
+                                None
+                            };
+                            if let Some((origins, dir_u)) = turn {
+                                any_uncertain = true;
+                                if do_adm {
+                                    adm_px[usize::from(dir_u)][d_off].push(i as u32);
+                                }
+                                if in_chg && d_qual && !origins.is_empty() {
+                                    let row_off = d_off * stride;
+                                    origins.retain(|&(o_num, o_rgb)| {
+                                        let o_off = (o_num - w_from) as usize;
+                                        if pair_id_ref[row_off + o_off] == u16::MAX {
+                                            return true;
+                                        }
+                                        if is_far_fn(o_rgb, cur_rgb, &mut cache) {
+                                            cand_events.push((
+                                                i as u32,
+                                                d_off as u8,
+                                                o_off as u8,
+                                                dir_u,
+                                            ));
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    });
+                                }
+                            }
+                            prev_rgb = cur_rgb;
+                            prev_red = cur_red;
+                            prev_valid_origin = in_chg && (cur_red || cur_far_non_red);
+                        }
+                    }
+
+                    // From an exact state on every change is walked as `ShareExtrema` dates it.
                     if let Some((start_idx, mut st)) = exact_start {
                         let mut prev_rgb = sources_ref[start_idx].rgb8(i, row, col);
                         for idx in (start_idx + 1)..=t_off {
@@ -6221,179 +5720,6 @@ fn run_level15_check_with(
                                 prev_rgb = cur_rgb;
                             }
                         }
-                        continue;
-                    }
-
-                    // Theorem 1: Sound monotone-stack superset over `[w_from..=T]`, switching
-                    // immediately to exact `ShareExtrema` if zero-light is hit in `[w_from..=T]`.
-                    // Pushes `prev_rgb` only when the colour changes, so every changed frame is decoded
-                    // once (zero lookahead reads). Like `ShareExtrema`, it dates an origin by the last
-                    // frame that showed the colour. Areas that turn together can have held their
-                    // colours for different times, so only that date is the same for all of them.
-                    peak_stack.clear();
-                    valley_stack.clear();
-                    let mut exact_mid: Option<ShareExtrema> = None;
-                    let mut prev_rgb = sources_ref[w_off].rgb8(i, row, col);
-                    let mut prev_red =
-                        ring_win_red_ref[0].is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0);
-                    let mut prev_valid_origin = false;
-                    if is_zero_light_rgb8(prev_rgb, table_256) {
-                        exact_mid = Some(ShareExtrema::with_continuous_from(w_from));
-                    } else if in_chg {
-                        prev_valid_origin = prev_red
-                            || ring_win_fnr_ref[0].map_or_else(
-                                || !within_fifth_non_red(prev_rgb),
-                                |b| ((b[w_idx] >> bit) & 1) != 0,
-                            );
-                    }
-                    for d_off in 1..=span {
-                        let idx = w_off + d_off;
-                        if sources_ref[idx].raw_eq(sources_ref[idx - 1], i, row, col) {
-                            continue;
-                        }
-                        let cur_rgb = sources_ref[idx].rgb8(i, row, col);
-                        if cur_rgb == prev_rgb {
-                            continue;
-                        }
-                        let cur_num = w_from + d_off as u32;
-                        let cur_red =
-                            ring_win_red_ref[d_off].is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0);
-                        if let Some(st) = exact_mid.as_mut() {
-                            if let Some(dir) = st.advance_own8_cached(
-                                prev_rgb, cur_rgb, cur_red, cur_num, photometer, table_256,
-                                distance, &mut cache,
-                            ) {
-                                let dir_u = usize::from(dir == Direction::Falling);
-                                if do_adm {
-                                    adm_px[dir_u][d_off].push(i as u32);
-                                }
-                                let orig = st.origin_frame();
-                                if collect_exact && !any_uncertain {
-                                    exact_events[d_off].push(SparseRedEvent {
-                                        pixel: i,
-                                        direction: dir,
-                                        origin_frame: orig,
-                                        continuous_from: st.continuous_from(),
-                                    });
-                                }
-                                if in_chg && orig >= w_from {
-                                    let o_off = (orig - w_from) as usize;
-                                    if pair_id_ref[d_off * stride + o_off] != u16::MAX {
-                                        cand_events.push((
-                                            i as u32,
-                                            d_off as u8,
-                                            o_off as u8,
-                                            dir_u as u8,
-                                        ));
-                                    }
-                                }
-                            }
-                            prev_rgb = cur_rgb;
-                            continue;
-                        }
-
-                        // `prev_rgb != cur_rgb`: push `prev_rgb` onto peak/valley stack before
-                        // evaluating `cur_rgb` as a destination.
-                        if prev_valid_origin {
-                            if prev_red {
-                                while let Some(&(_, top_rgb)) = peak_stack.last() {
-                                    if compare_rgb8_shares(top_rgb, prev_rgb, table_256)
-                                        == core::cmp::Ordering::Greater
-                                    {
-                                        break;
-                                    }
-                                    peak_stack.pop();
-                                }
-                                peak_stack.push((cur_num - 1, prev_rgb));
-                            } else {
-                                while let Some(&(_, top_rgb)) = valley_stack.last() {
-                                    if compare_rgb8_shares(top_rgb, prev_rgb, table_256)
-                                        == core::cmp::Ordering::Less
-                                    {
-                                        break;
-                                    }
-                                    valley_stack.pop();
-                                }
-                                valley_stack.push((cur_num - 1, prev_rgb));
-                            }
-                        }
-
-                        if is_zero_light_rgb8(cur_rgb, table_256) {
-                            exact_mid = Some(ShareExtrema::with_continuous_from(cur_num));
-                            peak_stack.clear();
-                            valley_stack.clear();
-                            prev_rgb = cur_rgb;
-                            prev_red = false;
-                            prev_valid_origin = false;
-                            continue;
-                        }
-
-                        while let Some(&(_, top_rgb)) = peak_stack.last() {
-                            if compare_rgb8_shares(top_rgb, cur_rgb, table_256)
-                                == core::cmp::Ordering::Greater
-                            {
-                                break;
-                            }
-                            peak_stack.pop();
-                        }
-                        while let Some(&(_, top_rgb)) = valley_stack.last() {
-                            if compare_rgb8_shares(top_rgb, cur_rgb, table_256)
-                                == core::cmp::Ordering::Less
-                            {
-                                break;
-                            }
-                            valley_stack.pop();
-                        }
-                        let cur_far_non_red = !cur_red
-                            && ring_win_fnr_ref[d_off].map_or_else(
-                                || !within_fifth_non_red(cur_rgb),
-                                |b| ((b[w_idx] >> bit) & 1) != 0,
-                            );
-                        let d_qual = d_has_qual_ref[d_off];
-                        if cur_red {
-                            any_uncertain = true;
-                            if do_adm {
-                                adm_px[0][d_off].push(i as u32);
-                            }
-                            if in_chg && d_qual && !valley_stack.is_empty() {
-                                let row_off = d_off * stride;
-                                valley_stack.retain(|&(o_num, o_rgb)| {
-                                    let o_off = (o_num - w_from) as usize;
-                                    if pair_id_ref[row_off + o_off] == u16::MAX {
-                                        return true;
-                                    }
-                                    if is_far_fn(o_rgb, cur_rgb, &mut cache) {
-                                        cand_events.push((i as u32, d_off as u8, o_off as u8, 0));
-                                        false
-                                    } else {
-                                        true
-                                    }
-                                });
-                            }
-                        } else if cur_far_non_red {
-                            any_uncertain = true;
-                            if do_adm {
-                                adm_px[1][d_off].push(i as u32);
-                            }
-                            if in_chg && d_qual && !peak_stack.is_empty() {
-                                let row_off = d_off * stride;
-                                peak_stack.retain(|&(o_num, o_rgb)| {
-                                    let o_off = (o_num - w_from) as usize;
-                                    if pair_id_ref[row_off + o_off] == u16::MAX {
-                                        return true;
-                                    }
-                                    if is_far_fn(o_rgb, cur_rgb, &mut cache) {
-                                        cand_events.push((i as u32, d_off as u8, o_off as u8, 1));
-                                        false
-                                    } else {
-                                        true
-                                    }
-                                });
-                            }
-                        }
-                        prev_rgb = cur_rgb;
-                        prev_red = cur_red;
-                        prev_valid_origin = in_chg && (cur_red || cur_far_non_red);
                     }
                 }
             }
@@ -6879,6 +6205,22 @@ impl SparseTable8 {
         ]
     }
 
+    /// The colour of `now` if it differs from the one of `before`.
+    #[inline]
+    fn rgb8_if_changed(&self, now: (u8, u8, u8), before: (u8, u8, u8)) -> Option<[u8; 3]> {
+        if now == before {
+            return None;
+        }
+        let offsets = self.chroma_offsets(now.1, now.2);
+        let offsets_before = if (now.1, now.2) == (before.1, before.2) {
+            offsets
+        } else {
+            self.chroma_offsets(before.1, before.2)
+        };
+        let rgb = Self::add_luma8(now.0, offsets);
+        (rgb != Self::add_luma8(before.0, offsets_before)).then_some(rgb)
+    }
+
     #[inline]
     fn ycbcr_to_rgb8(&self, luma: u8, cb: u8, cr: u8) -> [u8; 3] {
         Self::add_luma8(luma, self.chroma_offsets(cb, cr))
@@ -6952,7 +6294,56 @@ enum PixelSource<'a> {
     YCbCr16(YCbCr16View<'a>),
 }
 
-impl PixelSource<'_> {
+impl<'a> PixelSource<'a> {
+    /// The planes of an 8-bit `Y'CbCr` frame whose matrix the table decodes, `None` for any other.
+    fn of_planar(frame: &'a Frame) -> Option<Self> {
+        let format = frame.format();
+        if format.bit_depth.bits() != 8 {
+            return None;
+        }
+        let table = SparseTable8::for_matrix_range(format.colour.matrix, format.colour.range)?;
+        let width = frame.width();
+        let height = frame.height();
+        match frame.pixels() {
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y,
+                cb,
+                cr,
+            } => {
+                let (chroma_width, _) = subsampling.chroma_size(width, height);
+                Some(Self::YCbCr8(YCbCr8View {
+                    width,
+                    chroma_width,
+                    h_shift: subsampling.horizontal_shift(),
+                    v_shift: subsampling.vertical_shift(),
+                    table,
+                    y,
+                    cb,
+                    cr,
+                }))
+            }
+            Pixels::PlanarYCbCr {
+                subsampling,
+                y,
+                cb,
+                cr,
+            } => {
+                let (chroma_width, _) = subsampling.chroma_size(width, height);
+                Some(Self::YCbCr16(YCbCr16View {
+                    chroma_width,
+                    h_shift: subsampling.horizontal_shift(),
+                    v_shift: subsampling.vertical_shift(),
+                    table,
+                    y,
+                    cb,
+                    cr,
+                }))
+            }
+            Pixels::PackedRgb(_) => None,
+        }
+    }
+
     #[inline]
     fn rgb8(self, i: usize, row: usize, col: usize) -> [u8; 3] {
         match self {
@@ -7011,38 +6402,12 @@ impl PixelSource<'_> {
                     Some([cr, cg, cb])
                 }
             }
-            (Self::YCbCr8(c), Self::YCbCr8(p)) if core::ptr::eq(c.table, p.table) => {
-                let (cy, ccb, ccr) = c.ycbcr_at(i, row, col);
-                let (py, pcb, pcr) = p.ycbcr_at(i, row, col);
-                if cy == py && ccb == pcb && ccr == pcr {
-                    return None;
-                }
-                if ccb == pcb && ccr == pcr {
-                    let off = c.table.chroma_offsets(ccb, ccr);
-                    let crgb = SparseTable8::add_luma8(cy, off);
-                    let prgb = SparseTable8::add_luma8(py, off);
-                    return (crgb != prgb).then_some(crgb);
-                }
-                let crgb = c.table.ycbcr_to_rgb8(cy, ccb, ccr);
-                let prgb = p.table.ycbcr_to_rgb8(py, pcb, pcr);
-                (crgb != prgb).then_some(crgb)
-            }
-            (Self::YCbCr16(c), Self::YCbCr16(p)) if core::ptr::eq(c.table, p.table) => {
-                let (cy, ccb, ccr) = c.ycbcr_at(i, row, col);
-                let (py, pcb, pcr) = p.ycbcr_at(i, row, col);
-                if cy == py && ccb == pcb && ccr == pcr {
-                    return None;
-                }
-                if ccb == pcb && ccr == pcr {
-                    let off = c.table.chroma_offsets(ccb, ccr);
-                    let crgb = SparseTable8::add_luma8(cy, off);
-                    let prgb = SparseTable8::add_luma8(py, off);
-                    return (crgb != prgb).then_some(crgb);
-                }
-                let crgb = c.table.ycbcr_to_rgb8(cy, ccb, ccr);
-                let prgb = p.table.ycbcr_to_rgb8(py, pcb, pcr);
-                (crgb != prgb).then_some(crgb)
-            }
+            (Self::YCbCr8(c), Self::YCbCr8(p)) if core::ptr::eq(c.table, p.table) => c
+                .table
+                .rgb8_if_changed(c.ycbcr_at(i, row, col), p.ycbcr_at(i, row, col)),
+            (Self::YCbCr16(c), Self::YCbCr16(p)) if core::ptr::eq(c.table, p.table) => c
+                .table
+                .rgb8_if_changed(c.ycbcr_at(i, row, col), p.ycbcr_at(i, row, col)),
             _ => {
                 let crgb = self.rgb8(i, row, col);
                 let prgb = prev.rgb8(i, row, col);
@@ -7109,6 +6474,32 @@ fn compute_min_red_cr(table: &SparseTable8, table_256: &[u32; 256]) -> u8 {
     u8::MAX
 }
 
+/// Writes `bit(i, row, col)` of every pixel into the mask words from `w0` on, for any frame width.
+#[inline]
+fn pack_pixels(
+    words: &mut [u64],
+    w0: usize,
+    width: usize,
+    pixels: usize,
+    bit: impl Fn(usize, usize, usize) -> bool,
+) {
+    let mut row = w0 * 64 / width;
+    let mut col = w0 * 64 % width;
+    for (w, dst) in (w0..).zip(words) {
+        let base = w * 64;
+        let mut word = 0_u64;
+        for place in 0..(pixels - base).min(64) {
+            word |= u64::from(bit(base + place, row, col)) << place;
+            col += 1;
+            if col == width {
+                col = 0;
+                row += 1;
+            }
+        }
+        *dst = word;
+    }
+}
+
 /// Packs exact 1-bit saturated-red bitmask directly from an 8-bit weighted planar `Y'CbCr` frame
 /// without allocating or writing full-frame `SoA` RGB8 planes, using a 1-byte `Cr < min_red_cr`
 /// quick-reject that skips >90% of pixels. Returns `(red_popcount, min_w, max_w)`.
@@ -7135,11 +6526,46 @@ fn pack_red_bits_from_sparse_ycbcr(
     red_bits_out.resize(words, 0);
     let max_gb = red::compute_max_gb_for_red(table_256);
 
+    // The offsets of a chroma pair that some luma can turn into saturated red.
+    let can_be_red = |cb: u8, cr: u8| {
+        let offsets = (cr >= min_red_cr).then(|| table.chroma_offsets(cb, cr))?;
+        (offsets[0] > offsets[1] && offsets[0] > offsets[2]).then_some(offsets)
+    };
+    let is_red = |luma: u8, offsets: [i16; 3]| {
+        is_red_rgb8(SparseTable8::add_luma8(luma, offsets), max_gb, table_256)
+    };
     let pack_chunk = |w0: usize, red_chunk: &mut [u64]| -> (u64, usize, usize) {
-        let mut pop = 0_u64;
-        let mut min_w = usize::MAX;
-        let mut max_w = 0_usize;
         match frame.pixels() {
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y,
+                cb,
+                cr,
+            } if width.is_multiple_of(64) => {
+                let (chroma_width, _) = subsampling.chroma_size(width, height);
+                let h_shift = subsampling.horizontal_shift();
+                let v_shift = subsampling.vertical_shift();
+                let words_per_row = width / 64;
+                for (w, dst) in (w0..).zip(red_chunk.iter_mut()) {
+                    let row = w / words_per_row;
+                    let x0 = w % words_per_row * 64;
+                    let luma = &y[row * width + x0..][..64];
+                    let chroma = (row >> v_shift) * chroma_width + (x0 >> h_shift);
+                    let blue = &cb[chroma..][..64 >> h_shift];
+                    let red = &cr[chroma..][..64 >> h_shift];
+                    let mut red_w = 0_u64;
+                    for (place, (&blue, &red)) in blue.iter().zip(red).enumerate() {
+                        let Some(offsets) = can_be_red(blue, red) else {
+                            continue;
+                        };
+                        let first = place << h_shift;
+                        for (bit, &luma) in (first..).zip(&luma[first..first + (1 << h_shift)]) {
+                            red_w |= u64::from(is_red(luma, offsets)) << bit;
+                        }
+                    }
+                    *dst = red_w;
+                }
+            }
             Pixels::PlanarYCbCr8 {
                 subsampling,
                 y,
@@ -7149,136 +6575,10 @@ fn pack_red_bits_from_sparse_ycbcr(
                 let (chroma_width, _) = subsampling.chroma_size(width, height);
                 let h_shift = subsampling.horizontal_shift();
                 let v_shift = subsampling.vertical_shift();
-                if width.is_multiple_of(64) {
-                    let words_per_row = width / 64;
-                    let mut row = w0 / words_per_row;
-                    let mut col_w = w0 % words_per_row;
-                    for (local_i, dst) in red_chunk.iter_mut().enumerate() {
-                        let y_row = &y[row * width..][..width];
-                        let crow = (row >> v_shift) * chroma_width;
-                        let blue_row = &cb[crow..][..chroma_width];
-                        let red_row = &cr[crow..][..chroma_width];
-                        let x0 = col_w * 64;
-                        let mut red_w = 0_u64;
-                        if h_shift == 1 {
-                            let cx0 = x0 >> 1;
-                            for c_off in 0..32_usize {
-                                let cr_v = red_row[cx0 + c_off];
-                                if cr_v < min_red_cr {
-                                    continue;
-                                }
-                                let off = table.chroma_offsets(blue_row[cx0 + c_off], cr_v);
-                                if off[0] <= off[1] || off[0] <= off[2] {
-                                    continue;
-                                }
-                                let bit0 = c_off * 2;
-                                if is_red_rgb8(
-                                    SparseTable8::add_luma8(y_row[x0 + bit0], off),
-                                    max_gb,
-                                    table_256,
-                                ) {
-                                    red_w |= 1_u64 << bit0;
-                                }
-                                if is_red_rgb8(
-                                    SparseTable8::add_luma8(y_row[x0 + bit0 + 1], off),
-                                    max_gb,
-                                    table_256,
-                                ) {
-                                    red_w |= 1_u64 << (bit0 + 1);
-                                }
-                            }
-                        } else if h_shift == 0 {
-                            for bit in 0..64_usize {
-                                let px = x0 + bit;
-                                let cr_v = red_row[px];
-                                if cr_v < min_red_cr {
-                                    continue;
-                                }
-                                let off = table.chroma_offsets(blue_row[px], cr_v);
-                                if off[0] <= off[1] || off[0] <= off[2] {
-                                    continue;
-                                }
-                                if is_red_rgb8(
-                                    SparseTable8::add_luma8(y_row[px], off),
-                                    max_gb,
-                                    table_256,
-                                ) {
-                                    red_w |= 1_u64 << bit;
-                                }
-                            }
-                        } else {
-                            for bit in 0..64_usize {
-                                let px = x0 + bit;
-                                let cx = px >> h_shift;
-                                let cr_v = red_row[cx];
-                                if cr_v < min_red_cr {
-                                    continue;
-                                }
-                                let off = table.chroma_offsets(blue_row[cx], cr_v);
-                                if off[0] <= off[1] || off[0] <= off[2] {
-                                    continue;
-                                }
-                                if is_red_rgb8(
-                                    SparseTable8::add_luma8(y_row[px], off),
-                                    max_gb,
-                                    table_256,
-                                ) {
-                                    red_w |= 1_u64 << bit;
-                                }
-                            }
-                        }
-                        *dst = red_w;
-                        if red_w != 0 {
-                            let w = w0 + local_i;
-                            min_w = min_w.min(w);
-                            max_w = max_w.max(w + 1);
-                            pop += u64::from(red_w.count_ones());
-                        }
-                        col_w += 1;
-                        if col_w == words_per_row {
-                            col_w = 0;
-                            row += 1;
-                        }
-                    }
-                } else {
-                    let start_px = w0 * 64;
-                    let mut row = start_px / width;
-                    let mut col = start_px % width;
-                    for (local_i, dst) in red_chunk.iter_mut().enumerate() {
-                        let base = (w0 + local_i) * 64;
-                        let bit_len = (pixels - base).min(64);
-                        let mut red_w = 0_u64;
-                        for bit in 0..bit_len {
-                            let ci = (row >> v_shift) * chroma_width + (col >> h_shift);
-                            let cr_v = cr[ci];
-                            if cr_v >= min_red_cr {
-                                let off = table.chroma_offsets(cb[ci], cr_v);
-                                if off[0] > off[1]
-                                    && off[0] > off[2]
-                                    && is_red_rgb8(
-                                        SparseTable8::add_luma8(y[base + bit], off),
-                                        max_gb,
-                                        table_256,
-                                    )
-                                {
-                                    red_w |= 1_u64 << bit;
-                                }
-                            }
-                            col += 1;
-                            if col == width {
-                                col = 0;
-                                row += 1;
-                            }
-                        }
-                        *dst = red_w;
-                        if red_w != 0 {
-                            let w = w0 + local_i;
-                            min_w = min_w.min(w);
-                            max_w = max_w.max(w + 1);
-                            pop += u64::from(red_w.count_ones());
-                        }
-                    }
-                }
+                pack_pixels(red_chunk, w0, width, pixels, |i, row, col| {
+                    let ci = (row >> v_shift) * chroma_width + (col >> h_shift);
+                    can_be_red(cb[ci], cr[ci]).is_some_and(|offsets| is_red(y[i], offsets))
+                });
             }
             Pixels::PlanarYCbCr {
                 subsampling,
@@ -7289,45 +6589,23 @@ fn pack_red_bits_from_sparse_ycbcr(
                 let (chroma_width, _) = subsampling.chroma_size(width, height);
                 let h_shift = subsampling.horizontal_shift();
                 let v_shift = subsampling.vertical_shift();
-                let start_px = w0 * 64;
-                let mut row = start_px / width;
-                let mut col = start_px % width;
-                for (local_i, dst) in red_chunk.iter_mut().enumerate() {
-                    let base = (w0 + local_i) * 64;
-                    let bit_len = (pixels - base).min(64);
-                    let mut red_w = 0_u64;
-                    for bit in 0..bit_len {
-                        let ci = (row >> v_shift) * chroma_width + (col >> h_shift);
-                        let cr_v = cr[ci] as u8;
-                        if cr_v >= min_red_cr {
-                            let off = table.chroma_offsets(cb[ci] as u8, cr_v);
-                            if off[0] > off[1]
-                                && off[0] > off[2]
-                                && is_red_rgb8(
-                                    SparseTable8::add_luma8(y[base + bit] as u8, off),
-                                    max_gb,
-                                    table_256,
-                                )
-                            {
-                                red_w |= 1_u64 << bit;
-                            }
-                        }
-                        col += 1;
-                        if col == width {
-                            col = 0;
-                            row += 1;
-                        }
-                    }
-                    *dst = red_w;
-                    if red_w != 0 {
-                        let w = w0 + local_i;
-                        min_w = min_w.min(w);
-                        max_w = max_w.max(w + 1);
-                        pop += u64::from(red_w.count_ones());
-                    }
-                }
+                pack_pixels(red_chunk, w0, width, pixels, |i, row, col| {
+                    let ci = (row >> v_shift) * chroma_width + (col >> h_shift);
+                    can_be_red(cb[ci] as u8, cr[ci] as u8)
+                        .is_some_and(|offsets| is_red(y[i] as u8, offsets))
+                });
             }
             Pixels::PackedRgb(_) => unreachable!("caller verified frame_supports_sparse_ycbcr"),
+        }
+        let mut pop = 0_u64;
+        let mut min_w = usize::MAX;
+        let mut max_w = 0_usize;
+        for (w, &red_w) in (w0..).zip(red_chunk.iter()) {
+            if red_w != 0 {
+                min_w = min_w.min(w);
+                max_w = w + 1;
+                pop += u64::from(red_w.count_ones());
+            }
         }
         (pop, min_w, max_w)
     };
@@ -7620,15 +6898,12 @@ fn pack_far_non_red_bits_ycbcr8(
     true
 }
 
-/// Borrowed `(red_bits, far_non_red_bits)` bitset slices for one origin frame.
-type OriginBitMasks<'a> = (Option<&'a [u64]>, Option<&'a [u64]>);
-
 /// Precomputes bitwise `OR` of origin `red_bits` and `far_non_red_bits` over `sub_w0..sub_w0 + sub_len`
 /// in sequential L1-hot passes so per-word `any_opp` is `O(1)`:
 /// `any_opp = (cur_red_w & pre_fnr_or_w) | (cur_fnr_w & pre_red_or_w)`.
 #[inline]
 fn fill_pre_red_fnr_or(
-    pre_origin_masks: &[OriginBitMasks<'_>],
+    pre_origin_masks: &[Colours<'_>],
     sub_w0: usize,
     sub_len: usize,
     need_fnr_or: bool,
@@ -7686,7 +6961,7 @@ fn compute_chg_opp_range_ycbcr8_aligned(
     chg_chunk: &mut [u64],
     cur_red_bits: Option<&[u64]>,
     cur_fnr_bits: Option<&[u64]>,
-    pre_origin_masks: &[OriginBitMasks<'_>],
+    pre_origin_masks: &[Colours<'_>],
     per_origin_ub: &mut [u64],
     local_tiles: Option<(usize, &mut [u32])>,
     safe_y_table: Option<&[u8; 65536]>,
@@ -7741,9 +7016,8 @@ fn compute_chg_opp_range_ycbcr8_aligned(
         let mut block_any_chg = false;
         for (i, chg_slot) in chg_chunk[sub_off..sub_off + sub_len].iter_mut().enumerate() {
             let w_idx = sub_w0 + i;
-            let cur_red_w = cur_red_bits.map_or(0, |bits| bits[w_idx]);
-            let cur_fnr_w = cur_fnr_bits.map_or(!cur_red_w, |bits| bits[w_idx]);
-            let any_opp = (cur_red_w & pre_fnr_or[i]) | (cur_fnr_w & pre_red_or[i]);
+            let (cur_red_w, cur_fnr_w) = red_and_far(cur_red_bits, cur_fnr_bits, w_idx);
+            let any_opp = opposite_colours((cur_red_w, cur_fnr_w), (pre_red_or[i], pre_fnr_or[i]));
             let mut chg_w = 0_u64;
             if any_opp != 0 {
                 let x0 = col_w * 64;
@@ -7881,7 +7155,7 @@ fn compute_chg_opp_range_ycbcr8_aligned(
                             let py = py_row[px];
                             let prev_blue = prev_blue_row[cx];
                             let prev_red = prev_red_row[cx];
-                            if cy == py && cur_blue == prev_blue && cur_red == prev_red {
+                            if (cy, cur_blue, cur_red) == (py, prev_blue, prev_red) {
                                 continue;
                             }
                             if prev_is_only_origin
@@ -7892,21 +7166,11 @@ fn compute_chg_opp_range_ycbcr8_aligned(
                             {
                                 continue;
                             }
-                            let cur_rgb = if cur_blue == prev_blue && cur_red == prev_red {
-                                let off = table.chroma_offsets(cur_blue, cur_red);
-                                let crgb = SparseTable8::add_luma8(cy, off);
-                                let prgb = SparseTable8::add_luma8(py, off);
-                                if crgb == prgb {
-                                    continue;
-                                }
-                                crgb
-                            } else {
-                                let crgb = table.ycbcr_to_rgb8(cy, cur_blue, cur_red);
-                                let prgb = table.ycbcr_to_rgb8(py, prev_blue, prev_red);
-                                if crgb == prgb {
-                                    continue;
-                                }
-                                crgb
+                            let Some(cur_rgb) = table.rgb8_if_changed(
+                                (cy, cur_blue, cur_red),
+                                (py, prev_blue, prev_red),
+                            ) else {
+                                continue;
                             };
                             if !is_red_d
                                 && (safe_y_table.is_none() || cy == u8::MAX)
@@ -7930,15 +7194,8 @@ fn compute_chg_opp_range_ycbcr8_aligned(
                 block_any_chg = true;
                 if let Some((ty0, ref mut tc)) = local_tiles {
                     let ty_off = ((row >> 4) - ty0) * tw + (col_w << 2);
-                    let c0 = (chg_w & 0xFFFF).count_ones();
-                    let c1 = ((chg_w >> 16) & 0xFFFF).count_ones();
-                    let c2 = ((chg_w >> 32) & 0xFFFF).count_ones();
-                    let c3 = (chg_w >> 48).count_ones();
-                    tc[ty_off] += c0;
-                    tc[ty_off + 1] += c1;
-                    tc[ty_off + 2] += c2;
-                    tc[ty_off + 3] += c3;
-                    chg_opp_pop += u64::from(c0 + c1 + c2 + c3);
+                    add_word_to_tiles(tc, ty_off, chg_w);
+                    chg_opp_pop += u64::from(chg_w.count_ones());
                 } else {
                     chg_opp_pop += u64::from(chg_w.count_ones());
                 }
@@ -8008,7 +7265,7 @@ fn compute_chg_opp_range_general(
     chg_chunk: &mut [u64],
     cur_red_bits: Option<&[u64]>,
     cur_fnr_bits: Option<&[u64]>,
-    pre_origin_masks: &[OriginBitMasks<'_>],
+    pre_origin_masks: &[Colours<'_>],
     per_origin_ub: &mut [u64],
     cur_src: PixelSource<'_>,
     prev_src: PixelSource<'_>,
@@ -8041,9 +7298,8 @@ fn compute_chg_opp_range_general(
         );
         for (i, chg_slot) in chg_chunk[sub_off..sub_off + sub_len].iter_mut().enumerate() {
             let w_idx = sub_w0 + i;
-            let cur_red_w = cur_red_bits.map_or(0, |bits| bits[w_idx]);
-            let cur_fnr_w = cur_fnr_bits.map_or(!cur_red_w, |bits| bits[w_idx]);
-            let any_opp = (cur_red_w & pre_fnr_or[i]) | (cur_fnr_w & pre_red_or[i]);
+            let (cur_red_w, cur_fnr_w) = red_and_far(cur_red_bits, cur_fnr_bits, w_idx);
+            let any_opp = opposite_colours((cur_red_w, cur_fnr_w), (pre_red_or[i], pre_fnr_or[i]));
             let mut chg_w = 0_u64;
             if any_opp != 0 {
                 let base = w_idx * 64;
@@ -8084,9 +7340,10 @@ fn compute_chg_opp_range_general(
                 chg_opp_pop += u64::from(chg_w.count_ones());
                 if !per_origin_ub.is_empty() {
                     for (slot, &(o_red, o_fnr)) in pre_origin_masks.iter().enumerate() {
-                        let o_red_w = o_red.map_or(0, |bits| bits[w_idx]);
-                        let o_fnr_w = o_fnr.map_or(!o_red_w, |bits| bits[w_idx]);
-                        let opp_o = (cur_red_w & o_fnr_w) | (cur_fnr_w & o_red_w);
+                        let opp_o = opposite_colours(
+                            (cur_red_w, cur_fnr_w),
+                            red_and_far(o_red, o_fnr, w_idx),
+                        );
                         per_origin_ub[slot] += u64::from((chg_w & opp_o).count_ones());
                     }
                 }
@@ -8493,6 +7750,24 @@ impl CertFrame {
         self.ensure_rgb(frame_size, bands)
     }
 
+    /// Notes how many pixels are saturated red and which words of `red_bits` hold them.
+    const fn set_red(&mut self, popcount: u64, min_w: usize, max_w: usize) {
+        self.red_popcount = popcount;
+        self.red_min_w = min_w;
+        self.red_max_w = max_w;
+        self.any_red = popcount > 0;
+    }
+
+    /// The bits that exist, as [`red_and_far`] reads them.
+    #[inline]
+    fn colours(&self) -> Colours<'_> {
+        (
+            self.any_red.then_some(self.red_bits.as_slice()),
+            self.has_far_non_red
+                .then_some(self.far_non_red_bits.as_slice()),
+        )
+    }
+
     #[inline]
     fn try_pixel_source(&self) -> Option<PixelSource<'_>> {
         if self.has_rgb {
@@ -8502,52 +7777,7 @@ impl CertFrame {
                 b: self.b.as_slice(),
             });
         }
-        let frame = self.raw_frame.as_deref()?;
-        let format = frame.format();
-        if format.bit_depth.bits() != 8 {
-            return None;
-        }
-        let table = SparseTable8::for_matrix_range(format.colour.matrix, format.colour.range)?;
-        let width = frame.width();
-        let height = frame.height();
-        match frame.pixels() {
-            Pixels::PlanarYCbCr8 {
-                subsampling,
-                y,
-                cb,
-                cr,
-            } => {
-                let (chroma_width, _) = subsampling.chroma_size(width, height);
-                Some(PixelSource::YCbCr8(YCbCr8View {
-                    width,
-                    chroma_width,
-                    h_shift: subsampling.horizontal_shift(),
-                    v_shift: subsampling.vertical_shift(),
-                    table,
-                    y,
-                    cb,
-                    cr,
-                }))
-            }
-            Pixels::PlanarYCbCr {
-                subsampling,
-                y,
-                cb,
-                cr,
-            } => {
-                let (chroma_width, _) = subsampling.chroma_size(width, height);
-                Some(PixelSource::YCbCr16(YCbCr16View {
-                    chroma_width,
-                    h_shift: subsampling.horizontal_shift(),
-                    v_shift: subsampling.vertical_shift(),
-                    table,
-                    y,
-                    cb,
-                    cr,
-                }))
-            }
-            Pixels::PackedRgb(_) => None,
-        }
+        PixelSource::of_planar(self.raw_frame.as_deref()?)
     }
 }
 
@@ -8817,119 +8047,28 @@ impl Level1Certifier {
         // Populate `cur.red_bits` from Pass-1 `ExactRedBits` whenever available; retain `raw_frame`
         // for zero-allocation sparse `Y'CbCr -> RGB8` pixel lookup (with parallel full-frame RGB8
         // fallback only for non-YCbCr / `Borrowed` / `Unknown` inputs).
-        match (pass1_red, frame) {
-            (Pass1RedBitsRef::Empty, FrameInput::Arc(arc)) => {
-                cur.raw_frame = Some(arc);
-            }
-            (
-                Pass1RedBitsRef::Slice {
-                    red_popcount,
-                    min_w,
-                    words: slice,
-                },
-                FrameInput::Arc(arc),
-            ) => {
-                cur.red_bits.resize(words, 0);
-                let max_w = min_w + slice.len();
-                cur.red_bits[min_w..max_w].copy_from_slice(slice);
-                cur.red_min_w = min_w;
-                cur.red_max_w = max_w;
-                cur.red_popcount = red_popcount;
-                cur.any_red = red_popcount > 0;
-                cur.raw_frame = Some(arc);
-            }
-            (Pass1RedBitsRef::Empty, FrameInput::Borrowed(f)) => {
-                extract_rgb8_only(
+        if let Pass1RedBitsRef::Unknown = pass1_red {
+            let f = match &frame {
+                FrameInput::Arc(arc) => arc.as_ref(),
+                FrameInput::Borrowed(f) => f,
+            };
+            let keep_frame = matches!(frame, FrameInput::Arc(_)) && frame_supports_sparse_ycbcr(f);
+            let (pop, min_w, max_w) = if keep_frame {
+                let fmt = f.format();
+                let table = SparseTable8::for_matrix_range(fmt.colour.matrix, fmt.colour.range)
+                    .expect("frame_supports_sparse_ycbcr verified table");
+                let min_red_cr = self.min_red_cr_for(fmt.colour.matrix, fmt.colour.range, table);
+                pack_red_bits_from_sparse_ycbcr(
                     f,
                     self.frame_size,
-                    &mut cur.r,
-                    &mut cur.g,
-                    &mut cur.b,
+                    &self.table_256,
+                    min_red_cr,
+                    &mut cur.red_bits,
                     bands,
-                );
+                )
+            } else {
                 cur.has_rgb = true;
-                #[cfg(test)]
-                {
-                    cur.pixels_accessed = true;
-                    self.rgb_extracted_frames += 1;
-                }
-            }
-            (
-                Pass1RedBitsRef::Slice {
-                    red_popcount,
-                    min_w,
-                    words: slice,
-                },
-                FrameInput::Borrowed(f),
-            ) => {
-                cur.red_bits.resize(words, 0);
-                let max_w = min_w + slice.len();
-                cur.red_bits[min_w..max_w].copy_from_slice(slice);
-                cur.red_min_w = min_w;
-                cur.red_max_w = max_w;
-                cur.red_popcount = red_popcount;
-                cur.any_red = red_popcount > 0;
-                extract_rgb8_only(
-                    f,
-                    self.frame_size,
-                    &mut cur.r,
-                    &mut cur.g,
-                    &mut cur.b,
-                    bands,
-                );
-                cur.has_rgb = true;
-                #[cfg(test)]
-                {
-                    cur.pixels_accessed = true;
-                    self.rgb_extracted_frames += 1;
-                }
-            }
-            (Pass1RedBitsRef::Unknown, FrameInput::Arc(arc)) => {
-                if frame_supports_sparse_ycbcr(&arc) {
-                    let fmt = arc.format();
-                    let table = SparseTable8::for_matrix_range(fmt.colour.matrix, fmt.colour.range)
-                        .expect("frame_supports_sparse_ycbcr verified table");
-                    let min_red_cr =
-                        self.min_red_cr_for(fmt.colour.matrix, fmt.colour.range, table);
-                    let (pop, min_w, max_w) = pack_red_bits_from_sparse_ycbcr(
-                        &arc,
-                        self.frame_size,
-                        &self.table_256,
-                        min_red_cr,
-                        &mut cur.red_bits,
-                        bands,
-                    );
-                    cur.raw_frame = Some(arc);
-                    cur.has_rgb = false;
-                    cur.red_popcount = pop;
-                    cur.red_min_w = min_w;
-                    cur.red_max_w = max_w;
-                    cur.any_red = pop > 0;
-                } else {
-                    let (pop, min_w, max_w) = extract_rgb8_and_red_bits_only(
-                        &arc,
-                        self.frame_size,
-                        &self.table_256,
-                        &mut cur.r,
-                        &mut cur.g,
-                        &mut cur.b,
-                        &mut cur.red_bits,
-                        bands,
-                    );
-                    cur.has_rgb = true;
-                    cur.red_popcount = pop;
-                    cur.red_min_w = min_w;
-                    cur.red_max_w = max_w;
-                    cur.any_red = pop > 0;
-                    #[cfg(test)]
-                    {
-                        cur.pixels_accessed = true;
-                        self.rgb_extracted_frames += 1;
-                    }
-                }
-            }
-            (Pass1RedBitsRef::Unknown, FrameInput::Borrowed(f)) => {
-                let (pop, min_w, max_w) = extract_rgb8_and_red_bits_only(
+                extract_rgb8_and_red_bits_only(
                     f,
                     self.frame_size,
                     &self.table_256,
@@ -8938,18 +8077,43 @@ impl Level1Certifier {
                     &mut cur.b,
                     &mut cur.red_bits,
                     bands,
-                );
-                cur.has_rgb = true;
-                cur.red_popcount = pop;
-                cur.red_min_w = min_w;
-                cur.red_max_w = max_w;
-                cur.any_red = pop > 0;
-                #[cfg(test)]
-                {
-                    cur.pixels_accessed = true;
-                    self.rgb_extracted_frames += 1;
+                )
+            };
+            cur.set_red(pop, min_w, max_w);
+            if let (true, FrameInput::Arc(arc)) = (keep_frame, frame) {
+                cur.raw_frame = Some(arc);
+            }
+        } else {
+            if let Pass1RedBitsRef::Slice {
+                red_popcount,
+                min_w,
+                words: slice,
+            } = pass1_red
+            {
+                cur.red_bits.resize(words, 0);
+                let max_w = min_w + slice.len();
+                cur.red_bits[min_w..max_w].copy_from_slice(slice);
+                cur.set_red(red_popcount, min_w, max_w);
+            }
+            match frame {
+                FrameInput::Arc(arc) => cur.raw_frame = Some(arc),
+                FrameInput::Borrowed(f) => {
+                    extract_rgb8_only(
+                        f,
+                        self.frame_size,
+                        &mut cur.r,
+                        &mut cur.g,
+                        &mut cur.b,
+                        bands,
+                    );
+                    cur.has_rgb = true;
                 }
             }
+        }
+        #[cfg(test)]
+        if cur.has_rgb {
+            cur.pixels_accessed = true;
+            self.rgb_extracted_frames += 1;
         }
 
         // Determine which deferred cohorts have at least one pending `CandidateCheck` whose
@@ -8977,6 +8141,15 @@ impl Level1Certifier {
             active_cohorts
                 .iter()
                 .any(|c| !c.is_windowed && c.exceeds_count(cnt))
+        };
+        let any_tiles_exceed = |coarse: &CoarseTiles, total: u64| {
+            any_whole_exceeds(total)
+                || active_cohorts.iter().any(|c| {
+                    c.is_windowed
+                        && c.exceeds_count(u64::from(
+                            coarse.max_window_upper_bound(c.window.width, c.window.height),
+                        ))
+                })
         };
         let min_windowed_pigeonhole: u64 = active_cohorts
             .iter()
@@ -9068,7 +8241,7 @@ impl Level1Certifier {
                     == crate::colour::Primaries::Bt709
                     && self.distance.numerator == 1
                     && self.distance.denominator == 5;
-                let use_bt709_fifth_fast = use_bt709_fifth && self.table_256[255] < (1_u32 << 24);
+                let use_bt709_fifth_fast = self.uvd_lut.is_some();
                 let safe_y_info: Option<(Matrix, Range, Arc<SafeNonRedTable>)> = if use_bt709_fifth
                     && let Some(raw) = cur.raw_frame.as_deref()
                     && frame_supports_sparse_ycbcr(raw)
@@ -9194,21 +8367,10 @@ impl Level1Certifier {
                     let cur_src = cur.try_pixel_source().expect("cur pixel source ready");
                     let prev = self.ring.back().expect("ring checked non-empty");
                     let prev_src = prev.try_pixel_source().expect("prev pixel source ready");
-                    let cur_red_bits = cur.any_red.then_some(cur.red_bits.as_slice());
-                    let cur_fnr_bits = cur
-                        .has_far_non_red
-                        .then_some(cur.far_non_red_bits.as_slice());
-                    let pre_origin_masks: Vec<OriginBitMasks<'_>> = pre_origins
+                    let (cur_red_bits, cur_fnr_bits) = cur.colours();
+                    let pre_origin_masks: Vec<Colours<'_>> = pre_origins
                         .iter()
-                        .map(|&o_idx| {
-                            let o_frame = &self.ring[o_idx];
-                            (
-                                o_frame.any_red.then_some(o_frame.red_bits.as_slice()),
-                                o_frame
-                                    .has_far_non_red
-                                    .then_some(o_frame.far_non_red_bits.as_slice()),
-                            )
-                        })
+                        .map(|&o_idx| self.ring[o_idx].colours())
                         .collect();
                     let pre_origin_masks_ref = pre_origin_masks.as_slice();
                     let photometer = &*self.photometer;
@@ -9551,11 +8713,7 @@ impl Level1Certifier {
                                 // reuses them directly without re-scanning `nz_ref`!
                                 let mut s1_tile_counts: Vec<Option<Vec<u16>>> = Vec::new();
                                 if active_has_windowed {
-                                    let cur_any_red_ref = cur.any_red;
-                                    let cur_red_ref = cur.red_bits.as_slice();
-                                    let cur_has_fnr_ref = cur.has_far_non_red;
-                                    let cur_fnr_ref = cur.far_non_red_bits.as_slice();
-                                    let cohorts_ref = active_cohorts.as_slice();
+                                    let cur_colours = cur.colours();
                                     let ring_ref = &self.ring;
                                     let o_ub_exact = track_per_origin || pre_origins.len() == 1;
                                     let retain_s1_tc = use_bt709_fifth_fast;
@@ -9573,46 +8731,21 @@ impl Level1Certifier {
                                             return Some((o_idx, o_ub, None));
                                         }
                                         let o_frame = &ring_ref[o_idx];
-                                        let o_any_red = o_frame.any_red;
-                                        let o_red = o_frame.red_bits.as_slice();
-                                        let o_has_fnr = o_frame.has_far_non_red;
-                                        let o_fnr = o_frame.far_non_red_bits.as_slice();
                                         tc.clear();
                                         tc.resize(tile_len, 0);
-                                        for &(w_u32, ty16_u32, cw) in nz_ref {
-                                            let w = w_u32 as usize;
-                                            let d_red =
-                                                if cur_any_red_ref { cur_red_ref[w] } else { 0 };
-                                            let d_fnr = if cur_has_fnr_ref {
-                                                cur_fnr_ref[w]
-                                            } else {
-                                                !d_red
-                                            };
-                                            let o_red_w = if o_any_red { o_red[w] } else { 0 };
-                                            let o_fnr_w =
-                                                if o_has_fnr { o_fnr[w] } else { !o_red_w };
-                                            let m = cw & ((d_red & o_fnr_w) | (d_fnr & o_red_w));
-                                            if m != 0 {
-                                                let ty_off = ty16_u32 as usize;
-                                                tc[ty_off] += (m & 0xFFFF).count_ones();
-                                                tc[ty_off + 1] += ((m >> 16) & 0xFFFF).count_ones();
-                                                tc[ty_off + 2] += ((m >> 32) & 0xFFFF).count_ones();
-                                                tc[ty_off + 3] += (m >> 48).count_ones();
-                                            }
-                                        }
+                                        for_changed_words(
+                                            nz_ref,
+                                            None,
+                                            cur_colours,
+                                            o_frame.colours(),
+                                            |t, m| {
+                                                add_word_to_tiles(tc, t, m);
+                                            },
+                                        );
                                         let coarse =
                                             CoarseTiles::from_flat_counts(width, height, tc);
                                         let total_chg = u64::from(coarse.total());
-                                        let ok = any_whole_exceeds(total_chg)
-                                            || cohorts_ref.iter().any(|c| {
-                                                c.is_windowed
-                                                    && c.exceeds_count(u64::from(
-                                                        coarse.max_window_upper_bound(
-                                                            c.window.width,
-                                                            c.window.height,
-                                                        ),
-                                                    ))
-                                            });
+                                        let ok = any_tiles_exceed(&coarse, total_chg);
                                         if !ok {
                                             return None;
                                         }
@@ -9682,27 +8815,18 @@ impl Level1Certifier {
                                         let cr = cw & d_red;
                                         let cf = cw & d_fnr;
                                         let base_t = ty16_u32 as usize;
-                                        if cr != 0 {
+                                        for (word, seen, tiles) in [
+                                            (cr, &mut cur_r_seen, &mut r2n_tiles),
+                                            (cf, &mut cur_n_seen, &mut n2r_tiles),
+                                        ] {
                                             for q in 0..4_usize {
-                                                if ((cr >> (q * 16)) & 0xFFFF) != 0 {
-                                                    let t = base_t + q;
-                                                    let bit = 1_u64 << (t & 63);
-                                                    if (cur_r_seen[t >> 6] & bit) == 0 {
-                                                        cur_r_seen[t >> 6] |= bit;
-                                                        r2n_tiles.push(t as u32);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        if cf != 0 {
-                                            for q in 0..4_usize {
-                                                if ((cf >> (q * 16)) & 0xFFFF) != 0 {
-                                                    let t = base_t + q;
-                                                    let bit = 1_u64 << (t & 63);
-                                                    if (cur_n_seen[t >> 6] & bit) == 0 {
-                                                        cur_n_seen[t >> 6] |= bit;
-                                                        n2r_tiles.push(t as u32);
-                                                    }
+                                                let t = base_t + q;
+                                                let bit = 1_u64 << (t & 63);
+                                                if ((word >> (q * 16)) & 0xFFFF) != 0
+                                                    && (seen[t >> 6] & bit) == 0
+                                                {
+                                                    seen[t >> 6] |= bit;
+                                                    tiles.push(t as u32);
                                                 }
                                             }
                                         }
@@ -9793,7 +8917,10 @@ impl Level1Certifier {
                                             let ring_ref = &self.ring;
                                             let frame_size = self.frame_size;
                                             let table_256_ref = &self.table_256;
-                                            let uvd_lut_ref = self.uvd_lut.as_deref();
+                                            let uvd_lut_ref = self
+                                                .uvd_lut
+                                                .as_deref()
+                                                .expect("the fast rule has its table");
                                             let run_uv_slice =
                                                 |slice: &[(usize, u32, bool)]| -> Vec<(usize, u32, bool, [u8; 4])> {
                                                     let mut out = Vec::with_capacity(slice.len());
@@ -9816,14 +8943,7 @@ impl Level1Certifier {
                                                                 }
                                                                 _ => None,
                                                             };
-                                                            cached_red = f
-                                                                .any_red
-                                                                .then_some(f.red_bits.as_slice());
-                                                            cached_fnr = f
-                                                                .has_far_non_red
-                                                                .then_some(
-                                                                    f.far_non_red_bits.as_slice(),
-                                                                );
+                                                            (cached_red, cached_fnr) = f.colours();
                                                         }
                                                         if let Some(cv) = cached_cv {
                                                             let tu = t as usize;
@@ -9882,13 +9002,9 @@ impl Level1Certifier {
                                             }
                                         }
 
-                                        let cur_any_red_ref = cur.any_red;
-                                        let cur_red_ref = cur.red_bits.as_slice();
-                                        let cur_has_fnr_ref = cur.has_far_non_red;
-                                        let cur_fnr_ref = cur.far_non_red_bits.as_slice();
+                                        let cur_colours = cur.colours();
                                         let cur_r_uv_ref = cur.tile_red_uv.as_slice();
                                         let cur_n_uv_ref = cur.tile_nonred_uv.as_slice();
-                                        let cohorts_ref = active_cohorts.as_slice();
                                         let r2n_ref = r2n_tiles.as_slice();
                                         let n2r_ref = n2r_tiles.as_slice();
                                         let ring_ref = &self.ring;
@@ -9922,6 +9038,17 @@ impl Level1Certifier {
                                                 }
                                                 let s1_tc_slice = s1_tc_opt.as_deref();
                                                 let mut live_t16 = 0_u64;
+                                                let mut keep_tile = |tu: usize| {
+                                                    let w_off = tu >> 2;
+                                                    let seg_m = 0xFFFF_u64 << ((tu & 3) * 16);
+                                                    if (pm[w_off] & seg_m) == 0 {
+                                                        pm[w_off] |= seg_m;
+                                                        live_t16 += 1;
+                                                        if let Some(stc) = s1_tc_slice {
+                                                            tc[tu] = u32::from(stc[tu]);
+                                                        }
+                                                    }
+                                                };
                                                 for &t in r2n_ref {
                                                     let tu = t as usize;
                                                     if ((o_n_valid[tu >> 6] >> (tu & 63)) & 1) != 0
@@ -9930,15 +9057,7 @@ impl Level1Certifier {
                                                             o_n_uv[tu],
                                                         )
                                                     {
-                                                        let w_off = tu >> 2;
-                                                        let seg_m = 0xFFFF_u64 << ((tu & 3) * 16);
-                                                        if (pm[w_off] & seg_m) == 0 {
-                                                            pm[w_off] |= seg_m;
-                                                            live_t16 += 1;
-                                                            if let Some(stc) = s1_tc_slice {
-                                                                tc[tu] = u32::from(stc[tu]);
-                                                            }
-                                                        }
+                                                        keep_tile(tu);
                                                     }
                                                 }
                                                 if o_frame.any_red {
@@ -9951,16 +9070,7 @@ impl Level1Certifier {
                                                                 cur_n_uv_ref[tu],
                                                             )
                                                         {
-                                                            let w_off = tu >> 2;
-                                                            let seg_m =
-                                                                0xFFFF_u64 << ((tu & 3) * 16);
-                                                            if (pm[w_off] & seg_m) == 0 {
-                                                                pm[w_off] |= seg_m;
-                                                                live_t16 += 1;
-                                                                if let Some(stc) = s1_tc_slice {
-                                                                    tc[tu] = u32::from(stc[tu]);
-                                                                }
-                                                            }
+                                                            keep_tile(tu);
                                                         }
                                                     }
                                                 }
@@ -9976,112 +9086,36 @@ impl Level1Certifier {
                                                         width, height, tc,
                                                     );
                                                     let total_chg = u64::from(coarse.total());
-                                                    let ok = any_whole_exceeds(total_chg)
-                                                        || cohorts_ref.iter().any(|c| {
-                                                            c.is_windowed
-                                                                && c.exceeds_count(u64::from(
-                                                                    coarse.max_window_upper_bound(
-                                                                        c.window.width,
-                                                                        c.window.height,
-                                                                    ),
-                                                                ))
-                                                        });
+                                                    let ok = any_tiles_exceed(&coarse, total_chg);
                                                     return ok.then(|| {
                                                         (o_idx, total_chg, Some(pm.clone()))
                                                     });
                                                 }
-                                                let o_any_red = o_frame.any_red;
-                                                let o_red = o_frame.red_bits.as_slice();
-                                                let o_has_fnr = o_frame.has_far_non_red;
-                                                let o_fnr = o_frame.far_non_red_bits.as_slice();
                                                 if active_has_windowed {
                                                     tc.clear();
                                                     tc.resize(tile_len, 0);
-                                                    for &(w_u32, ty16_u32, cw) in nz_ref {
-                                                        let ty_off = ty16_u32 as usize;
-                                                        let cw_eff = cw & pm[ty_off >> 2];
-                                                        if cw_eff == 0 {
-                                                            continue;
-                                                        }
-                                                        let w = w_u32 as usize;
-                                                        let d_red = if cur_any_red_ref {
-                                                            cur_red_ref[w]
-                                                        } else {
-                                                            0
-                                                        };
-                                                        let d_fnr = if cur_has_fnr_ref {
-                                                            cur_fnr_ref[w]
-                                                        } else {
-                                                            !d_red
-                                                        };
-                                                        let o_red_w =
-                                                            if o_any_red { o_red[w] } else { 0 };
-                                                        let o_fnr_w = if o_has_fnr {
-                                                            o_fnr[w]
-                                                        } else {
-                                                            !o_red_w
-                                                        };
-                                                        let m = cw_eff
-                                                            & ((d_red & o_fnr_w)
-                                                                | (d_fnr & o_red_w));
-                                                        if m != 0 {
-                                                            tc[ty_off] += (m & 0xFFFF).count_ones();
-                                                            tc[ty_off + 1] +=
-                                                                ((m >> 16) & 0xFFFF).count_ones();
-                                                            tc[ty_off + 2] +=
-                                                                ((m >> 32) & 0xFFFF).count_ones();
-                                                            tc[ty_off + 3] +=
-                                                                (m >> 48).count_ones();
-                                                        }
-                                                    }
+                                                    for_changed_words(
+                                                        nz_ref,
+                                                        Some(pm),
+                                                        cur_colours,
+                                                        o_frame.colours(),
+                                                        |t, m| add_word_to_tiles(tc, t, m),
+                                                    );
                                                     let coarse = CoarseTiles::from_flat_counts(
                                                         width, height, tc,
                                                     );
                                                     let total_chg = u64::from(coarse.total());
-                                                    let ok = any_whole_exceeds(total_chg)
-                                                        || cohorts_ref.iter().any(|c| {
-                                                            c.is_windowed
-                                                                && c.exceeds_count(u64::from(
-                                                                    coarse.max_window_upper_bound(
-                                                                        c.window.width,
-                                                                        c.window.height,
-                                                                    ),
-                                                                ))
-                                                        });
+                                                    let ok = any_tiles_exceed(&coarse, total_chg);
                                                     ok.then(|| (o_idx, total_chg, Some(pm.clone())))
                                                 } else {
                                                     let mut total_chg = 0_u64;
-                                                    for &(w_u32, ty16_u32, cw) in nz_ref {
-                                                        let cw_eff =
-                                                            cw & pm[(ty16_u32 as usize) >> 2];
-                                                        if cw_eff == 0 {
-                                                            continue;
-                                                        }
-                                                        let w = w_u32 as usize;
-                                                        let d_red = if cur_any_red_ref {
-                                                            cur_red_ref[w]
-                                                        } else {
-                                                            0
-                                                        };
-                                                        let d_fnr = if cur_has_fnr_ref {
-                                                            cur_fnr_ref[w]
-                                                        } else {
-                                                            !d_red
-                                                        };
-                                                        let o_red_w =
-                                                            if o_any_red { o_red[w] } else { 0 };
-                                                        let o_fnr_w = if o_has_fnr {
-                                                            o_fnr[w]
-                                                        } else {
-                                                            !o_red_w
-                                                        };
-                                                        let m = cw_eff
-                                                            & ((d_red & o_fnr_w)
-                                                                | (d_fnr & o_red_w));
-                                                        if m != 0 {
-                                                            total_chg += u64::from(m.count_ones());
-                                                        }
-                                                    }
+                                                    for_changed_words(
+                                                        nz_ref,
+                                                        Some(pm),
+                                                        cur_colours,
+                                                        o_frame.colours(),
+                                                        |_, m| total_chg += u64::from(m.count_ones()),
+                                                    );
                                                     any_limit_exceeds(total_chg).then(|| {
                                                         (o_idx, total_chg, Some(pm.clone()))
                                                     })
@@ -10149,12 +9183,8 @@ impl Level1Certifier {
                                 eff_lo = nz_words[0];
                                 eff_hi = nz_words[nz_words.len() - 1] + 1;
                                 let chg_opp_ref = self.scratch_chg_opp.as_slice();
-                                let cur_any_red_ref = cur.any_red;
-                                let cur_red_ref = cur.red_bits.as_slice();
-                                let cur_has_fnr_ref = cur.has_far_non_red;
-                                let cur_fnr_ref = cur.far_non_red_bits.as_slice();
+                                let cur_colours = cur.colours();
                                 let frame_size = self.frame_size;
-                                let cohorts_ref = active_cohorts.as_slice();
                                 let nz_ref = nz_words.as_slice();
                                 let ring_ref = &self.ring;
                                 let check_origin =
@@ -10166,43 +9196,23 @@ impl Level1Certifier {
                                             return Some((o_idx, o_ub));
                                         }
                                         let o_frame = &ring_ref[o_idx];
-                                        let o_any_red = o_frame.any_red;
-                                        let o_red = o_frame.red_bits.as_slice();
-                                        let o_has_fnr = o_frame.has_far_non_red;
-                                        let o_fnr = o_frame.far_non_red_bits.as_slice();
+                                        let o_colours = o_frame.colours();
                                         let coarse = coarse_tiles_from_nz_words(
                                             frame_size,
                                             nz_ref,
                                             |w| {
-                                                let d_red = if cur_any_red_ref {
-                                                    cur_red_ref[w]
-                                                } else {
-                                                    0
-                                                };
-                                                let d_fnr = if cur_has_fnr_ref {
-                                                    cur_fnr_ref[w]
-                                                } else {
-                                                    !d_red
-                                                };
-                                                let o_red_w = if o_any_red { o_red[w] } else { 0 };
-                                                let o_fnr_w =
-                                                    if o_has_fnr { o_fnr[w] } else { !o_red_w };
+                                                let (red, far) = cur_colours;
+                                                let (o_red, o_far) = o_colours;
                                                 chg_opp_ref[w]
-                                                    & ((d_red & o_fnr_w) | (d_fnr & o_red_w))
+                                                    & opposite_colours(
+                                                        red_and_far(red, far, w),
+                                                        red_and_far(o_red, o_far, w),
+                                                    )
                                             },
                                             tc,
                                         );
                                         let total_chg = u64::from(coarse.total());
-                                        let ok = any_whole_exceeds(total_chg)
-                                            || cohorts_ref.iter().any(|c| {
-                                                c.is_windowed
-                                                    && c.exceeds_count(u64::from(
-                                                        coarse.max_window_upper_bound(
-                                                            c.window.width,
-                                                            c.window.height,
-                                                        ),
-                                                    ))
-                                            });
+                                        let ok = any_tiles_exceed(&coarse, total_chg);
                                         ok.then_some((o_idx, total_chg))
                                     };
                                 let pairs: Vec<(usize, u64)> =
@@ -10252,11 +9262,7 @@ impl Level1Certifier {
                         self.chrom_frames += 1;
                     }
                     let cur_src = cur.try_pixel_source().expect("cur pixel source ready");
-                    let cur_any_red = cur.any_red;
-                    let cur_red_bits = cur.red_bits.as_slice();
-                    let cur_fnr_bits = cur
-                        .has_far_non_red
-                        .then_some(cur.far_non_red_bits.as_slice());
+                    let (cur_red_bits, cur_fnr_bits) = cur.colours();
                     let chg_opp = self.scratch_chg_opp.as_slice();
                     let chg_tile_masks_ref = chg_tile_masks.as_deref();
                     let photometer = &*self.photometer;
@@ -10269,16 +9275,11 @@ impl Level1Certifier {
                         .zip(origin_uv_masks.iter())
                         .map(|(&o_idx, uv_m)| {
                             let o_frame = &self.ring[o_idx];
-                            (
-                                o_frame
-                                    .try_pixel_source()
-                                    .expect("origin pixel source ready"),
-                                o_frame.any_red.then_some(o_frame.red_bits.as_slice()),
-                                o_frame
-                                    .has_far_non_red
-                                    .then_some(o_frame.far_non_red_bits.as_slice()),
-                                uv_m.as_deref(),
-                            )
+                            let source = o_frame
+                                .try_pixel_source()
+                                .expect("origin pixel source ready");
+                            let (red, far) = o_frame.colours();
+                            (source, red, far, uv_m.as_deref())
                         })
                         .collect();
                     let origin_sources_ref = origin_sources.as_slice();
@@ -10468,10 +9469,8 @@ impl Level1Certifier {
                                         (raw_cw, 0)
                                     };
                                     if cw != 0 {
-                                        let cur_red_w =
-                                            if cur_any_red { cur_red_bits[w_idx] } else { 0 };
-                                        let cur_fnr_w =
-                                            cur_fnr_bits.map_or(!cur_red_w, |bits| bits[w_idx]);
+                                        let (cur_red_w, cur_fnr_w) =
+                                            red_and_far(cur_red_bits, cur_fnr_bits, w_idx);
                                         let mut opp_or = 0_u64;
                                         let mut lm_check = live_mask;
                                         while lm_check != 0 {
@@ -10484,11 +9483,11 @@ impl Level1Certifier {
                                             if uv_m == 0 {
                                                 continue;
                                             }
-                                            let o_red_w = o_red_bits.map_or(0, |bits| bits[w_idx]);
-                                            let o_fnr_w =
-                                                o_fnr_bits.map_or(!o_red_w, |bits| bits[w_idx]);
                                             opp_or |= uv_m
-                                                & ((cur_red_w & o_fnr_w) | (cur_fnr_w & o_red_w));
+                                                & opposite_colours(
+                                                    (cur_red_w, cur_fnr_w),
+                                                    red_and_far(o_red_bits, o_fnr_bits, w_idx),
+                                                );
                                             if (cw & opp_or) == cw {
                                                 break;
                                             }
@@ -10528,17 +9527,8 @@ impl Level1Certifier {
                                                 let ccb = cv.cb[ci];
                                                 let ccr = cv.cr[ci];
                                                 let cur_rgb = table.ycbcr_to_rgb8(cy, ccb, ccr);
-                                                let [u1, v1, d1] = if let Some(lut) = uvd_lut {
-                                                    lut.uvd32(cur_rgb)
-                                                } else if use_bt709_fifth_fast {
-                                                    bt709_uvd32_from_lin(
-                                                        table_256[usize::from(cur_rgb[0])],
-                                                        table_256[usize::from(cur_rgb[1])],
-                                                        table_256[usize::from(cur_rgb[2])],
-                                                    )
-                                                } else {
-                                                    [0, 0, 0]
-                                                };
+                                                let [u1, v1, d1] = uvd_lut
+                                                    .map_or([0; 3], |lut| lut.uvd32(cur_rgb));
                                                 let local_tile_idx = if has_windowed {
                                                     row_tile_base + (col >> 4)
                                                 } else {
@@ -10655,13 +9645,13 @@ impl Level1Certifier {
                                             continue;
                                         }
                                         let tw_idx = tile_w_idx[t];
-                                        let o_red_w = o_red_bits.map_or(0, |bits| bits[tw_idx]);
-                                        let o_fnr_w =
-                                            o_fnr_bits.map_or(!o_red_w, |bits| bits[tw_idx]);
+                                        let o = red_and_far(o_red_bits, o_fnr_bits, tw_idx);
                                         let opp_w = tile_cw[t]
                                             & uv_m
-                                            & ((tile_cur_red[t] & o_fnr_w)
-                                                | (tile_cur_fnr[t] & o_red_w));
+                                            & opposite_colours(
+                                                (tile_cur_red[t], tile_cur_fnr[t]),
+                                                o,
+                                            );
                                         if opp_w == 0 {
                                             continue;
                                         }
@@ -10707,40 +9697,6 @@ impl Level1Certifier {
                                                     {
                                                         false
                                                     } else {
-                                                        match bt709_fifth_fast_pair_uvd(
-                                                            [c.u1, c.v1, c.d1],
-                                                            o_uvd,
-                                                        ) {
-                                                            Some(sep) => sep,
-                                                            None => red::is_far_pair_8(
-                                                                photometer,
-                                                                table_256,
-                                                                distance,
-                                                                o_rgb,
-                                                                c.cur_rgb,
-                                                                &mut cache,
-                                                            ),
-                                                        }
-                                                    }
-                                                } else if use_bt709_fifth_fast {
-                                                    let rl = table_256[usize::from(o_rgb[0])];
-                                                    let gl = table_256[usize::from(o_rgb[1])];
-                                                    let bl = table_256[usize::from(o_rgb[2])];
-                                                    if (rl | gl | bl) == 0
-                                                        || c.d1 == 0
-                                                        || (c.is_red_d != 0
-                                                            && (safe_y_table.is_none()
-                                                                || oy == u8::MAX)
-                                                            && o_rgb[0] > o_rgb[1]
-                                                            && o_rgb[0] > o_rgb[2]
-                                                            && bt709_within_fifth_of_saturated_red_from_lin(
-                                                                rl, gl, bl,
-                                                            ))
-                                                    {
-                                                        false
-                                                    } else {
-                                                        let o_uvd =
-                                                            bt709_uvd32_from_lin(rl, gl, bl);
                                                         match bt709_fifth_fast_pair_uvd(
                                                             [c.u1, c.v1, c.d1],
                                                             o_uvd,
@@ -10917,13 +9873,13 @@ impl Level1Certifier {
                                             if uv_m == 0 {
                                                 continue;
                                             }
-                                            let o_red_w = o_red_bits.map_or(0, |bits| bits[tw_idx]);
-                                            let o_fnr_w =
-                                                o_fnr_bits.map_or(!o_red_w, |bits| bits[tw_idx]);
+                                            let o = red_and_far(o_red_bits, o_fnr_bits, tw_idx);
                                             tile_far[t] |= tile_cw[t]
                                                 & uv_m
-                                                & ((tile_cur_red[t] & o_fnr_w)
-                                                    | (tile_cur_fnr[t] & o_red_w));
+                                                & opposite_colours(
+                                                    (tile_cur_red[t], tile_cur_fnr[t]),
+                                                    o,
+                                                );
                                         }
                                     }
                                 }
@@ -11020,8 +9976,8 @@ impl Level1Certifier {
                                 }
                             }
                             if cw != 0 {
-                                let cur_red_w = if cur_any_red { cur_red_bits[w_idx] } else { 0 };
-                                let cur_fnr_w = cur_fnr_bits.map_or(!cur_red_w, |bits| bits[w_idx]);
+                                let (cur_red_w, cur_fnr_w) =
+                                    red_and_far(cur_red_bits, cur_fnr_bits, w_idx);
                                 let base = w_idx * 64;
                                 let mut row = word_row;
                                 let mut col = word_col;
@@ -11045,13 +10001,12 @@ impl Level1Certifier {
                                         0
                                     };
                                     let mut cur_rgb_opt: Option<[u8; 3]> = None;
-                                    if n_origins <= 64 {
-                                        let mut lm = live_mask;
-                                        while lm != 0 {
-                                            let slot = lm.trailing_zeros() as usize;
-                                            lm &= lm - 1;
-                                            let (o_src, o_red_bits, o_fnr_bits, _) =
-                                                origin_sources_ref[slot];
+                                    // Whether this pixel made a transition since the frame `origin`.
+                                    let turned_since =
+                                        |&(o_src, o_red_bits, o_fnr_bits, _): &OriginSource<'_>,
+                                         cur_rgb_opt: &mut Option<[u8; 3]>,
+                                         cache: &mut BeyondCache|
+                                         -> bool {
                                             let is_red_o = o_red_bits.is_some_and(|bits| {
                                                 ((bits[w_idx] >> bit) & 1) != 0
                                             });
@@ -11061,22 +10016,22 @@ impl Level1Certifier {
                                                         ((b[w_idx] >> bit) & 1) == 0
                                                     })
                                                 {
-                                                    continue;
+                                                    return false;
                                                 }
                                             } else if !is_red_o || !is_fnr_d {
-                                                continue;
+                                                return false;
                                             }
                                             if cur_src.raw_eq(o_src, i, row, col) {
-                                                continue;
+                                                return false;
                                             }
                                             let cur_rgb = *cur_rgb_opt
                                                 .get_or_insert_with(|| cur_src.rgb8(i, row, col));
                                             if is_zero_light_rgb8(cur_rgb, table_256) {
-                                                continue;
+                                                return false;
                                             }
                                             let o_rgb = o_src.rgb8(i, row, col);
                                             if is_zero_light_rgb8(o_rgb, table_256) {
-                                                continue;
+                                                return false;
                                             }
                                             if is_red_d
                                                 && use_bt709_fifth
@@ -11086,12 +10041,20 @@ impl Level1Certifier {
                                                     photometer, table_256, distance, o_rgb,
                                                 )
                                             {
-                                                continue;
+                                                return false;
                                             }
-                                            if red::is_far_pair_8(
+                                            red::is_far_pair_8(
                                                 photometer, table_256, distance, o_rgb, cur_rgb,
-                                                &mut cache,
-                                            ) {
+                                                cache,
+                                            )
+                                        };
+                                    if n_origins <= 64 {
+                                        let mut lm = live_mask;
+                                        while lm != 0 {
+                                            let slot = lm.trailing_zeros() as usize;
+                                            lm &= lm - 1;
+                                            let origin = &origin_sources_ref[slot];
+                                            if turned_since(origin, &mut cur_rgb_opt, &mut cache) {
                                                 if has_windowed {
                                                     let tvec = &mut local_tiles[slot];
                                                     if tvec.is_empty() {
@@ -11122,52 +10085,12 @@ impl Level1Certifier {
                                             return (ty0, local_tiles);
                                         }
                                     } else {
-                                        for (slot, &(o_src, o_red_bits, o_fnr_bits, _)) in
-                                            origin_sources_ref.iter().enumerate()
+                                        for (slot, origin) in origin_sources_ref.iter().enumerate()
                                         {
                                             if !live_vec[slot] {
                                                 continue;
                                             }
-                                            let is_red_o = o_red_bits.is_some_and(|bits| {
-                                                ((bits[w_idx] >> bit) & 1) != 0
-                                            });
-                                            if is_red_d {
-                                                if is_red_o
-                                                    || o_fnr_bits.is_some_and(|b| {
-                                                        ((b[w_idx] >> bit) & 1) == 0
-                                                    })
-                                                {
-                                                    continue;
-                                                }
-                                            } else if !is_red_o || !is_fnr_d {
-                                                continue;
-                                            }
-                                            if cur_src.raw_eq(o_src, i, row, col) {
-                                                continue;
-                                            }
-                                            let cur_rgb = *cur_rgb_opt
-                                                .get_or_insert_with(|| cur_src.rgb8(i, row, col));
-                                            if is_zero_light_rgb8(cur_rgb, table_256) {
-                                                continue;
-                                            }
-                                            let o_rgb = o_src.rgb8(i, row, col);
-                                            if is_zero_light_rgb8(o_rgb, table_256) {
-                                                continue;
-                                            }
-                                            if is_red_d
-                                                && use_bt709_fifth
-                                                && o_rgb[0] > o_rgb[1]
-                                                && o_rgb[0] > o_rgb[2]
-                                                && red::within_fifth_of_saturated_red_8(
-                                                    photometer, table_256, distance, o_rgb,
-                                                )
-                                            {
-                                                continue;
-                                            }
-                                            if red::is_far_pair_8(
-                                                photometer, table_256, distance, o_rgb, cur_rgb,
-                                                &mut cache,
-                                            ) {
+                                            if turned_since(origin, &mut cur_rgb_opt, &mut cache) {
                                                 if has_windowed {
                                                     let tvec = &mut local_tiles[slot];
                                                     if tvec.is_empty() {
@@ -11654,15 +10577,8 @@ impl Level1Certifier {
                         if reached != 0 {
                             if fuse_dp_tiles {
                                 let ty_off = ((row >> 4) - ty0) * tw_dp + (col_w << 2);
-                                let c0 = (reached & 0xFFFF).count_ones();
-                                let c1 = ((reached >> 16) & 0xFFFF).count_ones();
-                                let c2 = ((reached >> 32) & 0xFFFF).count_ones();
-                                let c3 = (reached >> 48).count_ones();
-                                ltc[ty_off] += c0;
-                                ltc[ty_off + 1] += c1;
-                                ltc[ty_off + 2] += c2;
-                                ltc[ty_off + 3] += c3;
-                                pop += u64::from(c0 + c1 + c2 + c3);
+                                add_word_to_tiles(&mut ltc, ty_off, reached);
+                                pop += u64::from(reached.count_ones());
                             } else {
                                 pop += u64::from(reached.count_ones());
                             }
@@ -11865,7 +10781,6 @@ impl Level1Certifier {
         let distance = self.distance;
         let steps_ref = qual_steps.as_slice();
         let early_exit_limit = spec.pigeonhole_bound;
-        let use_bt709_fifth_fast = use_bt709_fifth && table_256[255] < (1_u32 << 24);
         let global_over = AtomicU64::new(0);
         let global_over_ref = &global_over;
 
@@ -12080,21 +10995,6 @@ impl Level1Certifier {
                                 continue;
                             }
                             uvd
-                        } else if use_bt709_fifth_fast {
-                            let rl = table_256[usize::from(cur_rgb[0])];
-                            let gl = table_256[usize::from(cur_rgb[1])];
-                            let bl = table_256[usize::from(cur_rgb[2])];
-                            if (rl | gl | bl) == 0 {
-                                continue;
-                            }
-                            if !is_red_d
-                                && cur_rgb[0] > cur_rgb[1]
-                                && cur_rgb[0] > cur_rgb[2]
-                                && bt709_within_fifth_of_saturated_red_from_lin(rl, gl, bl)
-                            {
-                                continue;
-                            }
-                            bt709_uvd32_from_lin(rl, gl, bl)
                         } else {
                             if is_zero_light_rgb8(cur_rgb, table_256) {
                                 continue;
@@ -12161,27 +11061,6 @@ impl Level1Certifier {
                                 {
                                     continue;
                                 }
-                                match bt709_fifth_fast_pair_uvd(cur_uvd, o_uvd) {
-                                    Some(sep) => sep,
-                                    None => red::is_far_pair_8(
-                                        photometer, table_256, distance, o_rgb, cur_rgb, &mut cache,
-                                    ),
-                                }
-                            } else if use_bt709_fifth_fast {
-                                let rl = table_256[usize::from(o_rgb[0])];
-                                let gl = table_256[usize::from(o_rgb[1])];
-                                let bl = table_256[usize::from(o_rgb[2])];
-                                if (rl | gl | bl) == 0 {
-                                    continue;
-                                }
-                                if is_red_d
-                                    && o_rgb[0] > o_rgb[1]
-                                    && o_rgb[0] > o_rgb[2]
-                                    && bt709_within_fifth_of_saturated_red_from_lin(rl, gl, bl)
-                                {
-                                    continue;
-                                }
-                                let o_uvd = bt709_uvd32_from_lin(rl, gl, bl);
                                 match bt709_fifth_fast_pair_uvd(cur_uvd, o_uvd) {
                                     Some(sep) => sep,
                                     None => red::is_far_pair_8(
@@ -15151,8 +14030,7 @@ mod tests {
     )]
     fn wave208_bt709_preextracted_uvd_and_tiled_eval_match_exact_reference() {
         use super::{
-            bt709_fifth_fast_pair_uvd, bt709_uvd32_from_lin,
-            bt709_within_fifth_of_saturated_red_from_lin,
+            Bt709UvdLut, bt709_fifth_fast_pair_uvd, bt709_within_fifth_of_saturated_red_from_lin,
         };
         use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
         use crate::flash::red::{self, BeyondCache};
@@ -15180,6 +14058,7 @@ mod tests {
             format.colour.primaries,
         );
         let table_256: [u32; 256] = photometer.table().try_into().expect("8-bit table");
+        let uvd_lut = Bt709UvdLut::from_table(&table_256);
         let strict_dist = ChromaticityDistance {
             numerator: 1,
             denominator: 5,
@@ -15223,13 +14102,9 @@ mod tests {
             let ref_within =
                 red::within_fifth_of_saturated_red_8(&photometer, &table_256, strict_dist, a);
             assert_eq!(fast_within, ref_within, "within_fifth mismatch for {a:?}");
-            let uvd_a = bt709_uvd32_from_lin(rl, gl, bl);
+            let uvd_a = uvd_lut.uvd32(a);
             for b in samples {
-                let uvd_b = bt709_uvd32_from_lin(
-                    table_256[usize::from(b[0])],
-                    table_256[usize::from(b[1])],
-                    table_256[usize::from(b[2])],
-                );
+                let uvd_b = uvd_lut.uvd32(b);
                 for dist in [strict_dist, inclusive_dist] {
                     let fast_far = match bt709_fifth_fast_pair_uvd(uvd_a, uvd_b) {
                         Some(sep) => sep,
@@ -15871,13 +14746,21 @@ mod tests {
         }
     }
 
+    /// The box of a tile has a way of its own for 4:2:0 and one for every other layout.
     #[test]
+    fn wave211b_split_tile_uv_boxes_and_can_be_far_are_sound() {
+        use crate::frame::ChromaSubsampling::{Cs420, Cs422, Cs440, Cs444};
+        for subsampling in [Cs420, Cs422, Cs440, Cs444] {
+            check_split_tile_uv_boxes(subsampling);
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         clippy::similar_names,
         reason = "verifies split red/nonred 16x16 tile UV boxes against exhaustive per-pixel is_far_pair_8 across 8 regimes"
     )]
-    fn wave211b_split_tile_uv_boxes_and_can_be_far_are_sound() {
+    fn check_split_tile_uv_boxes(subsampling: crate::frame::ChromaSubsampling) {
         fn view_of<'a>(
             f: &'a Frame,
             w: usize,
@@ -15928,12 +14811,18 @@ mod tests {
             SparseTable8::for_matrix_range(Matrix::Bt709, Range::Narrow).expect("BT.709 narrow");
         let safe_tbl = compute_safe_non_red_y_table(sparse, &table_256);
 
-        // 64x32 4:2:0 frame with 4x2 = 8 tiles mixing smooth low-contrast, high-contrast edge,
+        // 64x32 frame with 4x2 = 8 tiles mixing smooth low-contrast, high-contrast edge,
         // dark zero-light, warm near-red, saturated-red, and blue/green far colors.
         let (w, h) = (64_u32, 32_u32);
         let frame_size = FrameSize {
             width: w as usize,
             height: h as usize,
+        };
+        let tile_of = |row: usize, column: usize| {
+            (
+                (row << subsampling.vertical_shift()) / 16,
+                (column << subsampling.horizontal_shift()) / 16,
+            )
         };
         let frame_a = make_ycbcr8_frame(
             w,
@@ -15942,7 +14831,7 @@ mod tests {
             25,
             Matrix::Bt709,
             Range::Narrow,
-            crate::frame::ChromaSubsampling::Cs420,
+            subsampling,
             |r, c| match (r / 16, c / 16) {
                 (0, 0) => 63, // smooth saturated red
                 (0, 1) => {
@@ -15959,7 +14848,7 @@ mod tests {
                 (1, 2) => 16, // pure zero-light black
                 _ => u8::try_from(50 + ((r + c) % 16) * 10).expect("u8"),
             },
-            |cr_r, cr_c| match (cr_r / 8, cr_c / 8) {
+            |cr_r, cr_c| match tile_of(cr_r, cr_c) {
                 (0, 0) => (90, 240),           // saturated red
                 (0, 1) => (100, 220),          // high-contrast red/orange
                 (0, 2) => (105, 195),          // warm reddish
@@ -15976,9 +14865,9 @@ mod tests {
             25,
             Matrix::Bt709,
             Range::Narrow,
-            crate::frame::ChromaSubsampling::Cs420,
+            subsampling,
             |r, c| u8::try_from(30 + ((r * 5 + c * 7) % 190)).expect("u8"),
-            |cr_r, cr_c| match (cr_r / 8, cr_c / 8) {
+            |cr_r, cr_c| match tile_of(cr_r, cr_c) {
                 (0, 0) => (112, 162),                 // warm brown near red
                 (0, 1) => (170, 80),                  // blue far from red
                 (0, 2 | 3) | (1, 0 | 2) => (90, 240), // saturated red
@@ -16031,7 +14920,7 @@ mod tests {
                     Some(&red_a),
                     Some(&fnr_a),
                     &table_256,
-                    Some(&uvd_lut),
+                    &uvd_lut,
                 );
                 let na_box = compute_single_tile_uv_half_ycbcr8(
                     va,
@@ -16042,7 +14931,7 @@ mod tests {
                     Some(&red_a),
                     Some(&fnr_a),
                     &table_256,
-                    Some(&uvd_lut),
+                    &uvd_lut,
                 );
                 let rb_box = compute_single_tile_uv_half_ycbcr8(
                     vb,
@@ -16053,7 +14942,7 @@ mod tests {
                     Some(&red_b),
                     Some(&fnr_b),
                     &table_256,
-                    Some(&uvd_lut),
+                    &uvd_lut,
                 );
                 let nb_box = compute_single_tile_uv_half_ycbcr8(
                     vb,
@@ -16064,7 +14953,7 @@ mod tests {
                     Some(&red_b),
                     Some(&fnr_b),
                     &table_256,
-                    Some(&uvd_lut),
+                    &uvd_lut,
                 );
                 let can_r2n = uv_boxes_can_be_far(ra_box, nb_box);
                 let can_n2r = uv_boxes_can_be_far(rb_box, na_box);
