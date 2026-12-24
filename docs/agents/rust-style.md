@@ -23,8 +23,8 @@ that can change a verdict follows these rules:
 - Avoid FFmpeg's `swscale` for converting pixel formats and sizes. Where it can't be avoided, set
   its bit-exact flags.
 
-The proof has two parts. The lookup tables are the only values built with floating-point
-functions, and `crates/seizurecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
+The proof has two parts. The lookup tables are the only values of the analysis built with
+floating-point functions, and `crates/seizurecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
 one, so a platform that builds a different table fails its tests. The second part is
 `crates/seizurecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
 of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
