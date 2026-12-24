@@ -237,6 +237,52 @@ pub struct Frame {
     height: usize,
     timestamp: Timestamp,
     pixels: Pixels,
+    stripe_lines: Option<Arc<StripeLines>>,
+}
+
+/// The rows and columns of a frame in which the pattern check reads it, where some were repeated to
+/// stretch the picture.
+///
+/// Which rows and columns are repeated decides how large an area of single lines is, and whether
+/// fine stripes that slant stay one pattern. No choice serves both. So a frame holds the picture for the
+/// areas of flashes, and this says where in it the picture for the patterns is. Why:
+/// `docs/adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StripeLines {
+    columns: Vec<usize>,
+    rows: Vec<usize>,
+}
+
+impl StripeLines {
+    /// A picture whose pixel in column `x` of row `y` is the one in column `columns[x]` of row
+    /// `rows[y]` of the frame.
+    #[must_use]
+    pub fn new(columns: Vec<usize>, rows: Vec<usize>) -> Self {
+        Self { columns, rows }
+    }
+
+    /// The column of the frame at each column of the picture.
+    #[must_use]
+    pub fn columns(&self) -> &[usize] {
+        &self.columns
+    }
+
+    /// The row of the frame at each row of the picture.
+    #[must_use]
+    pub fn rows(&self) -> &[usize] {
+        &self.rows
+    }
+
+    /// The picture whose lines these are, from a plane of the frame.
+    pub(crate) fn picture<T: Copy>(&self, plane: &[T]) -> Vec<T> {
+        let mut picture = Vec::with_capacity(plane.len());
+        let width = self.columns.len();
+        for &row in &self.rows {
+            let row = &plane[row * width..][..width];
+            picture.extend(self.columns.iter().map(|&column| row[column]));
+        }
+        picture
+    }
 }
 
 impl Frame {
@@ -312,7 +358,31 @@ impl Frame {
             height,
             timestamp,
             pixels,
+            stripe_lines: None,
         })
+    }
+
+    /// This frame, whose picture for the pattern check has the rows and columns `lines`.
+    ///
+    /// # Errors
+    ///
+    /// [`FrameError::StripeLines`] when that picture has another size than the frame or a line the
+    /// frame does not have.
+    pub fn with_stripe_lines(mut self, lines: Arc<StripeLines>) -> Result<Self, FrameError> {
+        let fit =
+            |lines: &[usize], count| lines.len() == count && lines.iter().all(|&line| line < count);
+        if !fit(&lines.columns, self.width) || !fit(&lines.rows, self.height) {
+            return Err(FrameError::StripeLines);
+        }
+        self.stripe_lines = Some(lines);
+        Ok(self)
+    }
+
+    /// The rows and columns in which the pattern check reads the frame, where it does not read the
+    /// frame as it is.
+    #[must_use]
+    pub fn stripe_lines(&self) -> Option<&Arc<StripeLines>> {
+        self.stripe_lines.as_ref()
     }
 
     /// The size, bit depth, colour description and field order.
@@ -529,6 +599,9 @@ pub enum FrameError {
         /// The matrix of the colour description.
         matrix: Matrix,
     },
+    /// The rows and columns for the pattern check are not as many as those of the frame, or one lies
+    /// outside it.
+    StripeLines,
 }
 
 impl fmt::Display for FrameError {
@@ -571,6 +644,9 @@ impl fmt::Display for FrameError {
             Self::MatrixMismatch { matrix } => write!(
                 formatter,
                 "an R'G'B' frame needs the identity matrix, not {matrix}"
+            ),
+            Self::StripeLines => formatter.write_str(
+                "the rows and columns for the pattern check do not fit the size of the frame",
             ),
         }
     }

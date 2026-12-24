@@ -1016,6 +1016,14 @@ for shape in 4:3 1:1; do
   shaped "fine-stripes-of-pixels-${shape/:/-}.nut" 1440x1080 "${shape/:/\/}" \
     'if(eq(mod(X\,3)\,2)\,16\,235)' "${ffv1[@]}" -f nut
 done
+# The same stripes of HDV with the first or the second column of each three dark, which FFV1 stores in 1 MB.
+shaped fine-stripes-of-pixels-4-3-first-column-dark.mp4 1440x1080 4/3 \
+  'if(eq(mod(X\,3)\,0)\,16\,235)' "${x264[@]}"
+shaped fine-stripes-of-pixels-4-3-second-column-dark.mp4 1440x1080 4/3 \
+  'if(eq(mod(X\,3)\,1)\,16\,235)' "${x264[@]}"
+# Fine stripes that slant: three light and three dark ones in every ten pixels of a row.
+shaped fine-slanted-stripes-of-pixels-4-3.mp4 360x270 4/3 \
+  'if(lt(mod(3*X+Y\,10)\,5)\,235\,16)' "${x264[@]}"
 for shape in 10:11 1:1; do
   shaped "coarse-stripes-of-pixels-${shape/:/-}.nut" 720x480 "${shape/:/\/}" \
     'if(lt(mod(X\,88)\,44)\,235\,16)' "${ffv1[@]}" -f nut
@@ -1236,6 +1244,25 @@ for parts in "480x270 640x540" "360x270 480x360"; do
   cat "$scratch/$first_part" "$scratch/$last_part" \
     >"$media/h264-columns-of-$first_part-before-$last_part.h264"
 done
+# A flash in every second line of the top 60 % of the picture, 30 % of it: in the rows of 1280 by 720 pixels
+# before larger black pictures, and in columns of pixels of 3:2.
+two_seconds=("${x264[@]}" -frames:v 20 -f h264)
+every_second="*gt(H*0.6\\,Y)*mod(N\\,2)\\,200\\,16)"
+part_of_a_size "$scratch/rows" 1280x720 "if(not(mod(Y\\,2))$every_second" ",setsar=1/1,$bt709" \
+  "${two_seconds[@]}"
+part_of_a_size "$scratch/black" 1920x1080 16 ",setsar=1/1,$bt709" "${x264[@]}" -frames:v 5 -f h264
+log h264-flash-in-every-second-row-before-larger-pictures.h264
+cat "$scratch/rows" "$scratch/black" \
+  >"$media/h264-flash-in-every-second-row-before-larger-pictures.h264"
+log h264-flash-in-every-second-column-of-pixels-3-2.h264
+part_of_a_size "$media/h264-flash-in-every-second-column-of-pixels-3-2.h264" 1280x1080 \
+  "if(not(mod(X\\,2))$every_second" ",setsar=3/2,$bt709" "${two_seconds[@]}"
+# Still stripes that slant by one pixel from row to row, one pixel light and eleven dark, before larger
+# black pictures.
+part_of_a_size "$scratch/slanted" 320x180 "if(mod(X+Y\\,12)\\,16\\,235)" ",setsar=1/1,$bt709" "${second[@]}"
+part_of_a_size "$scratch/black" 480x270 16 ",setsar=1/1,$bt709" "${second[@]}"
+log h264-slanted-stripes-before-larger-pictures.h264
+cat "$scratch/slanted" "$scratch/black" >"$media/h264-slanted-stripes-before-larger-pictures.h264"
 # MPEG-2 stores each colour tag in a whole byte, and 200 is a number no standard gives a
 # meaning. The decoder must refuse it by that number.
 log mpeg2-primaries-number-200.m2v

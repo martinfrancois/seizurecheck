@@ -680,6 +680,8 @@ fn check_using(
         None => return Err(NoVerdict::refused(path, "the file has no frames")),
         Some(Err(error)) => return Err(NoVerdict::decoding(path, &error)),
     };
+    // The bounded pass doesn't read such frames and would only ask for the full analysis.
+    let parallel = parallel && first.stripe_lines().is_none();
     let (mut analyzer, mut pictures, frames_ahead) = analyzer_for_with(
         check,
         *first.format(),

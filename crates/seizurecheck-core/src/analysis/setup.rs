@@ -244,6 +244,7 @@ impl Analyzer {
                 ..Gate::EVERY_FRAME
             },
             limits,
+            stripe_lines: None,
             pattern_staging: Staging::default(),
             map_pool: Arc::default(),
             async_pattern: None,
@@ -360,6 +361,7 @@ impl Analyzer {
             patterns: Vec::new(),
             limits: None,
             gate: Gate::EVERY_FRAME,
+            stripe_lines: None,
             pattern_staging: Staging::default(),
             map_pool: Arc::default(),
             async_pattern: None,

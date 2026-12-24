@@ -1,9 +1,11 @@
 //! A declared field presentation, independently checked before flash measurement.
 
+use std::sync::Arc;
+
 use seizurecheck_core::analysis::{Analyzer, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
-    BitDepth, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
+    BitDepth, FieldOrder, Frame, FrameFormat, Pixels, StripeLines, TimeBase, Timestamp,
 };
 use seizurecheck_core::presentation::{
     ChromaFieldLayout, IntervalOrigin, PictureInterval, PictureMetadata, PresentationError,
@@ -284,6 +286,24 @@ fn metadata(field_order: FieldOrder, ticks: i64) -> PictureMetadata {
         known_row_parity: true,
         chroma_field_layout: ChromaFieldLayout::Unknown,
     }
+}
+
+#[test]
+fn a_field_of_a_stretched_picture_is_not_built() {
+    let frame = source(FieldOrder::TopFieldFirst)
+        .remove(0)
+        .with_stripe_lines(Arc::new(StripeLines::new(
+            (0..WIDTH).collect(),
+            (0..HEIGHT).collect(),
+        )))
+        .unwrap();
+    assert_eq!(
+        SpatialBobRepeat::default().prepare(&SourcePicture {
+            frame,
+            metadata: metadata(FieldOrder::TopFieldFirst, 1),
+        }),
+        Err(PresentationError::UnsupportedPixels)
+    );
 }
 
 #[test]

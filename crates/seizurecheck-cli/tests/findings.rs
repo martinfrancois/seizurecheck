@@ -1751,6 +1751,56 @@ fn fine_stripes_of_pixels_wider_than_square_are_measured_as_shown() {
     );
 }
 
+/// The stripes of HDV above with each of the three columns dark, over the whole picture. Which columns
+/// are shown twice must not decide whether they are one pattern:
+/// `docs/adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md`.
+#[test]
+fn fine_stripes_fail_whichever_column_is_dark() {
+    let directory = scratch("fine_stripes_fail_whichever_column_is_dark");
+    for name in [
+        "fine-stripes-of-pixels-4-3-first-column-dark.mp4",
+        "fine-stripes-of-pixels-4-3-second-column-dark.mp4",
+        "fine-stripes-of-pixels-4-3.nut",
+    ] {
+        let (code, report, _, summary) = run(&directory, &fixture(name), &[]);
+        assert_eq!(code, Some(1), "{name}: {summary}");
+        for id in ["iso-9241-391", "itu-r-bt1702", "ofcom", "nhk-jba"] {
+            let entry = rule_set(&report, id);
+            assert_eq!(entry["verdict"], "fail", "{name} {id}: {summary}");
+            let kinds: Vec<_> = failures(entry, "pattern_area")
+                .into_iter()
+                .map(|failure| failure["kind"].clone())
+                .collect();
+            assert_eq!(kinds, ["stationary_pattern"], "{name} {id}");
+        }
+    }
+}
+
+/// Fine stripes that slant are one pattern only while the repeated rows and columns lie at even
+/// distances: `docs/adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md`.
+#[test]
+fn fine_stripes_that_slant_fail_where_lines_are_repeated() {
+    let directory = scratch("fine_stripes_that_slant_fail_where_lines_are_repeated");
+    for name in [
+        "fine-slanted-stripes-of-pixels-4-3.mp4",
+        "h264-slanted-stripes-before-larger-pictures.h264",
+    ] {
+        let (code, report, _, summary) = run(&directory, &fixture(name), &[]);
+        assert_eq!(code, Some(1), "{name}: {summary}");
+        assert_eq!(report["video"]["width"], 480, "{name}");
+        assert_eq!(report["video"]["height"], 270, "{name}");
+        for id in ["iso-9241-391", "itu-r-bt1702", "ofcom", "nhk-jba"] {
+            let entry = rule_set(&report, id);
+            assert_eq!(entry["verdict"], "fail", "{name} {id}: {summary}");
+            let kinds: Vec<_> = failures(entry, "pattern_area")
+                .into_iter()
+                .map(|failure| failure["kind"].clone())
+                .collect();
+            assert_eq!(kinds, ["stationary_pattern"], "{name} {id}");
+        }
+    }
+}
+
 /// Coarse vertical stripes of 720 x 480 pixels of 10:11, shown as 720 x 528, 88 pixels a pair,
 /// on a picture 480 by 270 mm seen from 1 m. The picture as shown is taller, so each pixel is
 /// smaller on the screen: along a scan line the coarse end of the band lies at 90.08 pixels a
@@ -1824,6 +1874,29 @@ fn fine_stripes_before_a_larger_picture_of_other_pixels_still_fail() {
                 );
             }
         }
+    }
+}
+
+/// A flash in every second row or column of the top 60 % of the picture covers 30 % of it, above the
+/// 25 % that ITU-R allows. The picture is shown with half as many rows or columns again. With every
+/// second one repeated, the flash would cover a fifth of it or two fifths. Why:
+/// `docs/adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md`.
+#[test]
+fn a_flash_in_every_second_line_keeps_its_share_where_lines_are_repeated() {
+    let directory =
+        scratch("a_flash_in_every_second_line_keeps_its_share_where_lines_are_repeated");
+    for name in [
+        "h264-flash-in-every-second-row-before-larger-pictures.h264",
+        "h264-flash-in-every-second-column-of-pixels-3-2.h264",
+    ] {
+        let options = ["--rule-set", "itu-r-bt1702"];
+        let (code, report, _, summary) = run(&directory, &fixture(name), &options);
+        assert_eq!(code, Some(1), "{name}: {summary}");
+        assert_eq!(report["video"]["width"], 1920, "{name}");
+        assert_eq!(report["video"]["height"], 1080, "{name}");
+        let failures = failures(rule_set(&report, "itu-r-bt1702"), "flash_limit");
+        let share = failures[0]["area"]["share"].as_f64().expect("a share");
+        assert!((0.299..0.301).contains(&share), "{name}: {share}");
     }
 }
 

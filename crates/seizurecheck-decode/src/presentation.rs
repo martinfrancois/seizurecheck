@@ -354,11 +354,6 @@ impl PresentedVideo {
             .map(|frame| self.shown(frame))
     }
 
-    /// `frame` as a player shows it: stretched to square pixels and then turned and mirrored.
-    /// Without either, the windows and the pattern band of a phone video stored on its side or
-    /// of a picture of wide pixels would be those of another shape. Why:
-    /// docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md and
-    /// docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md.
     /// The format of a frame of `format` once [`Self::shown`] has stretched and turned it.
     fn shown_format(&self, format: FrameFormat) -> FrameFormat {
         let square = pixel_shape::square_size(self.shape, format.width, format.height);
@@ -367,6 +362,11 @@ impl PresentedVideo {
             .shown_format(format, square)
     }
 
+    /// `frame` as a player shows it: stretched to square pixels and then turned and mirrored.
+    /// Without either, the windows and the pattern band of a phone video stored on its side or
+    /// of a picture of wide pixels would be those of another shape. Why:
+    /// docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md and
+    /// docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md.
     fn shown(&self, frame: Frame) -> Frame {
         let format = *frame.format();
         let square = pixel_shape::square_size(self.shape, format.width, format.height);
