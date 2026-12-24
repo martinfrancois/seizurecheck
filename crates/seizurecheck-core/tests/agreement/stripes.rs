@@ -104,6 +104,80 @@ pub fn random(seed: u64) -> Clip {
     }
 }
 
+/// Stripes that move by 1 to 4 blocks a frame, across the whole picture or inside a rectangle on
+/// plain grey, and change between two pairs of lumas every few frames. Plain grey comes before and
+/// after.
+pub fn pulsing(seed: u64) -> Clip {
+    const PAIRS: [[u8; 2]; 6] = [
+        [40, 120],
+        [16, 235],
+        [60, 200],
+        [100, 160],
+        [120, 40],
+        [215, 235],
+    ];
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let (width, height) = random.of(&[(128, 64), (200, 48), (256, 128), (320, 180)]);
+    let rate = random.of(&[24, 25, 30, 50, 60]);
+    let (columns, rows) = (width / 2, height / 2);
+    let mut frames = Vec::new();
+    for _ in 0..=random.below(2) {
+        let plain = random.of(&[16, 60, 120, 225]);
+        let mut picture = Picture {
+            columns,
+            blocks: vec![[plain, 128, 128]; columns * rows],
+        };
+        hold(&mut frames, &picture, rate, 1 + random.below(rate));
+        let area = if random.one_in(2) {
+            Area {
+                left: 0,
+                top: 0,
+                width: columns,
+                height: rows,
+                sparse: 1,
+            }
+        } else {
+            Area {
+                sparse: 1,
+                ..Area::random(&mut random, columns, rows)
+            }
+        };
+        let mut pairs = [random.of(&PAIRS), random.of(&PAIRS)];
+        while pairs[0] == pairs[1] {
+            pairs[1] = random.of(&PAIRS);
+        }
+        let upright = random.one_in(2);
+        let bar = 2 + random.below(6);
+        // Stripes that move by their own width only swap places, or stand still.
+        let step = loop {
+            let step = 1 + random.below(4);
+            if !step.is_multiple_of(bar) {
+                break step;
+            }
+        };
+        let pulse = 1 + random.below(8);
+        for index in 0..rate / 2 + random.below(2 * rate) {
+            let lumas = pairs[index / pulse % 2];
+            stripe(&mut picture, area, lumas, upright, bar, index * step);
+            hold(&mut frames, &picture, rate, 1);
+        }
+        picture.change(area, |block| *block = [plain, 128, 128]);
+        hold(&mut frames, &picture, rate, random.below(rate));
+    }
+    let name = format!(
+        "pulsing stripes {seed}: {width} by {height}, {rate} fps, {} frames",
+        frames.len()
+    );
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        frames,
+        name,
+    }
+}
+
 /// Both are above 160 cd/m².
 const BRIGHT_STRIPES: [u8; 2] = [218, 235];
 
