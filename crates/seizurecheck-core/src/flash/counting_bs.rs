@@ -670,282 +670,6 @@ impl BsDecAcc {
     }
 }
 
-/// Accumulates `+sign * popcount(mask & (cnt == k))` for `k in 3..max_ring` into `(csa3, delta)`.
-/// Caller MUST guarantee `cnt >= 3` on every lane set in `mask` (counts 0, 1, 2 are handled
-/// by specialized inline CSA fast paths). Marked `#[inline(never)]` so the cold `cnt >= 4`
-/// SWAR popcount decode tree is never duplicated into hot tile loops.
-#[inline(never)]
-#[expect(
-    clippy::cast_possible_wrap,
-    reason = "outlined bit-sliced level delta decode for cnt >= 3; popcount <= 64 fits i32"
-)]
-fn accum_level_deltas_ge3_raw<const ADD: bool>(
-    cnt: &[u64; 6],
-    mask: u64,
-    max_ring: usize,
-    csa3: &mut CsaU64,
-    delta: &mut [i32; 11],
-) {
-    let c0 = cnt[0];
-    let c1 = cnt[1];
-    let c2 = cnt[2];
-    let c3 = cnt[3];
-    let hi_bits = cnt[4] | cnt[5];
-    let lo8 = mask & !(c3 | hi_bits);
-    if lo8 != 0 {
-        // Since cnt >= 3 on `mask`, `lo8 & !c2` has `cnt == 3` identically!
-        let m3 = lo8 & !c2;
-        if m3 != 0 {
-            csa3.push_nz(m3);
-        }
-        let i47 = lo8 & c2;
-        if i47 != 0 {
-            let a45 = i47 & !c1;
-            if a45 != 0 {
-                let m4 = a45 & !c0;
-                let m5 = a45 & c0;
-                if m4 != 0 {
-                    let n4 = m4.count_ones() as i32;
-                    if ADD {
-                        delta[4] += n4;
-                    } else {
-                        delta[4] -= n4;
-                    }
-                }
-                if m5 != 0 {
-                    let n5 = m5.count_ones() as i32;
-                    if ADD {
-                        delta[5] += n5;
-                    } else {
-                        delta[5] -= n5;
-                    }
-                }
-            }
-            let a67 = i47 & c1;
-            if a67 != 0 {
-                let m6 = a67 & !c0;
-                if m6 != 0 {
-                    let n6 = m6.count_ones() as i32;
-                    if ADD {
-                        delta[6] += n6;
-                    } else {
-                        delta[6] -= n6;
-                    }
-                }
-                if max_ring > 7 {
-                    let m7 = a67 & c0;
-                    if m7 != 0 {
-                        let n7 = m7.count_ones() as i32;
-                        if ADD {
-                            delta[7] += n7;
-                        } else {
-                            delta[7] -= n7;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if max_ring > 7 {
-        let mid = mask & c3 & !hi_bits;
-        if mid != 0 {
-            let i811 = mid & !c2;
-            if i811 != 0 {
-                let a89 = i811 & !c1;
-                if a89 != 0 {
-                    let m8 = a89 & !c0;
-                    let m9 = a89 & c0;
-                    if m8 != 0 {
-                        let n8 = m8.count_ones() as i32;
-                        if ADD {
-                            delta[8] += n8;
-                        } else {
-                            delta[8] -= n8;
-                        }
-                    }
-                    if m9 != 0 {
-                        let n9 = m9.count_ones() as i32;
-                        if ADD {
-                            delta[9] += n9;
-                        } else {
-                            delta[9] -= n9;
-                        }
-                    }
-                }
-                let m10 = i811 & c1 & !c0;
-                if m10 != 0 {
-                    let n10 = m10.count_ones() as i32;
-                    if ADD {
-                        delta[10] += n10;
-                    } else {
-                        delta[10] -= n10;
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// Decrements `cnt` on `dec` lanes and pushes departed levels into `(dec_csa, delta)`.
-/// Specializes `cnt == 1 -> 0`, `2 -> 1`, and `3 -> 2` into 3-level CSAs without
-/// calling `dec_u6` or per-block SWAR popcounts.
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "fast specialized decrement + CSA level delta"
-)]
-fn dec_and_accum_raw(
-    c: &mut [u64; 6],
-    dec: u64,
-    max_ring: usize,
-    dec_csa: &mut [CsaU64; 4],
-    delta: &mut [i32; 11],
-) {
-    let gt3 = c[2] | c[3] | c[4] | c[5];
-    let gt1 = c[1] | gt3;
-    let from_one = dec & !gt1;
-    let above_one = dec & gt1;
-    if from_one != 0 {
-        c[0] &= !from_one;
-        dec_csa[0].push_nz(from_one);
-    }
-    if above_one != 0 {
-        let two_or_three = above_one & !gt3;
-        let ge_four = above_one & gt3;
-        if two_or_three != 0 {
-            let from_two = two_or_three & !c[0];
-            let from_three = two_or_three & c[0];
-            if from_two != 0 {
-                c[0] |= from_two;
-                c[1] &= !from_two;
-                dec_csa[1].push_nz(from_two);
-            }
-            if from_three != 0 {
-                c[0] &= !from_three;
-                dec_csa[2].push_nz(from_three);
-            }
-        }
-        if ge_four != 0 {
-            dec_u6(c, ge_four);
-            accum_level_deltas_ge3_raw::<false>(c, ge_four, max_ring, &mut dec_csa[3], delta);
-        }
-    }
-}
-
-/// Decrements `cnt` on `dec` lanes and pushes departed levels into `acc`.
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "fast specialized decrement + CSA level delta wrapper"
-)]
-fn dec_and_accum_acc(c: &mut [u64; 6], dec: u64, max_ring: usize, acc: &mut BsDeltaAcc) {
-    dec_and_accum_raw(c, dec, max_ring, &mut acc.dec, &mut acc.delta);
-}
-
-/// Fused disjoint decrement (`dec`) + increment (`inc`) of `cnt` (`dec & inc == 0`) with
-/// single load of `cnt[0..6]`, shared `gt3`/`gt1` classification, joint `c[0..2]` register
-/// update, and direct return of `may_be_ge6 = ((c[2] & c[1]) | c[3] | c[4] | c[5]) != 0`
-/// so callers skip reloading `cnt[1..6]` in `bs_active_levels_mask` on >95% of blocks.
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "fused hot dec+inc bit-sliced counter update returning may_be_ge6 in GPRs"
-)]
-fn dec_and_inc_acc(
-    c: &mut [u64; 6],
-    dec: u64,
-    inc: u64,
-    max_ring: usize,
-    acc: &mut BsDeltaAcc,
-) -> bool {
-    debug_assert_eq!(dec & inc, 0, "dec_and_inc_acc requires disjoint dec & inc");
-    let mut c0 = c[0];
-    let mut c1 = c[1];
-    let c2 = c[2];
-    let hi = c[3] | c[4] | c[5];
-    let gt3 = c2 | hi;
-    let gt1 = c1 | gt3;
-    let mut ge_four = 0_u64;
-    if dec != 0 {
-        let from_one = dec & !gt1;
-        let above_one = dec & gt1;
-        if from_one != 0 {
-            c0 &= !from_one;
-            acc.dec[0].push_nz(from_one);
-        }
-        if above_one != 0 {
-            let two_or_three = above_one & !gt3;
-            ge_four = above_one & gt3;
-            if two_or_three != 0 {
-                let from_two = two_or_three & !c0;
-                let from_three = two_or_three & c0;
-                if from_two != 0 {
-                    c0 |= from_two;
-                    c1 &= !from_two;
-                    acc.dec[1].push_nz(from_two);
-                }
-                if from_three != 0 {
-                    c0 &= !from_three;
-                    acc.dec[2].push_nz(from_three);
-                }
-            }
-        }
-    }
-    let mut ge_three = 0_u64;
-    if inc != 0 {
-        let any_c = c0 | gt1;
-        let from_zero = inc & !any_c;
-        let nonzero = inc & any_c;
-        if from_zero != 0 {
-            acc.inc[0].push_nz(from_zero);
-        }
-        if nonzero != 0 {
-            let from_one = nonzero & !gt1;
-            let ge_two = nonzero & gt1;
-            if from_one != 0 {
-                c0 &= !from_one;
-                c1 |= from_one;
-                acc.inc[1].push_nz(from_one);
-            }
-            if ge_two != 0 {
-                let from_two = ge_two & !gt3 & !c0;
-                ge_three = ge_two & (gt3 | c0);
-                if from_two != 0 {
-                    c0 |= from_two;
-                    acc.inc[2].push_nz(from_two);
-                }
-            }
-        }
-        c0 |= from_zero;
-    }
-    c[0] = c0;
-    c[1] = c1;
-    if (ge_four | ge_three) != 0 {
-        if ge_four != 0 {
-            dec_u6(c, ge_four);
-            accum_level_deltas_ge3_raw::<false>(
-                c,
-                ge_four,
-                max_ring,
-                &mut acc.dec[3],
-                &mut acc.delta,
-            );
-        }
-        if ge_three != 0 {
-            accum_level_deltas_ge3_raw::<true>(
-                c,
-                ge_three,
-                max_ring,
-                &mut acc.inc[3],
-                &mut acc.delta,
-            );
-            inc_u6(c, ge_three);
-        }
-        return ((c[2] & c[1]) | c[3] | c[4] | c[5]) != 0;
-    }
-    ((c2 & c1) | hi) != 0
-}
-
 /// 4-tile-at-once 16-bit SWAR popcount: returns four 16-bit lanes (`0..=16`) holding the
 /// exact popcounts of bits `0..16`, `16..32`, `32..48`, and `48..64` of `m`.
 #[inline(always)]
@@ -968,51 +692,149 @@ fn swar_pop16_sum(p: u64) -> i32 {
     ((s + (s >> 16)) & 0xFF) as i32
 }
 
-/// Applies one level-crossing mask `m != 0` at `lvl in 0..7` to both packed `tile_hist` and
-/// `delta[lvl]`, marking `lvl` dirty.
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "fused SWAR tile_hist + band_hist level crossing update"
-)]
-fn update_tile_level<const ADD: bool>(
-    tile_hist: &mut [u64],
-    bpr: usize,
-    bx: usize,
-    dirty: &mut u8,
-    lvl: usize,
-    m: u64,
-    delta: &mut [i32; 11],
-) {
-    let p = swar_pop16(m);
-    let idx = lvl * bpr + bx;
-    let n = swar_pop16_sum(p);
-    if ADD {
-        tile_hist[idx] += p;
-        delta[lvl] += n;
-    } else {
-        tile_hist[idx] -= p;
-        delta[lvl] -= n;
-    }
-    *dirty |= 1_u8 << lvl;
+/// What the counters of a block tell about the levels they pass. A lane passes level `k` when its
+/// count goes from `k` to `k + 1`, or back.
+///
+/// The band's totals are enough for most counters. The ones that also need the coarse tiles write
+/// every change of the levels `0..7` to a histogram of `16x16` tiles at once.
+trait LevelChanges {
+    type Reborrowed<'a>: LevelChanges
+    where
+        Self: 'a;
+
+    fn reborrow(&mut self) -> Self::Reborrowed<'_>;
+
+    /// `lanes`, never empty, have `REACHED` or left `level`.
+    fn change<const REACHED: bool>(&mut self, level: usize, lanes: u64);
 }
 
-/// Outlined `cnt >= 3` level-crossing decode with fused `tile_hist` maintenance for levels `3..7`.
+/// Defers the counts of the levels `0..4` to a carry-save adder.
+impl LevelChanges for &mut BsDeltaAcc {
+    type Reborrowed<'a>
+        = &'a mut BsDeltaAcc
+    where
+        Self: 'a;
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn reborrow(&mut self) -> &mut BsDeltaAcc {
+        self
+    }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        let deferred = if REACHED {
+            &mut self.inc
+        } else {
+            &mut self.dec
+        };
+        match deferred.get_mut(level) {
+            Some(deferred) => deferred.push_nz(lanes),
+            None => add_lanes::<REACHED>(&mut self.delta[level], lanes),
+        }
+    }
+}
+
+impl LevelChanges for &mut BsDecAcc {
+    type Reborrowed<'a>
+        = &'a mut BsDecAcc
+    where
+        Self: 'a;
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn reborrow(&mut self) -> &mut BsDecAcc {
+        self
+    }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        const {
+            assert!(
+                !REACHED,
+                "this accumulator only takes lanes that leave a level"
+            );
+        };
+        match self.dec.get_mut(level) {
+            Some(deferred) => deferred.push_nz(lanes),
+            None => add_lanes::<false>(&mut self.delta[level], lanes),
+        }
+    }
+}
+
+/// The band's totals together with its histogram of `16x16` tiles.
+struct TileLevels<'t> {
+    delta: &'t mut [i32; 11],
+    tile_hist: &'t mut [u64],
+    /// The blocks of a row, and this block's place among them.
+    bpr: usize,
+    bx: usize,
+    dirty: &'t mut u8,
+}
+
+impl LevelChanges for TileLevels<'_> {
+    type Reborrowed<'a>
+        = TileLevels<'a>
+    where
+        Self: 'a;
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn reborrow(&mut self) -> TileLevels<'_> {
+        TileLevels {
+            delta: self.delta,
+            tile_hist: self.tile_hist,
+            bpr: self.bpr,
+            bx: self.bx,
+            dirty: self.dirty,
+        }
+    }
+
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+    fn change<const REACHED: bool>(&mut self, level: usize, lanes: u64) {
+        if level >= 7 {
+            add_lanes::<REACHED>(&mut self.delta[level], lanes);
+            return;
+        }
+        let p = swar_pop16(lanes);
+        let idx = level * self.bpr + self.bx;
+        let n = swar_pop16_sum(p);
+        if REACHED {
+            self.tile_hist[idx] += p;
+            self.delta[level] += n;
+        } else {
+            self.tile_hist[idx] -= p;
+            self.delta[level] -= n;
+        }
+        *self.dirty |= 1_u8 << level;
+    }
+}
+
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "a step of the innermost loop")]
+fn add_lanes<const REACHED: bool>(total: &mut i32, lanes: u64) {
+    let lanes = lanes.count_ones().cast_signed();
+    if REACHED {
+        *total += lanes;
+    } else {
+        *total -= lanes;
+    }
+}
+
+/// Tells `levels` which of the lanes in `mask` stand at each level from 3 on.
+/// Caller MUST guarantee `cnt >= 3` on every lane set in `mask` (counts 0, 1, 2 are handled
+/// by specialized inline fast paths). Marked `#[inline(never)]` so the cold `cnt >= 4`
+/// decode tree is never duplicated into hot tile loops. It takes `levels` by value, so that the
+/// callers can keep the parts of theirs in registers.
 #[inline(never)]
-#[expect(
-    clippy::cast_possible_wrap,
-    clippy::too_many_arguments,
-    reason = "outlined bit-sliced level-crossing decode with tile_hist; popcount <= 64 fits i32"
-)]
-fn accum_level_deltas_ge3_tile<const ADD: bool>(
+fn change_levels_from_three<const REACHED: bool, L: LevelChanges>(
     cnt: &[u64; 6],
     mask: u64,
     max_ring: usize,
-    delta: &mut [i32; 11],
-    tile_hist: &mut [u64],
-    bpr: usize,
-    bx: usize,
-    dirty: &mut u8,
+    mut levels: L,
 ) {
     let c0 = cnt[0];
     let c1 = cnt[1];
@@ -1021,9 +843,10 @@ fn accum_level_deltas_ge3_tile<const ADD: bool>(
     let hi_bits = cnt[4] | cnt[5];
     let lo8 = mask & !(c3 | hi_bits);
     if lo8 != 0 {
+        // Since cnt >= 3 on `mask`, `lo8 & !c2` has `cnt == 3` identically!
         let m3 = lo8 & !c2;
         if m3 != 0 {
-            update_tile_level::<ADD>(tile_hist, bpr, bx, dirty, 3, m3, delta);
+            levels.change::<REACHED>(3, m3);
         }
         let i47 = lo8 & c2;
         if i47 != 0 {
@@ -1032,27 +855,22 @@ fn accum_level_deltas_ge3_tile<const ADD: bool>(
                 let m4 = a45 & !c0;
                 let m5 = a45 & c0;
                 if m4 != 0 {
-                    update_tile_level::<ADD>(tile_hist, bpr, bx, dirty, 4, m4, delta);
+                    levels.change::<REACHED>(4, m4);
                 }
                 if m5 != 0 {
-                    update_tile_level::<ADD>(tile_hist, bpr, bx, dirty, 5, m5, delta);
+                    levels.change::<REACHED>(5, m5);
                 }
             }
             let a67 = i47 & c1;
             if a67 != 0 {
                 let m6 = a67 & !c0;
                 if m6 != 0 {
-                    update_tile_level::<ADD>(tile_hist, bpr, bx, dirty, 6, m6, delta);
+                    levels.change::<REACHED>(6, m6);
                 }
                 if max_ring > 7 {
                     let m7 = a67 & c0;
                     if m7 != 0 {
-                        let n7 = m7.count_ones() as i32;
-                        if ADD {
-                            delta[7] += n7;
-                        } else {
-                            delta[7] -= n7;
-                        }
+                        levels.change::<REACHED>(7, m7);
                     }
                 }
             }
@@ -1068,60 +886,33 @@ fn accum_level_deltas_ge3_tile<const ADD: bool>(
                     let m8 = a89 & !c0;
                     let m9 = a89 & c0;
                     if m8 != 0 {
-                        let n8 = m8.count_ones() as i32;
-                        if ADD {
-                            delta[8] += n8;
-                        } else {
-                            delta[8] -= n8;
-                        }
+                        levels.change::<REACHED>(8, m8);
                     }
                     if m9 != 0 {
-                        let n9 = m9.count_ones() as i32;
-                        if ADD {
-                            delta[9] += n9;
-                        } else {
-                            delta[9] -= n9;
-                        }
+                        levels.change::<REACHED>(9, m9);
                     }
                 }
                 let m10 = i811 & c1 & !c0;
                 if m10 != 0 {
-                    let n10 = m10.count_ones() as i32;
-                    if ADD {
-                        delta[10] += n10;
-                    } else {
-                        delta[10] -= n10;
-                    }
+                    levels.change::<REACHED>(10, m10);
                 }
             }
         }
     }
 }
 
-/// Decrements `cnt` on `dec` lanes and updates both `tile_hist` (levels `0..7`) and `delta`.
+/// Decrements `cnt` on `dec` lanes and tells `levels` which levels they leave.
+/// Specializes `cnt == 1 -> 0`, `2 -> 1`, and `3 -> 2` without calling `dec_u6`.
 #[inline(always)]
-#[expect(
-    clippy::inline_always,
-    clippy::too_many_arguments,
-    reason = "specialized decrement with fused 16x16 tile_hist update"
-)]
-fn dec_and_accum_tile(
-    c: &mut [u64; 6],
-    dec: u64,
-    max_ring: usize,
-    delta: &mut [i32; 11],
-    tile_hist: &mut [u64],
-    bpr: usize,
-    bx: usize,
-    dirty: &mut u8,
-) {
+#[expect(clippy::inline_always, reason = "fast specialized decrement")]
+fn decrement(c: &mut [u64; 6], dec: u64, max_ring: usize, mut levels: impl LevelChanges) {
     let gt3 = c[2] | c[3] | c[4] | c[5];
     let gt1 = c[1] | gt3;
     let from_one = dec & !gt1;
     let above_one = dec & gt1;
     if from_one != 0 {
         c[0] &= !from_one;
-        update_tile_level::<false>(tile_hist, bpr, bx, dirty, 0, from_one, delta);
+        levels.change::<false>(0, from_one);
     }
     if above_one != 0 {
         let two_or_three = above_one & !gt3;
@@ -1132,44 +923,37 @@ fn dec_and_accum_tile(
             if from_two != 0 {
                 c[0] |= from_two;
                 c[1] &= !from_two;
-                update_tile_level::<false>(tile_hist, bpr, bx, dirty, 1, from_two, delta);
+                levels.change::<false>(1, from_two);
             }
             if from_three != 0 {
                 c[0] &= !from_three;
-                update_tile_level::<false>(tile_hist, bpr, bx, dirty, 2, from_three, delta);
+                levels.change::<false>(2, from_three);
             }
         }
         if ge_four != 0 {
             dec_u6(c, ge_four);
-            accum_level_deltas_ge3_tile::<false>(
-                c, ge_four, max_ring, delta, tile_hist, bpr, bx, dirty,
-            );
+            change_levels_from_three::<false, _>(c, ge_four, max_ring, levels.reborrow());
         }
     }
 }
 
 /// Fused disjoint decrement (`dec`) + increment (`inc`) of `cnt` (`dec & inc == 0`) with
 /// single load of `cnt[0..6]`, shared `gt3`/`gt1` classification, joint `c[0..2]` register
-/// update, fused `16×16` `tile_hist` maintenance (levels `0..7`), and direct return of
-/// `may_be_ge6 = ((c[2] & c[1]) | c[3] | c[4] | c[5]) != 0`.
+/// update, and direct return of `may_be_ge6 = ((c[2] & c[1]) | c[3] | c[4] | c[5]) != 0`
+/// so callers skip reloading `cnt[1..6]` in `bs_active_levels_mask` on >95% of blocks.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
-    clippy::too_many_arguments,
-    reason = "fused hot dec+inc bit-sliced counter + 16x16 tile_hist update returning may_be_ge6 in GPRs"
+    reason = "fused hot dec+inc bit-sliced counter update returning may_be_ge6 in GPRs"
 )]
-fn dec_and_inc_tile(
+fn decrement_and_increment(
     c: &mut [u64; 6],
     dec: u64,
     inc: u64,
     max_ring: usize,
-    delta: &mut [i32; 11],
-    tile_hist: &mut [u64],
-    bpr: usize,
-    bx: usize,
-    dirty: &mut u8,
+    mut levels: impl LevelChanges,
 ) -> bool {
-    debug_assert_eq!(dec & inc, 0, "dec_and_inc_tile requires disjoint dec & inc");
+    debug_assert_eq!(dec & inc, 0, "a lane can't lose and gain a run at once");
     let mut c0 = c[0];
     let mut c1 = c[1];
     let c2 = c[2];
@@ -1182,7 +966,7 @@ fn dec_and_inc_tile(
         let above_one = dec & gt1;
         if from_one != 0 {
             c0 &= !from_one;
-            update_tile_level::<false>(tile_hist, bpr, bx, dirty, 0, from_one, delta);
+            levels.change::<false>(0, from_one);
         }
         if above_one != 0 {
             let two_or_three = above_one & !gt3;
@@ -1193,11 +977,11 @@ fn dec_and_inc_tile(
                 if from_two != 0 {
                     c0 |= from_two;
                     c1 &= !from_two;
-                    update_tile_level::<false>(tile_hist, bpr, bx, dirty, 1, from_two, delta);
+                    levels.change::<false>(1, from_two);
                 }
                 if from_three != 0 {
                     c0 &= !from_three;
-                    update_tile_level::<false>(tile_hist, bpr, bx, dirty, 2, from_three, delta);
+                    levels.change::<false>(2, from_three);
                 }
             }
         }
@@ -1208,7 +992,7 @@ fn dec_and_inc_tile(
         let from_zero = inc & !any_c;
         let nonzero = inc & any_c;
         if from_zero != 0 {
-            update_tile_level::<true>(tile_hist, bpr, bx, dirty, 0, from_zero, delta);
+            levels.change::<true>(0, from_zero);
         }
         if nonzero != 0 {
             let from_one = nonzero & !gt1;
@@ -1216,14 +1000,14 @@ fn dec_and_inc_tile(
             if from_one != 0 {
                 c0 &= !from_one;
                 c1 |= from_one;
-                update_tile_level::<true>(tile_hist, bpr, bx, dirty, 1, from_one, delta);
+                levels.change::<true>(1, from_one);
             }
             if ge_two != 0 {
                 let from_two = ge_two & !gt3 & !c0;
                 ge_three = ge_two & (gt3 | c0);
                 if from_two != 0 {
                     c0 |= from_two;
-                    update_tile_level::<true>(tile_hist, bpr, bx, dirty, 2, from_two, delta);
+                    levels.change::<true>(2, from_two);
                 }
             }
         }
@@ -1234,19 +1018,29 @@ fn dec_and_inc_tile(
     if (ge_four | ge_three) != 0 {
         if ge_four != 0 {
             dec_u6(c, ge_four);
-            accum_level_deltas_ge3_tile::<false>(
-                c, ge_four, max_ring, delta, tile_hist, bpr, bx, dirty,
-            );
+            change_levels_from_three::<false, _>(c, ge_four, max_ring, levels.reborrow());
         }
         if ge_three != 0 {
-            accum_level_deltas_ge3_tile::<true>(
-                c, ge_three, max_ring, delta, tile_hist, bpr, bx, dirty,
-            );
+            change_levels_from_three::<true, _>(c, ge_three, max_ring, levels.reborrow());
             inc_u6(c, ge_three);
         }
         return ((c[2] & c[1]) | c[3] | c[4] | c[5]) != 0;
     }
     ((c2 & c1) | hi) != 0
+}
+
+/// Empties the counters of a block whose runs have all left the window.
+fn empty_counters(c: &mut [u64; 6], max_ring: usize, mut levels: impl LevelChanges) {
+    if c.iter().all(|&bits| bits == 0) {
+        return;
+    }
+    for level in 0..max_ring.min(11) {
+        let lanes = cnt_ge_mask(c, level + 1);
+        if lanes != 0 {
+            levels.change::<false>(level, lanes);
+        }
+    }
+    *c = [0; 6];
 }
 
 /// Merges a `Since` candidate identically to `counting.rs::merge_since`.
@@ -1271,10 +1065,6 @@ fn merge_since(slot: &mut Option<Since>, frame: FrameNumber, ring_was_full: bool
 
 /// Includes all set bits of `mask` in `area` (`col0 = blk_col_start`, `row_y`).
 #[inline]
-#[expect(
-    clippy::manual_ilog2,
-    reason = "mask is non-zero; avoids ilog2 zero-check branch"
-)]
 fn include_mask_area(
     area: &mut FlashArea,
     mask: u64,
@@ -1284,29 +1074,12 @@ fn include_mask_area(
     col0: u32,
     row_y: u32,
 ) {
-    let count = u64::from(mask.count_ones());
-    area.pixels += count;
-    let first = col0 + mask.trailing_zeros();
-    let last = col0 + (63 - mask.leading_zeros());
-    let rect = Bounds {
-        left: first,
-        right: last + 1,
-        top: row_y,
-        bottom: row_y + 1,
-    };
-    area.bounds = Some(area.bounds.map_or(rect, |b| b.union(rect)));
-    area.under[0] += count;
-    area.under[1] += u64::from(wo_mask.count_ones());
-    area.under[2] += u64::from(under_e.count_ones());
-    area.under[3] += u64::from(under_ewo.count_ones());
+    let under = [mask, wo_mask, under_e, under_ewo].map(|lanes| u64::from(lanes.count_ones()));
+    include_lanes(area, mask, under, col0, row_y);
 }
 
 /// Includes all set bits of `mask` in `area` without edge readings (`under[2]=under[0], under[3]=under[1]`).
 #[inline]
-#[expect(
-    clippy::manual_ilog2,
-    reason = "mask is non-zero; avoids ilog2 zero-check branch"
-)]
 fn include_mask_area_no_edges(
     area: &mut FlashArea,
     mask: u64,
@@ -1316,20 +1089,193 @@ fn include_mask_area_no_edges(
 ) {
     let count = u64::from(mask.count_ones());
     let wo_count = u64::from(wo_mask.count_ones());
-    area.pixels += count;
-    let first = col0 + mask.trailing_zeros();
-    let last = col0 + (63 - mask.leading_zeros());
+    include_lanes(area, mask, [count, wo_count, count, wo_count], col0, row_y);
+}
+
+#[inline]
+#[expect(
+    clippy::manual_ilog2,
+    reason = "mask is non-zero; avoids ilog2 zero-check branch"
+)]
+fn include_lanes(area: &mut FlashArea, mask: u64, under: [u64; 4], col0: u32, row_y: u32) {
     let rect = Bounds {
-        left: first,
-        right: last + 1,
+        left: col0 + mask.trailing_zeros(),
+        right: col0 + (63 - mask.leading_zeros()) + 1,
         top: row_y,
         bottom: row_y + 1,
     };
     area.bounds = Some(area.bounds.map_or(rect, |b| b.union(rect)));
-    area.under[0] += count;
-    area.under[1] += wo_count;
-    area.under[2] += count;
-    area.under[3] += wo_count;
+    area.pixels += under[0];
+    for (total, lanes) in area.under.iter_mut().zip(under) {
+        *total += lanes;
+    }
+}
+
+/// Updates NHK `tier_since[0..4]` for the pixels in `active_mask` of one block, skipping the
+/// loops whose target slots already stand at `target_wf`.
+///
+/// `starts_at` gives, for each of the `span` steps back from `target_frame`, the frame and the
+/// pixels whose run began in it, or nothing when no run of the block did.
+#[inline]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "exact bit-sliced tier_since evaluation over one window"
+)]
+fn update_since(
+    ring: usize,
+    cnt: &[u64; 6],
+    active_mask: u64,
+    wo_mask: u64,
+    paused_in_win: u64,
+    target_frame: FrameNumber,
+    target_wf: FrameNumber,
+    span: usize,
+    starts_at: impl Fn(usize) -> Option<(FrameNumber, u64)>,
+    tier_since: &mut [Option<Since>; 4],
+    since_saturated: &mut bool,
+) {
+    if *since_saturated || active_mask == 0 {
+        return;
+    }
+    let ge_ring = cnt_ge_mask(cnt, ring);
+    let ge_ring1 = cnt_ge_mask(cnt, ring + 1);
+    let ring_full_m = active_mask & ge_ring;
+    let non_full_m = active_mask & !ge_ring;
+
+    // 1. Pixels with `active_runs >= ring` (`ring_full = true`).
+    if ring_full_m != 0 {
+        merge_since(&mut tier_since[0], target_wf, true);
+        let wo_full = wo_mask & (ge_ring1 | (ge_ring & !paused_in_win));
+        if wo_full != 0 {
+            merge_since(&mut tier_since[1], target_wf, true);
+        }
+        let s2_sat = matches!(tier_since[2], Some(v) if v.frame == target_wf && v.ring_was_full);
+        let s3_sat = wo_full == 0
+            || matches!(tier_since[3], Some(v) if v.frame == target_wf && v.ring_was_full);
+        if !s2_sat || !s3_sat {
+            let mut rem = ring_full_m;
+            let mut rank_cnt = [0_u64; 6];
+            let mut oldest_t = target_frame;
+            for step in 0..span {
+                let Some((t, starts)) = starts_at(step) else {
+                    continue;
+                };
+                let s = starts & rem;
+                if s == 0 {
+                    continue;
+                }
+                inc_u6(&mut rank_cnt, s);
+                let reached = cnt_ge_mask(&rank_cnt, ring) & rem;
+                if reached != 0 {
+                    oldest_t = t;
+                    if (reached & wo_full) != 0 {
+                        merge_since(&mut tier_since[3], t, true);
+                    }
+                    rem &= !reached;
+                    if rem == 0 {
+                        break;
+                    }
+                }
+            }
+            merge_since(&mut tier_since[2], oldest_t, true);
+        }
+    }
+
+    // 2. Pixels with `active_runs < ring` (`non_full_m`): oldest start in `[target_wf..=target_frame]`.
+    if non_full_m != 0 {
+        let wo_non_full_no_pause = wo_mask & non_full_m & !paused_in_win;
+        let need_02 = !(matches!(tier_since[0], Some(v) if v.frame == target_wf)
+            && matches!(tier_since[2], Some(v) if v.frame == target_wf));
+        let need_13 = wo_non_full_no_pause != 0
+            && !(matches!(tier_since[1], Some(v) if v.frame == target_wf)
+                && matches!(tier_since[3], Some(v) if v.frame == target_wf));
+        let mut found_13 = !need_13;
+        if need_02 {
+            let stop_t = match (tier_since[0], tier_since[2]) {
+                (Some(a), Some(b)) => a.frame.max(b.frame),
+                _ => FrameNumber::MAX,
+            };
+            for step in (0..span).rev() {
+                let Some((t, starts)) = starts_at(step) else {
+                    continue;
+                };
+                if t >= stop_t && found_13 {
+                    break;
+                }
+                let s = starts & non_full_m;
+                if s != 0 {
+                    merge_since(&mut tier_since[0], t, false);
+                    merge_since(&mut tier_since[2], t, false);
+                    if !found_13 && (s & wo_non_full_no_pause) != 0 {
+                        merge_since(&mut tier_since[1], t, false);
+                        merge_since(&mut tier_since[3], t, false);
+                        found_13 = true;
+                    }
+                    break;
+                }
+            }
+        }
+        if !found_13 {
+            let stop_t = match (tier_since[1], tier_since[3]) {
+                (Some(a), Some(b)) => a.frame.max(b.frame),
+                _ => FrameNumber::MAX,
+            };
+            for step in (0..span).rev() {
+                let Some((t, starts)) = starts_at(step) else {
+                    continue;
+                };
+                if t >= stop_t {
+                    break;
+                }
+                let s = starts & wo_non_full_no_pause;
+                if s != 0 {
+                    merge_since(&mut tier_since[1], t, false);
+                    merge_since(&mut tier_since[3], t, false);
+                    break;
+                }
+            }
+        }
+    }
+
+    // 3. Pixels in `wo_mask` with `paused_in_win && active_runs <= ring`.
+    let wo_skip_first = wo_mask & paused_in_win & !ge_ring1;
+    if wo_skip_first != 0
+        && !(matches!(tier_since[1], Some(v) if v.frame == target_wf)
+            && matches!(tier_since[3], Some(v) if v.frame == target_wf))
+    {
+        let stop_t = match (tier_since[1], tier_since[3]) {
+            (Some(a), Some(b)) => a.frame.max(b.frame),
+            _ => FrameNumber::MAX,
+        };
+        let mut seen_first = 0_u64;
+        for step in (0..span).rev() {
+            let Some((t, starts)) = starts_at(step) else {
+                continue;
+            };
+            if t >= stop_t {
+                break;
+            }
+            let s = starts & wo_skip_first;
+            if s == 0 {
+                continue;
+            }
+            let second = s & seen_first;
+            if second != 0 {
+                merge_since(&mut tier_since[1], t, false);
+                merge_since(&mut tier_since[3], t, false);
+                break;
+            }
+            seen_first |= s;
+        }
+    }
+
+    if tier_since
+        .iter()
+        .all(|s| matches!(s, Some(v) if v.frame == target_wf && v.ring_was_full))
+    {
+        *since_saturated = true;
+    }
 }
 
 /// Precomputed ring slots for `[target_wf, target_frame]` across one band so
@@ -2500,7 +2446,6 @@ impl BitSlicedBand {
     #[inline]
     #[expect(
         clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
         reason = "BS_RING_W == 64 fits u32 and popcount <= 64 fits i32"
     )]
     pub(crate) fn expire_block_acc(
@@ -2516,61 +2461,18 @@ impl BitSlicedBand {
         }
         if new_wf.saturating_sub(old_wf) >= BS_RING_W as u32 {
             // Entire window jumped past all prior starts; fast-drain `cnt`.
-            let c = &mut self.core[blk].cnt;
-            let any = c[0] | c[1] | c[2] | c[3] | c[4] | c[5];
-            if any != 0 {
-                let bpr = self.tile_hist_bpr;
-                let bx = if bpr != 0 {
-                    usize::from(self.tile_hist_bx[blk])
-                } else {
-                    0
-                };
-                for p in 0..max_ring.min(11) {
-                    let m = cnt_ge_mask(c, p + 1);
-                    if m != 0 {
-                        if bpr != 0 && p < 7 {
-                            update_tile_level::<false>(
-                                &mut self.tile_hist,
-                                bpr,
-                                bx,
-                                &mut self.tile_hist_dirty,
-                                p,
-                                m,
-                                &mut acc.delta,
-                            );
-                        } else {
-                            acc.delta[p] -= m.count_ones() as i32;
-                        }
-                    }
-                }
-                *c = [0; 6];
+            if self.tile_hist_bpr != 0 {
+                let (cnt, levels) = self.block_and_tile_levels(blk, &mut acc.delta);
+                empty_counters(cnt, max_ring, levels);
+            } else {
+                empty_counters(&mut self.core[blk].cnt, max_ring, acc);
             }
             return;
         }
-        let bpr = self.tile_hist_bpr;
-        if bpr != 0 {
-            let bx = usize::from(self.tile_hist_bx[blk]);
-            for f in old_wf..new_wf {
-                let exp = self.starts_at(f, blk);
-                if exp != 0 {
-                    dec_and_accum_tile(
-                        &mut self.core[blk].cnt,
-                        exp,
-                        max_ring,
-                        &mut acc.delta,
-                        &mut self.tile_hist,
-                        bpr,
-                        bx,
-                        &mut self.tile_hist_dirty,
-                    );
-                }
-            }
-        } else {
-            for f in old_wf..new_wf {
-                let exp = self.starts_at(f, blk);
-                if exp != 0 {
-                    dec_and_accum_acc(&mut self.core[blk].cnt, exp, max_ring, acc);
-                }
+        for f in old_wf..new_wf {
+            let exp = self.starts_at(f, blk);
+            if exp != 0 {
+                self.dec_block_exp_acc_any(blk, exp, max_ring, acc);
             }
         }
     }
@@ -2653,22 +2555,7 @@ impl BitSlicedBand {
         let tr = rise | fall;
         if tr == 0 {
             if exp != 0 {
-                let bpr = self.tile_hist_bpr;
-                if bpr != 0 {
-                    let bx = usize::from(self.tile_hist_bx[blk]);
-                    dec_and_accum_tile(
-                        &mut self.core[blk].cnt,
-                        exp,
-                        max_ring,
-                        &mut acc.delta,
-                        &mut self.tile_hist,
-                        bpr,
-                        bx,
-                        &mut self.tile_hist_dirty,
-                    );
-                } else {
-                    dec_and_accum_acc(&mut self.core[blk].cnt, exp, max_ring, acc);
-                }
+                self.dec_block_exp_acc_any(blk, exp, max_ring, acc);
             }
             return (0, 0);
         }
@@ -2737,8 +2624,8 @@ impl BitSlicedBand {
     }
 
     /// Branchless epoch-hoisted per-block recorder that updates `core`, `pause_blocks`,
-    /// `tile_hist` (when `TRACK_TILE == true`), and `acc` (using fused [`dec_and_inc_acc`]
-    /// or [`dec_and_inc_tile`]), WITHOUT writing `start_ring`/`slot_frame`/`tile_has_start`.
+    /// `tile_hist` (when `TRACK_TILE == true`), and `acc` (using the fused
+    /// [`decrement_and_increment`]), WITHOUT writing `start_ring`/`slot_frame`/`tile_has_start`.
     /// Returns `(new_start, paused_new, may_be_ge6)` where `may_be_ge6` is
     /// `((cnt[2] & cnt[1]) | cnt[3] | cnt[4] | cnt[5]) != 0` when `new_start != 0`
     /// (letting callers skip reloading `cnt[1..6]` in `bs_active_levels_mask`).
@@ -2826,21 +2713,10 @@ impl BitSlicedBand {
         let inc = new_start & !both;
         let may_be_ge6 = if (dec | inc) != 0 {
             if TRACK_TILE {
-                let bpr = self.tile_hist_bpr;
-                let bx = usize::from(self.tile_hist_bx[blk]);
-                dec_and_inc_tile(
-                    &mut self.core[blk].cnt,
-                    dec,
-                    inc,
-                    max_ring,
-                    &mut acc.delta,
-                    &mut self.tile_hist,
-                    bpr,
-                    bx,
-                    &mut self.tile_hist_dirty,
-                )
+                let (cnt, levels) = self.block_and_tile_levels(blk, &mut acc.delta);
+                decrement_and_increment(cnt, dec, inc, max_ring, levels)
             } else {
-                dec_and_inc_acc(&mut self.core[blk].cnt, dec, inc, max_ring, acc)
+                decrement_and_increment(&mut self.core[blk].cnt, dec, inc, max_ring, &mut *acc)
             }
         } else if new_start != 0 {
             let c = &self.core[blk].cnt;
@@ -2931,29 +2807,24 @@ impl BitSlicedBand {
         max_ring: usize,
         acc: &mut BsDeltaAcc,
     ) -> (u64, u64) {
-        let track = self.tile_hist_bpr != 0;
-        if self.num_tiles <= 1 {
-            if track {
-                self.record_block_tile_with_exp_em_acc_t::<true>(
-                    blk, blk, rise, fall, exp, now, em, max_ring, acc,
-                )
-            } else {
-                self.record_block_tile_with_exp_em_acc_t::<false>(
-                    blk, blk, rise, fall, exp, now, em, max_ring, acc,
-                )
-            }
+        let (tem, t_blk);
+        let em = if self.num_tiles <= 1 {
+            t_blk = blk;
+            em
         } else {
-            let (tile, t_blk) = self.tile_pos(blk);
-            let tem = em.with_tile(tile, self.tile_blocks, self.tile_bmp_words);
-            if track {
-                self.record_block_tile_with_exp_em_acc_t::<true>(
-                    blk, t_blk, rise, fall, exp, now, &tem, max_ring, acc,
-                )
-            } else {
-                self.record_block_tile_with_exp_em_acc_t::<false>(
-                    blk, t_blk, rise, fall, exp, now, &tem, max_ring, acc,
-                )
-            }
+            let (tile, within) = self.tile_pos(blk);
+            t_blk = within;
+            tem = em.with_tile(tile, self.tile_blocks, self.tile_bmp_words);
+            &tem
+        };
+        if self.tile_hist_bpr != 0 {
+            self.record_block_tile_with_exp_em_acc_t::<true>(
+                blk, t_blk, rise, fall, exp, now, em, max_ring, acc,
+            )
+        } else {
+            self.record_block_tile_with_exp_em_acc_t::<false>(
+                blk, t_blk, rise, fall, exp, now, em, max_ring, acc,
+            )
         }
     }
 
@@ -2973,21 +2844,48 @@ impl BitSlicedBand {
     ) {
         debug_assert_eq!(TRACK_TILE, self.tile_hist_bpr != 0);
         if TRACK_TILE {
-            let bpr = self.tile_hist_bpr;
-            let bx = usize::from(self.tile_hist_bx[blk]);
-            dec_and_accum_tile(
-                &mut self.core[blk].cnt,
-                exp,
-                max_ring,
-                &mut acc.delta,
-                &mut self.tile_hist,
-                bpr,
-                bx,
-                &mut self.tile_hist_dirty,
-            );
+            let (cnt, levels) = self.block_and_tile_levels(blk, &mut acc.delta);
+            decrement(cnt, exp, max_ring, levels);
         } else {
-            dec_and_accum_acc(&mut self.core[blk].cnt, exp, max_ring, acc);
+            decrement(&mut self.core[blk].cnt, exp, max_ring, acc);
         }
+    }
+
+    /// [`Self::dec_block_exp_acc_t`] for a counter of either kind.
+    #[inline]
+    fn dec_block_exp_acc_any(
+        &mut self,
+        blk: usize,
+        exp: u64,
+        max_ring: usize,
+        acc: &mut BsDeltaAcc,
+    ) {
+        if self.tile_hist_bpr != 0 {
+            self.dec_block_exp_acc_t::<true>(blk, exp, max_ring, acc);
+        } else {
+            self.dec_block_exp_acc_t::<false>(blk, exp, max_ring, acc);
+        }
+    }
+
+    /// The counters of a block, and where their changes go when the band has a tile histogram.
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "keeps the parts in registers in the hot recorder"
+    )]
+    fn block_and_tile_levels<'a>(
+        &'a mut self,
+        blk: usize,
+        delta: &'a mut [i32; 11],
+    ) -> (&'a mut [u64; 6], TileLevels<'a>) {
+        let levels = TileLevels {
+            delta,
+            tile_hist: &mut self.tile_hist,
+            bpr: self.tile_hist_bpr,
+            bx: usize::from(self.tile_hist_bx[blk]),
+            dirty: &mut self.tile_hist_dirty,
+        };
+        (&mut self.core[blk].cnt, levels)
     }
 
     /// Non-`tile_hist` pure-expiry single-frame block decrement.
@@ -3025,8 +2923,6 @@ impl BitSlicedBand {
 
     #[expect(
         clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        clippy::too_many_lines,
         reason = "BS_RING_W == 64 fits u32, popcount <= 64 fits i32, monomorphized tile expiry with optional tile_hist"
     )]
     fn expire_tile_t<const TRACK_TILE: bool>(
@@ -3068,89 +2964,32 @@ impl BitSlicedBand {
                     return;
                 }
                 let ring_base = ts * tb;
-                let bpr = self.tile_hist_bpr;
-                if TRACK_TILE {
-                    while m != 0 {
-                        let t_blk = m.trailing_zeros() as usize;
-                        m &= m - 1;
-                        let exp = self.start_ring[ring_base + t_blk];
-                        if exp != 0 {
-                            let blk = tile_blk0 + t_blk;
-                            let bx = usize::from(self.tile_hist_bx[blk]);
-                            dec_and_accum_tile(
-                                &mut self.core[blk].cnt,
-                                exp,
-                                max_ring,
-                                delta,
-                                &mut self.tile_hist,
-                                bpr,
-                                bx,
-                                &mut self.tile_hist_dirty,
-                            );
-                        }
-                    }
-                } else {
-                    let mut acc = BsDecAcc::ZERO;
-                    let mut any_exp = false;
-                    while m != 0 {
-                        let t_blk = m.trailing_zeros() as usize;
-                        m &= m - 1;
-                        let exp = self.start_ring[ring_base + t_blk];
-                        if exp != 0 {
-                            any_exp = true;
-                            dec_and_accum_raw(
-                                &mut self.core[tile_blk0 + t_blk].cnt,
-                                exp,
-                                max_ring,
-                                &mut acc.dec,
-                                &mut acc.delta,
-                            );
-                        }
-                    }
-                    if any_exp {
-                        acc.flush_into(delta);
-                    }
+                let mut acc = BsDecAcc::ZERO;
+                self.expire_marked::<TRACK_TILE>(
+                    m, ring_base, tile_blk0, max_ring, &mut acc, delta,
+                );
+                if !TRACK_TILE {
+                    acc.flush_into(delta);
                 }
                 return;
             }
         }
         if new_wf.saturating_sub(old_wf) >= BS_RING_W as u32 {
-            let bpr = self.tile_hist_bpr;
+            let mut acc = BsDecAcc::ZERO;
             for blk in blk0..blk1 {
-                let c = &mut self.core[blk].cnt;
-                let any = c[0] | c[1] | c[2] | c[3] | c[4] | c[5];
-                if any != 0 {
-                    let bx = if TRACK_TILE {
-                        usize::from(self.tile_hist_bx[blk])
-                    } else {
-                        0
-                    };
-                    for p in 0..max_ring.min(11) {
-                        let m = cnt_ge_mask(c, p + 1);
-                        if m != 0 {
-                            if TRACK_TILE && p < 7 {
-                                update_tile_level::<false>(
-                                    &mut self.tile_hist,
-                                    bpr,
-                                    bx,
-                                    &mut self.tile_hist_dirty,
-                                    p,
-                                    m,
-                                    delta,
-                                );
-                            } else {
-                                delta[p] -= m.count_ones() as i32;
-                            }
-                        }
-                    }
-                    *c = [0; 6];
+                if TRACK_TILE {
+                    let (cnt, levels) = self.block_and_tile_levels(blk, delta);
+                    empty_counters(cnt, max_ring, levels);
+                } else {
+                    empty_counters(&mut self.core[blk].cnt, max_ring, &mut acc);
                 }
+            }
+            if !TRACK_TILE {
+                acc.flush_into(delta);
             }
             return;
         }
-        let bpr = self.tile_hist_bpr;
         let mut acc = BsDecAcc::ZERO;
-        let mut any_exp = false;
         for f in old_wf..new_wf {
             let slot = (f as usize) & BS_RING_MASK;
             if self.slot_frame[slot] != f {
@@ -3161,101 +3000,58 @@ impl BitSlicedBand {
                 let sub0 = blk0.max(tile_blk0) - tile_blk0;
                 let sub1 = blk1.min(tile_blk0 + tb) - tile_blk0;
                 let ts = tile * BS_RING_W + slot;
-                let bmp_base = ts * tbw;
-                let ring_base = ts * tb;
-                if tbw == 1 {
-                    let mut m = self.tile_has_start[bmp_base];
-                    if m == 0 {
-                        continue;
+                for tw in sub0 >> 6..=(sub1 - 1) >> 6 {
+                    let mut m = self.tile_has_start[ts * tbw + tw];
+                    let ws = tw * 64;
+                    if sub0 > ws {
+                        m &= !0_u64 << (sub0 - ws);
                     }
-                    if sub0 > 0 {
-                        m &= !0_u64 << sub0;
+                    if sub1 < ws + 64 {
+                        m &= (1_u64 << (sub1 - ws)) - 1;
                     }
-                    if sub1 < 64 {
-                        m &= (1_u64 << sub1) - 1;
-                    }
-                    while m != 0 {
-                        let t_blk = m.trailing_zeros() as usize;
-                        m &= m - 1;
-                        let exp = self.start_ring[ring_base + t_blk];
-                        if exp != 0 {
-                            let blk = tile_blk0 + t_blk;
-                            if TRACK_TILE {
-                                let bx = usize::from(self.tile_hist_bx[blk]);
-                                dec_and_accum_tile(
-                                    &mut self.core[blk].cnt,
-                                    exp,
-                                    max_ring,
-                                    delta,
-                                    &mut self.tile_hist,
-                                    bpr,
-                                    bx,
-                                    &mut self.tile_hist_dirty,
-                                );
-                            } else {
-                                any_exp = true;
-                                dec_and_accum_raw(
-                                    &mut self.core[blk].cnt,
-                                    exp,
-                                    max_ring,
-                                    &mut acc.dec,
-                                    &mut acc.delta,
-                                );
-                            }
-                        }
-                    }
-                } else {
-                    let tw0 = sub0 >> 6;
-                    let tw1 = (sub1 - 1) >> 6;
-                    for tw in tw0..=tw1 {
-                        let mut m = self.tile_has_start[bmp_base + tw];
-                        if m == 0 {
-                            continue;
-                        }
-                        let ws = tw * 64;
-                        if sub0 > ws {
-                            m &= !0_u64 << (sub0 - ws);
-                        }
-                        if sub1 < ws + 64 {
-                            m &= (1_u64 << (sub1 - ws)) - 1;
-                        }
-                        while m != 0 {
-                            let bit = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            let t_blk = ws + bit;
-                            let exp = self.start_ring[ring_base + t_blk];
-                            if exp != 0 {
-                                let blk = tile_blk0 + t_blk;
-                                if TRACK_TILE {
-                                    let bx = usize::from(self.tile_hist_bx[blk]);
-                                    dec_and_accum_tile(
-                                        &mut self.core[blk].cnt,
-                                        exp,
-                                        max_ring,
-                                        delta,
-                                        &mut self.tile_hist,
-                                        bpr,
-                                        bx,
-                                        &mut self.tile_hist_dirty,
-                                    );
-                                } else {
-                                    any_exp = true;
-                                    dec_and_accum_raw(
-                                        &mut self.core[blk].cnt,
-                                        exp,
-                                        max_ring,
-                                        &mut acc.dec,
-                                        &mut acc.delta,
-                                    );
-                                }
-                            }
-                        }
-                    }
+                    self.expire_marked::<TRACK_TILE>(
+                        m,
+                        ts * tb + ws,
+                        tile_blk0 + ws,
+                        max_ring,
+                        &mut acc,
+                        delta,
+                    );
                 }
             }
         }
-        if any_exp {
+        if !TRACK_TILE {
             acc.flush_into(delta);
+        }
+    }
+
+    /// Takes the runs that began in one frame out of the counters of the blocks marked in `m`.
+    /// Their starts lie from `starts` on in the ring, and their counters from `blk0` on. The
+    /// levels they leave go to `delta` when the band has a tile histogram, and else to `acc`.
+    #[inline(always)]
+    #[expect(clippy::inline_always, reason = "the loop of the hot expiry of a tile")]
+    fn expire_marked<const TRACK_TILE: bool>(
+        &mut self,
+        mut m: u64,
+        starts: usize,
+        blk0: usize,
+        max_ring: usize,
+        acc: &mut BsDecAcc,
+        delta: &mut [i32; 11],
+    ) {
+        while m != 0 {
+            let offset = m.trailing_zeros() as usize;
+            m &= m - 1;
+            let exp = self.start_ring[starts + offset];
+            if exp == 0 {
+                continue;
+            }
+            if TRACK_TILE {
+                let (cnt, levels) = self.block_and_tile_levels(blk0 + offset, delta);
+                decrement(cnt, exp, max_ring, levels);
+            } else {
+                decrement(&mut self.core[blk0 + offset].cnt, exp, max_ring, &mut *acc);
+            }
         }
     }
 
@@ -3847,7 +3643,8 @@ impl BitSlicedBand {
     /// Updates NHK `tier_since[0..4]` for pixels in `active_mask` on block `blk`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "exact bit-sliced equivalent of counting.rs update_since_hist"
+        clippy::cast_possible_truncation,
+        reason = "exact bit-sliced equivalent of counting.rs update_since_hist; a step is a difference of two frame numbers"
     )]
     pub(crate) fn update_since_block(
         &self,
@@ -3862,115 +3659,28 @@ impl BitSlicedBand {
         tier_since: &mut [Option<Since>; 4],
         since_saturated: &mut bool,
     ) {
-        if *since_saturated || active_mask == 0 {
-            return;
-        }
-        let ge_ring = cnt_ge_mask(cnt, ring);
-        let ge_ring1 = cnt_ge_mask(cnt, ring + 1);
-        let ring_full_m = active_mask & ge_ring;
-        let non_full_m = active_mask & !ge_ring;
-
-        // 1. Pixels with `active_runs >= ring` (`ring_full = true`):
-        //    - `tier_since[0]` gets `(target_wf, true)` immediately!
-        //    - `tier_since[1]` gets `(target_wf, true)` if any pixel in `wo_mask & ge_ring` has
-        //      `!(paused && active_runs == ring)` i.e. `wo_mask & (ge_ring1 | (ge_ring & !paused_in_win))`!
-        if ring_full_m != 0 {
-            merge_since(&mut tier_since[0], target_wf, true);
-            let wo_full = wo_mask & (ge_ring1 | (ge_ring & !paused_in_win));
-            if wo_full != 0 {
-                merge_since(&mut tier_since[1], target_wf, true);
-            }
-            // Find `oldest_frame` = frame of rank `ring - 1` (0-indexed from newest) for `ring_full_m`,
-            // walking backward from `target_frame` down to `target_wf` (needed for `tier_since[2]`
-            // and `tier_since[3]`, and for `wo_full`!).
-            let mut rem = ring_full_m;
-            let mut rank_cnt = [0_u64; 6];
-            let mut oldest_t = target_frame;
-            let mut any_wo_full_hit = false;
-            for t in (target_wf..=target_frame).rev() {
-                let s = self.starts_at(t, blk) & rem;
-                if s == 0 {
-                    continue;
-                }
-                inc_u6(&mut rank_cnt, s);
-                let reached = cnt_ge_mask(&rank_cnt, ring) & rem;
-                if reached != 0 {
-                    oldest_t = t;
-                    if (reached & wo_full) != 0 {
-                        any_wo_full_hit = true;
-                        merge_since(&mut tier_since[3], t, true);
-                    }
-                    rem &= !reached;
-                    if rem == 0 {
-                        break;
-                    }
-                }
-            }
-            merge_since(&mut tier_since[2], oldest_t, true);
-            let _ = any_wo_full_hit;
-        }
-
-        // 2. Pixels with `active_runs < ring` (`non_full_m`): oldest start in `[target_wf..=target_frame]`.
-        if non_full_m != 0 {
-            let wo_non_full_no_pause = wo_mask & non_full_m & !paused_in_win;
-            for t in target_wf..=target_frame {
-                let s = self.starts_at(t, blk) & non_full_m;
-                if s != 0 {
-                    merge_since(&mut tier_since[0], t, false);
-                    merge_since(&mut tier_since[2], t, false);
-                    if (s & wo_non_full_no_pause) != 0 {
-                        merge_since(&mut tier_since[1], t, false);
-                        merge_since(&mut tier_since[3], t, false);
-                    }
-                    break;
-                }
-            }
-            // If `wo_non_full_no_pause` didn't hit at the very first `t` above, find its first `t`.
-            if wo_non_full_no_pause != 0 {
-                for t in target_wf..=target_frame {
-                    let s = self.starts_at(t, blk) & wo_non_full_no_pause;
-                    if s != 0 {
-                        merge_since(&mut tier_since[1], t, false);
-                        merge_since(&mut tier_since[3], t, false);
-                        break;
-                    }
-                }
-            }
-        }
-
-        // 3. Pixels in `wo_mask` with `paused_in_win && active_runs <= ring`:
-        //    Their `dated` frame is the SECOND oldest run in `[target_wf..=target_frame]`!
-        let wo_skip_first = wo_mask & paused_in_win & !ge_ring1;
-        if wo_skip_first != 0 {
-            let mut seen_first = 0_u64;
-            for t in target_wf..=target_frame {
-                let s = self.starts_at(t, blk) & wo_skip_first;
-                if s == 0 {
-                    continue;
-                }
-                let second = s & seen_first;
-                if second != 0 {
-                    merge_since(&mut tier_since[1], t, false);
-                    merge_since(&mut tier_since[3], t, false);
-                    break;
-                }
-                seen_first |= s;
-            }
-        }
-
-        if tier_since
-            .iter()
-            .all(|s| matches!(s, Some(v) if v.frame == target_wf && v.ring_was_full))
-        {
-            *since_saturated = true;
-        }
+        update_since(
+            ring,
+            cnt,
+            active_mask,
+            wo_mask,
+            paused_in_win,
+            target_frame,
+            target_wf,
+            (target_frame + 1).saturating_sub(target_wf) as usize,
+            |step| {
+                let frame = target_frame - step as u32;
+                let starts = self.starts_at(frame, blk);
+                (starts != 0).then_some((frame, starts))
+            },
+            tier_since,
+            since_saturated,
+        );
     }
 
-    /// Zero-`imul` variant of [`Self::update_since_block`] using precomputed [`CloseWindowSlots`],
-    /// skipping loops whose target `tier_since` slots are already saturated at `target_wf`.
+    /// Zero-`imul` variant of [`Self::update_since_block`] using precomputed [`CloseWindowSlots`].
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "exact bit-sliced tier_since evaluation with precomputed CloseWindowSlots"
     )]
     pub(crate) fn update_since_block_with_slots(
@@ -4012,165 +3722,28 @@ impl BitSlicedBand {
         let tbit = 1_u64 << (t_blk & 63);
         let tile_bmp0 = tile * BS_RING_W * tbw + tw;
         let tile_ring0 = tile * BS_RING_W * tb + t_blk;
-        let ge_ring = cnt_ge_mask(cnt, ring);
-        let ge_ring1 = cnt_ge_mask(cnt, ring + 1);
-        let ring_full_m = active_mask & ge_ring;
-        let non_full_m = active_mask & !ge_ring;
-
-        // 1. Pixels with `active_runs >= ring` (`ring_full = true`).
-        if ring_full_m != 0 {
-            merge_since(&mut tier_since[0], target_wf, true);
-            let wo_full = wo_mask & (ge_ring1 | (ge_ring & !paused_in_win));
-            if wo_full != 0 {
-                merge_since(&mut tier_since[1], target_wf, true);
-            }
-            let s2_sat =
-                matches!(tier_since[2], Some(v) if v.frame == target_wf && v.ring_was_full);
-            let s3_sat = wo_full == 0
-                || matches!(tier_since[3], Some(v) if v.frame == target_wf && v.ring_was_full);
-            if !s2_sat || !s3_sat {
-                let mut rem = ring_full_m;
-                let mut rank_cnt = [0_u64; 6];
-                let mut oldest_t = target_frame;
-                for step in 0..slots.span {
-                    if !slots.has_slot[step] {
-                        continue;
-                    }
-                    let sl = usize::from(slots.slot[step]);
-                    if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) == 0 {
-                        continue;
-                    }
-                    let s = self.start_ring[tile_ring0 + sl * tb] & rem;
-                    if s == 0 {
-                        continue;
-                    }
-                    inc_u6(&mut rank_cnt, s);
-                    let reached = cnt_ge_mask(&rank_cnt, ring) & rem;
-                    if reached != 0 {
-                        let t = slots.frame[step];
-                        oldest_t = t;
-                        if (reached & wo_full) != 0 {
-                            merge_since(&mut tier_since[3], t, true);
-                        }
-                        rem &= !reached;
-                        if rem == 0 {
-                            break;
-                        }
-                    }
-                }
-                merge_since(&mut tier_since[2], oldest_t, true);
-            }
-        }
-
-        // 2. Pixels with `active_runs < ring` (`non_full_m`): oldest start in `[target_wf..=target_frame]`.
-        if non_full_m != 0 {
-            let wo_non_full_no_pause = wo_mask & non_full_m & !paused_in_win;
-            let need_02 = !(matches!(tier_since[0], Some(v) if v.frame == target_wf)
-                && matches!(tier_since[2], Some(v) if v.frame == target_wf));
-            let need_13 = wo_non_full_no_pause != 0
-                && !(matches!(tier_since[1], Some(v) if v.frame == target_wf)
-                    && matches!(tier_since[3], Some(v) if v.frame == target_wf));
-            let mut found_13 = !need_13;
-            if need_02 {
-                let stop_t = match (tier_since[0], tier_since[2]) {
-                    (Some(a), Some(b)) => a.frame.max(b.frame),
-                    _ => FrameNumber::MAX,
-                };
-                for step in (0..slots.span).rev() {
-                    if !slots.has_slot[step] {
-                        continue;
-                    }
-                    let sl = usize::from(slots.slot[step]);
-                    if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) == 0 {
-                        continue;
-                    }
-                    let t = slots.frame[step];
-                    if t >= stop_t && found_13 {
-                        break;
-                    }
-                    let s = self.start_ring[tile_ring0 + sl * tb] & non_full_m;
-                    if s != 0 {
-                        merge_since(&mut tier_since[0], t, false);
-                        merge_since(&mut tier_since[2], t, false);
-                        if !found_13 && (s & wo_non_full_no_pause) != 0 {
-                            merge_since(&mut tier_since[1], t, false);
-                            merge_since(&mut tier_since[3], t, false);
-                            found_13 = true;
-                        }
-                        break;
-                    }
-                }
-            }
-            if !found_13 {
-                let stop_t = match (tier_since[1], tier_since[3]) {
-                    (Some(a), Some(b)) => a.frame.max(b.frame),
-                    _ => FrameNumber::MAX,
-                };
-                for step in (0..slots.span).rev() {
-                    if !slots.has_slot[step] {
-                        continue;
-                    }
-                    let sl = usize::from(slots.slot[step]);
-                    if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) == 0 {
-                        continue;
-                    }
-                    let t = slots.frame[step];
-                    if t >= stop_t {
-                        break;
-                    }
-                    let s = self.start_ring[tile_ring0 + sl * tb] & wo_non_full_no_pause;
-                    if s != 0 {
-                        merge_since(&mut tier_since[1], t, false);
-                        merge_since(&mut tier_since[3], t, false);
-                        break;
-                    }
-                }
-            }
-        }
-
-        // 3. Pixels in `wo_mask` with `paused_in_win && active_runs <= ring`.
-        let wo_skip_first = wo_mask & paused_in_win & !ge_ring1;
-        if wo_skip_first != 0
-            && !(matches!(tier_since[1], Some(v) if v.frame == target_wf)
-                && matches!(tier_since[3], Some(v) if v.frame == target_wf))
-        {
-            let stop_t = match (tier_since[1], tier_since[3]) {
-                (Some(a), Some(b)) => a.frame.max(b.frame),
-                _ => FrameNumber::MAX,
-            };
-            let mut seen_first = 0_u64;
-            for step in (0..slots.span).rev() {
+        update_since(
+            ring,
+            cnt,
+            active_mask,
+            wo_mask,
+            paused_in_win,
+            target_frame,
+            target_wf,
+            slots.span,
+            |step| {
                 if !slots.has_slot[step] {
-                    continue;
+                    return None;
                 }
                 let sl = usize::from(slots.slot[step]);
                 if (self.tile_has_start[tile_bmp0 + sl * tbw] & tbit) == 0 {
-                    continue;
+                    return None;
                 }
-                let t = slots.frame[step];
-                if t >= stop_t {
-                    break;
-                }
-                let s = self.start_ring[tile_ring0 + sl * tb] & wo_skip_first;
-                if s == 0 {
-                    continue;
-                }
-                let second = s & seen_first;
-                if second != 0 {
-                    merge_since(&mut tier_since[1], t, false);
-                    merge_since(&mut tier_since[3], t, false);
-                    break;
-                }
-                seen_first |= s;
-            }
-        }
-
-        if tier_since
-            .iter()
-            .all(|s| matches!(s, Some(v) if v.frame == target_wf && v.ring_was_full))
-        {
-            *since_saturated = true;
-        }
+                Some((slots.frame[step], self.start_ring[tile_ring0 + sl * tb]))
+            },
+            tier_since,
+            since_saturated,
+        );
     }
 
     /// Finds the start frame of pixel `(blk, bit)`'s newest run (`<= now`) by scanning
@@ -8118,13 +7691,13 @@ mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "exhaustive Wave 229b verification of fused dec_and_inc_acc/tile, 176B BsDecAcc, commit_tile_starts_bmp, and expire_tile"
+        reason = "exhaustive Wave 229b verification of fused decrement_and_increment, 176B BsDecAcc, commit_tile_starts_bmp, and expire_tile"
     )]
     fn wave229b_fused_dec_and_inc_acc_tile_bs_dec_acc_and_commit_bmp_bit_exact() {
         assert_eq!(core::mem::size_of::<BitSlicedCore>(), 128);
         assert_eq!(core::mem::size_of::<BsDecAcc>(), 176);
 
-        // 1. Exhaustive verification of `dec_and_inc_acc` AND `dec_and_inc_tile` (`TRACK_TILE = true`)
+        // 1. Exhaustive verification of `decrement_and_increment` (`TRACK_TILE = true`)
         //    across all counts `0..=63` for both `MAX_RING = 7` and `MAX_RING = 11`, including
         //    boundary transitions (`5 -> 6`, `6 -> 5`, `3 -> 4`, `4 -> 3`, `10 -> 11`, `11 -> 10`,
         //    `62 -> 63`, `63 -> 62`), exact `may_be_ge6` return, and exact 4×16-bit `tile_hist` + dirty!
@@ -8283,39 +7856,39 @@ mod tests {
 
             let mut c7 = pack_counts(&init_vals);
             let mut acc7 = BsDeltaAcc::ZERO;
-            let got_ge6_7 = dec_and_inc_acc(&mut c7, dec, inc, 7, &mut acc7);
+            let got_ge6_7 = decrement_and_increment(&mut c7, dec, inc, 7, &mut acc7);
             assert_eq!(
                 c7, exp_cnt,
-                "dec_and_inc_acc<7> cnt mismatch case={case_idx}"
+                "decrement_and_increment<7> cnt mismatch case={case_idx}"
             );
             assert_eq!(
                 acc7.flush().0,
                 exp_delta_7,
-                "dec_and_inc_acc<7> delta mismatch case={case_idx}"
+                "decrement_and_increment<7> delta mismatch case={case_idx}"
             );
             assert_eq!(
                 got_ge6_7, exp_ge6,
-                "dec_and_inc_acc<7> may_be_ge6 mismatch case={case_idx}"
+                "decrement_and_increment<7> may_be_ge6 mismatch case={case_idx}"
             );
 
             let mut c11 = pack_counts(&init_vals);
             let mut acc11 = BsDeltaAcc::ZERO;
-            let got_ge6_11 = dec_and_inc_acc(&mut c11, dec, inc, 11, &mut acc11);
+            let got_ge6_11 = decrement_and_increment(&mut c11, dec, inc, 11, &mut acc11);
             assert_eq!(
                 c11, exp_cnt,
-                "dec_and_inc_acc<11> cnt mismatch case={case_idx}"
+                "decrement_and_increment<11> cnt mismatch case={case_idx}"
             );
             assert_eq!(
                 acc11.flush().0,
                 exp_delta_11,
-                "dec_and_inc_acc<11> delta mismatch case={case_idx}"
+                "decrement_and_increment<11> delta mismatch case={case_idx}"
             );
             assert_eq!(
                 got_ge6_11, exp_ge6,
-                "dec_and_inc_acc<11> may_be_ge6 mismatch case={case_idx}"
+                "decrement_and_increment<11> may_be_ge6 mismatch case={case_idx}"
             );
 
-            // Verify fused `dec_and_inc_tile` (`TRACK_TILE = true`) for max_ring = 7 and 11!
+            // Verify the same (`TRACK_TILE = true`) for max_ring = 7 and 11!
             let bpr = 5_usize;
             let bx = case_idx % bpr;
             let exp_hist = pack_tile_hist_ref(&ref_vals, bpr, bx);
@@ -8324,72 +7897,76 @@ mod tests {
             let mut dt7 = [0_i32; 11];
             let mut th7 = pack_tile_hist_ref(&init_vals, bpr, bx);
             let mut dirty7 = 0_u8;
-            let got_tile_ge6_7 = dec_and_inc_tile(
+            let got_tile_ge6_7 = decrement_and_increment(
                 &mut ct7,
                 dec,
                 inc,
                 7,
-                &mut dt7,
-                &mut th7,
-                bpr,
-                bx,
-                &mut dirty7,
+                TileLevels {
+                    delta: &mut dt7,
+                    tile_hist: &mut th7,
+                    bpr,
+                    bx,
+                    dirty: &mut dirty7,
+                },
             );
             assert_eq!(
                 ct7, exp_cnt,
-                "dec_and_inc_tile<7> cnt mismatch case={case_idx}"
+                "tile decrement_and_increment<7> cnt mismatch case={case_idx}"
             );
             assert_eq!(
                 dt7, exp_delta_7,
-                "dec_and_inc_tile<7> delta mismatch case={case_idx}"
+                "tile decrement_and_increment<7> delta mismatch case={case_idx}"
             );
             assert_eq!(
                 th7, exp_hist,
-                "dec_and_inc_tile<7> tile_hist mismatch case={case_idx}"
+                "tile decrement_and_increment<7> tile_hist mismatch case={case_idx}"
             );
             assert_eq!(
                 dirty7, exp_dirty,
-                "dec_and_inc_tile<7> dirty mismatch case={case_idx}"
+                "tile decrement_and_increment<7> dirty mismatch case={case_idx}"
             );
             assert_eq!(
                 got_tile_ge6_7, exp_ge6,
-                "dec_and_inc_tile<7> may_be_ge6 mismatch case={case_idx}"
+                "tile decrement_and_increment<7> may_be_ge6 mismatch case={case_idx}"
             );
 
             let mut tile_cnt11 = pack_counts(&init_vals);
             let mut dt11 = [0_i32; 11];
             let mut th11 = pack_tile_hist_ref(&init_vals, bpr, bx);
             let mut dirty11 = 0_u8;
-            let got_tile_ge6_11 = dec_and_inc_tile(
+            let got_tile_ge6_11 = decrement_and_increment(
                 &mut tile_cnt11,
                 dec,
                 inc,
                 11,
-                &mut dt11,
-                &mut th11,
-                bpr,
-                bx,
-                &mut dirty11,
+                TileLevels {
+                    delta: &mut dt11,
+                    tile_hist: &mut th11,
+                    bpr,
+                    bx,
+                    dirty: &mut dirty11,
+                },
             );
             assert_eq!(
                 tile_cnt11, exp_cnt,
-                "dec_and_inc_tile<11> cnt mismatch case={case_idx}"
+                "tile decrement_and_increment<11> cnt mismatch case={case_idx}"
             );
             assert_eq!(
                 dt11, exp_delta_11,
-                "dec_and_inc_tile<11> delta mismatch case={case_idx}"
+                "tile decrement_and_increment<11> delta mismatch case={case_idx}"
             );
             assert_eq!(
                 th11, exp_hist,
-                "dec_and_inc_tile<11> tile_hist mismatch case={case_idx}"
+                "tile decrement_and_increment<11> tile_hist mismatch case={case_idx}"
             );
             assert_eq!(
                 dirty11, exp_dirty,
-                "dec_and_inc_tile<11> dirty mismatch case={case_idx}"
+                "tile decrement_and_increment<11> dirty mismatch case={case_idx}"
             );
             assert_eq!(
                 got_tile_ge6_11, exp_ge6,
-                "dec_and_inc_tile<11> may_be_ge6 mismatch case={case_idx}"
+                "tile decrement_and_increment<11> may_be_ge6 mismatch case={case_idx}"
             );
         }
 
