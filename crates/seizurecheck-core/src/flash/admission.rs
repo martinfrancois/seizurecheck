@@ -2444,6 +2444,11 @@ impl<T: Copy> SynchronyGate<T> {
         core::mem::take(&mut self.retired_packed)
     }
 
+    /// The payload of the oldest frame still to decide.
+    pub(crate) fn oldest_undecided(&self) -> Option<T> {
+        self.frames.iter().find(|f| !f.decided).map(|f| f.payload)
+    }
+
     /// Whether any frame pushed into the gate is still undecided.
     pub(crate) fn has_undecided(&self) -> bool {
         self.frames.iter().any(|f| !f.decided)

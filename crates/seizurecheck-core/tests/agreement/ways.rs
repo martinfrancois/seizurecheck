@@ -1,0 +1,227 @@
+//! The ways seizurecheck can analyse the same frames, and what differs between them.
+//!
+//! The result of a rule set must not depend on the way: with the other rule sets or without, one
+//! frame at a time or in batches, on one thread or on several. The reference is one frame at a
+//! time and each rule set alone, because no runs are shared then and no frames are batched.
+
+use std::fmt::Debug;
+use std::num::NonZeroUsize;
+use std::ops::Range;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use seizurecheck_core::analysis::{Analysis, Analyzer, ParallelAnalyzer, RuleSetResult, Verdict};
+use seizurecheck_core::frame::{Frame, Timestamp};
+use seizurecheck_core::rule_set::{RULE_SETS, RuleSet};
+use seizurecheck_core::viewing_condition::ViewingCondition;
+
+/// What the comparison of one clip found.
+#[derive(Default)]
+pub struct Compared {
+    /// Whether each rule set of [`RULE_SETS`] fails the clip, by the reference.
+    pub fails: [bool; RULE_SETS.len()],
+    /// The ways whose result differs from the reference, with the first place it does.
+    pub differences: Vec<String>,
+}
+
+/// Compares every way of analysing `frames`. The batches come in `ranges`.
+pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
+    let mut compared = Compared::default();
+    let mut references = Vec::new();
+    for (rule_set, fails) in RULE_SETS.iter().zip(&mut compared.fails) {
+        match caught(|| one_at_a_time(&[*rule_set], frames, 1)) {
+            Ok(analysis) => {
+                *fails = analysis.results[0].verdict == Verdict::Fail;
+                references.push(analysis);
+            }
+            Err(message) => {
+                let name = rule_set.short_name;
+                let difference = format!("{name} alone, one frame at a time: {message}");
+                compared.differences.push(difference);
+                return compared;
+            }
+        }
+    }
+    let mut check =
+        |way: &str, analysis: Result<Analysis, String>, references: &[Analysis]| match analysis {
+            Ok(analysis) => {
+                for (result, reference) in analysis.results.iter().zip(references) {
+                    let expected = &reference.results[0];
+                    if result != expected {
+                        let place = first_difference(result, expected);
+                        let name = expected.rule_set.short_name;
+                        compared.differences.push(format!("{way}, {name}: {place}"));
+                    }
+                }
+            }
+            Err(message) => compared.differences.push(format!("{way}: {message}")),
+        };
+    let all = caught(|| one_at_a_time(&RULE_SETS, frames, 4));
+    check("together, one frame at a time", all, &references);
+    let all = caught(|| in_batches(&RULE_SETS, frames, ranges));
+    check("together, in batches", all, &references);
+    let all = caught(|| as_the_command(&RULE_SETS, frames));
+    check("together, as the command", all, &references);
+    for (rule_set, reference) in RULE_SETS.iter().zip(&references) {
+        let alone = caught(|| in_batches(&[*rule_set], frames, ranges));
+        check("alone, in batches", alone, std::slice::from_ref(reference));
+    }
+    compared
+}
+
+/// What `analysis` gives, or the message it panicked with.
+fn caught(analysis: impl FnOnce() -> Analysis) -> Result<Analysis, String> {
+    catch_unwind(AssertUnwindSafe(analysis)).map_err(|panic| {
+        let message = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(ToString::to_string));
+        format!("panicked: {}", message.unwrap_or_default())
+    })
+}
+
+fn threads(count: usize) -> NonZeroUsize {
+    NonZeroUsize::new(count).expect("at least one thread")
+}
+
+fn one_at_a_time(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> Analysis {
+    let mut analyzer = Analyzer::new(rule_sets, ViewingCondition::Default, *frames[0].format())
+        .expect("content the rule sets measure")
+        .with_threads(threads(count))
+        .expect("threads");
+    for frame in frames {
+        analyzer.push(frame).expect("frames in order");
+    }
+    analyzer.finish().expect("frames")
+}
+
+fn parallel(rule_sets: &[RuleSet], frames: &[Frame], count: usize) -> ParallelAnalyzer {
+    let mut analyzer = ParallelAnalyzer::new(
+        rule_sets,
+        ViewingCondition::Default,
+        *frames[0].format(),
+        threads(count),
+        true,
+        1 << 22,
+    )
+    .expect("content the rule sets measure");
+    analyzer.set_queue_capacity(64);
+    analyzer
+}
+
+/// Feeds the frames of `range`, each with the time of the frame after it.
+fn feed(analyzer: &mut ParallelAnalyzer, frames: &[Frame], range: Range<usize>) {
+    analyzer
+        .feed(|offer| {
+            for index in range {
+                let next = frames.get(index + 1).map(Frame::timestamp);
+                offer(frames[index].clone(), next).expect("frames in order");
+            }
+        })
+        .expect("a feed");
+}
+
+/// Reads the stretches again that the patterns need, and finishes. Patterns that stay open are
+/// measured one frame at a time on every frame, as the command does.
+fn replay_and_finish(
+    mut analyzer: ParallelAnalyzer,
+    rule_sets: &[RuleSet],
+    frames: &[Frame],
+) -> Analysis {
+    let mut stretches = analyzer.replay_stretches(None);
+    while !stretches.is_empty() {
+        for position in stretches.into_iter().flat_map(|(first, last)| first..=last) {
+            let index = usize::try_from(position).expect("a frame");
+            analyzer.replay(position, &frames[index]);
+            if analyzer.replay_needs_retry() {
+                break;
+            }
+        }
+        stretches = analyzer.retry_stretches();
+    }
+    let analysis = analyzer.finish(None).expect("frames");
+    analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4))
+}
+
+fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) -> Analysis {
+    let mut analyzer = parallel(rule_sets, frames, 4);
+    for range in ranges {
+        feed(&mut analyzer, frames, range.clone());
+    }
+    replay_and_finish(analyzer, rule_sets, frames)
+}
+
+/// The analysis with all that the command turns on when it has the memory: recent frames kept
+/// for the patterns, more pattern workers, buffers given back early and stretches read again
+/// side by side.
+fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
+    let mut analyzer = parallel(rule_sets, frames, 8);
+    analyzer.set_pattern_workers(4);
+    analyzer.keep_recent(16 << 20);
+    feed(&mut analyzer, frames, 0..frames.len());
+    analyzer.replay_recent(None, |_, _| {});
+    analyzer.allow_retry();
+    analyzer.release_pass1_buffers_if_ready();
+    let read = |(): &mut (),
+                first: u64,
+                last: u64,
+                _: Option<Timestamp>,
+                needed: &dyn Fn(u64) -> bool,
+                emit: &mut dyn FnMut(u64, Option<Frame>) -> bool| {
+        for position in first..=last {
+            let frame = &frames[usize::try_from(position).expect("a frame")];
+            if !emit(position, needed(position).then(|| frame.clone())) {
+                break;
+            }
+        }
+    };
+    if analyzer.replay_parallel(None, 2, || (), read) {
+        let analysis = analyzer.finish(None).expect("frames");
+        return analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
+    }
+    replay_and_finish(analyzer, rule_sets, frames)
+}
+
+/// The first place where two results differ, with some of what comes before it.
+fn first_difference(result: &RuleSetResult, expected: &RuleSetResult) -> String {
+    let verdicts = if result.verdict == expected.verdict {
+        String::new()
+    } else {
+        format!(
+            "VERDICT {:?}, expected {:?}. ",
+            result.verdict, expected.verdict
+        )
+    };
+    let parts: [(&str, &dyn Debug, &dyn Debug); 5] = [
+        ("failures", &result.failures, &expected.failures),
+        (
+            "transition counts",
+            &result.transition_counts,
+            &expected.transition_counts,
+        ),
+        ("warnings", &result.warnings, &expected.warnings),
+        ("patterns", &result.pattern, &expected.pattern),
+        ("the result", result, expected),
+    ];
+    for (name, got, wanted) in parts {
+        let (got, wanted) = (format!("{got:?}"), format!("{wanted:?}"));
+        if got != wanted {
+            let same = got
+                .bytes()
+                .zip(wanted.bytes())
+                .take_while(|(a, b)| a == b)
+                .count();
+            let part = |text: &str| -> String {
+                let from = same.saturating_sub(150);
+                let bytes = text.as_bytes();
+                let to = bytes.len().min(same + 100);
+                String::from_utf8_lossy(&bytes[from.min(to)..to]).into_owned()
+            };
+            return format!(
+                "{verdicts}{name}:\n      got      ...{}\n      expected ...{}",
+                part(&got),
+                part(&wanted)
+            );
+        }
+    }
+    format!("{verdicts}equal in print")
+}

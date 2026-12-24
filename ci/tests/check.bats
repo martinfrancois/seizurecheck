@@ -88,7 +88,7 @@ rest_part() {
       fi
       if [ "$shard" = "$(rest_part "$platform")" ]; then
         grep -Fxq 'test --locked -p seizurecheck-core --doc' "$CARGO_CALLS"
-        grep -q '^test --locked -p seizurecheck-core --test chroma ' "$CARGO_CALLS"
+        grep -q '^test --locked -p seizurecheck-core --test .*--test chroma ' "$CARGO_CALLS"
         grep -q '^test --locked -p seizurecheck-core --test flash -- --skip ' "$CARGO_CALLS"
         grep -q '^test --locked -p seizurecheck-core --test pattern -- --skip ' "$CARGO_CALLS"
       else

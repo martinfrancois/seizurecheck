@@ -301,6 +301,20 @@ impl CountingStage {
         }
     }
 
+    /// Switches the counter to bit slices for a batch whose first frame has the window
+    /// `window_from`. A frame that still waits here is counted first and has an older window.
+    pub(super) fn enable_or_convert_bitsliced(&mut self, bands: &Bands, window_from: FrameNumber) {
+        let waiting = match &self.admitter {
+            Admitter::All | Admitter::FinePattern { .. } => {
+                self.waiting.as_ref().map(|waiting| waiting.arrival)
+            }
+            Admitter::SynchronyGate(gate) => gate.oldest_undecided(),
+        };
+        let window_from =
+            waiting.map_or(window_from, |arrival| arrival.window_from.min(window_from));
+        self.counter.enable_or_convert_bitsliced(bands, window_from);
+    }
+
     /// Invalidates cached per-frame measurements when a batch advances the counter
     /// without running `finish_counting`.
     pub(super) fn invalidate_measurements(&mut self) {

@@ -1467,12 +1467,17 @@ impl Counter {
 
     /// Enables bit-sliced 64-pixel `u64` storage (`BitSlicedBand`) in compact `direct == 1` mode
     /// on 64-pixel-aligned frames, converting an existing `direct == 1` `heads` allocation losslessly.
+    ///
+    /// `window_from` is the window of the next frame this counter records. Runs before it leave
+    /// the count first. A still stretch records nothing, so the histogram can hold runs that are
+    /// older than the ring of the bit slices reaches back, and the frames of a batch would take
+    /// their places before they are counted out.
     #[expect(
         clippy::too_many_lines,
         clippy::cast_possible_truncation,
         reason = "lossless direct-1 heads to bit-sliced conversion; BS_RING_W == 64 fits in u32"
     )]
-    pub(crate) fn enable_or_convert_bitsliced(&mut self, bands: &Bands) {
+    pub(crate) fn enable_or_convert_bitsliced(&mut self, bands: &Bands, window_from: FrameNumber) {
         if !self.bs.is_empty() {
             return;
         }
@@ -1484,6 +1489,7 @@ impl Counter {
         {
             return;
         }
+        self.advance_hist_window(window_from);
         self.bs_mode = true;
         if self.heads.is_empty() {
             self.ensure_allocated(bands);
@@ -1614,6 +1620,15 @@ impl Counter {
         self.band_hist_total = vec![0_u32; num_bands * self.ring];
         self.bs_band_active_mask = [0; 11];
         self.recompute_bs_hist_totals(None);
+    }
+
+    /// Whether the ring of the bit slices still holds every counted run when frames up to
+    /// `last_frame` take their places in it.
+    pub(crate) fn bit_slices_reach(&self, last_frame: FrameNumber) -> bool {
+        self.hist_total.first().is_none_or(|&runs| runs == 0)
+            || self.bs.iter().all(|band| {
+                (last_frame.saturating_sub(band.cur_wf) as usize) < super::counting_bs::BS_RING_W
+            })
     }
 
     /// Recomputes exact `band_hist_total`, `hist_total`, `band_newest`, and `asked.newest`
@@ -16496,7 +16511,7 @@ mod tests {
                         }
                         let mut slices = ring.clone();
                         if index == 2 && now % 9 == 0 {
-                            slices.enable_or_convert_bitsliced(&bands);
+                            slices.enable_or_convert_bitsliced(&bands, 1);
                         }
                         if slices.is_bitsliced() {
                             bit_sliced_rings += 1;
@@ -17292,8 +17307,8 @@ fn apply_batch_frames_bs_matches_per_frame_record() {
     let mut c_bs = Counter::new(width_u32, width * height, &[6], None);
     c_ref.direct = 1;
     c_bs.direct = 1;
-    c_ref.enable_or_convert_bitsliced(&bands);
-    c_bs.enable_or_convert_bitsliced(&bands);
+    c_ref.enable_or_convert_bitsliced(&bands, 1);
+    c_bs.enable_or_convert_bitsliced(&bands, 1);
     let num_bands = c_ref.band_newest.len();
     let ring = c_ref.ring;
     assert!(!c_ref.bs.is_empty());
@@ -17428,7 +17443,7 @@ fn wave150_twin_pair_all_attached_3a_and_group_3d_match_independent_exact() {
     let mut c_indep = Counter::new(256, pixels, &[10], None);
     for c in [&mut p_pair, &mut c_pair, &mut p_indep, &mut c_indep] {
         c.direct = 1;
-        c.enable_or_convert_bitsliced(&bands);
+        c.enable_or_convert_bitsliced(&bands, 1);
     }
 
     let mut p_pair_rings = p_pair.band_rings_raw(&bands);
@@ -17582,7 +17597,7 @@ fn wave150_twin_pair_all_attached_3a_and_group_3d_match_independent_exact() {
     let mut rc2 = Counter::new(256, pixels, &[10], None);
     for c in [&mut gp, &mut gc1, &mut gc2, &mut rp, &mut rc1, &mut rc2] {
         c.direct = 1;
-        c.enable_or_convert_bitsliced(&bands);
+        c.enable_or_convert_bitsliced(&bands, 1);
     }
     let mut gp_r = gp.band_rings_raw(&bands);
     let mut gc1_r = gc1.band_rings_raw(&bands);
@@ -17751,7 +17766,7 @@ fn wave166_twin_detached_reattach_matches_independent_bit_exact() {
         &mut ref_child,
     ] {
         c.direct = 1;
-        c.enable_or_convert_bitsliced(&bands);
+        c.enable_or_convert_bitsliced(&bands, 1);
     }
     let mut detached = vec![0_u64; bmp_words];
 
@@ -18407,7 +18422,7 @@ fn wave177_lvl6_only_coarse_tiles_matches_multi_level_bit_exact() {
 
     let mut counter = Counter::new(u32::try_from(width).unwrap(), width * height, &[6], None);
     counter.direct = 1;
-    counter.enable_or_convert_bitsliced(&bands);
+    counter.enable_or_convert_bitsliced(&bands, 1);
     assert!(counter.is_bitsliced());
 
     let mut seed = 0x51A7_9C33_4421_BEEF_u64;
@@ -18579,7 +18594,7 @@ fn wave177_batch_failing_band_eval_matches_per_frame_wcag_and_trace() {
             Bands::with_threads(width, core::num::NonZeroUsize::new(4).expect("nz")).expect("pool");
         let mut counter = Counter::new(u32::try_from(width).unwrap(), width * height, &[6], None);
         counter.direct = 1;
-        counter.enable_or_convert_bitsliced(&bands);
+        counter.enable_or_convert_bitsliced(&bands, 1);
 
         let mut seed = 0xCAFE_BABE_1029_3847_u64 ^ (width as u64);
         let mut next_u64 = || {
@@ -19142,7 +19157,7 @@ fn wave199_counter_fused_tile_hist_and_empty_band_skip_match_coarse_batch_bit_ex
     // Unaligned width (`width % 64 != 0`) cleanly declines fused `tile_hist`.
     let bands_unaligned = Bands::new(100);
     let mut c_unaligned = Counter::new(100, 100 * 32, &[6], None).compact(&[6], false);
-    c_unaligned.enable_or_convert_bitsliced(&bands_unaligned);
+    c_unaligned.enable_or_convert_bitsliced(&bands_unaligned, 1);
     assert!(!c_unaligned.enable_bs_tile_hist());
 
     // Multi-band aligned geometry including partial bottom band (`height = 40` => bands of 16, 16, 8 rows).
@@ -19157,8 +19172,8 @@ fn wave199_counter_fused_tile_hist_and_empty_band_skip_match_coarse_batch_bit_ex
         .compact(&[6], false);
     c_fused.enable_band_hist();
     c_ref.enable_band_hist();
-    c_fused.enable_or_convert_bitsliced(&bands);
-    c_ref.enable_or_convert_bitsliced(&bands);
+    c_fused.enable_or_convert_bitsliced(&bands, 1);
+    c_ref.enable_or_convert_bitsliced(&bands, 1);
 
     let mut rng = 0x199C_00FF_EE42_1234_u64;
     let mut next_u64 = || {
@@ -19403,7 +19418,7 @@ fn wave204_record_twin_group_bits_bs_const_bitmap_jump_matches_dense_bit_exact()
         for c in [
             &mut gp, &mut gc0, &mut gc1, &mut gc2, &mut dp, &mut dc0, &mut dc1, &mut dc2,
         ] {
-            c.enable_or_convert_bitsliced(&bands);
+            c.enable_or_convert_bitsliced(&bands, 1);
             assert!(c.is_bitsliced());
         }
 
