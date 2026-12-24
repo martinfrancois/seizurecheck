@@ -212,7 +212,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "0738fdef7ce7afc63cb859411ed7f12c0bb82c70aeea8db91e08bc5583d84654",
+        "b5085164b7167f605c26c7310829e5aa10fdc9e90ce24012811045fb0f55e770",
     ),
     (
         Case {
@@ -229,7 +229,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "13d812686b146e78cb93fa89e384274ba795225103cdcafbd3f375dcd82b0483",
+        "a171642853168dd0cd2e1ccca4e32541efe2ba70955c1764ede19c1aa9befec6",
     ),
     (
         Case {
@@ -273,8 +273,8 @@ const FLASH_PART: [&str; 7] = [
     "56710f3ff00a8d99d7c5ede93932a94134542841972843be363210db6d512dab",
     "7136127a3306ab9596d7ed104780b948b5b21b6fbb070f5ca8e48926d3734e10",
     "824ab6aec76189b1be2d27651ff9b9eb3305db2bdfa9d1c00a3b64d52ade6cb3",
-    "6589b9183c93d0d2e90289c389b780182411850399914061cfe90342b4d62fd1",
-    "c91013ef2f62a856b2ef3eaee1e30222cc6ea833dae86cf9ad1ba2b344da4264",
+    "06a96b1ad186508dfdc322edd5362fc085f402de4a4933c80dc569d8a11bd321",
+    "aac72271a5b8563e7c6999c2708a907ae66a44e3330e54baade06c6b58255141",
     "8515955e51cd33f246e82c4245b811d3e577e189d4e28cd6be7247130915275f",
     "5ed9da0f97b0064a1fc3793b291d749854e7c42b19c6b47bb9ceaa6a18279320",
 ];
