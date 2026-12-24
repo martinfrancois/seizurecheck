@@ -52,6 +52,10 @@ with gets no verdict.
 Narrowed by [ADR 0562](0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated
 image without colour tags is read as sRGB also where it stores Y'CbCr.
 
+Narrowed by [ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): where an MP4 or MOV
+video has an ICC profile, missing primaries and a missing transfer function come from the profile. The
+matrix and the range follow the rule of this record.
+
 ## Context and Problem Statement
 
 A frame of the analysis core carries a colour description: primaries, transfer function, matrix
