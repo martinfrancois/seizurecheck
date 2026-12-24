@@ -22,6 +22,9 @@ its own.
 Narrowed by [ADR 0574](0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): on a
 stated screen the estimates count a rule set once for each 10 degree field it measures.
 
+Narrowed by [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): the parallel
+pass also asks for the pictures that the decoder threads of a ProRes file hold.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

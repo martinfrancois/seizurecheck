@@ -3372,6 +3372,70 @@ fn assert_names_the_other_field_order(report: &serde_json::Value, other: Option<
     assert_eq!(support::not_checked(report), expected, "{name}");
 }
 
+/// The run of the command on `file` with `threads` threads, the JSON report on standard output and
+/// the HTML report in `html`.
+fn on_threads(file: &Path, threads: &str, html: &Path) -> std::process::Output {
+    seizurecheck_as_given([
+        file.as_os_str(),
+        "--threads".as_ref(),
+        threads.as_ref(),
+        "--html".as_ref(),
+        html.as_os_str(),
+        "--json".as_ref(),
+        "-".as_ref(),
+    ])
+}
+
+#[test]
+fn prores_has_the_same_report_on_one_decoder_thread_and_on_several() {
+    let html = scratch("prores_threads").join("report.html");
+    let html_report = || std::fs::read(&html).expect("read the HTML report");
+    for name in ["prores-bursts-at-100.mov", "prores-field-patch-tff.mov"] {
+        let one = on_threads(&fixture(name), "1", &html);
+        assert_eq!(one.status.code(), Some(1), "{name}: {}", stderr(&one));
+        let html_on_one = html_report();
+        let several = on_threads(&fixture(name), "8", &html);
+        assert_eq!(
+            several.status.code(),
+            Some(1),
+            "{name}: {}",
+            stderr(&several)
+        );
+        assert_eq!(stdout(&several), stdout(&one), "{name}");
+        assert!(html_report() == html_on_one, "{name}: the HTML reports");
+    }
+}
+
+#[test]
+fn damaged_prores_is_refused_alike_on_one_decoder_thread_and_on_several() {
+    // Picture 200 of 349 starts at this byte with the size of its frame.
+    const PICTURE_200: usize = 42_224;
+    const RUNS: usize = 5;
+    let video = std::fs::read(fixture("prores-bursts-at-100.mov")).expect("read the video");
+    assert_eq!(video[PICTURE_200 + 4..PICTURE_200 + 8], *b"icpf");
+    let folder = scratch("damaged_prores");
+    let (clip, html) = (folder.join("damaged.mov"), folder.join("report.html"));
+    for (offset, byte, message) in [
+        // The decoder refuses the picture.
+        (4, 0x00, "invalid frame header"),
+        // The decoder gives the picture and only logs the damage of one slice.
+        (170, 0xff, "invalid plane data size"),
+    ] {
+        let mut damaged = video.clone();
+        damaged[PICTURE_200 + offset] = byte;
+        std::fs::write(&clip, damaged).expect("write the damaged video");
+        let one = on_threads(&clip, "1", &html);
+        assert_refused(&one);
+        assert!(stderr(&one).contains("at frame 200"), "{}", stderr(&one));
+        assert!(stderr(&one).contains(message), "{}", stderr(&one));
+        for _ in 0..RUNS {
+            let several = on_threads(&clip, "8", &html);
+            assert_refused(&several);
+            assert_eq!(stderr(&several), stderr(&one));
+        }
+    }
+}
+
 const BOTTOM_FIRST: &str = "flashes when a player shows the bottom field first as the container \
     states (the fields were measured top field first)";
 const TOP_FIRST: &str = "flashes when a player shows the top field first as the container \

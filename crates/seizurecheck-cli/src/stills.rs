@@ -34,6 +34,14 @@ const BACKGROUND_WORKERS: usize = 4;
 /// Bounded queue depth for in-flight `Arc<Frame>` jobs handed to background thumbnail workers.
 const BACKGROUND_QUEUE: usize = 16;
 
+/// The decoder threads of each reader of missing stills, where the file decodes on several.
+pub const SEEKING_DECODER_THREADS: usize = 2;
+
+/// The most readers that look for missing stills side by side in a check on `threads` threads.
+pub fn seeking_workers(threads: usize) -> usize {
+    (threads / 4).clamp(2, 8)
+}
+
 /// A still frame the report needs.
 #[derive(Debug, Clone)]
 pub struct Wanted {
@@ -594,10 +602,11 @@ pub(super) fn read_encoded_with_cache(
                 missing.iter().map(|(&k, &v)| (k, v)).collect();
             let mut fell_back = false;
             if threads.get() >= 4 && missing_list.len() >= 4 && last >= SEEK_THRESHOLD * 2 {
-                let workers = (threads.get() / 4).clamp(2, 8).min(missing_list.len());
+                let workers = seeking_workers(threads.get()).min(missing_list.len());
                 let chunk_len = missing_list.len().div_ceil(workers);
                 let mut worker_options = options.clone();
-                worker_options.decode_threads = 2.min(options.decode_threads.max(1));
+                worker_options.decode_threads =
+                    SEEKING_DECODER_THREADS.min(options.decode_threads.max(1));
                 let waiting_ref = &waiting;
                 let results: Vec<SeekChunkResult> = thread::scope(|scope| {
                     let handles: Vec<_> = missing_list

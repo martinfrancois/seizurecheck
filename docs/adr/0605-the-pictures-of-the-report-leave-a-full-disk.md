@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The pictures of the report leave a full disk
 
+Narrowed by [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): for a ProRes
+file that decodes on several threads, pictures that wait in memory leave room for those the decoder
+threads hold.
+
 ## Context and Problem Statement
 
 [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)

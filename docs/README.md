@@ -602,7 +602,8 @@ The program:
   HTML report without being asked, in the working directory or else the temporary directory, and
   `--no-html` turns it off, narrowed by ADR 0362
 - [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
-  the HTML report go from the disk into memory when a write fails, so they take no room from the reports
+  the HTML report go from the disk into memory when a write fails, so they take no room from the reports,
+  narrowed by ADR 0603
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393, ADR 0397,
   ADR 0454 and ADR 0511
@@ -693,7 +694,7 @@ The program:
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522, ADR 0534, ADR 0574 and ADR 0591
+  ADR 0522, ADR 0534, ADR 0574, ADR 0591 and ADR 0603
 - [ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
   estimate for flashing video has a frame-rate term of its own, and both estimates count what a
   failure's count past the limit keeps; narrows ADR 0316, ADR 0337, ADR 0380 and
@@ -885,8 +886,14 @@ Platform, language and decoding:
   pictures FFmpeg dropped and when
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors, narrowed by ADR 0395
+  and ADR 0603
 - [ADR 0395](adr/0395-frame-threaded-decoding-with-single-thread-fallback.md): opt-in frame threads
-  for H.264, HEVC, VP9 and AV1 with automatic single-thread fallback on any error
+  for H.264, HEVC, VP9 and AV1 with automatic single-thread fallback on any error, narrowed by
+  ADR 0603
+- [ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): ProRes
+  decodes on several threads when the memory holds their pictures beside the estimate for flashing
+  video, and on one thread otherwise; narrows ADR 0200, ADR 0395, ADR 0572
+  and ADR 0605
 - [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of
