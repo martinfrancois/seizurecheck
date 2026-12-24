@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.5.0](https://github.com/martinfrancois/seizurecheck/compare/v0.4.0...v0.5.0) (2026-12-24)
+
+
+### ⚠ BREAKING CHANGES
+
+* **core:** Ofcom lists ofcom-pacing-follows-from-the-count in place of pacing-follows-from-the-count. An Ofcom failure whose leading edges are far enough apart in one direction only no longer rests on nine-frames-are-360-ms. In the library, LenientReading gains LeadingEdgesApart, and RuleSet::leading_edges_apart replaces leading_edges_frames_apart. The analysis versions of ITU-R and Ofcom are 6.
+* **decode:** JPEG 2000 with 4:4:4 chroma or R'G'B' gets no verdict where the header of an MXF file does not say which it is, or another container states a matrix of Y'CbCr. JPEG 2000 with a picture for each field, with 11, 13 or 15 bits a sample in Y'CbCr, or in MXF with a component beside its colours, gets none either. Export the video in another format, such as ProRes in MOV, and check that. A verdict can also change, from a pass to a fail or the other way, where the colours of a JPEG 2000 file were read wrongly before.
+* **decode:** DNxHD and DNxHR video with 4:4:4 chroma, such as DNxHR 444, no longer gets a verdict. Export the video from the program that made it in another format, such as ProRes 4444, and check that.
+* **decode:** two kinds of H.264 and HEVC video that could get a verdict before get none now. One is a track whose edit list shows pictures from before the first one that decoding can start at. The other is a stream without any picture that decoding can surely start at. Export the whole video again from the program that made it, and check that.
+* **report:** the JSON report has schema version 3.0. For an animated image `video.duration` is the length of one pass. The length that was analysed is in the new `video.loop_duration`. Each time has a new field `pass`, which is null for a file that does not loop.
+* Callers constructing a Failure of seizurecheck-report must set red_transition. Supply the evidence or its unavailable reason for a red flash and None for any other failure.
+* **core:** videos with a flash on a moving object that passed now fail. The library's `Limit` and the limits of the JSON report gain `moving_flashes`, and the analysis version of every rule set goes up. A program that matches on every `Limit` has to handle `MovingFlashes`, and one that reads the JSON report has to accept `moving_flashes`.
+* **core:** `WarningKind` of `seizurecheck-core` and of `seizurecheck-report` has the new variant `MovingFlash`. A program that matches every variant has to handle it.
+
+### Features
+
+* **core:** fail a flash that moves across the picture ([3d9cd88](https://github.com/martinfrancois/seizurecheck/commit/3d9cd8884dc903647d61243f9f0ab1922a96d992))
+* **core:** warn of a possible flash on a moving object ([5a8a0ab](https://github.com/martinfrancois/seizurecheck/commit/5a8a0abaf7e2ec4d519fd696e51bf2a32c28d8fe))
+* report both endpoint luminances of a red transition ([54db232](https://github.com/martinfrancois/seizurecheck/commit/54db232062244bd2da3ca9f8c3252e975530fea2)), refs [#426](https://github.com/martinfrancois/seizurecheck/issues/426)
+* **report:** give the length of an animated image and the pass of each time ([7175075](https://github.com/martinfrancois/seizurecheck/commit/717507501895909710eca8ef33ba9702aaeebe97)), refs [#412](https://github.com/martinfrancois/seizurecheck/issues/412)
+* **report:** mark the pixels over the limit at a failure's first frame ([9ccf083](https://github.com/martinfrancois/seizurecheck/commit/9ccf083f7e0f820ad021bd58a4b3f289cca84a6d)), refs [#457](https://github.com/martinfrancois/seizurecheck/issues/457)
+* **report:** name the stricter side every failure of a fail rests on ([fdf393c](https://github.com/martinfrancois/seizurecheck/commit/fdf393cf28bfd0a23f89980166d7b8a335512d5a)), refs [#384](https://github.com/martinfrancois/seizurecheck/issues/384)
+* **report:** show the first and last frames of each failure ([6b5b234](https://github.com/martinfrancois/seizurecheck/commit/6b5b23417b4076c8c4e9f545a59c0b602cbd8ede))
+
+
+### Bug Fixes
+
+* **cli:** estimate the memory of today's analysis ([32bb161](https://github.com/martinfrancois/seizurecheck/commit/32bb161a7146771bdf8f1112ca0e46e0cfbc1c55)), refs [#926](https://github.com/martinfrancois/seizurecheck/issues/926)
+* **core:** count a displayed stripe pulse during a pan ([9f8b65f](https://github.com/martinfrancois/seizurecheck/commit/9f8b65f73cbb5f1fd576718821576d0e43b9b7b1)), refs [#299](https://github.com/martinfrancois/seizurecheck/issues/299)
+* **core:** count short ISO flash bursts before and after merging ([1303330](https://github.com/martinfrancois/seizurecheck/commit/1303330406b77a3774b2fa487fb0ccfe15218822)), refs [#429](https://github.com/martinfrancois/seizurecheck/issues/429)
+* **core:** date gentle flashing from its first change in batches at every width ([f1052b3](https://github.com/martinfrancois/seizurecheck/commit/f1052b362af404475668f265b653bd049fd177d6)), refs [#897](https://github.com/martinfrancois/seizurecheck/issues/897)
+* **core:** end the sharing of runs when only one counter starts ([64f19e3](https://github.com/martinfrancois/seizurecheck/commit/64f19e359f55695023f7470ed29decad697c522a)), refs [#925](https://github.com/martinfrancois/seizurecheck/issues/925)
+* **core:** fail red areas that turn in step on any number of threads ([0895396](https://github.com/martinfrancois/seizurecheck/commit/08953966596500b61b4a74ae3ea0d2b8326aa37d)), refs [#870](https://github.com/martinfrancois/seizurecheck/issues/870)
+* **core:** fail single rows that go a pixel opposite ways ([b81a782](https://github.com/martinfrancois/seizurecheck/commit/b81a782a63383319f4882168fd6e74c8964c56e6)), refs [#312](https://github.com/martinfrancois/seizurecheck/issues/312)
+* **core:** fail woven red areas on any number of threads ([c627875](https://github.com/martinfrancois/seizurecheck/commit/c6278752869c6d185cdc1f4141a56bc30fd2a579)), refs [#884](https://github.com/martinfrancois/seizurecheck/issues/884)
+* **core:** find bright stripes in their first frame for NHK/JBA ([90e983c](https://github.com/martinfrancois/seizurecheck/commit/90e983c9d4d14b0a8279bec1b43926e27121a8d5)), refs [#943](https://github.com/martinfrancois/seizurecheck/issues/943)
+* **core:** forget a run after a pause once it has left the window of a batch ([6befc45](https://github.com/martinfrancois/seizurecheck/commit/6befc455bf646548d97a6ce308d8d9223c89e553)), refs [#918](https://github.com/martinfrancois/seizurecheck/issues/918)
+* **core:** forget grey changes that left the counting window ([e0f0e85](https://github.com/martinfrancois/seizurecheck/commit/e0f0e851b2f061ce7794721b1f95561265ed0f22)), refs [#936](https://github.com/martinfrancois/seizurecheck/issues/936)
+* **core:** measure every part near the limit in a batch ([515c829](https://github.com/martinfrancois/seizurecheck/commit/515c829527ca79025e793cb55f6eb0c95ced9c1a)), refs [#931](https://github.com/martinfrancois/seizurecheck/issues/931)
+* **core:** name the leading-edge allowance a failure rests on ([bf2d78b](https://github.com/martinfrancois/seizurecheck/commit/bf2d78bc49e8bb1f8b5f4673143efd2adf6f6db2)), refs [#418](https://github.com/martinfrancois/seizurecheck/issues/418)
+* **core:** name the red flash definition in the WCAG edition ([7146840](https://github.com/martinfrancois/seizurecheck/commit/71468403fa94136c4444f0838eb7d1b795810d88)), refs [#585](https://github.com/martinfrancois/seizurecheck/issues/585)
+* **core:** name the television reading of a Trace verdict on SDR video ([b2b6835](https://github.com/martinfrancois/seizurecheck/commit/b2b683517a1e4d71c94b421ba2d20802f80fc8f4)), refs [#473](https://github.com/martinfrancois/seizurecheck/issues/473)
+* **core:** start a red change where the held colour ends ([0695801](https://github.com/martinfrancois/seizurecheck/commit/0695801994abcdf3da2fc4806e695dc3e61f61c6)), refs [#938](https://github.com/martinfrancois/seizurecheck/issues/938)
+* **core:** warn on prolonged flashing in small areas ([71b5d0b](https://github.com/martinfrancois/seizurecheck/commit/71b5d0b9d9807339027b8a558a5977885b2a2c66)), refs [#444](https://github.com/martinfrancois/seizurecheck/issues/444)
+* **core:** warn on prolonged red flashes ([65c5d7c](https://github.com/martinfrancois/seizurecheck/commit/65c5d7c50c5b97a1d23289273c2d8171d90a4ef1)), refs [#556](https://github.com/martinfrancois/seizurecheck/issues/556)
+* **decode:** analyse an H.264 or HEVC recording from its first random access picture ([86c7691](https://github.com/martinfrancois/seizurecheck/commit/86c76913d3edaebe4acc4912c4850ef52a97799e)), refs [#407](https://github.com/martinfrancois/seizurecheck/issues/407)
+* **decode:** count the pictures FFmpeg drops where an HEVC sequence starts ([16d9be7](https://github.com/martinfrancois/seizurecheck/commit/16d9be7ba87efe067776fee794607660532a245d)), refs [#867](https://github.com/martinfrancois/seizurecheck/issues/867)
+* **decode:** cover DNxHD and DNxHR and refuse 4:4:4 chroma ([a1f5cb4](https://github.com/martinfrancois/seizurecheck/commit/a1f5cb42de91add5a25f16727185753649d64a03)), refs [#588](https://github.com/martinfrancois/seizurecheck/issues/588)
+* **decode:** read JPEG 2000 in MXF as its track describes it ([bdcdf2e](https://github.com/martinfrancois/seizurecheck/commit/bdcdf2e884fa788ce1ff2968b093a955e93d0c77)), refs [#589](https://github.com/martinfrancois/seizurecheck/issues/589)
+
+
+### Performance Improvements
+
+* **core:** bring film_speed and core benchmarks below 100% of baseline ([#933](https://github.com/martinfrancois/seizurecheck/issues/933)) ([3120a9f](https://github.com/martinfrancois/seizurecheck/commit/3120a9f9ba069da1388a14c505040f2ffb12c928))
+* **core:** vectorize flash continuations and streamline moving-flash cells ([dde1aae](https://github.com/martinfrancois/seizurecheck/commit/dde1aae43b9c3dde8da79037b7a37cddca47ac79))
+
 ## [0.4.0](https://github.com/martinfrancois/seizurecheck/compare/v0.3.0...v0.4.0) (2026-12-20)
 
 
