@@ -73,6 +73,10 @@ the CIE 1976 u'v' diagram, or 0.2 or more under the Trace proposal. Red transiti
 from luminance ones, against the same count and area limits: more than 6 in one second, over the
 area limit of the frame or window. Red flashes have no relaxed tier under NHK/JBA.
 
+A failure for red flashes that move across the picture, which the summary calls
+`red flashes (moving)`, counts the changes to and from a saturated red of an object instead of a
+pixel. It follows them [as it follows changes of luminance](#luminance-flashes).
+
 **What to change.**
 
 - A less saturated red: raise green and blue, or lower red, until the red share falls below 0.8.

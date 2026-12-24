@@ -342,7 +342,7 @@ pass can be wrong. For now, seizurecheck leaves out
 ([ADR 0026](docs/adr/0026-version-1-scope-files-in-verdicts-out.md)):
 
 - Some flashes on an object that moves across the picture: one that moves half its width or more between two
-  flashes can pass, and so can one that changes only its colour. Every report names this case
+  flashes can pass, and so can one that turns slowly to or from a saturated red. Every report names this case
   ([ADR 0465](docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md)), and a large one that passes
   can draw a warning ([ADR 0463](docs/adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md)).
 - Live sources: screen capture, streams and cameras.

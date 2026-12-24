@@ -2043,11 +2043,12 @@ impl Limit {
     /// Whether a failure of `kind` can break this limit.
     fn fits(&self, kind: FailureKind) -> bool {
         match self {
-            Self::FlashLimit => matches!(kind, FailureKind::LuminanceFlash | FailureKind::RedFlash),
-            Self::RelaxedFlashes
-            | Self::RelaxedStrength { .. }
-            | Self::RelaxedDuration { .. }
-            | Self::MovingFlashes => kind == FailureKind::LuminanceFlash,
+            Self::FlashLimit | Self::MovingFlashes => {
+                matches!(kind, FailureKind::LuminanceFlash | FailureKind::RedFlash)
+            }
+            Self::RelaxedFlashes | Self::RelaxedStrength { .. } | Self::RelaxedDuration { .. } => {
+                kind == FailureKind::LuminanceFlash
+            }
             Self::SceneChanges => kind == FailureKind::SceneChange,
             Self::PatternArea => kind.is_pattern(),
         }

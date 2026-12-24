@@ -8,6 +8,11 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Extended flashing times red flashes apart from luminance flashes
 
+Narrowed by [ADR 0601](0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md): over the area
+limit, most red flashes that move fail now, also where they are as bright as their surroundings. One that
+jumps half its width or more between two changes, or turns slowly to or from red, still draws neither a failure nor a
+warning.
+
 ## Context and Problem Statement
 
 [ADR 0035](0035-extended-flashing-is-a-warning.md) turns flashing that lasts more than five seconds

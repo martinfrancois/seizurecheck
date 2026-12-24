@@ -703,12 +703,12 @@ pub(crate) const MOTION_COUNTS_AS_FLASHING: Interpretation = Interpretation {
 /// few pixels see enough of it.
 pub(super) const A_FLASH_THAT_MOVES_COUNTS: Interpretation = Interpretation {
     id: "a-flash-that-moves-counts",
-    summary: "Changes that brighten and darken the picture in turn count as one row of transitions when more than half of each lies in the place of the one before, or in the place the object has moved to since. Each of them must be over the area limit on its own. So a flash on an object that moves across the picture fails, although too few pixels see enough of it. The texts limit how much of the picture changes at once and how often. They do not say whether each change must be in the same place.",
+    summary: "Changes that brighten and darken the picture in turn, or that turn it to a saturated red and away from it in turn, count as one row of transitions when more than half of each lies in the place of the one before, or in the place the object has moved to since. Each of them must be over the area limit on its own. So a flash on an object that moves across the picture fails, although too few pixels see enough of it. The texts limit how much of the picture changes at once and how often. They do not say whether each change must be in the same place.",
     applied_reading: "a flash that moves across the picture counts as one flash",
     record: "docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md",
     relied_on: ReliedOn::MovingFlashFound,
     lenient: Lenient::Evaluated(LenientReading::EachPixelAlone),
-    applies_to: Findings::LUMINANCE_FLASHES,
+    applies_to: Findings::FLASHES,
 };
 
 pub(super) const THE_WHOLE_FRAME_IS_ANALYSED: Interpretation = Interpretation {

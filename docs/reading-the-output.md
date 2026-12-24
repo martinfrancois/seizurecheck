@@ -291,8 +291,8 @@ page. Where some kind of hazard is not checked yet, the summary and the HTML rep
 
 - Some flashes on an object that moves across the picture, in every report. A patch that flashes while it moves
   fails when each change overlaps the last one by more than half, in place or where the patch has moved to. One
-  that jumps further can pass, though it flashes over more than the area limit. So can one that changes only its
-  colour. A large one that passes can draw a [warning](#a-possible-flash-on-a-moving-object).
+  that jumps further can pass, though it flashes over more than the area limit. So can one that turns slowly to
+  or from a saturated red. A large one that passes can draw a [warning](#a-possible-flash-on-a-moving-object).
 - Flashes between the two fields of an interlaced frame, when a frame of the file or its stream
   says it is interlaced and the field model did not measure the fields to the end.
   seizurecheck then measures such a frame as decoded, both fields woven into one picture at the
@@ -639,8 +639,8 @@ than a tenth of the frame, and then they warn above that. Where the rule set alr
 luminance flashes in the same measurement, or warns of its relaxed tier, a warning that begins and
 ends within a second of those flashes is left out.
 
-A video without this warning can still hold such a flash: a smaller one, one that changes only its
-colour, or small objects that move and flash against each other. That is why the case stays under
+A video without this warning can still hold such a flash: a smaller one, one that turns slowly
+to or from a saturated red, or small objects that move and flash against each other. That is why the case stays under
 [what seizurecheck does not check](#what-a-verdict-means).
 [ADR 0463](adr/0463-a-moving-flash-is-warned-of-from-the-lit-area-of-the-frame.md) has the method and
 its numbers.

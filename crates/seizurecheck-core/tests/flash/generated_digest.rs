@@ -161,7 +161,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "6cf92cafd510996c7de8015b4e8f2131459efc4b11485f62981dfa3f42f53432",
+        "a1d42c990148044e69dbcb0981163e546c476e11b8f261c445e28f48d01ece12",
     ),
     (
         Case {
@@ -178,7 +178,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 160,
             fast_flashes_merge: true,
         },
-        "efd7668229c4e5540b14c55593964dbab1159869295f28b6e034701a582a5621",
+        "fe56aa75ba56355946982685b8aab6bf358fcea9c99f42ee4b0b9f5483bba823",
     ),
     (
         Case {
@@ -195,7 +195,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: true,
         },
-        "29296ebd75d6871a06a5d4cb1912799be7d1513e444d3162968caf4f0aaf271d",
+        "be50a5e58a42dd671ee18f50984e876945d05e5526943e5d4a37cb557aef527f",
     ),
     (
         Case {
@@ -212,7 +212,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 45,
             fast_flashes_merge: false,
         },
-        "10b02c790858cdbb77835840e0f2d48d610ec94f781bc180e8112f924b784255",
+        "457502b8a7bab4392d9d671025b3b0d0600d0908aa9faa84fb8213431de84557",
     ),
     (
         Case {
@@ -229,7 +229,7 @@ const PINNED: [(Case, &str); 7] = [
             frames: 40,
             fast_flashes_merge: false,
         },
-        "374bd85d0dab610151844680241b746196e1cbb19ec9f74adf0cef409a507aac",
+        "9ebad9c6d9cb69918b2face52e75233f6d0da19afc7503093715e8cc08e4addf",
     ),
     (
         Case {
@@ -270,11 +270,11 @@ const PINNED: [(Case, &str); 7] = [
 /// The SHA3-256 digest of the flash results alone on each video of [`PINNED`], in its order.
 /// They show that the pattern check changed no flash result here either.
 const FLASH_PART: [&str; 7] = [
-    "0a9b1ceb5f2d312992b573dde2c8779414cef2350659c2490904adf9bc074c73",
-    "357a2a57f848adfa818c11e9ae4ae73719023ba5bc7e5ee5d1a5f5e5ced3d121",
-    "061464c61505b3a538ff406d011c6d44a34a60767fdf5b65a15368e575d3a9c1",
-    "b4345514e59a7960e4a416346b88502ff18833463f20f0cd51230e21794e3a24",
-    "08ffc86760ab1ce30fa9eec985ed17adf401d92e209326f3404f2ced6d395a18",
+    "9227a532f5e2cbe05efd6700890391f631fbd8bb4899bb9500ae095f0ff6397a",
+    "3289202baf15527b3ce87b94ff76c010f337f45d50aaa289739951cd75e1179c",
+    "1a3e70d65824af95300b9b8dce559ed56632088cc8a6afaecdbc67712f69c9d7",
+    "332cc50183fece897636f40f3742e3255c7c39be117992ff6a074eb0fa20ea89",
+    "53a2dc9a616482b90214bfd33d105685ee37f65da7aee173e9d79a77bb9a3f1a",
     "c37cfb7ff648f6fbbf42029b8809274ac14684057dad54f1be1feb43a648421e",
     "739ccf0c3babe5951d2378674dd4065f372e0b7d6c6f889ede2c921d2a8dc266",
 ];

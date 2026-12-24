@@ -1285,7 +1285,7 @@ fn says_whether_the_clause_of_a_failure_is_a_recommendation() {
 fn refuses_a_limit_that_does_not_fit_the_kind_of_failure() {
     let cases = [
         (FailureKind::RedFlash, Limit::RelaxedFlashes),
-        (FailureKind::RedFlash, Limit::MovingFlashes),
+        (FailureKind::SceneChange, Limit::MovingFlashes),
         (FailureKind::LuminanceFlash, Limit::SceneChanges),
         (FailureKind::SceneChange, Limit::FlashLimit),
         (FailureKind::StationaryPattern, Limit::FlashLimit),
