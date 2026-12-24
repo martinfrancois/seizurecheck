@@ -1404,11 +1404,6 @@ pub(crate) fn pre_scan_bound_pair(
     let compact_pair_path =
         least_pairs >= 2 && projection.is_none() && band.tile <= 32 && scan::short_periods(band);
     let both_exceed = exceeds(cov_a.0.covered as u64) && exceeds(cov_b.0.covered as u64);
-    let eff_min_edges = if checkerboards_exempt_a {
-        (2 * scan::LEAST_PAIRS).min(2 * usize::from(least_pairs))
-    } else {
-        2 * usize::from(least_pairs)
-    };
     let same_chk = least_pairs > 0 && checkerboards_exempt_a == checkerboards_exempt_b;
     if same_chk && both_exceed && compact_pair_path {
         let compact_identical = bound_lines.as_ref().is_some_and(|bl| {
@@ -1493,16 +1488,11 @@ pub(crate) fn pre_scan_bound_pair(
                 return (res_a, res_b, clean_a, clean_b);
             }
         }
-    } else if same_chk
-        && cov_a.0.covered == cov_b.0.covered
-        && (matches!(res_a, PreScanned::Empty | PreScanned::MappedZero(_))
-            || (!cov_a.0.any_row_plateau && !cov_b.0.any_row_plateau))
-        && bound_lines
-            .as_ref()
-            .is_some_and(|bl| bl.rm_q_pair_effective_identical(eff_min_edges))
-    {
-        return (res_a.clone(), res_a, clean_a, clean_b);
     }
+    // Two equal counts do not show that both rule sets find the same. A count can stop before it
+    // has seen every line, and above the area limit a line that nobody read can still decide
+    // whether a tile is a checkerboard. So the second rule set gets its own result here. Below the
+    // limit that usually takes no map.
     let res_b = finish(
         crit_b,
         checkerboards_exempt_b,
@@ -4430,6 +4420,210 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Six wide pairs of upright bars right of an even area. Two level bands cross the light bars,
+    /// and between them a thin line that only NHK/JBA compares. No column and no diagonal has six
+    /// pairs, but their shorter runs decide which tiles are a checkerboard: some are for ITU-R and
+    /// none for NHK/JBA.
+    fn crossed_light_bars(width: usize, height: usize) -> Vec<u32> {
+        let (left, bar) = (1136, 270);
+        let mut picture = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let cd = if x < left {
+                    60
+                } else if (x - left) / bar % 2 == 1 {
+                    100
+                } else {
+                    match y {
+                        270..570 | 870..1170 => 130,
+                        715..725 => 175,
+                        _ => 200,
+                    }
+                };
+                // Uneven, so that no row looks like a plateau.
+                let more = u32::try_from((x * 7 + y * 13) % 97).expect("small");
+                picture.push(cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2 + more);
+            }
+        }
+        picture
+    }
+
+    /// The marked pixels of a result, when it holds them.
+    fn marked(result: &PreScanned) -> Option<Vec<u32>> {
+        match result {
+            PreScanned::Empty | PreScanned::MappedZero(_) => Some(Vec::new()),
+            PreScanned::UnderMapped { presence, .. }
+            | PreScanned::LargePresence { presence, .. } => Some(presence.to_vec()),
+            PreScanned::OverMapped { map, .. } => Some(pack_presence(map).to_vec()),
+            PreScanned::UnderCovered { .. } | PreScanned::Unresolved(_) => None,
+        }
+    }
+
+    /// The groups of lines that a scan of `after` may skip, as the analysis finds them from the
+    /// scan of the frame `before`: those without a changed pixel and with a known count.
+    fn unchanged_groups(
+        before: &[u32],
+        after: &[u32],
+        width: usize,
+        clean: &[scan::StageCleanGroups; 2],
+    ) -> scan::GroupSkipMasks {
+        let lines = scan::BoundLines::new(width, after.len() / width);
+        let mut skip = scan::GroupSkipMasks {
+            full: Default::default(),
+            sampled: Default::default(),
+            sampled_spx: vec![Default::default(), Default::default()],
+            no_row_plateau: Vec::new(),
+        };
+        for direction in scan::DIRECTIONS {
+            let d = direction.index();
+            for (group, lines) in lines.all[d].chunks(crate::bands::BAND_ROWS).enumerate() {
+                let same = lines.iter().all(|line| {
+                    (0..line.length).all(|at| {
+                        let pixel = line.pixel(direction, width, at);
+                        before[pixel] == after[pixel]
+                    })
+                });
+                let full = [0, 1].map(|stage| same && holds(&clean[stage].full[d], group));
+                let known = [0, 1].map(|stage| {
+                    if full[stage] || (same && holds(&clean[stage].sampled[d], group)) {
+                        return Some(0);
+                    }
+                    let mut counts = clean[stage].sampled_spx.iter();
+                    counts
+                        .find(|&&(dir, at, _)| {
+                            same && (usize::from(dir), usize::from(at)) == (d, group)
+                        })
+                        .map(|&(_, _, count)| count)
+                });
+                skip.full[d].push(full == [true; 2]);
+                skip.sampled[d].push(known == [Some(0); 2]);
+                for (stage, known) in known.into_iter().enumerate() {
+                    skip.sampled_spx[stage][d].push(known);
+                }
+                if d == 0 {
+                    let mut flat = clean
+                        .iter()
+                        .map(|clean| holds(&clean.no_row_plateau, group));
+                    skip.no_row_plateau
+                        .push(full == [true; 2] || (same && flat.all(|none| none)));
+                }
+            }
+        }
+        skip
+    }
+
+    fn holds(set: &scan::CleanBitset, group: usize) -> bool {
+        set.as_words()[group / 64] >> (group % 64) & 1 == 1
+    }
+
+    /// The least and the greatest luminance of each block, and of the picture.
+    fn block_ranges(picture: &[u32], width: usize) -> (Vec<(u32, u32)>, (u32, u32)) {
+        let columns = width.div_ceil(16);
+        let rows = (picture.len() / width).div_ceil(16);
+        let mut blocks = vec![(u32::MAX, 0_u32); columns * rows];
+        for (index, &value) in picture.iter().enumerate() {
+            let block = &mut blocks[index / width / 16 * columns + index % width / 16];
+            *block = (block.0.min(value), block.1.max(value));
+        }
+        let range = blocks.iter().fold((u32::MAX, 0), |all, one| {
+            (all.0.min(one.0), all.1.max(one.1))
+        });
+        (blocks, range)
+    }
+
+    #[test]
+    fn nhk_jba_counts_its_own_pattern_when_the_lines_that_differ_did_not_change() {
+        use crate::bands::Bands;
+        use crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
+        use crate::rule_set::CriticalDifference;
+        use crate::viewing_condition::ViewingCondition;
+
+        let itu_r = CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2: Some(160),
+            bright_state_contrast: None,
+        };
+        let nhk_jba = CriticalDifference {
+            darker_state_below_cd_m2: None,
+            ..itu_r
+        };
+        // A tile of this size is too large for the compact planes.
+        let (width, height) = (4096, 1440);
+        let band = crate::pattern::Band::new(ViewingCondition::Default, 4096, 1440);
+        assert!(band.tile > 32);
+        let bands = Bands::new(width);
+        let exceeds = |count: u64| count > 4096 * 1440 / 4;
+        let alone = |picture: &[u32], critical| {
+            let (blocks, range) = block_ranges(picture, width);
+            pre_scan_bound_single(
+                &crate::pattern::BoundPlane::Exact(Arc::new(picture.to_vec())),
+                width,
+                critical,
+                &band,
+                6,
+                true,
+                &blocks,
+                range,
+                true,
+                false,
+                false,
+                None,
+                &bands,
+                &mut PreScanScratch::default(),
+                &exceeds,
+            )
+            .0
+        };
+        let shared = |picture: &[u32], skip: Option<&scan::GroupSkipMasks>| {
+            let (blocks, range) = block_ranges(picture, width);
+            pre_scan_bound_pair(
+                &crate::pattern::BoundPlane::Exact(Arc::new(picture.to_vec())),
+                width,
+                itu_r,
+                nhk_jba,
+                160 * LUMINANCE_UNITS_PER_CD_M2,
+                &band,
+                6,
+                true,
+                true,
+                &blocks,
+                range,
+                false,
+                false,
+                false,
+                skip,
+                &bands,
+                &mut PreScanScratch::default(),
+                false,
+                &exceeds,
+            )
+        };
+
+        let picture = crossed_light_bars(width, height);
+        let expected = [itu_r, nhk_jba].map(|critical| marked(&alone(&picture, critical)));
+        assert!(
+            expected[0].is_some() && expected[1].is_some() && expected[0] != expected[1],
+            "the rule sets must differ here"
+        );
+
+        // The frame before differs only in one small block of the even area.
+        let mut before = picture.clone();
+        for row in before.chunks_mut(width).skip(height / 2 - 8).take(16) {
+            for value in &mut row[..16] {
+                *value += 1;
+            }
+        }
+        let (_, _, first, second) = shared(&before, None);
+        let clean = [first, second].map(|clean| clean.expect("a scan with known groups"));
+        let skip = unchanged_groups(&before, &picture, width, &clean);
+        for skip in [None, Some(&skip)] {
+            let (first, second, _, _) = shared(&picture, skip);
+            let found = [marked(&first), marked(&second)];
+            assert!(found[0] == expected[0], "ITU-R, skip {}", skip.is_some());
+            assert!(found[1] == expected[1], "NHK/JBA, skip {}", skip.is_some());
         }
     }
 }
