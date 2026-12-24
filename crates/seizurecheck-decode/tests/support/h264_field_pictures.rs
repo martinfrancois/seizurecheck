@@ -1,6 +1,7 @@
-//! H.264 streams coded as field pictures, written bit by bit.
+//! H.264 streams coded as field pictures, or with an order count that starts again, written bit by bit.
 //!
-//! x264 writes interlaced frames and no field pictures, so `examples/fixture_sources.rs` writes
+//! x264 writes interlaced frames and no field pictures, and never starts the order count again without
+//! an IDR picture, so `examples/fixture_sources.rs` writes
 //! these streams itself and `tests/fixtures/generate.sh` copies them into the fixtures. Every
 //! macroblock stores its samples as they are (`I_PCM`), and every sample of a field has one level,
 //! so [`Stream::levels`] knows the frames without a decoder.
@@ -26,6 +27,8 @@ pub enum Pictures {
     /// Rounds of four frames, each picture with one reference: two of field pictures, one of field
     /// pictures that no other frame depends on, and one coded as a single picture.
     Mixed,
+    /// Each frame is one picture with one reference, and other frames depend on it.
+    Frames,
 }
 
 /// A stream of frames, whose first picture is an I picture and all the others P pictures.
@@ -39,6 +42,10 @@ pub struct Stream {
     pub pictures: Pictures,
     /// The field that is missing: its frame, counted from 0, and its parity, 0 for the top field.
     pub without: Option<(u8, u8)>,
+    /// The frame, coded as one picture, that marks every earlier picture as unused for reference: the
+    /// order count and the frame numbers start again at it. The pictures up to it have order counts
+    /// above those of all the others.
+    pub restart: Option<u8>,
 }
 
 /// The macroblocks of a field: one row of this many, so a frame has 32 lines.
@@ -98,18 +105,24 @@ impl Stream {
 
     /// Whether a frame is coded as one picture.
     fn one_picture(self, frame: u8) -> bool {
-        self.pictures == Pictures::Mixed && frame % 4 == 3
+        match self.pictures {
+            Pictures::Fields => false,
+            Pictures::Mixed => frame % 4 == 3,
+            Pictures::Frames => true,
+        }
     }
 
     /// Whether other frames depend on a frame.
     fn reference(self, frame: u8) -> bool {
-        self.pictures == Pictures::Fields || frame % 4 != 2
+        self.pictures != Pictures::Mixed || frame % 4 != 2
     }
 
     /// The frame number of a frame: one more than that of the last frame others depend on.
     fn number(self, frame: u8) -> u32 {
-        let before = (0..frame).filter(|&earlier| self.reference(earlier));
-        let first = u32::from(self.start == Start::RecoveryPoint);
+        // A frame that starts the numbers again counts as number 0 for those after it.
+        let restarted = self.restart.filter(|&restart| restart < frame);
+        let before = (restarted.unwrap_or(0)..frame).filter(|&earlier| self.reference(earlier));
+        let first = u32::from(restarted.is_none() && self.start == Start::RecoveryPoint);
         (first + u32::try_from(before.count()).expect("at most 255 frames")) % 16
     }
 
@@ -175,7 +188,7 @@ impl Stream {
     /// A picture of a frame counted from 0: the field of one parity, 0 for the top field, or the
     /// frame as a whole.
     fn picture(self, frame: u8, parity: Option<u8>) -> Vec<u8> {
-        let first = frame == 0 && parity == Some(0);
+        let first = frame == 0 && parity != Some(1);
         let idr = first && self.start == Start::Idr;
         let slice_type = if first { 7 } else { 5 };
         let mut bits = Bits::default()
@@ -190,7 +203,12 @@ impl Stream {
         if idr {
             bits = bits.unsigned(0);
         }
-        bits = bits.put(u32::from(2 * frame + parity.unwrap_or(0)), 8);
+        let shown = match self.restart {
+            Some(restart) if frame > restart => 2 * (frame - restart),
+            Some(_) => 60 + 2 * frame,
+            None => 2 * frame + parity.unwrap_or(0),
+        };
+        bits = bits.put(u32::from(shown), 8);
         if !first {
             // The number of fields in the list, less one, and no other order of them. Where it holds
             // every field the stream keeps, the top field of its own frame takes the place of a
@@ -199,13 +217,16 @@ impl Stream {
                 Pictures::Fields => {
                     2 * self.reference_frames - 1 - u32::from(parity.expect("a field picture"))
                 }
-                Pictures::Mixed => 0,
+                Pictures::Mixed | Pictures::Frames => 0,
             };
             bits = bits.put(1, 1).unsigned(listed).put(0, 1);
         }
-        // No memory management operations, where the picture is one others depend on.
+        // No memory management operations, where the picture is one others depend on, but for the
+        // one that marks every earlier picture as unused, number 5.
         if idr {
             bits = bits.put(0, 2);
+        } else if self.restart == Some(frame) {
+            bits = bits.put(1, 1).unsigned(5).unsigned(0);
         } else if self.reference(frame) {
             bits = bits.put(0, 1);
         }
@@ -284,6 +305,13 @@ pub fn fixtures() -> Vec<(&'static str, Stream)> {
         start: Start::RecoveryPoint,
         pictures: Pictures::Fields,
         without: None,
+        restart: None,
+    };
+    let restart_at = |frame| Stream {
+        frames: 12,
+        pictures: Pictures::Frames,
+        restart: Some(frame),
+        ..whole
     };
     // Frames 2 and 6 are ones no other frame depends on, and frames 3 and 7 one picture each.
     let mixed = Stream {
@@ -293,6 +321,14 @@ pub fn fixtures() -> Vec<(&'static str, Stream)> {
         ..whole
     };
     vec![
+        (
+            "h264-order-count-starts-again-at-the-first-picture",
+            restart_at(0),
+        ),
+        (
+            "h264-order-count-starts-again-at-the-second-picture",
+            restart_at(1),
+        ),
         ("h264-field-pictures-from-a-recovery-point", whole),
         (
             "damaged-h264-field-pictures-field-lost-at-the-start",

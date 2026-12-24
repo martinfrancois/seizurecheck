@@ -244,10 +244,19 @@ Each thing left out is an interpretation of the verdict, with a count:
 * `leading-pictures-left-out`: how many pictures FFmpeg left out after the first random access
   picture because they are shown before it and predict from pictures before the cut: the leading
   pictures of an open group. seizurecheck counts them until so many pictures shown after the start
-  came that FFmpeg has returned the first one. The two fields of a frame count as one picture. It
-  cannot count them where it does not read when a picture is shown, or where one comes after a
-  picture shown later than the start, which FFmpeg may leave out or show. The interpretation then
-  says that it cannot, and that FFmpeg leaves out those that predict from a picture before the start.
+  came that FFmpeg has returned the first one. The two fields of a frame count as one picture. A
+  picture that marks every earlier picture as unused starts the order count of H.264 again, so
+  seizurecheck looks for that operation in the header of each slice that starts a reference picture
+  while it counts. Pictures after such a first frame are shown after it, and a later picture with the
+  operation ends the count. FFmpeg can leave pictures out all the same. It does not expect the
+  operation when it puts the picture that has it in order, so it can drop one that states a lower
+  count than a picture before. It also counts on from the old count until the next reference picture,
+  and can then put the pictures in another order than the stream. In both cases seizurecheck states no
+  number, and also where the second field of a frame has the operation or the header cannot be read
+  that far. It cannot count them either where it does not read when a picture is shown, or where one
+  comes after a picture shown later than the start, which FFmpeg may leave out or show. In all these
+  cases the interpretation says that seizurecheck cannot tell how many pictures FFmpeg left out, if any,
+  and names both reasons for which FFmpeg does so.
 
 Each says that a player may show pictures from what was left out.
 `docs/what-a-pass-does-not-cover.md` has a row.
@@ -335,7 +344,11 @@ picture, the end at an IDR picture, after 16 changes of the frame number, once t
 picture from before the start, at a field without its other field and at a gap in the frame numbers,
 a message about a first field whose second field does not come or is an IDR picture, also where the
 field left alone carries an operation that marks every picture unused, and other errors, which stay. `crates/seizurecheck-decode/src/h264.rs` tests that a picture shown before the
-first one after a later one is not counted, and that two fields count as one picture.
+first one after a later one is not counted, that two fields count as one picture, and what is said where
+the order count starts again at the first or a later frame, with a higher or a lower count than the
+pictures before, or in a field, and where FFmpeg counts on in another way.
+It finds the operation behind each field a slice header can have. The two fixtures
+`h264-order-count-starts-again-at-the-*-picture.h264` are not said to have pictures left out.
 `crates/seizurecheck-decode/src/ffi/log.rs` tests that the sink keeps the traces in order with the
 errors and never takes a trace for an error, which errors a packet before the start gives, HEVC
 numbers 64 and above not among them, and that it tells when every error read ahead is one of them.

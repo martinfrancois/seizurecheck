@@ -1173,6 +1173,12 @@ frame, and are refused: FFmpeg drops that frame, and the frame numbers show no g
 `damaged-h264-field-pictures-top-field-lost-at-the-start.h264` lost a top field instead, the first of
 its frame.
 
+`h264-order-count-starts-again-at-the-first-picture.h264` and
+`h264-order-count-starts-again-at-the-second-picture.h264` come from the same code. They hold 12 frames of
+one picture each behind a recovery point message. The picture in the name marks every earlier one as
+unused for reference, and the pictures after it have lower order counts than the first. No picture is
+left out.
+
 `h264-field-and-frame-pictures.h264` starts at an IDR picture and repeats a round of four frames: two of
 two field pictures each, one of field pictures that no other frame depends on, and one coded as a single
 picture. Its copies in `.ts` and `.mp4` have a packet for each picture. The files whose names start with

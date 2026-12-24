@@ -126,6 +126,23 @@ fn an_h264_recording_in_field_pictures_is_analysed_from_its_first_recovery_point
 }
 
 #[test]
+fn pictures_after_the_order_count_starts_again_are_not_said_to_be_left_out() {
+    // The first or the second picture marks every earlier one as unused, and those after it have
+    // lower order counts than the first.
+    for picture in ["first", "second"] {
+        let name = format!("h264-order-count-starts-again-at-the-{picture}-picture");
+        let (decoded, notes) = decoded(&format!("{name}.h264"));
+        assert_levels(&name, &decoded, &stream(&name).levels());
+        assert_eq!(decoded.len(), 12, "{name}");
+        assert_eq!(notes.leading_pictures_left_out, None, "{name}");
+        assert!(
+            !notes.start_left_out() && !notes.start_possibly_left_out(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn a_field_lost_after_a_recovery_point_ends_the_decoding() {
     // Both fields of a frame have one frame number, so the numbers show no gap. Frame 1 has the
     // number 2 and frame 5 the number 6. In the second file the bottom field of the frame that lost
