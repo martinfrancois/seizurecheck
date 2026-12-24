@@ -15,7 +15,9 @@ use seizurecheck_core::rule_set::{
     RuleSet, RuleSetId, SYNCHRONIZED_RED_PACING, ShareOfTheDarkerState, Stage, StrengthLimit,
     TRACE_2024, TRANSITION_LOOKBACK, VisualAngle, WCAG_2_3_1,
 };
-use seizurecheck_core::viewing_condition::StatedField;
+use seizurecheck_core::viewing_condition::{
+    Distance, Length, Screen, StatedField, ViewingCondition,
+};
 
 /// The three rule sets with the limits of ITU-R BT.1702 on the whole frame:
 /// 20 cd/m2 or more with the darker state below 160 cd/m2, and nothing
@@ -348,6 +350,60 @@ fn the_trace_proposal_measures_a_quarter_or_more_of_a_416_by_416_window_per_tran
     // quarter of them 19,182.25.
     assert!(!rule.area.is_exceeded(19_182, 76_729));
     assert!(rule.area.is_exceeded(19_183, 76_729));
+}
+
+#[test]
+fn only_a_stated_screen_adds_fields_and_only_to_the_rule_sets_that_measure_a_window() {
+    let far = Length::millimetres(711);
+    let seen_from = |distance: Distance| {
+        ViewingCondition::stated(Screen::millimetres(509, 286), distance)
+            .expect("a screen and a distance")
+    };
+    let one_distance = seen_from(far.into());
+    let range = seen_from(Distance::Range {
+        nearest: Length::millimetres(500),
+        farthest: far,
+    });
+    let shown_at = ViewingCondition::shown_at(640, 360).expect("a size");
+
+    for rule_set in RULE_SETS {
+        let area = rule_set.luminance_flash.area;
+        let id = rule_set.id.as_str();
+        let (from_one, from_a_range) = match rule_set.id {
+            RuleSetId::Wcag2_3_1 => (1, 3),
+            RuleSetId::Trace2024 => (2, 5),
+            _ => (0, 0),
+        };
+
+        let fields = area.other_fields(one_distance);
+        assert_eq!(fields.len(), from_one, "{id}");
+        assert!(
+            fields.iter().all(|&(_, seen_in)| seen_in == one_distance),
+            "{id}"
+        );
+
+        // From the nearest distance the same fields, and every field from the farthest one.
+        let fields = area.other_fields(range);
+        assert_eq!(fields.len(), from_a_range, "{id}");
+        let (from_nearest, from_farthest) = fields.split_at(from_one);
+        assert!(
+            from_nearest.iter().all(|&(_, seen_in)| seen_in == range),
+            "{id}"
+        );
+        assert!(
+            from_farthest
+                .iter()
+                .all(|&(_, seen_in)| seen_in == one_distance),
+            "{id}"
+        );
+
+        for viewing_condition in [ViewingCondition::Default, shown_at] {
+            assert!(
+                area.other_fields(viewing_condition).is_empty(),
+                "{id} {viewing_condition:?}"
+            );
+        }
+    }
 }
 
 #[test]

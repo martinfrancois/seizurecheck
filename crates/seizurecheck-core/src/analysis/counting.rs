@@ -164,53 +164,26 @@ pub(super) fn window_of(
     }
 }
 
-/// The other windows `limit` uses on a stated screen, on frames of `format`,
-/// each with the viewing condition it belongs to, whose distance also sizes
-/// the angles of the state that measures in it: those of the rule set's
-/// other fields, see
-/// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md`,
-/// and for a range of distances every window from the farthest one too, so
-/// that a range fails what a check of either end fails, see
-/// `docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`.
-/// None under any other viewing condition.
+/// The windows of the other fields of `limit` on frames of `format`, each with
+/// the viewing condition it belongs to, whose distance also sizes the angles
+/// of the state that measures in it. [`AreaLimit::other_fields`] says which
+/// fields those are.
 pub(super) fn other_windows_of(
     limit: &AreaLimit,
     viewing_condition: ViewingCondition,
     format: &FrameFormat,
 ) -> Vec<(Window, ViewingCondition)> {
-    let mut windows = windows_of_other_fields(limit, viewing_condition, format);
-    let mut seen_from = vec![viewing_condition; windows.len()];
-    if let Some(from_farthest) = viewing_condition.at_the_farthest_distance() {
-        windows.extend(window_of(limit, from_farthest, format));
-        windows.extend(windows_of_other_fields(limit, from_farthest, format));
-        seen_from.resize(windows.len(), from_farthest);
-    }
-    windows.into_iter().zip(seen_from).collect()
-}
-
-/// The windows of the other fields `limit` uses on a stated screen, from its
-/// one distance or the nearest of a range.
-fn windows_of_other_fields(
-    limit: &AreaLimit,
-    viewing_condition: ViewingCondition,
-    format: &FrameFormat,
-) -> Vec<Window> {
-    match limit.region {
-        Region::Window {
-            width,
-            height,
-            also_stated,
-            ..
-        } if viewing_condition.is_stated() => also_stated
-            .iter()
-            .map(|&field| {
-                viewing_condition
-                    .field(width, height, field, format.width, format.height)
-                    .window_for(limit)
-            })
-            .collect(),
-        Region::WholeFrame | Region::Window { .. } => Vec::new(),
-    }
+    let Region::Window { width, height, .. } = limit.region else {
+        return Vec::new();
+    };
+    limit
+        .other_fields(viewing_condition)
+        .into_iter()
+        .map(|(field, seen_in)| {
+            let field = seen_in.field(width, height, field, format.width, format.height);
+            (field.window_for(limit), seen_in)
+        })
+        .collect()
 }
 
 /// The state an admission rule keeps between frames.

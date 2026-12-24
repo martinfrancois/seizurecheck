@@ -6,9 +6,12 @@
 //! frame does not fit. Both estimates are of the analysis in one pass. With much more memory
 //! than that, the command takes a faster parallel pass that uses more. Why it works this way:
 //! `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md` and
-//! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md`.
+//! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md`. Why the
+//! viewing condition counts:
+//! `docs/adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md`.
 
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
+use seizurecheck_core::viewing_condition::ViewingCondition;
 use sysinfo::{ProcessesToUpdate, System};
 
 use crate::setting_names::SettingNames;
@@ -137,22 +140,24 @@ const PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60: u64 = 4;
 /// `docs/adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md`.
 const PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST: u64 = 10;
 
-/// The bytes an analysis of typical video of pictures of `width` by `height` pixels at
-/// `frames_per_second`, when the file states a rate, under `rule_sets` holds, by the figures
-/// above, with flash maps when `maps`.
-pub fn needed(
-    width: u32,
-    height: u32,
-    frames_per_second: Option<u64>,
-    rule_sets: &[RuleSet],
-    maps: bool,
-) -> u64 {
+/// The analysis an estimate is for.
+#[derive(Clone, Copy)]
+pub struct Planned<'a> {
+    /// The size of the pictures in pixels.
+    pub width: u32,
+    pub height: u32,
+    /// The frame rate, when the file states one.
+    pub frames_per_second: Option<u64>,
+    pub rule_sets: &'a [RuleSet],
+    /// Whether it makes flash maps.
+    pub maps: bool,
+    pub viewing_condition: ViewingCondition,
+}
+
+/// The bytes the analysis `planned` holds in typical video, by the figures above.
+pub fn needed(planned: &Planned<'_>) -> u64 {
     estimate(
-        width,
-        height,
-        frames_per_second,
-        rule_sets,
-        maps,
+        planned,
         &Figures {
             added: added_per_pixel,
             most: MOST_PER_PIXEL,
@@ -163,19 +168,9 @@ pub fn needed(
 
 /// The bytes the same analysis holds at most in the video measured: video that flashes over the
 /// whole frame.
-pub fn needed_at_most(
-    width: u32,
-    height: u32,
-    frames_per_second: Option<u64>,
-    rule_sets: &[RuleSet],
-    maps: bool,
-) -> u64 {
+pub fn needed_at_most(planned: &Planned<'_>) -> u64 {
     estimate(
-        width,
-        height,
-        frames_per_second,
-        rule_sets,
-        maps,
+        planned,
         &Figures {
             added: added_per_pixel_at_most,
             most: MOST_PER_PIXEL_AT_MOST,
@@ -193,33 +188,43 @@ struct Figures {
     per_frame_per_second_above_60: u64,
 }
 
-fn estimate(
-    width: u32,
-    height: u32,
-    frames_per_second: Option<u64>,
-    rule_sets: &[RuleSet],
-    maps: bool,
-    figures: &Figures,
-) -> u64 {
-    let per_pixel = rule_sets
+/// A rule set counts once more for each other field it measures on a stated screen. Those states
+/// come on top of what a selection of rule sets holds at `most`, which was measured without them.
+fn estimate(planned: &Planned<'_>, figures: &Figures) -> u64 {
+    let other_fields = planned
+        .rule_sets
+        .iter()
+        .flat_map(|rule_set| {
+            let fields = rule_set
+                .luminance_flash
+                .area
+                .other_fields(planned.viewing_condition);
+            fields.into_iter().map(|_| (figures.added)(rule_set.id))
+        })
+        .fold(0, u64::saturating_add);
+    let maps = if planned.maps {
+        MAP_PER_PIXEL
+            .saturating_mul(planned.rule_sets.len() as u64)
+            .min(MOST_MAPS_PER_PIXEL)
+    } else {
+        0
+    };
+    let per_pixel = planned
+        .rule_sets
         .iter()
         .map(|rule_set| (figures.added)(rule_set.id))
         .fold(SHARED_PER_PIXEL, u64::saturating_add)
         .min(figures.most)
-        .saturating_add(if maps {
-            MAP_PER_PIXEL
-                .saturating_mul(rule_sets.len() as u64)
-                .min(MOST_MAPS_PER_PIXEL)
-        } else {
-            0
-        })
+        .saturating_add(other_fields)
+        .saturating_add(maps)
         .saturating_add(
-            frames_per_second
+            planned
+                .frames_per_second
                 .unwrap_or(0)
                 .saturating_sub(60)
                 .saturating_mul(figures.per_frame_per_second_above_60),
         );
-    (u64::from(width) * u64::from(height))
+    (u64::from(planned.width) * u64::from(planned.height))
         .saturating_mul(per_pixel)
         .saturating_add(FIXED)
 }
@@ -282,17 +287,9 @@ pub enum Fit {
     Short(String),
 }
 
-/// Whether an analysis of pictures of `width` by `height` pixels at `frames_per_second` under
-/// `rule_sets` fits in the memory `allowed`, with flash maps when `maps`.
-pub fn fit(
-    width: u32,
-    height: u32,
-    frames_per_second: Option<u64>,
-    rule_sets: &[RuleSet],
-    maps: bool,
-    allowed: Allowed,
-    names: SettingNames,
-) -> Fit {
+/// Whether the analysis `planned` fits in the memory `allowed`.
+pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit {
+    let Planned { width, height, .. } = *planned;
     let has = match allowed {
         Allowed::Stated(bytes) => {
             format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
@@ -300,8 +297,8 @@ pub fn fit(
         Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
     };
     let fewer = names.fewer_rule_sets();
-    let needed = needed(width, height, frames_per_second, rule_sets, maps);
-    let at_most = needed_at_most(width, height, frames_per_second, rule_sets, maps);
+    let needed = needed(planned);
+    let at_most = needed_at_most(planned);
     if needed > allowed.bytes() {
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
@@ -369,8 +366,9 @@ fn tenths(tenths: u64) -> String {
 #[cfg(test)]
 mod tests {
     use seizurecheck_core::rule_set::RuleSet;
+    use seizurecheck_core::viewing_condition::{Distance, Length, Screen, ViewingCondition};
 
-    use super::{Allowed, Fit, fit, may_hold, needed, needed_at_most};
+    use super::{Allowed, Fit, Planned, may_hold};
     use crate::mapping::offered_rule_sets;
     use crate::setting_names::SettingNames;
 
@@ -386,6 +384,71 @@ mod tests {
             .into_iter()
             .filter(|rule_set| rule_set.id.as_str() == id)
             .collect()
+    }
+
+    /// Pictures of 1920 by 1080 pixels at 30 frames per second without flash maps.
+    fn seen(rule_sets: &[RuleSet], viewing_condition: ViewingCondition) -> Planned<'_> {
+        Planned {
+            width: 1920,
+            height: 1080,
+            frames_per_second: Some(30),
+            rule_sets,
+            maps: false,
+            viewing_condition,
+        }
+    }
+
+    fn by_default(
+        width: u32,
+        height: u32,
+        frames_per_second: Option<u64>,
+        rule_sets: &[RuleSet],
+        maps: bool,
+    ) -> Planned<'_> {
+        Planned {
+            width,
+            height,
+            frames_per_second,
+            maps,
+            ..seen(rule_sets, ViewingCondition::Default)
+        }
+    }
+
+    /// The estimates under the default viewing condition.
+    fn needed(
+        width: u32,
+        height: u32,
+        rate: Option<u64>,
+        rule_sets: &[RuleSet],
+        maps: bool,
+    ) -> u64 {
+        super::needed(&by_default(width, height, rate, rule_sets, maps))
+    }
+
+    fn needed_at_most(
+        width: u32,
+        height: u32,
+        rate: Option<u64>,
+        rule_sets: &[RuleSet],
+        maps: bool,
+    ) -> u64 {
+        super::needed_at_most(&by_default(width, height, rate, rule_sets, maps))
+    }
+
+    fn fit(
+        width: u32,
+        height: u32,
+        rate: Option<u64>,
+        rule_sets: &[RuleSet],
+        maps: bool,
+        allowed: Allowed,
+        names: SettingNames,
+    ) -> Fit {
+        super::fit(
+            &by_default(width, height, rate, rule_sets, maps),
+            allowed,
+            names,
+        )
     }
 
     #[test]
@@ -501,6 +564,117 @@ mod tests {
             needed_at_most(3840, 2160, Some(60), &offered_rule_sets(), false),
             13_472_512_000
         );
+    }
+
+    /// The 24 inch screen of 16:9 seen from 711 mm.
+    fn on_a_stated_screen() -> ViewingCondition {
+        ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
+            .expect("a screen and a distance")
+    }
+
+    /// The same screen seen from 500 to 711 mm.
+    fn on_a_screen_seen_from_a_range() -> ViewingCondition {
+        let distance = Distance::Range {
+            nearest: Length::millimetres(500),
+            farthest: Length::millimetres(711),
+        };
+        ViewingCondition::stated(Screen::millimetres(509, 286), distance)
+            .expect("a screen and a range of distances")
+    }
+
+    /// Checks both estimates against bytes per pixel.
+    fn assert_per_pixel(planned: &Planned<'_>, typical: u64, at_most: u64) {
+        let ids: Vec<&str> = planned
+            .rule_sets
+            .iter()
+            .map(|rule_set| rule_set.id.as_str())
+            .collect();
+        assert_eq!(
+            (super::needed(planned), super::needed_at_most(planned)),
+            (
+                160_000_000 + 2_073_600 * typical,
+                160_000_000 + 2_073_600 * at_most
+            ),
+            "{ids:?}"
+        );
+    }
+
+    #[test]
+    fn a_stated_screen_counts_each_other_field_of_a_rule_set() {
+        // WCAG measures one more field and the Trace proposal two, and each adds the rule set's
+        // figure once more. The broadcast rule sets measure the whole frame.
+        let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
+        for (rule_sets, typical, at_most) in [
+            (only("itu-r-bt1702"), 50 + 255, 50 + 420),
+            (only("wcag-2-3-1"), 50 + 2 * 100, 50 + 2 * 235),
+            (only("trace"), 50 + 3 * 15, 50 + 3 * 125),
+            (
+                wcag_and_trace,
+                50 + 2 * 100 + 3 * 15,
+                50 + 2 * 235 + 3 * 125,
+            ),
+            // The other fields come on top of what all six are held to.
+            (
+                offered_rule_sets(),
+                1095 + 100 + 2 * 15,
+                1605 + 235 + 2 * 125,
+            ),
+        ] {
+            assert_per_pixel(&seen(&rule_sets, on_a_stated_screen()), typical, at_most);
+        }
+    }
+
+    #[test]
+    fn a_range_of_distances_counts_every_field_from_both_ends() {
+        // WCAG measures two fields from each end and the Trace proposal three.
+        for (rule_sets, typical, at_most) in [
+            (only("itu-r-bt1702"), 50 + 255, 50 + 420),
+            (only("wcag-2-3-1"), 50 + 4 * 100, 50 + 4 * 235),
+            (only("trace"), 50 + 6 * 15, 50 + 6 * 125),
+            (
+                offered_rule_sets(),
+                1095 + 3 * 100 + 5 * 15,
+                1605 + 3 * 235 + 5 * 125,
+            ),
+        ] {
+            let range = on_a_screen_seen_from_a_range();
+            assert_per_pixel(&seen(&rule_sets, range), typical, at_most);
+        }
+    }
+
+    #[test]
+    fn the_flash_maps_come_on_top_of_the_other_fields() {
+        let rule_sets = offered_rule_sets();
+        let planned = Planned {
+            maps: true,
+            ..seen(&rule_sets, on_a_stated_screen())
+        };
+        assert_per_pixel(
+            &planned,
+            1095 + 100 + 2 * 15 + 60,
+            1605 + 235 + 2 * 125 + 60,
+        );
+    }
+
+    #[test]
+    fn a_size_shown_at_needs_what_the_default_viewing_condition_needs() {
+        let shown_at = ViewingCondition::shown_at(640, 360).expect("a size");
+
+        assert_per_pixel(&seen(&offered_rule_sets(), shown_at), 1095, 1605);
+    }
+
+    #[test]
+    fn the_warning_and_the_refusal_count_the_fields_of_a_stated_screen() {
+        // WCAG alone at 1920 by 1080 needs 678,400,000 bytes on a stated screen, and up to
+        // 1,238,272,000.
+        let rule_sets = only("wcag-2-3-1");
+        let planned = seen(&rule_sets, on_a_stated_screen());
+        let at = |bytes| super::fit(&planned, Allowed::Available(bytes), OPTIONS);
+
+        assert!(matches!(at(678_399_999), Fit::Short(_)));
+        assert!(matches!(at(678_400_000), Fit::Perhaps(_)));
+        assert!(matches!(at(1_238_271_999), Fit::Perhaps(_)));
+        assert_eq!(at(1_238_272_000), Fit::Enough);
     }
 
     #[test]

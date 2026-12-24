@@ -25,7 +25,7 @@ use crate::colour::Transfer;
 use crate::photometry::{
     ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
-use crate::viewing_condition::StatedField;
+use crate::viewing_condition::{StatedField, ViewingCondition};
 
 pub(crate) use interpretation::MOTION_COUNTS_AS_FLASHING;
 pub use interpretation::{
@@ -679,6 +679,41 @@ impl AreaLimit {
         let area = u128::from(pixels) * u128::from(self.denominator);
         let limit = u128::from(region_pixels) * u128::from(self.numerator);
         self.comparison.is_broken(area, limit)
+    }
+
+    /// The fields the limit holds in under `viewing_condition` besides its own region, each with
+    /// the viewing condition it is seen in. On a stated screen those are the fields of
+    /// `also_stated`, and for a range of distances also every field from the farthest one, so
+    /// that a range fails what a check of either end fails. Under any other viewing condition
+    /// there are none. The analysis keeps a state for each. Why:
+    /// `docs/adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md` and
+    /// `docs/adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md`.
+    #[must_use]
+    pub fn other_fields(
+        &self,
+        viewing_condition: ViewingCondition,
+    ) -> Vec<(StatedField, ViewingCondition)> {
+        let Region::Window {
+            stated,
+            also_stated,
+            ..
+        } = self.region
+        else {
+            return Vec::new();
+        };
+        if !viewing_condition.is_stated() {
+            return Vec::new();
+        }
+        let from_farthest = viewing_condition.at_the_farthest_distance();
+        also_stated
+            .iter()
+            .map(|&field| (field, viewing_condition))
+            .chain(from_farthest.into_iter().flat_map(|farthest| {
+                std::iter::once(stated)
+                    .chain(also_stated.iter().copied())
+                    .map(move |field| (field, farthest))
+            }))
+            .collect()
     }
 }
 

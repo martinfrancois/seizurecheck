@@ -220,7 +220,8 @@ How gaps in the standards are filled:
   ADR 0369, ADR 0445 and ADR 0590
 - [ADR 0590](adr/0590-a-range-of-distances-checks-patterns-over-the-range-and-flashes-from-its-ends.md):
   `--distance` can be a range; patterns are checked from every distance in it, and the flash windows
-  of WCAG and the Trace proposal are measured from its two ends; narrows ADR 0070
+  of WCAG and the Trace proposal are measured from its two ends; narrows ADR 0070, narrowed by
+  ADR 0574
 - [ADR 0367](adr/0367-wcag-gets-the-known-display-rectangle-of-technique-g176-on-a-stated-screen.md):
   on a stated screen WCAG measures the 10 by 7.5 degree rectangle of technique G176 for a known
   display, and the Trace proposal keeps the square with the area of a 10 degree circle; narrows
@@ -228,7 +229,7 @@ How gaps in the standards are filled:
 - [ADR 0445](adr/0445-a-stated-field-is-also-a-rectangle-as-tall-as-the-ten-degree-circle.md):
   on a stated screen WCAG also measures a rectangle as tall as the 10 degree circle and of its
   area standing up, and the Trace proposal standing up and lying down; narrows ADR 0070 and
-  ADR 0367
+  ADR 0367, narrowed by ADR 0574
 - [ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md): `--screen` and
   `--distance` take a number with its unit, `mm`, `cm`, `m` or `in`, to the micrometre; a
   diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362, narrowed
@@ -689,7 +690,7 @@ The program:
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522, ADR 0534 and ADR 0591
+  ADR 0522, ADR 0534, ADR 0574 and ADR 0591
 - [ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
   estimate for flashing video has a frame-rate term of its own, and both estimates count what a
   failure's count past the limit keeps; narrows ADR 0316, ADR 0337, ADR 0380 and
@@ -699,6 +700,9 @@ The program:
 - [ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md): unless the parallel schedule
   grants the longer queue, the queue of decoded frames holds eight frames or 425 MB, whichever is
   less, and at least one frame; narrows ADR 0125
+- [ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the memory
+  estimates count a rule set once for each 10 degree field it measures on a stated screen; narrows
+  ADR 0445, ADR 0572 and ADR 0590
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input.
 
