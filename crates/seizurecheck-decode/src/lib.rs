@@ -57,6 +57,7 @@ mod flv_metadata;
 mod frame_slots;
 mod h264;
 mod hevc;
+mod icc;
 mod info;
 mod jp2_header;
 mod jpeg2000;
@@ -83,6 +84,7 @@ mod stuffing;
 mod timing;
 mod video_file;
 mod vvc;
+mod webp;
 
 pub use colour::ColourTags;
 pub use composition_playlist::Package;

@@ -1370,6 +1370,160 @@ fn an_animated_png_refuses_a_second_profile_after_the_default_image() {
     );
 }
 
+/// The profile that the data of an `iCCP` chunk holds. Each of the three keeps it in one zlib block
+/// that is stored as it is, between the 13 bytes of the name and the headers and a checksum.
+fn profile_in(chunk: &[u8]) -> &[u8] {
+    &chunk[13..chunk.len() - 4]
+}
+
+/// Writes a copy of an animated WebP fixture that embeds `profile`.
+fn webp_with_profile(target: &Path, fixture_name: &str, profile: &[u8]) {
+    const HAS_A_PROFILE: u8 = 0x20;
+    let mut file = fs::read(fixture(fixture_name)).expect("read the fixture");
+    assert_eq!(&file[12..16], b"VP8X");
+    assert_eq!(
+        profile.len() % 2,
+        0,
+        "a chunk of odd length needs a padding byte"
+    );
+    file[20] |= HAS_A_PROFILE;
+    let length = u32::try_from(profile.len()).expect("a short profile");
+    let chunk = [b"ICCP", &length.to_le_bytes()[..], profile].concat();
+    file.splice(30..30, chunk);
+    let riff = u32::try_from(file.len() - 8).expect("a short file");
+    file[4..8].copy_from_slice(&riff.to_le_bytes());
+    fs::write(target, file).expect("write the copy");
+}
+
+/// Writes a copy of `untagged-flash.avif` whose sample entry holds a `colr` box for each of
+/// `colours`, a type and its data.
+fn avif_with_colours(target: &Path, colours: &[(&[u8; 4], &[u8])]) {
+    // Where the boxes around the end of the sample entry start in the fixture: moov, trak, mdia,
+    // minf, stbl, stsd and av01.
+    const AROUND: [usize; 7] = [293, 409, 557, 644, 708, 716, 732];
+    const END_OF_ENTRY: usize = 872;
+    /// Where the pictures start: the `iloc` box of the first picture and the `stco` box say it.
+    const PICTURES: u32 = 1072;
+
+    let mut file = fs::read(fixture("untagged-flash.avif")).expect("read the fixture");
+    let added: Vec<u8> = colours
+        .iter()
+        .flat_map(|(kind, data)| {
+            let length = u32::try_from(12 + data.len()).expect("a short box");
+            [&length.to_be_bytes()[..], b"colr", &kind[..], data].concat()
+        })
+        .collect();
+    let longer = u32::try_from(added.len()).expect("a few boxes");
+    let mut add_at = |at: usize| {
+        let field = &mut file[at..at + 4];
+        let value = u32::from_be_bytes(field.try_into().expect("four bytes")) + longer;
+        field.copy_from_slice(&value.to_be_bytes());
+    };
+    AROUND.into_iter().for_each(&mut add_at);
+    let places: Vec<usize> = fs::read(fixture("untagged-flash.avif"))
+        .expect("read the fixture")
+        .windows(4)
+        .enumerate()
+        .filter_map(|(at, bytes)| (bytes == PICTURES.to_be_bytes()).then_some(at))
+        .collect();
+    assert_eq!(places.len(), 2, "{places:?}");
+    places.into_iter().for_each(&mut add_at);
+    file.splice(END_OF_ENTRY..END_OF_ENTRY, added);
+    fs::write(target, file).expect("write the copy");
+}
+
+/// The files of the test below without a profile are sRGB by the rule for untagged images, so only
+/// Display P3 shows that the profile is read, and only the notes show that sRGB is stated.
+#[test]
+fn an_animated_webp_or_avif_is_measured_with_the_colours_of_its_icc_profile() {
+    let dir = scratch("an_animated_webp_or_avif_is_measured_with_the_colours_of_its_icc_profile");
+    for (chunk, primaries) in [(SRGB_PROFILE, "bt709"), (P3_PROFILE, "smpte432")] {
+        let profile = profile_in(chunk);
+        let lossless = dir.join("lossless.webp");
+        webp_with_profile(&lossless, "untagged-flash-lossless.webp", profile);
+        let lossy = dir.join("lossy.webp");
+        webp_with_profile(&lossy, "untagged-flash-lossy.webp", profile);
+        let general = dir.join("prof.avif");
+        avif_with_colours(&general, &[(b"prof", profile)]);
+        let restricted = dir.join("ricc.avif");
+        avif_with_colours(&restricted, &[(b"rICC", profile)]);
+
+        // What the pictures leave out beside the primaries and the transfer function.
+        for (video, matrix, range, left_out) in [
+            (&lossless, "rgb", "full", Some("range")),
+            (&lossy, "bt601", "limited", None),
+            (&restricted, "bt601", "full", Some("matrix")),
+            (&general, "bt601", "full", Some("matrix")),
+        ] {
+            let case = format!("{primaries} in {}", video.display());
+            let output = seizurecheck(["--json".as_ref(), "-".as_ref(), video.as_os_str()]);
+            assert_eq!(output.status.code(), Some(1), "{case}: {}", stderr(&output));
+            let report = json(&output);
+            assert_eq!(
+                report["video"]["colour"],
+                serde_json::json!({
+                    "primaries": primaries,
+                    "transfer": "iec61966-2-1",
+                    "matrix": matrix,
+                    "range": range,
+                }),
+                "{case}"
+            );
+            let left_out = left_out.map(|tags| {
+                format!(
+                    "The file does not state its colour {tags}, so seizurecheck took them from its \
+                     rule for animated images without colour tags, which reads them as sRGB."
+                )
+            });
+            for rule_set in report["rule_sets"].as_array().expect("a list") {
+                let note = rule_set["interpretations"]
+                    .as_array()
+                    .expect("a list")
+                    .iter()
+                    .find(|interpretation| interpretation["id"] == "colour-without-a-tag")
+                    .map(|interpretation| interpretation["title"].as_str().expect("a title"));
+                assert_eq!(note, left_out.as_deref(), "{case}: {}", rule_set["id"]);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_animated_webp_or_avif_with_an_unsupported_icc_profile_gets_no_verdict() {
+    let dir = scratch("an_animated_webp_or_avif_with_an_unsupported_icc_profile_gets_no_verdict");
+    let srgb = profile_in(SRGB_PROFILE);
+    let linear = profile_in(LINEAR_PROFILE);
+    let named = "the image has an unsupported ICC profile named \"cRGB\"";
+
+    let webp = dir.join("linear.webp");
+    webp_with_profile(&webp, "untagged-flash-lossless.webp", linear);
+    assert_refused_because(&webp, named, "WebP");
+    // FFmpeg hands on neither a word about the first file nor a profile of the second.
+    let mut file = fs::read(&webp).expect("read the copy");
+    file[20] &= !0x20;
+    fs::write(&webp, &file).expect("write the copy");
+    let unannounced = "the image has an ICC profile, and its header says that it has none";
+    assert_refused_because(&webp, unannounced, "an unannounced profile");
+    file[20] |= 0x20;
+    let length = 8 + linear.len();
+    file[30..].rotate_left(length);
+    fs::write(&webp, &file).expect("write the copy");
+    let after = "the image has an ICC profile, and it stands after the pictures";
+    assert_refused_because(&webp, after, "a profile after the pictures");
+    for (colours, reason) in [
+        (&[(b"prof", linear)][..], named),
+        (&[(b"rICC", linear)][..], named),
+        (
+            &[(b"rICC", srgb), (b"prof", srgb)][..],
+            "the image has more than one ICC profile",
+        ),
+    ] {
+        let avif = dir.join("linear.avif");
+        avif_with_colours(&avif, colours);
+        assert_refused_because(&avif, reason, &format!("{} colr", colours.len()));
+    }
+}
+
 fn still_with_profile(test: &str, colour: ColourChunks) -> PathBuf {
     let path = scratch(test).join("profile.png");
     let mut still = Apng::create_stating(&path, 160, 96, 1, 10, 0, colour);
