@@ -4823,9 +4823,14 @@ fn run_all6_p1_parts(
                                     fail_newest[bpos] = fail_newest[bpos]
                                         .max(rec.newest_at(plan_ref.fail_place[bpos]));
                                 }
+                                // A bit-sliced tile doesn't report a run that reaches this
+                                // place, so its area is always looked up.
                                 if let Some(np) = plan_ref.near_place[bpos]
                                     && plan_ref.need_near_area[bpos][f]
-                                    && near_newest[bpos] >= fp.window_from
+                                    && (near_newest[bpos] >= fp.window_from
+                                        || tile_counts[bpos]
+                                            .as_ref()
+                                            .is_some_and(BandRing::is_bitsliced))
                                 {
                                     let area = if let Some(ppos) = plan_ref.twin_parent_pos[bpos] {
                                         let detached = job.twin_detached[bpos]
@@ -13060,8 +13065,9 @@ mod tests {
 
     #[test]
     fn each_rule_set_gets_its_own_result_on_random_clips() {
-        // Two clips more: with other code, a batch read an out-of-date copy of shared runs.
-        for seed in (1..=60).chain([2754, 6335]) {
+        // Four clips more. With other code, a batch read an out-of-date copy of shared runs in the
+        // first two, and left out a part near the limit in the others.
+        for seed in (1..=60).chain([2754, 6335, 1363, 3816]) {
             let (format, frames, ranges, clip) = random_clip(seed);
             assert_together_as_alone(format, &frames, &ranges, &clip);
         }
