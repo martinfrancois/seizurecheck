@@ -2198,11 +2198,7 @@ pub(super) fn candidate_lines_raw_runs_identical(
 /// Works identically whether or not `edges` already has its trailing frame-end sentinel (`at == line_len`).
 #[inline]
 fn lane_has_plateau_cand_q(edges: &[EdgeQ], line_len: usize, lo: i16, hi: i16) -> bool {
-    let raw_len = if edges.last().is_some_and(|e| e.at() == line_len) {
-        edges.len() - 1
-    } else {
-        edges.len()
-    };
+    let raw_len = super::super::scan_q::edges_inside(edges, line_len);
     if raw_len <= 2 * LEAST_PAIRS + 1 {
         return false;
     }

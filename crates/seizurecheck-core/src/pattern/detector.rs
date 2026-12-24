@@ -852,20 +852,7 @@ fn rm_q_collect_diff_tiles(
                     if !rm_q.valid_groups[di].get(gi).copied().unwrap_or(false) {
                         continue;
                     }
-                    let (hot_lane, lo, hi) = match dir {
-                        super::scan::Direction::Rows => {
-                            (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
-                        }
-                        super::scan::Direction::Columns => {
-                            (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
-                        }
-                        super::scan::Direction::DownRight => {
-                            (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
-                        }
-                        super::scan::Direction::DownLeft => {
-                            (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
-                        }
-                    };
+                    let (hot_lane, lo, hi) = rm_q.lane_and_bounds(dir, slot);
                     if hot_lane.ambig {
                         (true, hot_lane.peer_idx, 0, 0, 0, 0, false)
                     } else if hot_lane.peer_idx == u32::MAX {
@@ -975,12 +962,7 @@ fn rm_q_collect_diff_tiles(
                         continue;
                     }
                     let rm_q = lines.rm_q();
-                    let lane_q = match dir {
-                        super::scan::Direction::Rows => &rm_q.row_lanes[slot],
-                        super::scan::Direction::Columns => &rm_q.col_lanes[slot],
-                        super::scan::Direction::DownRight => &rm_q.dr_lanes[slot],
-                        super::scan::Direction::DownLeft => &rm_q.dl_lanes[slot],
-                    };
+                    let lane_q = rm_q.lane(dir, slot);
                     let peer_edges = &rm_q.peer_pool[peer_idx as usize].edges;
                     let s0_edges: &[scan_q::EdgeQ] = if l_use_peer {
                         peer_edges
@@ -1018,12 +1000,7 @@ fn rm_q_collect_diff_tiles(
                 } else {
                     {
                         let rm_q = lines.rm_q_mut();
-                        let w_edges = match dir {
-                            super::scan::Direction::Rows => &mut rm_q.row_lanes[slot].edges,
-                            super::scan::Direction::Columns => &mut rm_q.col_lanes[slot].edges,
-                            super::scan::Direction::DownRight => &mut rm_q.dr_lanes[slot].edges,
-                            super::scan::Direction::DownLeft => &mut rm_q.dl_lanes[slot].edges,
-                        };
+                        let w_edges = &mut rm_q.lane_mut(dir, slot).edges;
                         let w_fin = w_edges.last().is_some_and(|e| e.at() == line.length);
                         let w_raw = w_edges.len() - usize::from(w_fin);
                         let w_has_strong = if w_raw + 1 < min_strong_edges {
@@ -4739,22 +4716,8 @@ fn rm_q_has_any_strong_cand(lines: &BoundLines, least: u8, use_peer: bool) -> bo
             let ge = (gs + BAND_ROWS).min(dir_lines.len());
             for (offset, line) in dir_lines[gs..ge].iter().enumerate() {
                 let line_index = gs + offset;
-                let slot = match dir {
-                    Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                    Direction::DownRight => {
-                        if line_index < width {
-                            height - 1 + line_index
-                        } else {
-                            height - 2 - (line_index - width)
-                        }
-                    }
-                };
-                let lane = match dir {
-                    Direction::Rows => &rm_q.row_lanes[slot],
-                    Direction::Columns => &rm_q.col_lanes[slot],
-                    Direction::DownRight => &rm_q.dr_lanes[slot],
-                    Direction::DownLeft => &rm_q.dl_lanes[slot],
-                };
+                let slot = dir.slot(line_index, width, height);
+                let lane = rm_q.lane(dir, slot);
                 if lane.ambig {
                     return true;
                 }
@@ -4763,11 +4726,7 @@ fn rm_q_has_any_strong_cand(lines: &BoundLines, least: u8, use_peer: bool) -> bo
                 } else {
                     &lane.edges
                 };
-                let raw_len = if edges.last().is_some_and(|e| e.at() == line.length) {
-                    edges.len() - 1
-                } else {
-                    edges.len()
-                };
+                let raw_len = super::scan_q::edges_inside(edges, line.length);
                 if raw_len + 1 >= min_edges {
                     return true;
                 }
@@ -4802,30 +4761,8 @@ fn rm_q_diverged_lanes_below_min_edges(lines: &BoundLines, min_edges: usize) -> 
             let ge = (gs + BAND_ROWS).min(dir_lines.len());
             for (offset, line) in dir_lines[gs..ge].iter().enumerate() {
                 let line_index = gs + offset;
-                let slot = match dir {
-                    Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                    Direction::DownRight => {
-                        if line_index < width {
-                            height - 1 + line_index
-                        } else {
-                            height - 2 - (line_index - width)
-                        }
-                    }
-                };
-                let (lane, lo, hi) = match dir {
-                    Direction::Rows => {
-                        (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
-                    }
-                    Direction::Columns => {
-                        (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
-                    }
-                    Direction::DownRight => {
-                        (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
-                    }
-                    Direction::DownLeft => {
-                        (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
-                    }
-                };
+                let slot = dir.slot(line_index, width, height);
+                let (lane, lo, hi) = rm_q.lane_and_bounds(dir, slot);
                 if lane.ambig {
                     return false;
                 }
