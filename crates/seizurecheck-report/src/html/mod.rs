@@ -7,10 +7,12 @@
 
 mod brief;
 mod format;
+mod map;
 mod marks;
 mod palette;
 mod view;
 
+pub use map::MapFrame;
 pub use marks::{Mark, MarkedPicture, NotMarked};
 pub(crate) use view::{outside_the_time_range, repository_url};
 
@@ -163,11 +165,11 @@ impl Report {
         stills: impl AsRef<[Still]>,
         threads: NonZeroUsize,
     ) -> Result<String, ReportError> {
-        self.to_html_with_marks(stills, &[], threads)
+        self.to_html_with_marks(stills, &[], None, threads)
     }
 
     /// Like [`Self::to_html_with_threads`], with what each of `marks` says of the pixels over the
-    /// limit at the first frame of its failure.
+    /// limit at the first frame of its failure and with the flash maps drawn over `map_frame`.
     ///
     /// # Errors
     ///
@@ -181,9 +183,10 @@ impl Report {
         &self,
         stills: impl AsRef<[Still]>,
         marks: &[Mark],
+        map_frame: Option<&MapFrame>,
         threads: NonZeroUsize,
     ) -> Result<String, ReportError> {
-        let page = self.page_with_pictures(stills.as_ref(), marks, threads)?;
+        let page = self.page_with_pictures(stills.as_ref(), marks, map_frame, threads)?;
         // Owned thumbnails can be released before allocating the HTML.
         drop(stills);
         Ok(page.render().expect("the report template renders"))
@@ -201,7 +204,7 @@ impl Report {
         threads: NonZeroUsize,
         writer: &mut dyn io::Write,
     ) -> Result<io::Result<()>, ReportError> {
-        let page = self.page_with_pictures(stills.as_ref(), &[], threads)?;
+        let page = self.page_with_pictures(stills.as_ref(), &[], None, threads)?;
         drop(stills);
         Ok(page.write_into(writer))
     }
@@ -301,13 +304,14 @@ impl Report {
         >,
         writer: &mut dyn io::Write,
     ) -> Result<io::Result<()>, ReportError> {
-        let page = self.page_with_validated_stills(stills, &[])?;
+        let page = self.page_with_validated_stills(stills, &[], None)?;
         Ok(page.write_into(writer))
     }
 
     /// Like [`Self::html_writer_with_encoded_stills`], accepting [`ValidatedPngDataUri`] values
-    /// so their base64 bytes are not re-scanned, and with what each of `marks` says of the pixels
-    /// over the limit at the first frame of its failure.
+    /// so their base64 bytes are not re-scanned, with what each of `marks` says of the pixels
+    /// over the limit at the first frame of its failure, and with the flash maps drawn over
+    /// `map_frame`.
     ///
     /// # Errors
     ///
@@ -332,8 +336,9 @@ impl Report {
             ),
         >,
         marks: &[Mark],
+        map_frame: Option<&MapFrame>,
     ) -> Result<Box<dyn Fn(&mut dyn io::Write) -> io::Result<()> + Send + Sync>, ReportError> {
-        let page = self.page_with_validated_stills(stills, marks)?;
+        let page = self.page_with_validated_stills(stills, marks, map_frame)?;
         Ok(Box::new(move |writer: &mut dyn io::Write| {
             page.write_into(writer)
         }))
@@ -364,6 +369,7 @@ impl Report {
         &self,
         stills: &[Still],
         marks: &[Mark],
+        map_frame: Option<&MapFrame>,
         threads: NonZeroUsize,
     ) -> Result<view::Page, ReportError> {
         let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
@@ -415,7 +421,7 @@ impl Report {
             })
             .collect();
         self.check_marks(marks)?;
-        Ok(view::Page::new(self, &encoded, marks))
+        Ok(view::Page::new(self, &encoded, marks, map_frame))
     }
 
     fn page_with_encoded_stills<'a>(
@@ -432,7 +438,7 @@ impl Report {
             ),
         >,
     ) -> Result<view::Page, ReportError> {
-        self.page_with_encoded_stills_inner(stills, &[], true)
+        self.page_with_encoded_stills_inner(stills, &[], None, true)
     }
 
     fn page_with_validated_stills<'a>(
@@ -449,6 +455,7 @@ impl Report {
             ),
         >,
         marks: &[Mark],
+        map_frame: Option<&MapFrame>,
     ) -> Result<view::Page, ReportError> {
         self.page_with_encoded_stills_inner(
             stills.into_iter().map(
@@ -457,6 +464,7 @@ impl Report {
                 },
             ),
             marks,
+            map_frame,
             false,
         )
     }
@@ -497,6 +505,7 @@ impl Report {
             ),
         >,
         marks: &[Mark],
+        map_frame: Option<&MapFrame>,
         validate_uris: bool,
     ) -> Result<view::Page, ReportError> {
         let (failure_counts, presentation_sources) = self.failure_and_presentation_tables();
@@ -541,7 +550,7 @@ impl Report {
             });
         }
         self.check_marks(marks)?;
-        Ok(view::Page::new(self, &encoded, marks))
+        Ok(view::Page::new(self, &encoded, marks, map_frame))
     }
 }
 
@@ -1077,6 +1086,7 @@ mod tests {
             also_measured_with: Vec::new(),
             moving_flashes_elsewhere: false,
             other_windows: Vec::new(),
+            flash_map: None,
             photometric_model: PhotometricModel {
                 curve: Curve::Bt1886,
                 peak_cd_m2: 200,
@@ -1404,6 +1414,7 @@ mod tests {
             .html_writer_with_validated_stills(
                 [("rule-a", 0, time(0, 24), w, w, None, validated)],
                 &[],
+                None,
             )
             .expect("valid writer");
         let mut from_writer = Vec::new();

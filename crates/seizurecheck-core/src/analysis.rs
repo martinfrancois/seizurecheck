@@ -75,7 +75,7 @@ pub use crate::flash::balance::BalancedTransitions;
 pub use crate::flash::counting::Bounds;
 pub use crate::viewing_condition::Window;
 pub use result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, FrameArea, FrameTime,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, FrameArea, FrameTime,
     LenientOutcome, Limit, NotChecked, RedTransition, RuleSetResult, Stages, Verdict, Warning,
     WarningKind, not_checked, unchecked_field_order,
 };

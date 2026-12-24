@@ -36,6 +36,12 @@ pub enum ReportError {
         /// The rule set's identifier.
         rule_set: String,
     },
+    /// A rule set's flash map has a grid that does not cover the picture, another number of
+    /// cells than its grid, or no transition.
+    FlashMapDoesNotFit {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
     /// Two stretches of the transition count of one kind overlap.
     OverlappingStretches {
         /// The rule set's identifier.
@@ -166,6 +172,11 @@ impl fmt::Display for ReportError {
             Self::EndBeforeStart { rule_set } => write!(
                 formatter,
                 "rule set {rule_set} has a failure, warning or count that ends before it starts"
+            ),
+            Self::FlashMapDoesNotFit { rule_set } => write!(
+                formatter,
+                "the flash map of rule set {rule_set} does not divide the picture into its cells, \
+                 or holds no transition"
             ),
             Self::OverlappingStretches { rule_set } => write!(
                 formatter,

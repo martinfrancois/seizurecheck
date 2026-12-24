@@ -675,6 +675,61 @@
         "reason"
       ]
     },
+    "FlashMap": {
+      "description": "Where in the picture the transitions lie that a rule set took into account for its flash limits,\nadded up over the video or the time range checked. The picture is divided into square cells;\nthose of the last column and the last row are cut off at its edge. Each number adds up the\ntransitions of the pixels of one cell, where changes of a pixel that go on in one direction\nare one transition, as they are against the flash limit. Divided by the pixels of the cell it\ngives the transitions per pixel. Fast flashes that the rule set merges into fewer transitions\nare each in it, and so are the transitions of a cut to a brighter or darker scene. Transitions\nthe rule set leaves out, such as those of a fine pattern, are not. The separate counts of scene\nchanges, moving flashes and red areas, which are made over an area, add nothing, so a cell of 0\ncan still have flashed. Where the file was measured several ways, each cell holds the largest\nnumber of any. The map shows where flashing happened, not where the\nvideo fails: a cell can hold many transitions that never came with enough others within one\nsecond. Why:\n`docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`.",
+      "type": "object",
+      "properties": {
+        "cell_pixels": {
+          "description": "The side of a cell in pixels of the frame.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "columns": {
+          "description": "The cells of a row.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        },
+        "luminance_transitions": {
+          "description": "The luminance transitions of each cell, row by row from the top left, or null when the\nrule set counted none.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "red_transitions": {
+          "description": "The red transitions of each cell, in the same order, or null when the rule set counted\nnone.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "rows": {
+          "description": "The rows of cells.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "cell_pixels",
+        "columns",
+        "rows",
+        "luminance_transitions",
+        "red_transitions"
+      ]
+    },
     "FoundIn": {
       "description": "The measurement of an interlaced file that found a failure or a warning.",
       "oneOf": [
@@ -1480,6 +1535,17 @@
             "$ref": "#/$defs/Failure"
           }
         },
+        "flash_map": {
+          "description": "Where in the picture the transitions lie that this rule set counted, added up over the\nvideo. Null when it counted none, and when the check was asked to leave the maps out. In the\nreport since schema version 4.0.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FlashMap"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "description": "Identifier of the rule set, for example `itu-r-bt1702`. It keeps its meaning in every later\nrelease, also when the rule set follows a new edition of its text.",
           "type": "string"
@@ -1573,6 +1639,7 @@
         "transition_counts_scope",
         "window",
         "other_windows",
+        "flash_map",
         "photometric_model",
         "also_measured_with",
         "evidence_notes",

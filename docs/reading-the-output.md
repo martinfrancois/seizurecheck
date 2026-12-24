@@ -355,6 +355,8 @@ pixels it can mark. Every other failure says why it has no marked picture:
 
 Why: [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md).
 
+[The flash map](#the-flash-map) shows where the picture flashed over the whole video.
+
 A run writes the HTML report without being asked, as `<file name>.seizurecheck.html`, such as
 `intro.mp4.seizurecheck.html`, in the folder you run seizurecheck from. A report of an earlier run
 of the same name there is replaced. When that folder takes no file, the run writes it to the
@@ -410,6 +412,33 @@ loop. The length of a margin has none of them.
 
 [The schema](../crates/seizurecheck-report/schema/report.schema.json) says the same field by field. Why:
 [ADR 0631](adr/0631-the-report-says-one-thing-in-one-way.md).
+
+### The flash map
+
+Under each rule set that counted any transitions, the HTML report shows where in the picture they
+lie, added up over the whole video or over the time range you checked. The picture is divided into
+square cells, 32 along its longer side, and each cell with transitions has a white square. The
+larger the square, the more luminance and red transitions the cell has for each of its pixels, and
+the legend gives the numbers. Below the squares lies one darkened frame of the video: the still of
+the first failure listed or, when nothing fails, a frame from the middle of the video, or its first
+frame when the file states no length.
+
+The map shows where flashing happened, not where the video fails. A cell can hold many transitions
+that never came with enough others within one second, and a video that passes can have a map. Each
+rule set has its own, because each counts other transitions: the Trace Center proposal, for
+example, leaves out those that fail its test of the area. Fast flashes that ISO and
+the Trace proposal merge into two transitions for their limits are each on the map. A cut to a brighter
+or darker scene adds transitions too, so a video with hard cuts can have squares over most of the
+picture. The separate counts of scene changes, moving flashes and red areas are made over an area and
+not for each pixel. They add nothing to the map, so a failure can lie in a part of the picture whose
+cells show little.
+
+The JSON report has the numbers in `flash_map`: `cell_pixels`, the side of a cell in pixels of the
+frame, `columns` and `rows`, and in `luminance_transitions` and `red_transitions` one sum for each
+cell, row by row from the top left. A sum divided by the pixels of its cell gives the transitions
+per pixel. `flash_map` is null for a rule set that counted no transition. Where a file was measured on
+several displays, or in its frames and its fields, each cell holds the largest number of any.
+Why: [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md).
 
 ### The transition-count chart
 
@@ -1057,12 +1086,15 @@ system has available, or with what a control group of the process allows:
   analysis starts, and standard error first warns that if memory runs short the system may end it
   with no verdict, no report and no message from seizurecheck.
 
-Under all six rule sets, at up to 60 frames per second:
+Under all six rule sets, at up to 60 frames per second, in a run that writes a report:
 
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
 | --- | ---: | ---: | --- | --- |
-| 1920 by 1080 | 2.4 GB | 3.1 GB | Starts; no warning when 3.1 GB are available | Starts; no warning when 3.1 GB are available |
-| 3840 by 2160 | 9.0 GB | 11.9 GB | Exit code 3; one rule set alone needs at most 4.6 GB | Starts when 9.0 GB are available; warns below 11.9 GB |
+| 1920 by 1080 | 2.5 GB | 3.3 GB | Starts; no warning when 3.3 GB are available | Starts; no warning when 3.3 GB are available |
+| 3840 by 2160 | 9.5 GB | 12.4 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.5 GB are available; warns below 12.4 GB |
+
+[The flash maps](#the-flash-map) are up to 60 bytes per pixel of it, 0.1 GB at 1920 by 1080 and 0.5 GB
+at 3840 by 2160. A run with `--no-html` and without `--json` makes none.
 
 Each frame per second above 60 adds 4 bytes per pixel, so 120 frames per second need 0.5 GB more at
 1920 by 1080 and 2.0 GB more at 3840 by 2160. Both are estimates: a file can need more than either.
@@ -1073,7 +1105,7 @@ and at 8.0 GB at 3840 by 2160, and stripes that flash over the whole frame at up
 figures and how they were measured.
 
 With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
-go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 11.8 GB
+go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.0 GB
 available, and a flashing video then peaked at 8.0 GB without an HTML report.
 The pictures for the report can take up to 4.3 GB more of what is free.
 
@@ -1083,7 +1115,7 @@ side by side, state the memory each may take with `--memory`, such as `--memory 
 verdicts and the reports stay the same. Checking fewer rule sets with `--rule-set` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
-WCAG 2.3.1. Under all six rule sets the estimate is about 35.5 GB, and the analysis needs a
+WCAG 2.3.1. Under all six rule sets the estimate is about 37.5 GB with a report, and the analysis needs a
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
 

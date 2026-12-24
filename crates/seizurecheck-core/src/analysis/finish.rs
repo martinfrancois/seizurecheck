@@ -15,10 +15,10 @@ use crate::viewing_condition::{Screen, ViewingCondition, Window};
 use super::counting::CountingStage;
 use super::join::{self, Joining};
 use super::result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, Limit, RuleSetResult, Verdict,
-    Warning, WarningKind,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, Limit, RuleSetResult,
+    Verdict, Warning, WarningKind,
 };
-use super::rule_state::frame_pixels;
+use super::rule_state::{RuleState, frame_pixels};
 use super::spans::{Gate, Span};
 use super::tier::TierState;
 use super::{Analyzer, RedDetectionStage, RedTransition, measure_patterns};
@@ -237,6 +237,7 @@ impl Analyzer {
                 many_transitions_balanced: false,
                 moving_flash_found: false,
             };
+            let flash_map = flash_map(&rule, countings);
             // A pattern rule has a detector, so the frames pushed made the timeline.
             let pattern = rule.pattern.zip(timeline).map(|(state, timeline)| {
                 let band = patterns[state.detector].band();
@@ -283,6 +284,7 @@ impl Analyzer {
                 broken_tier_uses,
                 pattern,
                 seen,
+                flash_map,
             };
             match found.last_mut() {
                 // The state it joins came just before it, and either both
@@ -316,6 +318,28 @@ impl Analyzer {
             results,
         })
     }
+}
+
+/// Where the transitions lie that the counting stages of `rule` admitted, when
+/// the analysis maps them.
+fn flash_map(rule: &RuleState, countings: &[CountingStage]) -> Option<FlashMap> {
+    let [luminance, red] = rule.kinds.each_ref().map(|state| {
+        let admits = countings[state.counting].admits();
+        countings
+            .iter()
+            .filter(|stage| stage.admits() == admits)
+            .find_map(|stage| stage.tally.as_ref())
+    });
+    let grid = luminance?.grid();
+    let [cell_pixels, columns, rows] = [grid.cell, grid.columns, grid.rows]
+        .map(|length| u32::try_from(length).expect("a grid is no larger than its frame"));
+    Some(FlashMap {
+        cell_pixels,
+        columns,
+        rows,
+        luminance: luminance?.counts().to_vec(),
+        red: red?.counts().to_vec(),
+    })
 }
 
 /// Fail when a result holds any failure or pattern failure, else pass.
@@ -381,6 +405,7 @@ struct Found {
     broken_tier_uses: Vec<Warning>,
     pattern: Option<PatternResult>,
     seen: Seen,
+    flash_map: Option<FlashMap>,
 }
 
 impl Found {
@@ -413,6 +438,9 @@ impl Found {
             }
         }
         self.seen.join(&other.seen);
+        if let (Some(map), Some(other)) = (&mut self.flash_map, &other.flash_map) {
+            map.join(other);
+        }
     }
 
     /// The rule set's result, with its verdicts and the interpretations it
@@ -424,6 +452,7 @@ impl Found {
             mut warnings,
             pattern,
             mut seen,
+            flash_map,
             ..
         } = self;
         // A flash that stands still breaks its limit pixel by pixel too, and is reported once. One
@@ -504,6 +533,7 @@ impl Found {
             interpretations,
             window: self.window,
             other_windows: self.other_windows,
+            flash_map: flash_map.filter(FlashMap::has_transitions),
         }
     }
 }

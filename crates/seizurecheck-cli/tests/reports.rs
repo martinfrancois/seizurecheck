@@ -3609,9 +3609,10 @@ fn a_still_frame_is_scaled_to_960_pixels_and_outlines_the_flash_area() {
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
-    // The first and the last frame of the one failure, and its marked picture between them.
+    // The first and the last frame of the one failure, its marked picture between them, and the
+    // frame under the flash map.
     assert_eq!(stills_in(&html), 2);
-    assert_eq!(html.matches("data:image/png;base64,").count(), 3);
+    assert_eq!(html.matches("data:image/png;base64,").count(), 4);
     assert!(
         html.contains(r#"<svg viewBox="0 0 960 540""#),
         "no 960 x 540 still"
@@ -5058,4 +5059,70 @@ fn the_pictures_dropped_where_a_file_joins_two_recordings_are_said() {
         assert!(!interpretation_ids(entry).iter().any(|found| found == id));
     }
     assert!(!summary_of(&whole).contains("Left out"));
+}
+
+/// The JSON and the HTML report on one second of 64 by 36 pixels at 20 frames per second that
+/// shows `one` and `other` in turn.
+fn both_reports(test: &str, one: &Picture, other: &Picture) -> (Value, String) {
+    let directory = scratch(test);
+    let video = directory.join("video.apng");
+    let mut animation = Apng::create_playing(&video, 64, 36, 20, 20, 1);
+    for picture in alternating(one, other, 20) {
+        animation.push(&picture);
+    }
+    animation.finish();
+    let [json_path, html_path] = ["report.json", "report.html"].map(|name| directory.join(name));
+    let output = seizurecheck([
+        "--json".as_ref(),
+        json_path.as_os_str(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        // The last of the 20 frames: an animated image is analysed as a loop.
+        "--to".as_ref(),
+        "0.95".as_ref(),
+        video.as_os_str(),
+    ]);
+    assert!(output.status.code() < Some(2), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report");
+    (json_file(&json_path), html)
+}
+
+#[test]
+fn a_flash_map_shows_the_corner_that_flashed_over_a_frame_of_the_video() {
+    let black = Picture::filled(64, 36, BLACK);
+    // More than a quarter of the picture, and less.
+    for (width, height, verdict) in [(40, 20, "fail"), (16, 8, "pass")] {
+        let corner = black.clone().with_rectangle((0, 0, width, height), WHITE);
+        let (report, html) = both_reports(&format!("flash_map_{verdict}"), &black, &corner);
+
+        let itu = rule_set(&report, "itu-r-bt1702");
+        assert_eq!(itu["verdict"], verdict);
+        let map = &itu["flash_map"];
+        assert_eq!(map["cell_pixels"], 2);
+        assert_eq!([&map["columns"], &map["rows"]], [32, 18]);
+        assert_eq!(map["red_transitions"], Value::Null);
+        // 19 changes of the 4 pixels of a cell.
+        let expected: Vec<Value> = (0..18)
+            .flat_map(|row| (0..32).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let flashed = column < width / 2 && row < height / 2;
+                Value::from(if flashed { 76 } else { 0 })
+            })
+            .collect();
+        assert_eq!(map["luminance_transitions"], Value::Array(expected));
+
+        assert!(html.contains("<h3>Flash map</h3>"));
+        assert_eq!(html.matches("<image id=\"map-frame\"").count(), 1);
+    }
+}
+
+#[test]
+fn a_video_without_transitions_has_no_flash_map() {
+    let grey = Picture::filled(64, 36, GREY);
+    let (report, html) = both_reports("no_flash_map", &grey, &grey);
+
+    for rule_set in report["rule_sets"].as_array().expect("rule sets") {
+        assert_eq!(rule_set["flash_map"], Value::Null, "{}", rule_set["id"]);
+    }
+    assert!(!html.contains("Flash map"));
 }
