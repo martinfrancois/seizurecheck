@@ -7,10 +7,10 @@ use std::num::{NonZeroU32, NonZeroU64};
 use seizurecheck_report::{
     Area, BalancedTransitions, ColourDescription, Comparison, CountEffect, CountLimit, CountScope,
     CountStretch, Curve, DarkerStateShare, DroppedPictures, EmptyFrameSlots, EvidenceNote, Failure,
-    FailureKind, FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement, Number,
-    PatternFound, PhotometricModel, Quantity, RuleSetKind, RuleSetResult, Scan, Sha3Digest, Still,
-    StillImage, StripePeriod, Time, TimeRange, UncountedPixels, Verdict, Video, ViewingCondition,
-    Warning, WarningKind, Window, WindowSize,
+    FailureKind, FrameRate, InputFile, Interpretation, LenientReading, Limit, Measurement,
+    NotCovered, NotCoveredId, Number, PatternFound, PhotometricModel, Quantity, RuleSetKind,
+    RuleSetResult, Scan, Sha3Digest, Still, StillImage, StripePeriod, Time, TimeRange,
+    UncountedPixels, Verdict, Video, ViewingCondition, Warning, WarningKind, Window, WindowSize,
 };
 
 pub fn time(numerator: u64, denominator: u64) -> Time {
@@ -62,12 +62,15 @@ pub fn video() -> Video {
     }
 }
 
-/// What the command names as not checked in a video without interlaced fields, which the example
-/// reports stand for. The command's test
+/// What the command says a pass does not cover in a video without interlaced fields and with
+/// nothing left out, which the example reports stand for. The command's test
 /// `the_example_reports_name_what_the_command_does_not_check_in_a_video_without_fields` compares
 /// the examples written from it with the reports the command writes.
-pub fn not_checked() -> Vec<String> {
-    vec!["some flashes on an object that moves across the picture".to_owned()]
+pub fn not_covered() -> Vec<NotCovered> {
+    vec![NotCovered::new(
+        NotCoveredId::MovingFlashes,
+        "some flashes on an object that moves across the picture",
+    )]
 }
 
 /// Pictures dropped at 0.36 s, and up to 0.72 s where there are more places than one.

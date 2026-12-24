@@ -1267,11 +1267,11 @@ fn the_page_of_what_a_pass_does_not_cover_has_a_row_for_everything_a_report_name
     limits.push(unchecked_field_order(Some(TopFieldFirst), BottomFieldFirst).unwrap());
     for item in limits {
         assert!(
-            rows.iter()
-                .any(|row| row.group == NOT_LOOKED_FOR_GROUP
-                    && row.case.to_lowercase().contains(item)),
-            "{PASS_LIMITS_PAGE} has no row for \"{item}\" under \"{NOT_LOOKED_FOR_GROUP}\", \
-             though a report names it as not checked"
+            rows.iter().any(|row| row.group == NOT_LOOKED_FOR_GROUP
+                && row.case.to_lowercase().contains(item.in_words())),
+            "{PASS_LIMITS_PAGE} has no row for \"{}\" under \"{NOT_LOOKED_FOR_GROUP}\", \
+             though a report names it as not checked",
+            item.in_words()
         );
     }
 }

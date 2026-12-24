@@ -343,7 +343,8 @@ pub(crate) fn stated(
     clock: Clock,
     from_counts_frames: bool,
 ) -> report::TimeRange {
-    let past_the_end = matches!((range.to(), end), (Some(to), Some(end)) if to > end);
+    // Without `--to` the range runs to the end, whatever the clock says of it.
+    let to_the_end = range.to().is_none_or(|to| end.is_some_and(|end| to >= end));
     let to = match (range.to(), end) {
         (Some(to), Some(end)) => to.min(end),
         (Some(to), None) => to,
@@ -358,7 +359,7 @@ pub(crate) fn stated(
         to: clock.at(to),
         margin_before: time_of(range.from().checked_sub(read_from).unwrap_or(Seconds::ZERO)),
         margin_after: time_of(margins.after),
-        ends_at_the_file_end: past_the_end,
+        ends_at_the_file_end: to_the_end,
     }
 }
 
@@ -583,14 +584,13 @@ mod tests {
     }
 
     #[test]
-    fn a_range_that_ends_after_the_file_is_stated_as_ending_where_the_file_does() {
+    fn a_range_to_the_end_or_after_it_is_stated_as_ending_where_the_file_does() {
         let end = seconds(10, 1);
         let margins = Margins {
             from_start: false,
             before: seconds(1, 1),
             after: seconds(1, 5),
         };
-        let late_end = range(Some(seconds(2, 1)), Some(seconds(1001, 100))).expect("a range");
         let within = range(Some(seconds(2, 1)), Some(seconds(5, 1))).expect("a range");
 
         let clock = Clock {
@@ -601,16 +601,19 @@ mod tests {
             grid: None,
             pass: None,
         };
-        let stated = super::stated(
-            late_end.expect("a range"),
-            margins,
-            Seconds::ZERO,
-            Some(end),
-            clock,
-            false,
-        );
-        assert_eq!(stated.to, time_of(end));
-        assert!(stated.ends_at_the_file_end);
+        for to in [None, Some(end), Some(seconds(1001, 100))] {
+            let to_the_end = range(Some(seconds(2, 1)), to).expect("a range");
+            let stated = super::stated(
+                to_the_end.expect("a range"),
+                margins,
+                Seconds::ZERO,
+                Some(end),
+                clock,
+                false,
+            );
+            assert_eq!(stated.to, time_of(end), "{to:?}");
+            assert!(stated.ends_at_the_file_end, "{to:?}");
+        }
 
         let stated = super::stated(
             within.expect("a range"),

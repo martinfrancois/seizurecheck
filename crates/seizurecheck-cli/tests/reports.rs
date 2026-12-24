@@ -184,8 +184,11 @@ fn json_to_standard_output_replaces_the_summary() {
     assert_eq!(report["video"]["width"], 64);
     assert_eq!(report["video"]["height"], 36);
     assert_eq!(
-        report["not_checked"],
-        serde_json::json!(["some flashes on an object that moves across the picture"])
+        report["not_covered"],
+        serde_json::json!([{
+            "id": "moving-flashes",
+            "text": "some flashes on an object that moves across the picture"
+        }])
     );
     assert_eq!(
         report["what_a_pass_does_not_cover"],
@@ -241,13 +244,6 @@ fn not_checked_sentences(html: &str) -> &str {
     &html[start..end]
 }
 
-/// The list of what a JSON report does not check.
-fn not_checked_list(report: &Value) -> &Vec<Value> {
-    report["not_checked"]
-        .as_array()
-        .expect("a list of what is not checked")
-}
-
 /// The example reports are written from fixtures of the report crate, not by the command, so they
 /// can drift from what the command says it does not check.
 #[test]
@@ -267,8 +263,8 @@ fn the_example_reports_name_what_the_command_does_not_check_in_a_video_without_f
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     assert_eq!(
-        not_checked_list(&json_file(&example_report("example-report.json"))),
-        not_checked_list(&json_file(&json_path))
+        json_file(&example_report("example-report.json"))["not_covered"],
+        json_file(&json_path)["not_covered"]
     );
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
     let example = fs::read_to_string(example_report("example-report.html"))
@@ -292,11 +288,8 @@ fn an_interlaced_file_names_flashes_between_its_fields_as_not_checked() {
         video.as_os_str(),
     ]));
     assert_eq!(
-        report["not_checked"],
-        serde_json::json!([
-            "some flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        support::not_checked(&report),
+        ["moving-flashes", "flashes-between-fields"]
     );
     assert_eq!(
         report["what_a_pass_does_not_cover"],
@@ -1873,7 +1866,7 @@ fn interlaced_gamma_counts_the_flash_on_the_display_that_sees_it() {
             report["presentation"]["samples"],
             30,
             "code {transfer}: {} {}",
-            report["fields_not_measured"],
+            report["not_covered"],
             stderr(&output)
         );
         assert_eq!(
@@ -3405,6 +3398,95 @@ fn what_was_left_out_of_an_h264_recording_that_starts_inside_a_stream_is_said() 
     );
 }
 
+/// One file for each identifier, with everything its report names. The list is what a program
+/// reads, so nothing may be missing from it.
+#[test]
+fn the_report_lists_everything_a_pass_does_not_cover() {
+    let moving = "moving-flashes";
+    for (name, options, expected) in [
+        // An ordinary file.
+        ("h264-420-8-bt709.mp4", &[][..], &[moving][..]),
+        (
+            "mpeg2-field-pictures-top-first.m2v",
+            &[],
+            &[moving, "flashes-between-fields", "unstated-length"],
+        ),
+        (
+            "prores-field-patch-tff.mov",
+            &[],
+            &[moving, "other-field-order"],
+        ),
+        (
+            "cut-before-a-group-header.mkv",
+            &[],
+            &[moving, "start-left-out"],
+        ),
+        (
+            "hevc-joined-behind-the-end-of-the-edit.mp4",
+            &[],
+            &[moving, "dropped-pictures"],
+        ),
+        (
+            "cut-at-both-ends.ts",
+            &[],
+            &[
+                moving,
+                "start-left-out",
+                "empty-frame-slots",
+                "unstated-length",
+                "last-picture-left-out",
+            ],
+        ),
+        (
+            "h264-missing-frame.mkv",
+            &[],
+            &[moving, "empty-frame-slots"],
+        ),
+        (
+            "two-video-streams.mkv",
+            &[],
+            &[moving, "other-video-streams"],
+        ),
+        (
+            "h264-420-8-bt709.mp4",
+            &["--to", "0.1"],
+            &[moving, "outside-the-time-range"],
+        ),
+        (
+            "h264-420-8-bt709.mp4",
+            &["--from", "0.1"],
+            &[moving, "outside-the-time-range"],
+        ),
+        // The file is 0.36 s long, so each of these ranges is the whole of it.
+        ("h264-420-8-bt709.mp4", &["--from", "0"], &[moving]),
+        ("h264-420-8-bt709.mp4", &["--to", "0.36"], &[moving]),
+        ("h264-420-8-bt709.mp4", &["--to", "1"], &[moving]),
+    ] {
+        let mut arguments = vec!["--json".into(), "-".into(), fixture(name).into_os_string()];
+        arguments.extend(options.iter().map(Into::into));
+        let output = seizurecheck(arguments);
+        let report = json(&output);
+        assert_eq!(support::not_covered_ids(&report), expected, "{name}");
+        assert_eq!(schema_errors(&report), Vec::<String>::new(), "{name}");
+    }
+}
+
+#[test]
+fn the_summary_says_that_a_cut_last_picture_was_left_out() {
+    let summary_of = |name: &str| {
+        stdout(&seizurecheck([fixture(name).as_os_str()]))
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let words = "Left out the last picture of the video, which the file holds only in part. A player \
+                 may show that part, and the verdicts say nothing about it.";
+    let cut = summary_of("cut-at-both-ends.ts");
+    assert!(cut.contains(words), "{cut}");
+    let whole = summary_of("h264-420-8-bt709.mp4");
+    assert!(!whole.contains("Left out"), "{whole}");
+}
+
 #[test]
 fn a_second_video_stream_has_no_lenient_reading() {
     // Another stream is another video, not another reading of this one.
@@ -3928,10 +4010,7 @@ fn the_still_of_a_failure_found_in_the_fields_shows_its_source_field() {
         assert_eq!(failure["last"]["sample"], 49);
         assert_eq!(failure["last"]["time"]["frame"], 24);
         assert_eq!(failure["still"], failure["first"]);
-        assert_eq!(
-            report["not_checked"],
-            serde_json::json!(["some flashes on an object that moves across the picture"])
-        );
+        assert_eq!(support::not_checked(&report), ["moving-flashes"]);
         let html = std::fs::read_to_string(html_path).unwrap();
         assert!(html.contains("spatial-bob-repeat"));
         assert!(html.contains("25 source pictures; 50 presentation samples"));
@@ -4018,11 +4097,8 @@ fn a_file_the_field_model_refuses_at_its_first_picture_is_measured_as_frames() {
     let report = json(&output);
     assert!(report.get("presentation").is_none());
     assert_eq!(
-        report["not_checked"],
-        serde_json::json!([
-            "some flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        support::not_checked(&report),
+        ["moving-flashes", "flashes-between-fields"]
     );
     let failures = report["rule_sets"]
         .as_array()

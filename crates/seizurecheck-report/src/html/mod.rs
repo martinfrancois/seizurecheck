@@ -12,7 +12,7 @@ mod palette;
 mod view;
 
 pub use marks::{Mark, MarkedPicture, NotMarked};
-pub(crate) use view::repository_url;
+pub(crate) use view::{outside_the_time_range, repository_url};
 
 use std::collections::{HashMap, HashSet};
 use std::io;

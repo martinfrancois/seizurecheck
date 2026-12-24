@@ -6,7 +6,7 @@ use seizurecheck_core::frame::{FieldOrder, Timestamp};
 use seizurecheck_decode::{
     DisplayMatrix, LeadingPictures, Notes, Options, PlayCount, VideoInfo, pixel_shape,
 };
-use seizurecheck_report::{Interpretation, LenientReading, Time};
+use seizurecheck_report::{Interpretation, LenientReading, NotCovered, NotCoveredId, Time};
 
 use crate::mapping::Clock;
 
@@ -367,6 +367,21 @@ fn several_streams(info: &VideoInfo) -> String {
          players show. The verdicts say nothing about the others.",
         info.video_streams, info.stream
     )
+}
+
+/// What the decoder did not give to the analysis and no field of the report's video says, for the
+/// list of what a pass does not cover.
+pub fn not_analysed(info: &VideoInfo, notes: &Notes) -> Vec<NotCovered> {
+    let last_picture = notes.last_picture_cut_short.then(|| {
+        NotCovered::new(
+            NotCoveredId::LastPictureLeftOut,
+            "the last picture of the video, which the file holds only in part. A player may show \
+             that part",
+        )
+    });
+    let other_streams = several_streams_notice(info)
+        .map(|words| NotCovered::new(NotCoveredId::OtherVideoStreams, words));
+    last_picture.into_iter().chain(other_streams).collect()
 }
 
 /// The zero bytes the decoder read as stuffing, with how many pictures had them and where the

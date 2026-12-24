@@ -6,13 +6,13 @@ use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 
 use base64::Engine as _;
 use seizurecheck_report::{
-    CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotMarked, Number, PhotometricModel,
-    Report, ReportError, RuleSetResult, StartLeftOut, Still, Time, UnstatedLength, Verdict,
-    ViewingCondition, WarningKind, WindowSize,
+    CountStretch, Curve, FailureKind, Mark, MarkedPicture, NotCovered, NotCoveredId, NotMarked,
+    Number, PhotometricModel, Report, ReportError, RuleSetResult, StartLeftOut, Still, Time,
+    UnstatedLength, Verdict, ViewingCondition, WarningKind, WindowSize,
 };
 use support::{
     MOTION_COUNTS_AS_FLASHING, default_viewing_condition, dropped_pictures, input, iso, itu,
-    itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_checked,
+    itu_pattern, itu_with_a_pattern_warning, nhk, nhk_failing, nine_empty_slots, not_covered,
     number, one_to_seven_seconds, still, time, video, wcag,
 };
 
@@ -22,7 +22,7 @@ fn example() -> Report {
         input(),
         video(),
         default_viewing_condition(),
-        not_checked(),
+        not_covered(),
         vec![wcag(), itu_with_a_pattern_warning(), nhk()],
     )
     .expect("the example report is consistent")
@@ -329,7 +329,7 @@ fn a_fail_names_the_stricter_side_every_failure_rests_on() {
         input(),
         video(),
         default_viewing_condition(),
-        not_checked(),
+        not_covered(),
         vec![red],
     )
     .expect("the report is consistent")
@@ -608,7 +608,7 @@ fn calls_the_still_of_a_failure_of_one_frame_a_frame() {
         input(),
         video(),
         default_viewing_condition(),
-        not_checked(),
+        not_covered(),
         vec![one_frame],
     )
     .expect("a report with a failure of one frame");
@@ -1041,7 +1041,7 @@ fn shows_the_other_windows_a_rule_set_measured_in_on_a_stated_screen() {
             distance: "711mm".to_owned(),
             viewing_distance_mm: 711.into(),
         },
-        not_checked(),
+        not_covered(),
         vec![stated],
     )
     .expect("the report is consistent")
@@ -1102,8 +1102,15 @@ fn says_what_seizurecheck_does_not_check_yet_and_links_what_a_pass_does_not_cove
         video(),
         default_viewing_condition(),
         vec![
-            "some flashes on an object that moves across the picture".to_owned(),
-            "flashes between the two fields of an interlaced frame".to_owned(),
+            NotCovered::new(
+                NotCoveredId::MovingFlashes,
+                "some flashes on an object that moves across the picture",
+            ),
+            NotCovered::new(
+                NotCoveredId::FlashesBetweenFields,
+                "flashes between the two fields of an interlaced frame",
+            )
+            .because("The fields were not measured: the model reads no such file."),
         ],
         vec![nhk()],
     )
@@ -1503,12 +1510,13 @@ fn says_first_that_only_a_time_range_was_checked() {
 fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
     let mut video = video();
     video.empty_frame_slots = Some(nine_empty_slots());
+    let entries = video.not_covered(false);
     let html = Report::new(
         "0.1.0",
         input(),
         video,
         default_viewing_condition(),
-        vec![],
+        entries,
         vec![itu(), wcag(), nhk()],
     )
     .expect("the example report is consistent")
@@ -1530,12 +1538,13 @@ fn says_under_the_heading_which_pictures_were_dropped_inside_the_video() {
     let header_of = |dropped| {
         let mut video = video();
         video.dropped_pictures = dropped;
+        let entries = video.not_covered(false);
         let html = Report::new(
             "0.1.0",
             input(),
             video,
             default_viewing_condition(),
-            vec![],
+            entries,
             vec![itu(), wcag(), nhk()],
         )
         .expect("the example report is consistent")
@@ -1580,12 +1589,13 @@ fn says_under_the_heading_that_the_start_of_the_video_was_left_out() {
     let header_of = |certain, length| {
         let mut video = video();
         video.start_left_out = Some(StartLeftOut { certain, length });
+        let entries = video.not_covered(false);
         let html = Report::new(
             "0.1.0",
             input(),
             video,
             default_viewing_condition(),
-            vec![],
+            entries,
             vec![itu(), wcag(), nhk()],
         )
         .expect("the example report is consistent")
@@ -1626,12 +1636,13 @@ fn says_under_the_heading_that_the_video_length_is_unverified_and_what_a_hole_le
     let header_of = |missing_at_the_end| {
         let mut video = video();
         video.unstated_length = Some(UnstatedLength { missing_at_the_end });
+        let entries = video.not_covered(false);
         let html = Report::new(
             "0.1.0",
             input(),
             video,
             default_viewing_condition(),
-            vec![],
+            entries,
             vec![itu(), wcag(), nhk()],
         )
         .expect("the example report is consistent")

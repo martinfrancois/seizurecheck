@@ -2128,11 +2128,7 @@ fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
     );
     assert_eq!(presentation["source_pictures"], 10, "{report}");
     assert_eq!(presentation["samples"], 20, "{report}");
-    assert!(report.get("fields_not_measured").is_none(), "{report}");
-    assert_eq!(
-        report["not_checked"],
-        serde_json::json!(["some flashes on an object that moves across the picture"])
-    );
+    assert_eq!(support::not_checked(&report), ["moving-flashes"]);
 }
 
 #[test]
@@ -2180,12 +2176,7 @@ fn paired_frame_and_field_picture_mpeg2_streams_report_matching_field_flashes() 
                 Some(&serde_json::Value::Null),
                 "{name}"
             );
-            assert!(report.get("fields_not_measured").is_none(), "{name}");
-            assert_eq!(
-                report["not_checked"],
-                serde_json::json!(["some flashes on an object that moves across the picture"]),
-                "{name}"
-            );
+            assert_eq!(support::not_checked(&report), ["moving-flashes"], "{name}");
             reports.push(report);
         }
         let (frame_report, field_report) = (&reports[0], &reports[1]);
@@ -3307,18 +3298,25 @@ fn assert_interlaced_file_fails_a_flash_between_its_fields(
         .map(|failure| &failure["found_in"])
         .collect();
     assert_eq!(found_in, [&serde_json::json!("fields")], "{name}");
-    let mut unchecked = vec!["some flashes on an object that moves across the picture"];
-    match name {
-        "prores-field-patch-tff.mov" => unchecked.push(BOTTOM_FIRST),
-        "prores-field-patch-bff.mov" => unchecked.push(TOP_FIRST),
-        _ => {}
-    }
-    assert_eq!(
-        report["not_checked"],
-        serde_json::json!(unchecked),
-        "{name}"
-    );
+    let other_order = match name {
+        "prores-field-patch-tff.mov" => Some(BOTTOM_FIRST),
+        "prores-field-patch-bff.mov" => Some(TOP_FIRST),
+        _ => None,
+    };
+    assert_names_the_other_field_order(&report, other_order, name);
     report
+}
+
+/// Checks that a report of measured fields names the moving flashes and, where the container
+/// states the other field order, `other`, and no more kinds as not checked.
+fn assert_names_the_other_field_order(report: &serde_json::Value, other: Option<&str>, name: &str) {
+    let mut expected = vec!["moving-flashes"];
+    if let Some(words) = other {
+        expected.push("other-field-order");
+        let text = support::not_covered_text(report, "other-field-order");
+        assert_eq!(text, words, "{name}");
+    }
+    assert_eq!(support::not_checked(report), expected, "{name}");
 }
 
 const BOTTOM_FIRST: &str = "flashes when a player shows the bottom field first as the container \
@@ -3431,11 +3429,7 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
             report["presentation"]["source_field_order"], measured,
             "{name}"
         );
-        let expected: Vec<&str> = ["some flashes on an object that moves across the picture"]
-            .into_iter()
-            .chain(other)
-            .collect();
-        assert_eq!(report["not_checked"], serde_json::json!(expected), "{name}");
+        assert_names_the_other_field_order(&report, other, &name.to_string());
         let summary = stdout(&output)
             .split_whitespace()
             .collect::<Vec<_>>()
@@ -3690,9 +3684,10 @@ fn mpeg_ps_without_a_first_pes_time_reports_why_only_frames_were_measured() {
     assert_eq!(support::rule_set(&report, "wcag-2-3-1")["verdict"], "pass");
     assert!(report.get("presentation").is_none());
     assert_eq!(
-        report["fields_not_measured"],
-        "the field model cannot prove the exact time of each picture (the first picture of the \
-         MPEG program stream has no PES time)"
+        support::not_covered_text(&report, "flashes-between-fields"),
+        "flashes between the two fields of an interlaced frame. The fields were not measured: the \
+         field model cannot prove the exact time of each picture (the first picture of the \
+         MPEG program stream has no PES time)."
     );
 }
 
@@ -3828,13 +3823,17 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
         ]);
         let report = support::json(&output);
         assert!(report.get("presentation").is_none(), "{name}");
-        assert_eq!(report["fields_not_measured"], reason, "{name}");
         assert_eq!(
-            report["not_checked"],
-            serde_json::json!([
-                "some flashes on an object that moves across the picture",
-                "flashes between the two fields of an interlaced frame"
-            ]),
+            support::not_covered_text(&report, "flashes-between-fields"),
+            format!(
+                "flashes between the two fields of an interlaced frame. The fields were not \
+                 measured: {reason}."
+            ),
+            "{name}"
+        );
+        assert_eq!(
+            support::not_checked(&report),
+            ["moving-flashes", "flashes-between-fields"],
             "{name}"
         );
         let html = std::fs::read_to_string(&html_path).unwrap();
@@ -3923,7 +3922,7 @@ fn a_progressive_file_is_measured_once_and_names_no_measurement() {
     let json = String::from_utf8(output.stdout).unwrap();
     assert!(!json.contains("\"presentation\""));
     assert!(!json.contains("\"found_in\""));
-    assert!(!json.contains("\"fields_not_measured\""));
+    assert!(!json.contains("flashes-between-fields"));
 }
 
 #[test]
@@ -4057,12 +4056,16 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
     assert_eq!(wcag["verdict"], "fail");
     assert_eq!(wcag["failures"][0]["found_in"], "fields");
     assert_eq!(
-        report["not_checked"],
-        serde_json::json!([
-            "some flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        support::not_checked(&report),
+        ["moving-flashes", "flashes-between-fields"]
     );
+    let text = support::not_covered_text(&report, "flashes-between-fields");
+    for part in [
+        "The fields were measured up to 0:00.72",
+        "(a packet of the video holds a picture and no PES time)",
+    ] {
+        assert!(text.contains(part), "{text}");
+    }
 }
 
 #[test]
@@ -4088,11 +4091,8 @@ fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
         serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
     assert!(report.get("presentation").is_none());
     assert_eq!(
-        report["not_checked"],
-        serde_json::json!([
-            "some flashes on an object that moves across the picture",
-            "flashes between the two fields of an interlaced frame"
-        ])
+        support::not_checked(&report),
+        ["moving-flashes", "flashes-between-fields"]
     );
     // The woven comb of the frames fails the pattern rules, and the field flash is not found.
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -4176,13 +4176,9 @@ fn a_time_range_after_the_model_stopped_keeps_the_verdict_of_the_frames() {
     let report: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(json).unwrap()).unwrap();
     assert!(report.get("presentation").is_none());
-    assert!(
-        report["not_checked"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!(
-                "flashes between the two fields of an interlaced frame"
-            ))
+    assert_eq!(
+        support::not_checked(&report),
+        ["moving-flashes", "flashes-between-fields"]
     );
     // The woven comb of the frames fails the pattern rules; the frames found it, with no name.
     assert_eq!(output.status.code(), Some(1), "{summary}");

@@ -4,21 +4,14 @@
   "description": "The report of one analysis of one video file: one entry per analysed rule set, and no verdict\nacross rule sets.",
   "type": "object",
   "properties": {
-    "fields_not_measured": {
-      "description": "Why the fields of an interlaced file were not measured: the condition of the field model\nthe file does not show and what in the file showed it, or why the analysis of the fields\ndid not run. Present only for an interlaced file whose fields were not measured; its\nverdicts then rest on the frames as decoded alone, and `not_checked` names flashes\nbetween the two fields.",
-      "type": [
-        "string",
-        "null"
-      ]
-    },
     "input": {
       "$ref": "#/$defs/InputFile"
     },
-    "not_checked": {
-      "description": "What seizurecheck does not check yet, for example flashes on an object that moves across\nthe picture. A pass says nothing about these. They are some of the cases a pass does not\ncover, and\n`what_a_pass_does_not_cover` names the page that lists all of them.",
+    "not_covered": {
+      "description": "Everything in this file that a pass says nothing about, one entry each: a kind of flashing\nseizurecheck does not look for yet, such as flashes on an object that moves across the\npicture, or a part of the video it did not analyse. Decide once which `id` you accept in a\npass, and have a person look at a pass with any other, also one that a later release adds.\nAn `id` appears once at most. Some rule sets have no limit on patterns, which\n`pattern_rule` says. `what_a_pass_does_not_cover` names the page of every known case, also\nof those that hold for any file.",
       "type": "array",
       "items": {
-        "type": "string"
+        "$ref": "#/$defs/NotCovered"
       }
     },
     "presentation": {
@@ -76,7 +69,7 @@
     "input",
     "video",
     "viewing_condition",
-    "not_checked",
+    "not_covered",
     "what_a_pass_does_not_cover",
     "rule_sets"
   ],
@@ -946,6 +939,39 @@
         "comparison"
       ]
     },
+    "NotCovered": {
+      "description": "Something in this file that a pass says nothing about: a kind of flashing seizurecheck does not\nlook for yet, or a part of the video that was not analysed.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/NotCoveredId"
+        },
+        "text": {
+          "description": "The same for a person, as a phrase or as sentences. The words can change in any release,\nso a program goes by `id`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
+    "NotCoveredId": {
+      "description": "What names the entry to a program. An identifier keeps its meaning in every later release, and a later release can add one. A person should look at a pass that holds an identifier the reader does not know. The examples are all identifiers of this release.",
+      "type": "string",
+      "examples": [
+        "moving-flashes",
+        "flashes-between-fields",
+        "other-field-order",
+        "start-left-out",
+        "dropped-pictures",
+        "last-picture-left-out",
+        "empty-frame-slots",
+        "unstated-length",
+        "other-video-streams",
+        "outside-the-time-range"
+      ]
+    },
     "Pass": {
       "description": "One showing of the frames of a looping animated image, and a time in it as the file counts\nit. Why:\n`docs/adr/0491-the-report-gives-the-length-of-an-animated-image-and-the-pass-of-each-time.md`.",
       "type": "object",
@@ -1222,7 +1248,7 @@
           "$ref": "#/$defs/Video"
         },
         "stopped": {
-          "description": "Where and why the model stopped before the end of the file or of the time range, or null\nwhen it measured the fields to the end. The fields after that time are not measured, and\n`not_checked` names flashes between the fields.",
+          "description": "Where and why the model stopped before the end of the file or of the time range, or null\nwhen it measured the fields to the end. The fields after that time are not measured, and\n`not_covered` has the entry `flashes-between-fields`.",
           "anyOf": [
             {
               "$ref": "#/$defs/FieldsStopped"
