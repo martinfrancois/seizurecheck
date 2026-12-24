@@ -663,4 +663,13 @@ mod tests {
             assert!(super::available().is_some_and(|bytes| bytes > 0));
         }
     }
+
+    #[test]
+    fn allocator_configuration_and_heap_reclaim_succeed() {
+        super::configure_allocator();
+        let big = vec![1_u8; 4 * 1024 * 1024];
+        assert_eq!(big[0], 1);
+        drop(big);
+        super::reclaim_heap();
+    }
 }

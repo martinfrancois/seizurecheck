@@ -8181,4 +8181,28 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn replay_batch_worker_scratch_trim_cold_releases_fallback_and_keeps_hot_witness_buffers() {
+        let mut w = ReplayBatchWorkerScratch::default();
+        w.codes = vec![[1, 2, 3]; 16];
+        w.lum_q = vec![4; 16];
+        w.witness_lum_b = vec![5; 16];
+        w.witness_lum_q_b = vec![6; 16];
+        w.staging.dot_rows = vec![7; 100_000];
+        w.staging.witness_scratch = Some(Box::default());
+        w.replay.staging = Some(Box::default());
+
+        w.trim_cold();
+
+        assert_eq!(w.codes.len(), 16);
+        assert_eq!(w.lum_q.len(), 16);
+        assert_eq!(w.witness_lum_b.len(), 16);
+        assert_eq!(w.witness_lum_q_b.len(), 16);
+        assert!(w.staging.dot_rows.is_empty());
+        assert_eq!(w.staging.dot_rows.capacity(), 0);
+        assert!(w.staging.witness_scratch.is_none());
+        assert!(w.replay.staging.is_none());
+        assert!(MapBufferPool::MAX_POOLED <= 8);
+    }
 }

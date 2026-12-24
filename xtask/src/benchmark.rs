@@ -58,6 +58,9 @@ const FILM_OFCOM_LIMIT: (u64, u64) = (115, 100);
 /// Microbenchmark slowdown limit: `5/4` (+25%, ADR 0127).
 const MICRO_LIMIT: (u64, u64) = (5, 4);
 
+/// Peak RSS growth limit for `film_speed` relative to the base build: `115/100` (+15%).
+const FILM_MEMORY_LIMIT: (u64, u64) = (115, 100);
+
 /// All benchmark example source files staged identically from `head` into `base` during ref
 /// comparisons so both revisions always run the exact same synthetic workload.
 const WORKLOAD_SOURCES: [&str; 3] = [
@@ -82,6 +85,43 @@ pub enum Suite {
 #[derive(Deserialize)]
 struct BaselineFile {
     commit: String,
+    #[serde(default)]
+    film_all6_max_peak_kib: Option<u64>,
+    #[serde(default)]
+    film_ofcom_max_peak_kib: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct MemoryCeilings {
+    film_all6_max_peak_kib: Option<u64>,
+    film_ofcom_max_peak_kib: Option<u64>,
+}
+
+impl MemoryCeilings {
+    fn for_measurement(self, measurement: &Measurement) -> Option<u64> {
+        if measurement.example != Example::Film {
+            return None;
+        }
+        match measurement.arguments {
+            ["all six"] => self.film_all6_max_peak_kib,
+            ["Ofcom"] => self.film_ofcom_max_peak_kib,
+            _ => None,
+        }
+    }
+}
+
+fn read_memory_ceilings(repository: &Path) -> MemoryCeilings {
+    let path = repository.join(BASELINE_FILE);
+    let Ok(text) = fs::read_to_string(&path) else {
+        return MemoryCeilings::default();
+    };
+    let Ok(parsed) = toml::from_str::<BaselineFile>(&text) else {
+        return MemoryCeilings::default();
+    };
+    MemoryCeilings {
+        film_all6_max_peak_kib: parsed.film_all6_max_peak_kib,
+        film_ofcom_max_peak_kib: parsed.film_ofcom_max_peak_kib,
+    }
 }
 
 /// Reads and validates the 40-character lowercase hex baseline commit from [`BASELINE_FILE`].
@@ -294,7 +334,7 @@ pub struct Comparison {
 pub fn compare_suite(base: &Path, head: &Path, suite: Suite) -> Result<Comparison, String> {
     let base_bins = directory_executables(base, suite);
     let head_bins = directory_executables(head, suite);
-    compare_executables(&base_bins, &head_bins, suite)
+    compare_executables(&base_bins, &head_bins, suite, MemoryCeilings::default())
 }
 
 fn directory_executables(directory: &Path, suite: Suite) -> BTreeMap<String, PathBuf> {
@@ -317,6 +357,7 @@ fn compare_executables(
     base_bins: &BTreeMap<String, PathBuf>,
     head_bins: &BTreeMap<String, PathBuf>,
     suite: Suite,
+    memory_ceilings: MemoryCeilings,
 ) -> Result<Comparison, String> {
     let processors = thread::available_parallelism().map_or(1, usize::from);
     let selected: Vec<&Measurement> = MEASUREMENTS
@@ -341,21 +382,44 @@ fn compare_executables(
     }
 
     let mut blocks: Vec<Vec<(u64, u64)>> = vec![Vec::with_capacity(INITIAL_BLOCKS); selected.len()];
+    let mut mem_blocks: Vec<Vec<(u64, u64)>> =
+        vec![Vec::with_capacity(INITIAL_BLOCKS); selected.len()];
     for block in 0..INITIAL_BLOCKS {
         eprintln!("ABBA block {} of {INITIAL_BLOCKS}", block + 1);
-        for (measurement, history) in selected.iter().zip(&mut blocks) {
+        for ((measurement, history), mem_history) in selected
+            .iter()
+            .zip(&mut blocks)
+            .zip(&mut mem_blocks)
+        {
             let threads = measurement.threads(processors);
             let base_bin = lookup_executable(base_bins, measurement.example)?;
             let head_bin = lookup_executable(head_bins, measurement.example)?;
-            history.push(run_abba_block(base_bin, head_bin, measurement, threads)?);
+            let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
+            history.push((res.base_us, res.head_us));
+            if let (Some(base_kb), Some(head_kb)) = (res.base_peak_kb, res.head_peak_kb) {
+                mem_history.push((base_kb, head_kb));
+            }
         }
     }
 
     // Any measurement that exceeds its budget after the initial blocks gets extra complete ABBA
     // confirmation blocks before failing.
-    for (measurement, history) in selected.iter().zip(&mut blocks) {
+    for ((measurement, history), mem_history) in selected
+        .iter()
+        .zip(&mut blocks)
+        .zip(&mut mem_blocks)
+    {
         let (base_sum, head_sum) = median_block(history);
-        if is_too_slow(base_sum, head_sum, measurement.limit) {
+        let mem_over = measurement.example == Example::Film
+            && !mem_history.is_empty()
+            && {
+                let (base_kb, head_kb) = median_block(mem_history);
+                is_too_slow(base_kb, head_kb, FILM_MEMORY_LIMIT)
+                    || memory_ceilings
+                        .for_measurement(measurement)
+                        .is_some_and(|cap| head_kb > cap)
+            };
+        if is_too_slow(base_sum, head_sum, measurement.limit) || mem_over {
             let threads = measurement.threads(processors);
             let base_bin = lookup_executable(base_bins, measurement.example)?;
             let head_bin = lookup_executable(head_bins, measurement.example)?;
@@ -366,7 +430,11 @@ fn compare_executables(
                 threads
             );
             for _ in 0..CONFIRM_BLOCKS {
-                history.push(run_abba_block(base_bin, head_bin, measurement, threads)?);
+                let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
+                history.push((res.base_us, res.head_us));
+                if let (Some(base_kb), Some(head_kb)) = (res.base_peak_kb, res.head_peak_kb) {
+                    mem_history.push((base_kb, head_kb));
+                }
             }
         }
     }
@@ -400,9 +468,54 @@ fn compare_executables(
             ));
         }
     }
+
+    let mut mem_rows = Vec::new();
+    for (measurement, mem_history) in selected.iter().zip(&mem_blocks) {
+        if measurement.example != Example::Film || mem_history.is_empty() {
+            continue;
+        }
+        let (base_kb, head_kb) = median_block(mem_history);
+        let over_ratio = is_too_slow(base_kb, head_kb, FILM_MEMORY_LIMIT);
+        let ceiling = memory_ceilings.for_measurement(measurement);
+        let over_ceiling = ceiling.is_some_and(|cap| head_kb > cap);
+        let over = over_ratio || over_ceiling;
+        let example = measurement.example.program();
+        let arguments = measurement.arguments.join(" ");
+        let threads = measurement.threads(processors);
+        let ratio_text = format_percent(head_kb, base_kb, FILM_MEMORY_LIMIT, over_ratio);
+        let limit_text = match ceiling {
+            Some(cap) => format!("<= {}, <= {:.1} MiB", limit_percent(FILM_MEMORY_LIMIT), cap as f64 / 1024.0),
+            None => format!("<= {}", limit_percent(FILM_MEMORY_LIMIT)),
+        };
+        mem_rows.push(format!(
+            "| {example} | {arguments} | {threads} | {:.1} MiB | {:.1} MiB | {ratio_text}{} | {limit_text} |",
+            base_kb as f64 / 1024.0,
+            head_kb as f64 / 1024.0,
+            if over { ", too much memory" } else { "" },
+        ));
+        if over {
+            too_slow.push(format!(
+                "{example} {arguments} peak memory on {threads} threads ({:.1} MiB vs {:.1} MiB, \
+                 {ratio_text}, limit {limit_text})",
+                head_kb as f64 / 1024.0,
+                base_kb as f64 / 1024.0,
+            ));
+        }
+    }
+    if !mem_rows.is_empty() {
+        table.push_str(
+            "\n| Example | Arguments | Threads | Base peak RSS | Head peak RSS | Head / base | Limit |\n\
+             | --- | --- | ---: | ---: | ---: | ---: | ---: |\n",
+        );
+        for row in mem_rows {
+            table.push_str(&row);
+            table.push('\n');
+        }
+    }
+
     let too_slow = (!too_slow.is_empty()).then(|| {
         format!(
-            "the head build exceeded its slowdown limit on: {}",
+            "the head build exceeded its benchmark limit on: {}",
             too_slow.join("; ")
         )
     });
@@ -478,7 +591,8 @@ pub fn compare_against_ref(
     let base_bins = build_release_examples(&base_worktree, Some(&base_target), examples)?;
     let head_bins = build_release_examples(repository, None, examples)?;
 
-    compare_executables(&base_bins, &head_bins, suite)
+    let memory_ceilings = read_memory_ceilings(repository);
+    compare_executables(&base_bins, &head_bins, suite, memory_ceilings)
 }
 
 fn build_release_examples(
@@ -602,33 +716,50 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+struct AbbaBlock {
+    base_us: u64,
+    head_us: u64,
+    base_peak_kb: Option<u64>,
+    head_peak_kb: Option<u64>,
+}
+
 /// Runs one complete balanced ABBA block (`base`, `head`, `head`, `base`) and returns
-/// `(base₁ + base₂, head₁ + head₂)` in microseconds after checking matching input digests.
+/// `(base₁ + base₂, head₁ + head₂)` in microseconds plus peak RSS in KiB after checking matching
+/// input digests.
 fn run_abba_block(
     base: &Path,
     head: &Path,
     measurement: &Measurement,
     threads: usize,
-) -> Result<(u64, u64), String> {
+) -> Result<AbbaBlock, String> {
     let base_first = run_example(base, measurement, threads)?;
     let head_first = run_example(head, measurement, threads)?;
     let head_second = run_example(head, measurement, threads)?;
     let base_second = run_example(base, measurement, threads)?;
     verify_matching_digest(measurement, &base_first, &head_first)?;
     verify_matching_digest(measurement, &base_second, &head_second)?;
-    Ok((
-        base_first
+    Ok(AbbaBlock {
+        base_us: base_first
             .microseconds
             .saturating_add(base_second.microseconds),
-        head_first
+        head_us: head_first
             .microseconds
             .saturating_add(head_second.microseconds),
-    ))
+        base_peak_kb: match (base_first.peak_memory_kb, base_second.peak_memory_kb) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        },
+        head_peak_kb: match (head_first.peak_memory_kb, head_second.peak_memory_kb) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        },
+    })
 }
 
 struct ExampleRun {
     microseconds: u64,
     input_digest: String,
+    peak_memory_kb: Option<u64>,
 }
 
 fn verify_matching_digest(
@@ -703,10 +834,19 @@ fn run_example(
             program.display()
         )
     })?;
+    let peak_memory_kb = parse_peak_memory_kb(&text);
     Ok(ExampleRun {
         microseconds,
         input_digest,
+        peak_memory_kb,
     })
+}
+
+/// Parses an optional `, peak memory <N> kB` reading printed by `film_speed` or `analysis_speed`.
+fn parse_peak_memory_kb(text: &str) -> Option<u64> {
+    let (_, after) = text.split_once(", peak memory ")?;
+    let (number, _) = after.split_once(" kB")?;
+    number.trim().parse().ok()
 }
 
 /// Parses the required trailing `, input <64-hex>` SHA3-256 workload digest printed by a speed
@@ -802,6 +942,14 @@ mod tests {
             parse_microseconds("a: 1.250 ms per frame", Metric::Total),
             None
         );
+        assert_eq!(parse_peak_memory_kb(analysis), Some(684_788));
+        assert_eq!(
+            parse_peak_memory_kb(
+                "1080p25 film, all six: 14.37 ms per frame, peak memory 1234567 kB, input deadbeef"
+            ),
+            Some(1_234_567)
+        );
+        assert_eq!(parse_peak_memory_kb(film), None);
     }
 
     #[test]
@@ -1282,6 +1430,36 @@ mod tests {
                 .err()
                 .expect("malformed input digests on both builds must fail");
             assert!(error.contains("no valid SHA3-256 input digest"), "{error}");
+        }
+
+        #[test]
+        fn a_head_with_excess_peak_memory_fails_on_film_suite() {
+            let scratch = Scratch::new("peak-memory");
+            let write_mem = |dir_name: &str, kb: u64| {
+                let dir = scratch.0.join(dir_name);
+                fs::create_dir_all(&dir).expect("dir");
+                Scratch::write_script(
+                    &dir.join("film_speed"),
+                    &format!(
+                        "#!/bin/sh\necho '1080p25 film, mock: 10.00 ms per frame, \
+                         100.0 frames per second, 1 failed, 2 replay stretches, \
+                         peak memory {kb} kB, input {MOCK_DIGEST}'\n"
+                    ),
+                );
+                dir
+            };
+            let base = write_mem("base", 2_000_000);
+            let head_ok = write_mem("head-ok", 2_200_000);
+            let head_high = write_mem("head-high", 2_400_000);
+
+            let ok = compare_suite(&base, &head_ok, Suite::Film).expect("runs");
+            assert!(ok.too_slow.is_none(), "{}\n{:?}", ok.table, ok.too_slow);
+            assert!(ok.table.contains("Base peak RSS"), "{}", ok.table);
+
+            let bad = compare_suite(&base, &head_high, Suite::Film).expect("runs");
+            let reason = bad.too_slow.expect("20% memory regression must fail");
+            assert!(reason.contains("peak memory"), "{reason}");
+            assert!(bad.table.contains("too much memory"), "{}", bad.table);
         }
 
         #[test]

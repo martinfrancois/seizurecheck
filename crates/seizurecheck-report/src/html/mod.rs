@@ -146,6 +146,13 @@ impl StillData {
         Self(StillDataRepr::SpilledPng { file, offset, len })
     }
 
+    /// Returns `true` when this still's PNG bytes are stored in a backing spill file rather than
+    /// retained in memory.
+    #[must_use]
+    pub fn is_spilled(&self) -> bool {
+        matches!(self.0, StillDataRepr::SpilledPng { .. })
+    }
+
     /// Materializes this still as a [`ValidatedPngDataUri`] in memory (used for single-image
     /// consumers such as the flash-map backdrop).
     ///

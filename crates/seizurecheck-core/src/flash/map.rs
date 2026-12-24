@@ -863,4 +863,49 @@ mod tests {
                 .all(|b| matches!(b.storage, BandStorage::Wide { .. }))
         );
     }
+
+    #[test]
+    fn bitsliced_tally_1080p_stays_compact_without_per_block_heap_allocations() {
+        assert!(
+            core::mem::size_of::<BitSlicedBlock>() <= 80,
+            "BitSlicedBlock grew beyond 80 bytes: {}",
+            core::mem::size_of::<BitSlicedBlock>()
+        );
+        let (width, height) = (1920, 1080);
+        let mut tally = Tally::new(width, height);
+        let words = width.div_ceil(BLOCK);
+        let rise = vec![0x5555_5555_5555_5555_u64; words * BAND_ROWS];
+        let fall = vec![0xAAAA_AAAA_AAAA_AAAA_u64; words * BAND_ROWS];
+        for number in 1_u32..=300 {
+            let mf = MapFrame {
+                number,
+                window_from: number.saturating_sub(25),
+                reported: true,
+            };
+            for (band, runs) in tally.runs_mut().iter_mut().enumerate() {
+                let rows = BAND_ROWS.min(height - band * BAND_ROWS);
+                let _ = runs.take_rows(
+                    tally.grid,
+                    band,
+                    [&rise[..rows * words], &fall[..rows * words]],
+                    mf,
+                );
+            }
+        }
+        let total_bytes: usize = tally
+            .runs
+            .iter()
+            .map(|b| match &b.storage {
+                BandStorage::BitSliced(blocks) => {
+                    blocks.capacity() * core::mem::size_of::<BitSlicedBlock>()
+                }
+                BandStorage::Empty => 0,
+                BandStorage::Wide { .. } => panic!("25 fps 1080p must stay BitSliced"),
+            })
+            .sum();
+        assert!(
+            total_bytes <= 3 * 1024 * 1024,
+            "1080p flash map Tally exceeded 3 MiB: {total_bytes} bytes"
+        );
+    }
 }

@@ -1198,4 +1198,66 @@ mod tests {
             "evicted wanted still must report false"
         );
     }
+
+    #[test]
+    fn pictures_with_spill_dir_stores_pngs_on_disk_and_streams_identical_data_uri() {
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        use seizurecheck_core::analysis::{Bounds, FrameTime};
+        use seizurecheck_decode::{Options, Presentation, PresentedVideo};
+        use seizurecheck_report::Time;
+
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-delays-of-a-thirtieth.apng");
+        let options = Options {
+            decode_threads: 1,
+            ..Options::default()
+        };
+        let mut video = PresentedVideo::open_with(&fixture, &options, Presentation::StoredPictures)
+            .expect("open apng");
+        let frame = Arc::new(video.next().expect("frame").expect("decoded"));
+        let wanted = vec![super::Wanted {
+            rule_set: "rule".to_owned(),
+            failure: 0,
+            frame: FrameTime {
+                frame: 0,
+                timestamp: frame.timestamp(),
+            },
+            time: Time::new(0, std::num::NonZeroU64::new(30).expect("nz")),
+            outline: Bounds {
+                left: 0,
+                top: 0,
+                right: frame.format().width,
+                bottom: frame.format().height,
+            },
+        }];
+
+        let spill_dir = tempfile::tempdir().expect("spill dir");
+        let mut pics =
+            super::Pictures::with_spill_dir(16 << 20, Some(spill_dir.path().to_path_buf()));
+        pics.capture_arc(0, Arc::clone(&frame));
+        assert!(pics.finish_and_check_all(&wanted));
+        let encoded = super::read_encoded_with_cache(
+            &fixture,
+            &options,
+            &crate::run::Silent,
+            None,
+            &wanted,
+            pics,
+            std::num::NonZeroUsize::MIN,
+        )
+        .expect("cached read");
+        assert_eq!(encoded.len(), 1);
+        assert!(
+            encoded[0].data.is_spilled(),
+            "stills must spill to disk when a writable spill directory is provided"
+        );
+        let expected_uri = super::encode_scaled(&super::scaled(&frame), &mut Vec::new()).data_uri;
+        assert_eq!(encoded[0].data.to_string(), expected_uri.as_str());
+        assert_eq!(
+            encoded[0].data.to_validated_uri().as_str(),
+            expected_uri.as_str()
+        );
+    }
 }

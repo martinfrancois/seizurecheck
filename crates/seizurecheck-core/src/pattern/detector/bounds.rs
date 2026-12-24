@@ -4777,4 +4777,23 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn prescan_scratch_trim_cold_clears_coupled_raster_and_touched() {
+        let mut scratch = PreScanScratch::default();
+        scratch.raster = vec![[1, 2, 3, 4]; 128];
+        scratch.touched = vec![0, 5, 42];
+        scratch.exact_u32 = vec![9; 1024];
+        scratch.dot_rows = vec![1; 100_000];
+        scratch.trim_cold();
+        assert!(scratch.raster.is_empty());
+        assert!(scratch.touched.is_empty());
+        assert!(scratch.exact_u32.is_empty());
+        assert!(scratch.dot_rows.is_empty());
+
+        // Small dot_rows buffers stay retained.
+        scratch.dot_rows = vec![42];
+        scratch.trim_cold();
+        assert_eq!(scratch.dot_rows, [42]);
+    }
 }

@@ -407,6 +407,25 @@ struct Measured {
     failed: usize,
     replay_requests: Vec<ReplayRequest>,
     supplied_frames: usize,
+    peak_memory_kb: Option<u64>,
+}
+
+/// Resets the process's peak resident set size (`VmHWM`) on Linux 4.0+ so each run measures its
+/// own peak memory rather than carrying over an earlier run's high-water mark.
+fn reset_peak_memory() {
+    let _ = std::fs::write("/proc/self/clear_refs", "5");
+}
+
+/// Returns the process's peak resident set size (`VmHWM`) in KiB on Linux, or `None` elsewhere.
+fn peak_memory_kb() -> Option<u64> {
+    std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status.lines().find_map(|line| {
+                let value = line.strip_prefix("VmHWM:")?.trim();
+                value.strip_suffix("kB")?.trim().parse::<u64>().ok()
+            })
+        })
 }
 
 fn run_replay(
@@ -497,6 +516,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
         .collect();
     // Clone input frames outside the timed section so measurement covers analysis and replay alone.
     let feed_frames: Vec<Frame> = frames.to_vec();
+    reset_peak_memory();
 
     let start = Instant::now();
     let options = ParallelOptions {
@@ -553,6 +573,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
         "film_speed must replay disjoint stretches supplying frames inside burst1 {burst1:?} and \
          burst2 {burst2:?}, got requests {replay_requests:?}"
     );
+    let peak_memory_kb = peak_memory_kb();
     Measured {
         spent,
         pass1,
@@ -560,6 +581,7 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
         failed,
         replay_requests,
         supplied_frames,
+        peak_memory_kb,
     }
 }
 
@@ -627,10 +649,13 @@ fn main() {
             .min_by_key(|measured| measured.spent)
             .expect("at least one run");
         let per_frame_ms = (fastest.spent / frame_count).as_secs_f64() * 1_000.0;
+        let peak_suffix = fastest
+            .peak_memory_kb
+            .map_or_else(String::new, |kb| format!(", peak memory {kb} kB"));
         println!(
             "1080p25 film, {name}: {per_frame_ms:.2} ms per frame, {:.1} frames per second, \
-             {} failed, {} replay stretches ({} supplied frames, pass1 {:.0} ms, replay {:.0} ms), \
-             input {digest}",
+             {} failed, {} replay stretches ({} supplied frames, pass1 {:.0} ms, replay {:.0} ms)\
+             {peak_suffix}, input {digest}",
             1_000.0 / per_frame_ms,
             fastest.failed,
             fastest.replay_requests.len(),
