@@ -11,7 +11,7 @@
 # `cargo xtask dist` takes the musl archives for Linux and the static C runtime for Windows, for
 # the release archives (docs/adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md).
 
-release = "v9.0.3-3"
+release = "v9.0.3-4"
 url = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/{release}/ffmpeg-decode-static-{target}.tar.xz"
 # The release page, which holds the source archives of FFmpeg, dav1d and zlib that the build was
 # made from and the archive of the patches it applies to FFmpeg. `cargo xtask dist` writes it into
@@ -22,11 +22,11 @@ url = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/download/
 sources = "https://github.com/martinfrancois/ffmpeg-decode-static/releases/tag/{release}"
 
 [sha3-256]
-aarch64-apple-darwin = "24e340451da550e396b5ba1a545562653f2d13a4937f864bf55f10c5851b5717"
-aarch64-unknown-linux-gnu = "2fc676de4d52898e45aff321c6d0a9e192771b08da4da20dd5024d8f539029b9"
-aarch64-unknown-linux-musl = "157d3240c388d9bd2e6f2d55d35f753d418d6b42f0a8e8868960eefc131a5087"
-x86_64-apple-darwin = "344c3e7384275e396298d4258b93f17a2f01da9575013a1aeb993127d7a4b4e2"
-x86_64-pc-windows-msvc = "91d872271bfcdd101f40f68144cc3541cb391f273bb79b95f83da99361fbdeda"
-x86_64-pc-windows-msvc-crt-static = "5e1fdf31110ec61649e1f6d059dab5a21d7b839e0509660aec791ec752b05d6e"
-x86_64-unknown-linux-gnu = "918843fe530b42fa6e590c62b64fa892d2492d117c9f3278a9171f9189061a33"
-x86_64-unknown-linux-musl = "708aad053774340f49d21a362720ba76f1f695505be390fb4bf2dc4f4caa3216"
+aarch64-apple-darwin = "0efe16e0a6a4f6a3be2d1b36507a4a292d1b9fa6a35795bcd28bc45f2841f897"
+aarch64-unknown-linux-gnu = "6a145ec19a37d0ebb166896c127d70cedf8a1050bbda1c75c717b215f30eea17"
+aarch64-unknown-linux-musl = "d9b533f038acb2a81daceec37d534b9c256de4ead9aaa2183612b2b224a723c9"
+x86_64-apple-darwin = "14c91192f6297c292bf695d1d76c84686eab934d65711f2a18a20628a428c075"
+x86_64-pc-windows-msvc = "3a9a2292c9be6fcc1f9e4eaf836a820233d91b581e570a254bef42d6c3f038d1"
+x86_64-pc-windows-msvc-crt-static = "aeecfbd24326710287778d32311366a65a4aa60a20590fabb64bbb90322ba0d4"
+x86_64-unknown-linux-gnu = "946d6d137f26db135fee7780d79e33d7db42363a3b4d24d6c0d86e33861fcfa6"
+x86_64-unknown-linux-musl = "4da4b589c96d1c086439fa2e53d612ebdda3db6ef482406fd35eacae5d083002"

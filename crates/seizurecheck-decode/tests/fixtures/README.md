@@ -617,8 +617,7 @@ the flashing half is visible in the second sequence of that file.
 - `digests.txt` has one line per file: the SHA3-256 digest of all its decoded frames, or
   `refused` for a file that must not decode to its end. The test
   `every_fixture_decodes_to_its_pinned_digest` compares them on every platform, which is how a
-  decoder that rounds differently on one platform is found. The test itself holds the digests of
-  the two files that differ on ARM64, with the reason.
+  decoder that rounds differently on one platform is found.
 - The tests under `tests/decode/` state for single files what the decoder must report or refuse.
 
 ## Regenerating
