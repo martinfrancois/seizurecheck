@@ -899,6 +899,8 @@ Platform, language and decoding:
   stream of which it still drops or misplaces a picture gets no verdict
 - [ADR 0616](adr/0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md): an
   HEVC stream whose pictures FFmpeg returns in another order than they are shown in gets no verdict
+- [ADR 0620](adr/0620-the-pictures-of-a-vvc-stream-are-held-against-the-order-counts-ffmpeg-logs.md): the
+  same for a VVC stream, by the picture order counts FFmpeg writes to its log
 - [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
   HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
   pictures FFmpeg dropped and when
