@@ -443,13 +443,7 @@ const LUM_CUTOFF_160: u32 = 160 * crate::photometry::LUMINANCE_UNITS_PER_CD_M2;
 type FusedSnapsOut = (Vec<Option<BatchOverSnap>>, Vec<Option<Bounds>>);
 type SingleFrameReduction = (ReducedBatchFrame, Vec<Vec<(usize, Recorded)>>);
 
-struct FusedBandPrep<'a> {
-    ctx: All6FusedSnapsContext<'a>,
-    active_band_flags: Vec<bool>,
-    ci_use_walker: Vec<bool>,
-    bounds_by_frame: Vec<Vec<usize>>,
-}
-
+#[derive(Clone, Copy)]
 struct All6FusedSnapsContext<'a> {
     fs: &'a All6FusedSnapsPlan,
     k_prev: usize,
@@ -460,12 +454,7 @@ struct All6FusedSnapsContext<'a> {
 }
 
 struct FusedSnapsBandPlan<'a> {
-    fs: &'a All6FusedSnapsPlan,
-    k_prev: usize,
-    ci_to_p1: &'a [Option<usize>],
-    ft_prev_to_next: Vec<Option<usize>>,
-    wcag_packed_ref: &'a [Vec<Option<PackedBandBits>>],
-    reduced_ref: &'a [ReducedBatchFrame],
+    ctx: All6FusedSnapsContext<'a>,
     active_band_flags: Vec<bool>,
     ci_use_walker: Vec<bool>,
     bounds_by_frame: Vec<Vec<usize>>,
@@ -1641,7 +1630,7 @@ fn run_all6_p1_parts(
     // Fall back to standalone `run_all6_fused_snaps` only when a referenced counter is dense
     // (e.g., non-64-aligned narrow frames) or a tier is transitioning between Dense and BitSliced.
     let mut standalone_fused_out: Option<FusedSnapsOut> = None;
-    let mut fused_band_prep: Option<FusedBandPrep<'_>> = None;
+    let mut fused_band_plan: Option<FusedSnapsBandPlan<'_>> = None;
     if let Some(ctx) = fused_snaps_ctx {
         if can_fuse_snaps_into_p1(
             &ctx,
@@ -1652,29 +1641,21 @@ fn run_all6_p1_parts(
             &plan,
             width,
         ) {
-            let (active_band_flags, ci_use_walker, bounds_by_frame) =
-                prepare_fused_snaps_band_plan(&ctx, p1_countings, num_bands);
-            fused_band_prep = Some(FusedBandPrep {
+            fused_band_plan = Some(prepare_fused_snaps_band_plan(
                 ctx,
-                active_band_flags,
-                ci_use_walker,
-                bounds_by_frame,
-            });
+                &ctx.fs.bounds_jobs,
+                p1_countings,
+                num_bands,
+            ));
         } else {
-            let res = run_all6_fused_snaps(
+            standalone_fused_out = Some(run_all6_fused_snaps(
                 bands,
                 frame,
                 boxes_val,
-                ctx.k_prev,
                 p1_countings,
-                ctx.ci_to_p1,
                 rules,
-                ctx.tier_metas_prev,
-                ctx.wcag_packed_ref,
-                ctx.reduced_ref,
-                ctx.fs,
-            );
-            standalone_fused_out = Some(res);
+                ctx,
+            ));
         }
     }
 
@@ -1896,34 +1877,20 @@ fn run_all6_p1_parts(
             });
         }
     }
-    let fused_band_plan: Option<FusedSnapsBandPlan<'_>> = fused_band_prep.map(|prep| {
-        let FusedBandPrep {
-            ctx,
-            active_band_flags,
-            ci_use_walker,
-            bounds_by_frame,
-        } = prep;
-        let ft_prev_to_next: Vec<Option<usize>> = ctx
-            .tier_metas_prev
-            .iter()
-            .map(|tm_prev| {
-                tier_metas
-                    .iter()
-                    .position(|tm_next| tm_next.rule_idx == tm_prev.rule_idx)
-            })
-            .collect();
-        FusedSnapsBandPlan {
-            fs: ctx.fs,
-            k_prev: ctx.k_prev,
-            ci_to_p1: ctx.ci_to_p1,
-            ft_prev_to_next,
-            wcag_packed_ref: ctx.wcag_packed_ref,
-            reduced_ref: ctx.reduced_ref,
-            active_band_flags,
-            ci_use_walker,
-            bounds_by_frame,
-        }
-    });
+    // Where batch `N+1` keeps each tier of batch `N`.
+    let ft_prev_to_next: Vec<Option<usize>> =
+        fused_band_plan.as_ref().map_or_else(Vec::new, |fp| {
+            fp.ctx
+                .tier_metas_prev
+                .iter()
+                .map(|tm_prev| {
+                    tier_metas
+                        .iter()
+                        .position(|tm_next| tm_next.rule_idx == tm_prev.rule_idx)
+                })
+                .collect()
+        });
+    let ft_prev_to_next_ref = ft_prev_to_next.as_slice();
     let fused_plan_ref = fused_band_plan.as_ref();
 
     // Build per-band mutable iterators.
@@ -2312,17 +2279,32 @@ fn run_all6_p1_parts(
                         if !fp.active_band_flags[band] {
                             return None;
                         }
+                        let countings = job
+                            .counts
+                            .iter()
+                            .zip(&job.twin_detached[..num_batch_counts])
+                            .map(|(ring, detached)| {
+                                CountingOnBand::of_ring(ring, detached.as_deref())
+                            })
+                            .collect();
+                        let mut strong: Vec<Option<StrongOnBand<'_>>> =
+                            ft_prev_to_next_ref.iter().map(|_| None).collect();
+                        for (ft_next, tier) in job.tiers.iter_mut().enumerate() {
+                            if let Some(ft_prev) =
+                                ft_prev_to_next_ref.iter().position(|&n| n == Some(ft_next))
+                            {
+                                strong[ft_prev] = Some(StrongOnBand::of_tier(tier));
+                            }
+                        }
                         Some(run_fused_snaps_on_band(
                             band,
                             first_row,
                             rows,
                             width,
-                            band_pixels,
                             boxes_val,
                             fp,
-                            &job.counts,
-                            &job.twin_detached[..num_batch_counts],
-                            &mut job.tiers,
+                            countings,
+                            &mut strong,
                         ))
                     });
 
@@ -5634,8 +5616,8 @@ fn run_all6_p1_parts(
     };
     let ((sc_detached, band_tier_undo, reduced_frames, bpos_records), fused_snaps_out) =
         if let Some(fp) = fused_band_plan.as_ref() {
-            let num_tasks = fp.fs.tasks.len();
-            let num_bounds = fp.fs.bounds_jobs.len();
+            let num_tasks = fp.ctx.fs.tasks.len();
+            let num_bounds = fp.ctx.fs.bounds_jobs.len();
             if !fused_band_outs.is_empty() && !bands.is_single_threaded() {
                 let (red_out, f_out) = bands.join(
                     || {
@@ -7717,14 +7699,16 @@ impl Analyzer {
                                 bands,
                                 frame_size,
                                 boxes_val,
-                                k_cur,
                                 &p1_countings,
-                                &ci_to_p1,
                                 rules,
-                                tier_metas_ref,
-                                packed_ref,
-                                reduced_ref,
-                                &fs,
+                                All6FusedSnapsContext {
+                                    fs: &fs,
+                                    k_prev: k_cur,
+                                    ci_to_p1: &ci_to_p1,
+                                    tier_metas_prev: tier_metas_ref,
+                                    wcag_packed_ref: packed_ref,
+                                    reduced_ref,
+                                },
                             );
                             (fs, res)
                         })
@@ -9604,54 +9588,92 @@ fn run_trace_stage_p1b(
     (by_f, recycled_packed)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "single band-outer parallel pass for all historical over-limit, tier, and balance snapshots"
-)]
+/// Takes the snapshots of batch `N` over the whole frame before batch `N+1` starts, for the
+/// batches whose counters [`can_fuse_snaps_into_p1`] turns down.
 fn run_all6_fused_snaps(
     bands: &crate::bands::Bands,
     frame_size: crate::flash::admission::FrameSize,
     boxes_val: crate::flash::balance::Boxes,
-    k: usize,
     p1_countings: &[&mut super::counting::CountingStage],
-    ci_to_p1: &[Option<usize>],
     rules: &mut [super::rule_state::RuleState],
-    tier_metas: &[All6TierMeta],
-    wcag_packed_ref: &[Vec<Option<PackedBandBits>>],
-    reduced_ref: &[ReducedBatchFrame],
-    fs: &All6FusedSnapsPlan,
-) -> (Vec<Option<BatchOverSnap>>, Vec<Option<Bounds>>) {
-    enum Phase2TierBand<'a> {
-        BitSliced(&'a BitSlicedStrengthBand),
-        Dense(&'a mut [crate::flash::tier::StrengthSlot]),
-    }
-    #[derive(Clone, Copy, Default)]
-    struct ComputedBandTask {
-        ci: usize,
-        place: usize,
-        ef: Option<u32>,
-        bal_di: Option<usize>,
-        bal_only: bool,
-        t_idx: usize,
-    }
+    ctx: All6FusedSnapsContext<'_>,
+) -> FusedSnapsOut {
     let width = frame_size.width;
     let height = frame_size.height;
     let num_bands = height.div_ceil(BAND_ROWS);
-    let box_cols = boxes_val.columns();
-    let num_tasks = fs.tasks.len();
     let band_pixels = width * BAND_ROWS;
-    let run_bounds = || -> Vec<Option<Bounds>> {
-        if fs.bounds_jobs.is_empty() {
-            return Vec::new();
+    let fs = ctx.fs;
+    // The bounds are measured over the whole frame below, not band by band.
+    let plan = prepare_fused_snaps_band_plan(ctx, &[], p1_countings, num_bands);
+
+    let mut strong_of_bands: Vec<Vec<Option<StrongOnBand<'_>>>> = (0..num_bands)
+        .map(|_| ctx.tier_metas_prev.iter().map(|_| None).collect())
+        .collect();
+    for (r_idx, rule) in rules.iter_mut().enumerate() {
+        let Some(ft_idx) = ctx
+            .tier_metas_prev
+            .iter()
+            .position(|meta| meta.rule_idx == r_idx)
+        else {
+            continue;
+        };
+        if !fs
+            .tasks
+            .iter()
+            .any(|task| task.tier.is_some_and(|(of_task, _, _)| of_task == ft_idx))
+        {
+            continue;
         }
+        let strengths = &mut rule.tier.as_mut().expect("tier").strengths;
+        if strengths.is_bs_active() {
+            for (of_band, bs_band) in strong_of_bands.iter_mut().zip(&strengths.bs_bands) {
+                of_band[ft_idx] = Some(StrongOnBand::BitSliced(bs_band));
+            }
+        } else {
+            let slots = strengths.strong.as_mut_slice();
+            for (of_band, chunk) in strong_of_bands
+                .iter_mut()
+                .zip(slots.chunks_mut(band_pixels))
+            {
+                of_band[ft_idx] = Some(StrongOnBand::Dense(chunk));
+            }
+        }
+    }
+    let band_jobs: Vec<(usize, Vec<Option<StrongOnBand<'_>>>)> = strong_of_bands
+        .into_iter()
+        .enumerate()
+        .filter(|(b, _)| plan.active_band_flags[*b])
+        .collect();
+
+    let run_bands = || -> Vec<All6BandFusedOut> {
+        bands.run(band_jobs, |(band_idx, mut strong)| {
+            let first_row = band_idx * BAND_ROWS;
+            let countings = p1_countings
+                .iter()
+                .map(|stage| CountingOnBand::of_stage(stage, band_idx))
+                .collect();
+            run_fused_snaps_on_band(
+                band_idx,
+                first_row,
+                BAND_ROWS.min(height - first_row),
+                width,
+                boxes_val,
+                &plan,
+                countings,
+                &mut strong,
+            )
+        })
+    };
+    let run_bounds = || -> Vec<Option<Bounds>> {
         let eval_job = |job: &BoundsSnapJob| -> Option<Bounds> {
-            let c_st = &*p1_countings[ci_to_p1[job.ci].expect("batch counting in p1_countings")];
-            let parent = job.parent_ci.map(|pi| {
-                let p_st = &*p1_countings[ci_to_p1[pi].expect("parent counting in p1_countings")];
-                (&p_st.counter, c_st.twin_detached.as_slice())
-            });
-            c_st.counter
+            let stage_of =
+                |ci: usize| &*p1_countings[ctx.ci_to_p1[ci].expect("counting in p1_countings")];
+            let stage = stage_of(job.ci);
+            let parent = job
+                .parent_ci
+                .map(|pi| (&stage_of(pi).counter, stage.twin_detached.as_slice()));
+            stage
+                .counter
                 .bounds_at_frame(parent, job.place, job.target_frame, job.target_wf)
         };
         if fs.bounds_jobs.len() >= 2 && !bands.is_single_threaded() {
@@ -9660,568 +9682,19 @@ fn run_all6_fused_snaps(
             fs.bounds_jobs.iter().map(eval_job).collect()
         }
     };
-    let has_active_tasks = fs.tasks_by_frame.iter().any(|l| !l.is_empty());
-    if !has_active_tasks {
-        return (vec![None; num_tasks], run_bounds());
-    }
-    let mut active_band_flags = vec![false; num_bands];
-    let mut tier_needed = vec![false; tier_metas.len()];
-    for t_list in &fs.tasks_by_frame {
-        for &t_idx in t_list {
-            let task = &fs.tasks[t_idx];
-            if let Some((ft_idx, _, _)) = task.tier {
-                tier_needed[ft_idx] = true;
-            }
-            let c_st = &*p1_countings[ci_to_p1[task.ci].expect("batch counting in p1_countings")];
-            let p_st = task
-                .parent_ci
-                .map(|pi| &*p1_countings[ci_to_p1[pi].expect("parent counting in p1_countings")]);
-            for (b, flag) in active_band_flags.iter_mut().enumerate() {
-                if !*flag
-                    && (c_st.counter.band_newest_at(b, task.place) >= task.target_wf
-                        || p_st.is_some_and(|p| {
-                            p.counter.band_newest_at(b, task.place) >= task.target_wf
-                        }))
-                {
-                    *flag = true;
-                }
-            }
-        }
-    }
-    let num_tiers = tier_metas.len();
-    let mut rule_to_ft: Vec<Option<usize>> = vec![None; rules.len()];
-    for (ft_idx, tm) in tier_metas.iter().enumerate() {
-        if tier_needed[ft_idx] {
-            rule_to_ft[tm.rule_idx] = Some(ft_idx);
-        }
-    }
-    let mut per_band_tiers: Vec<Vec<Option<Phase2TierBand<'_>>>> = (0..num_bands)
-        .map(|_| (0..num_tiers).map(|_| None).collect())
-        .collect();
-    for (r_idx, rule) in rules.iter_mut().enumerate() {
-        if let Some(ft_idx) = rule_to_ft[r_idx] {
-            let strengths = &mut rule.tier.as_mut().expect("tier").strengths;
-            if strengths.is_bs_active() {
-                for (b, bs_band) in strengths.bs_bands.iter().enumerate() {
-                    per_band_tiers[b][ft_idx] = Some(Phase2TierBand::BitSliced(bs_band));
-                }
-            } else {
-                let slots = strengths.strong.as_mut_slice();
-                for (b, chunk) in slots.chunks_mut(band_pixels).enumerate() {
-                    per_band_tiers[b][ft_idx] = Some(Phase2TierBand::Dense(chunk));
-                }
-            }
-        }
-    }
-    let band_jobs: Vec<(usize, Vec<Option<Phase2TierBand<'_>>>)> = per_band_tiers
-        .into_iter()
-        .enumerate()
-        .filter(|(b, _)| active_band_flags[*b])
-        .collect();
-
-    let tasks_ref = &fs.tasks;
-    let tasks_by_frame_ref = &fs.tasks_by_frame;
-    let undo_ref = &fs.band_tier_undo;
-    let wcag_di = fs.wcag_di;
-    let box_side = boxes_val.side();
-    let total_box_rows = height.div_ceil(box_side);
-    let words_per_row = width.div_ceil(64);
-    let width_mul64 = width.is_multiple_of(64);
-    let box_aligned = width_mul64 && box_side.is_multiple_of(64);
-
-    // Identify counters referenced on `>= 2` frames in this batch for O(K) incremental
-    // backward `cur_cnt` stepping (replaces O(K^2) per-frame `BandDeltaPlan` reconstruction).
-    let mut ci_frame_mask = vec![0_u32; ci_to_p1.len()];
-    for (f, t_list) in tasks_by_frame_ref.iter().enumerate() {
-        let fbit = 1_u32 << (f & 31);
-        for &t_idx in t_list {
-            let task = &tasks_ref[t_idx];
-            ci_frame_mask[task.ci] |= fbit;
-            if let Some(pi) = task.parent_ci {
-                ci_frame_mask[pi] |= fbit;
-            }
-        }
-    }
-    let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
-    let ci_use_walker_ref = &ci_use_walker;
-
-    let run_bands = || -> Vec<Vec<Option<BatchOverSnap>>> {
-        bands.run(band_jobs, |(band_idx, mut tier_slots)| {
-            let b_px0 = band_idx * band_pixels;
-            let first_row = band_idx * BAND_ROWS;
-            let rows = BAND_ROWS.min(height - first_row);
-            let mut out: Vec<Option<BatchOverSnap>> = vec![None; num_tasks];
-            let undo_band = undo_ref.get(band_idx);
-            let mut walkers: Vec<Option<crate::flash::counting_bs::BandCntWalker<'_>>> =
-                (0..ci_to_p1.len()).map(|_| None).collect();
-            let mut band_attached_cache: [Option<bool>; 12] = [None; 12];
-            for f in (0..k).rev() {
-                if f + 1 < k
-                    && let Some(ub) = undo_band
-                {
-                    for (ft_u8, log) in &ub[f + 1] {
-                        if let Some(Phase2TierBand::Dense(slots)) =
-                            tier_slots[usize::from(*ft_u8)].as_mut()
-                        {
-                            for &(px, old_packed, _) in log.iter().rev() {
-                                slots[px as usize - b_px0].0 = old_packed;
-                            }
-                        }
-                    }
-                }
-                let mut computed = [ComputedBandTask::default(); 12];
-                let mut n_computed = 0_usize;
-                for &t_idx in &tasks_by_frame_ref[f] {
-                    let task = &tasks_ref[t_idx];
-                    let raw_c_st =
-                        &*p1_countings[ci_to_p1[task.ci].expect("batch counting in p1_countings")];
-                    let band_attached = if task.parent_ci.is_some() {
-                        *band_attached_cache[task.bpos].get_or_insert_with(|| {
-                            raw_c_st.twin_detached[band_idx].iter().all(|&w| w == 0)
-                        })
-                    } else {
-                        false
-                    };
-                    let (eff_ci, eff_parent_ci) = if band_attached {
-                        (task.parent_ci.expect("attached implies parent"), None)
-                    } else {
-                        (task.ci, task.parent_ci)
-                    };
-                    let c_st = if eff_ci == task.ci {
-                        raw_c_st
-                    } else {
-                        &*p1_countings
-                            [ci_to_p1[eff_ci].expect("effective counting in p1_countings")]
-                    };
-                    let parent = eff_parent_ci.map(|pi| {
-                        let p_st =
-                            &*p1_countings[ci_to_p1[pi].expect("parent counting in p1_countings")];
-                        (&p_st.counter, c_st.twin_detached.as_slice())
-                    });
-                    let self_ok =
-                        c_st.counter.band_newest_at(band_idx, task.place) >= task.target_wf;
-                    let parent_ok = parent.is_some_and(|(p, _)| {
-                        p.band_newest_at(band_idx, task.place) >= task.target_wf
-                    });
-                    if !self_ok && !parent_ok {
-                        continue;
-                    }
-                    let bal_src = task.balance_di.and_then(|di| {
-                        let opt = if di == wcag_di {
-                            wcag_packed_ref[f].get(band_idx).and_then(Option::as_ref)
-                        } else {
-                            reduced_ref[f].packed_last_lum_all[di]
-                                .get(band_idx)
-                                .and_then(Option::as_ref)
-                        };
-                        opt.map(|(r, fl)| (boxes_val, r.as_slice(), fl.as_slice()))
-                    });
-                    if task.balance_only && bal_src.is_none() {
-                        continue;
-                    }
-                    // Per-band exact reuse across root / 100%-attached twin siblings on `(eff_ci, place)`.
-                    if eff_parent_ci.is_none() {
-                        let mut reused = false;
-                        for &prev in &computed[..n_computed] {
-                            if prev.ci != eff_ci || prev.place != task.place {
-                                continue;
-                            }
-                            if task.balance_only {
-                                if !prev.bal_only && out[prev.t_idx].is_none() {
-                                    reused = true;
-                                    break;
-                                }
-                                if prev.bal_di == task.balance_di && task.balance_di.is_some() {
-                                    if let Some(prev_snap) = out[prev.t_idx].as_ref()
-                                        && !prev_snap.box_counts.is_empty()
-                                    {
-                                        out[t_idx] = Some(BatchOverSnap {
-                                            area: FlashArea::default(),
-                                            first_box_row: prev_snap.first_box_row,
-                                            box_counts: prev_snap.box_counts.clone(),
-                                            tier: None,
-                                        });
-                                    }
-                                    reused = true;
-                                    break;
-                                }
-                            } else if !prev.bal_only {
-                                let Some(prev_snap) = out[prev.t_idx].as_ref() else {
-                                    reused = true;
-                                    break;
-                                };
-                                if task.tier.is_none()
-                                    && (task.ef.is_none() || task.ef == prev.ef)
-                                    && (task.balance_di.is_none() || task.balance_di == prev.bal_di)
-                                {
-                                    let mut area = prev_snap.area;
-                                    if task.ef.is_none() {
-                                        area.under[2] = area.under[0];
-                                        area.under[3] = area.under[1];
-                                    }
-                                    let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                        (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                                    } else {
-                                        (0, Vec::new())
-                                    };
-                                    out[t_idx] = Some(BatchOverSnap {
-                                        area,
-                                        first_box_row,
-                                        box_counts,
-                                        tier: None,
-                                    });
-                                    reused = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if reused {
-                            continue;
-                        }
-                    }
-                    if ci_use_walker_ref[eff_ci]
-                        && let Some(bs) = c_st.counter.bs_band(band_idx)
-                    {
-                        let w = walkers[eff_ci].get_or_insert_with(|| {
-                            crate::flash::counting_bs::BandCntWalker::new(bs)
-                        });
-                        w.step_to(task.target_frame, task.target_wf);
-                    }
-                    if let Some(pi) = eff_parent_ci
-                        && ci_use_walker_ref[pi]
-                        && let Some(bs) = parent.unwrap().0.bs_band(band_idx)
-                    {
-                        let w = walkers[pi].get_or_insert_with(|| {
-                            crate::flash::counting_bs::BandCntWalker::new(bs)
-                        });
-                        w.step_to(task.target_frame, task.target_wf);
-                    }
-                    let self_walker = walkers[eff_ci].as_ref();
-                    let parent_walker = eff_parent_ci.and_then(|pi| walkers[pi].as_ref());
-                    let self_cnt = self_walker.map(crate::flash::counting_bs::BandCntWalker::cnt);
-                    let parent_cnt =
-                        parent_walker.map(crate::flash::counting_bs::BandCntWalker::cnt);
-                    if task.balance_only {
-                        let (_, rise_b, fall_b) = bal_src.unwrap();
-                        let fbr = first_row / box_side;
-                        let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
-                        let b_len = box_cols * b_rows;
-                        let mut b_counts: Vec<[u32; 2]> = Vec::new();
-                        if width_mul64 {
-                            let blocks_per_row = width / 64;
-                            let thresh = task.place + 1;
-                            let use_fast_cnt =
-                                self_cnt.is_some() && (parent.is_none() || parent_cnt.is_some());
-                            let self_ge4 = if parent.is_none() && thresh >= 4 {
-                                self_walker
-                                    .and_then(crate::flash::counting_bs::BandCntWalker::blk_ge4)
-                            } else {
-                                None
-                            };
-                            if let (Some(sc), Some(ge4)) = (self_cnt, self_ge4) {
-                                let bmp_words = (rows * blocks_per_row).div_ceil(64);
-                                let max_blk = rows * blocks_per_row;
-                                let mut row = 0_usize;
-                                let mut row_start = 0_usize;
-                                let mut row_end = blocks_per_row;
-                                for (bw, &word) in ge4[..bmp_words].iter().enumerate() {
-                                    let mut m = word;
-                                    while m != 0 {
-                                        let bit = m.trailing_zeros() as usize;
-                                        m &= m - 1;
-                                        let blk = (bw << 6) + bit;
-                                        if blk >= max_blk {
-                                            break;
-                                        }
-                                        while blk >= row_end {
-                                            row += 1;
-                                            row_start = row_end;
-                                            row_end += blocks_per_row;
-                                        }
-                                        let bx = blk - row_start;
-                                        let w_idx = row * words_per_row + bx;
-                                        let r_mask = rise_b[w_idx];
-                                        let f_mask = fall_b[w_idx];
-                                        let cand = r_mask | f_mask;
-                                        if cand == 0 {
-                                            continue;
-                                        }
-                                        let active = crate::flash::counting_bs::cnt_ge_mask(
-                                            &sc[blk], thresh,
-                                        ) & cand;
-                                        if active == 0 {
-                                            continue;
-                                        }
-                                        if b_counts.is_empty() {
-                                            b_counts.resize(b_len, [0_u32; 2]);
-                                        }
-                                        let box_row = (first_row + row) / box_side - fbr;
-                                        let of_row =
-                                            &mut b_counts[box_row * box_cols..][..box_cols];
-                                        if box_aligned {
-                                            let of_box = &mut of_row[(bx * 64) / box_side];
-                                            of_box[0] += (r_mask & active).count_ones();
-                                            of_box[1] += (f_mask & active).count_ones();
-                                        } else {
-                                            let col0 = bx * 64;
-                                            let mut rm = r_mask & active;
-                                            while rm != 0 {
-                                                let b = rm.trailing_zeros() as usize;
-                                                rm &= rm - 1;
-                                                of_row[(col0 + b) / box_side][0] += 1;
-                                            }
-                                            let mut fm = f_mask & active;
-                                            while fm != 0 {
-                                                let b = fm.trailing_zeros() as usize;
-                                                fm &= fm - 1;
-                                                of_row[(col0 + b) / box_side][1] += 1;
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                let delta_plans = (!use_fast_cnt).then(|| {
-                                    c_st.counter.build_band_delta_plans(
-                                        parent,
-                                        band_idx,
-                                        task.target_frame,
-                                        task.target_wf,
-                                    )
-                                });
-                                let det_band = parent.map(|(_, det)| det[band_idx].as_slice());
-                                for row in 0..rows {
-                                    let box_row = (first_row + row) / box_side - fbr;
-                                    let w_base = row * words_per_row;
-                                    let r_blk_base = row * blocks_per_row;
-                                    for bx in 0..blocks_per_row {
-                                        let r_mask = rise_b[w_base + bx];
-                                        let f_mask = fall_b[w_base + bx];
-                                        let cand = r_mask | f_mask;
-                                        if cand == 0 {
-                                            continue;
-                                        }
-                                        let blk = r_blk_base + bx;
-                                        let active = if use_fast_cnt {
-                                            let use_p = det_band.is_some_and(|det| {
-                                                (det[blk >> 6] >> (blk & 63)) & 1 == 0
-                                            });
-                                            let c = if use_p {
-                                                &parent_cnt.unwrap()[blk]
-                                            } else {
-                                                &self_cnt.unwrap()[blk]
-                                            };
-                                            crate::flash::counting_bs::cnt_ge_mask(c, thresh) & cand
-                                        } else {
-                                            c_st.counter.block_active_mask_at_frame_64_with_plan(
-                                                parent,
-                                                band_idx,
-                                                blk,
-                                                task.place,
-                                                task.target_frame,
-                                                task.target_wf,
-                                                cand,
-                                                delta_plans.as_ref().expect("delta plans"),
-                                            )
-                                        };
-                                        if active == 0 {
-                                            continue;
-                                        }
-                                        if b_counts.is_empty() {
-                                            b_counts.resize(b_len, [0_u32; 2]);
-                                        }
-                                        let of_row =
-                                            &mut b_counts[box_row * box_cols..][..box_cols];
-                                        if box_aligned {
-                                            let of_box = &mut of_row[(bx * 64) / box_side];
-                                            of_box[0] += (r_mask & active).count_ones();
-                                            of_box[1] += (f_mask & active).count_ones();
-                                        } else {
-                                            let col0 = bx * 64;
-                                            let mut rm = r_mask & active;
-                                            while rm != 0 {
-                                                let bit = rm.trailing_zeros() as usize;
-                                                rm &= rm - 1;
-                                                of_row[(col0 + bit) / box_side][0] += 1;
-                                            }
-                                            let mut fm = f_mask & active;
-                                            while fm != 0 {
-                                                let bit = fm.trailing_zeros() as usize;
-                                                fm &= fm - 1;
-                                                of_row[(col0 + bit) / box_side][1] += 1;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        } else if let Some(bs) = c_st.counter.bs_band(band_idx) {
-                            let p_bs = parent.map(|(p, det)| {
-                                (
-                                    p.bs_band(band_idx).expect("parent bs band"),
-                                    det[band_idx].as_slice(),
-                                )
-                            });
-                            out[t_idx] = bs.over_snapshot_at_frame_band(
-                                p_bs,
-                                self_walker,
-                                parent_walker,
-                                task.ring,
-                                width,
-                                first_row,
-                                rows,
-                                task.place,
-                                None,
-                                None,
-                                bal_src,
-                                task.target_frame,
-                                task.target_wf,
-                            );
-                            if eff_parent_ci.is_none() && n_computed < computed.len() {
-                                computed[n_computed] = ComputedBandTask {
-                                    ci: eff_ci,
-                                    place: task.place,
-                                    ef: None,
-                                    bal_di: task.balance_di,
-                                    bal_only: true,
-                                    t_idx,
-                                };
-                                n_computed += 1;
-                            }
-                            continue;
-                        } else {
-                            out[t_idx] = c_st.counter.over_snapshot_at_frame_band(
-                                parent,
-                                band_idx,
-                                task.ring,
-                                task.place,
-                                None,
-                                None,
-                                bal_src,
-                                task.target_frame,
-                                task.target_wf,
-                            );
-                            if eff_parent_ci.is_none() && n_computed < computed.len() {
-                                computed[n_computed] = ComputedBandTask {
-                                    ci: eff_ci,
-                                    place: task.place,
-                                    ef: None,
-                                    bal_di: task.balance_di,
-                                    bal_only: true,
-                                    t_idx,
-                                };
-                                n_computed += 1;
-                            }
-                            continue;
-                        }
-                        if !b_counts.is_empty() {
-                            out[t_idx] = Some(BatchOverSnap {
-                                area: FlashArea::default(),
-                                first_box_row: fbr,
-                                box_counts: b_counts,
-                                tier: None,
-                            });
-                        }
-                        if eff_parent_ci.is_none() && n_computed < computed.len() {
-                            computed[n_computed] = ComputedBandTask {
-                                ci: eff_ci,
-                                place: task.place,
-                                ef: None,
-                                bal_di: task.balance_di,
-                                bal_only: true,
-                                t_idx,
-                            };
-                            n_computed += 1;
-                        }
-                    } else {
-                        let tier_arg = task.tier.map(|(ft_idx, fast_place, need_since)| {
-                            let strong_ref =
-                                match tier_slots[ft_idx].as_ref().expect("band tier slice") {
-                                    Phase2TierBand::BitSliced(bs_band) => {
-                                        TierStrongRef::BitSliced(bs_band)
-                                    }
-                                    Phase2TierBand::Dense(slots) => TierStrongRef::Dense(slots),
-                                };
-                            (fast_place, strong_ref, need_since)
-                        });
-                        out[t_idx] = if let Some(bs) = c_st.counter.bs_band(band_idx) {
-                            let p_bs = parent.map(|(p, det)| {
-                                (
-                                    p.bs_band(band_idx).expect("parent bs band"),
-                                    det[band_idx].as_slice(),
-                                )
-                            });
-                            bs.over_snapshot_at_frame_band(
-                                p_bs,
-                                self_walker,
-                                parent_walker,
-                                task.ring,
-                                width,
-                                first_row,
-                                rows,
-                                task.place,
-                                task.ef,
-                                tier_arg,
-                                bal_src,
-                                task.target_frame,
-                                task.target_wf,
-                            )
-                        } else {
-                            c_st.counter.over_snapshot_at_frame_band(
-                                parent,
-                                band_idx,
-                                task.ring,
-                                task.place,
-                                task.ef,
-                                tier_arg,
-                                bal_src,
-                                task.target_frame,
-                                task.target_wf,
-                            )
-                        };
-                        if eff_parent_ci.is_none() && n_computed < computed.len() {
-                            computed[n_computed] = ComputedBandTask {
-                                ci: eff_ci,
-                                place: task.place,
-                                ef: task.ef,
-                                bal_di: task.balance_di,
-                                bal_only: false,
-                                t_idx,
-                            };
-                            n_computed += 1;
-                        }
-                    }
-                }
-            }
-            if let Some(ub) = undo_band {
-                for log_f in ub.iter().skip(1) {
-                    for (ft_u8, log) in log_f {
-                        if let Some(Phase2TierBand::Dense(slots)) =
-                            tier_slots[usize::from(*ft_u8)].as_mut()
-                        {
-                            for &(px, _, new_packed) in log {
-                                slots[px as usize - b_px0].0 = new_packed;
-                            }
-                        }
-                    }
-                }
-            }
-            out
-        })
-    };
-    let (band_results_all, bounds_out) = if fs.bounds_jobs.is_empty() {
+    let (band_outs, bounds) = if fs.bounds_jobs.is_empty() {
         (run_bands(), Vec::new())
     } else {
         bands.join(run_bands, run_bounds)
     };
-
-    let mut merged_tasks: Vec<Option<BatchOverSnap>> = vec![None; num_tasks];
-    for band_out in band_results_all {
-        for (t_idx, snap_opt) in band_out.into_iter().enumerate() {
-            if let Some(snap) = snap_opt {
-                merge_over_snap_prealloc(&mut merged_tasks[t_idx], snap, box_cols, total_box_rows);
-            }
-        }
-    }
-    (merged_tasks, bounds_out)
+    let (tasks, _) = fold_fused_band_outs(
+        band_outs,
+        fs.tasks.len(),
+        0,
+        boxes_val.columns(),
+        height.div_ceil(boxes_val.side()),
+    );
+    (tasks, bounds)
 }
 
 /// Checks whether batch `N`'s `fused_snaps` can execute band-locally at the top of batch `N+1`'s
@@ -10310,13 +9783,14 @@ fn can_fuse_snaps_into_p1(
     true
 }
 
-/// Precomputes active-band flags, walker eligibility, and per-frame `bounds_jobs` indices for
-/// band-fused execution of batch `N`'s `fused_snaps` at the top of batch `N+1`'s `p1`.
-fn prepare_fused_snaps_band_plan(
-    ctx: &All6FusedSnapsContext<'_>,
+/// Precomputes active-band flags, walker eligibility, and per-frame indices of the `bounds_jobs`
+/// that run band by band, for [`run_fused_snaps_on_band`].
+fn prepare_fused_snaps_band_plan<'a>(
+    ctx: All6FusedSnapsContext<'a>,
+    bounds_jobs: &[BoundsSnapJob],
     p1_countings: &[&mut super::counting::CountingStage],
     num_bands: usize,
-) -> (Vec<bool>, Vec<bool>, Vec<Vec<usize>>) {
+) -> FusedSnapsBandPlan<'a> {
     let fs = ctx.fs;
     let mut active_band_flags = vec![false; num_bands];
     let mut bounds_by_frame: Vec<Vec<usize>> = (0..ctx.k_prev).map(|_| Vec::new()).collect();
@@ -10347,7 +9821,7 @@ fn prepare_fused_snaps_band_plan(
             }
         }
     }
-    for (j_idx, bjob) in fs.bounds_jobs.iter().enumerate() {
+    for (j_idx, bjob) in bounds_jobs.iter().enumerate() {
         bounds_by_frame[bjob.f].push(j_idx);
         let fbit = 1_u32 << (bjob.f & 31);
         ci_frame_mask[bjob.ci] |= fbit;
@@ -10369,7 +9843,12 @@ fn prepare_fused_snaps_band_plan(
         }
     }
     let ci_use_walker: Vec<bool> = ci_frame_mask.iter().map(|&m| m.count_ones() >= 2).collect();
-    (active_band_flags, ci_use_walker, bounds_by_frame)
+    FusedSnapsBandPlan {
+        ctx,
+        active_band_flags,
+        ci_use_walker,
+        bounds_by_frame,
+    }
 }
 
 /// Computes the exact band-local bounding box of pixels with `> place` runs in
@@ -10514,9 +9993,391 @@ fn bounds_at_frame_bs_band(
     })
 }
 
-/// Runs batch `N`'s historical over-limit, tier, balance, and bounds snapshots on a single band `b`
-/// directly on `&job.counts`, `&job.twin_detached`, and `&mut job.tiers` at the top of batch
-/// `N+1`'s `run_all6_p1_parts` (before `begin_batch_frames_with_undo` mutates band `b`).
+/// What the snapshots of earlier frames read of one counter on one band.
+#[derive(Clone, Copy)]
+struct CountingOnBand<'a> {
+    /// The newest frame recorded at each place of the ring.
+    newest: &'a [FrameNumber],
+    /// The runs, where the counter keeps them in bit slices.
+    bit_slices: Option<&'a crate::flash::counting_bs::BitSlicedBand>,
+    /// One bit per block of a twin that no longer follows its parent.
+    detached: Option<&'a [u64]>,
+    /// The counter of the whole frame, which alone gives access to runs that are not in bit
+    /// slices. `None` during batch `N+1`, which only takes snapshots of bit slices.
+    stage: Option<&'a super::counting::CountingStage>,
+}
+
+impl<'a> CountingOnBand<'a> {
+    fn of_stage(stage: &'a super::counting::CountingStage, band_idx: usize) -> Self {
+        Self {
+            newest: stage.counter.newest_on_band(band_idx),
+            bit_slices: stage.counter.bs_band(band_idx),
+            detached: stage.twin_detached.get(band_idx).map(Vec::as_slice),
+            stage: Some(stage),
+        }
+    }
+
+    fn of_ring(ring: &'a BandRing<'_>, detached: Option<&'a [u64]>) -> Self {
+        Self {
+            newest: ring.newest_of_bit_slices(),
+            bit_slices: ring.bs_ref(),
+            detached,
+            stage: None,
+        }
+    }
+
+    /// Whether a pixel of the band can have more than `place` runs since `window_from`.
+    fn may_count(&self, place: usize, window_from: FrameNumber) -> bool {
+        self.newest.get(place).copied().unwrap_or(0) >= window_from
+    }
+}
+
+/// How strong the runs of one tier are on one band. The dense form is mutable, because the
+/// snapshots take back what the batch wrote, frame by frame, and write it again at the end.
+enum StrongOnBand<'a> {
+    BitSliced(&'a BitSlicedStrengthBand),
+    Dense(&'a mut [crate::flash::tier::StrengthSlot]),
+}
+
+impl<'a> StrongOnBand<'a> {
+    fn of_tier(tier: &'a mut All6TierBand<'_>) -> Self {
+        match tier {
+            All6TierBand::BitSliced(bs_band, _) => Self::BitSliced(bs_band),
+            All6TierBand::Dense((slots, _, _)) => Self::Dense(slots),
+        }
+    }
+
+    fn as_strong_ref(&self) -> TierStrongRef<'_> {
+        match self {
+            Self::BitSliced(bs_band) => TierStrongRef::BitSliced(bs_band),
+            Self::Dense(slots) => TierStrongRef::Dense(slots),
+        }
+    }
+}
+
+/// The counter that a snapshot reads on one band, with its parent where it is a twin that no
+/// longer follows it everywhere.
+#[derive(Clone, Copy)]
+struct SnapSource<'a> {
+    ci: usize,
+    own: CountingOnBand<'a>,
+    parent: Option<(usize, CountingOnBand<'a>)>,
+}
+
+impl<'a> SnapSource<'a> {
+    fn detached(&self) -> &'a [u64] {
+        self.own.detached.expect("a twin has detached blocks")
+    }
+
+    /// The parent's bit slices and the blocks that do not follow them.
+    fn parent_bit_slices(
+        &self,
+    ) -> Option<(&'a crate::flash::counting_bs::BitSlicedBand, &'a [u64])> {
+        self.parent.map(|(_, parent)| {
+            (
+                parent.bit_slices.expect("parent bit-sliced band"),
+                self.detached(),
+            )
+        })
+    }
+}
+
+/// The counters of one band while the snapshots go back frame by frame.
+struct SnapCountings<'a> {
+    ci_to_p1: &'a [Option<usize>],
+    ci_use_walker: &'a [bool],
+    countings: Vec<CountingOnBand<'a>>,
+    /// Whether every block of a twin still follows its parent, once asked.
+    attached: Vec<Option<bool>>,
+    walkers: Vec<Option<crate::flash::counting_bs::BandCntWalker<'a>>>,
+}
+
+impl<'a> SnapCountings<'a> {
+    fn new(plan: &'a FusedSnapsBandPlan<'_>, countings: Vec<CountingOnBand<'a>>) -> Self {
+        Self {
+            ci_to_p1: plan.ctx.ci_to_p1,
+            ci_use_walker: &plan.ci_use_walker,
+            attached: vec![None; countings.len()],
+            countings,
+            walkers: plan.ctx.ci_to_p1.iter().map(|_| None).collect(),
+        }
+    }
+
+    /// The counter to read for `ci`, or `None` where no pixel of the band can have more than
+    /// `place` runs in the window. A twin that follows its parent everywhere is read from it.
+    fn source(
+        &mut self,
+        ci: usize,
+        parent_ci: Option<usize>,
+        place: usize,
+        window_from: FrameNumber,
+    ) -> Option<SnapSource<'a>> {
+        let p1 = self.ci_to_p1[ci].expect("counting in p1_countings");
+        let own = self.countings[p1];
+        let parent = parent_ci.map(|pi| {
+            let parent_p1 = self.ci_to_p1[pi].expect("parent counting in p1_countings");
+            (pi, self.countings[parent_p1])
+        });
+        let mut source = SnapSource { ci, own, parent };
+        if let Some((pi, parent)) = parent
+            && *self.attached[p1]
+                .get_or_insert_with(|| source.detached().iter().all(|&word| word == 0))
+        {
+            source = SnapSource {
+                ci: pi,
+                own: parent,
+                parent: None,
+            };
+        }
+        (source.own.may_count(place, window_from)
+            || source
+                .parent
+                .is_some_and(|(_, parent)| parent.may_count(place, window_from)))
+        .then_some(source)
+    }
+
+    /// Steps the running counts of a source back to one frame, for the counters that more than
+    /// one frame reads.
+    fn step_to(&mut self, source: &SnapSource<'a>, frame: FrameNumber, window_from: FrameNumber) {
+        for (ci, counting) in core::iter::once((source.ci, source.own)).chain(source.parent) {
+            if self.ci_use_walker[ci]
+                && let Some(bs) = counting.bit_slices
+            {
+                self.walkers[ci]
+                    .get_or_insert_with(|| crate::flash::counting_bs::BandCntWalker::new(bs))
+                    .step_to(frame, window_from);
+            }
+        }
+    }
+
+    fn walkers_of(
+        &self,
+        source: &SnapSource<'a>,
+    ) -> [Option<&crate::flash::counting_bs::BandCntWalker<'a>>; 2] {
+        [
+            self.walkers[source.ci].as_ref(),
+            source.parent.and_then(|(pi, _)| self.walkers[pi].as_ref()),
+        ]
+    }
+}
+
+/// The transitions of one block, added to the boxes of its row.
+#[inline]
+fn add_block_to_boxes(
+    of_row: &mut [[u32; 2]],
+    first_col: usize,
+    box_side: usize,
+    box_aligned: bool,
+    rise_and_fall: [u64; 2],
+) {
+    if box_aligned {
+        let of_box = &mut of_row[first_col / box_side];
+        for (count, mask) in of_box.iter_mut().zip(rise_and_fall) {
+            *count += mask.count_ones();
+        }
+        return;
+    }
+    for (direction, mut mask) in rise_and_fall.into_iter().enumerate() {
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            of_row[(first_col + bit) / box_side][direction] += 1;
+        }
+    }
+}
+
+/// Counts the transitions of each box of one band on the pixels with enough runs, for a counter
+/// in bit slices, whose frames are a multiple of 64 pixels wide. `None` where no such pixel has
+/// a transition.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one hot loop over the marked blocks and one over all blocks, on the same counts"
+)]
+fn balance_boxes_on_band(
+    first_row: usize,
+    rows: usize,
+    width: usize,
+    (boxes_val, rise_b, fall_b): (crate::flash::balance::Boxes, &[u64], &[u64]),
+    task: &FusedSnapTask,
+    own_bs: &crate::flash::counting_bs::BitSlicedBand,
+    source: &SnapSource<'_>,
+    [self_walker, parent_walker]: [Option<&crate::flash::counting_bs::BandCntWalker<'_>>; 2],
+) -> Option<BatchOverSnap> {
+    use crate::flash::counting_bs::{BandCntWalker, cnt_ge_mask};
+
+    let box_side = boxes_val.side();
+    let box_cols = boxes_val.columns();
+    let box_aligned = box_side.is_multiple_of(64);
+    let blocks_per_row = width / 64;
+    let first_box_row = first_row / box_side;
+    let b_rows = (first_row + rows).div_ceil(box_side) - first_box_row;
+    let thresh = task.place + 1;
+    let self_cnt = self_walker.map(BandCntWalker::cnt);
+    let parent_cnt = parent_walker.map(BandCntWalker::cnt);
+
+    let mut box_counts: Vec<[u32; 2]> = Vec::new();
+    let mut add = |row: usize, bx: usize, active: u64, r_mask: u64, f_mask: u64| {
+        if active == 0 {
+            return;
+        }
+        if box_counts.is_empty() {
+            box_counts.resize(box_cols * b_rows, [0_u32; 2]);
+        }
+        let box_row = (first_row + row) / box_side - first_box_row;
+        add_block_to_boxes(
+            &mut box_counts[box_row * box_cols..][..box_cols],
+            bx * 64,
+            box_side,
+            box_aligned,
+            [r_mask & active, f_mask & active],
+        );
+    };
+
+    let self_ge4 = if source.parent.is_none() && thresh >= 4 {
+        self_walker.and_then(BandCntWalker::blk_ge4)
+    } else {
+        None
+    };
+    if let (Some(sc), Some(ge4)) = (self_cnt, self_ge4) {
+        let max_blk = rows * blocks_per_row;
+        let mut row = 0_usize;
+        let mut row_end = blocks_per_row;
+        for (bw, &word) in ge4[..max_blk.div_ceil(64)].iter().enumerate() {
+            let mut m = word;
+            while m != 0 {
+                let blk = (bw << 6) + m.trailing_zeros() as usize;
+                m &= m - 1;
+                if blk >= max_blk {
+                    break;
+                }
+                while blk >= row_end {
+                    row += 1;
+                    row_end += blocks_per_row;
+                }
+                let (r_mask, f_mask) = (rise_b[blk], fall_b[blk]);
+                let cand = r_mask | f_mask;
+                if cand != 0 {
+                    let bx = blk + blocks_per_row - row_end;
+                    add(
+                        row,
+                        bx,
+                        cnt_ge_mask(&sc[blk], thresh) & cand,
+                        r_mask,
+                        f_mask,
+                    );
+                }
+            }
+        }
+    } else {
+        // Without running counts for every counter it reads, the band goes back in one step.
+        let has_counts = self_cnt.is_some() && (source.parent.is_none() || parent_cnt.is_some());
+        let delta_plan = |bs: &crate::flash::counting_bs::BitSlicedBand| {
+            (!has_counts).then(|| bs.build_delta_plan(task.target_frame, task.target_wf))
+        };
+        let own = (own_bs, self_cnt, delta_plan(own_bs));
+        let parent = source
+            .parent_bit_slices()
+            .map(|(bs, det)| ((bs, parent_cnt, delta_plan(bs)), det));
+        for row in 0..rows {
+            for bx in 0..blocks_per_row {
+                let blk = row * blocks_per_row + bx;
+                let (r_mask, f_mask) = (rise_b[blk], fall_b[blk]);
+                let cand = r_mask | f_mask;
+                if cand == 0 {
+                    continue;
+                }
+                let (bs, cnt, plan) = match &parent {
+                    Some((parent, det)) if (det[blk >> 6] >> (blk & 63)) & 1 == 0 => parent,
+                    _ => &own,
+                };
+                let active = match plan {
+                    Some(plan) => bs.active_mask_with_plan(blk, plan, thresh),
+                    None => cnt_ge_mask(&cnt.expect("running counts")[blk], thresh),
+                } & cand;
+                add(row, bx, active, r_mask, f_mask);
+            }
+        }
+    }
+    (!box_counts.is_empty()).then(|| BatchOverSnap {
+        area: FlashArea::default(),
+        first_box_row,
+        box_counts,
+        tier: None,
+    })
+}
+
+/// A snapshot this band already took for a frame, which a later task of the frame may reuse.
+#[derive(Clone, Copy, Default)]
+struct ComputedBandTask {
+    ci: usize,
+    place: usize,
+    ef: Option<u32>,
+    bal_di: Option<usize>,
+    bal_only: bool,
+    t_idx: usize,
+}
+
+/// Takes the snapshot of `task` from an earlier one of the same counter and place, and returns
+/// whether one holds all of it. The band can also have nothing to show for both.
+fn reuse_computed_snap(
+    t_idx: usize,
+    task: &FusedSnapTask,
+    ci: usize,
+    computed: &[ComputedBandTask],
+    out: &mut [Option<BatchOverSnap>],
+) -> bool {
+    for prev in computed
+        .iter()
+        .filter(|prev| prev.ci == ci && prev.place == task.place)
+    {
+        let prev_snap = out[prev.t_idx].as_ref();
+        if !prev.bal_only && prev_snap.is_none() {
+            return true;
+        }
+        if task.balance_only {
+            if prev.bal_di == task.balance_di && task.balance_di.is_some() {
+                out[t_idx] = prev_snap
+                    .filter(|snap| !snap.box_counts.is_empty())
+                    .map(|snap| BatchOverSnap {
+                        area: FlashArea::default(),
+                        first_box_row: snap.first_box_row,
+                        box_counts: snap.box_counts.clone(),
+                        tier: None,
+                    });
+                return true;
+            }
+        } else if let Some(snap) = prev_snap.filter(|_| !prev.bal_only)
+            && task.tier.is_none()
+            && (task.ef.is_none() || task.ef == prev.ef)
+            && (task.balance_di.is_none() || task.balance_di == prev.bal_di)
+        {
+            let mut area = snap.area;
+            if task.ef.is_none() {
+                area.under[2] = area.under[0];
+                area.under[3] = area.under[1];
+            }
+            let (first_box_row, box_counts) = if task.balance_di.is_some() {
+                (snap.first_box_row, snap.box_counts.clone())
+            } else {
+                (0, Vec::new())
+            };
+            out[t_idx] = Some(BatchOverSnap {
+                area,
+                first_box_row,
+                box_counts,
+                tier: None,
+            });
+            return true;
+        }
+    }
+    false
+}
+
+/// Runs batch `N`'s historical over-limit, tier, balance, and bounds snapshots on a single band,
+/// from its newest frame back to its oldest. Leaves the tiers as it found them.
+///
+/// It runs at the top of batch `N+1`'s `run_all6_p1_parts`, before `begin_batch_frames_with_undo`
+/// mutates the band, or for all bands at once in [`run_all6_fused_snaps`].
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -10527,52 +10388,29 @@ fn run_fused_snaps_on_band(
     first_row: usize,
     rows: usize,
     width: usize,
-    band_pixels: usize,
     boxes_val: crate::flash::balance::Boxes,
     fp: &FusedSnapsBandPlan<'_>,
-    counts: &[BandRing<'_>],
-    twin_detached: &[Option<&mut [u64]>],
-    tiers: &mut [All6TierBand<'_>],
+    countings: Vec<CountingOnBand<'_>>,
+    strong: &mut [Option<StrongOnBand<'_>>],
 ) -> All6BandFusedOut {
-    #[derive(Clone, Copy, Default)]
-    struct ComputedBandTask {
-        ci: usize,
-        place: usize,
-        ef: Option<u32>,
-        bal_di: Option<usize>,
-        bal_only: bool,
-        t_idx: usize,
-    }
+    let ctx = fp.ctx;
+    let fs = ctx.fs;
+    let k_prev = ctx.k_prev;
+    let first_px = first_row * width;
 
-    let fs = fp.fs;
-    let k_prev = fp.k_prev;
-    let num_tasks = fs.tasks.len();
-    let num_bounds = fs.bounds_jobs.len();
-    let b_px0 = band_idx * band_pixels;
-    let box_cols = boxes_val.columns();
-    let box_side = boxes_val.side();
-    let words_per_row = width / 64;
-    let blocks_per_row = width / 64;
-    let box_aligned = box_side.is_multiple_of(64);
-    let wcag_di = fs.wcag_di;
-
-    let mut out: Vec<Option<BatchOverSnap>> = vec![None; num_tasks];
-    let mut bounds_out: Vec<Option<Bounds>> = vec![None; num_bounds];
+    let mut out: Vec<Option<BatchOverSnap>> = vec![None; fs.tasks.len()];
+    let mut bounds_out: Vec<Option<Bounds>> = vec![None; fs.bounds_jobs.len()];
     let undo_band = fs.band_tier_undo.get(band_idx);
-    let mut walkers: Vec<Option<crate::flash::counting_bs::BandCntWalker<'_>>> =
-        (0..fp.ci_to_p1.len()).map(|_| None).collect();
-    let mut band_attached_cache: [Option<bool>; 12] = [None; 12];
+    let mut countings = SnapCountings::new(fp, countings);
 
     for f in (0..k_prev).rev() {
         if f + 1 < k_prev
             && let Some(ub) = undo_band
         {
             for (ft_u8, log) in &ub[f + 1] {
-                if let Some(next_ft) = fp.ft_prev_to_next[usize::from(*ft_u8)]
-                    && let All6TierBand::Dense((slots, _, _)) = &mut tiers[next_ft]
-                {
+                if let Some(StrongOnBand::Dense(slots)) = &mut strong[usize::from(*ft_u8)] {
                     for &(px, old_packed, _) in log.iter().rev() {
-                        slots[px as usize - b_px0].0 = old_packed;
+                        slots[px as usize - first_px].0 = old_packed;
                     }
                 }
             }
@@ -10582,393 +10420,103 @@ fn run_fused_snaps_on_band(
 
         for &t_idx in &fs.tasks_by_frame[f] {
             let task = &fs.tasks[t_idx];
-            let raw_p1 = fp.ci_to_p1[task.ci].expect("task counting in p1_countings");
-            let band_attached = if task.parent_ci.is_some() {
-                *band_attached_cache[raw_p1].get_or_insert_with(|| {
-                    twin_detached[raw_p1]
-                        .as_deref()
-                        .expect("twin_detached slice")
-                        .iter()
-                        .all(|&w| w == 0)
-                })
-            } else {
-                false
-            };
-            let (eff_ci, eff_parent_ci) = if band_attached {
-                (task.parent_ci.expect("attached implies parent"), None)
-            } else {
-                (task.ci, task.parent_ci)
-            };
-            let eff_p1 = fp.ci_to_p1[eff_ci].expect("effective counting in p1_countings");
-            let eff_parent_p1 =
-                eff_parent_ci.map(|pi| fp.ci_to_p1[pi].expect("parent counting in p1_countings"));
-            let self_ok = counts[eff_p1].max_newest_at(task.place) >= task.target_wf;
-            let parent_ok = eff_parent_p1
-                .is_some_and(|pp| counts[pp].max_newest_at(task.place) >= task.target_wf);
-            if !self_ok && !parent_ok {
+            let Some(source) =
+                countings.source(task.ci, task.parent_ci, task.place, task.target_wf)
+            else {
                 continue;
-            }
+            };
             let bal_src = task.balance_di.and_then(|di| {
-                let opt = if di == wcag_di {
-                    fp.wcag_packed_ref[f].get(band_idx).and_then(Option::as_ref)
+                let of_bands = if di == fs.wcag_di {
+                    &ctx.wcag_packed_ref[f]
                 } else {
-                    fp.reduced_ref[f].packed_last_lum_all[di]
-                        .get(band_idx)
-                        .and_then(Option::as_ref)
+                    &ctx.reduced_ref[f].packed_last_lum_all[di]
                 };
-                opt.map(|(r, fl)| (boxes_val, r.as_slice(), fl.as_slice()))
+                let (rise, fall) = of_bands.get(band_idx)?.as_ref()?;
+                Some((boxes_val, rise.as_slice(), fall.as_slice()))
             });
             if task.balance_only && bal_src.is_none() {
                 continue;
             }
-            if eff_parent_ci.is_none() {
-                let mut reused = false;
-                for &prev in &computed[..n_computed] {
-                    if prev.ci != eff_ci || prev.place != task.place {
-                        continue;
-                    }
-                    if task.balance_only {
-                        if !prev.bal_only && out[prev.t_idx].is_none() {
-                            reused = true;
-                            break;
-                        }
-                        if prev.bal_di == task.balance_di && task.balance_di.is_some() {
-                            if let Some(prev_snap) = out[prev.t_idx].as_ref()
-                                && !prev_snap.box_counts.is_empty()
-                            {
-                                out[t_idx] = Some(BatchOverSnap {
-                                    area: FlashArea::default(),
-                                    first_box_row: prev_snap.first_box_row,
-                                    box_counts: prev_snap.box_counts.clone(),
-                                    tier: None,
-                                });
-                            }
-                            reused = true;
-                            break;
-                        }
-                    } else if !prev.bal_only {
-                        let Some(prev_snap) = out[prev.t_idx].as_ref() else {
-                            reused = true;
-                            break;
-                        };
-                        if task.tier.is_none()
-                            && (task.ef.is_none() || task.ef == prev.ef)
-                            && (task.balance_di.is_none() || task.balance_di == prev.bal_di)
-                        {
-                            let mut area = prev_snap.area;
-                            if task.ef.is_none() {
-                                area.under[2] = area.under[0];
-                                area.under[3] = area.under[1];
-                            }
-                            let (first_box_row, box_counts) = if task.balance_di.is_some() {
-                                (prev_snap.first_box_row, prev_snap.box_counts.clone())
-                            } else {
-                                (0, Vec::new())
-                            };
-                            out[t_idx] = Some(BatchOverSnap {
-                                area,
-                                first_box_row,
-                                box_counts,
-                                tier: None,
-                            });
-                            reused = true;
-                            break;
-                        }
-                    }
-                }
-                if reused {
-                    continue;
-                }
-            }
-            let bs = counts[eff_p1].bs_ref().expect("bitsliced band");
-            let p_bs = eff_parent_p1.map(|pp| {
-                (
-                    counts[pp].bs_ref().expect("parent bitsliced band"),
-                    twin_detached[raw_p1]
-                        .as_deref()
-                        .expect("twin_detached slice"),
-                )
-            });
-            if fp.ci_use_walker[eff_ci] {
-                let w = walkers[eff_ci]
-                    .get_or_insert_with(|| crate::flash::counting_bs::BandCntWalker::new(bs));
-                w.step_to(task.target_frame, task.target_wf);
-            }
-            if let Some(pi) = eff_parent_ci
-                && fp.ci_use_walker[pi]
+            if source.parent.is_none()
+                && reuse_computed_snap(t_idx, task, source.ci, &computed[..n_computed], &mut out)
             {
-                let w = walkers[pi].get_or_insert_with(|| {
-                    crate::flash::counting_bs::BandCntWalker::new(p_bs.expect("parent bs").0)
-                });
-                w.step_to(task.target_frame, task.target_wf);
+                continue;
             }
-            let self_walker = walkers[eff_ci].as_ref();
-            let parent_walker = eff_parent_ci.and_then(|pi| walkers[pi].as_ref());
-            let self_cnt = self_walker.map(crate::flash::counting_bs::BandCntWalker::cnt);
-            let parent_cnt = parent_walker.map(crate::flash::counting_bs::BandCntWalker::cnt);
-
-            if task.balance_only {
-                let (_, rise_b, fall_b) = bal_src.expect("checked Some");
-                let fbr = first_row / box_side;
-                let b_rows = (first_row + rows).div_ceil(box_side) - fbr;
-                let b_len = box_cols * b_rows;
-                let mut b_counts: Vec<[u32; 2]> = Vec::new();
-                let thresh = task.place + 1;
-                let use_fast_cnt = self_cnt.is_some() && (p_bs.is_none() || parent_cnt.is_some());
-                let self_ge4 = if p_bs.is_none() && thresh >= 4 {
-                    self_walker.and_then(crate::flash::counting_bs::BandCntWalker::blk_ge4)
-                } else {
-                    None
-                };
-                if let (Some(sc), Some(ge4)) = (self_cnt, self_ge4) {
-                    let bmp_words = (rows * blocks_per_row).div_ceil(64);
-                    let max_blk = rows * blocks_per_row;
-                    let mut row = 0_usize;
-                    let mut row_start = 0_usize;
-                    let mut row_end = blocks_per_row;
-                    for (bw, &word) in ge4[..bmp_words].iter().enumerate() {
-                        let mut m = word;
-                        while m != 0 {
-                            let bit = m.trailing_zeros() as usize;
-                            m &= m - 1;
-                            let blk = (bw << 6) + bit;
-                            if blk >= max_blk {
-                                break;
-                            }
-                            while blk >= row_end {
-                                row += 1;
-                                row_start = row_end;
-                                row_end += blocks_per_row;
-                            }
-                            let bx = blk - row_start;
-                            let w_idx = row * words_per_row + bx;
-                            let r_mask = rise_b[w_idx];
-                            let f_mask = fall_b[w_idx];
-                            let cand = r_mask | f_mask;
-                            if cand == 0 {
-                                continue;
-                            }
-                            let active =
-                                crate::flash::counting_bs::cnt_ge_mask(&sc[blk], thresh) & cand;
-                            if active == 0 {
-                                continue;
-                            }
-                            if b_counts.is_empty() {
-                                b_counts.resize(b_len, [0_u32; 2]);
-                            }
-                            let box_row = (first_row + row) / box_side - fbr;
-                            let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
-                            if box_aligned {
-                                let of_box = &mut of_row[(bx * 64) / box_side];
-                                of_box[0] += (r_mask & active).count_ones();
-                                of_box[1] += (f_mask & active).count_ones();
-                            } else {
-                                let col0 = bx * 64;
-                                let mut rm = r_mask & active;
-                                while rm != 0 {
-                                    let b = rm.trailing_zeros() as usize;
-                                    rm &= rm - 1;
-                                    of_row[(col0 + b) / box_side][0] += 1;
-                                }
-                                let mut fm = f_mask & active;
-                                while fm != 0 {
-                                    let b = fm.trailing_zeros() as usize;
-                                    fm &= fm - 1;
-                                    of_row[(col0 + b) / box_side][1] += 1;
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    let self_dp = (!use_fast_cnt)
-                        .then(|| bs.build_delta_plan(task.target_frame, task.target_wf));
-                    let parent_dp = (!use_fast_cnt)
-                        .then(|| {
-                            p_bs.map(|(p, _)| p.build_delta_plan(task.target_frame, task.target_wf))
-                        })
-                        .flatten();
-                    let det_band = p_bs.map(|(_, det)| det);
-                    for row in 0..rows {
-                        let box_row = (first_row + row) / box_side - fbr;
-                        let w_base = row * words_per_row;
-                        let r_blk_base = row * blocks_per_row;
-                        for bx in 0..blocks_per_row {
-                            let r_mask = rise_b[w_base + bx];
-                            let f_mask = fall_b[w_base + bx];
-                            let cand = r_mask | f_mask;
-                            if cand == 0 {
-                                continue;
-                            }
-                            let blk = r_blk_base + bx;
-                            let use_p =
-                                det_band.is_some_and(|det| (det[blk >> 6] >> (blk & 63)) & 1 == 0);
-                            let active = if use_fast_cnt {
-                                let c = if use_p {
-                                    &parent_cnt.expect("parent cnt")[blk]
-                                } else {
-                                    &self_cnt.expect("self cnt")[blk]
-                                };
-                                crate::flash::counting_bs::cnt_ge_mask(c, thresh) & cand
-                            } else if use_p {
-                                p_bs.expect("parent bs").0.active_mask_with_plan(
-                                    blk,
-                                    parent_dp.as_ref().expect("parent delta plan"),
-                                    thresh,
-                                ) & cand
-                            } else {
-                                bs.active_mask_with_plan(
-                                    blk,
-                                    self_dp.as_ref().expect("self delta plan"),
-                                    thresh,
-                                ) & cand
-                            };
-                            if active == 0 {
-                                continue;
-                            }
-                            if b_counts.is_empty() {
-                                b_counts.resize(b_len, [0_u32; 2]);
-                            }
-                            let of_row = &mut b_counts[box_row * box_cols..][..box_cols];
-                            if box_aligned {
-                                let of_box = &mut of_row[(bx * 64) / box_side];
-                                of_box[0] += (r_mask & active).count_ones();
-                                of_box[1] += (f_mask & active).count_ones();
-                            } else {
-                                let col0 = bx * 64;
-                                let mut rm = r_mask & active;
-                                while rm != 0 {
-                                    let bit = rm.trailing_zeros() as usize;
-                                    rm &= rm - 1;
-                                    of_row[(col0 + bit) / box_side][0] += 1;
-                                }
-                                let mut fm = f_mask & active;
-                                while fm != 0 {
-                                    let bit = fm.trailing_zeros() as usize;
-                                    fm &= fm - 1;
-                                    of_row[(col0 + bit) / box_side][1] += 1;
-                                }
-                            }
-                        }
-                    }
-                }
-                if !b_counts.is_empty() {
-                    out[t_idx] = Some(BatchOverSnap {
-                        area: FlashArea::default(),
-                        first_box_row: fbr,
-                        box_counts: b_counts,
-                        tier: None,
-                    });
-                }
-                if eff_parent_ci.is_none() && n_computed < computed.len() {
-                    computed[n_computed] = ComputedBandTask {
-                        ci: eff_ci,
-                        place: task.place,
-                        ef: None,
-                        bal_di: task.balance_di,
-                        bal_only: true,
-                        t_idx,
-                    };
-                    n_computed += 1;
-                }
+            countings.step_to(&source, task.target_frame, task.target_wf);
+            let walkers = countings.walkers_of(&source);
+            out[t_idx] = if task.balance_only
+                && let Some(bal_src) = bal_src
+                && let Some(bs) = source.own.bit_slices
+            {
+                balance_boxes_on_band(first_row, rows, width, bal_src, task, bs, &source, walkers)
             } else {
                 let tier_arg = task.tier.map(|(ft_idx, fast_place, need_since)| {
-                    let next_ft = fp.ft_prev_to_next[ft_idx].expect("mapped tier index");
-                    let strong_ref = match &tiers[next_ft] {
-                        All6TierBand::BitSliced(bs_band, _) => TierStrongRef::BitSliced(bs_band),
-                        All6TierBand::Dense((slots, _, _)) => TierStrongRef::Dense(slots),
-                    };
-                    (fast_place, strong_ref, need_since)
+                    let of_tier = strong[ft_idx].as_ref().expect("band tier slice");
+                    (fast_place, of_tier.as_strong_ref(), need_since)
                 });
-                out[t_idx] = bs.over_snapshot_at_frame_band(
-                    p_bs,
-                    self_walker,
-                    parent_walker,
-                    task.ring,
-                    width,
-                    first_row,
-                    rows,
-                    task.place,
-                    task.ef,
-                    tier_arg,
-                    bal_src,
-                    task.target_frame,
-                    task.target_wf,
-                );
-                if eff_parent_ci.is_none() && n_computed < computed.len() {
-                    computed[n_computed] = ComputedBandTask {
-                        ci: eff_ci,
-                        place: task.place,
-                        ef: task.ef,
-                        bal_di: task.balance_di,
-                        bal_only: false,
-                        t_idx,
-                    };
-                    n_computed += 1;
+                if let Some(bs) = source.own.bit_slices {
+                    bs.over_snapshot_at_frame_band(
+                        source.parent_bit_slices(),
+                        walkers[0],
+                        walkers[1],
+                        task.ring,
+                        width,
+                        first_row,
+                        rows,
+                        task.place,
+                        task.ef,
+                        tier_arg,
+                        bal_src,
+                        task.target_frame,
+                        task.target_wf,
+                    )
+                } else {
+                    let stage = source.own.stage.expect("runs outside bit slices");
+                    let parent = source.parent.map(|(_, parent)| {
+                        let of_parent = parent.stage.expect("runs outside bit slices");
+                        (&of_parent.counter, stage.twin_detached.as_slice())
+                    });
+                    stage.counter.over_snapshot_at_frame_band(
+                        parent,
+                        band_idx,
+                        task.ring,
+                        task.place,
+                        task.ef,
+                        tier_arg,
+                        bal_src,
+                        task.target_frame,
+                        task.target_wf,
+                    )
                 }
+            };
+            if source.parent.is_none() && n_computed < computed.len() {
+                computed[n_computed] = ComputedBandTask {
+                    ci: source.ci,
+                    place: task.place,
+                    ef: task.ef,
+                    bal_di: task.balance_di,
+                    bal_only: task.balance_only,
+                    t_idx,
+                };
+                n_computed += 1;
             }
         }
 
-        // Band-local bounds jobs for frame `f`, reusing the exact same `BandCntWalker`s and
-        // `band_attached_cache` already warmed above.
+        // The bounds of the frame, from the counts already stepped to it above.
         for &j_idx in &fp.bounds_by_frame[f] {
             let bjob = &fs.bounds_jobs[j_idx];
-            let raw_p1 = fp.ci_to_p1[bjob.ci].expect("bounds counting in p1_countings");
-            let band_attached = if bjob.parent_ci.is_some() {
-                *band_attached_cache[raw_p1].get_or_insert_with(|| {
-                    twin_detached[raw_p1]
-                        .as_deref()
-                        .expect("twin_detached slice")
-                        .iter()
-                        .all(|&w| w == 0)
-                })
-            } else {
-                false
-            };
-            let (eff_ci, eff_parent_ci) = if band_attached {
-                (bjob.parent_ci.expect("attached implies parent"), None)
-            } else {
-                (bjob.ci, bjob.parent_ci)
-            };
-            let eff_p1 = fp.ci_to_p1[eff_ci].expect("effective counting in p1_countings");
-            let eff_parent_p1 =
-                eff_parent_ci.map(|pi| fp.ci_to_p1[pi].expect("parent counting in p1_countings"));
-            let self_ok = counts[eff_p1].max_newest_at(bjob.place) >= bjob.target_wf;
-            let parent_ok = eff_parent_p1
-                .is_some_and(|pp| counts[pp].max_newest_at(bjob.place) >= bjob.target_wf);
-            if !self_ok && !parent_ok {
+            let Some(source) =
+                countings.source(bjob.ci, bjob.parent_ci, bjob.place, bjob.target_wf)
+            else {
                 continue;
-            }
-            let bs = counts[eff_p1].bs_ref().expect("bitsliced band");
-            let p_bs = eff_parent_p1.map(|pp| {
-                (
-                    counts[pp].bs_ref().expect("parent bitsliced band"),
-                    twin_detached[raw_p1]
-                        .as_deref()
-                        .expect("twin_detached slice"),
-                )
-            });
-            if fp.ci_use_walker[eff_ci] {
-                let w = walkers[eff_ci]
-                    .get_or_insert_with(|| crate::flash::counting_bs::BandCntWalker::new(bs));
-                w.step_to(bjob.target_frame, bjob.target_wf);
-            }
-            if let Some(pi) = eff_parent_ci
-                && fp.ci_use_walker[pi]
-            {
-                let w = walkers[pi].get_or_insert_with(|| {
-                    crate::flash::counting_bs::BandCntWalker::new(p_bs.expect("parent bs").0)
-                });
-                w.step_to(bjob.target_frame, bjob.target_wf);
-            }
-            let self_cnt = walkers[eff_ci]
-                .as_ref()
-                .map(crate::flash::counting_bs::BandCntWalker::cnt);
-            let parent_cnt = eff_parent_ci
-                .and_then(|pi| walkers[pi].as_ref())
-                .map(crate::flash::counting_bs::BandCntWalker::cnt);
+            };
+            countings.step_to(&source, bjob.target_frame, bjob.target_wf);
+            let [self_cnt, parent_cnt] = countings
+                .walkers_of(&source)
+                .map(|walker| walker.map(crate::flash::counting_bs::BandCntWalker::cnt));
             bounds_out[j_idx] = bounds_at_frame_bs_band(
-                bs,
-                p_bs,
+                source.own.bit_slices.expect("bitsliced band"),
+                source.parent_bit_slices(),
                 self_cnt,
                 parent_cnt,
                 width,
@@ -10982,14 +10530,10 @@ fn run_fused_snaps_on_band(
     }
 
     if let Some(ub) = undo_band {
-        for log_f in ub.iter().skip(1) {
-            for (ft_u8, log) in log_f {
-                if let Some(next_ft) = fp.ft_prev_to_next[usize::from(*ft_u8)]
-                    && let All6TierBand::Dense((slots, _, _)) = &mut tiers[next_ft]
-                {
-                    for &(px, _, new_packed) in log {
-                        slots[px as usize - b_px0].0 = new_packed;
-                    }
+        for (ft_u8, log) in ub.iter().skip(1).flatten() {
+            if let Some(StrongOnBand::Dense(slots)) = &mut strong[usize::from(*ft_u8)] {
+                for &(px, _, new_packed) in log {
+                    slots[px as usize - first_px].0 = new_packed;
                 }
             }
         }
@@ -12972,6 +12516,46 @@ mod tests {
         }
     }
 
+    fn whole_batch(
+        frames: &[Frame],
+        next: Option<Timestamp>,
+    ) -> Vec<(Arc<Frame>, Option<Timestamp>)> {
+        frames
+            .iter()
+            .enumerate()
+            .map(|(i, frame)| {
+                let after = frames.get(i + 1).map(Frame::timestamp).or(next);
+                (Arc::new(frame.clone()), after)
+            })
+            .collect()
+    }
+
+    /// Analyses three frames one by one and the next 20 as a batch, up to where the snapshots
+    /// of its earlier frames are due.
+    fn prepared_first_batch(
+        format: FrameFormat,
+        frames: &[Frame],
+    ) -> (Analyzer, super::All6PreparedP1b) {
+        let mut analyzer =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
+        let width = usize::try_from(format.width).expect("width fits usize");
+        analyzer.bands =
+            Arc::new(Bands::with_threads(width, NonZeroUsize::new(4).unwrap()).unwrap());
+        analyzer.measure_part(MeasurementPass::FlashAndBounds);
+        analyzer.enable_async_pattern_bounds(2);
+        analyzer.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
+        for frame in &frames[..3] {
+            analyzer.push(frame).expect("opening frame");
+        }
+        let batch = whole_batch(&frames[3..23], Some(frames[23].timestamp()));
+        let plan = analyzer
+            .plan_all6_batch(&batch)
+            .expect("the first batch must plan on All-6");
+        let raw = analyzer.run_all6_p1(&batch, plan);
+        let prepared = analyzer.prepare_all6_p1b(raw);
+        (analyzer, prepared)
+    }
+
     fn run_direct_and_parallel(
         format: FrameFormat,
         frames: &[Frame],
@@ -13844,6 +13428,302 @@ mod tests {
         );
     }
 
+    /// Every snapshot of an earlier frame against a fresh reading of the counters at that frame:
+    /// without running counts, without the snapshots of other tasks, and with a twin read
+    /// through its own blocks. The unaligned width keeps its runs and tiers per pixel.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table of tasks and one reading of each, on two widths"
+    )]
+    fn snapshots_of_earlier_frames_match_a_fresh_reading() {
+        // A batch keeps running counts only for a counter that more than one frame reads.
+        for (width, one_frame) in [(384_usize, false), (384, true), (400, false), (400, true)] {
+            let height = 256_usize;
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, 24).expect("24fps");
+            // Tiles flash by different amounts, in luminance or red, and some skip a change.
+            let frames: Vec<Frame> = (0..24_i64)
+                .map(|pts| {
+                    make_ycbcr_frame(format, pts, time_base, |row, col| {
+                        let tile = (row / 24) * 31 + (col / 40) * 5;
+                        let bright = pts % 2 == 0;
+                        match (pts, tile % 7) {
+                            // Weak changes that turn strong late in the batch, after the tile is
+                            // over the limit, so that an earlier frame needs the older tier.
+                            (_, 6) if bright => (if pts < 18 { 114 } else { 235 }, 128, 128),
+                            (_, 6) => (18, 128, 128),
+                            (0, _) => (16, 128, 128),
+                            (1, _) => (220, 120, 140),
+                            (2, _) => (20, 128, 128),
+                            (_, 0) if pts % 5 == 0 => (60, 128, 128),
+                            // Too dark a red for a change under Ofcom, but not under ITU-R, so
+                            // the red counter of the one parts from that of the other there.
+                            (_, 1) if bright && pts < 8 && tile % 14 == 1 => (24, 122, 140),
+                            (_, 1) if bright => (82, 90, 240),
+                            (_, 2) if bright => (90, 128, 128),
+                            (_, 3) if bright && col % 3 == 0 => (170, 128, 128),
+                            (_, 4) if pts > 12 => (128, 128, 128),
+                            // Both states are bright, which only NHK/JBA counts.
+                            (_, 5) => (if bright { 235 } else { 218 }, 128, 128),
+                            _ if bright => (235, 128, 128),
+                            _ => (18, 128, 128),
+                        }
+                    })
+                })
+                .collect();
+            let (mut analyzer, mut prep) = prepared_first_batch(format, &frames);
+            let mut fs = prep.fused_snaps.take().expect("the clip is over a limit");
+            let k = prep.plan.frames.len();
+            let has_transitions = |di: usize| {
+                if di == fs.wcag_di {
+                    prep.wcag_packed_all_frames
+                        .iter()
+                        .flatten()
+                        .any(Option::is_some)
+                } else {
+                    prep.reduced_frames
+                        .iter()
+                        .flat_map(|frame| &frame.packed_last_lum_all[di])
+                        .any(Option::is_some)
+                }
+            };
+            let balance_of: Vec<usize> = (0..7).filter(|&di| has_transitions(di)).collect();
+            assert!(balance_of.len() > 1, "width {width}: {balance_of:?}");
+
+            fs.tasks.clear();
+            fs.tasks_by_frame = vec![Vec::new(); k];
+            for (f, of_frame) in prep.plan.frames.iter().enumerate() {
+                if one_frame && f != k / 2 {
+                    continue;
+                }
+                let mut tasks = Vec::new();
+                for (bpos, &ci) in prep.plan.batch_counts.iter().enumerate() {
+                    let counter = &analyzer.countings[ci].counter;
+                    let ring = (0..=16)
+                        .take_while(|&place| counter.hist_total_at(place).is_some())
+                        .count();
+                    let tier = prep
+                        .tier_metas
+                        .iter()
+                        .position(|meta| meta.batch_count_pos == bpos)
+                        .map(|ft_idx| (ft_idx, prep.tier_metas[ft_idx].fast_place, f % 2 == 0));
+                    let edges = prep.plan.edge_frames[bpos];
+                    for place in [2, prep.plan.fail_place[bpos]] {
+                        let first = Some(balance_of[bpos % balance_of.len()]);
+                        let second = Some(balance_of[(bpos + 1) % balance_of.len()]);
+                        for (balance_only, balance_di, ef, tier) in [
+                            (false, first, edges, tier),
+                            (false, first, None, None),
+                            (false, None, None, None),
+                            (true, first, None, None),
+                            (true, second, None, None),
+                            (true, second, None, None),
+                        ] {
+                            tasks.push(FusedSnapTask {
+                                f,
+                                bpos,
+                                ci,
+                                parent_ci: prep.plan.twin_parent_pos[bpos]
+                                    .map(|ppos| prep.plan.batch_counts[ppos]),
+                                ring,
+                                place,
+                                ef,
+                                tier,
+                                balance_di,
+                                balance_only,
+                                target_frame: of_frame.number,
+                                target_wf: of_frame.window_from,
+                            });
+                        }
+                    }
+                }
+                // What a task can reuse depends on what came before it.
+                if f % 2 == 1 {
+                    tasks.reverse();
+                }
+                for task in tasks {
+                    fs.tasks_by_frame[f].push(fs.tasks.len());
+                    fs.tasks.push(task);
+                }
+            }
+
+            let boxes = analyzer.boxes;
+            let total_box_rows = height.div_ceil(boxes.side());
+            let band_pixels = width * BAND_ROWS;
+            let num_bands = height.div_ceil(BAND_ROWS);
+            let slots_now = |analyzer: &Analyzer| -> Vec<Vec<crate::flash::tier::StrengthSlot>> {
+                prep.tier_metas
+                    .iter()
+                    .map(|meta| {
+                        let tier = analyzer.rules[meta.rule_idx].tier.as_ref().expect("tier");
+                        tier.strengths.strong.clone()
+                    })
+                    .collect()
+            };
+            let slots_before = slots_now(&analyzer);
+            let mut slots_of = slots_before.clone();
+            let mut expected: Vec<Option<BatchOverSnap>> = vec![None; fs.tasks.len()];
+            for f in (0..k).rev() {
+                for of_band in fs.band_tier_undo.iter().filter(|_| f + 1 < k) {
+                    for (ft_idx, log) in &of_band[f + 1] {
+                        for &(px, before, _) in log.iter().rev() {
+                            if let Some(slot) = slots_of[usize::from(*ft_idx)].get_mut(px as usize)
+                            {
+                                slot.0 = before;
+                            }
+                        }
+                    }
+                }
+                for &t_idx in &fs.tasks_by_frame[f] {
+                    let task = &fs.tasks[t_idx];
+                    let stage = &analyzer.countings[task.ci];
+                    let parent = task.parent_ci.map(|pi| {
+                        (
+                            &analyzer.countings[pi].counter,
+                            stage.twin_detached.as_slice(),
+                        )
+                    });
+                    for band in 0..num_bands {
+                        let packed = task.balance_di.and_then(|di| {
+                            let of_bands = if di == fs.wcag_di {
+                                &prep.wcag_packed_all_frames[f]
+                            } else {
+                                &prep.reduced_frames[f].packed_last_lum_all[di]
+                            };
+                            of_bands.get(band)?.as_ref()
+                        });
+                        let tier = task.tier.map(|(ft_idx, fast_place, need_since)| {
+                            let meta = &prep.tier_metas[ft_idx];
+                            let of_rule = analyzer.rules[meta.rule_idx].tier.as_ref();
+                            let strengths = &of_rule.expect("tier").strengths;
+                            let strong = if strengths.is_bs_active() {
+                                TierStrongRef::BitSliced(&strengths.bs_bands[band])
+                            } else {
+                                let slots = slots_of[ft_idx].chunks(band_pixels).nth(band);
+                                TierStrongRef::Dense(slots.expect("slots of the band"))
+                            };
+                            (fast_place, strong, need_since)
+                        });
+                        let balance =
+                            packed.map(|(rise, fall)| (boxes, rise.as_slice(), fall.as_slice()));
+                        let snap = if let Some(bs) = stage.counter.bs_band(band) {
+                            let first_row = band * BAND_ROWS;
+                            bs.over_snapshot_at_frame_band(
+                                parent.and_then(|(of_parent, detached)| {
+                                    Some((of_parent.bs_band(band)?, detached[band].as_slice()))
+                                }),
+                                None,
+                                None,
+                                task.ring,
+                                width,
+                                first_row,
+                                BAND_ROWS.min(height - first_row),
+                                task.place,
+                                task.ef,
+                                tier,
+                                balance,
+                                task.target_frame,
+                                task.target_wf,
+                            )
+                        } else {
+                            stage.counter.over_snapshot_at_frame_band(
+                                parent,
+                                band,
+                                task.ring,
+                                task.place,
+                                task.ef,
+                                tier,
+                                balance,
+                                task.target_frame,
+                                task.target_wf,
+                            )
+                        };
+                        if let Some(snap) = snap {
+                            merge_over_snap_prealloc(
+                                &mut expected[t_idx],
+                                snap,
+                                boxes.columns(),
+                                total_box_rows,
+                            );
+                        }
+                    }
+                }
+            }
+
+            let mut ci_to_p1: Vec<Option<usize>> = vec![None; analyzer.countings.len()];
+            let mut p1_countings = Vec::new();
+            for (ci, stage) in analyzer.countings.iter_mut().enumerate() {
+                if prep.plan.batch_counts.contains(&ci) {
+                    ci_to_p1[ci] = Some(p1_countings.len());
+                    p1_countings.push(stage);
+                }
+            }
+            let (got, _) = run_all6_fused_snaps(
+                &analyzer.bands,
+                analyzer.frame,
+                boxes,
+                &p1_countings,
+                &mut analyzer.rules,
+                All6FusedSnapsContext {
+                    fs: &fs,
+                    k_prev: k,
+                    ci_to_p1: &ci_to_p1,
+                    tier_metas_prev: &prep.tier_metas,
+                    wcag_packed_ref: &prep.wcag_packed_all_frames,
+                    reduced_ref: &prep.reduced_frames,
+                },
+            );
+
+            let box_counts = |snap: Option<&BatchOverSnap>| {
+                snap.map(|snap| (snap.first_box_row, snap.box_counts.clone()))
+                    .filter(|(_, counts)| counts.iter().flatten().any(|&count| count > 0))
+            };
+            let mut with_boxes = 0;
+            let mut of_detached_twins = 0;
+            for (idx, task) in fs.tasks.iter().enumerate() {
+                let (got, expected) = (got[idx].as_ref(), expected[idx].as_ref());
+                let of = format!(
+                    "width {width}: frame {} counter {} place {} balance {:?} only {}",
+                    task.f, task.bpos, task.place, task.balance_di, task.balance_only
+                );
+                assert_eq!(box_counts(got), box_counts(expected), "{of}");
+                with_boxes += usize::from(box_counts(got).is_some());
+                of_detached_twins += usize::from(
+                    got.is_some()
+                        && task.parent_ci.is_some()
+                        && p1_countings[ci_to_p1[task.ci].unwrap()]
+                            .twin_detached
+                            .iter()
+                            .flatten()
+                            .any(|&blocks| blocks != 0),
+                );
+                if task.balance_only {
+                    continue;
+                }
+                assert_eq!(
+                    got.map(|snap| snap.area),
+                    expected.map(|snap| snap.area),
+                    "{of}"
+                );
+                assert_tier_snap_eq(
+                    got.and_then(|snap| snap.tier.as_ref()),
+                    expected.and_then(|snap| snap.tier.as_ref()),
+                    idx,
+                );
+            }
+            assert!(
+                slots_now(&analyzer) == slots_before,
+                "width {width}: the tiers changed"
+            );
+            assert!(
+                with_boxes > 0,
+                "width {width}: no snapshot has a transition"
+            );
+            assert!(of_detached_twins > 0, "width {width}: every twin follows");
+        }
+    }
+
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -13896,36 +13776,8 @@ mod tests {
 
         // 1. Direct seam differential test: compare standalone `run_all6_fused_snaps` against
         //    band-fused execution inside `run_all6_p1_parts` on the EXACT same pre-batch-2 state!
-        let mut analyzer =
-            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("analyzer");
-        analyzer.bands =
-            Arc::new(Bands::with_threads(width, NonZeroUsize::new(4).unwrap()).unwrap());
-        analyzer.measure_part(MeasurementPass::FlashAndBounds);
-        analyzer.enable_async_pattern_bounds(2);
-        analyzer.enable_pattern_replay(&RULE_SETS, ViewingCondition::Default);
-        for f in &frames[..3] {
-            analyzer.push(f).expect("opening frame");
-        }
-
-        let make_batch =
-            |slice: &[Frame], next_ts: Option<Timestamp>| -> Vec<(Arc<Frame>, Option<Timestamp>)> {
-                slice
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| {
-                        let n = slice.get(i + 1).map(Frame::timestamp).or(next_ts);
-                        (Arc::new(f.clone()), n)
-                    })
-                    .collect()
-            };
-        let batch1 = make_batch(&frames[3..23], Some(frames[23].timestamp()));
-        let batch2 = make_batch(&frames[23..43], Some(frames[43].timestamp()));
-
-        let plan1 = analyzer
-            .plan_all6_batch(&batch1)
-            .expect("batch 1 must plan on All-6");
-        let raw1 = analyzer.run_all6_p1(&batch1, plan1);
-        let mut prep1 = analyzer.prepare_all6_p1b(raw1);
+        let (mut analyzer, mut prep1) = prepared_first_batch(format, &frames);
+        let batch2 = whole_batch(&frames[23..43], Some(frames[43].timestamp()));
 
         let mut fs = prep1
             .fused_snaps
@@ -13981,21 +13833,6 @@ mod tests {
         }
         let bands = Arc::clone(&analyzer.bands);
 
-        // Standalone reference (read-only on counters, restores any dense tier undo slots):
-        let (standalone_tasks, standalone_bounds) = run_all6_fused_snaps(
-            &bands,
-            analyzer.frame,
-            analyzer.boxes,
-            k1,
-            &p1_countings,
-            &ci_to_p1,
-            &mut analyzer.rules,
-            &prep1.tier_metas,
-            &prep1.wcag_packed_all_frames,
-            &prep1.reduced_frames,
-            &fs,
-        );
-
         let fused_ctx = All6FusedSnapsContext {
             fs: &fs,
             k_prev: k1,
@@ -14004,6 +13841,15 @@ mod tests {
             wcag_packed_ref: &prep1.wcag_packed_all_frames,
             reduced_ref: &prep1.reduced_frames,
         };
+        // Standalone reference (read-only on counters, restores any dense tier undo slots):
+        let (standalone_tasks, standalone_bounds) = run_all6_fused_snaps(
+            &bands,
+            analyzer.frame,
+            analyzer.boxes,
+            &p1_countings,
+            &mut analyzer.rules,
+            fused_ctx,
+        );
         assert!(
             can_fuse_snaps_into_p1(
                 &fused_ctx,
@@ -14131,7 +13977,7 @@ mod tests {
                 .offer(f, Some(vfr_frames[i + 1].timestamp()))
                 .expect("warmup");
         }
-        let vfr_batch = make_batch(&vfr_frames[3..22], Some(vfr_frames[22].timestamp()));
+        let vfr_batch = whole_batch(&vfr_frames[3..22], Some(vfr_frames[22].timestamp()));
         let vfr_plan = probe
             .plan_all6_batch(&vfr_batch)
             .expect("25fps 40ms segment must plan on All-6");

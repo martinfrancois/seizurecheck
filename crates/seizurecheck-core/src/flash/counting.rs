@@ -2828,6 +2828,11 @@ impl Counter {
             .unwrap_or(0)
     }
 
+    /// Newest frame recorded at each ring place in `band`, or 0 where there is none.
+    pub(crate) fn newest_on_band(&self, band: usize) -> &[FrameNumber] {
+        self.band_newest.get(band).map_or(&[], Vec::as_slice)
+    }
+
     /// Whether this counter can participate in packed multi-frame band-persistent batching.
     pub(crate) fn is_packed_batch_ready(&self) -> bool {
         self.direct != 0 && self.hist_valid
@@ -9760,6 +9765,15 @@ impl BandRing<'_> {
             .copied()
             .max()
             .unwrap_or(0)
+    }
+
+    /// Newest frame recorded at each ring place, where the ring is in bit-sliced mode.
+    pub(crate) fn newest_of_bit_slices(&self) -> &[FrameNumber] {
+        if self.bs.is_some() {
+            &self.bs_band_newest
+        } else {
+            &[]
+        }
     }
 
     /// Read the current tile while the runs still describe this frame. Later
