@@ -21,6 +21,10 @@ Narrowed by [ADR 0326](0326-the-frame-map-is-built-one-direction-at-a-time.md): 
 built one direction at a time: the chains of one direction and what each pixel keeps of the
 others take 10 bytes per pixel in place of the 24 of four directions.
 
+Narrowed by [ADR 0571](0571-what-the-flash-stages-still-hold-per-pixel.md): of the two
+tests of this record, `uhd-period-6` now peaks below 1 GB. `uhd-period-8` does so without NHK/JBA and
+stays 2% above with it. That record lists what the flash stages still hold.
+
 ## Context and Problem Statement
 
 The pattern tests `uhd-period-6` and `uhd-period-8` analyse 16 still frames of 3840 by 2160 pixels,

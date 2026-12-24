@@ -48,9 +48,10 @@ mod memory_limit;
 /// this test binary may hold together under the default memory limit of 1.8 GB: one 1920 x 1080
 /// frame under the four rule sets with a pattern rule. Since they also count transitions between
 /// turning points, such an analysis holds up to about 960 MB on sRGB content and 1.6 GB on SDR
-/// video, so two no longer fit. A larger one runs alone, above the limit: one of 3840 x 2160
-/// under the four rule sets holds 2.0 GB. See
-/// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`.
+/// video, so two no longer fit. A larger one, above this number of pixels, runs alone: one of
+/// 3840 x 2160 under the four rule sets, a still pattern, holds about 1 GB. See
+/// `docs/adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md`
+/// and `docs/adr/0571-what-the-flash-stages-still-hold-per-pixel.md`.
 const PIXELS_AT_THE_DEFAULT_LIMIT: u64 = 1920 * 1080 * 4;
 
 /// [`PIXELS_AT_THE_DEFAULT_LIMIT`] in proportion to the memory limit that the environment sets,
