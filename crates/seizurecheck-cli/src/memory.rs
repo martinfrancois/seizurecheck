@@ -3,8 +3,10 @@
 //! memory than many machines have, and the system then ends the run with no message. The command
 //! compares its estimate from typical video with the memory the process can get and refuses the
 //! file when it does not fit, and warns when its estimate for video that flashes over the whole
-//! frame does not fit. Why it works this way:
-//! `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md`.
+//! frame does not fit. Both estimates are of the analysis in one pass. With much more memory
+//! than that, the command takes a faster parallel pass that uses more. Why it works this way:
+//! `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md` and
+//! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md`.
 
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use sysinfo::{ProcessesToUpdate, System};
@@ -24,10 +26,11 @@ const SHARED_PER_PIXEL: u64 = 50;
 /// second in typical video.
 const fn added_per_pixel(rule_set: RuleSetId) -> u64 {
     match rule_set {
-        RuleSetId::ItuRBt1702 | RuleSetId::Iso9241_391 => 240,
+        RuleSetId::ItuRBt1702 => 240,
+        RuleSetId::Iso9241_391 => 300,
         RuleSetId::OfcomAnnex1 => 265,
         RuleSetId::Wcag2_3_1 => 100,
-        RuleSetId::Trace2024 => 5,
+        RuleSetId::Trace2024 => 15,
         RuleSetId::NhkJba => 305,
         // A rule set measured by none of the above counts with the most an analysis holds.
         _ => MOST_PER_PIXEL,
@@ -37,16 +40,16 @@ const fn added_per_pixel(rule_set: RuleSetId) -> u64 {
 /// The most bytes per pixel the estimate counts at up to 60 frames per second: all six rule sets
 /// on the real clips measured. Rule sets share stages, so a selection counts no more than this,
 /// though its figures add up to more.
-const MOST_PER_PIXEL: u64 = 950;
+const MOST_PER_PIXEL: u64 = 1065;
 
 /// The bytes per pixel that `rule_set` adds to [`SHARED_PER_PIXEL`] at up to 60 frames per
 /// second in video that flashes over the whole frame, which sets every stage to work.
 const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
     match rule_set {
-        RuleSetId::ItuRBt1702 => 370,
+        RuleSetId::ItuRBt1702 => 420,
         RuleSetId::Iso9241_391 => 440,
         RuleSetId::OfcomAnnex1 => 475,
-        RuleSetId::Wcag2_3_1 => 175,
+        RuleSetId::Wcag2_3_1 => 230,
         RuleSetId::Trace2024 => 115,
         RuleSetId::NhkJba => 450,
         _ => MOST_PER_PIXEL_AT_MOST,
@@ -264,14 +267,14 @@ mod tests {
             needed(1920, 1080, Some(30), &only("wcag-2-3-1")),
             471_040_000
         );
-        // 50 + 240 + 265 + 240 + 100 + 5 + 305 = 1,205 bytes per pixel, held to 950.
+        // 50 + 240 + 265 + 300 + 100 + 15 + 305 = 1,275 bytes per pixel, held to 1,065.
         assert_eq!(
             needed(1920, 1080, Some(60), &offered_rule_sets()),
-            2_129_920_000
+            2_368_384_000
         );
         assert_eq!(
             needed(8000, 8000, None, &offered_rule_sets()),
-            60_960_000_000
+            68_320_000_000
         );
     }
 
@@ -282,27 +285,27 @@ mod tests {
             ("itu-r-bt1702-3", 761_344_000),
             ("ofcom-annex-1", 813_184_000),
             ("wcag-2-3-1", 471_040_000),
-            ("iso-9241-391", 761_344_000),
-            ("trace-2024", 274_048_000),
+            ("iso-9241-391", 885_760_000),
+            ("trace-2024", 294_784_000),
             ("nhk-jba-2020", 896_128_000),
         ] {
             assert_eq!(needed(1920, 1080, Some(30), &only(id)), bytes, "{id}");
         }
-        // 50 + 100 + 5 = 155 bytes per pixel, under the 950 that all six are held to.
+        // 50 + 100 + 15 = 165 bytes per pixel, under the 1,065 that all six are held to.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace-2024")].concat();
-        assert_eq!(needed(1920, 1080, Some(30), &wcag_and_trace), 481_408_000);
+        assert_eq!(needed(1920, 1080, Some(30), &wcag_and_trace), 502_144_000);
     }
 
     #[test]
     fn each_frame_per_second_above_60_adds_4_bytes_per_pixel() {
-        // 950 + 4 * 1 and 950 + 4 * 60 bytes on each of 2,073,600 pixels, and 160 MB.
+        // 1,065 + 4 * 1 and 1,065 + 4 * 60 bytes on each of 2,073,600 pixels, and 160 MB.
         assert_eq!(
             needed(1920, 1080, Some(61), &offered_rule_sets()),
-            2_138_214_400
+            2_376_678_400
         );
         assert_eq!(
             needed(1920, 1080, Some(120), &offered_rule_sets()),
-            2_627_584_000
+            2_866_048_000
         );
     }
 
@@ -310,9 +313,9 @@ mod tests {
     fn the_estimate_for_video_that_flashes_over_the_whole_frame_has_its_own_figures() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702-3", 1_030_912_000),
+            ("itu-r-bt1702-3", 1_134_592_000),
             ("ofcom-annex-1", 1_248_640_000),
-            ("wcag-2-3-1", 626_560_000),
+            ("wcag-2-3-1", 740_608_000),
             ("iso-9241-391", 1_176_064_000),
             ("trace-2024", 502_144_000),
             ("nhk-jba-2020", 1_196_800_000),
@@ -323,11 +326,11 @@ mod tests {
                 "{id}"
             );
         }
-        // 50 + 175 + 115 = 340 bytes per pixel.
+        // 50 + 230 + 115 = 395 bytes per pixel.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace-2024")].concat();
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag_and_trace),
-            865_024_000
+            979_072_000
         );
         // All six are held to 1,415 bytes per pixel, and 4 more for each frame per second above 60.
         assert_eq!(
@@ -346,14 +349,14 @@ mod tests {
 
     #[test]
     fn an_analysis_starts_when_typical_video_fits_and_warns_when_flashing_video_may_not() {
-        // WCAG alone at 1920 by 1080 needs 471,040,000 bytes, and up to 626,560,000.
+        // WCAG alone at 1920 by 1080 needs 471,040,000 bytes, and up to 740,608,000.
         let rule_sets = only("wcag-2-3-1");
         let at = |bytes| fit(1920, 1080, None, &rule_sets, Allowed::Available(bytes));
 
         assert!(matches!(at(471_039_999), Fit::Short(_)));
         assert!(matches!(at(471_040_000), Fit::Perhaps(_)));
-        assert!(matches!(at(626_559_999), Fit::Perhaps(_)));
-        assert_eq!(at(626_560_000), Fit::Enough);
+        assert!(matches!(at(740_607_999), Fit::Perhaps(_)));
+        assert_eq!(at(740_608_000), Fit::Enough);
     }
 
     #[test]
@@ -395,7 +398,7 @@ mod tests {
             fit(1920, 1080, None, &rule_sets, Allowed::Stated(500_000_000)),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
-                 under the selected rule sets, about 0.7 GB if the video flashes over much of the \
+                 under the selected rule sets, about 0.8 GB if the video flashes over much of the \
                  frame, and --memory-mb allows 0.5 GB. The analysis starts; if memory runs short, \
                  the system may end it with no verdict, no report and no message from \
                  seizurecheck. To make that less likely, raise the memory limit and --memory-mb \
@@ -413,7 +416,7 @@ mod tests {
             ),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.5 GB of memory \
-                 under the selected rule sets, about 0.7 GB if the video flashes over much of the \
+                 under the selected rule sets, about 0.8 GB if the video flashes over much of the \
                  frame, and 0.6 GB are available. The analysis starts; if memory runs short, the \
                  system may end it with no verdict, no report and no message from seizurecheck. To \
                  make that less likely, close other programs, or select fewer rule sets with \

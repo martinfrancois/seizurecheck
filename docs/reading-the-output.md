@@ -907,29 +907,43 @@ the same for every N, in every run and on any number of processors.
 
 Most of the memory the analysis holds is planes of the frame's size, which stay the same however
 long the file is; the times of the frames and the failures found so far add a little with every
-frame. Under all six rule sets it peaked at 1.7 to 2.0 GB for frames of 1920 by 1080 and at about
-7.2 GB for clips of 3840 by 2160 and 4096 by 2160, 760 to 870 bytes per pixel and 160 MB
-besides. The number of threads changed it by less than 1%. A higher frame rate adds memory: red flashes
-at 120 frames per second peaked at 2.8 GB at 1920 by 1080 and at 9.3 GB at 3840 by 2160 under all
-six ([the figures](performance.md#at-120-frames-per-second)). Video that flashes over the whole
-frame holds up to 55% more than the clips at 30 frames per second.
-[ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)
-has the figures and the dates they were measured.
+frame. How much it holds depends on the picture size, the selected rule sets, the frame rate and
+how much of the picture flashes.
 
-Before the analysis starts, seizurecheck estimates its memory from the picture size, the selected
-rule sets and the frame rate the file states, up to 950 bytes per pixel and 160 MB at 60 frames
-per second, and compares it with the memory the system has available, or with what a control
-group of the process allows. When the estimate is larger, the run ends with exit code 2 and says
-how much the analysis needs and how much there is. Video that flashes over the whole frame holds
-more, and seizurecheck makes a second estimate for it, under all six rule sets about 1,415 bytes per
-pixel at up to 60 frames per second. When only the second estimate does not fit, the analysis
-starts, and standard error first warns that if memory runs short the system may end it with no
-verdict, no report and no message from seizurecheck. Both are estimates: a file can need more than either. `--memory-mb` sets the megabytes the analysis
-may take, for example the limit of a service that runs seizurecheck. Checking fewer rule sets
-with `--standard` needs less.
+Before the analysis starts, seizurecheck makes two estimates and compares them with the memory the
+system has available, or with what a control group of the process allows:
+
+- The first is for ordinary video. When it does not fit, the run ends with exit code 2 and says how
+  much the analysis needs and how much there is.
+- The second is for video that flashes over the whole frame. When only this one does not fit, the
+  analysis starts, and standard error first warns that if memory runs short the system may end it
+  with no verdict, no report and no message from seizurecheck.
+
+Under all six rule sets, at up to 60 frames per second:
+
+| Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
+| --- | ---: | ---: | --- | --- |
+| 1920 by 1080 | 2.4 GB | 3.1 GB | Starts; no warning when 3.1 GB are available | Starts; no warning when 3.1 GB are available |
+| 3840 by 2160 | 9.0 GB | 11.9 GB | Refused; one rule set alone needs at most 4.6 GB | Starts when 9.0 GB are available; warns below 11.9 GB |
+
+Each frame per second above 60 adds 4 bytes per pixel, so 120 frames per second need 0.5 GB more at
+1920 by 1080 and 2.0 GB more at 3840 by 2160. Both are estimates: a file can need more than either.
+In the clips measured for them, ordinary video peaked at 1.9 to 2.2 GB at 1920 by 1080
+and at 8.0 GB at 3840 by 2160, and stripes that flash over the whole frame at up to 2.8 GB at
+1920 by 1080.
+[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) has the
+figures and how they were measured.
+
+With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
+go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 11.8 GB
+available, and a flashing video then peaked at 8.0 GB without an HTML report.
+The pictures for the report can take up to 4.3 GB more of what is free. To hold seizurecheck to less, for example under the
+limit of a service or when several checks run side by side, state the megabytes each may take with
+`--memory-mb`. The verdicts and the reports stay the same. Checking fewer rule sets with
+`--standard` needs less.
 
 At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
-WCAG 2.3.1. Under all six rule sets the estimate is about 31.7 GB, and the analysis needs a
+WCAG 2.3.1. Under all six rule sets the estimate is about 35.5 GB, and the analysis needs a
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
 

@@ -12,7 +12,9 @@ Narrowed by
 [ADR 0337](0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md),
 which raises the memory counted for the footage from 6,000 MB to 8,600 MB, the command's own
 estimate for its largest clip, because the command now refuses a file whose estimate the memory
-does not hold.
+does not hold, and by
+[ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md), which raises
+it to 9,600 MB with that estimate.
 
 ## Context and Problem Statement
 

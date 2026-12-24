@@ -1159,12 +1159,12 @@ control character inside a string as a JSON escape, U+007F to U+009F included. W
 
 ### Requirement: No analysis without the memory it needs
 
-Before the analysis starts, the command SHALL estimate the memory the analysis will hold from the
-picture size, the selected rule sets and the stated frame rate. When the frames' estimate exceeds
-the memory the analysis may take, the run SHALL end with exit code 2 before the analysis starts
-and say on standard error the picture size, the memory needed, the memory there is and what the
-user can do. Why:
-`docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md`.
+Before the analysis starts, the command SHALL estimate the memory the analysis needs in one pass
+from the picture size, the selected rule sets and the stated frame rate. When the frames' estimate
+exceeds the memory the analysis may take, the run SHALL end with exit code 2 before the analysis
+starts and say on standard error the picture size, the memory needed, the memory there is and what
+the user can do. Why:
+`docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md`.
 
 #### Scenario: A picture too large for the memory allowed
 
@@ -1204,10 +1204,10 @@ user can do. Why:
 
 #### Scenario: A raw DV file has the estimate of the same pictures in AVI
 
-- **WHEN** a user runs `seizurecheck --memory-mb 600` on a raw DV file of DV25 PAL, on an AVI file
+- **WHEN** a user runs `seizurecheck --memory-mb 650` on a raw DV file of DV25 PAL, on an AVI file
   of the same pictures, and on a raw DV file of DV25 NTSC
-- **THEN** standard error warns with about 0.6 GB and about 0.8 GB for both PAL files and about
-  0.5 GB and about 0.7 GB for the NTSC file, and each analysis starts
+- **THEN** standard error warns with about 0.7 GB and about 0.8 GB for both PAL files and about
+  0.6 GB and about 0.8 GB for the NTSC file, and each analysis starts
 
 ### Requirement: A warning when video that flashes over the frame may not fit
 
@@ -1219,10 +1219,10 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 
 #### Scenario: A small video between the two estimates
 
-- **WHEN** a user runs `seizurecheck --memory-mb 400` on that video, whose estimates are about
-  0.4 GB and about 0.5 GB
+- **WHEN** a user runs `seizurecheck --memory-mb 450` on that video, whose estimates are
+  405,376,000 and 486,016,000 bytes
 - **THEN** the exit code is 1 and standard output is the one the run with `--memory-mb 1000` gives
-- **AND** standard error warns with both figures, the 0.4 GB that `--memory-mb` allows and that
+- **AND** standard error warns with both figures, each shown as about 0.5 GB, the 0.4 GB that `--memory-mb` allows and that
   the system can end the run with no verdict
 
 #### Scenario: The second estimate exactly
