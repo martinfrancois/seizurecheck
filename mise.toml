@@ -4,7 +4,7 @@
 # ones.
 [tools]
 # OpenSpec is a Node program.
-node = "26.15.0"
+node = "26.15.1"
 "npm:@fission-ai/openspec" = "2.4.1"
 "aqua:EmbarkStudios/cargo-deny" = "0.22.3"
 # Writes release/THIRD-PARTY.txt, the licences of every crate the program contains.
