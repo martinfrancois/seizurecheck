@@ -426,10 +426,12 @@ pub struct Video {
     /// What the file shows about its end when the selected video stream has no verified total
     /// length or frame count. Null when the decoder gives no such note.
     pub unstated_length: Option<UnstatedLength>,
-    /// The start of the video that was not analysed, because it predicts from pictures the file
-    /// does not hold, as in a recording cut out of a longer stream. The verdicts say nothing
-    /// about it, and every time of the report counts from the first frame after it. Null when
-    /// the analysis is known to start at the start of the video.
+    /// The start of the video that was left out, because it predicts from pictures the file does not
+    /// hold, as in a recording cut out of a longer stream. With `certain` false, FFmpeg possibly
+    /// left out pictures near the start, for that reason or because the order count of H.264 starts
+    /// again there. The verdicts say nothing about what was left out, and every time of the report
+    /// counts from the first frame analysed. Null when no picture is known or suspected to be left
+    /// out there.
     pub start_left_out: Option<StartLeftOut>,
     /// The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after
     /// the first, as where a file joins two recordings. The verdicts say nothing about them. Null
@@ -504,7 +506,7 @@ pub struct UnstatedLength {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct StartLeftOut {
     /// Whether pictures were left out for certain. False when FFmpeg may have left some out and
-    /// seizurecheck cannot tell, as it does not read where each picture is shown.
+    /// seizurecheck cannot tell.
     pub certain: bool,
     /// How long it lasts: from the earliest time the file states for a picture before the first
     /// frame analysed to that frame. Null when the file states no such time.

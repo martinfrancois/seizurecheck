@@ -478,9 +478,11 @@ pub(crate) fn dropped_pictures_note(dropped: &DroppedPictures, in_range: bool) -
 /// The note on the start of a video that was left out of the analysis, to follow "Left out".
 pub(crate) fn start_left_out_note(start: &StartLeftOut) -> String {
     if !start.certain {
-        return "possibly pictures at the start of the video. seizurecheck cannot tell whether some \
-                predict from pictures the file does not hold, as in a recording cut out of a longer \
-                stream, which FFmpeg leaves out. The verdicts say nothing about such pictures."
+        return "possibly pictures at the start of the video. seizurecheck cannot tell whether FFmpeg \
+                left some out. It leaves out pictures that predict from pictures the file does not \
+                hold, as in a recording cut out of a longer stream, and it can drop a picture where \
+                the order of the pictures of an H.264 video starts again. The verdicts say nothing \
+                about such pictures."
             .to_owned();
     }
     let what = start.length.map_or_else(
@@ -489,7 +491,7 @@ pub(crate) fn start_left_out_note(start: &StartLeftOut) -> String {
     );
     format!(
         "{what}, which predicts from pictures the file does not hold, as in a recording cut out \
-         of a longer stream. The verdicts say nothing about it. They cover the frames after it, \
+         of a longer stream. The verdicts say nothing about it. They cover only frames after it, \
          and the times count from the first of those."
     )
 }
