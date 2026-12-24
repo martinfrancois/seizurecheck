@@ -248,7 +248,7 @@ impl Marker {
         for rule in &mut analyzer.rules {
             // A flash that moves marks no pixel.
             rule.moving = None;
-            rule.moving_count = None;
+            rule.moving_counts = [None, None];
             let of_the_rule_set: Vec<Timestamp> = wanted
                 .iter()
                 .filter(|failure| failure.rule_set.id == rule.rule_set.id)

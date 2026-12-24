@@ -1214,6 +1214,54 @@ fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
 }
 
 #[test]
+fn a_red_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
+    let directory = scratch("a_red_flash_that_moves_across_the_picture");
+    // The patch of the test above on a grey as bright as the red, so no luminance changes.
+    let (red, grey) = ([255, 0, 0], [127, 127, 127]);
+    let pictures: Vec<Picture> = (0..23 + 31)
+        .map(|frame| {
+            let lit = frame < 23 && frame / 2 % 2 == 0;
+            let frame = frame.min(23);
+            let shown = if lit { red } else { grey };
+            Picture::filled(200, 100, grey).with_rectangle((6 * frame, 0, 60, 100), shown)
+        })
+        .collect();
+    let video = directory.join("moving-red.apng");
+    write_apng(&video, 30, pictures.iter());
+    let ids = [
+        "itu-r-bt1702",
+        "ofcom",
+        "iso-9241-391",
+        "nhk-jba",
+        "wcag-2-3-1",
+        "trace",
+    ];
+    let all: Vec<&str> = ids.iter().flat_map(|id| ["--rule-set", id]).collect();
+
+    let (code, report, html, summary) = run(&directory, &video, &all);
+
+    assert_eq!(code, Some(1), "{summary}");
+    for id in ids {
+        let failures = rule_set(&report, id)["failures"].as_array().unwrap();
+        assert!(!failures.is_empty(), "{id}: {summary}");
+        for failure in failures {
+            assert_eq!(failure["kind"], "red_flash", "{id}: {failure}");
+            assert_eq!(failure["limit"]["type"], "moving_flashes", "{failure}");
+            assert_eq!(failure["measurements"][0]["limit"], 6, "{id}: {failure}");
+        }
+    }
+    assert!(
+        html.contains("Limit: flashes that move across the picture"),
+        "{html}"
+    );
+    let (_, words) = row_of(&summary, "ITU-R BT.1702-3", "red flashes");
+    assert!(
+        words.starts_with("red flashes (moving): 7+ transitions a second"),
+        "{summary}"
+    );
+}
+
+#[test]
 fn a_moving_flash_over_nhk_jba_names_the_limit_it_broke() {
     let directory = scratch("a_moving_flash_over_nhk_jba_names_the_limit_it_broke");
     // The patch of the test above. A strong flash is over the limit of 6 from its seventh change.

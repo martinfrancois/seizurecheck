@@ -562,7 +562,8 @@ on the boundary: the smallest failing area is 25.19% of the frame and the larges
 Decision record: [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md).
 
 An object that flashes while it moves can give every pixel too few transitions. So each rule set also counts over the
-whole frame, on the same luminance transitions:
+whole frame, on the same luminance transitions, and in a count of its own on the sampled red transitions of each red test
+([ADR 0601](../adr/0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md)):
 
 - The transitions of a frame in one direction are one change, and so is each connected part of them, on cells of 8 by 8
   pixels that hold how many of their pixels change. A small frame gets smaller cells. A change counts when it is over the area limit on its own and at most
@@ -572,13 +573,14 @@ whole frame, on the same luminance transitions:
 - The edge of something that moves under steady light does not count. It is the last change in its direction moved on to
   the place right beside it, with nothing changing back in the last one's place since.
 - More changes in a row than the transition limit break the rule. The area is the smallest in the row.
-- Under NHK/JBA such a row can use the relaxed tier, as pixels can. It passes with the warning of the tier while it has at
+- Under NHK/JBA such a row of luminance changes can use the relaxed tier, as pixels can. It passes with the warning of the tier while it has at
   most ten changes, none of them too strong on more than a quarter of the frame, for no more than 2 seconds in a row and
   with no red transition within the second in the cells of its changes. Pieces of a change that share no cell with the
   change before or after it are left out of strength and red
   ([ADR 0600](../adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md)).
 
-A failure is left out where a failure of the count per pixel for luminance covers it from its start to its end.
+A failure is left out where a failure of the count per pixel for flashes of the same kind covers it from its start to
+its end.
 
 ### Synchronised transitions (Trace 2024)
 
@@ -1447,7 +1449,7 @@ The test generator needs definitions for each, on both sides of the limit:
 | A run ends when the pixel's last transition has left the counting window | step 2 | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md) |
 | Pacing allowances have no test of their own, so they apply only when the rises and the falls are both far enough apart; Ofcom's 9 frames are 360 ms | stricter reading, its lenient reading evaluated; step 1a | [ADR 0157](../adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md), [ADR 0449](../adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md) |
 | Flash area is the pixels that each exceed the limit | step 1b, step 1c (Harding FPA) | [ADR 0045](../adr/0045-flash-area-is-the-pixels-that-each-exceed-the-limit.md) |
-| A flash that moves is counted over the whole frame, by changes that overlap by more than half | step 1 for the limits and for areas lit in turn; stricter reading | [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md) |
+| A flash that moves is counted over the whole frame, by changes that overlap by more than half; luminance and red apart | step 1 for the limits and for areas lit in turn; stricter reading | [ADR 0465](../adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md), [ADR 0601](../adr/0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md) |
 | Trace 2024 admits a transition per pixel through the synchrony gate | step 1b; stricter reading for the untested overlap case | [ADR 0046](../adr/0046-trace-2024-admits-transitions-through-a-synchrony-gate.md) |
 | ISO counts runs both before and after merging fast flashes | the plain count catches bursts and the merge catches mixed rates | [ADR 0456](../adr/0456-iso-counts-short-bursts-and-merges-fast-flashes.md) |
 | Red: linear share in content primaries, counted apart from luminance, own boundary per rule set; a change between saturated red and black counts | step 1b; the texts; stricter reading for black | [ADR 0048](../adr/0048-red-flashes-use-linear-light-and-count-apart-from-luminance.md) |

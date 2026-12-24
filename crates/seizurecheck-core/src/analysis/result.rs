@@ -27,11 +27,13 @@ use super::spans::OverTheLimit;
 pub enum NotChecked {
     /// A flash on an object that moves in a way the count over the whole frame
     /// does not follow: one that moves half its width or more between two
-    /// changes, or that changes its colour alone. The words say that the flash
-    /// moves with an object across the picture, so they don't read as "motion",
-    /// which does count as flashing (issue 571). Why the report names it:
-    /// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`
-    /// and `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md`.
+    /// changes, or that turns slowly to or from a saturated red. The words say
+    /// that the flash moves with an object across the picture, so they don't
+    /// read as "motion", which does count as flashing (issue 571). Why the
+    /// report names it:
+    /// `docs/adr/0159-the-report-names-moving-flashes-and-interlaced-fields-as-not-checked.md`,
+    /// `docs/adr/0465-a-flash-that-moves-is-counted-over-the-whole-frame.md` and
+    /// `docs/adr/0601-a-red-flash-that-moves-is-counted-over-the-whole-frame.md`.
     MovingFlashes,
     /// A flash between the two fields of an interlaced frame: the analysis
     /// measures the frame as decoded, both fields woven into one picture at the
@@ -656,7 +658,8 @@ pub struct RuleSetResult {
     /// The flash and scene change failures in the order they began. Where
     /// several begin at the same frame, the flash limit of luminance flashes
     /// comes first, then the limits of a relaxed tier in the order flashes,
-    /// strength, duration, then red flashes, then scene changes.
+    /// strength, duration, then red flashes, then scene changes, then the
+    /// flashes that move, luminance flashes before red flashes.
     pub failures: Vec<Failure>,
     /// Whether flashes that move ([`Limit::MovingFlashes`]) broke the limit during a failure of
     /// `failures` and reach outside its bounds, so that they can be other flashes. `failures`

@@ -341,7 +341,7 @@ impl Analyzer {
             if let Some(tier) = &mut tier {
                 tier.close();
             }
-            let mut moving = rule.moving_count;
+            let [mut moving, moving_red] = rule.moving_counts;
             let moving_tier = moving.as_mut().and_then(|moving| moving.tier.take());
             let moving_tier_decided = moving_tier.as_ref().is_some_and(|tier| tier.decided);
             let moving_tier_uses =
@@ -350,7 +350,10 @@ impl Analyzer {
                 tier.map_or_else(Default::default, TierState::into_spans);
             let warnings = in_order(tier_warnings, rule.extended, rule.moving, in_view, end);
             let scene = rule.scene.map(|scene| scene.spans);
-            let moving = moving.map(|moving| moving.spans);
+            let moving = [moving, moving_red]
+                .into_iter()
+                .flatten()
+                .map(|moving| moving.spans);
             let mut failures: Vec<Span> = core::iter::once(luminance)
                 .chain(tier_spans)
                 .chain([red])
@@ -678,9 +681,7 @@ fn failures_reported_once(failures: Vec<Span>) -> (Vec<Failure>, bool) {
     let counted_by_pixel: Vec<Failure> = failures
         .iter()
         .map(|span| span.failure)
-        .filter(|failure| {
-            failure.limit != Limit::MovingFlashes && flashes_of_the_failure(failure).is_some()
-        })
+        .filter(|failure| !matches!(failure.limit, Limit::MovingFlashes | Limit::SceneChanges))
         .collect();
     let mut moving_flashes_elsewhere = false;
     let mut reported = Vec::with_capacity(failures.len());
@@ -692,6 +693,7 @@ fn failures_reported_once(failures: Vec<Span>) -> (Vec<Failure>, bool) {
             .iter()
             .filter(|counted| {
                 moving.is_some()
+                    && counted.kind == failure.kind
                     && counted.start.frame <= failure.start.frame
                     && failure.end.frame <= counted.end.frame
             })
