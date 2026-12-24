@@ -196,6 +196,8 @@ refused  damaged-missing-frame-after-a-data-partition.mp4
 refused  damaged-missing-frame-after-b-frames.h264
 refused  damaged-missing-frame-after-new-parameter-sets.flv
 refused  damaged-missing-frame-after-unused-pps.h264
+refused  damaged-missing-frame-before-number-0.h264
+refused  damaged-missing-frame-before-number-1.h264
 refused  damaged-missing-frame-without-idr.h264
 refused  damaged-missing-frame.h264
 refused  damaged-missing-frame.mp4

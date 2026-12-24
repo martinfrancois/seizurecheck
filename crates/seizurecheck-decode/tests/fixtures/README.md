@@ -19,6 +19,11 @@ refused after four decoded frames. `h264-unused-pps.h264` adds the same complete
 `h264-no-timestamps.h264`; every frame and timestamp must equal the original nine-frame file.
 The generator states the exact nine inserted bytes. All original bytes remain unchanged.
 
+`damaged-missing-frame-before-number-0.h264` and `damaged-missing-frame-before-number-1.h264` are
+streams of 20 and 36 frames whose numbers start again at 0 after 15. The first lacks the frame with the
+number 15, the second the one with the number 0 after it. The second has B pictures, so its order counts
+are stated.
+
 `mpeg2-long.mxf` repeats the generated source to make 48 frames. Its copy
 `damaged-mxf-cut-in-fill.mxf` ends in padding after the ninth item, before the stated footer.
 `mxf-unstated-footer.mxf` clears only the header's footer offset in the three-frame MXF.
