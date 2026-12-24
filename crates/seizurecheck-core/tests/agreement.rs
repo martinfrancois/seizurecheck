@@ -4,12 +4,14 @@
 mod scenes;
 #[path = "agreement/stripes.rs"]
 mod stripes;
+#[path = "agreement/varied.rs"]
+mod varied;
 #[path = "agreement/ways.rs"]
 mod ways;
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::{env, thread};
+use std::thread;
 
 use scenes::Clip;
 use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS};
@@ -83,15 +85,75 @@ fn every_way_fails_bright_stripes_under_nhk_jba_only() {
 }
 
 #[test]
+fn every_way_gives_the_same_results_on_varied_scenes() {
+    check(1..41, 4, |seed| varied::clip(seed, 120));
+}
+
+#[test]
+fn every_way_gives_the_same_results_on_moving_flashes() {
+    check(1..31, 4, |seed| varied::moving(seed, 80));
+}
+
+#[test]
+fn every_way_gives_the_same_results_on_quick_flashes() {
+    check(1..61, 4, |seed| varied::quick(seed, 100));
+}
+
+#[test]
+fn every_way_gives_the_same_results_on_flashes_around_a_limit() {
+    check(1..101, 4, varied::around_a_limit);
+}
+
+#[test]
 fn every_way_gives_the_same_results_on_stripes() {
     check(1..61, 4, stripes::random);
 }
 
+#[test]
+fn every_way_gives_the_same_results_on_stripes_that_pulse_while_they_move() {
+    check(1..31, 4, stripes::pulsing);
+}
+
 /// Reads `SEIZURECHECK_SEEDS`, such as `5000..15000`.
 #[test]
-#[ignore = "the test before it on many more clips, for a change to how frames are counted"]
+#[ignore = "the random scenes on many more clips, for a change to how frames are counted"]
 fn every_way_gives_the_same_results_on_many_random_scenes() {
     check(many_seeds(), 6, |seed| scenes::clip(seed, 400));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the varied scenes on many more clips, for a change to how frames are measured"]
+fn every_way_gives_the_same_results_on_many_varied_scenes() {
+    check(many_seeds(), 6, |seed| varied::clip(seed, 300));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the moving flashes on many more clips, for a change to how flashes are followed"]
+fn every_way_gives_the_same_results_on_many_moving_flashes() {
+    check(many_seeds(), 6, |seed| varied::moving(seed, 200));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the quick flashes on many more clips, for a change to how batches are counted"]
+fn every_way_gives_the_same_results_on_many_quick_flashes() {
+    check(many_seeds(), 6, |seed| varied::quick(seed, 300));
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "flashes around a limit on many more clips, for a change to how a limit is compared"]
+fn every_way_gives_the_same_results_on_many_flashes_around_a_limit() {
+    check(many_seeds(), 6, varied::around_a_limit);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the pulsing stripes on many more clips, for a change to how patterns are measured"]
+fn every_way_gives_the_same_results_on_many_pulsing_stripes() {
+    check(many_seeds(), 6, stripes::pulsing);
 }
 
 /// Reads `SEIZURECHECK_SEEDS` too.
@@ -102,10 +164,5 @@ fn every_way_gives_the_same_results_on_many_stripes() {
 }
 
 fn many_seeds() -> std::ops::Range<u64> {
-    let seeds = env::var("SEIZURECHECK_SEEDS").unwrap_or_else(|_| "1000..3000".to_owned());
-    let (from, to) = seeds
-        .split_once("..")
-        .expect("two seeds, as in 5000..15000");
-    let seed = |text: &str| text.parse().expect("a seed");
-    seed(from)..seed(to)
+    scenes::seeds(1_000..3_000)
 }

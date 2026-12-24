@@ -45,6 +45,18 @@ pub struct Clip {
     pub name: String,
 }
 
+/// The seeds that `SEIZURECHECK_SEEDS` names, such as `5000..15000`, or `otherwise`.
+pub fn seeds(otherwise: Range<u64>) -> Range<u64> {
+    let Ok(seeds) = std::env::var("SEIZURECHECK_SEEDS") else {
+        return otherwise;
+    };
+    let (from, to) = seeds
+        .split_once("..")
+        .expect("two seeds, as in 5000..15000");
+    let seed = |text: &str| text.parse().expect("a seed");
+    seed(from)..seed(to)
+}
+
 pub struct Random(pub u64);
 
 impl Random {
