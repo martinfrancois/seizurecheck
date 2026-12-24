@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use crate::colour::Transfer;
 use crate::frame::{
-    ChromaSubsampling, FieldOrder, Frame, FrameError, FrameFormat, Pixels, TimeBase, Timestamp,
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameError, FrameFormat, Pixels, TimeBase,
+    Timestamp,
 };
 
 /// Where an independently established picture interval came from.
@@ -133,7 +134,7 @@ impl PresentationSample {
 /// One streaming, fixed-order spatial-bob-repeat presentation.
 #[derive(Default)]
 pub struct SpatialBobRepeat {
-    format: Option<FrameFormat>,
+    order: Option<(FieldOrder, BitDepth)>,
     interval: Option<PictureInterval>,
     next_time: Option<Timestamp>,
     pictures: u64,
@@ -141,7 +142,8 @@ pub struct SpatialBobRepeat {
 }
 
 impl SpatialBobRepeat {
-    /// Prepares one source picture, preserving a fixed order and exact consecutive cadence.
+    /// Prepares one source picture, preserving a fixed order and exact consecutive cadence. The size and
+    /// the colours can change from one picture to the next, as each sample is made from one picture.
     ///
     /// # Errors
     /// Returns [`PresentationError`] for unsupported metadata, pixels, changed state or
@@ -168,7 +170,8 @@ impl SpatialBobRepeat {
             return Err(PresentationError::UnsupportedColour);
         }
         format.field_order = metadata.field_order;
-        if self.format.is_some_and(|old| old != format)
+        let order = (format.field_order, format.bit_depth);
+        if self.order.is_some_and(|old| old != order)
             || self.interval.is_some_and(|old| old != interval)
         {
             return Err(PresentationError::ChangedSource);
@@ -238,7 +241,7 @@ impl SpatialBobRepeat {
             .samples
             .checked_add(fields.len() as u64)
             .ok_or(PresentationError::Overflow)?;
-        self.format = Some(format);
+        self.order = Some(order);
         self.interval = Some(interval);
         self.next_time = Some(next_time);
         self.pictures = pictures;
@@ -449,7 +452,7 @@ pub enum PresentationError {
     RepeatedFields,
     /// The field parity of the first stored row is unknown.
     UnknownRowParity,
-    /// Format, order or duration changed within the source.
+    /// The bit depth, the field order or the duration changed within the source.
     ChangedSource,
     /// The field layout is not supported by this reconstruction.
     UnsupportedPixels,
@@ -477,7 +480,9 @@ impl std::fmt::Display for PresentationError {
             Self::UnknownRowParity => {
                 "row 0 must be a known uncropped top-field row without rotation or row reordering"
             }
-            Self::ChangedSource => "source format, field order and duration must stay fixed",
+            Self::ChangedSource => {
+                "the bit depth, the field order and the duration of the pictures must stay the same"
+            }
             Self::UnsupportedPixels => {
                 "field reconstruction needs a picture that is not stretched, in even-height RGB, 4:4:4 or 4:2:2, or 4:2:0 with proven field chroma rows, even width and height divisible by four"
             }

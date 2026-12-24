@@ -66,15 +66,18 @@ video gets no verdict where something else changes with the size, or where the s
   `--shown-at` puts the limit for wide stripes so low that stretched stripes could pass it.
 - The shape of the picture changes, and the frame that holds every picture would have more than 268,435,455 pixels.
 - The pixel format changes, or the colours change in a way that the next paragraph names.
-- The video is interlaced ([issue 941](https://github.com/martinfrancois/seizurecheck/issues/941)), or it is
-  MPEG-1 or MPEG-2 video
+- The video is MPEG-1 or MPEG-2 video
   ([ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md)).
+
+Interlaced video can change in the same ways, as a recording of a channel that goes from 576i to 1080i does. Its
+fields are measured on across the change, up to the first progressive picture
+([ADR 0622](adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md)).
 
 A video whose colour tags change partway, as where SD and HD programmes are joined, is analysed once in each of
 its colour descriptions, so two of them take about twice the time. So is a video without colour tags that goes
-from SD to HD, whose height decides its colours
+from SD to HD, whose height decides its colours. The fields of an interlaced one are read as often as its frames
 ([ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md)). There is no
-verdict where the video is interlaced, where it changes between SDR and HDR, where the primaries of an HDR video
+verdict where the video changes between SDR and HDR, where the primaries of an HDR video
 change, or where the matrix changes to or from R'G'B', YCgCo or BT.2020 with constant luminance. The tags may change
 in H.264, HEVC, AV1 and MPEG-4 Part 2, and only where the container states no colours, as in an MPEG transport stream.
 An MP4, MOV or Matroska file that states the colours of its first part for the whole video gets no verdict.

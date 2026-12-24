@@ -1185,9 +1185,8 @@ done
 log vp8-interlaced-track-picture-grows-partway.mkv
 ff -i "$media/vp8-picture-grows-partway.webm" -c copy -field_order tt -map_metadata -1 \
   -fflags +bitexact "$media/vp8-interlaced-track-picture-grows-partway.mkv"
-# The same in interlaced H.264, where enlarging a woven picture would mix its two fields, in H.264
-# without colour tags from 480 to 720 lines, where the height decides the colours. Then
-# columns that are black and white in turn, one pixel wide, without loss.
+# The same in interlaced H.264, and in H.264 without colour tags from 480 to 720 lines, where the height
+# decides the colours. Then columns that are black and white in turn, one pixel wide, without loss.
 interlaced=(-c:v libx264 -preset medium -qp 0 -flags:v +ilme+ildct+bitexact -x264-params tff=1 -f h264)
 part_of_a_size "$scratch/interlaced-small" 64x64 "$flashes" ",setfield=tff" "${interlaced[@]}"
 part_of_a_size "$scratch/interlaced-large" 96x96 "$flashes" ",setfield=tff" "${interlaced[@]}"
@@ -1248,9 +1247,6 @@ ff -r 10 -f h264 -i "$scratch/pictures.h264" -c copy -map_metadata -1 -fflags +b
 log h264-interlaced-pictures-before-smaller-ones.h264
 cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/progressive-small" \
   >"$media/h264-interlaced-pictures-before-smaller-ones.h264"
-log h264-interlaced-pictures-before-another-shape.h264
-cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/columns-small" \
-  >"$media/h264-interlaced-pictures-before-another-shape.h264"
 log mjpeg-pixel-shape-before-smaller-pictures.mkv
 cat "$scratch/no-shape-large" "$scratch/not-square" "$scratch/no-shape" >"$scratch/pictures.mjpeg"
 ff -r 10 -i "$scratch/pictures.mjpeg" -c copy -map_metadata -1 -fflags +bitexact \
@@ -5163,6 +5159,100 @@ with_a_box_in_the_sample_entry "$media/avui-field-colours-bff.mov" \
 avui_boxes avui-of-whole-pictures.mov \
   '\0\0\0\012fiel\001\0\0\0\0\030APRGAPRG0001\0\0\0\001\0\0\0\0'
 avui_boxes avui-field-colours-bff.mov '\0\0\0\012fiel\002\006'
+
+# Interlaced video whose pictures get larger or change their shape or colours, as in a recording of a
+# channel that goes from 576i to 1080i, in transport streams with a time for each picture.
+# The pictures a second and the field that comes first.
+rate=25
+order=tff
+# Arguments: output file, size, fields, luma, Cb, Cr, tags.
+interlaced_part() {
+  ff -f lavfi -i "color=s=$2:r=2*$rate,format=yuv444p,geq=lum='$4':cb='$5':cr='$6'" \
+    -frames:v "$(($3 / 2))" -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -vf "tinterlace=mode=interleave_top,setfield=$order,scale=interl=1,format=yuv420p,setsar=1/1,$7" \
+    -c:v libx264 -preset medium -qp 0 -bf 0 -flags:v +ilme+ildct+bitexact -x264-params "$order=1" \
+    -f h264 "$scratch/$1"
+}
+# The slot of the picture rate that picture N takes.
+slot=N
+# Joins parts to one stream. Arguments: output file, then the parts.
+interlaced_parts() {
+  local name=$1
+  shift
+  log "$name"
+  (cd "$scratch" && cat "$@") >"$scratch/joined.h264"
+  ff -f h264 -i "$scratch/joined.h264" -c copy -map_metadata -1 -fflags +bitexact \
+    -bsf:v "setts=pts=$slot/($rate)/TB:dts=$slot/($rate)/TB:duration=1/($rate)/TB" "$media/$name"
+}
+# Each field of its own colour. A picture that mixes the fields has both.
+two_colours=("$odd\\,60\\,100)" "$odd\\,150\\,110)" "$odd\\,110\\,150)")
+interlaced_part colours-small 64x64 4 "${two_colours[@]}" "$bt601"
+interlaced_part colours-large 96x96 4 "${two_colours[@]}" "$bt601"
+interlaced_part colours-hd 96x96 4 "${two_colours[@]}" "$bt709"
+interlaced_parts h264-interlaced-field-colours-grow.ts colours-small colours-large
+interlaced_parts h264-interlaced-field-colours-shrink.ts colours-large colours-small
+interlaced_parts h264-interlaced-field-colours-grow-to-bt709.ts colours-small colours-hd
+order=bff
+interlaced_part colours-bottom-first 64x64 4 "${two_colours[@]}" "$bt601"
+order=tff
+interlaced_parts h264-interlaced-field-order-changes.ts colours-small colours-bottom-first
+# At this rate a picture lasts an odd number of ticks.
+rate=30000/1001
+interlaced_part colours-small-29.97 64x64 4 "${two_colours[@]}" "$bt601"
+interlaced_part colours-hd-29.97 64x64 4 "${two_colours[@]}" "$bt709"
+interlaced_parts h264-interlaced-colours-change-at-29.97.ts colours-small-29.97 colours-hd-29.97
+# No picture for one period, where the pictures get larger and the colours change.
+interlaced_part colours-small-29.97 64x64 12 "${two_colours[@]}" "$bt601"
+interlaced_part colours-hd-29.97 96x96 12 "${two_colours[@]}" "$bt709"
+slot="(N+gte(N\\,6))"
+interlaced_parts h264-interlaced-gap-before-larger-pictures-at-29.97.ts colours-small-29.97 colours-hd-29.97
+slot=N
+rate=25
+# Four fields that are grey and black in turn, at the end of a black part of 64 lines and at the start of one of
+# 96 lines. Every rule set passes the changes of one part and fails those of both. The grey fills three quarters
+# of the picture, as NHK/JBA counts a change of four fifths as a scene change too.
+ending="if(gte(N\\,18)*not(mod(N\\,2))*lt(4*X\\,3*W)\\,150\\,16)"
+starting="if(lt(N\\,4)*not(mod(N\\,2))*lt(4*X\\,3*W)\\,150\\,16)"
+interlaced_part ending 64x64 22 "$ending" 128 128 "$bt601"
+interlaced_part starting 96x96 22 "$starting" 128 128 "$bt709"
+interlaced_parts h264-interlaced-flash-at-the-end-of-64-lines.ts ending
+interlaced_parts h264-interlaced-flash-at-the-start-of-96-lines.ts starting
+interlaced_parts h264-interlaced-flash-across-larger-pictures.ts ending starting
+# A second of fields that are in turn in a red and in a colour of the same luminance, beside larger black
+# pictures. The first red is saturated in the primaries of 525 lines only, the second in those of BT.709
+# only for a picture converted from them.
+red=("$odd\\,108\\,98)" "$odd\\,128\\,120)" "$odd\\,194\\,82)")
+hd_red=("$odd\\,111\\,121)" "$odd\\,128\\,168)" "$odd\\,191\\,88)")
+interlaced_part red 64x64 50 "${red[@]}" "$bt601"
+interlaced_part hd-red 64x64 50 "${hd_red[@]}" "$bt709"
+interlaced_part red-4-3 64x48 50 "${red[@]}" "$bt601"
+interlaced_part still-bt709 64x64 76 16 128 128 "$bt709"
+interlaced_part black-bt601 96x96 50 16 128 128 "$bt601"
+interlaced_part black-bt709 96x96 50 16 128 128 "$bt709"
+interlaced_part black-16-9 128x72 50 16 128 128 "$bt601"
+ff -f lavfi -i "color=s=96x96:r=25" -frames:v 25 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+  -flags:v +bitexact -vf "format=yuv420p,geq=lum=16:cb=128:cr=128,setsar=1/1,$bt601" "${x264[@]}" -bf 0 \
+  -f h264 "$scratch/black-progressive"
+interlaced_parts h264-interlaced-red-fields.ts red
+interlaced_parts h264-interlaced-red-fields-before-larger-pictures.ts red black-bt709
+interlaced_parts h264-interlaced-red-fields-after-larger-pictures.ts black-bt709 red
+interlaced_parts h264-interlaced-bt709-red-fields-before-larger-pictures.ts hd-red still-bt709 black-bt601
+interlaced_parts h264-interlaced-red-fields-before-another-shape.ts red-4-3 black-16-9
+interlaced_parts h264-interlaced-red-fields-before-progressive-pictures.ts red black-progressive
+# MPEG-2 states of each picture whether it is progressive, and H.264 does not.
+for flags in +ilme+ildct+bitexact +bitexact; do
+  ff -f lavfi -i "color=gray:s=64x64:r=25" -frames:v 3 -an -threads 1 -map_metadata -1 -fflags +bitexact \
+    -vf "setfield=tff,format=yuv420p,setsar=1/1,$bt709" -c:v mpeg2video -qscale:v 2 -bf 0 \
+    -flags:v "$flags" -f mpeg2video "$scratch/mpeg2$flags"
+done
+log mpeg2-interlaced-before-progressive-pictures.ts
+# FFmpeg marks the pictures progressive only in a progressive sequence. The bit that says so of the sequence is
+# cleared.
+with_bytes ' 00 00 01 b5 14 8a' ' 00 00 01 b5 14 82' <"$scratch/mpeg2+bitexact" |
+  cat "$scratch/mpeg2+ilme+ildct+bitexact" - >"$scratch/joined.m2v"
+ff -f mpegvideo -i "$scratch/joined.m2v" -c copy -map_metadata -1 -fflags +bitexact \
+  -bsf:v "setts=pts=N/25/TB:dts=N/25/TB:duration=1/25/TB" \
+  "$media/mpeg2-interlaced-before-progressive-pictures.ts"
 
 rm -r "$scratch"
 ls -l "$media" >&2

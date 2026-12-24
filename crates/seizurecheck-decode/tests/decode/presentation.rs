@@ -1,7 +1,7 @@
 //! Per-picture facts remain available before explicit field presentation.
 
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{FieldCondition, VideoFile};
+use seizurecheck_decode::{FieldCondition, Options, VideoFile};
 
 use super::{ending, not_read, once, open};
 
@@ -687,38 +687,190 @@ fn each_field_of_the_gamma_files_is_one_exact_grey() {
 }
 
 fn assert_field_colours(name: &str, count: usize, colours: [[u16; 3]; 2]) {
-    use super::fixture;
+    let shown = field_colours(name, &once());
+    let expected: Vec<_> = colours.into_iter().cycle().take(count).collect();
+    assert_eq!(shown, expected, "{name}");
+}
+
+/// The Y', Cb and Cr of each field of a file whose fields have one colour each.
+fn field_colours(name: &str, options: &Options) -> Vec<[u16; 3]> {
     use seizurecheck_core::frame::Pixels;
     use seizurecheck_decode::{Presentation, PresentedVideo};
 
-    let shown: Vec<_> =
-        PresentedVideo::open_with(fixture(name), &once(), Presentation::SpatialBobRepeat)
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-    assert_eq!(shown.len(), count, "{name}");
-    for (index, frame) in shown.iter().enumerate() {
-        let expected = colours[index % 2];
-        match frame.pixels() {
-            Pixels::PlanarYCbCr { y, cb, cr, .. } => {
-                for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
-                    assert!(
-                        samples.iter().all(|&sample| sample == value),
-                        "sample {index} plane {plane}"
-                    );
-                }
-            }
-            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => {
-                for (plane, (samples, value)) in [y, cb, cr].into_iter().zip(expected).enumerate() {
-                    assert!(
-                        samples.iter().all(|&sample| u16::from(sample) == value),
-                        "sample {index} plane {plane}"
-                    );
-                }
-            }
+    fn only<T: Copy + PartialEq + std::fmt::Debug>(samples: &[T], place: &str) -> T {
+        let first = samples[0];
+        let other = samples.iter().find(|&&sample| sample != first);
+        assert_eq!(other, None, "{place} holds {first:?} too");
+        first
+    }
+
+    PresentedVideo::open_with(
+        super::fixture(name),
+        options,
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap()
+    .enumerate()
+    .map(|(index, frame)| {
+        let place = |plane| format!("{name}, field {index}, plane {plane}");
+        match frame.unwrap().pixels() {
+            Pixels::PlanarYCbCr { y, cb, cr, .. } => [(y, "Y'"), (cb, "Cb"), (cr, "Cr")]
+                .map(|(samples, plane)| only(samples, &place(plane))),
+            Pixels::PlanarYCbCr8 { y, cb, cr, .. } => [(y, "Y'"), (cb, "Cb"), (cr, "Cr")]
+                .map(|(samples, plane)| only(samples, &place(plane)).into()),
             Pixels::PackedRgb(_) => panic!("expected planar presentation"),
         }
+    })
+    .collect()
+}
+
+/// Each field of these pictures has one colour, so a frame that mixed the lines of two would show it.
+/// The colours in the other description follow from the light of BT.1886, which gives 102.65, 107.84 and 152.33
+/// for the first field and 53.51, 154.69 and 100.64 for the second. The conversion rounds red, green and blue
+/// to whole steps before it makes Y'CbCr of them, so a value can be up to one step away.
+#[test]
+fn the_fields_of_a_picture_of_another_size_are_enlarged_each_on_its_own() {
+    use seizurecheck_decode::{PictureSize, Presentation, PresentedVideo};
+
+    const STORED: [[u16; 3]; 2] = [[100, 110, 150], [60, 150, 110]];
+    let large = PictureSize {
+        width: 96,
+        height: 96,
+    };
+    for (name, last) in [
+        ("h264-interlaced-field-colours-grow.ts", STORED),
+        ("h264-interlaced-field-colours-shrink.ts", STORED),
+        (
+            "h264-interlaced-field-colours-grow-to-bt709.ts",
+            [[102, 108, 153], [53, 155, 101]],
+        ),
+    ] {
+        let options = Options {
+            picture_size: Some(large),
+            ..once()
+        };
+        let expected = [STORED, STORED, last, last].concat();
+        assert_eq!(field_colours(name, &options), expected, "{name}");
+
+        let mut shown = PresentedVideo::open_with(
+            super::fixture(name),
+            &options,
+            Presentation::SpatialBobRepeat,
+        )
+        .unwrap();
+        for frame in shown.by_ref() {
+            let format = *frame.unwrap().format();
+            assert_eq!((format.width, format.height), (96, 96), "{name}");
+            assert_eq!(format.field_order, FieldOrder::Progressive, "{name}");
+        }
+        let state = shown.state().unwrap();
+        assert_eq!((state.samples, state.source_pictures), (8, 4), "{name}");
+        assert_eq!(state.source_format, shown.info().format, "{name}");
     }
+}
+
+/// A picture lasts 3,003 ticks of 1/90,000 s, so its fields are timed in ticks of half that length.
+#[test]
+fn the_time_of_a_change_of_the_colours_is_the_one_of_the_first_field_after_it() {
+    use seizurecheck_decode::{Presentation, PresentedVideo};
+
+    let name = "h264-interlaced-colours-change-at-29.97.ts";
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    let times: Vec<_> = shown
+        .by_ref()
+        .map(|frame| frame.unwrap().timestamp())
+        .collect();
+    let changes: Vec<_> = shown.colour_parts().iter().map(|part| part.first).collect();
+    assert_eq!(changes, [times[0], times[4]]);
+    assert_eq!(changes[1].pts - changes[0].pts, 12_012);
+    assert_eq!(changes[1].time_base.denominator(), 180_000);
+}
+
+/// The file has no picture for one period before the pictures get larger, and there the fields end.
+#[test]
+fn the_notes_have_the_times_of_the_fields() {
+    use seizurecheck_core::presentation::PresentationError;
+    use seizurecheck_decode::{PictureSize, Presentation, PresentationDecodeError, PresentedVideo};
+
+    let name = "h264-interlaced-gap-before-larger-pictures-at-29.97.ts";
+    let options = Options {
+        picture_size: Some(PictureSize {
+            width: 96,
+            height: 96,
+        }),
+        ..once()
+    };
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &options,
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    let times: Vec<_> = shown
+        .by_ref()
+        .take(12)
+        .map(|frame| frame.unwrap().timestamp())
+        .collect();
+    let end = shown.next();
+    assert!(
+        matches!(
+            end,
+            Some(Err(PresentationDecodeError::Prepare(
+                PresentationError::InexactTiming
+            )))
+        ),
+        "{end:?}"
+    );
+    let notes = shown.notes();
+    let enlarged = notes.enlarged_frames.expect("smaller pictures");
+    assert_eq!((enlarged.first, enlarged.last), (times[0], times[10]));
+    let empty = notes.empty_frame_slots.expect("a gap");
+    assert_eq!((empty.count, empty.first), (1, shown.end().unwrap()));
+    assert_eq!(empty.first.time_base.denominator(), 180_000);
+}
+
+/// MPEG-2 states of each picture whether it is progressive, so its times are proven too.
+#[test]
+fn the_fields_end_at_a_progressive_picture() {
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let mut shown = PresentedVideo::open_with(
+        super::fixture("mpeg2-interlaced-before-progressive-pictures.ts"),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    assert_eq!(shown.by_ref().take(6).flatten().count(), 6);
+    assert!(matches!(
+        shown.next(),
+        Some(Err(PresentationDecodeError::TurnsProgressive))
+    ));
+}
+
+#[test]
+fn the_fields_end_where_the_other_field_comes_first() {
+    use seizurecheck_core::presentation::PresentationError;
+    use seizurecheck_decode::{Presentation, PresentationDecodeError, PresentedVideo};
+
+    let name = "h264-interlaced-field-order-changes.ts";
+    let mut shown = PresentedVideo::open_with(
+        super::fixture(name),
+        &once(),
+        Presentation::SpatialBobRepeat,
+    )
+    .unwrap();
+    assert_eq!(shown.by_ref().take(4).flatten().count(), 4);
+    assert!(matches!(
+        shown.next(),
+        Some(Err(PresentationDecodeError::Prepare(
+            PresentationError::ChangedSource
+        )))
+    ));
 }
 
 #[test]

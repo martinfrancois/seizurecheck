@@ -8,6 +8,7 @@ use seizurecheck_core::presentation::{PictureInterval, PictureMetadata};
 
 use crate::Rational;
 use crate::ffi::FrameFacts;
+use crate::video_file::StoredSize;
 
 /// A raw frame with its individual decoder flags and original timing values.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub struct DecodedPicture {
     pub index: u64,
     /// The same frame raw `VideoFile` iteration returns, with its fixed stream format.
     pub frame: Frame,
+    /// The size the picture is stored in.
+    pub(crate) stored: StoredSize,
     /// The decoder's flags for this picture, before flattening to that stream format.
     pub flags: PictureFlags,
     /// Original decoder timing and the changes the clock made.

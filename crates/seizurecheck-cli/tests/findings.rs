@@ -2089,6 +2089,104 @@ fn a_part_with_other_colours_gets_the_verdicts_it_has_on_its_own() {
     }
 }
 
+/// The names of the rule sets that fail an interlaced file, which all fail it in its fields alone, with the
+/// report and the summary.
+fn failed_in_the_fields(directory: &Path, name: &str) -> (Vec<String>, Value, String) {
+    let (_, report, _, summary) = run(directory, &fixture(name), &[]);
+    let failed: Vec<String> = failed(&report).into_iter().map(str::to_owned).collect();
+    for id in &failed {
+        for failure in rule_set(&report, id)["failures"]
+            .as_array()
+            .expect("the failures")
+        {
+            assert_eq!(failure["found_in"], "fields", "{name} {id}: {summary}");
+        }
+    }
+    (failed, report, summary)
+}
+
+/// Four fields in turn grey and black at the end of a part and four at the start of the next, with other
+/// colours and more lines. Woven, the two fields of a picture stand side by side. Why:
+/// `docs/adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md`.
+#[test]
+fn a_flash_between_the_fields_counts_across_a_change_of_the_size_and_the_colours() {
+    let directory =
+        scratch("a_flash_between_the_fields_counts_across_a_change_of_the_size_and_the_colours");
+    for (name, count) in [
+        ("h264-interlaced-flash-at-the-end-of-64-lines.ts", 0),
+        ("h264-interlaced-flash-at-the-start-of-96-lines.ts", 0),
+        ("h264-interlaced-flash-across-larger-pictures.ts", 6),
+    ] {
+        let (failed, report, summary) = failed_in_the_fields(&directory, name);
+        assert_eq!(failed.len(), count, "{name}: {summary}");
+        assert_eq!(report["presentation"]["stopped"], Value::Null, "{name}");
+    }
+}
+
+/// The rule sets that fail a second of saturated red and a colour of the same luminance in turn, as they fail
+/// the progressive `h264-bt601-flash-of-red.h264`.
+const FAILED_BY_THE_RED_FIELDS: [&str; 4] = ["wcag-2-3-1", "trace", "itu-r-bt1702", "nhk-jba"];
+
+/// The red of the fields is saturated in the primaries of 525 lines, and that of the last file is not in
+/// those of BT.709, which it is stored in.
+#[test]
+fn an_interlaced_part_gets_the_verdicts_it_has_on_its_own() {
+    let directory = scratch("an_interlaced_part_gets_the_verdicts_it_has_on_its_own");
+    let (alone, _, summary) = failed_in_the_fields(&directory, "h264-interlaced-red-fields.ts");
+    assert_eq!(alone, FAILED_BY_THE_RED_FIELDS, "{summary}");
+    for name in [
+        "h264-interlaced-red-fields-before-larger-pictures.ts",
+        "h264-interlaced-red-fields-after-larger-pictures.ts",
+        "h264-interlaced-red-fields-before-another-shape.ts",
+    ] {
+        let (failed, report, summary) = failed_in_the_fields(&directory, name);
+        assert_eq!(failed, alone, "{name}: {summary}");
+        assert_eq!(report["presentation"]["stopped"], Value::Null, "{name}");
+    }
+    let (failed, _, summary) = failed_in_the_fields(
+        &directory,
+        "h264-interlaced-bt709-red-fields-before-larger-pictures.ts",
+    );
+    assert_eq!(failed, [""; 0], "{summary}");
+}
+
+/// The fields are measured up to the first progressive picture, and the frames to the end.
+#[test]
+fn a_change_from_interlaced_to_progressive_pictures_ends_the_measurement_of_the_fields() {
+    let directory = scratch(
+        "a_change_from_interlaced_to_progressive_pictures_ends_the_measurement_of_the_fields",
+    );
+    let name = "h264-interlaced-red-fields-before-progressive-pictures.ts";
+    let (failed, report, summary) = failed_in_the_fields(&directory, name);
+    assert_eq!(failed, FAILED_BY_THE_RED_FIELDS, "{summary}");
+    assert_eq!(report["video"]["frames"], 50, "{summary}");
+    assert_eq!(report["presentation"]["source_pictures"], 25, "{summary}");
+    let stopped = &report["presentation"]["stopped"];
+    assert_eq!(stopped["at"]["seconds"], 1.0, "{summary}");
+    assert_eq!(
+        stopped["reason"],
+        "a progressive picture comes after the interlaced ones, and the field model measures interlaced \
+         pictures alone"
+    );
+}
+
+/// A picture lasts an odd number of ticks, so its fields have a clock of their own, also in the notes on
+/// the gap.
+#[test]
+fn a_gap_before_larger_interlaced_pictures_ends_the_measurement_of_the_fields() {
+    let directory =
+        scratch("a_gap_before_larger_interlaced_pictures_ends_the_measurement_of_the_fields");
+    let name = "h264-interlaced-gap-before-larger-pictures-at-29.97.ts";
+    let (_, report, summary) = failed_in_the_fields(&directory, name);
+    assert_eq!(report["video"]["frames"], 12, "{summary}");
+    let presentation = &report["presentation"];
+    assert_eq!(presentation["source_pictures"], 6, "{summary}");
+    assert_eq!(
+        presentation["stopped"]["at"]["seconds"], 0.2002,
+        "{summary}"
+    );
+}
+
 /// No conversion bridges two transfer functions, so there is no verdict for any rule set.
 #[test]
 fn a_change_from_sdr_to_pq_gets_no_verdict() {
