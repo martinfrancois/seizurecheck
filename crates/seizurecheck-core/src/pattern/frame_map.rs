@@ -3644,24 +3644,10 @@ fn emit_surviving_map_from_recorded_runs(
                 continue;
             }
             let line = lines.all[di][line_index];
-            let slot = match dir {
-                Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                Direction::DownRight => {
-                    if line_index < width {
-                        height - 1 + line_index
-                    } else {
-                        height - 2 - (line_index - width)
-                    }
-                }
-            };
+            let slot = dir.slot(line_index, width, height);
             if cnt != u16::MAX {
                 let rm_q = lines.rm_q();
-                let lane_q = match dir {
-                    Direction::Rows => &rm_q.row_lanes[slot],
-                    Direction::Columns => &rm_q.col_lanes[slot],
-                    Direction::DownRight => &rm_q.dr_lanes[slot],
-                    Direction::DownLeft => &rm_q.dl_lanes[slot],
-                };
+                let lane_q = rm_q.lane(dir, slot);
                 let edges_q: &[EdgeQ] = if use_peer && lane_q.peer_idx != u32::MAX {
                     &rm_q.peer_pool[lane_q.peer_idx as usize].edges
                 } else {
@@ -3700,20 +3686,7 @@ fn emit_surviving_map_from_recorded_runs(
             let first = line.pixel(dir, width, 0);
             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
                 let rm_q = lines.rm_q();
-                let (lane_q, l_lo, l_hi) = match dir {
-                    Direction::Rows => {
-                        (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
-                    }
-                    Direction::Columns => {
-                        (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
-                    }
-                    Direction::DownRight => {
-                        (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
-                    }
-                    Direction::DownLeft => {
-                        (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
-                    }
-                };
+                let (lane_q, l_lo, l_hi) = rm_q.lane_and_bounds(dir, slot);
                 let (wl, wh, pl, ph) = lane_q.final_bounds(l_lo, l_hi, &rm_q.peer_pool);
                 (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
             };
@@ -3752,12 +3725,7 @@ fn emit_surviving_map_from_recorded_runs(
                 let (edges_q, b_q) = if use_peer && peer_idx != u32::MAX {
                     (&mut rm_q.peer_pool[peer_idx as usize].edges, (p_lo, p_hi))
                 } else {
-                    let e = match dir {
-                        Direction::Rows => &mut rm_q.row_lanes[slot].edges,
-                        Direction::Columns => &mut rm_q.col_lanes[slot].edges,
-                        Direction::DownRight => &mut rm_q.dr_lanes[slot].edges,
-                        Direction::DownLeft => &mut rm_q.dl_lanes[slot].edges,
-                    };
+                    let e = &mut rm_q.lane_mut(dir, slot).edges;
                     (e, (w_lo, w_hi))
                 };
                 let already_finalized = edges_q.last().is_some_and(|e| e.at() == line.length);
@@ -3999,16 +3967,7 @@ fn emit_surviving_map_legacy_into(
                 }
                 let line = lines.all[di][line_index];
                 let first = line.pixel(dir, width, 0);
-                let slot = match dir {
-                    Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                    Direction::DownRight => {
-                        if line_index < width {
-                            height - 1 + line_index
-                        } else {
-                            height - 2 - (line_index - width)
-                        }
-                    }
-                };
+                let slot = dir.slot(line_index, width, height);
                 let gi = line_index / BAND_ROWS;
                 let group_valid = lines.rm_q().valid_groups[di]
                     .get(gi)
@@ -4019,20 +3978,7 @@ fn emit_surviving_map_legacy_into(
                 }
                 let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
                     let rm_q = lines.rm_q();
-                    let (lane_q, l_lo, l_hi) = match dir {
-                        Direction::Rows => {
-                            (&rm_q.row_lanes[slot], rm_q.row_lo[slot], rm_q.row_hi[slot])
-                        }
-                        Direction::Columns => {
-                            (&rm_q.col_lanes[slot], rm_q.col_lo[slot], rm_q.col_hi[slot])
-                        }
-                        Direction::DownRight => {
-                            (&rm_q.dr_lanes[slot], rm_q.dr_lo[slot], rm_q.dr_hi[slot])
-                        }
-                        Direction::DownLeft => {
-                            (&rm_q.dl_lanes[slot], rm_q.dl_lo[slot], rm_q.dl_hi[slot])
-                        }
-                    };
+                    let (lane_q, l_lo, l_hi) = rm_q.lane_and_bounds(dir, slot);
                     let (wl, wh, pl, ph) = lane_q.final_bounds(l_lo, l_hi, &rm_q.peer_pool);
                     (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
                 };
@@ -4072,12 +4018,7 @@ fn emit_surviving_map_legacy_into(
                     let (edges_q, b_q) = if use_peer_edges {
                         (&mut rm_q.peer_pool[peer_idx as usize].edges, (p_lo, p_hi))
                     } else {
-                        let e = match dir {
-                            Direction::Rows => &mut rm_q.row_lanes[slot].edges,
-                            Direction::Columns => &mut rm_q.col_lanes[slot].edges,
-                            Direction::DownRight => &mut rm_q.dr_lanes[slot].edges,
-                            Direction::DownLeft => &mut rm_q.dl_lanes[slot].edges,
-                        };
+                        let e = &mut rm_q.lane_mut(dir, slot).edges;
                         (e, (w_lo, w_hi))
                     };
                     let already_finalized = edges_q.last().is_some_and(|e| e.at() == line.length);

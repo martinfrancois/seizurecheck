@@ -35,6 +35,18 @@ pub(crate) const DIRECTIONS: [Direction; 4] = [
 ];
 
 impl Direction {
+    /// Where a line's lane lies among the lanes of its direction. The lanes of the diagonals down
+    /// and to the right are in the order in which they meet the last row's extension, from the
+    /// bottom left corner to the top right one. The lines count from the top left corner to the
+    /// right, and then down the left side.
+    pub(crate) const fn slot(self, line_index: usize, width: usize, height: usize) -> usize {
+        match self {
+            Self::Rows | Self::Columns | Self::DownLeft => line_index,
+            Self::DownRight if line_index < width => height - 1 + line_index,
+            Self::DownRight => height - 2 - (line_index - width),
+        }
+    }
+
     /// The length of one step along a line, in 1/256 pixel: 256 along a row or a column, and
     /// `256 * sqrt(2)` = 362.04 rounded down along a diagonal.
     pub(crate) const fn step(self) -> u64 {
@@ -1404,22 +1416,8 @@ impl BoundLines {
                 let gs = gi * BAND_ROWS;
                 let ge = (gs + BAND_ROWS).min(self.all[di].len());
                 for line_index in gs..ge {
-                    let slot = match dir {
-                        Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                        Direction::DownRight => {
-                            if line_index < width {
-                                height - 1 + line_index
-                            } else {
-                                height - 2 - (line_index - width)
-                            }
-                        }
-                    };
-                    let ambig = match dir {
-                        Direction::Rows => self.rm_q.row_lanes[slot].ambig,
-                        Direction::Columns => self.rm_q.col_lanes[slot].ambig,
-                        Direction::DownRight => self.rm_q.dr_lanes[slot].ambig,
-                        Direction::DownLeft => self.rm_q.dl_lanes[slot].ambig,
-                    };
+                    let slot = dir.slot(line_index, width, height);
+                    let ambig = self.rm_q.lane(dir, slot).ambig;
                     if ambig {
                         return false;
                     }
@@ -1456,38 +1454,8 @@ impl BoundLines {
                 let gs = gi * BAND_ROWS;
                 let ge = (gs + BAND_ROWS).min(self.all[di].len());
                 for line_index in gs..ge {
-                    let slot = match dir {
-                        Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                        Direction::DownRight => {
-                            if line_index < width {
-                                height - 1 + line_index
-                            } else {
-                                height - 2 - (line_index - width)
-                            }
-                        }
-                    };
-                    let (lane_q, l_lo, l_hi) = match dir {
-                        Direction::Rows => (
-                            &self.rm_q.row_lanes[slot],
-                            self.rm_q.row_lo[slot],
-                            self.rm_q.row_hi[slot],
-                        ),
-                        Direction::Columns => (
-                            &self.rm_q.col_lanes[slot],
-                            self.rm_q.col_lo[slot],
-                            self.rm_q.col_hi[slot],
-                        ),
-                        Direction::DownRight => (
-                            &self.rm_q.dr_lanes[slot],
-                            self.rm_q.dr_lo[slot],
-                            self.rm_q.dr_hi[slot],
-                        ),
-                        Direction::DownLeft => (
-                            &self.rm_q.dl_lanes[slot],
-                            self.rm_q.dl_lo[slot],
-                            self.rm_q.dl_hi[slot],
-                        ),
-                    };
+                    let slot = dir.slot(line_index, width, height);
+                    let (lane_q, l_lo, l_hi) = self.rm_q.lane_and_bounds(dir, slot);
                     if lane_q.ambig {
                         return false;
                     }
@@ -1495,16 +1463,8 @@ impl BoundLines {
                         let line_len = self.all[di][line_index].length;
                         let w_edges = &lane_q.edges;
                         let p_edges = &self.rm_q.peer_pool[lane_q.peer_idx as usize].edges;
-                        let w_raw = if w_edges.last().is_some_and(|e| e.at() == line_len) {
-                            w_edges.len() - 1
-                        } else {
-                            w_edges.len()
-                        };
-                        let p_raw = if p_edges.last().is_some_and(|e| e.at() == line_len) {
-                            p_edges.len() - 1
-                        } else {
-                            p_edges.len()
-                        };
+                        let w_raw = super::scan_q::edges_inside(w_edges, line_len);
+                        let p_raw = super::scan_q::edges_inside(p_edges, line_len);
                         if w_raw + 1 < min_edges && p_raw + 1 < min_edges {
                             continue;
                         }
@@ -1681,38 +1641,8 @@ impl BoundLines {
                     if !valid && is_sampled_line(dir, line_index, width, height) {
                         continue;
                     }
-                    let slot = match dir {
-                        Direction::Rows | Direction::Columns | Direction::DownLeft => line_index,
-                        Direction::DownRight => {
-                            if line_index < width {
-                                height - 1 + line_index
-                            } else {
-                                height - 2 - (line_index - width)
-                            }
-                        }
-                    };
-                    let (lane_q, l_lo, l_hi) = match dir {
-                        Direction::Rows => (
-                            &self.rm_q.row_lanes[slot],
-                            self.rm_q.row_lo[slot],
-                            self.rm_q.row_hi[slot],
-                        ),
-                        Direction::Columns => (
-                            &self.rm_q.col_lanes[slot],
-                            self.rm_q.col_lo[slot],
-                            self.rm_q.col_hi[slot],
-                        ),
-                        Direction::DownRight => (
-                            &self.rm_q.dr_lanes[slot],
-                            self.rm_q.dr_lo[slot],
-                            self.rm_q.dr_hi[slot],
-                        ),
-                        Direction::DownLeft => (
-                            &self.rm_q.dl_lanes[slot],
-                            self.rm_q.dl_lo[slot],
-                            self.rm_q.dl_hi[slot],
-                        ),
-                    };
+                    let slot = dir.slot(line_index, width, height);
+                    let (lane_q, l_lo, l_hi) = self.rm_q.lane_and_bounds(dir, slot);
                     if lane_q.ambig {
                         return false;
                     }
@@ -1721,16 +1651,8 @@ impl BoundLines {
                         let line_len = line.length;
                         let w_edges = &lane_q.edges;
                         let p_edges = &self.rm_q.peer_pool[lane_q.peer_idx as usize].edges;
-                        let w_raw = if w_edges.last().is_some_and(|e| e.at() == line_len) {
-                            w_edges.len() - 1
-                        } else {
-                            w_edges.len()
-                        };
-                        let p_raw = if p_edges.last().is_some_and(|e| e.at() == line_len) {
-                            p_edges.len() - 1
-                        } else {
-                            p_edges.len()
-                        };
+                        let w_raw = super::scan_q::edges_inside(w_edges, line_len);
+                        let p_raw = super::scan_q::edges_inside(p_edges, line_len);
                         if w_raw + 1 < min_weak_edges && p_raw + 1 < min_weak_edges {
                             continue;
                         }
@@ -2034,11 +1956,7 @@ const fn is_sampled_line(dir: Direction, li: usize, width: usize, height: usize)
     match dir {
         Direction::Columns => (li & 1) == 0,
         Direction::DownRight => {
-            let d = if li < width {
-                height - 1 + li
-            } else {
-                height - 2 - (li - width)
-            };
+            let d = Direction::DownRight.slot(li, width, height);
             d % 3 != 2
         }
         Direction::DownLeft => li % 3 != 2,
@@ -3640,41 +3558,9 @@ fn compact_planes_impl(
                             }
                             continue;
                         }
-                        let slot = match dir {
-                            Direction::Rows | Direction::Columns | Direction::DownLeft => {
-                                line_index
-                            }
-                            Direction::DownRight => {
-                                if line_index < width {
-                                    height - 1 + line_index
-                                } else {
-                                    height - 2 - (line_index - width)
-                                }
-                            }
-                        };
+                        let slot = dir.slot(line_index, width, height);
                         let (ambig, peer_idx, wide_probed, peer_probed, w_lo, w_hi, p_lo, p_hi) = {
-                            let (lane_q, l_lo, l_hi) = match dir {
-                                Direction::Rows => (
-                                    &lines.rm_q.row_lanes[slot],
-                                    lines.rm_q.row_lo[slot],
-                                    lines.rm_q.row_hi[slot],
-                                ),
-                                Direction::Columns => (
-                                    &lines.rm_q.col_lanes[slot],
-                                    lines.rm_q.col_lo[slot],
-                                    lines.rm_q.col_hi[slot],
-                                ),
-                                Direction::DownRight => (
-                                    &lines.rm_q.dr_lanes[slot],
-                                    lines.rm_q.dr_lo[slot],
-                                    lines.rm_q.dr_hi[slot],
-                                ),
-                                Direction::DownLeft => (
-                                    &lines.rm_q.dl_lanes[slot],
-                                    lines.rm_q.dl_lo[slot],
-                                    lines.rm_q.dl_hi[slot],
-                                ),
-                            };
+                            let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                             let (wl, wh, pl, ph) =
                                 lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                             (
@@ -3705,20 +3591,11 @@ fn compact_planes_impl(
                                 (p_lo, p_hi),
                             )
                         } else {
-                            let e = match dir {
-                                Direction::Rows => &mut lines.rm_q.row_lanes[slot].edges,
-                                Direction::Columns => &mut lines.rm_q.col_lanes[slot].edges,
-                                Direction::DownRight => &mut lines.rm_q.dr_lanes[slot].edges,
-                                Direction::DownLeft => &mut lines.rm_q.dl_lanes[slot].edges,
-                            };
+                            let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                             (e, (w_lo, w_hi))
                         };
                         if !ambig {
-                            let raw_len = if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                edges_q.len() - 1
-                            } else {
-                                edges_q.len()
-                            };
+                            let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                             if raw_len + 1 < p1_min_edges {
                                 continue;
                             }
@@ -4084,18 +3961,7 @@ fn compact_planes_impl(
                             let first = line.pixel(dir, width, 0);
                             let slot = line_index;
                             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                let (lane_q, l_lo, l_hi) = match dir {
-                                    Direction::Rows => (
-                                        &lines.rm_q.row_lanes[slot],
-                                        lines.rm_q.row_lo[slot],
-                                        lines.rm_q.row_hi[slot],
-                                    ),
-                                    _ => (
-                                        &lines.rm_q.col_lanes[slot],
-                                        lines.rm_q.col_lo[slot],
-                                        lines.rm_q.col_hi[slot],
-                                    ),
-                                };
+                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                                 let (wl, wh, pl, ph) =
                                     lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                                 (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
@@ -4108,19 +3974,11 @@ fn compact_planes_impl(
                                     (p_lo, p_hi),
                                 )
                             } else {
-                                let e = match dir {
-                                    Direction::Rows => &mut lines.rm_q.row_lanes[slot].edges,
-                                    _ => &mut lines.rm_q.col_lanes[slot].edges,
-                                };
+                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                                 (e, (w_lo, w_hi))
                             };
                             if !ambig {
-                                let raw_len =
-                                    if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                        edges_q.len() - 1
-                                    } else {
-                                        edges_q.len()
-                                    };
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                                 if raw_len + 1 < min_edges {
                                     continue;
                                 }
@@ -4297,27 +4155,10 @@ fn compact_planes_impl(
                         let first = line.pixel(dir, width, 0);
                         let slot = match dir {
                             Direction::DownLeft => line_index,
-                            _ => {
-                                if line_index < width {
-                                    height - 1 + line_index
-                                } else {
-                                    height - 2 - (line_index - width)
-                                }
-                            }
+                            _ => Direction::DownRight.slot(line_index, width, height),
                         };
                         let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                            let (lane_q, l_lo, l_hi) = match dir {
-                                Direction::DownRight => (
-                                    &lines.rm_q.dr_lanes[slot],
-                                    lines.rm_q.dr_lo[slot],
-                                    lines.rm_q.dr_hi[slot],
-                                ),
-                                _ => (
-                                    &lines.rm_q.dl_lanes[slot],
-                                    lines.rm_q.dl_lo[slot],
-                                    lines.rm_q.dl_hi[slot],
-                                ),
-                            };
+                            let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                             let (wl, wh, pl, ph) =
                                 lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                             (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
@@ -4329,18 +4170,11 @@ fn compact_planes_impl(
                                 (p_lo, p_hi),
                             )
                         } else {
-                            let e = match dir {
-                                Direction::DownRight => &mut lines.rm_q.dr_lanes[slot].edges,
-                                _ => &mut lines.rm_q.dl_lanes[slot].edges,
-                            };
+                            let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                             (e, (w_lo, w_hi))
                         };
                         if !ambig {
-                            let raw_len = if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                edges_q.len() - 1
-                            } else {
-                                edges_q.len()
-                            };
+                            let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                             if raw_len + 1 < min_edges {
                                 continue;
                             }
@@ -4626,41 +4460,9 @@ fn compact_planes_impl(
                                 seg_mask: [u64; 2],
                             },
                         }
-                        let slot = match dir {
-                            Direction::Rows | Direction::Columns | Direction::DownLeft => {
-                                line_index
-                            }
-                            Direction::DownRight => {
-                                if line_index < width {
-                                    height - 1 + line_index
-                                } else {
-                                    height - 2 - (line_index - width)
-                                }
-                            }
-                        };
+                        let slot = dir.slot(line_index, width, height);
                         let (ambig, peer_idx, wide_probed, peer_probed, w_lo, w_hi, p_lo, p_hi) = {
-                            let (lane_q, l_lo, l_hi) = match dir {
-                                Direction::Rows => (
-                                    &lines.rm_q.row_lanes[slot],
-                                    lines.rm_q.row_lo[slot],
-                                    lines.rm_q.row_hi[slot],
-                                ),
-                                Direction::Columns => (
-                                    &lines.rm_q.col_lanes[slot],
-                                    lines.rm_q.col_lo[slot],
-                                    lines.rm_q.col_hi[slot],
-                                ),
-                                Direction::DownRight => (
-                                    &lines.rm_q.dr_lanes[slot],
-                                    lines.rm_q.dr_lo[slot],
-                                    lines.rm_q.dr_hi[slot],
-                                ),
-                                Direction::DownLeft => (
-                                    &lines.rm_q.dl_lanes[slot],
-                                    lines.rm_q.dl_lo[slot],
-                                    lines.rm_q.dl_hi[slot],
-                                ),
-                            };
+                            let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                             let (wl, wh, pl, ph) =
                                 lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                             (
@@ -4750,12 +4552,7 @@ fn compact_planes_impl(
                         if s1_probed_clean && s0_spans_ok {
                             s0_guaranteed_zero = s0_lo >= s0_hi;
                         } else if in_pair_rm && !ambig {
-                            let w_edges = match dir {
-                                Direction::Rows => &lines.rm_q.row_lanes[slot].edges,
-                                Direction::Columns => &lines.rm_q.col_lanes[slot].edges,
-                                Direction::DownRight => &lines.rm_q.dr_lanes[slot].edges,
-                                Direction::DownLeft => &lines.rm_q.dl_lanes[slot].edges,
-                            };
+                            let w_edges = &lines.rm_q.lane(dir, slot).edges;
                             let p_edges = &lines.rm_q.peer_pool[peer_idx as usize].edges;
                             let raw_of = |e: &[super::scan_q::EdgeQ]| {
                                 if e.last().is_some_and(|x| x.at() == line.length) {
@@ -4815,12 +4612,7 @@ fn compact_planes_impl(
                                 (p_lo, p_hi),
                             )
                         } else {
-                            let e = match dir {
-                                Direction::Rows => &mut lines.rm_q.row_lanes[slot].edges,
-                                Direction::Columns => &mut lines.rm_q.col_lanes[slot].edges,
-                                Direction::DownRight => &mut lines.rm_q.dr_lanes[slot].edges,
-                                Direction::DownLeft => &mut lines.rm_q.dl_lanes[slot].edges,
-                            };
+                            let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                             (e, (w_lo, w_hi))
                         };
                         let base_runs = lines.strong_runs[di].len();
@@ -4897,12 +4689,7 @@ fn compact_planes_impl(
                                 active_hi,
                                 seg_mask,
                             } => {
-                                let raw_len =
-                                    if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                        edges_q.len() - 1
-                                    } else {
-                                        edges_q.len()
-                                    };
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                                 let has_strong = raw_len + 1 >= min_strong_edges
                                     && !(trust_probed && s1_probed == 1);
                                 let seg_chunks =
@@ -5314,18 +5101,7 @@ fn compact_planes_impl(
                             let first = line.pixel(dir, width, 0);
                             let slot = line_index;
                             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                let (lane_q, l_lo, l_hi) = match dir {
-                                    Direction::Rows => (
-                                        &lines.rm_q.row_lanes[slot],
-                                        lines.rm_q.row_lo[slot],
-                                        lines.rm_q.row_hi[slot],
-                                    ),
-                                    _ => (
-                                        &lines.rm_q.col_lanes[slot],
-                                        lines.rm_q.col_lo[slot],
-                                        lines.rm_q.col_hi[slot],
-                                    ),
-                                };
+                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                                 let (wl, wh, pl, ph) =
                                     lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                                 (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
@@ -5340,10 +5116,7 @@ fn compact_planes_impl(
                                     (p_lo, p_hi),
                                 )
                             } else {
-                                let e = match dir {
-                                    Direction::Rows => &mut lines.rm_q.row_lanes[slot].edges,
-                                    _ => &mut lines.rm_q.col_lanes[slot].edges,
-                                };
+                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                                 (e, (w_lo, w_hi))
                             };
                             if ambig {
@@ -5405,12 +5178,7 @@ fn compact_planes_impl(
                                     updated[w_lo..w_hi].fill(0);
                                 }
                             } else {
-                                let raw_len =
-                                    if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                        edges_q.len() - 1
-                                    } else {
-                                        edges_q.len()
-                                    };
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                                 if raw_len + 1 < min_edges {
                                     continue;
                                 }
@@ -5603,27 +5371,10 @@ fn compact_planes_impl(
                             let first = line.pixel(dir, width, 0);
                             let slot = match dir {
                                 Direction::DownLeft => line_index,
-                                _ => {
-                                    if line_index < width {
-                                        height - 1 + line_index
-                                    } else {
-                                        height - 2 - (line_index - width)
-                                    }
-                                }
+                                _ => Direction::DownRight.slot(line_index, width, height),
                             };
                             let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                let (lane_q, l_lo, l_hi) = match dir {
-                                    Direction::DownRight => (
-                                        &lines.rm_q.dr_lanes[slot],
-                                        lines.rm_q.dr_lo[slot],
-                                        lines.rm_q.dr_hi[slot],
-                                    ),
-                                    _ => (
-                                        &lines.rm_q.dl_lanes[slot],
-                                        lines.rm_q.dl_lo[slot],
-                                        lines.rm_q.dl_hi[slot],
-                                    ),
-                                };
+                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
                                 let (wl, wh, pl, ph) =
                                     lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
                                 (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
@@ -5638,10 +5389,7 @@ fn compact_planes_impl(
                                     (p_lo, p_hi),
                                 )
                             } else {
-                                let e = match dir {
-                                    Direction::DownRight => &mut lines.rm_q.dr_lanes[slot].edges,
-                                    _ => &mut lines.rm_q.dl_lanes[slot].edges,
-                                };
+                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
                                 (e, (w_lo, w_hi))
                             };
                             if ambig {
@@ -5703,12 +5451,7 @@ fn compact_planes_impl(
                                     updated[w_lo..w_hi].fill(0);
                                 }
                             } else {
-                                let raw_len =
-                                    if edges_q.last().is_some_and(|e| e.at() == line.length) {
-                                        edges_q.len() - 1
-                                    } else {
-                                        edges_q.len()
-                                    };
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
                                 if raw_len + 1 < min_edges {
                                     continue;
                                 }
@@ -5905,11 +5648,7 @@ fn compact_planes_impl(
                             lines.rm_fast.col_hi[line_index],
                         ),
                         Direction::DownRight => {
-                            let d = if line_index < width {
-                                height - 1 + line_index
-                            } else {
-                                height - 2 - (line_index - width)
-                            };
+                            let d = Direction::DownRight.slot(line_index, width, height);
                             (
                                 &mut lines.rm_fast.dr_lanes[d],
                                 lines.rm_fast.dr_lo[d],
@@ -8226,11 +7965,7 @@ fn strong_chain_span_bounds_tight(
     longest: usize,
     line_len: usize,
 ) -> (usize, usize) {
-    let m = if edges.last().is_some_and(|e| e.at() == line_len) {
-        edges.len() - 1
-    } else {
-        edges.len()
-    };
+    let m = super::scan_q::edges_inside(edges, line_len);
     if m < 3 || least < 2 {
         return (0, line_len);
     }
@@ -8313,12 +8048,7 @@ fn eval_pre_probe_tile_bound(
             let slot_idx = usize::from(slot_u16);
             let ln_len = usize::from(len_u16);
             let odir = DIRECTIONS[di];
-            let lane = match odir {
-                Direction::Rows => &rm_q.row_lanes[slot_idx],
-                Direction::Columns => &rm_q.col_lanes[slot_idx],
-                Direction::DownRight => &rm_q.dr_lanes[slot_idx],
-                Direction::DownLeft => &rm_q.dl_lanes[slot_idx],
-            };
+            let lane = rm_q.lane(odir, slot_idx);
             let (lo_at, hi_at) = if j == wide || lane.ambig || lane.peer_idx == u32::MAX {
                 if lane.ambig {
                     (0, ln_len)
@@ -8533,12 +8263,7 @@ fn eval_all4_tile_union_tier_a(
             let li = usize::from(li_u16);
             let slot_idx = usize::from(slot_u16);
             let ln_len = usize::from(len_u16);
-            let lane = match DIRECTIONS[di] {
-                Direction::Rows => &rm_q.row_lanes[slot_idx],
-                Direction::Columns => &rm_q.col_lanes[slot_idx],
-                Direction::DownRight => &rm_q.dr_lanes[slot_idx],
-                Direction::DownLeft => &rm_q.dl_lanes[slot_idx],
-            };
+            let lane = rm_q.lane(DIRECTIONS[di], slot_idx);
             let (lo_at, hi_at) = if lane.ambig {
                 (0, ln_len)
             } else if j == wide || lane.peer_idx == u32::MAX {
@@ -8817,12 +8542,7 @@ fn eval_all4_tile_ub_tier_b(
                 let li = usize::from(li_u16);
                 let slot_idx = usize::from(slot_u16);
                 let ln_len = usize::from(len_u16);
-                let lane = match DIRECTIONS[di] {
-                    Direction::Rows => &rm_q.row_lanes[slot_idx],
-                    Direction::Columns => &rm_q.col_lanes[slot_idx],
-                    Direction::DownRight => &rm_q.dr_lanes[slot_idx],
-                    Direction::DownLeft => &rm_q.dl_lanes[slot_idx],
-                };
+                let lane = rm_q.lane(DIRECTIONS[di], slot_idx);
                 let (lo_at, hi_at) = if lane.ambig {
                     (0, ln_len)
                 } else if j == wide || lane.peer_idx == u32::MAX {
@@ -9469,11 +9189,7 @@ pub(super) fn covered_union<const N: usize>(
                                 li
                             }
                             Direction::DownRight => {
-                                let d = if li < width {
-                                    height - 1 + li
-                                } else {
-                                    height - 2 - (li - width)
-                                };
+                                let d = Direction::DownRight.slot(li, width, height);
                                 if d % 3 == 2 {
                                     continue;
                                 }
@@ -9486,12 +9202,7 @@ pub(super) fn covered_union<const N: usize>(
                                 li
                             }
                         };
-                        let lane = match odir {
-                            Direction::Rows => &rm_q.row_lanes[slot_idx],
-                            Direction::Columns => &rm_q.col_lanes[slot_idx],
-                            Direction::DownRight => &rm_q.dr_lanes[slot_idx],
-                            Direction::DownLeft => &rm_q.dl_lanes[slot_idx],
-                        };
+                        let lane = rm_q.lane(odir, slot_idx);
                         if lane.ambig || lane.edges.len() + 1 >= min_edges {
                             let o_longest = dir_limits[di].longest;
                             let ub_w = if lane.ambig {
@@ -9898,44 +9609,8 @@ pub(super) fn covered_union<const N: usize>(
                         let odir = DIRECTIONS[di];
                         let olimits = dir_limits[di];
                         let ostride = dir_strides[di];
-                        let (ambig, peer_idx, lane_lo, lane_hi) = match odir {
-                            Direction::Rows => {
-                                let l = &rm_q.row_lanes[slot_idx];
-                                (
-                                    l.ambig,
-                                    l.peer_idx,
-                                    rm_q.row_lo[slot_idx],
-                                    rm_q.row_hi[slot_idx],
-                                )
-                            }
-                            Direction::Columns => {
-                                let l = &rm_q.col_lanes[slot_idx];
-                                (
-                                    l.ambig,
-                                    l.peer_idx,
-                                    rm_q.col_lo[slot_idx],
-                                    rm_q.col_hi[slot_idx],
-                                )
-                            }
-                            Direction::DownRight => {
-                                let l = &rm_q.dr_lanes[slot_idx];
-                                (
-                                    l.ambig,
-                                    l.peer_idx,
-                                    rm_q.dr_lo[slot_idx],
-                                    rm_q.dr_hi[slot_idx],
-                                )
-                            }
-                            Direction::DownLeft => {
-                                let l = &rm_q.dl_lanes[slot_idx];
-                                (
-                                    l.ambig,
-                                    l.peer_idx,
-                                    rm_q.dl_lo[slot_idx],
-                                    rm_q.dl_hi[slot_idx],
-                                )
-                            }
-                        };
+                        let (lane, lane_lo, lane_hi) = rm_q.lane_and_bounds(odir, slot_idx);
+                        let (ambig, peer_idx) = (lane.ambig, lane.peer_idx);
                         let agrees = !ambig && peer_idx == u32::MAX;
                         let peer_cand = N == 2
                             && (ambig
@@ -9949,28 +9624,11 @@ pub(super) fn covered_union<const N: usize>(
                             continue;
                         }
                         let base = cached_all[di][li].pixel(odir, width, 0);
-                        let (w_lo, w_hi, p_lo, p_hi) = match odir {
-                            Direction::Rows => rm_q.row_lanes[slot_idx].final_bounds(
-                                lane_lo,
-                                lane_hi,
-                                &rm_q.peer_pool,
-                            ),
-                            Direction::Columns => rm_q.col_lanes[slot_idx].final_bounds(
-                                lane_lo,
-                                lane_hi,
-                                &rm_q.peer_pool,
-                            ),
-                            Direction::DownRight => rm_q.dr_lanes[slot_idx].final_bounds(
-                                lane_lo,
-                                lane_hi,
-                                &rm_q.peer_pool,
-                            ),
-                            Direction::DownLeft => rm_q.dl_lanes[slot_idx].final_bounds(
-                                lane_lo,
-                                lane_hi,
-                                &rm_q.peer_pool,
-                            ),
-                        };
+                        let (w_lo, w_hi, p_lo, p_hi) = rm_q.lane(odir, slot_idx).final_bounds(
+                            lane_lo,
+                            lane_hi,
+                            &rm_q.peer_pool,
+                        );
                         if need_wide {
                             line_runs_scratch.clear();
                             let (has_run, spx, exact_idx) = if ambig {
@@ -9999,12 +9657,7 @@ pub(super) fn covered_union<const N: usize>(
                                     );
                                 (hr, px, if hr { eidx } else { u32::MAX })
                             } else {
-                                let edges_q = match odir {
-                                    Direction::Rows => &mut rm_q.row_lanes[slot_idx].edges,
-                                    Direction::Columns => &mut rm_q.col_lanes[slot_idx].edges,
-                                    Direction::DownRight => &mut rm_q.dr_lanes[slot_idx].edges,
-                                    Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx].edges,
-                                };
+                                let edges_q = &mut rm_q.lane_mut(odir, slot_idx).edges;
                                 let (hr, px) = super::scan_q::probe_and_collect_strong_pixels_q(
                                     edges_q,
                                     view,
@@ -10020,12 +9673,7 @@ pub(super) fn covered_union<const N: usize>(
                                 (hr, px, u32::MAX)
                             };
                             {
-                                let lane_mut = match odir {
-                                    Direction::Rows => &mut rm_q.row_lanes[slot_idx],
-                                    Direction::Columns => &mut rm_q.col_lanes[slot_idx],
-                                    Direction::DownRight => &mut rm_q.dr_lanes[slot_idx],
-                                    Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx],
-                                };
+                                let lane_mut = rm_q.lane_mut(odir, slot_idx);
                                 lane_mut.set_wide_probed(if has_run { 2 } else { 1 });
                             }
                             if exact_idx != u32::MAX {
@@ -10183,12 +9831,7 @@ pub(super) fn covered_union<const N: usize>(
                                 (hr, px, u32::MAX)
                             };
                             {
-                                let lane_mut = match odir {
-                                    Direction::Rows => &mut rm_q.row_lanes[slot_idx],
-                                    Direction::Columns => &mut rm_q.col_lanes[slot_idx],
-                                    Direction::DownRight => &mut rm_q.dr_lanes[slot_idx],
-                                    Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx],
-                                };
+                                let lane_mut = rm_q.lane_mut(odir, slot_idx);
                                 lane_mut.set_peer_probed(if has_run { 2 } else { 1 });
                             }
                             if exact_idx != u32::MAX {
@@ -10743,22 +10386,8 @@ pub(super) fn covered_union<const N: usize>(
                     if skip_sampled_here && is_sampled_line(odir, li, width, height) {
                         continue;
                     }
-                    let slot_idx = match odir {
-                        Direction::Rows | Direction::Columns | Direction::DownLeft => li,
-                        Direction::DownRight => {
-                            if li < width {
-                                height - 1 + li
-                            } else {
-                                height - 2 - (li - width)
-                            }
-                        }
-                    };
-                    let lane = match odir {
-                        Direction::Rows => &rm_q.row_lanes[slot_idx],
-                        Direction::Columns => &rm_q.col_lanes[slot_idx],
-                        Direction::DownRight => &rm_q.dr_lanes[slot_idx],
-                        Direction::DownLeft => &rm_q.dl_lanes[slot_idx],
-                    };
+                    let slot_idx = odir.slot(li, width, height);
+                    let lane = rm_q.lane(odir, slot_idx);
                     let ambig = lane.ambig;
                     let wp = lane.wide_probed();
                     let pp = lane.peer_probed();
@@ -11223,81 +10852,10 @@ pub(super) fn covered_union<const N: usize>(
                 let line = cached_all[di][line_index];
                 let base = line.pixel(dir, width, 0);
                 let slot_u32 = u32::from(slot_u16);
-                let (ambig, peer_idx, wide_probed, peer_probed, w_lo, w_hi, p_lo, p_hi) = match dir
-                {
-                    Direction::Rows => {
-                        let l = &rm_q.row_lanes[slot_idx];
-                        let (wl, wh, pl, ph) = l.final_bounds(
-                            rm_q.row_lo[slot_idx],
-                            rm_q.row_hi[slot_idx],
-                            &rm_q.peer_pool,
-                        );
-                        (
-                            l.ambig,
-                            l.peer_idx,
-                            l.wide_probed(),
-                            l.peer_probed(),
-                            wl,
-                            wh,
-                            pl,
-                            ph,
-                        )
-                    }
-                    Direction::Columns => {
-                        let l = &rm_q.col_lanes[slot_idx];
-                        let (wl, wh, pl, ph) = l.final_bounds(
-                            rm_q.col_lo[slot_idx],
-                            rm_q.col_hi[slot_idx],
-                            &rm_q.peer_pool,
-                        );
-                        (
-                            l.ambig,
-                            l.peer_idx,
-                            l.wide_probed(),
-                            l.peer_probed(),
-                            wl,
-                            wh,
-                            pl,
-                            ph,
-                        )
-                    }
-                    Direction::DownRight => {
-                        let l = &rm_q.dr_lanes[slot_idx];
-                        let (wl, wh, pl, ph) = l.final_bounds(
-                            rm_q.dr_lo[slot_idx],
-                            rm_q.dr_hi[slot_idx],
-                            &rm_q.peer_pool,
-                        );
-                        (
-                            l.ambig,
-                            l.peer_idx,
-                            l.wide_probed(),
-                            l.peer_probed(),
-                            wl,
-                            wh,
-                            pl,
-                            ph,
-                        )
-                    }
-                    Direction::DownLeft => {
-                        let l = &rm_q.dl_lanes[slot_idx];
-                        let (wl, wh, pl, ph) = l.final_bounds(
-                            rm_q.dl_lo[slot_idx],
-                            rm_q.dl_hi[slot_idx],
-                            &rm_q.peer_pool,
-                        );
-                        (
-                            l.ambig,
-                            l.peer_idx,
-                            l.wide_probed(),
-                            l.peer_probed(),
-                            wl,
-                            wh,
-                            pl,
-                            ph,
-                        )
-                    }
-                };
+                let (lane, lane_lo, lane_hi) = rm_q.lane_and_bounds(dir, slot_idx);
+                let (w_lo, w_hi, p_lo, p_hi) = lane.final_bounds(lane_lo, lane_hi, &rm_q.peer_pool);
+                let (ambig, peer_idx) = (lane.ambig, lane.peer_idx);
+                let (wide_probed, peer_probed) = (lane.wide_probed(), lane.peer_probed());
                 if ub_w_u16 > 0 {
                     remaining_cand[wide] =
                         remaining_cand[wide].saturating_sub(usize::from(ub_w_u16));
@@ -11414,12 +10972,7 @@ pub(super) fn covered_union<const N: usize>(
                             }
                             true
                         } else {
-                            let edges_q = match dir {
-                                Direction::Rows => &mut rm_q.row_lanes[slot_idx].edges,
-                                Direction::Columns => &mut rm_q.col_lanes[slot_idx].edges,
-                                Direction::DownRight => &mut rm_q.dr_lanes[slot_idx].edges,
-                                Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx].edges,
-                            };
+                            let edges_q = &mut rm_q.lane_mut(dir, slot_idx).edges;
                             let (hr, _) = super::scan_q::probe_and_collect_runs_q(
                                 edges_q,
                                 view,
@@ -11435,18 +10988,7 @@ pub(super) fn covered_union<const N: usize>(
                                 &mut runs[primary],
                             );
                             let pflag = if hr { 2 } else { 1 };
-                            match dir {
-                                Direction::Rows => rm_q.row_lanes[slot_idx].set_wide_probed(pflag),
-                                Direction::Columns => {
-                                    rm_q.col_lanes[slot_idx].set_wide_probed(pflag);
-                                }
-                                Direction::DownRight => {
-                                    rm_q.dr_lanes[slot_idx].set_wide_probed(pflag);
-                                }
-                                Direction::DownLeft => {
-                                    rm_q.dl_lanes[slot_idx].set_wide_probed(pflag);
-                                }
-                            }
+                            rm_q.lane_mut(dir, slot_idx).set_wide_probed(pflag);
                             hr
                         };
                         if has_run {
@@ -11571,18 +11113,7 @@ pub(super) fn covered_union<const N: usize>(
                                 &mut runs[peer_j],
                             );
                             let pflag = if hr { 2 } else { 1 };
-                            match dir {
-                                Direction::Rows => rm_q.row_lanes[slot_idx].set_peer_probed(pflag),
-                                Direction::Columns => {
-                                    rm_q.col_lanes[slot_idx].set_peer_probed(pflag);
-                                }
-                                Direction::DownRight => {
-                                    rm_q.dr_lanes[slot_idx].set_peer_probed(pflag);
-                                }
-                                Direction::DownLeft => {
-                                    rm_q.dl_lanes[slot_idx].set_peer_probed(pflag);
-                                }
-                            }
+                            rm_q.lane_mut(dir, slot_idx).set_peer_probed(pflag);
                             hr
                         };
                         if has_run {
@@ -11885,20 +11416,10 @@ pub(super) fn covered_union<const N: usize>(
                     let base = line.pixel(dir, width, 0);
                     let stride = dir_strides[di];
                     let edges_q = if use_peer {
-                        let peer_idx = match dir {
-                            Direction::Rows => rm_q.row_lanes[slot_idx].peer_idx,
-                            Direction::Columns => rm_q.col_lanes[slot_idx].peer_idx,
-                            Direction::DownRight => rm_q.dr_lanes[slot_idx].peer_idx,
-                            Direction::DownLeft => rm_q.dl_lanes[slot_idx].peer_idx,
-                        };
+                        let peer_idx = rm_q.lane(dir, slot_idx).peer_idx;
                         &mut rm_q.peer_pool[peer_idx as usize].edges
                     } else {
-                        match dir {
-                            Direction::Rows => &mut rm_q.row_lanes[slot_idx].edges,
-                            Direction::Columns => &mut rm_q.col_lanes[slot_idx].edges,
-                            Direction::DownRight => &mut rm_q.dr_lanes[slot_idx].edges,
-                            Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx].edges,
-                        }
+                        &mut rm_q.lane_mut(dir, slot_idx).edges
                     };
                     super::scan_q::finish_unrefined_q(edges_q, view, base, stride);
                     edge_cache[j].store_q(dir, line_index, edges_q);
@@ -12113,11 +11634,8 @@ pub(super) fn covered_union<const N: usize>(
                                                 (&rm_fast.col_lanes[li >> 1], 2_u64)
                                             }
                                             Direction::DownRight => {
-                                                let d = if li < width {
-                                                    height - 1 + li
-                                                } else {
-                                                    height - 2 - (li - width)
-                                                };
+                                                let d =
+                                                    Direction::DownRight.slot(li, width, height);
                                                 let r = d % 3;
                                                 if r == 2 {
                                                     continue;
@@ -12254,11 +11772,8 @@ pub(super) fn covered_union<const N: usize>(
                                                 )
                                             }
                                             Direction::DownRight => {
-                                                let d = if li < width {
-                                                    height - 1 + li
-                                                } else {
-                                                    height - 2 - (li - width)
-                                                };
+                                                let d =
+                                                    Direction::DownRight.slot(li, width, height);
                                                 let r = d % 3;
                                                 if r == 2 {
                                                     continue;
@@ -12513,19 +12028,8 @@ pub(super) fn covered_union<const N: usize>(
                                             {
                                                 continue;
                                             }
-                                            let lane = match odir {
-                                                Direction::Columns => &rm_q.col_lanes[li],
-                                                Direction::DownRight => {
-                                                    let d = if li < width {
-                                                        height - 1 + li
-                                                    } else {
-                                                        height - 2 - (li - width)
-                                                    };
-                                                    &rm_q.dr_lanes[d]
-                                                }
-                                                Direction::DownLeft => &rm_q.dl_lanes[li],
-                                                Direction::Rows => unreachable!(),
-                                            };
+                                            let lane =
+                                                rm_q.lane(odir, odir.slot(li, width, height));
                                             if (lane.ambig || lane.edges.len() + 1 >= min_edges)
                                                 && lane.wide_probed() != 1
                                             {
@@ -12670,11 +12174,8 @@ pub(super) fn covered_union<const N: usize>(
                                                     &rm_fast.col_lanes[s]
                                                 }
                                                 Direction::DownRight => {
-                                                    let d = if li < width {
-                                                        height - 1 + li
-                                                    } else {
-                                                        height - 2 - (li - width)
-                                                    };
+                                                    let d = Direction::DownRight
+                                                        .slot(li, width, height);
                                                     let s = if sampled_layout {
                                                         if d % 3 == 2 {
                                                             n_diag_sampled + d / 3
@@ -12918,17 +12419,7 @@ pub(super) fn covered_union<const N: usize>(
                     }
                     if row_major_group && rm_used_q {
                         let line_index = group_index * BAND_ROWS + i;
-                        let slot_idx = match dir {
-                            Direction::Columns | Direction::DownLeft => line_index,
-                            Direction::DownRight => {
-                                if line_index < width {
-                                    height - 1 + line_index
-                                } else {
-                                    height - 2 - (line_index - width)
-                                }
-                            }
-                            Direction::Rows => unreachable!(),
-                        };
+                        let slot_idx = dir.slot(line_index, width, height);
                         let (a, b) = lane_params.unwrap();
                         let wide = usize::from(b.1 > a.1);
                         let change_i = a.0.cast_signed();
@@ -12940,76 +12431,12 @@ pub(super) fn covered_union<const N: usize>(
                             reason = "dir index <= 3 and slot_idx <= MAX_Q_DIM * 2 fit in u8/u32"
                         )]
                         let (dir_u8, slot_u32) = (dir.index() as u8, slot_idx as u32);
-                        let (
-                            ambig,
-                            edges_len,
-                            peer_idx,
-                            wide_probed,
-                            peer_probed,
-                            w_lo,
-                            w_hi,
-                            p_lo,
-                            p_hi,
-                        ) = match dir {
-                            Direction::Columns => {
-                                let l = &rm_q.col_lanes[slot_idx];
-                                let (wl, wh, pl, ph) = l.final_bounds(
-                                    rm_q.col_lo[slot_idx],
-                                    rm_q.col_hi[slot_idx],
-                                    &rm_q.peer_pool,
-                                );
-                                (
-                                    l.ambig,
-                                    l.edges.len(),
-                                    l.peer_idx,
-                                    l.wide_probed(),
-                                    l.peer_probed(),
-                                    wl,
-                                    wh,
-                                    pl,
-                                    ph,
-                                )
-                            }
-                            Direction::DownRight => {
-                                let l = &rm_q.dr_lanes[slot_idx];
-                                let (wl, wh, pl, ph) = l.final_bounds(
-                                    rm_q.dr_lo[slot_idx],
-                                    rm_q.dr_hi[slot_idx],
-                                    &rm_q.peer_pool,
-                                );
-                                (
-                                    l.ambig,
-                                    l.edges.len(),
-                                    l.peer_idx,
-                                    l.wide_probed(),
-                                    l.peer_probed(),
-                                    wl,
-                                    wh,
-                                    pl,
-                                    ph,
-                                )
-                            }
-                            Direction::DownLeft => {
-                                let l = &rm_q.dl_lanes[slot_idx];
-                                let (wl, wh, pl, ph) = l.final_bounds(
-                                    rm_q.dl_lo[slot_idx],
-                                    rm_q.dl_hi[slot_idx],
-                                    &rm_q.peer_pool,
-                                );
-                                (
-                                    l.ambig,
-                                    l.edges.len(),
-                                    l.peer_idx,
-                                    l.wide_probed(),
-                                    l.peer_probed(),
-                                    wl,
-                                    wh,
-                                    pl,
-                                    ph,
-                                )
-                            }
-                            Direction::Rows => unreachable!(),
-                        };
+                        let (lane, lane_lo, lane_hi) = rm_q.lane_and_bounds(dir, slot_idx);
+                        let (w_lo, w_hi, p_lo, p_hi) =
+                            lane.final_bounds(lane_lo, lane_hi, &rm_q.peer_pool);
+                        let (ambig, edges_len, peer_idx) =
+                            (lane.ambig, lane.edges.len(), lane.peer_idx);
+                        let (wide_probed, peer_probed) = (lane.wide_probed(), lane.peer_probed());
                         let wide_exact_idx = if ambig && wide_probed == 2 {
                             rm_q.get_exact_idx(dir_u8, slot_u32, true)
                         } else {
@@ -13031,12 +12458,7 @@ pub(super) fn covered_union<const N: usize>(
                         let ub_w = if ambig {
                             line.length
                         } else {
-                            let w_edges: &[super::scan_q::EdgeQ] = match dir {
-                                Direction::Columns => &rm_q.col_lanes[slot_idx].edges,
-                                Direction::DownRight => &rm_q.dr_lanes[slot_idx].edges,
-                                Direction::DownLeft => &rm_q.dl_lanes[slot_idx].edges,
-                                Direction::Rows => unreachable!(),
-                            };
+                            let w_edges: &[super::scan_q::EdgeQ] = &rm_q.lane(dir, slot_idx).edges;
                             strong_line_ub_edges_q(w_edges, least, limits.longest, line.length)
                         };
                         if wide_probed != 1 {
@@ -13129,12 +12551,7 @@ pub(super) fn covered_union<const N: usize>(
                                     0
                                 }
                             } else {
-                                let edges_q = match dir {
-                                    Direction::Columns => &mut rm_q.col_lanes[slot_idx].edges,
-                                    Direction::DownRight => &mut rm_q.dr_lanes[slot_idx].edges,
-                                    Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx].edges,
-                                    Direction::Rows => unreachable!(),
-                                };
+                                let edges_q = &mut rm_q.lane_mut(dir, slot_idx).edges;
                                 let primary = if finished[wide] { 1 - wide } else { wide };
                                 let (has_run, _) = super::scan_q::probe_and_collect_runs_q(
                                     edges_q,
@@ -13151,25 +12568,9 @@ pub(super) fn covered_union<const N: usize>(
                                     &mut runs[primary],
                                 );
                                 let pflag = if has_run { 2 } else { 1 };
-                                match dir {
-                                    Direction::Columns => {
-                                        rm_q.col_lanes[slot_idx].set_wide_probed(pflag);
-                                    }
-                                    Direction::DownRight => {
-                                        rm_q.dr_lanes[slot_idx].set_wide_probed(pflag);
-                                    }
-                                    Direction::DownLeft => {
-                                        rm_q.dl_lanes[slot_idx].set_wide_probed(pflag);
-                                    }
-                                    Direction::Rows => unreachable!(),
-                                }
+                                rm_q.lane_mut(dir, slot_idx).set_wide_probed(pflag);
                                 if has_run {
-                                    let edges_q = match dir {
-                                        Direction::Columns => &mut rm_q.col_lanes[slot_idx].edges,
-                                        Direction::DownRight => &mut rm_q.dr_lanes[slot_idx].edges,
-                                        Direction::DownLeft => &mut rm_q.dl_lanes[slot_idx].edges,
-                                        Direction::Rows => unreachable!(),
-                                    };
+                                    let edges_q = &mut rm_q.lane_mut(dir, slot_idx).edges;
                                     if N == 2 && agrees && !finished[wide] && !finished[1 - wide] {
                                         extent[1 - wide] = extent[wide];
                                         let (left, right) = runs.split_at_mut(1);
@@ -13272,18 +12673,7 @@ pub(super) fn covered_union<const N: usize>(
                                     &mut runs[peer_j],
                                 );
                                 let pflag = if has_run { 2 } else { 1 };
-                                match dir {
-                                    Direction::Columns => {
-                                        rm_q.col_lanes[slot_idx].set_peer_probed(pflag);
-                                    }
-                                    Direction::DownRight => {
-                                        rm_q.dr_lanes[slot_idx].set_peer_probed(pflag);
-                                    }
-                                    Direction::DownLeft => {
-                                        rm_q.dl_lanes[slot_idx].set_peer_probed(pflag);
-                                    }
-                                    Direction::Rows => unreachable!(),
-                                }
+                                rm_q.lane_mut(dir, slot_idx).set_peer_probed(pflag);
                                 if has_run {
                                     let edges_q = &mut rm_q.peer_pool[peer_idx as usize].edges;
                                     if want_edge_cache && edge_cache[peer_j].strong.len() <= 384 {
@@ -13384,11 +12774,7 @@ pub(super) fn covered_union<const N: usize>(
                                 )
                             }
                             Direction::DownRight => {
-                                let d = if line_index < width {
-                                    height - 1 + line_index
-                                } else {
-                                    height - 2 - (line_index - width)
-                                };
+                                let d = Direction::DownRight.slot(line_index, width, height);
                                 let s = if sampled_layout {
                                     if d % 3 == 2 {
                                         super::scan_fast::diag_slot_count(width + height - 1)
@@ -17509,11 +16895,7 @@ pub(crate) mod tests {
                     let mut expected = vec![0_u16; tile_count];
                     for (li, &ln) in bl.all[di].iter().enumerate() {
                         let slot = if di == 2 {
-                            if li < width {
-                                height - 1 + li
-                            } else {
-                                height - 2 - (li - width)
-                            }
+                            Direction::DownRight.slot(li, width, height)
                         } else {
                             li
                         };
@@ -18929,11 +18311,7 @@ pub(crate) mod tests {
                                 li
                             }
                             2 => {
-                                let d = if li < width {
-                                    height - 1 + li
-                                } else {
-                                    height - 2 - (li - width)
-                                };
+                                let d = Direction::DownRight.slot(li, width, height);
                                 if d % 3 == 2 {
                                     continue;
                                 }
@@ -19097,11 +18475,7 @@ pub(crate) mod tests {
                         li
                     }
                     2 => {
-                        let d = if li < width {
-                            height - 1 + li
-                        } else {
-                            height - 2 - (li - width)
-                        };
+                        let d = Direction::DownRight.slot(li, width, height);
                         if d % 3 == 2 {
                             continue;
                         }

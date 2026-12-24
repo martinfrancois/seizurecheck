@@ -30,7 +30,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::scan::{ChainLimits, SHORTEST_PERIOD_STEPS, within};
+use super::scan::{ChainLimits, Direction, SHORTEST_PERIOD_STEPS, within};
 use super::scan_fast::{FastEdge, FastLaneLimits};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::frame::Frame;
@@ -1507,7 +1507,47 @@ pub(super) struct FastRowMajorQ {
     pub(super) half_read_groups: [Vec<bool>; 4],
 }
 
+/// How many of a line's edges lie inside the frame. A finished line also holds the frame's edge,
+/// one past its last sample.
+#[inline]
+pub(super) fn edges_inside(edges: &[EdgeQ], line_length: usize) -> usize {
+    edges.len() - usize::from(edges.last().is_some_and(|edge| edge.at() == line_length))
+}
+
 impl FastRowMajorQ {
+    /// The lane at a [slot](Direction::slot).
+    #[inline]
+    pub(super) fn lane(&self, dir: Direction, slot: usize) -> &HotLaneQ {
+        match dir {
+            Direction::Rows => &self.row_lanes[slot],
+            Direction::Columns => &self.col_lanes[slot],
+            Direction::DownRight => &self.dr_lanes[slot],
+            Direction::DownLeft => &self.dl_lanes[slot],
+        }
+    }
+
+    #[inline]
+    pub(super) fn lane_mut(&mut self, dir: Direction, slot: usize) -> &mut HotLaneQ {
+        match dir {
+            Direction::Rows => &mut self.row_lanes[slot],
+            Direction::Columns => &mut self.col_lanes[slot],
+            Direction::DownRight => &mut self.dr_lanes[slot],
+            Direction::DownLeft => &mut self.dl_lanes[slot],
+        }
+    }
+
+    /// The lane at a slot with the lowest and the highest value since its last edge.
+    #[inline]
+    pub(super) fn lane_and_bounds(&self, dir: Direction, slot: usize) -> (&HotLaneQ, i16, i16) {
+        let (lo, hi) = match dir {
+            Direction::Rows => (&self.row_lo, &self.row_hi),
+            Direction::Columns => (&self.col_lo, &self.col_hi),
+            Direction::DownRight => (&self.dr_lo, &self.dr_hi),
+            Direction::DownLeft => (&self.dl_lo, &self.dl_hi),
+        };
+        (self.lane(dir, slot), lo[slot], hi[slot])
+    }
+
     #[inline]
     pub(super) fn prequant_band_plateau(
         &mut self,
@@ -7438,13 +7478,7 @@ fn active_places<L: Lines>(groups: &[bool], lines: usize) -> impl Iterator<Item 
 fn active_down_right(groups: &[bool], width: usize, height: usize) -> impl Iterator<Item = usize> {
     active_places::<EveryLine>(groups, width + height - 1)
         .flatten()
-        .map(move |line_index| {
-            if line_index < width {
-                height - 1 + line_index
-            } else {
-                height - 2 - (line_index - width)
-            }
-        })
+        .map(move |line_index| Direction::DownRight.slot(line_index, width, height))
 }
 
 /// Clears the bounds of `diags` diagonals, starts the ones through the first row, and counts the

@@ -3,7 +3,7 @@
 //! + out-of-line `PeerLane`, and dark-watch wake bits eliminating sentinel thrashing.
 
 use super::band::{Band, CHAIN_PERIOD_UNITS, PERIOD_UNITS};
-use super::scan::{ChainLimits, LEAST_PAIRS, SHORTEST_PERIOD_STEPS, within};
+use super::scan::{ChainLimits, Direction, LEAST_PAIRS, SHORTEST_PERIOD_STEPS, within};
 use crate::bands::BAND_ROWS;
 
 const RISING_BIT: u32 = 0x8000_0000;
@@ -1614,11 +1614,7 @@ pub(super) fn scan_cols_and_diags_row_major_fast<const PAIR: bool>(
         }
         for line_index in 0..n_diag {
             if dr_groups[line_index / BAND_ROWS] {
-                let d = if line_index < width {
-                    height - 1 + line_index
-                } else {
-                    height - 2 - (line_index - width)
-                };
+                let d = Direction::DownRight.slot(line_index, width, height);
                 dr_prefix[d + 1] = 1;
             }
         }
@@ -2680,11 +2676,7 @@ pub(super) fn scan_cols_and_diags_sampled_fast<const PAIR: bool>(
         }
         for line_index in 0..n_diag {
             if dr_groups[line_index / BAND_ROWS] {
-                let d = if line_index < width {
-                    height - 1 + line_index
-                } else {
-                    height - 2 - (line_index - width)
-                };
+                let d = Direction::DownRight.slot(line_index, width, height);
                 if d % 3 != 2 {
                     dr_prefix[d + 1] = 1;
                 }
@@ -3483,11 +3475,7 @@ pub(super) fn scan_cols_and_diags_complement_fast<const PAIR: bool>(
         }
         for line_index in 0..n_diag {
             if dr_groups[line_index / BAND_ROWS] {
-                let d = if line_index < width {
-                    height - 1 + line_index
-                } else {
-                    height - 2 - (line_index - width)
-                };
+                let d = Direction::DownRight.slot(line_index, width, height);
                 if d % 3 == 2 {
                     dr_prefix[d + 1] = 1;
                 }
