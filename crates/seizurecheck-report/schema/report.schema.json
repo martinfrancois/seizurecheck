@@ -1590,7 +1590,7 @@
       "type": "object",
       "properties": {
         "certain": {
-          "description": "Whether pictures were left out for certain. False when FFmpeg may have left some out and\nseizurecheck cannot tell, as it does not read where each picture is shown.",
+          "description": "Whether pictures were left out for certain. False when FFmpeg may have left some out and\nseizurecheck cannot tell.",
           "type": "boolean"
         },
         "length": {
@@ -1912,7 +1912,7 @@
           "$ref": "#/$defs/Scan"
         },
         "start_left_out": {
-          "description": "The start of the video that was not analysed, because it predicts from pictures the file\ndoes not hold, as in a recording cut out of a longer stream. The verdicts say nothing\nabout it, and every time of the report counts from the first frame after it. Null when\nthe analysis is known to start at the start of the video.",
+          "description": "The start of the video that was left out, because it predicts from pictures the file does not\nhold, as in a recording cut out of a longer stream. With `certain` false, FFmpeg possibly\nleft out pictures near the start, for that reason or because the order count of H.264 starts\nagain there. The verdicts say nothing about what was left out, and every time of the report\ncounts from the first frame analysed. Null when no picture is known or suspected to be left\nout there.",
           "anyOf": [
             {
               "$ref": "#/$defs/StartLeftOut"

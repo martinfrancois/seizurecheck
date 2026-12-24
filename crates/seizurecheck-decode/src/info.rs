@@ -253,13 +253,15 @@ pub struct UnstatedLength {
 }
 
 /// How many pictures after the first random access picture of an H.264 or HEVC video FFmpeg left
-/// out because they are shown before it and may depend on pictures before it.
+/// out: those shown before it that may depend on pictures before it, and in H.264 possibly some near
+/// the start of the video, where the order count starts again there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadingPictures {
     /// This many, from where each picture is shown.
     Counted(u64),
-    /// Possibly some, of a number seizurecheck cannot count, because it does not read where one of
-    /// the pictures is shown, or because one comes after a picture shown later.
+    /// Possibly some, of a number seizurecheck cannot count: it does not read where one of the
+    /// pictures is shown, or one comes after a picture shown later, or the order count of H.264
+    /// starts again in a way that can make FFmpeg leave a picture out.
     Uncounted,
 }
 
@@ -316,8 +318,8 @@ pub struct Notes {
     /// from the first picture up to the first random access picture. Why:
     /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
     pub packets_before_the_first_random_access_picture: u64,
-    /// The pictures after the first random access picture of an H.264 or HEVC video that are
-    /// shown before it and that FFmpeg left out, `None` when there were none.
+    /// The pictures near the first random access picture of an H.264 or HEVC video, and after it in
+    /// the file, that FFmpeg left out, `None` when there were none.
     pub leading_pictures_left_out: Option<LeadingPictures>,
     /// How long the start of the video that was left out lasts: from the earliest time a packet
     /// up to the first frame states to the first frame. `None` when nothing was left out there,
