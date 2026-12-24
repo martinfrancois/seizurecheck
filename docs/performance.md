@@ -276,6 +276,43 @@ Ofcom alone and 28,745,954 bytes for all six) and matched the reference HTML
 reports byte for byte (302,169,814 bytes and 2,701,899,669 bytes) after
 accounting for the documentation link ref ([ADR 0161](adr/0161-a-release-links-the-decision-records-at-its-tag.md)).
 
+#### Full Dominion memory reduction (version 0.6.0)
+
+After version 0.6.0 expanded the embedded failure stills and flash maps (bringing the all-six
+*Dominion* HTML report to 5,513,901,318 bytes and JSON to 54,677,014 bytes), the unmodified
+release CLI at `9c82c5dd` peaked at 20.42 GiB RSS plus 6.30 GiB swap (26.67 GiB total anonymous
+memory) on the 24-core, 30 GiB Intel Core Ultra 9 285 with `--threads 24`, `--json` and `--html`.
+[ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
+reduced peak RSS by 59.5% and eliminated swap completely across three measured waves (all runs
+verified byte-identical JSON SHA-256 `31812a74eb66627e590c0e85cbd24950481e59befa31d9c14f61b9ee035fd9bd`,
+HTML SHA-256 `dab510b8f4f61df5f9d350ee27664cf33cd22ccea8bd758fafe07cfe47a2b248`, and exit code `1`,
+measured 2026-12-24 to 2026-12-25):
+
+| Revision | Peak RSS (`VmHWM`) | Peak Swap | Peak Total (`RSS + Swap`) | RSS vs baseline | Elapsed wall | User + Sys CPU | Major faults |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline (`9c82c5dd`) | 20.42 GiB (`21,409,356` KiB) | 6.30 GiB | 26.67 GiB | 100.0% | 21m59.49s | 23,502.4 s | 462,509 |
+| Wave 1 + Wave 2 (spilled stills, bit-sliced maps, bounded pools, shared replay pool) | 11.76 GiB (`12,330,880` KiB) | 0.00 GiB | 11.76 GiB | 57.6% (-42.4%) | 21m21.34s | 23,015.1 s | 2 |
+| Wave 3 (+ glibc `mallopt` 1 MiB mmap threshold + pre-window flash release) | 8.27 GiB (`8,669,768` KiB) | 0.00 GiB | 8.27 GiB | 40.5% (-59.5%) | 21m00.64s | 22,828.1 s | 1,191 |
+
+Per-phase peak resident set size on full 1080p *Dominion* (baseline vs Wave 3):
+
+* Pass 1 (41 threads): 13.37 GiB (RSS + swap) -> 7.28 GiB HWM (-45.5%).
+* Parallel pattern replay (77 threads): 26.67 GiB (20.42 GiB RSS + 6.30 GiB swap) -> 8.27 GiB HWM
+  (-59.5% RSS, -69.0% total, zero swap).
+* Post-replay stills, marks and 5.51 GB HTML streaming: 13.03 GiB (RSS + swap) -> 0.93 GiB peak
+  (-92.9%), falling to 0.04 GiB while streaming the final HTML chunks.
+
+On the 120-second 1080p stream-copy excerpt (`-ss 600 -t 120 -c copy`, `--threads 24 --memory 24GB`,
+identical 1,344,849 B JSON SHA-256 `e814b7343e1d93fea550179528be071861e495c459d2a23aef3c87ff3b306faf`
+and 132,015,644 B HTML SHA-256 `34f907b3dc86e36a0be11fe720f9650b47dbd6507bdec15e1fb2bf55dfaf317f`):
+
+| Revision | Peak RSS (`VmHWM`) | Replay peak | Post-replay peak | Elapsed wall | User + Sys CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline (`9c82c5dd`) | 8.50 GiB (`8,908,100` KiB) | 8.50 GiB | 3.60 GiB | 41.93 s | 492.4 s |
+| Wave 1 (spilled stills, bit-sliced maps, phase `malloc_trim`, bounded queues/pools) | 5.84 GiB (`6,123,832` KiB) | 5.84 GiB | 1.37 GiB | 27.89 s | 431.5 s |
+| Wave 2 (+ shared replay pool, no replay `lum_q` spares, tightened `batch_cap`) | 5.49 GiB (`5,757,756` KiB) | 4.54 GiB | 1.58 GiB | 28.23 s | 438.3 s |
+| Wave 3 (+ glibc `mallopt` 1 MiB mmap threshold + pre-window flash release) | 4.97 GiB (`5,216,228` KiB) | 3.43 GiB | 0.75 GiB | 29.13 s | 435.7 s |
+
 ### Reproducing the full Dominion measurements
 
 To reproduce the 1080p *Dominion* timings anchored at
@@ -2578,6 +2615,64 @@ future work does not repeat dead ends unless the listed assumptions change.
     buffers provides no replay speedup once keyframe seeking works, while exhausting RAM headroom.
   * *Revisit criteria:* Keep `ReplayWindow <= 512` frames and `History::spares <= 48` (unless frame
     planes shrink substantially and `roll_phase` decouples from `near_eviction`).
+
+* **Band-uniform `epoch` in bit-sliced `flash::map::BandRuns` (`72 B/block`).**
+  * *Tried:* Stored a single `epoch: FrameNumber` per 16-row band (`BandStorage::BitSliced { epoch,
+    blocks }`, 72 bytes per 64-pixel block) instead of per-block epochs to save 8 bytes per 64
+    pixels (`0.26 MiB` per 1080p map).
+  * *Measured outcome:* Passed single-frame `take_each` and `take_packed` unit tests, but broke
+    bit-exact parity on the 120-second *Dominion* excerpt across ISO 9241-391, ITU-R BT.1702,
+    Ofcom Annex 1 and NHK/JBA (`576` luminance flash-map cells and up to `128` red cells counted
+    extra run starts; HTML length differed by 19 bytes).
+  * *Root cause:* `batch_all6` processes 2-row tiles in tile-outer, frame-inner order (`f = 0..k`
+    for each tile). When tile 0 reached a frame that rebased the band's shared `epoch` forward, it
+    subtracted the epoch delta from untouched tiles 1..7 that were still at `f = 0`, expiring valid
+    in-window transitions for those tiles before their batch frames ran.
+  * *Revisit criteria:* Keep `epoch` per `BitSlicedBlock` (80 bytes per 64 pixels, 1.25 B/px,
+    `<= 2.6 MiB` per 1080p map), which keeps every block independent of tile iteration order and
+    avoids scanning quiet blocks during rebase.
+
+* **Trimming `PreScanScratch::raster` without clearing coupled `touched` (and unconditionally
+  dropping `dot_rows`).**
+  * *Tried:* Reset `dot_rows`, `exact_u32`, `chains`, `samples`, `map` and `raster` to empty
+    vectors in `PreScanScratch::trim_cold()` when `AsyncPatternBounds` workers returned idle.
+  * *Measured outcome:* Panicked at `crates/seizurecheck-core/src/pattern/scan.rs:16000`
+    (`index out of bounds: the len is 0 but the index is 602010`, signal 6 at sec 11 on the
+    120-second *Dominion* excerpt) and failed `a_replacement_worker_reuses_the_returned_scratch`.
+  * *Root cause:* `EdgeCache::sparse_presence` drains `touched` indices to zero old pixels in
+    `raster` before calling `raster.resize(width * height, [0; 4])`; clearing `raster` while
+    leaving stale indices in `touched` indexed past the empty vector. Small `dot_rows` allocations
+    also carry negligible memory and are expected to persist across warm worker reuse.
+  * *Revisit criteria:* Always clear `touched` together with `raster`, and only drop `dot_rows`
+    when its capacity exceeds 64 KiB (guarded by
+    `prescan_scratch_trim_cold_clears_coupled_raster_and_touched`).
+
+* **Spilling temporary PNG stills to `/tmp` (`std::env::temp_dir()`) on Linux.**
+  * *Tried:* Considered using default `tempfile::tempfile()` (`/tmp`) for the raw PNG still spill
+    file during HTML report preparation.
+  * *Measured outcome:* Rejected before adoption after verifying mount backing: on Linux systems
+    where `/tmp` is mounted on `tmpfs`, writing ~4.1 GB of raw PNG stills to `/tmp` moves memory
+    out of process `RssAnon` into kernel `Shmem`/`tmpfs` without freeing system RAM.
+  * *Root cause:* `tmpfs` pages remain backed by RAM/swap rather than real disk.
+  * *Revisit criteria:* Always prefer the HTML output directory (`picture_cache_dir`, guaranteed on
+    the same disk filesystem as the final HTML report), falling back to `/var/tmp` on Unix and
+    `std::env::temp_dir()` only when neither is writable.
+
+* **Relying solely on phase-boundary `malloc_trim(0)` without `mallopt(M_MMAP_THRESHOLD, 1 MiB)`.**
+  * *Tried:* Tested Wave 1 + Wave 2 on full 1080p *Dominion* with phase-boundary `malloc_trim(0)`
+    between Pass 1, `replay_parallel` and report writing, leaving glibc's dynamic
+    `M_MMAP_THRESHOLD` enabled.
+  * *Measured outcome:* Cut total anonymous memory by 55.9% (`26.67 -> 11.76` GiB) and eliminated
+    swap, but left peak RSS at `11.76` GiB (42.4% reduction, short of the 50% / `10.21` GiB target).
+    RSS climbed monotonically from `2.19` GiB to `11.76` GiB over 80 seconds across the 77 threads
+    of `replay_parallel`, then dropped `9.83` GiB instantaneously upon exit and `malloc_trim(0)`.
+  * *Root cause:* glibc dynamically raises `M_MMAP_THRESHOLD` up to 32 MiB after the first freed
+    large allocation, pinning freed 4 to 16 MiB frame, luminance and map buffers inside per-thread
+    arenas until an explicit trim. Setting `M_MMAP_THRESHOLD = 1 MiB` and `M_TRIM_THRESHOLD = 128 KiB`
+    once at startup cut full *Dominion* peak RSS a further `3.49` GiB (`11.76 -> 8.27` GiB, `-59.5%`
+    total) while also improving wall time (`21m21s -> 21m01s`).
+  * *Revisit criteria:* Re-evaluate only if switching away from glibc on Linux or if a future
+    unpooled hot loop allocates `>= 1 MiB` buffers per frame.
 
 ### Compiler, target codegen and SIMD dispatch
 

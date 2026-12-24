@@ -876,6 +876,7 @@ mod tests {
         let words = width.div_ceil(BLOCK);
         let rise = vec![0x5555_5555_5555_5555_u64; words * BAND_ROWS];
         let fall = vec![0xAAAA_AAAA_AAAA_AAAA_u64; words * BAND_ROWS];
+        let grid = tally.grid;
         for number in 1_u32..=300 {
             let mf = MapFrame {
                 number,
@@ -885,7 +886,7 @@ mod tests {
             for (band, runs) in tally.runs_mut().iter_mut().enumerate() {
                 let rows = BAND_ROWS.min(height - band * BAND_ROWS);
                 let _ = runs.take_rows(
-                    tally.grid,
+                    grid,
                     band,
                     [&rise[..rows * words], &fall[..rows * words]],
                     mf,

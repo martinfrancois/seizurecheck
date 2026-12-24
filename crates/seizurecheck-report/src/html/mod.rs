@@ -111,12 +111,14 @@ enum StillDataRepr {
 impl fmt::Debug for StillData {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
-            StillDataRepr::InlineUri(uri) => {
-                f.debug_tuple("StillData::InlineUri").field(&uri.len()).finish()
-            }
-            StillDataRepr::RawPng(bytes) => {
-                f.debug_tuple("StillData::RawPng").field(&bytes.len()).finish()
-            }
+            StillDataRepr::InlineUri(uri) => f
+                .debug_tuple("StillData::InlineUri")
+                .field(&uri.len())
+                .finish(),
+            StillDataRepr::RawPng(bytes) => f
+                .debug_tuple("StillData::RawPng")
+                .field(&bytes.len())
+                .finish(),
             StillDataRepr::SpilledPng { offset, len, .. } => f
                 .debug_struct("StillData::SpilledPng")
                 .field("offset", offset)

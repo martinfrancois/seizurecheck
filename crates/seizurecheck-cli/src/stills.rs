@@ -472,7 +472,13 @@ impl Pictures {
         }
     }
 
-    fn finish(mut self) -> (BTreeMap<u64, (Timestamp, StoredStill)>, SpillStore, Option<PathBuf>) {
+    fn finish(
+        mut self,
+    ) -> (
+        BTreeMap<u64, (Timestamp, StoredStill)>,
+        SpillStore,
+        Option<PathBuf>,
+    ) {
         self.finish_background();
         let mut guard = self
             .store
@@ -574,7 +580,10 @@ fn encode_decoded_missing(
     if workers == 1 {
         let mut png_scratch = Vec::new();
         for (index, frame) in decoded {
-            images.insert(index, encode_stored(&scaled(&frame), &mut png_scratch, spill));
+            images.insert(
+                index,
+                encode_stored(&scaled(&frame), &mut png_scratch, spill),
+            );
         }
         return;
     }
@@ -675,7 +684,14 @@ pub(super) fn read_encoded_with_cache(
                         .map(|chunk| {
                             let opts = &worker_options;
                             scope.spawn(move || {
-                                read_seek_chunk(path, opts, presentation, chunk, spill_ref, progress)
+                                read_seek_chunk(
+                                    path,
+                                    opts,
+                                    presentation,
+                                    chunk,
+                                    spill_ref,
+                                    progress,
+                                )
                             })
                         })
                         .collect();
@@ -701,7 +717,8 @@ pub(super) fn read_encoded_with_cache(
                     }
                 }
             } else {
-                match read_seek_chunk(path, options, presentation, &missing_list, &spill, progress)? {
+                match read_seek_chunk(path, options, presentation, &missing_list, &spill, progress)?
+                {
                     Some(entries) => {
                         for (pos, encoded) in entries {
                             images.entry(pos).or_insert(encoded);
@@ -1241,7 +1258,7 @@ mod tests {
         let encoded = super::read_encoded_with_cache(
             &fixture,
             &options,
-            &crate::run::Silent,
+            &crate::Silent,
             None,
             &wanted,
             pics,
@@ -1256,7 +1273,11 @@ mod tests {
         let expected_uri = super::encode_scaled(&super::scaled(&frame), &mut Vec::new()).data_uri;
         assert_eq!(encoded[0].data.to_string(), expected_uri.as_str());
         assert_eq!(
-            encoded[0].data.to_validated_uri().as_str(),
+            encoded[0]
+                .data
+                .to_validated_uri()
+                .expect("spilled URI")
+                .as_str(),
             expected_uri.as_str()
         );
     }
