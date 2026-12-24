@@ -15153,14 +15153,16 @@ impl StagedLines {
             if from >= to {
                 continue;
             }
-            if !cleared {
-                of_band.fill(ChainSample::default());
-                cleared = true;
-            }
             let start = self.starts[index];
             let mut pixel = line.pixel(self.direction, width, from) - band_base;
             for &sample in &staged[start + from..start + to] {
-                of_band[pixel] = sample;
+                if sample != ChainSample::default() {
+                    if !cleared {
+                        of_band.fill(ChainSample::default());
+                        cleared = true;
+                    }
+                    of_band[pixel] = sample;
+                }
                 pixel += stride;
             }
         }
@@ -15194,14 +15196,16 @@ impl StagedLines {
                 if from >= to {
                     continue;
                 }
-                if !cleared {
-                    of_band.fill(ChainSample::default());
-                    cleared = true;
-                }
                 let start = self.starts[index];
                 let mut pixel = line.pixel(self.direction, width, from) - band_base;
                 for &sample in &staged[start + from..start + to] {
-                    of_band[pixel] = sample;
+                    if sample != ChainSample::default() {
+                        if !cleared {
+                            of_band.fill(ChainSample::default());
+                            cleared = true;
+                        }
+                        of_band[pixel] = sample;
+                    }
                     pixel += stride;
                 }
             }

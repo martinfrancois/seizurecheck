@@ -430,14 +430,21 @@ impl CodeValues for [u8; 3] {
         if previous.len() != samples.len() {
             return false;
         }
-        let (prev_blocks, prev_tail) = previous.as_chunks::<64>();
-        let (samp_blocks, samp_tail) = samples.as_chunks::<64>();
+        let (prev_blocks, prev_tail) = previous.as_chunks::<256>();
+        let (samp_blocks, samp_tail) = samples.as_chunks::<256>();
         for (before, now) in prev_blocks.iter().zip(samp_blocks) {
-            let mut diff = 0_u16;
-            for i in 0..64 {
-                diff |= u16::from(before[i]) ^ now[i];
+            let mut acc = [0_u16; 16];
+            for (b, n) in before
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .zip(now.as_chunks::<16>().0)
+            {
+                for i in 0..16 {
+                    acc[i] |= u16::from(b[i]) ^ n[i];
+                }
             }
-            if diff != 0 {
+            if acc.into_iter().fold(0_u16, |a, b| a | b) != 0 {
                 return false;
             }
         }
@@ -452,7 +459,7 @@ impl CodeValues for [u8; 3] {
         // 21 instructions per pixel.
         debug_assert!(u8::try_from(samples.iter().copied().max().unwrap_or(0)).is_ok());
         for (out, &sample) in out.as_flattened_mut().iter_mut().zip(samples) {
-            *out = u8::try_from(sample).unwrap_or(u8::MAX);
+            *out = sample.min(255) as u8;
         }
     }
 }
@@ -471,11 +478,21 @@ fn narrow(code: u16) -> u8 {
 ///
 /// When `row` is not below the frame's height, or `out` does not hold one
 /// pixel per column.
+pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [C]) {
+    let _ = rgb_row_into_grey_hint(frame, row, out);
+}
+
+/// Like [`rgb_row_into`], returning `true` when the row is guaranteed greyscale (`r == g == b`
+/// on every pixel) so callers can skip a second pass checking for colour.
 #[expect(
     clippy::too_many_lines,
-    reason = "handles PackedRgb, PlanarYCbCr, and PlanarYCbCr8 row conversions with specialized 8-bit fast paths"
+    reason = "handles packed RGB, 16-bit and 8-bit planar YCbCr layouts with neutral-chroma fast paths"
 )]
-pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [C]) {
+pub(crate) fn rgb_row_into_grey_hint<C: CodeValues>(
+    frame: &Frame,
+    row: usize,
+    out: &mut [C],
+) -> bool {
     let width = frame.width();
     assert!(row < frame.height(), "row {row} is outside the frame");
     assert_eq!(out.len(), width, "one pixel per column");
@@ -483,6 +500,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
         Pixels::PackedRgb(samples) => {
             let row_samples = &samples[row * width * RGB_COMPONENTS..][..width * RGB_COMPONENTS];
             C::copy_from(row_samples, out);
+            false
         }
         Pixels::PlanarYCbCr {
             subsampling,
@@ -500,6 +518,16 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
             if format.bit_depth.bits() == 8
                 && let Some(table) = table8(format.colour.matrix, format.colour.range)
             {
+                if table.chroma_offsets(128, 128) == [0, 0, 0]
+                    && cb.iter().all(|&v| v == 128)
+                    && cr.iter().all(|&v| v == 128)
+                {
+                    for (&y, dst) in luma.iter().zip(out.iter_mut()) {
+                        let g = narrow(y);
+                        *dst = C::of_bytes([g, g, g]);
+                    }
+                    return true;
+                }
                 if shift == 1 {
                     let pairs = width / 2;
                     for ((&cb, &cr), (luma_pair, out_pair)) in
@@ -526,7 +554,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
                         *out = C::of_bytes(add_luma8(luma, offsets));
                     }
                 }
-                return;
+                return false;
             }
             let converter =
                 Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
@@ -563,6 +591,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
                     }
                 }
             }
+            false
         }
         Pixels::PlanarYCbCr8 {
             subsampling,
@@ -580,6 +609,15 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
             if format.bit_depth.bits() == 8
                 && let Some(table) = table8(format.colour.matrix, format.colour.range)
             {
+                if table.chroma_offsets_u8(128, 128) == [0, 0, 0]
+                    && cb.iter().all(|&v| v == 128)
+                    && cr.iter().all(|&v| v == 128)
+                {
+                    for (&g, dst) in luma.iter().zip(out.iter_mut()) {
+                        *dst = C::of_bytes([g, g, g]);
+                    }
+                    return true;
+                }
                 if shift == 1 {
                     let pairs = width / 2;
                     for ((&cb, &cr), (luma_pair, out_pair)) in
@@ -606,7 +644,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
                         *out = C::of_bytes(add_luma8_u8(luma, offsets));
                     }
                 }
-                return;
+                return false;
             }
             let converter =
                 Converter::new(format.colour.matrix, format.colour.range, format.bit_depth);
@@ -617,6 +655,7 @@ pub(crate) fn rgb_row_into<C: CodeValues>(frame: &Frame, row: usize, out: &mut [
                     u16::from(cr[column >> shift]),
                 ]));
             }
+            false
         }
     }
 }

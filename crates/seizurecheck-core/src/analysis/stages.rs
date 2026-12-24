@@ -5,7 +5,7 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::bands::{Bands, same};
-use crate::conversion::{CodeValues, rgb_row_into};
+use crate::conversion::{CodeValues, rgb_row_into_grey_hint};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
 use crate::flash::counting::{BandRecordPlan, BandRing, Bounds, Recorded, TwinBand};
@@ -241,8 +241,9 @@ fn convert<C: CodeValues>(
     let (previous, now_mut) = code_values.previous_and_now_mut(number - 1);
     // A band is whole rows.
     let band_flags = bands.map(now_mut, |first, band| {
+        let mut all_grey = true;
         for (row, code_values) in (first / width..).zip(band.chunks_exact_mut(width)) {
-            rgb_row_into(frame, row, code_values);
+            all_grey &= rgb_row_into_grey_hint(frame, row, code_values);
         }
         // Packed input already compared unequal before conversion. Two different
         // chroma inputs can still convert to the same code values.
@@ -251,6 +252,7 @@ fn convert<C: CodeValues>(
             Pixels::PlanarYCbCr { .. } | Pixels::PlanarYCbCr8 { .. }
         ) && previous.is_some_and(|prev| &prev[first..][..band.len()] == band);
         let non_grey = check_non_grey
+            && !all_grey
             && band.chunks(64).any(|pixels| {
                 pixels.iter().fold(0, |differences, &pixel| {
                     let [r, g, b] = pixel.rgb();
