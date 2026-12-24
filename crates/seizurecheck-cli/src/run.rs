@@ -2847,10 +2847,10 @@ mod tests {
         // twice that estimate plus 832 bytes per pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_029_312, 320_165_120, false),
+            ("wcag-2-3-1", 160_036_352, 320_179_200, false),
             ("trace-2024", 160_021_632, 320_149_760, false),
             ("iso-9241-391", 160_063_232, 320_232_960, true),
-            ("itu-r-bt1702-3", 160_054_272, 320_215_040, true),
+            ("itu-r-bt1702-3", 160_060_672, 320_227_840, true),
             ("ofcom-annex-1", 160_067_712, 320_241_920, true),
             ("nhk-jba-2020", 160_064_512, 320_235_520, true),
         ];

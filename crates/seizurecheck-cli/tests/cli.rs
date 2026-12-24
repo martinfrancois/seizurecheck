@@ -2370,9 +2370,9 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
     let gif = large_screen_gif(&directory);
     let gif = gif.to_str().expect("a UTF-8 path");
 
-    // 160 MB and 64,000,000 pixels at 950 bytes each under all six rule sets, at 150 under WCAG
+    // 160 MB and 64,000,000 pixels at 1,065 bytes each under all six rule sets, at 150 under WCAG
     // alone.
-    for (rule_sets, needed) in [(None, "61.0 GB"), (Some("wcag-2-3-1"), "9.8 GB")] {
+    for (rule_sets, needed) in [(None, "68.4 GB"), (Some("wcag-2-3-1"), "9.8 GB")] {
         let mut arguments = vec!["--memory-mb", "1000"];
         arguments.extend(rule_sets.iter().flat_map(|id| ["--standard", id]));
         arguments.push(gif);
@@ -2396,9 +2396,9 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
 fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
     let directory = scratch("the_stated_frame_rate_rounds_up_in_the_memory_estimate");
     let path = directory.join("grey.apng");
-    let picture = Picture::filled(42, 25, GREY);
+    let picture = Picture::filled(36, 26, GREY);
     let run = |delay| {
-        let mut video = support::Apng::create(&path, 42, 25, 4, 60);
+        let mut video = support::Apng::create(&path, 36, 26, 4, 60);
         for _ in 0..4 {
             video.push_for(&picture, delay);
         }
@@ -2411,12 +2411,12 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
         ])
     };
 
-    // At 60 frames per second the 1,050 pixels add 997,500 bytes to 160 MB.
+    // At 60 frames per second the 936 pixels add 996,840 bytes to 160 MB.
     let fits = run((1, 60));
     assert_eq!(fits.status.code(), Some(0), "{}", stderr(&fits));
 
     // A delay of 41/2500 seconds gives just over 60 frames per second.
-    // The estimate rounds up to 61, so the same pixels add 1,001,700 bytes.
+    // The estimate rounds up to 61, so the same pixels add 1,000,584 bytes.
     let refused = run((41, 2500));
     assert_no_verdict(&refused);
     let reason = stderr(&refused);
@@ -2427,7 +2427,7 @@ fn the_stated_frame_rate_rounds_up_in_the_memory_estimate() {
 fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
 
-    // 230,400 pixels need about 0.4 GB under all six rule sets, and the most megabytes there are
+    // 230,400 pixels need about 0.5 GB under all six rule sets, and the most megabytes there are
     // allows that too.
     for megabytes in ["1000", "18446744073709"] {
         let output = seizurecheck(["--no-html", "--memory-mb", megabytes, video]);
@@ -2446,9 +2446,9 @@ fn an_analysis_within_the_memory_allowed_gets_its_verdict() {
 fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
 
-    // 160 MB and 230,400 pixels at 950 bytes each, 378,880,000 bytes, fit in 400 MB; at the 1,415
-    // bytes of video that flashes over the whole frame, 486,016,000 bytes, they do not.
-    let output = seizurecheck(["--no-html", "--memory-mb", "400", video]);
+    // 160 MB and 230,400 pixels at 1,065 bytes each, 405,376,000 bytes, fit in 450 MB; at the
+    // 1,415 bytes of video that flashes over the whole frame, 486,016,000 bytes, they do not.
+    let output = seizurecheck(["--no-html", "--memory-mb", "450", video]);
     let without = seizurecheck(["--no-html", "--memory-mb", "1000", video]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
@@ -2456,7 +2456,7 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
         stderr(&output),
         format!(
             "seizurecheck: warning: {video}: the analysis of pictures of 640 by 360 pixels needs \
-             about 0.4 GB of memory under the selected rule sets, about 0.5 GB if the video \
+             about 0.5 GB of memory under the selected rule sets, about 0.5 GB if the video \
              flashes over much of the frame, and --memory-mb allows 0.4 GB. The analysis starts; \
              if memory runs short, the system may end it with no verdict, no report and no message \
              from seizurecheck. To make that less likely, raise the memory limit and --memory-mb \
@@ -2477,14 +2477,14 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 #[test]
 fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
     // The pictures are analysed with square pixels, 768 by 576 for PAL DV and 720 by 540 for NTSC
-    // DV. Under all six rule sets, 160 MB and 442,368 pixels at 950 bytes each make 580,249,600
-    // bytes and at 1,415 bytes 785,950,720; 388,800 pixels make 529,360,000 and 710,152,000
+    // DV. Under all six rule sets, 160 MB and 442,368 pixels at 1,065 bytes each make 631,121,920
+    // bytes and at 1,415 bytes 785,950,720; 388,800 pixels make 574,072,000 and 710,152,000
     // bytes. Both DV systems stay at or under 60 frames per second, which adds nothing. A raw DV
     // file whose estimate counted FFmpeg's 60,000 frames per second would need about 100 GB. Each
     // file holds one picture, so an analysis that starts ends with the message for a still image.
     let cases = [
-        ("dv25-pal.dv", "768 by 576", "0.6 GB", "0.8 GB"),
-        ("dv25-pal.avi", "768 by 576", "0.6 GB", "0.8 GB"),
+        ("dv25-pal.dv", "768 by 576", "0.7 GB", "0.8 GB"),
+        ("dv25-pal.avi", "768 by 576", "0.7 GB", "0.8 GB"),
         ("dv25-ntsc.dv", "720 by 540", "0.6 GB", "0.8 GB"),
     ];
     for (name, size, needed, at_most) in cases {
@@ -2492,7 +2492,7 @@ fn a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi() {
         let output = seizurecheck([
             "--no-html".as_ref(),
             "--memory-mb".as_ref(),
-            "600".as_ref(),
+            "650".as_ref(),
             video.as_os_str(),
         ]);
 
@@ -3731,7 +3731,7 @@ fn fields_measured_up_to_where_the_model_stops_keep_what_they_found() {
 #[test]
 fn the_frames_keep_their_verdict_when_the_fields_do_not_fit_in_memory() {
     // At 50 frames a second the fields come 100 times a second, and each one above 60 costs 4
-    // bytes a pixel: the fields need 167.104 MB and the frames 166.08 MB.
+    // bytes a pixel: the fields need 167.84 MB and the frames 166.816 MB.
     let json = scratch("the_fields_do_not_fit_in_memory").join("report.json");
     let output = seizurecheck([
         fixture("mpeg2-field-patch-at-50-frames.ts").as_os_str(),

@@ -52,8 +52,8 @@ proposal and checks that it gets the verdict and the failures of the same pictur
 2160. HEVC at level 6 in MP4, lossy and lossless, got its verdicts under the Trace proposal and
 WCAG 2.3.1 in a check by hand ([the figures](performance.md#7680-by-4320-pixels)).
 
-The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.0 GB under the
-Trace proposal, 5.2 GB under WCAG 2.3.1 and 31.7 GB under all six rule sets, and refuses an
+The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.4 GB under the
+Trace proposal, 5.2 GB under WCAG 2.3.1 and 35.5 GB under all six rule sets, and refuses an
 analysis that does not fit
 ([How much memory the analysis takes](reading-the-output.md#how-much-memory-the-analysis-takes)).
 

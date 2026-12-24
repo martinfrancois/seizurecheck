@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # The macOS footage check sets the memory budget for two 4K files
 
+Narrowed by [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md),
+which raises the budget to 10,000 MB because the estimate rose to 9.6 GB.
+
 ## Context and Problem Statement
 
 The macOS ARM64 runner had 6.1 to 6.2 GB available when the 0.1.0 candidate checked the two 4K

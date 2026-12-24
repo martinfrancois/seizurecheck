@@ -108,10 +108,9 @@ only when both edges are paced, and the table of ADR 0165.
 * Bad, because a frame over the count now takes a pass over the pixels that are over it for each of
   the two times, and ITU-R's frames take one where they took none, in a batch as well.
 * Bad, because once a pixel is over the count, a stage takes 4 bytes per pixel more on frames it
-  counts one at a time. The memory estimate of
-  [ADR 0337](0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md)
-  keeps a tenth above what was measured, about 40 bytes per pixel, which covers it. So its figures
-  stay, and its clips were not measured again.
+  counts one at a time. The memory estimates of
+  [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) were
+  measured with it.
 * Bad, because a video of fewer than 24 frames per second, or with variable frame times and at most
   26 frames a second, can lose its batches at a failure or near one. With all six rule sets and a
   width that is a multiple of 64 it does not get them back, so the rest of the video is counted one
