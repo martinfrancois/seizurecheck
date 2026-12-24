@@ -2398,28 +2398,190 @@ fn a_video_with_a_coded_alpha_picture_gets_no_verdict() {
 
 #[test]
 fn an_h264_crop_change_cannot_hide_the_flashing_half_of_the_picture() {
-    for (name, reason) in [
-        ("h264-crop-old.h264", "different crops"),
-        (
-            "h264-crop-resent.h264",
-            "the shape of the picture changes within the video: it is 64 by 96 in one picture and \
-             128 by 96 at",
-        ),
-    ] {
+    let old = fixture("h264-crop-old.h264");
+    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), old.as_os_str()]);
+    assert_refused(&output);
+    let message = stderr(&output);
+    assert!(message.contains("different crops"), "{message}");
+    assert!(message.contains("frame 21"), "{message}");
+    // The right half flashes from the first picture on, or once the crop ends.
+    for name in ["h264-crop-full.h264", "h264-crop-resent.h264"] {
         let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(name).as_os_str()]);
-        assert_refused(&output);
-        let message = stderr(&output);
-        assert!(message.contains(reason), "{message}");
-        assert!(message.contains("frame 21"), "{message}");
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(
+            support::rule_set(&report, "itu-r-bt1702")["verdict"],
+            "fail",
+            "{name}"
+        );
     }
-    let full = fixture("h264-crop-full.h264");
-    let output = seizurecheck(["--json".as_ref(), "-".as_ref(), full.as_os_str()]);
+}
+
+#[test]
+fn a_flash_that_spans_a_change_of_the_shape_is_counted() {
+    // Four frames of 64 by 48 and four of 96 by 64 pixels, with three transitions in each part.
+    let name = "vp8-picture-changes-shape-partway.webm";
+    let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let report = support::json(&output);
-    assert_eq!(
-        support::rule_set(&report, "itu-r-bt1702")["verdict"],
-        "fail"
+    assert_eq!(report["video"]["width"], 113);
+    assert_eq!(report["video"]["height"], 64);
+    let verdicts: Vec<_> = report["rule_sets"]
+        .as_array()
+        .expect("the rule sets")
+        .iter()
+        .map(|rule_set| {
+            let shapes = rule_set["interpretations"]
+                .as_array()
+                .expect("the interpretations")
+                .iter()
+                .filter_map(|interpretation| interpretation["id"].as_str())
+                .find(|id| id.starts_with("pictures-of"));
+            (
+                rule_set["id"].as_str().expect("a name"),
+                rule_set["verdict"].as_str().expect("a verdict"),
+                shapes.expect("an interpretation of the shapes"),
+            )
+        })
+        .collect();
+    let (fitted, stretched) = (
+        "pictures-of-several-shapes-fitted-into-the-screen",
+        "pictures-of-several-shapes-stretched",
     );
+    assert_eq!(
+        verdicts,
+        [
+            ("wcag-2-3-1", "fail", fitted),
+            ("trace", "fail", fitted),
+            ("iso-9241-391", "fail", stretched),
+            ("itu-r-bt1702", "fail", stretched),
+            ("ofcom", "fail", stretched),
+            ("nhk-jba", "fail", stretched),
+        ]
+    );
+}
+
+#[test]
+fn a_shape_that_changes_needs_the_shape_of_the_screen() {
+    let video = fixture("vp8-picture-changes-shape-partway.webm");
+    let check = |screen: &[&str]| {
+        let mut arguments = vec!["--json".as_ref(), "-".as_ref(), video.as_os_str()];
+        arguments.extend(screen.iter().map(AsRef::<std::ffi::OsStr>::as_ref));
+        seizurecheck(arguments)
+    };
+    let output = check(&["--screen", "27in", "--distance", "600mm"]);
+    assert_unfinished(&output);
+    assert_eq!(
+        stderr(&output),
+        format!(
+            "seizurecheck: {}: the shape of the picture changes within the video, and a diagonal does \
+             not say which shape the screen has. State the width and height of the screen. There is no \
+             verdict.\n",
+            video.display()
+        )
+    );
+    let near = &["--screen", "400x300mm", "--distance", "600mm"][..];
+    let output = check(near);
+    assert_unfinished(&output);
+    let message = stderr(&output);
+    assert!(
+        message.contains("stripes can get too wide to count"),
+        "{message}"
+    );
+    let far = &["--screen", "400x300mm", "--distance", "3m"][..];
+    let page = &["--shown-at", "360x640px"][..];
+    let (fitted, stretched) = (
+        "pictures-of-several-shapes-fitted-into-the-screen",
+        "pictures-of-several-shapes-stretched",
+    );
+    // WCAG has no pattern rule, so the near screen gives it a verdict.
+    for (screen, size, for_wcag) in [
+        (
+            &[near, &["--rule-set", "wcag-2-3-1"]].concat()[..],
+            (96, 72),
+            fitted,
+        ),
+        (far, (96, 72), fitted),
+        (page, (96, 170), stretched),
+    ] {
+        let output = check(screen);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        let report = support::json(&output);
+        assert_eq!(report["video"]["width"], size.0, "{screen:?}");
+        assert_eq!(report["video"]["height"], size.1, "{screen:?}");
+        let interpretations = &support::rule_set(&report, "wcag-2-3-1")["interpretations"];
+        assert!(
+            interpretations
+                .as_array()
+                .expect("the interpretations")
+                .iter()
+                .any(|interpretation| interpretation["id"] == for_wcag),
+            "{screen:?}"
+        );
+    }
+}
+
+#[test]
+fn a_shape_whose_frames_do_not_fit_in_memory_gets_no_verdict() {
+    let video = fixture("vp8-picture-changes-shape-partway.webm");
+    // Frames of 96 by 1,999,968 and of 1,333,312 by 64 pixels.
+    for shown_at in ["1x20833px", "20833x1px"] {
+        let output = seizurecheck([
+            "--memory".as_ref(),
+            "4GB".as_ref(),
+            "--rule-set".as_ref(),
+            "wcag-2-3-1".as_ref(),
+            "--shown-at".as_ref(),
+            shown_at.as_ref(),
+            video.as_os_str(),
+        ]);
+        assert_unfinished(&output);
+        let message = stderr(&output);
+        assert!(message.contains("--memory allows 4.0 GB"), "{message}");
+    }
+    // Sides of 4,294,967,295 pixels, also where nothing says how much memory there is.
+    for shown_at in ["1x4294967295px", "4294967295x1px"] {
+        let output = seizurecheck(["--shown-at".as_ref(), shown_at.as_ref(), video.as_os_str()]);
+        assert_unfinished(&output);
+        let message = stderr(&output);
+        assert!(
+            message.contains("has more than 268,435,455 pixels"),
+            "{message}"
+        );
+    }
+}
+
+/// Frames of the shape of the screen do not make these files readable, so the run must end and not
+/// start again. The rule sets are read in two ways, and none of them gets a report.
+#[test]
+fn a_shape_that_changes_with_another_reason_to_refuse_the_file_gets_no_verdict() {
+    let directory = scratch("a_shape_that_changes_with_another_reason_to_refuse_the_file");
+    for (name, reason) in [
+        (
+            "h264-untagged-picture-changes-shape-from-hd.h264",
+            "the picture size of a video without full colour tags",
+        ),
+        (
+            "h264-interlaced-pictures-before-another-shape.h264",
+            "the picture size of interlaced video",
+        ),
+        (
+            "mjpeg-pixel-shape-before-another-shape.mkv",
+            "states in its header that its pixels are not square",
+        ),
+    ] {
+        let report = directory.join(format!("{name}.json"));
+        let output = seizurecheck([
+            "--json".as_ref(),
+            report.as_os_str(),
+            "--no-html".as_ref(),
+            fixture(name).as_os_str(),
+        ]);
+        assert_refused(&output);
+        let message = stderr(&output);
+        assert!(message.contains(reason), "{name}: {message}");
+        assert!(!report.exists(), "{name}");
+    }
 }
 
 #[test]

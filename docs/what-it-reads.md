@@ -54,11 +54,17 @@ WCAG 2.3.1 in a check by hand ([the figures](performance.md#7680-by-4320-pixels)
 
 A video whose picture size changes partway, as in the recording of a live stream that switches its
 quality, is analysed at the size of its largest picture, and the others are enlarged to it
-([ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md)). It gets
-no verdict where something else changes with the size, or where the size cannot change alone:
+([ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md)). Where the
+shape of the picture changes too, as when a browser records a window that is resized, the frames get the shape
+of the screen, and the analysis takes about twice the time under all rule sets
+([ADR 0613](adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md)). The
+video gets no verdict where something else changes with the size, or where the size cannot change alone:
 
-- The shape of the picture changes, as when a browser records a window that is resized
-  ([issue 924](https://github.com/martinfrancois/seizurecheck/issues/924)).
+- The shape of the picture changes and `--screen` gives the screen by its diagonal, which leaves its shape
+  open.
+- The shape of the picture changes, a pattern rule is selected, and `--screen` with `--distance` or a large
+  `--shown-at` puts the limit for wide stripes so low that stretched stripes could pass it.
+- The shape of the picture changes, and the frame that holds every picture would have more than 268,435,455 pixels.
 - The pixel format or the colour tags change, or a video without full colour tags goes from SD to HD,
   whose height decides its colours ([issue 917](https://github.com/martinfrancois/seizurecheck/issues/917)).
 - The video is interlaced, or it is MPEG-1 or MPEG-2 video

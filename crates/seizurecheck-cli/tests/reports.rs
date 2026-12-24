@@ -4125,6 +4125,27 @@ fn a_picture_held_for_long_before_the_flashes_is_part_of_the_second_count() {
     assert!(card.contains("in white: 8,000 pixels"), "{card}");
 }
 
+/// The key frame of the flashing pictures does not repeat the header that crops them, so a seek to it would give
+/// the second count the pictures without the crop.
+#[test]
+fn a_failure_after_a_change_of_the_picture_size_has_its_pixels_marked() {
+    let directory = scratch("a_failure_after_a_change_of_the_picture_size");
+    let html_path = directory.join("report.html");
+
+    let output = seizurecheck([
+        "--rule-set".as_ref(),
+        "itu-r-bt1702".as_ref(),
+        "--html".as_ref(),
+        html_path.as_os_str(),
+        support::fixture("h264-crop-in-a-header-that-is-not-repeated.flv").as_os_str(),
+    ]);
+
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let html = fs::read_to_string(&html_path).expect("the HTML report exists");
+    let card = failure_cards(&html)[0];
+    assert!(card.contains("in white: 12,288 pixels"), "{card}");
+}
+
 #[test]
 fn a_failure_for_scene_changes_says_that_no_pixels_are_marked() {
     let directory = scratch("a_failure_for_scene_changes_says_that_no_pixels_are_marked");

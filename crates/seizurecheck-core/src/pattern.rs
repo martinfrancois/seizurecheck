@@ -25,6 +25,7 @@ mod still;
 mod timeline;
 
 pub(crate) use band::Band;
+pub use band::holds_every_coarse_stripe;
 pub(crate) use detector::plateau::{clears_plateau, clears_plateau_slice};
 pub(crate) use detector::{
     DetectorKey, MapBufferPool, OwnedMeasured, PatternDetector, PhaseState, PreScanScratch,

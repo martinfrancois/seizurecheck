@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Pictures of another size are enlarged to the largest picture of the video
 
+Narrowed by [ADR 0613](0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md),
+which gives a video whose shape changes a verdict.
+
 ## Context and Problem Statement
 
 The picture size of a video can change partway. A recording of a live stream changes size where the player
@@ -57,8 +60,6 @@ stripes of a few pixels, whose periods and slant are rounded to whole pixels.
   frame. A block that fails in a picture of 720 by 1280 pixels can pass once that picture is stretched to a
   square one. Fitted into a frame of 1280 by 720 with bars beside it, the picture covers a third of the
   frame, and a flash over half of it stays under the quarter of the frame that the other rule sets allow.
-  [Issue 924](https://github.com/martinfrancois/seizurecheck/issues/924) keeps the ways to give such a file a
-  verdict.
 * The decoder starts at the size of the first picture and reports a larger one as it comes. The command
   then reads on without analysis to find the largest picture, up to the first one after the margin of a
   time range, and starts the analysis again once. It does the same where the first picture is the largest and
@@ -95,7 +96,7 @@ reading, as no standard speaks of it.
 
 `crates/seizurecheck-decode/tests/decode/sizes.rs` checks the frames, the columns of an enlarged picture,
 the size found for the largest one, which frames count as enlarged, and each refusal. A unit test in
-`crates/seizurecheck-decode/src/video_file.rs` checks which sizes have the same shape, on both sides of 1 part
+`crates/seizurecheck-decode/src/picture_size.rs` checks which sizes have the same shape, on both sides of 1 part
 in 100. `a_flash_that_spans_a_change_of_the_picture_size_is_counted` in
 `crates/seizurecheck-cli/tests/cli.rs` checks a flash that neither part of the file would fail for alone, for
 a picture that grows once, grows twice and shrinks.

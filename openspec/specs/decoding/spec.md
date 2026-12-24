@@ -4632,6 +4632,7 @@ those, unless it is a `cicp` tag with the same colours, or one that does not lea
 
 - **WHEN** the table of an sRGB profile names the curve of red twice
 - **THEN** the profile is not recognised
+
 ### Requirement: An animated WebP of another length than its header states
 
 The decoder SHALL end with a damage error where an animated WebP is shorter than its RIFF header states, or where
@@ -4663,6 +4664,7 @@ is ADR 0615.
 
 - **WHEN** an animated WebP that the encoder `libwebp` of FFmpeg wrote to a pipe is decoded
 - **THEN** every frame is yielded, no error, and the decoder notes that the file states no length
+
 ### Requirement: An H.264 field picture without the other field of its frame
 
 The decoder SHALL end the decoding with a damage error at an H.264 field picture that is followed by
@@ -4911,6 +4913,7 @@ one marked as not to be shown. Why:
 
 - **WHEN** every picture of a VVC stream comes back
 - **THEN** the notes give no picture as left out or dropped
+
 ### Requirement: JPEG 2000 with whole chroma outside MXF
 
 In a container other than MXF, the decoder SHALL yield a JPEG 2000 picture whose three components have
@@ -4978,9 +4981,8 @@ with a palette. Why: `docs/adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-tha
 
 The decoder SHALL bring a picture that is smaller than its frames and has their shape, up to 1 part in 100,
 to their size in one step, by repeating whole columns and rows. At a larger one it SHALL end with an error
-that names the size in square pixels, and it SHALL read a file at a size it is given. Any other change of
-the size SHALL end the decoding. Why:
-`docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md`.
+that names the size in square pixels, and it SHALL read a file at a size it is given. Unless told how pictures of
+another shape fill the frames, it SHALL end at any other change of the size. The record is ADR 0563.
 
 #### Scenario: Columns one pixel wide
 
@@ -5027,6 +5029,12 @@ the size SHALL end the decoding. Why:
   the first four, come before smaller ones
 - **THEN** eight frames are yielded and then an error that says why
 
+#### Scenario: Another reason to refuse the file where the shape changes
+
+- **WHEN** the shape changes in a video without colour tags that goes from 720 to 48 lines, or after pictures of
+  the first size that are interlaced or state in their headers that their pixels are not square
+- **THEN** the error names that reason and not the shape
+
 ### Requirement: Repeated rows and columns keep the share of single ones
 
 Where the decoder repeats whole rows or columns, it SHALL show each stored one as many times as the others or
@@ -5058,3 +5066,20 @@ interpretation, recorded in ADR 0612.
   every ten pixels of a row, or a picture of 320 by 180 pixels full of stripes that slant by a pixel from row to
   row comes before larger pictures
 - **THEN** ITU-R BT.1702-3 gives a fail for a stationary pattern
+
+### Requirement: Pictures of several shapes
+
+The decoder SHALL find the sizes of the pictures of a file. Where the caller gives a frame size and says how
+pictures of another shape fill it, the decoder SHALL either make each picture as large as the frame holds with
+black beside it, or stretch it to fill the frame. Both SHALL repeat whole columns and rows, and SHALL yield the
+same frames at the same times. The record is ADR 0613.
+
+#### Scenario: Pictures with black beside them
+
+- **WHEN** four pictures of 64 by 48 pixels and four of 96 by 64 are fitted into frames of 113 by 64
+- **THEN** eight frames are yielded, with pictures 85 and 96 pixels wide in the middle, and black beside them
+
+#### Scenario: Stretched pictures
+
+- **WHEN** the same pictures are stretched to frames of 113 by 64
+- **THEN** the same eight frames are yielded at the same times, and each picture fills its frame

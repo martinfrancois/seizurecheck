@@ -15,9 +15,10 @@
 //! A file that cannot be decoded in full is an error, never a shorter video: a damaged packet,
 //! a file that ends early, a picture the decoder had to patch, a pixel format or a colour tag
 //! the analysis has no reading for. Every [`DecodeError`] means there is no verdict, except
-//! [`DecodeError::LargerPicture`]: the frames need another size than the first picture has. The
-//! caller then finds the size with [`VideoFile::largest_picture`] and reads the file again with
-//! [`Options::picture_size`]. The reverse does not hold: a file that lost frames and is still well
+//! [`DecodeError::LargerPicture`] and [`DecodeError::ShapeChanges`]: the frames need another size or
+//! shape than the first picture has. The caller then finds the sizes with
+//! [`VideoFile::picture_sizes`] and reads the file again with [`Options::picture_size`] and
+//! [`Options::other_shapes`]. The reverse does not hold: a file that lost frames and is still well
 //! formed can decode without an error, see
 //! `docs/adr/0080-an-error-in-ffmpegs-log-ends-the-decoding.md`.
 //!
@@ -72,6 +73,7 @@ mod orientation;
 mod picture;
 mod picture_metadata;
 mod picture_profiles;
+mod picture_size;
 pub mod pixel_shape;
 mod plays;
 mod png;
@@ -98,8 +100,9 @@ pub use info::{
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;
 pub use picture_metadata::{DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved};
+pub use picture_size::{PictureSize, PictureSizes};
 pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
-pub use video_file::{DEFAULT_LOOP_TAIL, Options, PictureSize, VideoFile};
+pub use video_file::{DEFAULT_LOOP_TAIL, Options, OtherShapes, VideoFile};
 
 /// The containers this crate opens, by FFmpeg's names for their readers. A file in any other
 /// container is refused. Why:
