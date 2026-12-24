@@ -120,6 +120,8 @@ The script is the record of how each file was made: it holds every FFmpeg comman
 fixed FFmpeg in a container, because the FFmpeg that seizurecheck links has no encoder, and a fixed
 GStreamer for `asfmux-packet-length-without-its-padding.asf` and
 `flvmux-metadata-with-a-string-longer-than-ffmpeg-reads.flv`, files of its ASF and FLV writers.
+Alpine's FFmpeg has no VVC encoder, so the VVC stream comes from the pinned image of
+[static-ffmpeg](https://github.com/wader/static-ffmpeg).
 The script pins the Alpine Linux image by digest and installs exact revisions of Bash, FFmpeg,
 GStreamer and libfaketime from Alpine's `main` and `community` repositories. Alpine supplies their
 dependencies. The decoder example also needs seizurecheck's own FFmpeg libraries, which
@@ -1172,6 +1174,13 @@ sequence parameter sets that state 1 picture before one that is shown earlier, w
 FFmpeg returns its frames in the order 0, 2, 1, 3, 4, 6, 5 and so on.
 `hevc-more-pictures-to-keep-than-stated.hevc` states 4 pictures to keep, where the stream needs 5, and FFmpeg
 returns the frames 0, 1, 2, 3, 4, 6, 8, 5, 7 and so on. All four are refused.
+
+The VVC files hold 24 pictures of FFmpeg's `testsrc2`, encoded with VVenC. Up to 5 pictures come before one
+that is shown earlier. `vvc.mp4` holds the stream twice, and `vvc-first-time-alone.ts` states a time for the
+first packet alone. `vvc-pictures-further-out-of-order-than-stated.ts` and `.mp4` hold the stream with a
+sequence parameter set that states 3 instead of 5. The transport stream again has one time. Both are refused.
+So is `vvc-sequence-end-in-the-packet-before.ts`, 33 pictures with a clean random access picture in the 17th
+packet and the end of a sequence behind the 16th.
 
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind

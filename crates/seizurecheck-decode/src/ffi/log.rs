@@ -39,13 +39,15 @@ use std::sync::{Mutex, Once, PoisonError};
 use ffmpeg_sys_next as sys;
 
 use crate::mpeg_start_codes::{LOG_FORMAT, Logged, StartCode};
+use crate::vvc;
 
-/// The error messages of one file, the start codes its MPEG video decoder logged, and whether its
-/// H.264 decoder dropped or misplaced a picture.
+/// The error messages of one file, the start codes its MPEG video decoder logged, whether its H.264
+/// decoder dropped or misplaced a picture, and the order count its VVC decoder logged last.
 #[derive(Debug, Default)]
 pub(crate) struct Sink {
     messages: Mutex<Vec<Message>>,
     misplaced: AtomicBool,
+    order_count: Mutex<Option<i64>>,
     start_codes: Mutex<Logged>,
 }
 
@@ -280,6 +282,15 @@ impl Sink {
         self.misplaced.swap(false, Ordering::SeqCst)
     }
 
+    /// Removes and returns the picture order count of the picture the VVC decoder returned last, where it
+    /// logged one since the last call.
+    pub(crate) fn take_order_count(&self) -> Option<i64> {
+        self.order_count
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
     fn push(&self, text: String, read_ahead: bool, kind: Kind) {
         self.messages
             .lock()
@@ -358,14 +369,13 @@ type FormatLine<V> = unsafe extern "C" fn(
     *mut c_int,
 ) -> c_int;
 
-/// Notes that the decoder with `context` dropped or misplaced a picture, where seizurecheck opened it. The
-/// decoders that FFmpeg opens itself hold back too few pictures while they learn how many a stream
-/// needs.
+/// Gives `note` the sink of the decoder with `context`, where seizurecheck opened it. The decoders that
+/// FFmpeg opens itself hold back too few pictures while they learn how many a stream needs.
 ///
 /// # Safety
 ///
 /// `context` is null or points to a struct that starts with a pointer to its `AVClass`.
-unsafe fn note_misplaced(context: *mut c_void) {
+unsafe fn note(context: *mut c_void, note: impl FnOnce(&Sink)) {
     // SAFETY: `context` is what this function's contract asks for.
     let Destination::Decoder(sink) = (unsafe { destination_of(context) }) else {
         return;
@@ -373,7 +383,31 @@ unsafe fn note_misplaced(context: *mut c_void) {
     // SAFETY: a pointer from a decoder context outlives the context, because the file that owns both
     // drops the decoder first.
     if let Some(sink) = unsafe { sink.as_ref() } {
-        sink.misplaced.store(true, Ordering::SeqCst);
+        note(sink);
+    }
+}
+
+/// Notes what a line says about the order of the pictures: a picture that the H.264 decoder dropped, or
+/// the order count of the one the VVC decoder returns.
+///
+/// # Safety
+///
+/// `context` is as [`note`] asks for.
+unsafe fn note_order(context: *mut c_void, text: &str) {
+    // SAFETY: `context` is what this function's contract asks for.
+    unsafe {
+        note(context, |sink| {
+            if text == OUT_OF_ORDER {
+                sink.misplaced.store(true, Ordering::SeqCst);
+            }
+            if let Some(count) = vvc::logged_count(text) {
+                let mut last = sink
+                    .order_count
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                *last = Some(count);
+            }
+        });
     }
 }
 
@@ -381,12 +415,12 @@ unsafe fn note_misplaced(context: *mut c_void) {
 ///
 /// # Safety
 ///
-/// `format` is a C string, and `context` is as [`note_misplaced`] asks for.
+/// `format` is a C string, and `context` is as [`note`] asks for.
 unsafe fn note_too_late(context: *mut c_void, level: c_int, format: *const c_char) {
     // SAFETY: `format` is a C string, see the function's contract.
     if (level & 0xff) == sys::AV_LOG_VERBOSE && unsafe { CStr::from_ptr(format) } == TOO_LATE {
         // SAFETY: `context` is what this function's contract asks for.
-        unsafe { note_misplaced(context) };
+        unsafe { note(context, |sink| sink.misplaced.store(true, Ordering::SeqCst)) };
     }
 }
 
@@ -413,7 +447,8 @@ unsafe extern "C" fn callback<V>(
         ((level & 0xff) == sys::AV_LOG_DEBUG).then(|| unsafe { CStr::from_ptr(format) });
     let is_start_code = debug_format == Some(LOG_FORMAT);
     let is_reference_trace = debug_format.is_some_and(|format| REFERENCE_TRACES.contains(&format));
-    let is_no_picture = debug_format == Some(NO_PICTURE);
+    let is_about_order =
+        debug_format.is_some_and(|format| [NO_PICTURE, vvc::LOG_FORMAT].contains(&format));
     // SAFETY: `context` and `format` are what FFmpeg passed, see the function's contract.
     unsafe { note_too_late(context, level, format) };
     let is_warning = level >= 0 && (level & 0xff) == sys::AV_LOG_WARNING;
@@ -421,7 +456,7 @@ unsafe extern "C" fn callback<V>(
     if !is_error
         && !is_start_code
         && !is_reference_trace
-        && !is_no_picture
+        && !is_about_order
         && !is_warning
         && !traced
     {
@@ -465,11 +500,9 @@ unsafe extern "C" fn callback<V>(
     } else {
         String::new()
     };
-    if is_no_picture {
-        if text == OUT_OF_ORDER {
-            // SAFETY: `context` is what FFmpeg passed, see the function's contract.
-            unsafe { note_misplaced(context) };
-        }
+    if is_about_order {
+        // SAFETY: `context` is what FFmpeg passed, see the function's contract.
+        unsafe { note_order(context, text) };
         return;
     }
     if text.is_empty() || (!is_error && !is_start_code && !is_reference_trace && !missing) {

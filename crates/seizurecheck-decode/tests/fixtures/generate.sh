@@ -6,7 +6,8 @@
 # It needs podman or docker and nothing else. Step 1 runs examples/fixture_sources.rs in the CI
 # container, which renders the test definition to raw files. Step 2 encodes them with a full
 # FFmpeg in a second container, because the FFmpeg seizurecheck links has no encoder, and with
-# GStreamer for a file of its ASF writer. Step 3 damages copies of some fixtures for the tests of
+# GStreamer for a file of its ASF writer. The VVC stream comes from an FFmpeg in a container of its
+# own, because Alpine's has no VVC encoder. Step 3 damages copies of some fixtures for the tests of
 # unreadable files.
 #
 # A change of encoder can change the file bytes even when the decoded frames stay the same.
@@ -18,6 +19,7 @@ repo_root="$(cd "$fixtures/../../../.." && pwd -P)"
 media="$fixtures/media"
 
 alpine_image="docker.io/library/alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf"
+vvc_image="docker.io/mwader/static-ffmpeg:9.1-1@sha256:52d9dd0ea1d6521e6205634f27bb187860b1c5a4bb8f7f1279aded27184ae138"
 gstreamer=1.28.3-r0
 packages=(
   bash=5.3.9-r1 ffmpeg=8.1.4-r0 libfaketime=0.9.14-r0
@@ -43,6 +45,17 @@ if [ "${1:-}" != "--inside" ]; then
     cargo xtask fetch-ffmpeg
     cargo run --locked --package seizurecheck-decode --example fixture_sources -- /work/target/fixture-sources
   '
+  # Writes a VVC stream. Arguments: the number of pictures, the encoder's own settings and the file.
+  vvc() {
+    "$engine" run --rm --network none --volume "$sources:/sources:z" "$vvc_image" \
+      -hide_banner -loglevel error -nostdin -y -f lavfi -i testsrc2=size=128x96:rate=25 -frames:v "$1" \
+      -vf setparams=range=tv:color_primaries=bt709:color_trc=bt709:colorspace=bt709 \
+      -pix_fmt yuv420p10le -c:v libvvenc -preset faster -qp 37 -qpa 0 -period 1 -vvenc-params "$2" \
+      -threads 1 -flags +bitexact -fflags +bitexact -map_metadata -1 "/sources/$3"
+  }
+  vvc 24 threads=1 vvc.ts
+  # Its 17th picture in the order of the file is a clean random access picture.
+  vvc 33 intraperiod=16:refreshtype=cra vvc-random-access.vvc
   # shellcheck disable=SC2016 # The container shell receives the package pins as arguments.
   exec "$engine" run --rm \
     --volume "$fixtures:/fixtures:z" \
@@ -3051,6 +3064,43 @@ understated "$media/hevc-open-groups.ts" "$name.ts" '\x54'
 log "$name.mp4"
 ff -i "$media/$name.ts" -c copy -map_metadata -1 -fflags +bitexact "$media/$name.mp4"
 understated "$bare" hevc-more-pictures-to-keep-than-stated.hevc '\x46'
+
+# VVC: 24 pictures, of which up to 5 come before one that is shown earlier
+# (`dpb_max_num_reorder_pics`). In MP4 the stream comes twice, so its picture order counts start again
+# at frame 24.
+# The picture that is decoded first is shown last of the 24, so ffmpeg would start the time of the file there.
+from_0=(-bsf:v 'setts=pts=PTS+82800:dts=DTS+82800')
+log vvc.mp4
+cat "$sources/vvc.ts" "$sources/vvc.ts" >"$scratch/vvc-twice.ts"
+ff -i "$scratch/vvc-twice.ts" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$media/vvc.mp4"
+# Copies a VVC stream with a time for its first picture alone. Arguments: the source and the copy.
+with_the_first_time_alone() {
+  log "$2"
+  ff -i "$1" -c copy -bsf:v 'setts=pts=if(N\,NOPTS\,82800):dts=N*3600' -muxdelay 0 -muxpreload 0 \
+    -map_metadata -1 -fflags +bitexact "$media/$2"
+}
+with_the_first_time_alone "$sources/vvc.ts" vvc-first-time-alone.ts
+# The stream with a sequence parameter set that states 3 instead of 5. The number is an exponential
+# Golomb code, `00110` for 5 and `00100` for 3. One bit makes the difference, in the byte 15 bytes
+# after the start of the unit.
+cp "$sources/vvc.ts" "$scratch/vvc.ts"
+printf '\x72' | dd of="$scratch/vvc.ts" bs=1 conv=notrunc status=none \
+  seek="$(($(offset_of "$scratch/vvc.ts" 0000010079) + 18))"
+# The unit that ends a sequence behind the packet before a clean random access picture. That packet starts
+# with an access unit delimiter and the second sequence parameter set of the stream.
+name=vvc-sequence-end-in-the-packet-before.ts
+cut_at=$(offsets_of "$sources/vvc-random-access.vvc" "00 00 00 01 00 a1 88 00 00 00 01 00 79" | sed -n 2p)
+{
+  head -c "$cut_at" "$sources/vvc-random-access.vvc"
+  printf '\0\0\1\0\251'
+  tail -c "+$((cut_at + 1))" "$sources/vvc-random-access.vvc"
+} >"$scratch/end.vvc"
+ff -i "$scratch/end.vvc" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$scratch/end.ts"
+with_the_first_time_alone "$scratch/end.ts" "$name"
+name=vvc-pictures-further-out-of-order-than-stated
+with_the_first_time_alone "$scratch/vvc.ts" "$name.ts"
+log "$name.mp4"
+ff -i "$scratch/vvc.ts" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$media/$name.mp4"
 
 # --- Damage that leaves no sign ---------------------------------------------------------------
 # A bare stream has no index and states no length. Cut right before its last packet, it is a

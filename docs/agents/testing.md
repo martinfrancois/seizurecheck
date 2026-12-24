@@ -240,10 +240,10 @@ The reference set has four parts, and each is stored differently.
 
 The files that `seizurecheck-decode` is tested with are generated, never collected:
 `crates/seizurecheck-decode/tests/fixtures/generate.sh` renders the workspace's own test picture,
-encodes it with a fixed FFmpeg, and two files with a fixed GStreamer, in a container and damages
-copies. Where a test needs motion the test picture lacks, such as B pictures or a scene change
-between chosen pictures, the script uses that FFmpeg's `testsrc2` source instead. The README beside
-it says how to regenerate and what the licence is.
+encodes it with a fixed FFmpeg, two files with a fixed GStreamer and the VVC streams with a second
+fixed FFmpeg, in containers, and damages copies. Where a test needs motion the test picture lacks,
+such as B pictures or a scene change between chosen pictures, the script uses that FFmpeg's
+`testsrc2` source instead. The README beside it says how to regenerate and what the licence is.
 
 - A new decoder behaviour gets a fixture from that script, a line in `digests.txt`, and a test
   that states a literal expected value.
