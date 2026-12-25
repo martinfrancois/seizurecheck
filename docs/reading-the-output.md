@@ -1317,7 +1317,7 @@ reader takes; seizurecheck reads such a file where its metadata states the size 
 ### A recording that starts inside a stream
 
 A capture of a broadcast starts where the recorder did, and its first pictures predict from
-pictures the file does not hold. In H.264, HEVC, MPEG-1 and MPEG-2 video seizurecheck leaves those
+pictures the file does not hold. In H.264, HEVC, VVC, MPEG-1 and MPEG-2 video seizurecheck leaves those
 out and analyses the frames from the first one it can decode whole. The summary then says under its
 first line, next to "Left out", how long the part left out is, and the HTML report says it under
 the counts. The JSON report has it in `video.start_left_out`, whose `length` is null where the
@@ -1335,14 +1335,17 @@ and
 
 ### A file that joins two recordings
 
-Where an HEVC video goes on with a new sequence in the middle of the file, as where a file joins two
-recordings, FFmpeg can drop pictures without a message: some that predict from pictures before that
-place, and some that still waited to be shown. seizurecheck counts them. The summary says next to "Left
-out" how many there are and the time of the first frame after them, the HTML report says it under the
-counts, and the JSON report has it in `video.dropped_pictures`. The verdicts say nothing about these
-pictures, and a player may show them. With `--from`, the count still starts at the start of the video.
-To cover them, check the recordings one by one. Why:
-[ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md).
+Where an HEVC or VVC video goes on with a new sequence in the middle of the file, as where a file
+joins two recordings, FFmpeg can drop pictures without a message: some that predict from pictures
+before that place, and some that still waited to be shown. seizurecheck counts them. The summary
+says next to "Left out" how many there are and the time of the first frame of the new sequence,
+the HTML report says it under the counts, and the JSON report has it in `video.dropped_pictures`.
+The verdicts say nothing about these pictures, and a player may show them. With `--from`, the
+count still starts at the start of the video. To cover them, check the recordings one by one. In a
+VVC video the number can include pictures that the stream marks as not to be shown, because
+seizurecheck does not read that mark. Why:
+[ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md) and
+[ADR 0625](adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md).
 
 ### A recording that stops inside a packet
 

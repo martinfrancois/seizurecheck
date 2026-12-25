@@ -3080,6 +3080,11 @@ with_the_first_time_alone() {
     -map_metadata -1 -fflags +bitexact "$media/$2"
 }
 with_the_first_time_alone "$sources/vvc.ts" vvc-first-time-alone.ts
+# Puts a bare VVC stream into a transport stream that way. Arguments: the source and the copy.
+in_a_transport_stream() {
+  ff -i "$1" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$scratch/bare.ts"
+  with_the_first_time_alone "$scratch/bare.ts" "$2"
+}
 # The stream with a sequence parameter set that states 3 instead of 5. The number is an exponential
 # Golomb code, `00110` for 5 and `00100` for 3. One bit makes the difference, in the byte 15 bytes
 # after the start of the unit.
@@ -3095,8 +3100,36 @@ cut_at=$(offsets_of "$sources/vvc-random-access.vvc" "00 00 00 01 00 a1 88 00 00
   printf '\0\0\1\0\251'
   tail -c "+$((cut_at + 1))" "$sources/vvc-random-access.vvc"
 } >"$scratch/end.vvc"
-ff -i "$scratch/end.vvc" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$scratch/end.ts"
-with_the_first_time_alone "$scratch/end.ts" "$name"
+in_a_transport_stream "$scratch/end.vvc" "$name"
+# Pictures that FFmpeg leaves out without a message. First the stream twice, where the slice header of the
+# second IDR picture says to leave out the pictures that still wait to be shown
+# (`sh_no_output_of_prior_pics_flag`). It is the first bit of the last byte named here.
+name=vvc-joined-without-the-pictures-that-wait
+cp "$scratch/vvc-twice.ts" "$scratch/joined.ts"
+idr=$(offsets_of "$scratch/joined.ts" "00 00 01 00 39 c4 5d 02" | sed -n 2p)
+printf '\x82' | dd of="$scratch/joined.ts" bs=1 conv=notrunc status=none seek="$((idr + 7))"
+log "$name.mp4"
+ff -i "$scratch/joined.ts" -c copy "${from_0[@]}" -map_metadata -1 -fflags +bitexact "$media/$name.mp4"
+log "$name.ts"
+ff -i "$media/$name.mp4" -c copy -map_metadata -1 -fflags +bitexact "$media/$name.ts"
+# Then a clean random access picture that starts a sequence: behind the end of a sequence in its own packet,
+# after the access unit delimiter, and as the first picture of the file.
+delimiter=7
+{
+  head -c "$((cut_at + delimiter))" "$sources/vvc-random-access.vvc"
+  printf '\0\0\1\0\251'
+  tail -c "+$((cut_at + delimiter + 1))" "$sources/vvc-random-access.vvc"
+} >"$scratch/joined.vvc"
+in_a_transport_stream "$scratch/joined.vvc" vvc-joined-after-an-end-of-sequence.ts
+tail -c "+$((cut_at + 1))" "$sources/vvc-random-access.vvc" >"$scratch/open.vvc"
+in_a_transport_stream "$scratch/open.vvc" vvc-from-a-clean-random-access-picture.ts
+# The same with a gradual decoding refresh picture in its place, whose recovery point is the next picture
+# after it in the order they are shown in: another type of the unit, `ph_gdr_pic_flag` set, and 1 for
+# `ph_recovery_poc_cnt`, whose three bits fit into the padding of the header.
+refresh_at=$(offset_of "$scratch/open.vvc" 0049c47d4ffffb0978)
+printf '\x00\x51\xd4\x7d\x29\xff\xff\x61\x2f' |
+  dd of="$scratch/open.vvc" bs=1 conv=notrunc status=none seek="$refresh_at"
+in_a_transport_stream "$scratch/open.vvc" vvc-from-a-gradual-decoding-refresh-picture.ts
 name=vvc-pictures-further-out-of-order-than-stated
 with_the_first_time_alone "$scratch/vvc.ts" "$name.ts"
 log "$name.mp4"

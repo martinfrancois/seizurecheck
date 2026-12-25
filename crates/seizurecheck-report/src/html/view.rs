@@ -331,7 +331,11 @@ impl Page {
                 .as_ref()
                 .map(|start| format!("Left out: {}", start_left_out_note(start))),
             dropped_pictures: report.video.dropped_pictures.as_ref().map(|dropped| {
-                let note = dropped_pictures_note(dropped, report.time_range.is_some());
+                let note = dropped_pictures_note(
+                    dropped,
+                    &report.video.codec,
+                    report.time_range.is_some(),
+                );
                 format!("Left out: {note}")
             }),
             empty_frame_slots: report
@@ -451,9 +455,14 @@ pub(crate) fn empty_frame_slots_note(slots: &EmptyFrameSlots) -> String {
     )
 }
 
-/// The note on the pictures FFmpeg dropped inside a video, to follow "Left out". `in_range` says
-/// whether the verdicts cover a time range of the video alone.
-pub(crate) fn dropped_pictures_note(dropped: &DroppedPictures, in_range: bool) -> String {
+/// The note on the pictures FFmpeg dropped inside a video, to follow "Left out". `codec` is FFmpeg's
+/// name for the codec of the video. `in_range` says whether the verdicts cover a time range of the
+/// video alone.
+pub(crate) fn dropped_pictures_note(
+    dropped: &DroppedPictures,
+    codec: &str,
+    in_range: bool,
+) -> String {
     let one = dropped.count == 1;
     let pictures = if one {
         "1 picture".to_owned()
@@ -490,6 +499,12 @@ pub(crate) fn dropped_pictures_note(dropped: &DroppedPictures, in_range: bool) -
             "They predict from pictures before such a place or still waited",
         )
     };
+    let marked = if codec == "vvc" {
+        " The number can include pictures that the stream marks as not to be shown, a mark \
+         seizurecheck does not read."
+    } else {
+        ""
+    };
     let counted = if in_range {
         " The count starts at the start of the video, not at the start of the time range."
     } else {
@@ -497,8 +512,8 @@ pub(crate) fn dropped_pictures_note(dropped: &DroppedPictures, in_range: bool) -
     };
     format!(
         "{pictures} that FFmpeg dropped {at}, as a file has where it joins two recordings. {what} \
-         to be shown when it came. A player may show {them}, and the verdicts say nothing about \
-         {them}.{counted}"
+         to be shown when it came.{marked} A player may show {them}, and the verdicts say nothing \
+         about {them}.{counted}"
     )
 }
 
