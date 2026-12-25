@@ -66,6 +66,10 @@ because it chooses the programs before it checks out the baseline.
 * Bad, because a commit from before a01530df can't be compared with `--base`: it lacks `film_speed`.
 * Bad, because a change to the settings in the head's examples isn't noticed. Such a change needs the
   same look in review as a change to a limit.
+* Bad, because the programs of a01530df print no peak memory. The head's memory is held by the ceilings of
+  [ADR 0642](0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
+  alone, not by a share of the baseline's. The comparison ends with an error when the head doesn't print
+  its peak on Linux, so a ceiling can't fall away unseen.
 * Neutral, because a new baseline that has the three examples names itself in `programs`.
 
 ### Confirmation

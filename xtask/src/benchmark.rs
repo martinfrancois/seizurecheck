@@ -58,7 +58,9 @@ const FILM_OFCOM_LIMIT: (u64, u64) = (115, 100);
 /// Microbenchmark slowdown limit: `5/4` (+25%, ADR 0127).
 const MICRO_LIMIT: (u64, u64) = (5, 4);
 
-/// Peak RSS growth limit for `film_speed` relative to the base build: `115/100` (+15%).
+/// Peak RSS growth limit for `film_speed` relative to the base build: `115/100` (+15%). It counts for
+/// a base given with `--base` or as a directory. The programs of the pinned baseline print no peak, so
+/// only the ceilings in [`BASELINE_FILE`] hold the head there.
 const FILM_MEMORY_LIMIT: (u64, u64) = (115, 100);
 
 /// Where `seizurecheck-core` keeps the speed examples. The pinned baseline takes them from the commit
@@ -76,7 +78,9 @@ pub enum Suite {
     Film,
 }
 
+/// A key with a spelling mistake is an error, because it could be a ceiling that then holds nothing.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct BaselineFile {
     commit: String,
     programs: Option<String>,
@@ -105,18 +109,37 @@ impl MemoryCeilings {
     }
 }
 
-fn read_memory_ceilings(repository: &Path) -> MemoryCeilings {
+fn read_memory_ceilings(repository: &Path) -> Result<MemoryCeilings, String> {
     let path = repository.join(BASELINE_FILE);
-    let Ok(text) = fs::read_to_string(&path) else {
-        return MemoryCeilings::default();
-    };
-    let Ok(parsed) = toml::from_str::<BaselineFile>(&text) else {
-        return MemoryCeilings::default();
-    };
-    MemoryCeilings {
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let parsed: BaselineFile =
+        toml::from_str(&text).map_err(|error| format!("{BASELINE_FILE}: invalid TOML: {error}"))?;
+    Ok(MemoryCeilings {
         film_all6_max_peak_kib: parsed.film_all6_max_peak_kib,
         film_ofcom_max_peak_kib: parsed.film_ofcom_max_peak_kib,
+    })
+}
+
+/// Gives an error when `block` has no peak of the head where a ceiling holds it. Without this, a
+/// change to what `film_speed` prints would switch the ceiling off and nobody would see it. Only
+/// Linux gives the peak.
+fn check_the_peak_was_read(
+    measurement: &Measurement,
+    block: &AbbaBlock,
+    ceilings: MemoryCeilings,
+) -> Result<(), String> {
+    if cfg!(target_os = "linux")
+        && block.head_peak_kb.is_none()
+        && ceilings.for_measurement(measurement).is_some()
+    {
+        return Err(format!(
+            "{} {} of the head printed no peak memory, and {BASELINE_FILE} sets a ceiling for it",
+            measurement.example.program(),
+            measurement.arguments.join(" "),
+        ));
     }
+    Ok(())
 }
 
 /// Reads and validates the 40-character lowercase hex baseline commit from [`BASELINE_FILE`].
@@ -368,7 +391,7 @@ pub fn compare_suite_with_baseline(
 ) -> Result<Comparison, String> {
     let base_bins = directory_executables(base, suite);
     let head_bins = directory_executables(head, suite);
-    let ceilings = read_memory_ceilings(repository);
+    let ceilings = read_memory_ceilings(repository)?;
     compare_executables(&base_bins, &head_bins, suite, ceilings)
 }
 
@@ -428,6 +451,7 @@ fn compare_executables(
             let base_bin = lookup_executable(base_bins, measurement.example)?;
             let head_bin = lookup_executable(head_bins, measurement.example)?;
             let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
+            check_the_peak_was_read(measurement, &res, memory_ceilings)?;
             history.push((res.base_us, res.head_us));
             if let Some(head_kb) = res.head_peak_kb {
                 mem_history.push((res.base_peak_kb, head_kb));
@@ -456,6 +480,7 @@ fn compare_executables(
             );
             for _ in 0..CONFIRM_BLOCKS {
                 let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
+                check_the_peak_was_read(measurement, &res, memory_ceilings)?;
                 history.push((res.base_us, res.head_us));
                 if let Some(head_kb) = res.head_peak_kb {
                     mem_history.push((res.base_peak_kb, head_kb));
@@ -687,7 +712,7 @@ pub fn compare_against_ref(
     let base_bins = build_release_examples(&base_worktree, Some(&base_target), examples)?;
     let head_bins = build_release_examples(repository, None, examples)?;
 
-    let memory_ceilings = read_memory_ceilings(repository);
+    let memory_ceilings = read_memory_ceilings(repository)?;
     compare_executables(&base_bins, &head_bins, suite, memory_ceilings)
 }
 
@@ -1631,6 +1656,39 @@ mod tests {
                 "{}",
                 cmp_no_base.table
             );
+
+            // The other way round, a head without the reading would switch the ceiling off.
+            let no_reading = compare_suite_with_baseline(&base, &base_no_mem, Suite::Film, &repo);
+            if cfg!(target_os = "linux") {
+                let Err(error) = no_reading else {
+                    panic!("a head without its peak memory must end the comparison");
+                };
+                assert!(error.contains("printed no peak memory"), "{error}");
+            } else {
+                assert!(no_reading.is_ok(), "no other system gives the reading");
+            }
+        }
+
+        #[test]
+        fn ceilings_that_cannot_be_read_end_the_comparison() {
+            let scratch = Scratch::new("unread-ceilings");
+            let repo = scratch.0.join("repo");
+            fs::create_dir_all(repo.join("docs")).expect("docs dir");
+            let compare =
+                || match compare_suite_with_baseline(&scratch.0, &scratch.0, Suite::Film, &repo) {
+                    Ok(_) => panic!("the comparison ran without its ceilings"),
+                    Err(error) => error,
+                };
+            assert!(compare().contains("cannot read"), "{}", compare());
+            for ceiling in [
+                "film_all6_max_peak_kib = \"a lot\"",
+                "film_all6_max_peak = 1",
+            ] {
+                let commit = "a".repeat(40);
+                let text = format!("commit = \"{commit}\"\n{ceiling}\n");
+                fs::write(repo.join(BASELINE_FILE), text).expect("write baseline");
+                assert!(compare().contains("invalid TOML"), "{}", compare());
+            }
         }
 
         #[test]

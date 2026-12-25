@@ -109,14 +109,12 @@ adds no new crate dependencies and adds negligible CI time.
    `VmHWM`) and absolute ceilings (`film_all6_max_peak_kib = 3300000`,
    `film_ofcom_max_peak_kib = 2150000`) in `docs/performance-baseline.toml`. The pinned speed
    baseline `commit` (`6643b6bf`) and ADR 0405's 15-minute update rule remain unchanged; the
-   memory ceilings are enforced whenever `head` reports Linux `VmHWM`, even if an older speed
-   baseline does not. Because staging `v0.6.0`'s `film_speed.rs` onto `6643b6bf` currently fails
-   to compile on `main` (tracked in
-   [the baseline-compilation issue](https://github.com/martinfrancois/seizurecheck/issues/987)),
-   the hosted `.github/workflows/benchmark.yml` memory gate will activate once
-   [that baseline-compilation fix](https://github.com/martinfrancois/seizurecheck/issues/987)
-   lands; until then, local verification runs against `v0.6.0`
-   (`cargo xtask benchmark --base b3ac06d2408c0e02845229264efa311f2bda764c --suite film`). Because
+   memory ceilings hold `head` even if an older speed baseline reports no `VmHWM`, and the
+   comparison ends with an error on Linux when `head` reports none. The programs that measure the
+   pinned baseline
+   ([ADR 0604](0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)) report none,
+   so the relative limit counts for another base only, such as the `main` a pull request starts
+   from (`cargo xtask benchmark --base main --suite film`). Because
    4-thread `film_speed` includes 1.49 GiB of pre-built input frames and excludes CLI stills and
    glibc `mallopt`, the absolute ceilings sit ~15% above the post-ADR-0642 `film_speed` readings
    (2801 MiB all six, 1806 MiB Ofcom) to catch core-analysis memory growth of more than about 10%
@@ -146,10 +144,7 @@ adds no new crate dependencies and adds negligible CI time.
 
 * `cargo test -p seizurecheck-core --lib -- flash::map::tests pattern::detector::tests::replay_batch_worker_scratch_trim_cold pattern::detector::bounds::tests::prescan_scratch_trim_cold`
 * `cargo test -p seizurecheck-report -p seizurecheck-cli -p xtask`
-* `cargo xtask benchmark --base b3ac06d2408c0e02845229264efa311f2bda764c --suite film`
-  (`--against-baseline --suite film` runs once
-  [the baseline-compilation fix](https://github.com/martinfrancois/seizurecheck/issues/987)
-  restores building `6643b6bf`)
+* `cargo xtask benchmark --against-baseline --suite film` and `.github/workflows/benchmark.yml`
 * Full 1080p *Dominion* before/after measurements and byte-exact JSON/HTML SHA-256 verification
   recorded in `docs/performance.md`.
 
