@@ -3,8 +3,9 @@
 //! into seven dates per pixel, save those starts for the upper bound. See ADR 0456.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
-use super::{Counter, FlashArea, FrameNumber, RunReadings, STARTS};
+use super::{Counter, FlashArea, FrameNumber, HeadSlot, PAUSE, RING_BLOCK, RunReadings, STARTS};
 use crate::rule_set::ISO_UNCOUNTED_RUNS;
 
 #[derive(Clone, Debug, Default)]
@@ -19,6 +20,20 @@ pub(super) struct Plain {
     reentered: bool,
 }
 
+/// The word whose lowest `pixels` bits are set, for a block of 1 to 64 pixels.
+const fn whole(pixels: usize) -> u64 {
+    !0 >> (64 - pixels)
+}
+
+/// The places of the bits set in `bits`.
+fn places(mut bits: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let place = (bits != 0).then(|| bits.trailing_zeros() as usize);
+        bits &= bits.wrapping_sub(1);
+        place
+    })
+}
+
 impl Plain {
     fn new(pixels: usize, ring: usize) -> Self {
         Self {
@@ -30,7 +45,9 @@ impl Plain {
         }
     }
 
-    fn start(&mut self, pixel: usize, first: FrameNumber, date: FrameNumber, paused: bool) {
+    /// Notes a start at `date` for the pixels `bits` of the block of up to 64 that begins at pixel
+    /// `base`. The dates begin at `first`.
+    fn mark(&mut self, base: usize, first: FrameNumber, date: FrameNumber, bits: u64) {
         let offset = (date - first) as usize;
         while self.starts.len() <= offset {
             let frame = first + u32::try_from(self.starts.len()).expect("a frame number");
@@ -40,10 +57,67 @@ impl Plain {
         if mask.is_empty() {
             mask.resize(self.counts.len().div_ceil(64), 0);
         }
-        mask[pixel / 64] |= 1 << (pixel % 64);
-        self.counts[pixel] += 1;
-        if paused {
-            self.pause[pixel] = date;
+        // A block begins inside a word when 16 rows are not a multiple of 64 pixels.
+        let (word, inside) = (base / 64, base % 64);
+        mask[word] |= bits << inside;
+        let next = (bits >> 1) >> (63 - inside);
+        if next != 0 {
+            mask[word + 1] |= next;
+        }
+    }
+
+    /// Counts the same starts, of which those of `paused` came after a pause.
+    fn start(
+        &mut self,
+        base: usize,
+        first: FrameNumber,
+        date: FrameNumber,
+        bits: u64,
+        paused: u64,
+    ) {
+        if bits == 0 {
+            return;
+        }
+        self.mark(base, first, date, bits);
+        if bits == !0 {
+            for count in &mut self.counts[base..base + 64] {
+                *count += 1;
+            }
+        } else {
+            for place in places(bits) {
+                self.counts[base + place] += 1;
+            }
+        }
+        for place in places(paused) {
+            self.pause[base + place] = date;
+        }
+    }
+
+    /// Counts the packed starts of `slot` from `from` on for each of `pixels`, which are `bits` of
+    /// their block, and adds them to `dates`, one word for each date from `from` on.
+    fn take_packed(
+        &mut self,
+        slot: HeadSlot,
+        pixels: Range<usize>,
+        bits: u64,
+        from: FrameNumber,
+        dates: &mut [u64],
+    ) {
+        let newest = slot.head.frame();
+        if newest < from || slot.last.0 & 1 == 0 {
+            return;
+        }
+        let back = newest - from;
+        let all = slot.last.0 & STARTS;
+        let mut starts = all & (u32::MAX >> (31 - back.min(31)));
+        self.counts[pixels.clone()].fill(starts.count_ones());
+        // The pause lies before the oldest start, which can have left the window.
+        if slot.last.0 & PAUSE != 0 && starts == all {
+            self.pause[pixels].fill(newest - all.ilog2());
+        }
+        while starts != 0 {
+            dates[(back - starts.trailing_zeros()) as usize] |= bits;
+            starts &= starts - 1;
         }
     }
 
@@ -147,23 +221,45 @@ impl Counter {
             return;
         }
         let mut plain = Plain::new(self.pixels, self.ring);
-        for i in 0..self.pixels {
-            let slot = self.heads[self.representative(i)];
-            if slot.head.frame() < from || slot.last.0 & 1 == 0 {
+        // The starts of one block, a word for each date.
+        let mut dates = Vec::new();
+        for (base, slots, uniform) in self.head_blocks() {
+            let heads = if uniform { &slots[..1] } else { slots };
+            let newest = heads.iter().map(|slot| slot.head.frame()).max();
+            let Some(back) = newest.and_then(|newest| newest.checked_sub(from)) else {
                 continue;
-            }
-            let mut starts = slot.last.0 & STARTS;
-            while starts != 0 {
-                let date = slot.head.frame() - starts.trailing_zeros();
-                if date < from {
-                    break;
+            };
+            dates.clear();
+            dates.resize(back as usize + 1, 0);
+            if uniform {
+                let pixels = base..base + slots.len();
+                plain.take_packed(slots[0], pixels, whole(slots.len()), from, &mut dates);
+            } else {
+                for (place, &slot) in slots.iter().enumerate() {
+                    let pixel = base + place;
+                    plain.take_packed(slot, pixel..pixel + 1, 1 << place, from, &mut dates);
                 }
-                let paused = starts.is_power_of_two() && slot.last.0 & super::PAUSE != 0;
-                plain.start(i, from, date, paused);
-                starts &= starts - 1;
+            }
+            for (date, &bits) in (from..).zip(&dates).filter(|&(_, &bits)| bits != 0) {
+                plain.mark(base, from, date, bits);
             }
         }
         self.iso = Some(Box::new(plain));
+    }
+
+    /// The heads in blocks of up to 64 pixels: the first pixel of each, its slots, and whether
+    /// all its pixels share the first slot.
+    fn head_blocks(&self) -> impl Iterator<Item = (usize, &[HeadSlot], bool)> {
+        let band_pixels = self.width as usize * crate::bands::BAND_ROWS;
+        let bands = self.heads.chunks(band_pixels).enumerate();
+        bands.flat_map(move |(band, heads)| {
+            let uniform = self.uniform.get(band);
+            let blocks = heads.chunks(RING_BLOCK).enumerate();
+            blocks.map(move |(block, slots)| {
+                let base = band * band_pixels + block * RING_BLOCK;
+                (base, slots, uniform.is_some_and(|flags| flags[block]))
+            })
+        })
     }
 
     pub(super) fn save_bit_sliced_starts(&mut self) {
@@ -177,18 +273,9 @@ impl Counter {
             for block in 0..band.num_blocks {
                 let mut paused = band.paused_in_win_mask(block, band.last_now, band.cur_wf);
                 for date in band.cur_wf..=band.last_now {
-                    let mut bits = band.starts_at(date, block);
-                    while bits != 0 {
-                        let bit = bits.trailing_zeros() as usize;
-                        plain.start(
-                            offset + block * 64 + bit,
-                            first,
-                            date,
-                            paused & (1 << bit) != 0,
-                        );
-                        bits &= bits - 1;
-                    }
-                    paused &= !band.starts_at(date, block);
+                    let bits = band.starts_at(date, block);
+                    plain.start(offset + block * 64, first, date, bits, bits & paused);
+                    paused &= !bits;
                 }
             }
             offset += band.num_blocks * 64;
@@ -221,7 +308,7 @@ impl Counter {
                 {
                     continue;
                 }
-                for (block, slots) in rows.chunks(super::RING_BLOCK).enumerate() {
+                for (block, slots) in rows.chunks(RING_BLOCK).enumerate() {
                     if self
                         .block_newest
                         .get(band)
@@ -229,15 +316,22 @@ impl Counter {
                     {
                         continue;
                     }
-                    let base = band * band_pixels + block * super::RING_BLOCK;
+                    let base = band * band_pixels + block * RING_BLOCK;
                     let uniform = self.uniform.get(band).is_some_and(|flags| flags[block]);
-                    for (index, slot) in slots.iter().enumerate() {
-                        let run = if uniform { slots[0].head } else { slot.head };
-                        if run.frame() == now {
-                            updated = true;
-                            plain.start(base + index, first, now, run.started_after_a_pause());
-                        }
+                    let heads = if uniform { &slots[..1] } else { slots };
+                    let (mut bits, mut paused) = (0, 0);
+                    for (place, slot) in heads.iter().enumerate() {
+                        let starts = slot.head.frame() == now;
+                        bits |= u64::from(starts) << place;
+                        paused |= u64::from(starts & slot.head.started_after_a_pause()) << place;
                     }
+                    if uniform {
+                        // The first pixel stands for all of them.
+                        bits *= whole(slots.len());
+                        paused *= whole(slots.len());
+                    }
+                    updated |= bits != 0;
+                    plain.start(base, first, now, bits, paused);
                 }
             }
         }
@@ -275,6 +369,173 @@ impl Counter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bands::Bands;
+    use crate::flash::detection::Direction;
+
+    const FRAMES: FrameNumber = 60;
+    const WINDOW: FrameNumber = 25;
+
+    /// One start of one pixel.
+    fn start(plain: &mut Plain, pixel: usize, first: FrameNumber, date: FrameNumber, paused: bool) {
+        plain.mark(pixel, first, date, 1);
+        plain.counts[pixel] += 1;
+        if paused {
+            plain.pause[pixel] = date;
+        }
+    }
+
+    /// The starts that a packed counter holds, one pixel and one start after the other.
+    fn packed_one_by_one(counter: &Counter, from: FrameNumber) -> Plain {
+        let mut plain = Plain::new(counter.pixels, counter.ring);
+        for pixel in 0..counter.pixels {
+            let slot = counter.heads[counter.representative(pixel)];
+            if slot.head.frame() < from || slot.last.0 & 1 == 0 {
+                continue;
+            }
+            let mut starts = slot.last.0 & STARTS;
+            while starts != 0 {
+                let date = slot.head.frame() - starts.trailing_zeros();
+                if date < from {
+                    break;
+                }
+                let paused = starts.is_power_of_two() && slot.last.0 & PAUSE != 0;
+                start(&mut plain, pixel, from, date, paused);
+                starts &= starts - 1;
+            }
+        }
+        plain
+    }
+
+    /// Adds the starts of frame `now` to `plain`, one pixel after the other.
+    fn count_one_by_one(plain: &mut Plain, counter: &Counter, now: FrameNumber, from: FrameNumber) {
+        plain.expire(from, |_| true);
+        let first = plain.starts.front().map_or(now, |&(date, _)| date);
+        for pixel in 0..counter.pixels {
+            let run = counter.heads[counter.representative(pixel)].head;
+            if run.frame() == now {
+                start(plain, pixel, first, now, run.started_after_a_pause());
+            }
+        }
+    }
+
+    fn assert_same(found: &Plain, expected: &Plain, at: &str) {
+        // A date without a start can be missing at the end or have an empty mask.
+        let dated = |plain: &Plain| {
+            let starts = plain.starts.iter();
+            let set = starts.filter(|(_, mask)| mask.iter().any(|&word| word != 0));
+            set.cloned().collect::<Vec<_>>()
+        };
+        assert!(dated(found) == dated(expected), "the dates at {at}");
+        assert!(found.counts == expected.counts, "the counts at {at}");
+        assert!(found.pause == expected.pause, "the pauses at {at}");
+    }
+
+    /// Transitions of frame `now` where the blocks of 64 pixels differ: some turn as one, in
+    /// some each pixel turns on its own, and some turn as one until frame 20. A
+    /// quarter of the blocks rests for 30 frames, long enough for a pause.
+    fn transitions(pixels: usize, now: FrameNumber) -> Vec<Option<Direction>> {
+        let turn = |seed: usize| {
+            let mixed = (seed ^ (now as usize * 0x9e37)).wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40;
+            match mixed % 5 {
+                0 | 1 => Some(Direction::Rising),
+                2 | 3 => Some(Direction::Falling),
+                _ => None,
+            }
+        };
+        let pixel = |pixel: usize| {
+            let block = pixel / 64;
+            if block % 4 == 3 && (5..35).contains(&now) {
+                return None;
+            }
+            match block % 3 {
+                0 => turn(block),
+                1 => turn(pixel * 31),
+                _ if now > 20 && pixel % 64 == 7 => turn(pixel),
+                _ => turn(block + 1000),
+            }
+        };
+        (0..pixels).map(pixel).collect()
+    }
+
+    /// Widths whose bands hold whole blocks, end with a short one, and begin inside a word.
+    const WIDTHS: [u32; 3] = [128, 100, 101];
+
+    fn counter(width: u32, packed: bool) -> (Counter, Bands) {
+        let pixels = width as usize * 37;
+        let mut counter = Counter::new(width, pixels, &[6], None);
+        if packed {
+            counter = counter.compact(&[6], false);
+        }
+        counter.retain_iso_starts();
+        (counter, Bands::new(width as usize))
+    }
+
+    #[test]
+    fn the_starts_saved_by_blocks_are_those_of_each_pixel() {
+        let (mut uniform, mut mixed, mut paused) = (0, 0, 0);
+        for width in WIDTHS {
+            let (mut counter, bands) = counter(width, true);
+            for now in 1..=FRAMES {
+                let from = now.saturating_sub(WINDOW - 1).max(1);
+                let arrived = transitions(counter.pixels, now);
+                counter.record(&arrived, None, now, from, None, &bands);
+                assert!(counter.is_packed(), "frame {now}");
+                // The next window can begin at a later frame.
+                for from in [from, from + 1, from + 9] {
+                    let mut saved = counter.clone();
+                    saved.save_packed_starts(from);
+                    let found = saved.iso.as_ref().expect("the starts");
+                    let expected = packed_one_by_one(&counter, from);
+                    assert_same(found, &expected, &format!("{now} from {from}, {width}"));
+                    paused += found.pause.iter().filter(|&&date| date > 0).count();
+                }
+                for (_, _, shared) in counter.head_blocks() {
+                    uniform += usize::from(shared);
+                    mixed += usize::from(!shared);
+                }
+            }
+        }
+        assert!(uniform > 100 && mixed > 100 && paused > 100);
+    }
+
+    #[test]
+    fn the_starts_of_a_frame_counted_by_blocks_are_those_of_each_pixel() {
+        for width in WIDTHS {
+            let (mut counter, bands) = counter(width, false);
+            let mut expected = Plain::new(counter.pixels, counter.ring);
+            let mut started = 0;
+            for now in 1..=FRAMES {
+                let from = now.saturating_sub(WINDOW - 1).max(1);
+                let arrived = transitions(counter.pixels, now);
+                counter.record(&arrived, None, now, from, None, &bands);
+                counter.count_iso_starts(now, from, true);
+                count_one_by_one(&mut expected, &counter, now, from);
+                let found = counter.iso.as_ref().expect("the starts");
+                assert_same(found, &expected, &format!("{now}, {width}"));
+                started += found.pause.iter().filter(|&&date| date == now).count();
+            }
+            assert!(started > 0);
+        }
+    }
+
+    #[test]
+    fn the_starts_saved_from_bit_slices_are_those_of_each_pixel() {
+        let (mut counter, bands) = counter(128, true);
+        let mut paused = 0;
+        for now in 1..=FRAMES {
+            let from = now.saturating_sub(WINDOW - 1).max(1);
+            let arrived = transitions(counter.pixels, now);
+            counter.record(&arrived, None, now, from, None, &bands);
+            let mut sliced = counter.clone();
+            sliced.enable_or_convert_bitsliced(&bands, from);
+            assert!(!sliced.bs.is_empty(), "frame {now}");
+            sliced.save_bit_sliced_starts();
+            let found = sliced.iso.as_ref().expect("the starts");
+            assert_same(found, &packed_one_by_one(&counter, from), &format!("{now}"));
+            paused += found.pause.iter().filter(|&&date| date > 0).count();
+        }
+        assert!(paused > 0);
+    }
 
     #[test]
     fn ignoring_the_start_after_a_pause_can_bring_a_pixel_back_under_the_upper_bound() {
