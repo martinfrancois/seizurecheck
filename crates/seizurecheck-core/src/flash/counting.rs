@@ -871,6 +871,93 @@ fn unpack_run(head: Run, history: Run, place: usize) -> Run {
     Run((frame << 2) | dir | (u32::from(pause) << 1))
 }
 
+/// Whether the packed runs of `slot` from `from` on go past each of the two `places` of the ring, and
+/// whether they do so without the run that started after a pause.
+#[inline]
+fn packed_tier_runs(slot: HeadSlot, from: FrameNumber, places: [u32; 2]) -> [bool; 4] {
+    let (head_frame, hist) = (slot.head.frame(), slot.last.0);
+    if head_frame < from || hist & 1 == 0 {
+        return [false; 4];
+    }
+    let starts = hist & STARTS;
+    let active_runs = (starts << (31 - (head_frame - from).min(31))).count_ones();
+    let [entry, fast] = places.map(|place| active_runs > place);
+    // The run after the pause is the oldest one, so it counts only at the last place.
+    let oldest_place = if hist & PAUSE != 0 && entry {
+        starts.count_ones() - 1
+    } else {
+        u32::MAX
+    };
+    let [entry_without, fast_without] = places.map(|place| oldest_place != place);
+    [entry, entry & entry_without, fast, fast & fast_without]
+}
+
+/// What [`Counter::tier_frame`] finds in one block of 64 pixels.
+struct TierBlock {
+    /// The pixels past the first place, past the second, and those past the first with a strong
+    /// run. Beside each the ones that stay without a run after a pause.
+    marks: [[u64; 2]; 3],
+    /// Whether a run of a pixel past the first place starts now, and whether one does so when no
+    /// run after a pause counts.
+    started: bool,
+    started_without_pauses: bool,
+}
+
+impl TierBlock {
+    /// `runs` answers for one place of the block as [`packed_tier_runs`] does. The first answers
+    /// for all pixels of a `uniform` block.
+    #[inline]
+    fn of(
+        heads: &[HeadSlot; RING_BLOCK],
+        uniform: bool,
+        from: FrameNumber,
+        now: FrameNumber,
+        strengths: &[super::tier::StrengthSlot],
+        runs: impl Fn(usize) -> [bool; 4],
+    ) -> Self {
+        let starts = |place: usize, [entry, without, ..]: [bool; 4]| {
+            let head = heads[place].head;
+            let started = entry & (head.frame() == now);
+            (started, started & without & !head.started_after_a_pause())
+        };
+        let (marks, (started, started_without_pauses)) = if uniform {
+            let found = runs(0);
+            let marks = found.map(|holds| if holds { !0_u64 } else { 0 });
+            (marks, starts(0, found))
+        } else {
+            let mut flags = [[0_u8; RING_BLOCK]; 4];
+            let mut any = (false, false);
+            for place in 0..RING_BLOCK {
+                let found = runs(place);
+                for (flags, holds) in flags.iter_mut().zip(found) {
+                    flags[place] = u8::from(holds);
+                }
+                let (started, without) = starts(place, found);
+                any = (any.0 | started, any.1 | without);
+            }
+            let packed = flags.map(|flags| super::detection::pack_flags_64(&flags, RING_BLOCK));
+            (packed, any)
+        };
+        let [entry, without, fast, fast_without] = marks;
+        let mut strong = [0; 2];
+        if entry != 0 {
+            let mut flags = [[0_u8; RING_BLOCK]; 2];
+            for (place, slot) in strengths.iter().enumerate() {
+                flags[0][place] = u8::from(slot.strong_frame() >= from);
+                flags[1][place] = u8::from(!slot.after_pause());
+            }
+            let [dated, unpaused] =
+                flags.map(|flags| super::detection::pack_flags_64(&flags, RING_BLOCK));
+            strong = [entry & dated, without & dated & unpaused];
+        }
+        Self {
+            marks: [[entry, without], [fast, fast_without], strong],
+            started,
+            started_without_pauses,
+        }
+    }
+}
+
 #[inline]
 const fn ofcom_pigeonhole_close(active_runs: u32, d: u32, ef: u32) -> bool {
     active_runs >= 7
@@ -15733,11 +15820,6 @@ impl Counter {
         (run.frame() >= from).then(|| run.started_after_a_pause())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        clippy::needless_bitwise_bool,
-        reason = "one pass reads both tier ranks and the strength and pause planes; branchless bitwise logic preserves SSE2 auto-vectorization"
-    )]
     pub(crate) fn tier_frame(
         &self,
         entry: usize,
@@ -15778,91 +15860,40 @@ impl Counter {
                 }
                 let base = unit * band + i * 64;
                 let s_blk = &strengths[base..][..64];
-                let mut marks = [[0_u8; 64]; 6];
-                let mut starts = 0u32;
-                let mut pure = 0u32;
-                if both_packed {
-                    for k in 0..64 {
-                        let j = if uniform[i] { 0 } else { k };
-                        let slot = first[j];
-                        let head_run = slot.head;
-                        let head_frame = head_run.frame();
-                        let hist = slot.last.0;
-                        let (active, without, rapid, rapid_without) = if head_frame >= from
-                            && (hist & 1) != 0
-                        {
-                            let d = (head_frame - from).min(31);
-                            let start_bits = hist & STARTS;
-                            let active_runs = (start_bits << (31 - d)).count_ones();
-                            let active = active_runs > entry_u32;
-                            let rapid = active_runs > fast_u32;
-                            let has_pause = (hist & PAUSE) != 0;
-                            let total_runs = if has_pause && active {
-                                start_bits.count_ones()
-                            } else {
-                                0
-                            };
-                            let without = active && (!has_pause || total_runs != entry_u32 + 1);
-                            let rapid_without = rapid && (!has_pause || total_runs != fast_u32 + 1);
-                            (active, without, rapid, rapid_without)
-                        } else {
-                            (false, false, false, false)
-                        };
-                        let begins = active & (head_frame == now);
-                        starts |= u32::from(begins);
-                        pure |= u32::from(begins & without & !head_run.started_after_a_pause());
-                        let s_slot = s_blk[k];
-                        let intense = active && s_slot.strong_frame() >= from;
-                        marks[0][k] = u8::from(active);
-                        marks[1][k] = u8::from(without);
-                        marks[2][k] = u8::from(rapid);
-                        marks[3][k] = u8::from(rapid_without);
-                        marks[4][k] = u8::from(intense);
-                        marks[5][k] = u8::from(intense && without && !s_slot.after_pause());
-                    }
+                let block = if both_packed {
+                    let runs = |k: usize| packed_tier_runs(first[k], from, [entry_u32, fast_u32]);
+                    TierBlock::of(first, uniform[i], from, now, s_blk, runs)
                 } else {
-                    let group = if uniform[i] {
+                    let [group, last] = if uniform[i] {
                         entry_scratch[0] = entry_source.get(base);
-                        &entry_scratch
-                    } else {
-                        entry_source.block_64(base, from, &mut entry_scratch)
-                    };
-                    let last = if uniform[i] {
                         fast_scratch[0] = fast_source.get(base);
-                        &fast_scratch
+                        [&entry_scratch, &fast_scratch]
                     } else {
-                        fast_source.block_64(base, from, &mut fast_scratch)
+                        [
+                            entry_source.block_64(base, from, &mut entry_scratch),
+                            fast_source.block_64(base, from, &mut fast_scratch),
+                        ]
                     };
-                    for k in 0..64 {
-                        let j = if uniform[i] { 0 } else { k };
-                        let head_run = first[j].head;
-                        let active = group[j].frame() >= from;
-                        let without = active & !group[j].started_after_a_pause();
-                        let begins = active & (head_run.frame() == now);
-                        starts |= u32::from(begins);
-                        pure |= u32::from(begins & without & !head_run.started_after_a_pause());
-                        let rapid = last[j].frame() >= from;
-                        let s_slot = s_blk[k];
-                        let intense = active && s_slot.strong_frame() >= from;
-                        marks[0][k] = u8::from(active);
-                        marks[1][k] = u8::from(without);
-                        marks[2][k] = u8::from(rapid);
-                        marks[3][k] = u8::from(rapid && !last[j].started_after_a_pause());
-                        marks[4][k] = u8::from(intense);
-                        marks[5][k] = u8::from(intense && without && !s_slot.after_pause());
-                    }
-                }
-                start |= starts != 0;
-                clean |= pure != 0;
+                    let runs = |k: usize| {
+                        let [active, rapid] = [group, last].map(|runs| runs[k].frame() >= from);
+                        [
+                            active,
+                            active & !group[k].started_after_a_pause(),
+                            rapid,
+                            rapid & !last[k].started_after_a_pause(),
+                        ]
+                    };
+                    TierBlock::of(first, uniform[i], from, now, s_blk, runs)
+                };
+                start |= block.started;
+                clean |= block.started_without_pauses;
                 let x = base % width;
-                for (area, pair) in areas.iter_mut().zip(marks.as_chunks::<2>().0) {
-                    let mask = super::detection::pack_flags_64(&pair[0], 64);
+                for (area, [mask, without]) in areas.iter_mut().zip(block.marks) {
                     if mask != 0 {
                         let left = x + mask.trailing_zeros() as usize;
                         let right = x + 64 - mask.leading_zeros() as usize;
                         area.include_row(base / width, left, right, mask.count_ones() as usize);
-                        area.under[1] +=
-                            u64::from(super::detection::pack_flags_64(&pair[1], 64).count_ones());
+                        area.under[1] += u64::from(without.count_ones());
                     }
                 }
             }
