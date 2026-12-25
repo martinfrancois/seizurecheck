@@ -1054,6 +1054,7 @@ impl Analyzer {
         #[cfg(test)]
         {
             self.max_committed_band_batch = self.max_committed_band_batch.max(batch.len());
+            self.frames_in_batches += plan.frames.len();
         }
 
         let k = plan.frames.len();
@@ -3036,7 +3037,7 @@ mod tests {
     use super::*;
     use crate::analysis::plain::scenes::{self, Clip};
     use crate::analysis::plain::varied;
-    use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition};
+    use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition, Verdict, WarningKind};
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
     use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
@@ -3748,6 +3749,166 @@ mod tests {
             failures[0].red_transition
         );
         assert_eq!(result, ofcom_one_at_a_time(&frames));
+    }
+
+    const DARK: [u8; 3] = [81, 120, 136];
+    const LIGHT: [u8; 3] = [235, 120, 136];
+
+    /// 75 frames, 64 pixels high, with two patches that change every other frame. They have a slight
+    /// tint, because pictures without any colour are analysed one by one.
+    /// The first patch flashes in frames `4..34` and the second in frames `9..40`, over `columns` of
+    /// 24 rows. The colours are those of the frame and what the first and the second patch change to.
+    fn small_flashing_frames(
+        width: u32,
+        columns: std::ops::Range<usize>,
+        [ground, first, second]: [[u8; 3]; 3],
+        rate: u32,
+    ) -> Vec<Frame> {
+        let still = make_yuv8_frame(width, 64, 0, rate, ground, ground);
+        let width = width as usize;
+        (0..75_usize)
+            .map(|index| {
+                let mut y = vec![ground[0]; width * 64];
+                let mut cb = vec![ground[1]; width / 2 * 32];
+                let mut cr = vec![ground[2]; width / 2 * 32];
+                let mut change = |rows: std::ops::Range<usize>,
+                                  columns: &std::ops::Range<usize>,
+                                  [luma, blue, red]: [u8; 3]| {
+                    for row in rows {
+                        y[row * width..][columns.clone()].fill(luma);
+                        let halves = columns.start / 2..columns.end / 2;
+                        cb[row / 2 * (width / 2)..][halves.clone()].fill(blue);
+                        cr[row / 2 * (width / 2)..][halves].fill(red);
+                    }
+                };
+                if index % 4 < 2 && (4..34).contains(&index) {
+                    change(2..22, &(4..28), first);
+                }
+                if index % 4 < 2 && (9..40).contains(&index) {
+                    change(40..64, &columns, second);
+                }
+                Frame::new(
+                    *still.format(),
+                    Timestamp {
+                        pts: i64::try_from(index).expect("a small index"),
+                        ..still.timestamp()
+                    },
+                    Pixels::PlanarYCbCr8 {
+                        y,
+                        cb,
+                        cr,
+                        subsampling: ChromaSubsampling::Cs420,
+                    },
+                )
+                .expect("a frame of 8 bits")
+            })
+            .collect()
+    }
+
+    /// The flashing covers enough of the view for the warning of a flash that is large in the
+    /// view, and too little for a failure. Only a failure needs the end of a batch.
+    #[test]
+    fn a_flash_that_can_only_draw_a_warning_stays_in_its_batch() {
+        // Only the first three frames are analysed one by one. At 30 frames a second, so are all of
+        // a batch in which a counting window would be longer than 26 frames, and all after it.
+        for (width, rate, least) in [(128, 25, 72), (100, 25, 72), (128, 30, 18)] {
+            let frames = small_flashing_frames(width, 70..86, [DARK, LIGHT, LIGHT], rate);
+            let expected = ofcom_one_at_a_time(&frames);
+            let result = &expected.results[0];
+            assert_eq!(result.verdict, Verdict::Pass);
+            let large: Vec<_> = result
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::LargeInView)
+                .collect();
+            assert_eq!(large.len(), 1);
+            assert_eq!(large[0].area_pixels, 20 * 24 + 24 * 16);
+            assert!(large[0].end.frame > large[0].start.frame + 14);
+            // At 25 frames a second this end lies in a batch too, with frames after it.
+            assert!(large[0].end.frame < 66);
+
+            let mut analyzer = ofcom_batches(&frames);
+            let batched = analyzer.primary_mut().frames_in_batches;
+            assert!(
+                batched >= least,
+                "{batched} frames in batches at {rate} a second"
+            );
+            assert_eq!(replayed(analyzer, &frames), Some(expected));
+        }
+    }
+
+    /// The red is about as bright as the ground, so only the red flash can draw the warning. The
+    /// first patch does not change.
+    #[test]
+    fn a_red_flash_that_can_only_draw_a_warning_stays_in_its_batch() {
+        for width in [128, 100] {
+            let ground = [131, 120, 136];
+            let frames = small_flashing_frames(width, 70..86, [ground, ground, [63, 102, 240]], 25);
+            let expected = ofcom_one_at_a_time(&frames);
+            let result = &expected.results[0];
+            assert_eq!(result.verdict, Verdict::Pass);
+            let large: Vec<_> = result
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == WarningKind::LargeInView)
+                .map(|warning| (warning.clause, warning.area_pixels))
+                .collect();
+            assert_eq!(large, [(OFCOM_ANNEX_1.red_flash.clause, 24 * 16)]);
+
+            let mut analyzer = ofcom_batches(&frames);
+            let batched = analyzer.primary_mut().frames_in_batches;
+            assert!(batched >= 72, "{batched} frames in batches");
+            assert_eq!(replayed(analyzer, &frames), Some(expected));
+        }
+    }
+
+    /// The second patch is so large that the flashing breaks the area limit.
+    #[test]
+    fn a_flash_over_the_area_limit_after_a_warning_is_reported_from_its_first_frame() {
+        for rate in [25, 30] {
+            let frames = small_flashing_frames(128, 40..128, [DARK, LIGHT, LIGHT], rate);
+            for clip in [&frames[..], &frames[..24]] {
+                let expected = ofcom_one_at_a_time(clip);
+                assert_eq!(expected.results[0].verdict, Verdict::Fail);
+                let mut analyzer = ofcom_batches(clip);
+                assert!(analyzer.primary_mut().frames_in_batches > 0);
+                assert_eq!(replayed(analyzer, clip), Some(expected));
+            }
+        }
+    }
+
+    /// Ofcom's analysis of `frames`, fed at once to four threads.
+    fn ofcom_batches(frames: &[Frame]) -> ParallelAnalyzer {
+        let mut analyzer = ParallelAnalyzer::new(
+            &[OFCOM_ANNEX_1],
+            ViewingCondition::Default,
+            *frames[0].format(),
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("content Ofcom measures")
+        .map_flashes();
+        analyzer.set_queue_capacity(64);
+        analyzer
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frames in order");
+                }
+            })
+            .expect("a feed");
+        analyzer
+    }
+
+    /// The result of `analyzer` after it has seen the frames again that it asks for.
+    fn replayed(mut analyzer: ParallelAnalyzer, frames: &[Frame]) -> Option<Analysis> {
+        for (first, last) in analyzer.replay_stretches(None) {
+            for position in first..=last {
+                analyzer.replay(position, &frames[usize::try_from(position).unwrap()]);
+            }
+        }
+        analyzer.finish(None).expect("frames")
     }
 
     /// Compares Ofcom's result in batches with the one of one frame at a time, and gives how many

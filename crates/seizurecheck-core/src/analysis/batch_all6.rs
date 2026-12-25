@@ -10942,6 +10942,7 @@ impl Analyzer {
         {
             self.max_committed_all6_batch =
                 self.max_committed_all6_batch.max(prep.plan.frames.len());
+            self.frames_in_batches += prep.plan.frames.len();
         }
         let All6PreparedP1b {
             plan,
@@ -15463,12 +15464,22 @@ mod tests {
     /// red one longer. The batches give the same areas and times as single frames.
     #[test]
     fn all6_batches_give_the_largest_flash_area_like_single_frames() {
-        for (width, height) in [(128_usize, 64_usize), (100, 50), (640, 40)] {
+        // At 30 frames a second no batch can hold a frame whose counting window is longer than 26
+        // frames. So the flashing starts early there, and the first feed ends before such a frame.
+        // The flashing is large in the view from frame 16 on, within that feed.
+        for (width, height, rate, first, fed_first) in [
+            (128_usize, 64_usize, 25, 12_usize, 64_usize),
+            (100, 50, 25, 12, 64),
+            (640, 40, 25, 12, 64),
+            (128, 64, 30, 4, 26),
+        ] {
+            // Batches begin after the first frame with colour, which is that of the first flash.
+            let least = fed_first - first - 1;
             let format = test_format(width, height);
-            let time_base = TimeBase::new(1, 25).expect("25 fps");
+            let time_base = TimeBase::new(1, rate).expect("a frame rate");
             let frames: Vec<Frame> = (0..64_usize)
                 .map(|idx| {
-                    let lit = |last: usize| (12..last).contains(&idx) && (idx / 2) % 2 == 0;
+                    let lit = |last: usize| (first..last).contains(&idx) && (idx / 2) % 2 == 0;
                     make_ycbcr_frame(
                         format,
                         i64::try_from(idx).expect("pts fits"),
@@ -15522,18 +15533,23 @@ mod tests {
             )
             .expect("parallel analyzer");
             parallel.set_queue_capacity(64);
-            parallel
-                .feed(|offer| {
-                    for (index, frame) in frames.iter().enumerate() {
-                        let next = frames.get(index + 1).map(Frame::timestamp);
-                        offer(frame.clone(), next).expect("frame accepted");
-                    }
-                })
-                .expect("feed");
-            assert!(
-                parallel.primary_mut().max_committed_all6_batch > 1,
-                "{width}x{height} must take the batch path"
-            );
+            for part in [0..fed_first, fed_first..frames.len()] {
+                parallel
+                    .feed(|offer| {
+                        for index in part {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            offer(frames[index].clone(), next).expect("frame accepted");
+                        }
+                    })
+                    .expect("feed");
+                let batched = parallel.primary_mut().frames_in_batches;
+                assert!(
+                    batched >= least,
+                    "{batched} frames of {width}x{height} at {rate} in batches"
+                );
+            }
+            // A batch of one frame has none before its last, so the count alone says too little.
+            assert!(parallel.primary_mut().max_committed_all6_batch > 1);
             for (first, last) in parallel.replay_stretches(None) {
                 for position in first..=last {
                     let index = usize::try_from(position).expect("small position");
