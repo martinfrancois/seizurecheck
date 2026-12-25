@@ -335,7 +335,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
-- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures, narrowed by ADR 0173 and ADR 0449
+- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures, narrowed by ADR 0173, ADR 0449, ADR 0235 and ADR 0325
 - [ADR 0449](adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md): the leading-edge
   allowance of ITU-R and Ofcom is read leniently in either direction, at 334 ms and 360 ms measured
   on the frames' times, and Ofcom's 9 frames of the video answer for the measure alone
@@ -381,7 +381,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0472](adr/0472-extended-flashing-counts-small-areas-over-the-count-limit.md):
   flashing over the count limit on more than 1.5% of the frame counts toward the extended-flashing
   warning too
-- [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157 and ADR 0214
+- [ADR 0149](adr/0149-extended-flashing-is-timed-on-whole-frames.md): how the extended-flashing warning is timed, and what a time range reads for it, narrowed by ADR 0157, ADR 0214 and ADR 0325
 - [ADR 0150](adr/0150-a-warning-is-a-risk-the-text-names-without-a-limit-or-a-finding-the-check-cannot-judge.md): which conditions give a warning, and why near misses and a low frame rate don't, narrowed by ADR 0463, ADR 0531 and ADR 0533
 - [ADR 0531](adr/0531-a-pass-says-how-large-a-flash-came-within-the-area-limit.md): a pass says how large a flash came within the area limit, and when, without a warning
 - [ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md): a flash within the area limit that covers more than 0.006 sr of the view draws a warning
