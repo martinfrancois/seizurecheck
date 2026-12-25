@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The FFmpeg archive is fetched by an xtask from one pin file
 
+Narrowed by [ADR 0136](0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md):
+the release programs are built for musl Linux and with the static C runtime for Windows, so the pin
+file also holds those three archives, eight in all.
+
 ## Context and Problem Statement
 
 `seizurecheck-decode` links a decode-only static build of FFmpeg

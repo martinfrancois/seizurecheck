@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers]
 
 # Release builds check integer overflow in the decode crate
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+panic ends the run with code 3.
+
 ## Context and Problem Statement
 
 The Rust code in `seizurecheck-decode` reads offsets and counts from the file. If an

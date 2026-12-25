@@ -12,6 +12,14 @@ Narrowed by [ADR 0442](0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end
 for patterns, a diagonal takes the coarse end of the band from a 16:9 screen of that diagonal
 turned the other way from the video.
 
+Narrowed by
+[ADR 0436](0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md):
+the picture is stretched to square pixels first, so the frame's shape below includes the shape of
+its pixels.
+
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+one of the two options without the other ends the run with code 3.
+
 ## Context and Problem Statement
 
 [ADR 0070](0070-a-stated-viewing-condition-is-a-screen-in-millimetres-seen-head-on.md) took a

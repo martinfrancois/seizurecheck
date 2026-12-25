@@ -17,6 +17,9 @@ Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-re
 fail whose every failure rests on the stricter side of a point the text is silent on names that
 reading on its row, the one finding of the lenient readings the summary gives.
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+patterns are seen from 3 to 9 picture heights by default, and the summary says so.
+
 ## Context and Problem Statement
 
 The summary on standard output had grown with each record that added a sentence to it. On the

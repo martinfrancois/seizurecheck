@@ -21,6 +21,11 @@ Narrowed by [ADR 0573](0573-the-frames-decoded-ahead-are-limited-in-bytes.md): u
 eight decoded frames wait for the analysis, fewer above 4096 by 2160 pixels, unless the parallel
 schedule grants the longer queue.
 
+Narrowed by [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md) and
+[ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): a check that has at
+least 4 threads and no time range decodes H.264, HEVC, VP9, AV1 and ProRes on several threads of the
+decoder's own, ProRes only when the memory holds the pictures of those threads.
+
 ## Context and Problem Statement
 
 The work on a frame now splits over threads, with the same result on any number of them

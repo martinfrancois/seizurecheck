@@ -16,6 +16,9 @@ Narrowed by [ADR 0444](0444-a-flash-window-holds-every-pixel-its-field-reaches-i
 is the field rounded up, not down, so it holds the pixel the page's block reaches into, and the
 area limit is a share of the field's own area.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+the mix of options that this record refuses ends the run with code 3.
+
 ## Context and Problem Statement
 
 A web auditor checks content at the size a page shows it: a GIF in an `img` element at 300 by
