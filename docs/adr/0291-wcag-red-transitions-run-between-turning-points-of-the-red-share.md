@@ -27,7 +27,7 @@ path are the two states of a red transition, and when two transitions oppose.
 ## Decision Drivers
 
 * The WCAG text decides before a borrowed rule does
-  ([ADR 0015](0015-every-interpretation-is-decided-by-a-four-step-procedure.md), step 1).
+  ([ADR 0015](0015-four-step-procedure-for-interpretations.md), step 1).
 * A gradual red flash on a curved path at 3.75 flashes a second or more must fail.
 * A hold, one fade, six changes in a second, an excursion that stays within 0.2, and drifts
   that take a second each must pass.
@@ -179,7 +179,7 @@ lie farthest apart.
 ### Confirmation
 
 Run `cargo test -p seizurecheck-core --test flash -- red`. The tests named
-`a_gradual_red_flash_*`, `wcag_counts_a_gradual_red_flash_along_a_curved_path`,
+`a_gradual_red_flash_*`, among them `a_gradual_red_flash_along_a_curved_path_counts_without_the_66_ms`,
 `a_gradual_red_excursion_must_end_more_than_0_2_from_its_turning_point` and
 `one_gradual_red_fade_and_six_gradual_red_changes_pass` hold the reading through the public
 Analyzer. `a_flash_along_one_component_counts_after_a_red_of_higher_share` holds the failure

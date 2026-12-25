@@ -15,7 +15,8 @@ fewer threads each.
 
 Narrowed by [ADR 0157](0157-a-pixels-last-direction-expires-after-the-counting-window.md):
 the estimate takes 63 bytes per pixel and rule set, so an analysis of a Trace video comes to
-896 MB, not 871 MB, and it still takes 11 threads on 24 processors.
+896 MB, not 871 MB, and it still takes 11 threads on 24 processors. Later rules added more terms:
+`crates/seizurecheck-core/tests/flash/support.rs` holds the estimate of today.
 
 ## Context and Problem Statement
 

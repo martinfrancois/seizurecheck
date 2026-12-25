@@ -158,10 +158,11 @@ The reasons for the choice, as the decision of 2026-11-16 gave them:
 ### Confirmation
 
 `crates/seizurecheck-core/tests/flash/frame_rates.rs` has
-`a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not` at every frame
-rate, `at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67` and
-`the_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown`, and the
-two tests below 15 frames per second. `crates/seizurecheck-core/tests/flash/slow_changes.rs` holds the
+`under_the_proposal_a_rise_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not` at
+every frame rate,
+`under_the_proposal_at_variable_frame_times_a_rise_counts_66_ms_after_its_first_frame_and_not_67` and
+`the_proposals_66_ms_start_at_the_first_frame_of_the_rise_however_long_the_frame_before_was_shown`,
+and the two tests below 15 frames per second. `crates/seizurecheck-core/tests/flash/slow_changes.rs` holds the
 flicker of issue 165, the same pictures at twice the frame rate, the rows of Figure 8, a rise
 that starts slowly, the rise before a burst that continues its run, the triangle wave, the fades,
 the dissolves and the slow rise before three flashes.

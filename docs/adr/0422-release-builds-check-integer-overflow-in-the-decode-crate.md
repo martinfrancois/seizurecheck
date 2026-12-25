@@ -52,7 +52,7 @@ requires.
 On a fresh build, inspect the compiler commands from
 `cargo build --locked --release --package seizurecheck-cli -vv`. Check that Cargo enables
 overflow checks for `seizurecheck-decode` and leaves them off for `seizurecheck-core`.
-The test `a_panic_ends_the_run_with_code_2` in `crates/seizurecheck-cli/src/main.rs` checks
+The test `a_panic_ends_the_run_with_code_3` in `crates/seizurecheck-cli/src/main.rs` checks
 the command's response to a panic.
 
 ## Pros and Cons of the Options
