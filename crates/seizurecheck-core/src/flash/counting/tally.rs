@@ -711,12 +711,18 @@ mod tests {
 
     /// Pseudorandom transitions of `pixels` pixels at each of `frames`
     /// frames: some pixels change nearly every frame, some seldom, and the
-    /// first ones not at all in the first half.
-    fn random_transitions(pixels: usize, frames: usize) -> Vec<Vec<Option<Direction>>> {
+    /// first ones not at all in the first half. All pixels of every fifth
+    /// block of a band change together, and so do those of the short block
+    /// at the end of a band of 131 columns.
+    fn random_transitions(
+        width: usize,
+        pixels: usize,
+        frames: usize,
+    ) -> Vec<Vec<Option<Direction>>> {
         let mut seed = 0x2545_f491_4f6c_dd1d_u64;
         (0..frames)
             .map(|frame| {
-                (0..pixels)
+                let mut transitions: Vec<_> = (0..pixels)
                     .map(|pixel| {
                         seed ^= seed << 13;
                         seed ^= seed >> 7;
@@ -730,7 +736,13 @@ mod tests {
                             Some(Direction::Falling)
                         }
                     })
-                    .collect()
+                    .collect();
+                for band in transitions.chunks_mut(width * BAND_ROWS) {
+                    for block in band.chunks_mut(RING_BLOCK).skip(2).step_by(5) {
+                        block.fill(block[0]);
+                    }
+                }
+                transitions
             })
             .collect()
     }
@@ -761,7 +773,7 @@ mod tests {
                 let mut deep = Counter::new(columns, pixels, &[DEEP], None);
                 let mut tally = RunTally::default();
                 let mut highest = 0;
-                for (number, transitions) in (1..).zip(random_transitions(pixels, 90)) {
+                for (number, transitions) in (1..).zip(random_transitions(width, pixels, 90)) {
                     let from = FrameNumber::saturating_sub(number, window - 1).max(1);
                     let merge_from =
                         merge.map(|frames| FrameNumber::saturating_sub(number, frames).max(1));
@@ -814,7 +826,7 @@ mod tests {
             }
             let mut deep = Counter::new(columns, pixels, &[DEEP], None);
             let mut highest = 0;
-            for (number, transitions) in (1..).zip(random_transitions(pixels, 70)) {
+            for (number, transitions) in (1..).zip(random_transitions(width, pixels, 70)) {
                 let window = if grows && number > 25 { 38 } else { 25 };
                 let from = FrameNumber::saturating_sub(number, window - 1).max(1);
                 rings.record(&transitions, None, number, from, None, &bands);
