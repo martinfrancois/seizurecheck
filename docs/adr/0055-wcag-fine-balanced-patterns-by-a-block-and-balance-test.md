@@ -68,8 +68,9 @@ verdict of the reference set depends on the test.
   25% that fails.
 * Bad, because the limit of 1/4 has no published source. It rests on our own measurement alone.
 * Bad, because the balance box holds fewer pixels on a smaller frame, and chance puts it out of
-  balance more often. White noise in which every pixel is black or white on its own fails on frames
-  of 16:9 with 317 to 633 lines, and with 900 lines when every pixel swaps at once
+  balance more often. White noise of single black and white pixels fails on frames of 16:9 with 317
+  to 633 lines when every pixel swaps at once or the noise is new in each frame. When every pixel
+  swaps, it also fails at about 792 to 950 lines, just over the limit
   ([issue 1026](https://github.com/martinfrancois/seizurecheck/issues/1026)). That is a false
   alarm and hides no flash.
 * Bad, because bars that alternate in direction behave unevenly: at the 1920 x 1080 scale, bars
@@ -127,9 +128,9 @@ The block test says whether the pattern is fine, the balance test whether it is 
 ## The balance limit on the reference set
 
 Measured on 2026-12-25 and 2026-12-26 with commit 0fde978e under WCAG alone: 1/4 and 1/2 of the
-transitions in the box, and no exemption at all, on 76 real clips and 14 drawn ones. The limits 1/8,
-1/6 and 1/3 ran on 21 of the 90, those of the shorter clips on which the first runs differ. White
-noise was also drawn at other frame sizes and run at every limit.
+transitions in the box, and no exemption at all, on 76 real clips and 14 drawn ones. The limits
+1/8, 1/6 and 1/3 ran on 21 of the 90, those of the shorter clips on which the first runs differ.
+White noise was also drawn at other frame sizes and run at every limit.
 
 Two of the 76 clips give no verdict, because a cut without a new encoding left their frame times
 unclear. At 1/4 22 of the others pass and 52 fail. Eight of the 52 are known to be harmless. They
@@ -151,12 +152,12 @@ pixels change and tiles of 16 against 20 fail only without the exemption.
 | 1920 x 1080: tiles, 13 of 36 pixels against 23 | fail | fail | fail | fail | pass | pass |
 | 1280 x 720: noise, every pixel swaps | fail | fail | fail | pass | pass | pass |
 
-On the other real clips the limit moves only the times and the number of the failures. Against 1/4, a
-clip fails for at most 4.9 seconds more without the exemption, on a clip that fails for 102 seconds,
-and for at most 1.2 seconds less at 1/2.
+On the other real clips the limit moves only the times and the number of the failures. Against 1/4,
+a clip fails for at most 4.9 seconds more without the exemption, on a clip that fails for 102
+seconds, and for at most 1.2 seconds less at 1/2.
 
-White noise at other sizes, at 1/4, as the largest share of the area window that fails, where 25% is
-the limit:
+White noise at other sizes, at 1/4, as the largest share of the area window that fails, where 25%
+is the limit:
 
 | Frame | Pixels in the box | Every pixel swaps at each frame | New noise in each frame |
 | --- | ---: | --- | --- |
@@ -166,26 +167,31 @@ the limit:
 | 1024 x 576, 854 x 480, 720 x 480 | 9 | 62 to 63% | 37% |
 | 640 x 360 | 4 | 74% | 76% |
 
-Step 3 takes the strictest limit that gets the set right. No limit does that at every frame size, so
-1/4 is the strictest one that passes white noise at 1920 x 1080 and at 1280 x 720. WCAG names white
-noise as exempt. At 1280 x 720 a full box holds 16 pixels. When all of them change, their imbalance
-is a multiple of 1/8, so every limit from 1/8 to just under 1/4 drops the same transitions there and
-fails the noise.
+Noise in which a quarter of the pixels change per frame passes at all of these sizes.
+
+Step 3 takes the strictest limit that gets the set right. WCAG names white noise as exempt, and no
+limit passes it at every frame size. We hold the limit to 1920 x 1080 and 1280 x 720, where 1/4 is
+the strictest one that passes white noise. At 1280 x 720 a full box holds 16 pixels. When all of
+them change, their imbalance is a multiple of 1/8, so every limit from 1/8 to just under 1/4 drops
+the same transitions there and fails the noise.
 
 A limit of 1/3 passes more of the small frames: swapping noise at 1600 x 900 and new noise from 480
-to 576 lines. It isn't taken. At 1920 x 1080 it exempts tiles in which 13 of 36 pixels change one way
-and 23 the other, which is far from balanced. And it still fails swapping noise from 480 to 576
+to 576 lines. It isn't taken. At 1920 x 1080 it exempts tiles in which 13 of 36 pixels change one
+way and 23 the other, which is far from balanced. No limit between 1/4 and 1/3 avoids that: a full
+box of 25 pixels, as at 900 lines, counts the same until the limit is 7/25, and the tiles are out
+of balance by 10/36, which is less. A limit of 1/3 still fails swapping noise from 480 to 576
 lines, as 1/2 does: the block has 2 x 2 pixels there, and noise forms such blocks by chance. The
 small frames need another method, which issue 1026 asks for. In a frame of 16:9 the block has 2 x 2
-pixels up to 633 lines. Below 317 lines one pixel is larger than 0.1 degree, so noise fails there as
-the text asks.
+pixels up to 633 lines. Below 317 lines one pixel is larger than 0.1 degree, so noise fails there
+as the text asks.
 
 Not measured:
 
 * The two clips in 4K. Both pass at 1/4, and the other limits did not run on them.
 * 15 clips of more than 5 gigapixels each, all frames together. At an earlier version 14 of them
   failed with 14 failures or more. The other one has no earlier result.
-* Trace's test videos at the other limits. Their areas change as one, so the test drops nothing.
+* Trace's test videos with a WCAG result, at the other limits. Their areas change as one, so the
+  test drops nothing.
 
 ## More Information
 
