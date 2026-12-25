@@ -4987,6 +4987,36 @@ fn red_transition_luminances_reach_both_reports() {
 }
 
 #[test]
+fn the_pictures_that_ffmpeg_does_not_return_of_a_vvc_video_are_said() {
+    let summary_of = |name: &str| {
+        let output = seizurecheck([fixture(name).as_os_str()]);
+        assert!(
+            matches!(output.status.code(), Some(0 | 1)),
+            "{name}: {}",
+            stderr(&output)
+        );
+        stdout(&output)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let joined = summary_of("vvc-joined-without-the-pictures-that-wait.mp4");
+    // The new sequence starts at frame 24 of the whole video.
+    let words = "Left out 4 pictures that FFmpeg dropped at 0:00.96, where the video goes on with a new \
+                 sequence, as a file has where it joins two recordings. They predict from pictures \
+                 before that place or still waited to be shown when it came. The number can include \
+                 pictures that the stream marks as not to be shown, a mark seizurecheck does not \
+                 read. A player may show them, and the verdicts say nothing about them.";
+    assert!(joined.contains(words), "{joined}");
+    let from_inside = summary_of("vvc-from-a-clean-random-access-picture.ts");
+    assert!(
+        from_inside.contains("which predicts from pictures the file does not hold"),
+        "{from_inside}"
+    );
+    assert!(!summary_of("vvc.mp4").contains("Left out"));
+}
+
+#[test]
 fn the_pictures_dropped_where_a_file_joins_two_recordings_are_said() {
     let id = "pictures-dropped-at-a-sequence-start";
     let joined = fixture("hevc-joined-after-an-end-of-sequence.hevc");

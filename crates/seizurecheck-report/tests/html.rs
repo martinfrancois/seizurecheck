@@ -1563,8 +1563,9 @@ fn says_under_the_heading_which_slots_of_the_frame_rate_hold_no_frame() {
 
 #[test]
 fn says_under_the_heading_which_pictures_were_dropped_inside_the_video() {
-    let header_of = |dropped| {
+    let header_of = |codec: &str, dropped| {
         let mut video = video();
+        codec.clone_into(&mut video.codec);
         video.dropped_pictures = dropped;
         let entries = video.not_covered(false);
         let html = Report::new(
@@ -1580,7 +1581,7 @@ fn says_under_the_heading_which_pictures_were_dropped_inside_the_video() {
         .expect("the stills match failures");
         html[..html.find("</header>").expect("a header")].to_owned()
     };
-    assert!(!header_of(None).contains("FFmpeg dropped"));
+    assert!(!header_of("hevc", None).contains("FFmpeg dropped"));
     for (count, places, words) in [
         (
             1,
@@ -1607,9 +1608,15 @@ fn says_under_the_heading_which_pictures_were_dropped_inside_the_video() {
              when it came.",
         ),
     ] {
-        let header = header_of(Some(dropped_pictures(count, places)));
+        let header = header_of("hevc", Some(dropped_pictures(count, places)));
         assert!(header.contains(words), "{header}");
+        assert!(!header.contains("marks as not to be shown"), "{header}");
     }
+    let header = header_of("vvc", Some(dropped_pictures(3, 1)));
+    let words = "still waited to be shown when it came. The number can include pictures that the \
+                 stream marks as not to be shown, a mark seizurecheck does not read. A player may \
+                 show them, and the verdicts say nothing about them.";
+    assert!(header.contains(words), "{header}");
 }
 
 #[test]

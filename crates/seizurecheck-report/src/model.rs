@@ -468,9 +468,9 @@ pub struct Video {
     /// counts from the first frame analysed. Null when no picture is known or suspected to be left
     /// out there.
     pub start_left_out: Option<StartLeftOut>,
-    /// The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after
-    /// the first, as where a file joins two recordings. The verdicts say nothing about them. Null
-    /// when it dropped none there, and for any other codec.
+    /// The pictures FFmpeg dropped inside an HEVC or VVC video, where a coded video sequence starts
+    /// after the first, as where a file joins two recordings. The verdicts say nothing about them.
+    /// Null when it dropped none there, and for any other codec.
     pub dropped_pictures: Option<DroppedPictures>,
 }
 
@@ -536,8 +536,9 @@ pub struct UnstatedLength {
 }
 
 /// The start of a video that was left out of the analysis. Why:
-/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`
-/// and `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`.
+/// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`,
+/// `docs/adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md`
+/// and `docs/adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct StartLeftOut {
     /// Whether pictures were left out for certain. False when FFmpeg may have left some out and
@@ -565,10 +566,12 @@ pub struct EmptyFrameSlots {
     pub last: Time,
 }
 
-/// The pictures FFmpeg dropped inside an HEVC video, where a coded video sequence starts after the
-/// first: leading pictures that can predict from pictures before that place, and pictures that still
-/// waited to be shown when it came. Why:
-/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+/// The pictures FFmpeg dropped inside an HEVC or VVC video, where a coded video sequence starts after
+/// the first: leading pictures that can predict from pictures before that place, and pictures that
+/// still waited to be shown when it came. For a VVC video, every other picture FFmpeg never returned
+/// counts too, also one that the stream marks as not to be shown. Why:
+/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md` and
+/// `docs/adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, JsonSchema)]
 pub struct DroppedPictures {
     /// How many pictures were dropped.

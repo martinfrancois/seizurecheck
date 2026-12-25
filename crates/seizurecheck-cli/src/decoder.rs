@@ -65,8 +65,8 @@ pub fn interpretations(
     found.extend(b_pictures_left_out(notes));
     found.extend(last_picture_left_out(notes));
     found.extend(left_out_before_the_first_random_access_picture(notes));
-    found.extend(leading_pictures_left_out(notes));
-    found.extend(dropped_pictures(notes));
+    found.extend(leading_pictures_left_out(info, notes));
+    found.extend(dropped_pictures(info, notes));
     found.extend(enlarged_frames(info, notes, clock));
     if notes.transparent_frames > 0 {
         found.push(interpretation(
@@ -481,6 +481,10 @@ fn last_picture_left_out(notes: &Notes) -> Option<Interpretation> {
 /// inside a longer stream, which each interpretation of what was left out there points to.
 const START_INSIDE_A_STREAM_RECORD: &str = "docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md";
 
+/// The record that decides what counts of the pictures of a VVC stream that FFmpeg does not return.
+const LEFT_OUT_OF_A_VVC_STREAM_RECORD: &str =
+    "docs/adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md";
+
 /// The packets left out at the start of an H.264 or HEVC video that starts inside a longer
 /// stream.
 fn left_out_before_the_first_random_access_picture(notes: &Notes) -> Option<Interpretation> {
@@ -506,31 +510,51 @@ fn left_out_before_the_first_random_access_picture(notes: &Notes) -> Option<Inte
     })
 }
 
-/// The pictures after the first random access picture of an H.264 or HEVC video that FFmpeg left
-/// out because they are shown before it.
-fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
+/// The pictures at the start of an H.264, HEVC or VVC video that FFmpeg left out because they predict
+/// from pictures before it.
+fn leading_pictures_left_out(info: &VideoInfo, notes: &Notes) -> Option<Interpretation> {
     let left_out = notes.leading_pictures_left_out?;
-    let applied_reading = if left_out == LeadingPictures::Uncounted {
-        "the pictures FFmpeg may have left out near the start of the video not analysed"
-    } else {
-        "the pictures shown before the first random access picture of the video left out"
+    let applied_reading = match left_out {
+        LeadingPictures::Uncounted => {
+            "the pictures FFmpeg may have left out near the start of the video not analysed"
+        }
+        LeadingPictures::Counted(_) => {
+            "the pictures shown before the first random access picture of the video left out"
+        }
+        LeadingPictures::BeforeTheRecoveryPoint(_) => {
+            "the pictures before the first recovery point of the video left out"
+        }
     };
     let title = match left_out {
-        LeadingPictures::Counted(0) => return None,
+        LeadingPictures::Counted(0) | LeadingPictures::BeforeTheRecoveryPoint(0) => return None,
         LeadingPictures::Counted(1) => "1 picture of the video is shown before the first \
              picture that decoding started at and predicts from a picture before it, which the \
-             file does not hold or seizurecheck left out. FFmpeg does not decode it, so \
+             file does not hold or seizurecheck left out. FFmpeg does not return it, so \
              seizurecheck did not analyse it. A player may show it."
             .to_owned(),
         LeadingPictures::Counted(number) => format!(
             "{} of the video are shown before the first picture that decoding started at and \
              predict from a picture before it, which the file does not hold or seizurecheck left \
-             out. FFmpeg does not decode them, so seizurecheck did not analyse them. A player may \
+             out. FFmpeg does not return them, so seizurecheck did not analyse them. A player may \
              show them.",
             count(number, "picture", "pictures")
         ),
+        LeadingPictures::BeforeTheRecoveryPoint(number) => {
+            let (come, predict, them) = if number == 1 {
+                ("comes", "predicts", "it")
+            } else {
+                ("come", "predict", "them")
+            };
+            format!(
+                "{} at the start of the video {come} before the point from which every picture can \
+                 be decoded whole, and {predict} from pictures the file does not hold. FFmpeg does \
+                 not return {them}, so seizurecheck did not analyse {them}. A player may show \
+                 {them}.",
+                count(number, "picture", "pictures")
+            )
+        }
         LeadingPictures::Uncounted => "seizurecheck cannot tell how many pictures near the start \
-             of the video FFmpeg left out, if any. FFmpeg does not decode pictures that are shown \
+             of the video FFmpeg left out, if any. FFmpeg does not return pictures that are shown \
              before the first picture that decoding started at and predict from a picture before \
              it, which the file does not hold or seizurecheck left out. seizurecheck did not \
              analyse such pictures. A player may show them."
@@ -540,22 +564,38 @@ fn leading_pictures_left_out(notes: &Notes) -> Option<Interpretation> {
         "leading-pictures-left-out",
         applied_reading,
         title,
-        START_INSIDE_A_STREAM_RECORD,
+        if info.codec == "vvc" {
+            LEFT_OUT_OF_A_VVC_STREAM_RECORD
+        } else {
+            START_INSIDE_A_STREAM_RECORD
+        },
     ))
 }
 
-/// The pictures FFmpeg dropped where a coded video sequence starts inside an HEVC video.
-fn dropped_pictures(notes: &Notes) -> Option<Interpretation> {
+/// The pictures FFmpeg dropped where a coded video sequence starts inside an HEVC or VVC video.
+fn dropped_pictures(info: &VideoInfo, notes: &Notes) -> Option<Interpretation> {
     notes.dropped_pictures.map(|dropped| {
         let one = dropped.count == 1;
+        let (marked, record) = if info.codec == "vvc" {
+            (
+                " A VVC stream can also mark a picture as not to be shown, and seizurecheck does not \
+                 read that mark, so the number can include such pictures.",
+                LEFT_OUT_OF_A_VVC_STREAM_RECORD,
+            )
+        } else {
+            (
+                "",
+                "docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md",
+            )
+        };
         interpretation(
             "pictures-dropped-at-a-sequence-start",
             "the pictures FFmpeg drops where a sequence starts inside the video left out",
             format!(
                 "FFmpeg dropped {} of the video at {}, as a file has where it joins two \
                  recordings: pictures that predict from pictures before that place, or that still \
-                 waited to be shown when it came. seizurecheck did not analyse {}. A player may \
-                 show {}.",
+                 waited to be shown when it came.{marked} seizurecheck did not analyse {}. A \
+                 player may show {}.",
                 count(dropped.count, "picture", "pictures"),
                 if dropped.places == 1 {
                     "the start of a sequence inside it".to_owned()
@@ -565,7 +605,7 @@ fn dropped_pictures(notes: &Notes) -> Option<Interpretation> {
                 if one { "it" } else { "them" },
                 if one { "it" } else { "them" },
             ),
-            "docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md",
+            record,
         )
     })
 }
@@ -1059,7 +1099,7 @@ mod tests {
             Some(
                 "1 picture of the video is shown before the first picture that decoding started \
                  at and predicts from a picture before it, which the file does not hold or \
-                 seizurecheck left out. FFmpeg does not decode it, so seizurecheck did not \
+                 seizurecheck left out. FFmpeg does not return it, so seizurecheck did not \
                  analyse it. A player may show it."
             )
         );
@@ -1068,7 +1108,7 @@ mod tests {
             Some(
                 "3 pictures of the video are shown before the first picture that decoding \
                  started at and predict from a picture before it, which the file does not hold \
-                 or seizurecheck left out. FFmpeg does not decode them, so seizurecheck did not \
+                 or seizurecheck left out. FFmpeg does not return them, so seizurecheck did not \
                  analyse them. A player may show them."
             )
         );
@@ -1076,12 +1116,63 @@ mod tests {
             title(leading(LeadingPictures::Uncounted), leading_id).as_deref(),
             Some(
                 "seizurecheck cannot tell how many pictures near the start of the video FFmpeg \
-                 left out, if any. FFmpeg does not decode pictures that are shown before the first \
+                 left out, if any. FFmpeg does not return pictures that are shown before the first \
                  picture that decoding started at and predict from a picture before it, which the \
                  file does not hold or seizurecheck left out. seizurecheck did not analyse such \
                  pictures. A player may show them."
             )
         );
+        let recovery = |pictures| leading(LeadingPictures::BeforeTheRecoveryPoint(pictures));
+        assert_eq!(title(recovery(0), leading_id), None);
+        assert_eq!(
+            title(recovery(1), leading_id).as_deref(),
+            Some(
+                "1 picture at the start of the video comes before the point from which every picture \
+                 can be decoded whole, and predicts from pictures the file does not hold. FFmpeg \
+                 does not return it, so seizurecheck did not analyse it. A player may show it."
+            )
+        );
+        assert_eq!(
+            title(recovery(51), leading_id).as_deref(),
+            Some(
+                "51 pictures at the start of the video come before the point from which every \
+                 picture can be decoded whole, and predict from pictures the file does not hold. \
+                 FFmpeg does not return them, so seizurecheck did not analyse them. A player may \
+                 show them."
+            )
+        );
+    }
+
+    #[test]
+    fn a_dropped_picture_of_a_vvc_video_can_be_one_that_is_not_to_be_shown() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let video = VideoFile::open(path).expect("the fixture opens");
+        // The title of the dropped pictures, and the records it and the start left out link.
+        let of = |codec: &str| {
+            let mut info = video.info().clone();
+            codec.clone_into(&mut info.codec);
+            let dropped = super::dropped_pictures(&info, &every_note()).expect("dropped pictures");
+            let start = super::leading_pictures_left_out(&info, &every_note()).expect("a start");
+            (dropped.title, [dropped.record, start.record])
+        };
+        let words = "A VVC stream can also mark a picture as not to be shown, and seizurecheck does \
+                     not read that mark, so the number can include such pictures.";
+        let (title, records) = of("vvc");
+        assert!(title.contains(words), "{title}");
+        for record in records {
+            assert!(record.starts_with("docs/adr/0625-"), "{record}");
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            assert!(root.join(&record).is_file(), "{record}");
+        }
+        let (title, records) = of("hevc");
+        assert!(!title.contains("mark"), "{title}");
+        for (record, number) in records.iter().zip(["0484", "0443"]) {
+            assert!(
+                record.starts_with(&format!("docs/adr/{number}-")),
+                "{record}"
+            );
+        }
     }
 
     #[test]

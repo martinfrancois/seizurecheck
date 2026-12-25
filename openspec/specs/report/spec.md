@@ -1817,7 +1817,7 @@ sentence. It SHALL refuse a mark for a failure that does not exist.
 
 ### Requirement: The report names pictures dropped inside an HEVC video
 
-When FFmpeg dropped pictures inside an HEVC video, the JSON report SHALL give `video.dropped_pictures`
+When FFmpeg dropped pictures inside an HEVC or VVC video, the JSON report SHALL give `video.dropped_pictures`
 with their `count`, the number of `places`, and the times `first` and `last` of the first frame after
 the first and after the last place. It SHALL be null otherwise. The HTML report SHALL say the same as
 the summary under its counts. No verdict SHALL change.

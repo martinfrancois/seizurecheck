@@ -75,8 +75,8 @@ switch the check off unnoticed: every VVC file would then get no verdict, and th
   random access or gradual decoding refresh picture. We know of no such file from a real program.
 * Bad, because a stream that joins two recordings at a clean random access picture without the end of a sequence
   gets no verdict where the count falls there. Such a stream breaks the standard.
-* Bad, because pictures that FFmpeg leaves out where a stream asks for it are still not reported
-  ([issue 979](https://github.com/martinfrancois/seizurecheck/issues/979)).
+* Neutral, because the check does not see pictures that FFmpeg leaves out where a stream asks for it. They are counted
+  ([ADR 0625](0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md)).
 * Neutral, because the analysis versions stay: a file only loses a verdict
   ([ADR 0032](0032-tool-version-and-analysis-version-per-standard.md)).
 

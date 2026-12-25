@@ -95,7 +95,7 @@ pub fn text(checked: &Checked, full_report: &FullReport) -> String {
         labelled(&mut text, "Left out", &start.in_words());
     }
     if let Some(dropped) = video.dropped_pictures {
-        let words = dropped.in_words(time_range.is_some());
+        let words = dropped.in_words(&video.codec, time_range.is_some());
         labelled(&mut text, "Left out", &words);
     }
     let mut entries = report.not_covered().iter();

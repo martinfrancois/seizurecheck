@@ -1,11 +1,13 @@
-//! Follows which pictures of an HEVC stream FFmpeg never returns where a new coded video sequence
-//! starts inside the stream, as where a file joins two recordings. Why:
-//! `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+//! Follows which pictures of an HEVC or VVC stream FFmpeg never returns where a new coded video
+//! sequence starts inside the stream, as where a file joins two recordings. Why:
+//! `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md` and
+//! `docs/adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md`.
 //!
 //! FFmpeg's decoder skips the leading pictures of a random access picture that starts a sequence
-//! where they can depend on pictures before it (`decode_slice` in `libavcodec/hevc/hevcdec.c`). It
-//! also discards the pictures that still wait to be shown, where that picture says not to output
-//! them (`ff_hevc_output_frames` in `libavcodec/hevc/refs.c`). It logs neither.
+//! where they can depend on pictures before it (`decode_slice` in `libavcodec/hevc/hevcdec.c`,
+//! `ff_vvc_set_new_ref` in `libavcodec/vvc/refs.c`). It also discards the pictures that still wait to
+//! be shown, where that picture says not to output them (`ff_hevc_output_frames` in
+//! `libavcodec/hevc/refs.c`, `ff_vvc_output_frame` in `libavcodec/vvc/refs.c`). It logs neither.
 //!
 //! Each packet gets a number that FFmpeg hands on to the frame it decodes from the packet. A picture
 //! to be shown whose packet comes back with no frame was discarded.
@@ -60,7 +62,8 @@ pub(crate) struct SequenceStarts {
     missed: BTreeMap<u64, (u64, u64)>,
     /// How many pictures were dropped.
     dropped: u64,
-    /// How many of them at each place, named by the starts passed before.
+    /// How many of them at each place, named by the starts passed before. The place 0 is the start of the
+    /// stream.
     places: BTreeMap<u64, u64>,
     /// Whether the edit list shows the picture of the packet read last.
     in_edits: InEdits,
@@ -105,8 +108,8 @@ impl SequenceStarts {
         }
     }
 
-    /// Takes a leading picture FFmpeg skips after a start of a sequence that is not the first, and
-    /// whether its header says that it is shown.
+    /// Takes a leading picture FFmpeg skips after a start of a sequence, and whether its header says that
+    /// it is shown.
     pub(crate) fn skipped(&mut self, shown: bool) {
         if !shown || !self.shown_by_the_edits() {
             return;
@@ -145,6 +148,11 @@ impl SequenceStarts {
         true
     }
 
+    /// Whether a picture that FFmpeg decodes was read.
+    pub(crate) fn picture_read(&self) -> bool {
+        self.picture_read
+    }
+
     /// Takes the picture of a packet out of the count, dropped or not.
     fn leave_out(&mut self, packet: u64) {
         self.awaited.remove(&packet);
@@ -174,6 +182,25 @@ impl SequenceStarts {
             if *pictures == 0 {
                 self.awaited.remove(&packet);
             }
+        } else {
+            self.found(packet);
+        }
+    }
+
+    /// Counts the pictures before `packet` that were skipped or have not come back. They count at the
+    /// start of a sequence passed last, or at the start of the stream where none was passed. One that
+    /// comes back later leaves the count.
+    pub(crate) fn miss_before(&mut self, packet: u64) {
+        let after = self.awaited.split_off(&packet);
+        for (missed, pictures) in std::mem::replace(&mut self.awaited, after) {
+            self.miss(missed, pictures);
+        }
+        let mut passed = Vec::new();
+        for start in &mut self.starts {
+            passed.extend(start.skipped.extract_if(.., |skipped| *skipped < packet));
+        }
+        for skipped in passed {
+            self.miss(skipped, 1);
         }
     }
 
@@ -212,12 +239,18 @@ impl SequenceStarts {
         }
     }
 
-    /// What FFmpeg dropped before the frame returned last.
+    /// What FFmpeg dropped before the frame returned last, without [`Self::left_out_at_the_start`].
     pub(crate) fn dropped(&self) -> Dropped {
+        let at_the_start = u64::from(self.places.contains_key(&0));
         Dropped {
-            pictures: self.dropped,
-            places: self.places.len() as u64,
+            pictures: self.dropped - self.left_out_at_the_start(),
+            places: self.places.len() as u64 - at_the_start,
         }
+    }
+
+    /// How many pictures were skipped or missed before a second sequence was passed.
+    pub(crate) fn left_out_at_the_start(&self) -> u64 {
+        self.places.get(&0).copied().unwrap_or_default()
     }
 }
 

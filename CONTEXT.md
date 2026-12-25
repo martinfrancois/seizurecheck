@@ -382,9 +382,10 @@ _Avoid_: Dropped frame, frame gap
 
 **Dropped pictures**:
 Pictures an HEVC video holds and says are shown, for which FFmpeg returns no frame where a coded
-video sequence starts inside the video, as where a file joins two recordings. The report says how
-many there are and where, and each verdict lists them as an interpretation. An empty frame slot is
-a time without a frame, whatever the reason.
+video sequence starts inside the video, as where a file joins two recordings. In a VVC video, every
+picture behind the start that FFmpeg returns no frame for, also one the video says is not shown. The
+report says how many there are and where, and each verdict lists them as an interpretation. An empty
+frame slot is a time without a frame, whatever the reason.
 _Avoid_: Dropped frames, lost pictures
 
 **Unstated length**:
@@ -411,16 +412,19 @@ _Avoid_: Declared length, expected duration
 **Cut recording**:
 A video that was cut out of a longer stream, as a capture of a broadcast is. An MPEG-1 or MPEG-2
 video starts inside a sequence, before its first sequence header, or stops inside its last
-picture. An H.264 or HEVC video starts before its first random access picture. Where
-seizurecheck can tell the cut from damage, it analyses the whole pictures between the cuts, and a
-verdict lists what was left out at each end as an interpretation.
+picture. An H.264 or HEVC video starts before its first random access picture, and a VVC video at
+one that has pictures after it that predict from before it. Where seizurecheck can tell the cut
+from damage, it analyses the whole pictures between the cuts, and a verdict lists what was left
+out at each end as an interpretation.
 _Avoid_: Damaged file, truncated file, partial file
 
 **Random access picture**:
 A picture of an H.264 or HEVC stream that decoding can start at, with every picture after it in
 output order shown whole: an IDR picture, an H.264 picture of I slices alone after a recovery
 point message with a recovery frame count of 0 and the exact match flag, or an HEVC broken link
-access or clean random access picture. A cut recording is analysed from its first one.
+access or clean random access picture. In a VVC stream it is an IDR, clean random access or gradual
+decoding refresh picture, and after the last of these only the pictures from its recovery point on are
+shown whole. A cut recording is analysed from its first one.
 _Avoid_: I-frame, sync point
 
 **Evidence note**:

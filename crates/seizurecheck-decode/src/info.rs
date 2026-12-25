@@ -219,9 +219,12 @@ pub struct EmptyFrameSlots {
 }
 
 /// The pictures FFmpeg dropped without a message where a coded video sequence starts inside an
-/// HEVC stream, as where a file joins two recordings: leading pictures that can predict from
-/// pictures before that place, and pictures that still waited to be shown when it came. Why:
-/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
+/// HEVC or VVC stream, as where a file joins two recordings: leading pictures that can predict from
+/// pictures before that place, and pictures that still waited to be shown when it came. Of a VVC
+/// stream, every other picture FFmpeg never returned counts too, also one that the stream marks as
+/// not to be shown. Why:
+/// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md` and
+/// `docs/adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DroppedPictures {
     /// How many pictures.
@@ -264,12 +267,16 @@ pub struct UnstatedLength {
     pub missing_at_the_end: Option<u64>,
 }
 
-/// How many pictures after the first random access picture of an H.264 or HEVC video FFmpeg left
-/// out: those shown before it that may depend on pictures before it.
+/// How many pictures at the start of an H.264, HEVC or VVC video FFmpeg left out, because they may
+/// depend on pictures before its first random access picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LeadingPictures {
-    /// This many, from where each picture is shown.
+    /// This many that are shown before that picture and come after it in the file, from where each
+    /// picture is shown.
     Counted(u64),
+    /// This many before the recovery point of a VVC video that starts at a gradual decoding refresh
+    /// picture, which can be the first of them.
+    BeforeTheRecoveryPoint(u64),
     /// Possibly some, of a number seizurecheck cannot count: it does not read where one of the
     /// pictures is shown, or one comes after a picture shown later.
     Uncounted,
@@ -328,8 +335,8 @@ pub struct Notes {
     /// from the first picture up to the first random access picture. Why:
     /// `docs/adr/0443-an-h264-or-hevc-recording-that-starts-inside-a-stream-is-analysed-from-its-first-random-access-picture.md`.
     pub packets_before_the_first_random_access_picture: u64,
-    /// The pictures near the first random access picture of an H.264 or HEVC video, and after it in
-    /// the file, that FFmpeg left out, `None` when there were none.
+    /// The pictures at the start of an H.264, HEVC or VVC video that FFmpeg left out, `None` when there
+    /// were none.
     pub leading_pictures_left_out: Option<LeadingPictures>,
     /// How long the start of the video that was left out lasts: from the earliest time a packet
     /// up to the first frame states to the first frame. `None` when nothing was left out there,
@@ -346,7 +353,7 @@ pub struct Notes {
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
     pub empty_frame_slots: Option<EmptyFrameSlots>,
-    /// The pictures FFmpeg dropped after the start of an HEVC video. Those at the start are
+    /// The pictures FFmpeg dropped after the start of an HEVC or VVC video. Those at the start are
     /// [`Self::leading_pictures_left_out`].
     pub dropped_pictures: Option<DroppedPictures>,
     /// The frame rate on whose grid every frame read so far sits: the grid of
@@ -367,7 +374,10 @@ impl Notes {
     #[must_use]
     pub fn start_left_out(&self) -> bool {
         let leading = match self.leading_pictures_left_out {
-            Some(LeadingPictures::Counted(pictures)) => pictures > 0,
+            Some(
+                LeadingPictures::Counted(pictures)
+                | LeadingPictures::BeforeTheRecoveryPoint(pictures),
+            ) => pictures > 0,
             // The packets state a time before that of the first frame.
             Some(LeadingPictures::Uncounted) => self.start_left_out_length.is_some(),
             None => false,

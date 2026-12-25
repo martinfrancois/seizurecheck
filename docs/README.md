@@ -906,6 +906,8 @@ Platform, language and decoding:
 - [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
   HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
   pictures FFmpeg dropped and when
+- [ADR 0625](adr/0625-the-pictures-of-a-vvc-stream-that-ffmpeg-does-not-return-are-counted.md): the same
+  for a VVC stream, at its start too, and pictures that are not to be shown count as well
 - [ADR 0200](adr/0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread, so a
   file gets the same outcome in every run and on any number of processors, narrowed by ADR 0395
   and ADR 0603
