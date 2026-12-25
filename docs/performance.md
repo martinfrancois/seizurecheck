@@ -51,6 +51,24 @@ To compare two builds, measure them one after the other on the same machine, wit
 options, and note the load average before and after. Other work on the machine slows a run down
 and never speeds it up, so the fastest of several runs is the closest to the true figure.
 
+A change that only joins copied code should cost nothing, and a busy machine hides a loss of a few
+percent. Such a change is judged by the number of instructions, which other work on the machine
+doesn't change. Build the examples `film_speed` and `analysis_speed` on both revisions, run each
+under `valgrind --tool=callgrind` with the same options, and compare the `Collected` lines. A step may
+cost at most 1% more instructions. The count leaves out waiting for memory, so a change of the memory
+layout or of the threads still needs its time measured. `film_speed` needs at least 240 frames.
+
+The commits of #734 that joined the ways of the batches, the replay and the flash counting, on
+25 December 2026:
+
+| Workload | Instructions before | After | Difference |
+| --- | ---: | ---: | ---: |
+| `film_speed "all six" --frames 240 --threads 4` | 218,935,075,729 | 219,030,100,548 | +0.04% |
+| `film_speed Ofcom --frames 240 --threads 4` | 152,173,989,195 | 152,231,540,566 | +0.04% |
+| `analysis_speed "all six" --content "SDR video" --picture "flashing red" --frames 24` | 177,871,896,888 | 177,341,572,152 | -0.30% |
+| the same with `--picture pan` | 172,583,952,361 | 172,642,768,575 | +0.03% |
+| the same with `--picture flashing` | 64,115,183,838 | 64,146,255,352 | +0.05% |
+
 Release builds compile `seizurecheck-core` and `seizurecheck-decode` as one codegen unit each. With the
 default of 16, a change that only moves code inside a crate can change what the compiler inlines
 elsewhere in it, and with that the figures of a build:
@@ -1897,6 +1915,17 @@ helper does the job, and before you join two of these, read why they are apart.
   those, with the same code for each block.
 * **`tiles_at_frames` with one level or with seven.** The usual case asks for one level. It is the
   same code with a type parameter, so that a block costs one word of sums and not seven.
+* **`record_packed_direct1_block64_spill` beside `record_packed_direct1_block_bits_general`.** Both
+  record the runs of one block. The first takes only full blocks of 64 pixels that have a spill
+  buffer, so it needs no check of a length and its arguments fit into registers. The second takes
+  shorter blocks, blocks in which every pixel has the same runs and turns the same way, and counters
+  without a spill buffer.
+* **`RunStrengths::record` beside `RunStrengths::record_band_bits`.** The first reads one direction
+  per pixel and serves the pass that is not fused. The second reads the words of a fused pass, over a
+  single frame or a batch.
+* **`measured_at` beside the loops for one, two and more earlier frames.** It takes one pixel with
+  its earlier frames. The bands of one luminance need no more than that, and the tests compare the
+  loops with it.
 * **Windows of more than 64 frames in `update_since_block_with_slots`.** The table of ring slots has
   64 entries. Longer windows look each frame up.
 
