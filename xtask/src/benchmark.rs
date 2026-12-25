@@ -330,8 +330,10 @@ pub struct Comparison {
     pub too_slow: Option<String>,
 }
 
-/// Runs the selected benchmark suite against two pre-built example directories.
-pub fn compare_suite(base: &Path, head: &Path, suite: Suite) -> Result<Comparison, String> {
+/// Runs the selected benchmark suite against two pre-built example directories without baseline
+/// memory ceilings.
+#[cfg(test)]
+fn compare_suite(base: &Path, head: &Path, suite: Suite) -> Result<Comparison, String> {
     let base_bins = directory_executables(base, suite);
     let head_bins = directory_executables(head, suite);
     compare_executables(&base_bins, &head_bins, suite, MemoryCeilings::default())
@@ -447,12 +449,39 @@ fn compare_executables(
         }
     }
 
-    let mut table = String::from(
+    let mut table = String::new();
+    let mut too_slow = Vec::new();
+    append_speed_table(&mut table, &mut too_slow, &selected, &blocks, processors);
+    append_memory_table(
+        &mut table,
+        &mut too_slow,
+        &selected,
+        &mem_blocks,
+        processors,
+        memory_ceilings,
+    );
+
+    let too_slow = (!too_slow.is_empty()).then(|| {
+        format!(
+            "the head build exceeded its benchmark limit on: {}",
+            too_slow.join("; ")
+        )
+    });
+    Ok(Comparison { table, too_slow })
+}
+
+fn append_speed_table(
+    table: &mut String,
+    too_slow: &mut Vec<String>,
+    selected: &[&Measurement],
+    blocks: &[Vec<(u64, u64)>],
+    processors: usize,
+) {
+    table.push_str(
         "| Example | Arguments | Threads | ABBA blocks | Base, ms per frame | Head, ms per frame \
          | Head / base | Limit |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |\n",
     );
-    let mut too_slow = Vec::new();
-    for (measurement, history) in selected.iter().zip(&blocks) {
+    for (measurement, history) in selected.iter().zip(blocks) {
         let (base_sum, head_sum) = median_block(history);
         let slower = is_too_slow(base_sum, head_sum, measurement.limit);
         let example = measurement.example.program();
@@ -476,9 +505,23 @@ fn compare_executables(
             ));
         }
     }
+}
 
+fn format_mib(kib: u64) -> String {
+    let tenths = (u128::from(kib) * 10 + 512) / 1024;
+    format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+fn append_memory_table(
+    table: &mut String,
+    too_slow: &mut Vec<String>,
+    selected: &[&Measurement],
+    mem_blocks: &[Vec<(u64, u64)>],
+    processors: usize,
+    memory_ceilings: MemoryCeilings,
+) {
     let mut mem_rows = Vec::new();
-    for (measurement, mem_history) in selected.iter().zip(&mem_blocks) {
+    for (measurement, mem_history) in selected.iter().zip(mem_blocks) {
         if measurement.example != Example::Film || mem_history.is_empty() {
             continue;
         }
@@ -493,24 +536,23 @@ fn compare_executables(
         let ratio_text = format_percent(head_kb, base_kb, FILM_MEMORY_LIMIT, over_ratio);
         let limit_text = match ceiling {
             Some(cap) => format!(
-                "<= {}, <= {:.1} MiB",
+                "<= {}, <= {} MiB",
                 limit_percent(FILM_MEMORY_LIMIT),
-                cap as f64 / 1024.0
+                format_mib(cap),
             ),
             None => format!("<= {}", limit_percent(FILM_MEMORY_LIMIT)),
         };
+        let base_mib = format_mib(base_kb);
+        let head_mib = format_mib(head_kb);
         mem_rows.push(format!(
-            "| {example} | {arguments} | {threads} | {:.1} MiB | {:.1} MiB | {ratio_text}{} | {limit_text} |",
-            base_kb as f64 / 1024.0,
-            head_kb as f64 / 1024.0,
+            "| {example} | {arguments} | {threads} | {base_mib} MiB | {head_mib} MiB | \
+             {ratio_text}{} | {limit_text} |",
             if over { ", too much memory" } else { "" },
         ));
         if over {
             too_slow.push(format!(
-                "{example} {arguments} peak memory on {threads} threads ({:.1} MiB vs {:.1} MiB, \
-                 {ratio_text}, limit {limit_text})",
-                head_kb as f64 / 1024.0,
-                base_kb as f64 / 1024.0,
+                "{example} {arguments} peak memory on {threads} threads ({head_mib} MiB vs \
+                 {base_mib} MiB, {ratio_text}, limit {limit_text})",
             ));
         }
     }
@@ -524,14 +566,6 @@ fn compare_executables(
             table.push('\n');
         }
     }
-
-    let too_slow = (!too_slow.is_empty()).then(|| {
-        format!(
-            "the head build exceeded its benchmark limit on: {}",
-            too_slow.join("; ")
-        )
-    });
-    Ok(Comparison { table, too_slow })
 }
 
 fn lookup_executable(
@@ -1132,7 +1166,7 @@ mod tests {
         use std::path::{Path, PathBuf};
         use std::process::Command;
 
-        use super::super::{Suite, compare_suite};
+        use super::super::{BASELINE_FILE, Suite, compare_suite, compare_suite_with_baseline};
 
         const MOCK_DIGEST: &str =
             "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

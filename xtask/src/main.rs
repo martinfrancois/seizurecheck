@@ -168,7 +168,12 @@ fn benchmark(arguments: &[String]) -> ExitCode {
             eprintln!("{BENCHMARK_USAGE}");
             return ExitCode::from(EXIT_USAGE);
         };
-        benchmark::compare_suite_with_baseline(Path::new(base), Path::new(head), suite, repository())
+        benchmark::compare_suite_with_baseline(
+            Path::new(base),
+            Path::new(head),
+            suite,
+            repository(),
+        )
     };
 
     match result {

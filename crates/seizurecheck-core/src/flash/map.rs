@@ -138,11 +138,11 @@ impl BitSlicedBlock {
                 0
             } else {
                 let mut ge = u64::MAX;
-                for bit in 0..8 {
+                for (bit, &plane) in self.off.iter().enumerate() {
                     if (thresh >> bit) & 1 != 0 {
-                        ge &= self.off[bit];
+                        ge &= plane;
                     } else {
-                        ge |= self.off[bit];
+                        ge |= plane;
                     }
                 }
                 ge
@@ -152,13 +152,13 @@ impl BitSlicedBlock {
         let now_off = frame.number - epoch + 1;
         debug_assert!((1..=255).contains(&now_off));
         let keep = !changed;
-        for bit in 0..8 {
+        for (bit, plane) in self.off.iter_mut().enumerate() {
             let set = if (now_off >> bit) & 1 != 0 {
                 changed
             } else {
                 0
             };
-            self.off[bit] = (self.off[bit] & keep) | set;
+            *plane = (*plane & keep) | set;
         }
         self.rising = (self.rising | rise) & !fall;
         changed & !continues
@@ -261,8 +261,8 @@ impl BandRuns {
                         let bit = mask.trailing_zeros() as usize;
                         mask &= mask - 1;
                         let mut off = 0_u32;
-                        for p in 0..8 {
-                            off |= u32::from((block.off[p] >> bit) & 1 != 0) << p;
+                        for (p, &plane) in block.off.iter().enumerate() {
+                            off |= u32::from((plane >> bit) & 1 != 0) << p;
                         }
                         let f = block.epoch + off - 1;
                         let rising = u32::from((block.rising >> bit) & 1 != 0);
@@ -750,6 +750,49 @@ mod tests {
         counts
     }
 
+    fn run_tiled_batches(
+        grid: Grid,
+        width: usize,
+        height: usize,
+        frames: &[Vec<Option<Direction>>],
+        window: u32,
+    ) -> Tally {
+        let mut tally = Tally::new(width, height);
+        for (batch_idx, batch) in frames.chunks(16).enumerate() {
+            let base_num = u32::try_from(batch_idx * 16 + 1).unwrap();
+            let num_bands = height.div_ceil(BAND_ROWS);
+            for band in 0..num_bands {
+                let band_rows = BAND_ROWS.min(height - band * BAND_ROWS);
+                for row_off in (0..band_rows).step_by(2) {
+                    let tile_rows = 2.min(band_rows - row_off);
+                    for (f_off, transitions) in batch.iter().enumerate() {
+                        let number = base_num + u32::try_from(f_off).unwrap();
+                        let mf = MapFrame {
+                            number,
+                            window_from: number.saturating_sub(window),
+                            reported: true,
+                        };
+                        let start_px = (band * BAND_ROWS + row_off) * width;
+                        let slice = &transitions[start_px..start_px + tile_rows * width];
+                        let mut started = Started::default();
+                        tally.runs_mut()[band].take_tile(
+                            grid,
+                            [band, row_off],
+                            [
+                                &bits(slice, Direction::Rising),
+                                &bits(slice, Direction::Falling),
+                            ],
+                            mf,
+                            &mut started,
+                        );
+                        tally.add(&started);
+                    }
+                }
+            }
+        }
+        tally
+    }
+
     #[test]
     fn bitsliced_rebasing_and_wide_promotion_match_pixel_by_pixel() {
         let (width, height) = (128, 33);
@@ -779,7 +822,6 @@ mod tests {
         let expected_rebased = one_by_one_with_window(grid, &frames, 25);
         let mut rebased = Tally::new(width, height);
         let mut rebased_packed = Tally::new(width, height);
-        let mut rebased_tiled = Tally::new(width, height);
         for (number, transitions) in (1_u32..).zip(&frames) {
             let mf = MapFrame {
                 number,
@@ -791,39 +833,7 @@ mod tests {
             let rows = rows.iter().map(Some).collect();
             rebased_packed.take_packed(&[(mf, rows)], &bands);
         }
-        // Process 16-frame batches in tile-outer / frame-inner order.
-        for (batch_idx, batch) in frames.chunks(16).enumerate() {
-            let base_num = u32::try_from(batch_idx * 16 + 1).unwrap();
-            let num_bands = height.div_ceil(BAND_ROWS);
-            for band in 0..num_bands {
-                let band_rows = BAND_ROWS.min(height - band * BAND_ROWS);
-                for row_off in (0..band_rows).step_by(2) {
-                    let tile_rows = 2.min(band_rows - row_off);
-                    for (f_off, transitions) in batch.iter().enumerate() {
-                        let number = base_num + u32::try_from(f_off).unwrap();
-                        let mf = MapFrame {
-                            number,
-                            window_from: number.saturating_sub(25),
-                            reported: true,
-                        };
-                        let start_px = (band * BAND_ROWS + row_off) * width;
-                        let slice = &transitions[start_px..start_px + tile_rows * width];
-                        let mut started = Started::default();
-                        rebased_tiled.runs_mut()[band].take_tile(
-                            grid,
-                            [band, row_off],
-                            [
-                                &bits(slice, Direction::Rising),
-                                &bits(slice, Direction::Falling),
-                            ],
-                            mf,
-                            &mut started,
-                        );
-                        rebased_tiled.add(&started);
-                    }
-                }
-            }
-        }
+        let rebased_tiled = run_tiled_batches(grid, width, height, &frames, 25);
         assert_eq!(rebased.counts(), expected_rebased);
         assert_eq!(rebased_packed.counts(), expected_rebased);
         assert_eq!(rebased_tiled.counts(), expected_rebased);

@@ -4780,16 +4780,18 @@ mod tests {
 
     #[test]
     fn prescan_scratch_trim_cold_clears_coupled_raster_and_touched() {
-        let mut scratch = PreScanScratch::default();
-        scratch.raster = vec![[1, 2, 3, 4]; 128];
-        scratch.touched = vec![0, 5, 42];
-        scratch.exact_u32 = vec![9; 1024];
-        scratch.dot_rows = vec![1; 100_000];
+        let mut scratch = PreScanScratch {
+            raster: vec![[1, 2, 3, 4]; 128],
+            touched: vec![0, 5, 42],
+            exact_u32: vec![9; 1024],
+            dot_rows: vec![1; 100_000],
+            ..Default::default()
+        };
         scratch.trim_cold();
-        assert!(scratch.raster.is_empty());
-        assert!(scratch.touched.is_empty());
-        assert!(scratch.exact_u32.is_empty());
-        assert!(scratch.dot_rows.is_empty());
+        assert_eq!(scratch.raster.capacity(), 0);
+        assert_eq!(scratch.touched.capacity(), 0);
+        assert_eq!(scratch.exact_u32.capacity(), 0);
+        assert_eq!(scratch.dot_rows.capacity(), 0);
 
         // Small dot_rows buffers stay retained.
         scratch.dot_rows = vec![42];
