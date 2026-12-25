@@ -129,7 +129,7 @@
       "semanticCommitType": "chore",
       "semanticCommitScope": "deps",
       "prBodyNotes": [
-        "Follow the section \"Moving to another FFmpeg build\" in docs/agents/dependencies.md in the same pull request: replace every digest, run `ci/run`, and read the macOS and Windows jobs, which build and test with their archives."
+        "Follow the section \"Moving to another FFmpeg build\" in docs/agents/dependencies.md in the same pull request: verify where the archives were built, replace every digest, run `ci/run`, and read the macOS and Windows jobs, which build and test with their archives."
       ]
     },
     {
