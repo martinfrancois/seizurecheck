@@ -3646,8 +3646,8 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
 
 /// The numbers of the `fiel` atom are those of the test before.
 #[test]
-fn the_reports_name_the_other_field_order_of_motion_jpeg() {
-    let directory = scratch("container_field_order_of_motion_jpeg");
+fn the_reports_name_the_other_field_order_of_fields_in_coded_order() {
+    let directory = scratch("container_field_order_of_fields_in_coded_order");
     let cases = [
         // Motion JPEG whose track states that the bottom field comes first, and that the top field is coded
         // first and shown second.
@@ -3665,6 +3665,26 @@ fn the_reports_name_the_other_field_order_of_motion_jpeg() {
                 "mjpeg-field-patch-tff.mov",
                 &[(b"fiel\x02", &[9])],
                 &directory.join("mjpeg-tb.mov"),
+            ),
+            "top_field_first",
+            Some(BOTTOM_FIRST),
+        ),
+        // The rows of uncompressed Avid video do not follow the track.
+        (fixture("avui-field-patch-tff.mov"), "top_field_first", None),
+        (
+            with_bytes_after(
+                "avui-field-patch-tff.mov",
+                &[(b"fiel\x02", &[6])],
+                &directory.join("avui-bb.mov"),
+            ),
+            "top_field_first",
+            Some(BOTTOM_FIRST),
+        ),
+        (
+            with_bytes_after(
+                "avui-field-patch-tff.mov",
+                &[(b"fiel\x02", &[9])],
+                &directory.join("avui-tb.mov"),
             ),
             "top_field_first",
             Some(BOTTOM_FIRST),
@@ -3715,6 +3735,32 @@ fn interlaced_motion_jpeg_fails_a_flash_between_its_fields_without_an_option() {
         (
             "mjpeg-avid-field-patch-tff.mov",
             "mp4_sample_table",
+            "top_field_first",
+        ),
+    ] {
+        let report = assert_interlaced_file_fails_a_flash_between_its_fields(name, origin);
+        let presentation = &report["presentation"];
+        assert_eq!(presentation["source_field_order"], order, "{name}");
+        assert_eq!(presentation["field_order_origin"], "coded_order", "{name}");
+    }
+}
+
+#[test]
+fn uncompressed_avid_video_fails_a_flash_between_its_fields_without_an_option() {
+    for (name, origin, order) in [
+        (
+            "avrn-field-patch-bff.avi",
+            "avi_stream_header",
+            "bottom_field_first",
+        ),
+        (
+            "avui-field-patch-tff.mov",
+            "mp4_sample_table",
+            "top_field_first",
+        ),
+        (
+            "avui-field-patch-tff.avi",
+            "avi_stream_header",
             "top_field_first",
         ),
     ] {
@@ -4054,8 +4100,8 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
     let unread = "seizurecheck does not read the field timing of this file (it reads the field \
                   timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
                   stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes \
-                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG video in AVI, MP4 \
-                  and MOV files)";
+                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG and uncompressed \
+                  Avid video in AVI, MP4 and MOV files)";
     for (name, reason) in [
         ("mpeg4-field-patch-tff.mov", unread),
         // A raw stream of field pictures has no container timing.
@@ -4120,11 +4166,11 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
     }
 }
 
-/// The track of the first file states that the bottom field is coded first and shown second, and FFmpeg
-/// weaves the field coded first into the top rows. It turns the frames of the second file upside down.
+/// The track of three files states that the field coded first has the other rows than those FFmpeg gives it,
+/// and is shown second. FFmpeg turns the frames of the other file upside down.
 #[test]
-fn motion_jpeg_whose_fields_get_the_rows_of_each_other_is_measured_as_frames() {
-    let directory = scratch("mjpeg-fields-with-the-rows-of-each-other");
+fn a_file_whose_fields_get_the_rows_of_each_other_is_measured_as_frames() {
+    let directory = scratch("fields-with-the-rows-of-each-other");
     for (path, reason) in [
         (
             with_bytes_after(
@@ -4137,6 +4183,22 @@ fn motion_jpeg_whose_fields_get_the_rows_of_each_other_is_measured_as_frames() {
         (
             fixture("mjpeg-field-colours-upside-down.avi"),
             "a comment in the pictures names a program whose pictures the decoder turns upside down",
+        ),
+        (
+            with_bytes_after(
+                "avui-field-patch-tff.mov",
+                &[(b"fiel\x02", &[14])],
+                &directory.join("avui-bt.mov"),
+            ),
+            "the track gives the field coded first the bottom rows, and FFmpeg gives it the top ones",
+        ),
+        (
+            with_bytes_after(
+                "avui-field-colours-bff.mov",
+                &[(b"fiel\x02", &[9])],
+                &directory.join("avui-tb-of-486-rows.mov"),
+            ),
+            "the track gives the field coded first the top rows, and FFmpeg gives it the bottom ones",
         ),
     ] {
         let output = seizurecheck([path.as_os_str(), "--json".as_ref(), "-".as_ref()]);

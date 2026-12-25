@@ -20,6 +20,8 @@ MPEG-2 frames coded as two field pictures in one packet when both fields pass th
 checks and the container gives the frame's time.
 Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): MP4 and MOV files with Motion JPEG
 are measured too, in the order in which their fields are coded.
+Narrowed by [ADR 0624](0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md): so are MOV
+files with uncompressed Avid video.
 
 ## Context and Problem Statement
 
