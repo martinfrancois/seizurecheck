@@ -1406,7 +1406,7 @@ impl RunStrengths {
         }
     }
 
-    /// Like [`record_band`], reading compact 64-pixel `(rise, fall)` bitsets directly with
+    /// Takes the transitions of frame `now` on one band from 64-pixel `(rise, fall)` words, with
     /// optional precomputed `strong_bits` (avoiding `origins`/`luminance`/`before` traffic when
     /// `run == now`) and an SDR `u32` fast path.
     #[inline(never)]
@@ -1434,6 +1434,7 @@ impl RunStrengths {
         let change_limit = u64::from(limit.change_cd_m2) * units;
         let strict = matches!(limit.comparison, crate::rule_set::Comparison::MoreThan);
         if limit.bright_state_share.is_none()
+            && !before_slice.is_empty()
             && let Ok(change_u32) = u32::try_from(change_limit)
         {
             let thresh_u32 = if strict {
@@ -1752,115 +1753,6 @@ impl RunStrengths {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "band-local SoA tier slices, transition masks, counter heads, and optional undo log"
-    )]
-    pub(crate) fn record_band(
-        limit: StrengthLimit,
-        strong_slice: &mut [StrengthSlot],
-        before_slice: &mut [u32],
-        transitions: &[Option<Direction>],
-        tr_masks: Option<&[u64]>,
-        origins: &[u32],
-        luminance: &[u32],
-        place0: &[HeadSlot],
-        uniform: &[bool],
-        parent_place0: Option<ParentPlace0<'_>>,
-        now: FrameNumber,
-        mut undo: Option<DenseUndoLog<'_>>,
-    ) {
-        let units = u64::from(crate::photometry::LUMINANCE_UNITS_PER_CD_M2);
-        let change_limit = u64::from(limit.change_cd_m2) * units;
-        let strict = matches!(limit.comparison, crate::rule_set::Comparison::MoreThan);
-        let (share_from, share_num, share_den) = match limit.bright_state_share {
-            Some(share) => (
-                u64::from(share.darker_state_from_cd_m2) * units,
-                u64::from(share.numerator),
-                u64::from(share.denominator),
-            ),
-            None => (u64::MAX, 0, 1),
-        };
-        for (block, directions) in transitions.chunks(64).enumerate() {
-            let mut mask = if let Some(masks) = tr_masks {
-                let m = masks[block];
-                if m == 0 {
-                    continue;
-                }
-                m
-            } else {
-                if directions.iter().all(Option::is_none) {
-                    continue;
-                }
-                super::detection::transitions_mask(directions)
-            };
-            let start = block * 64;
-            let (src_heads, src_uniform) = if let Some((p_heads, p_uni, detached, blk_base)) =
-                parent_place0
-                && (detached[(blk_base + block) >> 6] >> ((blk_base + block) & 63)) & 1 == 0
-            {
-                (p_heads, p_uni)
-            } else {
-                (place0, uniform)
-            };
-            let is_uniform = src_uniform[block];
-            let rep_run = src_heads[start].head;
-            while mask != 0 {
-                let offset = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let local = start + offset;
-                let run_val = if is_uniform {
-                    rep_run
-                } else {
-                    src_heads[local].head
-                };
-                let run = run_val.frame();
-                let before_lum = if before_slice.is_empty() {
-                    if run != now && strong_slice[local].strong_frame() == run {
-                        continue;
-                    }
-                    origins[local]
-                } else if run == now {
-                    let origin = origins[local];
-                    before_slice[local] = origin;
-                    origin
-                } else {
-                    if strong_slice[local].strong_frame() == run {
-                        continue;
-                    }
-                    before_slice[local]
-                };
-                let lum = luminance[local];
-                let darker = u64::from(before_lum.min(lum));
-                let brighter = u64::from(before_lum.max(lum));
-                let change = brighter - darker;
-                let exceeded = if darker >= share_from {
-                    let lhs = change * share_den;
-                    let rhs = darker * share_num;
-                    if strict { lhs > rhs } else { lhs >= rhs }
-                } else if strict {
-                    change > change_limit
-                } else {
-                    change >= change_limit
-                };
-                if exceeded {
-                    let new_packed = (run << 1) | u32::from(run_val.started_after_a_pause());
-                    let old_packed = strong_slice[local].0;
-                    if new_packed != old_packed {
-                        strong_slice[local] = StrengthSlot(new_packed);
-                        if let Some((px_base, log)) = undo.as_mut() {
-                            log.push((
-                                u32::try_from(*px_base + local).expect("pixel index fits u32"),
-                                old_packed,
-                                new_packed,
-                            ));
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     /// Takes the transitions of frame `now`, after `counter` took them.
     ///
     /// `origins` holds the luminance each transition is measured from and
@@ -2070,11 +1962,103 @@ mod tests {
     use core::num::NonZeroUsize;
 
     use super::*;
-    use crate::rule_set::{Comparison, StrengthLimit};
+    use crate::flash::counting::{DirectionWords, Run};
+    use crate::rule_set::{Comparison, ShareOfTheDarkerState, StrengthLimit};
+
+    /// A name for each way of `record_band_bits`, whether it is told the strong changes, and its
+    /// empty history.
+    fn ways_to_take_words(
+        pixels: usize,
+        limit: StrengthLimit,
+    ) -> [(&'static str, bool, RunStrengths); 3] {
+        // A second limit for states that no pixel is bright enough for changes no result.
+        let with_share = StrengthLimit {
+            bright_state_share: Some(ShareOfTheDarkerState {
+                darker_state_from_cd_m2: 10_000,
+                numerator: 1,
+                denominator: 20,
+            }),
+            ..limit
+        };
+        [
+            ("words", false, RunStrengths::new(pixels, limit)),
+            ("strong bits", true, RunStrengths::new(pixels, limit)),
+            ("two limits", false, RunStrengths::new(pixels, with_share)),
+        ]
+    }
+
+    /// Hands a frame to `record_band_bits` in each of its ways and compares what it notes with
+    /// `strengths`, which took the frame one pixel at a time.
+    fn takes_the_same_from_words(
+        ways: &mut [(&str, bool, RunStrengths)],
+        strengths: &RunStrengths,
+        (transitions, origins, luminance): (&[Option<Direction>], &[u32], &[u32]),
+        counter: &Counter,
+        now: FrameNumber,
+    ) {
+        let words = DirectionWords::of(transitions, None);
+        let heads: Vec<HeadSlot> = (0..transitions.len())
+            .map(|pixel| {
+                let run = match counter.run_frame(pixel, 0) {
+                    0 => Run::NONE,
+                    frame => Run::packed(
+                        frame,
+                        Direction::Rising,
+                        counter.started_after_a_pause(pixel, 0),
+                    ),
+                };
+                HeadSlot {
+                    head: run,
+                    last: run,
+                }
+            })
+            .collect();
+        let uniform: Vec<bool> = heads
+            .chunks(64)
+            .map(|block| block.iter().all(|slot| slot == &block[0]))
+            .collect();
+        assert!(uniform[2] && !uniform[0], "both kinds of block");
+        let strong_bits: Vec<u64> = (0..words.rise.len())
+            .map(|block| {
+                (block * 64..transitions.len().min((block + 1) * 64))
+                    .filter(|&pixel| {
+                        let (from, to) = (origins[pixel], luminance[pixel]);
+                        strengths.limit.is_exceeded(from.min(to), from.max(to))
+                    })
+                    .fold(0, |bits, pixel| bits | 1 << (pixel % 64))
+            })
+            .collect();
+        for (name, with_strong_bits, way) in ways {
+            RunStrengths::record_band_bits(
+                way.limit,
+                &mut way.strong,
+                &mut way.before,
+                &words.rise,
+                &words.fall,
+                with_strong_bits.then_some(&strong_bits),
+                origins,
+                luminance,
+                &heads,
+                &uniform,
+                None,
+                now,
+                None,
+            );
+            for (pixel, (slot, expected)) in way.strong.iter().zip(&strengths.strong).enumerate() {
+                assert_eq!(slot.0, expected.0, "strength: {name}/{now}/{pixel}");
+            }
+            // A run that is known to be strong needs no origin any more.
+            if !*with_strong_bits {
+                assert_eq!(way.before, strengths.before, "origins: {name}/{now}");
+            }
+        }
+    }
 
     #[test]
     fn strength_history_keeps_origins_and_pauses_across_partial_bands() {
-        // Five pixel roles do not repeat at the 112-pixel band boundary.
+        // Five pixel roles do not repeat at the 112-pixel band boundary. The third block of 64
+        // pixels has one role, so that all its pixels have the same runs.
+        let role = |pixel: usize| if pixel / 64 == 2 { 2 } else { pixel % 5 };
         let pixels = 7 * 35;
         let unit = 65_536;
         let limit = StrengthLimit {
@@ -2088,12 +2072,13 @@ mod tests {
                     .expect("worker pool");
             let mut counter = Counter::new(7, pixels, &[6], None);
             let mut strengths = RunStrengths::new(pixels, limit);
+            let mut ways = ways_to_take_words(pixels, limit);
             for (now, window_from) in [(1, 1), (2, 1), (3, 1), (20, 10)] {
                 let mut transitions = vec![None; pixels];
                 let mut origins = vec![0; pixels];
                 let mut luminance = vec![0; pixels];
                 for pixel in 0..pixels {
-                    let group = pixel % 5;
+                    let group = role(pixel);
                     if group == 0 || now == 3 {
                         continue;
                     }
@@ -2123,8 +2108,15 @@ mod tests {
                     now,
                     &bands,
                 );
+                takes_the_same_from_words(
+                    &mut ways,
+                    &strengths,
+                    (&transitions, &origins, &luminance),
+                    &counter,
+                    now,
+                );
                 for pixel in 0..pixels {
-                    let group = pixel % 5;
+                    let group = role(pixel);
                     let before = if group == 0 {
                         0
                     } else if now == 20 || group == 3 {
