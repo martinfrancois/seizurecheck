@@ -332,7 +332,7 @@ pub struct Comparison {
 
 /// Runs the selected benchmark suite against two pre-built example directories without baseline
 /// memory ceilings.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 fn compare_suite(base: &Path, head: &Path, suite: Suite) -> Result<Comparison, String> {
     let base_bins = directory_executables(base, suite);
     let head_bins = directory_executables(head, suite);
