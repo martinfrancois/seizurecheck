@@ -186,8 +186,8 @@ This record narrows ADR 0534, ADR 0572, ADR 0574,
 [ADR 0575](0575-each-rule-set-alone-stays-below-the-second-estimate-at-240-frames-per-second.md) and
 [ADR 0591](0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md).
 
-Peaks of the release build on 25 December 2026, `--no-html --json`, in one pass, on a machine shared
-with other work. Bytes per pixel are (peak less 160 MB) divided by the pixels of a frame, flash maps
+Peaks of the glibc release build on 25 December 2026, `--no-html --json`, in one pass, on a machine
+shared with other work. Bytes per pixel are (peak less 160 MB) divided by the pixels of a frame, flash maps
 included. The clips are those of ADR 0572, the stripes those in 10 bits. Two states of the program were
 measured, and the higher peak counts: the changes of issues
 [54](https://github.com/martinfrancois/seizurecheck/issues/54),
@@ -255,7 +255,7 @@ counts 285 and 515. The stroboscope held 174 and 361 under the Trace proposal, 1
 At 3840 by 2160 under the Trace proposal the animated PNG peaked at 1,497 MiB, 170 bytes per pixel, on
 one thread. At 7680 by 4320 it peaked at 4,782 MiB, 146 bytes per pixel, on
 one thread, and an HEVC clip at 4,492 MiB, 137, on 24. The second estimate counts 225. The clip of 3840
-by 2160 pixels in ADR 0572 was not measured again.
+by 2160 pixels in ADR 0572 was not measured again with glibc. The figure with musl is below.
 
 ### Whether the parallel pass fits in the memory it asks for
 
@@ -286,3 +286,34 @@ Larger pictures hold up to 12% more bytes per pixel. On four threads the flashin
 So at 1920 by 1080 the parallel pass peaked at 5.4 GB and with the longer queues at 6.3 GB, about half of
 the 12.0 and 12.7 GB it asks for. ADR 0572 measured 8.0 GB. The parallel pass has not been run at 3840 by
 2160.
+
+### The Linux programs of a release stay below their estimates
+
+The Linux programs of a release are built for musl
+([ADR 0136](0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md)), and the settings
+of the allocator in ADR 0642 work only with glibc. All figures above come from glibc builds. So the clips
+with the highest peaks ran again on the same day with the musl program that `cargo xtask dist` made from
+the code of version 0.7.0, in 73 runs. None of the 63 in one pass went over its second estimate, and no
+typical video went over the first. The 10 in the parallel pass held at most 39% of the bytes per pixel it
+asks for. The figures stay. The highest peaks of the stripes in one pass at up to 60 frames per second, bytes per
+pixel with flash maps:
+
+| Rule sets | musl | glibc | Second estimate |
+| --- | ---: | ---: | ---: |
+| ITU-R BT.1702-3 | 414 | 430 | 475 |
+| Ofcom | 441 | 461 | 510 |
+| WCAG 2.3.1 | 246 | 256 | 285 |
+| ISO 9241-391 | 452 | 487 | 540 |
+| Trace proposal | 195 | 201 | 225 |
+| NHK/JBA | 461 | 495 | 545 |
+| all six | 1,303 | 1,344 | 1,480 |
+
+At 120 frames per second they held at most 86% of the second estimate, and on the stated screen or for its
+range of distances at most 80%. The forest clip of 3840 by 2160 pixels peaked at 7,768 MiB under all six
+rule sets, 963 bytes per pixel, where the first estimate counts 1,135. The parallel pass at 1920 by 1080 on
+four threads peaked at 4,164 MiB, and with the longer queues at 4,882 MiB.
+
+Three cases held clearly more than with glibc: the stripes under the Trace proposal on 24 threads, 195 for
+175, and at 120 frames per second, 262 for 231, and WCAG 2.3.1 on the stated screen, 193 for 178. With musl,
+240 and 300 frames per second, 7680 by 4320 and the stroboscope were not run. The programs for macOS and
+Windows were not measured.

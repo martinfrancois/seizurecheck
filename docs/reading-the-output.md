@@ -1164,7 +1164,7 @@ for each rule set and at most 13. Under all six rule sets that is 0.5 and 1.7 GB
 and 120 frames per second, and 2.0 and 6.5 GB more at 3840 by 2160. Both are estimates: a file can
 need more than either. In the clips measured for them at 60 frames per second or fewer, ordinary video
 peaked at 2.1 to 2.3 GB at 1920 by 1080, and stripes that flash over the whole frame at 3.0 GB. At
-3840 by 2160 the last measurement was for version 0.5.0, 8.0 GB for ordinary video.
+3840 by 2160 ordinary video peaked at 8.1 GB with the Linux program of version 0.7.0.
 [ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) has the
 figures and how they were measured.
 

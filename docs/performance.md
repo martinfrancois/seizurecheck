@@ -401,9 +401,10 @@ and verify byte-identical reports on a Linux machine:
 3. **Check host load, RAM and cooling before starting.** Record 1-minute load average
    (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
    (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). After ADR 0642, 24-thread all-six
-   1080p25 analysis uses bounded lookahead queues (`32`/`48`) and peaks around 8.3 GiB RSS with
-   0 swap, so ensure at least 12 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and
-   avoid concurrent builds or tests. Warm the OS page cache once
+   1080p25 analysis uses bounded lookahead queues (`32`/`48`). At version 0.7.0 it peaks at 9.15 GiB RSS
+   with glibc and 7.28 GiB with musl. It takes the faster parallel pass only from 16.8 GB of available
+   memory, so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
+   concurrent builds or tests. Warm the OS page cache once
    (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk
    seek latency does not distort the first run.
 
@@ -434,7 +435,8 @@ and verify byte-identical reports on a Linux machine:
    link ref (`blob/<ref>/docs/`) in HTML before comparing byte for byte.
 
 6. **Rapid local iteration before full-film runs.** During optimisation work, avoid running the
-   full 15-minute film after every small edit. Use `cargo xtask benchmark --against-baseline --suite film`
+   full film, about 20 minutes at version 0.7.0, after every small edit. Use
+   `cargo xtask benchmark --against-baseline --suite film`
    plus standalone stream-copy excerpts (`ffmpeg -ss <start> -t <seconds> -i Dominion_2018_1080p.mp4 -c copy excerpt.mp4`)
    analysed without `--from`/`--to` (time-range flags disable frame-threaded decoding and parallel
    analysis), tracking both CPU time and wall time, then confirm meaningful wins on back-to-back
