@@ -2,6 +2,7 @@
 
 mod adr;
 mod benchmark;
+mod command_speed;
 mod dist;
 mod ffmpeg;
 mod footage;
@@ -107,15 +108,28 @@ const BENCHMARK_USAGE: &str = "
 cargo xtask benchmark <base directory> <head directory> [--suite all|film]
 cargo xtask benchmark --against-baseline [--suite all|film]
 cargo xtask benchmark --base <git ref> [--suite all|film]
+cargo xtask benchmark --suite command (--against-baseline | --base <git ref>)
+cargo xtask benchmark --suite command <base program> <head program>
 
   Compares `film_speed`, `analysis_speed` and `pattern_speed` (or `film_speed` alone with
   --suite film) across balanced ABBA blocks with adaptive confirmation. --against-baseline
   checks out the pinned commit in docs/performance-baseline.toml in a temporary detached
   worktree, with the programs that file names for it, and compares it against the current
-  checkout. --base compares a git ref in the same way, with its own programs.";
+  checkout. --base compares a git ref in the same way, with its own programs.
+
+  --suite command compares the whole command instead: both programs as in the release archives,
+  on a real clip, with both reports. It runs on Linux alone and takes the clip from the
+  directory named by SEIZURECHECK_FOOTAGE, downloading it where it is missing.";
+
+/// What `benchmark` compares.
+#[derive(Clone, Copy)]
+enum Compared {
+    Examples(benchmark::Suite),
+    Command,
+}
 
 fn benchmark(arguments: &[String]) -> ExitCode {
-    let mut suite = benchmark::Suite::All;
+    let mut compared = Compared::Examples(benchmark::Suite::All);
     let mut against_baseline = false;
     let mut base_ref: Option<String> = None;
     let mut positional: Vec<&str> = Vec::new();
@@ -132,14 +146,15 @@ fn benchmark(arguments: &[String]) -> ExitCode {
             }
             "--suite" => {
                 let Some(value) = iter.next() else {
-                    eprintln!("--suite requires `all` or `film`\n{BENCHMARK_USAGE}");
+                    eprintln!("--suite requires `all`, `film` or `command`\n{BENCHMARK_USAGE}");
                     return ExitCode::from(EXIT_USAGE);
                 };
-                suite = match value.as_str() {
-                    "all" => benchmark::Suite::All,
-                    "film" => benchmark::Suite::Film,
+                compared = match value.as_str() {
+                    "all" => Compared::Examples(benchmark::Suite::All),
+                    "film" => Compared::Examples(benchmark::Suite::Film),
+                    "command" => Compared::Command,
                     other => {
-                        eprintln!("unknown --suite {other:?}; expected `all` or `film`");
+                        eprintln!("unknown --suite {other:?}; expected `all`, `film` or `command`");
                         return ExitCode::from(EXIT_USAGE);
                     }
                 };
@@ -167,18 +182,28 @@ fn benchmark(arguments: &[String]) -> ExitCode {
                 }
             },
         };
-        benchmark::compare_against_ref(repository(), &resolved, suite)
+        match compared {
+            Compared::Examples(suite) => {
+                benchmark::compare_against_ref(repository(), &resolved, suite)
+            }
+            Compared::Command => benchmark_clip().and_then(|clip| {
+                command_speed::compare_against_ref(repository(), &resolved, &clip)
+            }),
+        }
     } else {
         let [base, head] = positional.as_slice() else {
             eprintln!("{BENCHMARK_USAGE}");
             return ExitCode::from(EXIT_USAGE);
         };
-        benchmark::compare_suite_with_baseline(
-            Path::new(base),
-            Path::new(head),
-            suite,
-            repository(),
-        )
+        let (base, head) = (Path::new(base), Path::new(head));
+        match compared {
+            Compared::Examples(suite) => {
+                benchmark::compare_suite_with_baseline(base, head, suite, repository())
+            }
+            Compared::Command => {
+                benchmark_clip().and_then(|clip| command_speed::compare(base, head, &clip))
+            }
+        }
     };
 
     match result {
@@ -447,8 +472,26 @@ fn real_footage(arguments: Vec<String>) -> ExitCode {
     }
 }
 
-/// Runs the selected clips and says whether everything matched.
-fn checked_footage(run: &FootageRun) -> Result<bool, String> {
+/// The clip that the whole command is measured on, downloaded where it is missing.
+fn benchmark_clip() -> Result<PathBuf, String> {
+    let cache = footage_cache()?;
+    let present =
+        |clip: &footage::Clip| match footage::ensure(clip, &cache, false, ffmpeg::download)? {
+            footage::Present::At(path) => Ok(path),
+            footage::Present::Skipped => Err(format!("{} is missing", clip.name)),
+        };
+    let list = footage::List::parse(&footage::read(&repository().join(footage::LIST_FILE))?)
+        .map_err(|problem| format!("{}: {problem}", footage::LIST_FILE))?;
+    let manifest = footage::read(&present(&list.manifest())?)?;
+    list.clips(&manifest)?
+        .iter()
+        .find(|clip| clip.name == command_speed::CLIP)
+        .ok_or_else(|| format!("{} is not in {}", command_speed::CLIP, footage::LIST_FILE))
+        .and_then(present)
+}
+
+/// The directory that keeps the clips.
+fn footage_cache() -> Result<PathBuf, String> {
     let cache = env::var_os(footage::CACHE_VARIABLE)
         .map(PathBuf::from)
         .ok_or_else(|| {
@@ -458,7 +501,12 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
             )
         })?;
     fs::create_dir_all(&cache).map_err(|error| ffmpeg::cannot("create", &cache, &error))?;
+    Ok(cache)
+}
 
+/// Runs the selected clips and says whether everything matched.
+fn checked_footage(run: &FootageRun) -> Result<bool, String> {
+    let cache = footage_cache()?;
     let list = footage::List::parse(&footage::read(&repository().join(footage::LIST_FILE))?)
         .map_err(|problem| format!("{}: {problem}", footage::LIST_FILE))?;
     let manifest = list.manifest();
@@ -1471,6 +1519,52 @@ mod tests {
             !runs.contains("${{ steps.baseline.outputs.ref }}"),
             "benchmark.yml must pass baseline ref through env rather than shell interpolation"
         );
+    }
+
+    /// A change to the command, the decoder or a report costs a film time too, and `benchmark.yml`
+    /// does not run for one.
+    #[test]
+    fn the_whole_command_is_measured_for_every_change_that_can_cost_a_film_time() {
+        let workflow = read_workflow("command-speed.yml");
+        let events = &workflow["on"];
+        let paths = |event: &str| -> Vec<&str> {
+            events[event]["paths"]
+                .as_vec()
+                .expect("paths")
+                .iter()
+                .filter_map(|node| node.as_str())
+                .collect()
+        };
+        assert_eq!(paths("pull_request"), paths("push"));
+        for required in [
+            "crates/seizurecheck-cli/**",
+            "crates/seizurecheck-core/src/**",
+            "crates/seizurecheck-decode/**",
+            "crates/seizurecheck-report/**",
+            "xtask/src/command_speed.rs",
+            "docs/performance-baseline.toml",
+            ".github/workflows/command-speed.yml",
+        ] {
+            assert!(paths("push").contains(&required), "{required}");
+        }
+        assert!(!events["schedule"].is_badvalue());
+        assert_eq!(
+            workflow["concurrency"]["group"],
+            read_workflow("benchmark.yml")["concurrency"]["group"],
+        );
+
+        let steps = workflow["jobs"]["command"]["steps"]
+            .as_vec()
+            .expect("steps");
+        assert_eq!(steps[0]["with"]["fetch-depth"].as_i64(), Some(0));
+        let run = steps[1]["run"].as_str().expect("a command");
+        assert!(
+            run.contains("cargo xtask benchmark --suite command"),
+            "{run}"
+        );
+        assert!(run.contains("--against-baseline"), "{run}");
+        assert!(run.contains("set -o pipefail"), "{run}");
+        assert!(!run.contains("${{"), "{run}");
     }
 
     #[test]

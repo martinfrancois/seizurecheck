@@ -1,0 +1,90 @@
+name: Speed of the whole command
+
+# Compares the program of the release archive with the one of the pinned baseline on a real clip:
+# decoder, analysis, both reports and the memory allocator of the archive. `benchmark.yml` measures
+# the analysis alone, on pictures prepared in memory. See
+# docs/adr/0606-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md.
+on:
+  pull_request:
+    paths:
+      - 'crates/seizurecheck-cli/**'
+      - 'crates/seizurecheck-core/src/**'
+      - 'crates/seizurecheck-decode/**'
+      - 'crates/seizurecheck-report/**'
+      - 'xtask/src/benchmark.rs'
+      - 'xtask/src/command_speed.rs'
+      - 'xtask/src/dist.rs'
+      - 'docs/performance-baseline.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/command-speed.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'crates/seizurecheck-cli/**'
+      - 'crates/seizurecheck-core/src/**'
+      - 'crates/seizurecheck-decode/**'
+      - 'crates/seizurecheck-report/**'
+      - 'xtask/src/benchmark.rs'
+      - 'xtask/src/command_speed.rs'
+      - 'xtask/src/dist.rs'
+      - 'docs/performance-baseline.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/command-speed.yml'
+  schedule:
+    - cron: '47 4 * * *'
+  workflow_dispatch:
+    inputs:
+      base:
+        description: Baseline branch, tag or commit (defaults to docs/performance-baseline.toml)
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+# As in benchmark.yml: a newer push replaces the run of the one before.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{
+      github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)
+      || github.event_name == 'push' && format('push-{0}', github.ref_name)
+      || github.run_id
+    }}
+  cancel-in-progress: true
+
+jobs:
+  command:
+    name: Compare the whole command against ${{ inputs.base || 'pinned baseline' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      # With its history, because the comparison checks out the baseline beside it.
+      - name: Check out the branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The container has the tools that build a release archive. bash with pipefail, so that the
+      # comparison's failure and not tee's success is the step's.
+      - name: Compare the speed in the CI container
+        shell: bash
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
+          BASE: ${{ inputs.base }}
+        run: |
+          set -o pipefail
+          mkdir -p "$SEIZURECHECK_FOOTAGE"
+          against=(--against-baseline)
+          if [ -n "$BASE" ]; then
+            against=(--base "$BASE")
+          fi
+          # The checkout belongs to another user than the container's.
+          ci/run bash -c 'git config --global --add safe.directory "*" && exec "$@"' bash \
+            cargo xtask benchmark --suite command "${against[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY"

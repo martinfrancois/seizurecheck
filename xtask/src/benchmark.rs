@@ -30,12 +30,12 @@ pub const BASELINE_FILE: &str = "docs/performance-baseline.toml";
 
 /// Initial complete ABBA blocks run for every selected measurement (each block runs `base`,
 /// `head`, `head`, `base`, i.e., 6 balanced executions of each build).
-const INITIAL_BLOCKS: usize = 3;
+pub(crate) const INITIAL_BLOCKS: usize = 3;
 
 /// Additional complete ABBA blocks run only when a measurement's initial median block ratio
 /// exceeds its budget (bringing confirmed runs to 5 complete ABBA blocks, 10 balanced executions
 /// of each build).
-const CONFIRM_BLOCKS: usize = 2;
+pub(crate) const CONFIRM_BLOCKS: usize = 2;
 
 /// Frames per run of `analysis_speed` and `pattern_speed`.
 const MICRO_FRAMES: u32 = 30;
@@ -669,12 +669,12 @@ impl Drop for WorktreeCleanup<'_> {
     }
 }
 
-/// Checks out `base_ref` in a temporary detached worktree, with the speed examples that
-/// [`programs_for`] names, builds the release examples for both revisions, and compares them.
-pub fn compare_against_ref(
+/// Checks out `base_ref` in a temporary detached worktree and gives `compare` that checkout and a
+/// directory for its builds. Both are gone afterwards.
+pub fn beside_a_checkout_of(
     repository: &Path,
     base_ref: &str,
-    suite: Suite,
+    compare: impl FnOnce(&Path, &Path) -> Result<Comparison, String>,
 ) -> Result<Comparison, String> {
     let temp =
         TempDir::new().map_err(|error| format!("cannot create temporary directory: {error}"))?;
@@ -700,20 +700,31 @@ pub fn compare_against_ref(
         repository,
         worktree: base_worktree.clone(),
     };
+    compare(&base_worktree, &base_target)
+}
 
-    if let Some(programs) = programs_for(repository, &checked_out_commit(&base_worktree)?)? {
-        stage_programs(&base_worktree, &programs)?;
-    }
+/// Checks out `base_ref`, with the speed examples that [`programs_for`] names, builds the release
+/// examples for both revisions, and compares them.
+pub fn compare_against_ref(
+    repository: &Path,
+    base_ref: &str,
+    suite: Suite,
+) -> Result<Comparison, String> {
+    beside_a_checkout_of(repository, base_ref, |base, base_target| {
+        if let Some(programs) = programs_for(repository, &checked_out_commit(base)?)? {
+            stage_programs(base, &programs)?;
+        }
 
-    let examples: &[&str] = match suite {
-        Suite::Film => &["film_speed"],
-        Suite::All => &["film_speed", "analysis_speed", "pattern_speed"],
-    };
-    let base_bins = build_release_examples(&base_worktree, Some(&base_target), examples)?;
-    let head_bins = build_release_examples(repository, None, examples)?;
+        let examples: &[&str] = match suite {
+            Suite::Film => &["film_speed"],
+            Suite::All => &["film_speed", "analysis_speed", "pattern_speed"],
+        };
+        let base_bins = build_release_examples(base, Some(base_target), examples)?;
+        let head_bins = build_release_examples(repository, None, examples)?;
 
-    let memory_ceilings = read_memory_ceilings(repository)?;
-    compare_executables(&base_bins, &head_bins, suite, memory_ceilings)
+        let memory_ceilings = read_memory_ceilings(repository)?;
+        compare_executables(&base_bins, &head_bins, suite, memory_ceilings)
+    })
 }
 
 fn build_release_examples(
@@ -889,7 +900,7 @@ fn verify_matching_digest(
 }
 
 /// Returns the block `(base_sum, head_sum)` at the median `head_sum / base_sum` ratio.
-fn median_block(blocks: &[(u64, u64)]) -> (u64, u64) {
+pub(crate) fn median_block(blocks: &[(u64, u64)]) -> (u64, u64) {
     assert!(!blocks.is_empty(), "at least one ABBA block");
     let mut ordered = blocks.to_vec();
     ordered.sort_by(|&(b1, h1), &(b2, h2)| compare_ratios((h1, b1), (h2, b2)));
@@ -904,7 +915,7 @@ fn compare_ratios((num1, den1): (u64, u64), (num2, den2): (u64, u64)) -> Orderin
 }
 
 /// Whether `head` exceeds `limit` (`numerator / denominator`) of `base`.
-fn is_too_slow(base: u64, head: u64, (numerator, denominator): (u64, u64)) -> bool {
+pub(crate) fn is_too_slow(base: u64, head: u64, (numerator, denominator): (u64, u64)) -> bool {
     u128::from(head) * u128::from(denominator) > u128::from(base) * u128::from(numerator)
 }
 
@@ -998,7 +1009,7 @@ fn milliseconds(microseconds: u64) -> String {
 /// `part / whole` formatted as a percentage, using 1 decimal place normally, increasing precision
 /// up to 3 decimals when rounding a threshold breach would display a value equal to the limit,
 /// and falling back to `>{limit}%` if even 3 decimals still round down to the limit.
-fn format_percent(part: u64, whole: u64, limit: (u64, u64), slower: bool) -> String {
+pub(crate) fn format_percent(part: u64, whole: u64, limit: (u64, u64), slower: bool) -> String {
     let whole = u128::from(whole.max(1));
     let part = u128::from(part);
     let limit_whole = (u128::from(limit.0) * 100) / u128::from(limit.1.max(1));
@@ -1019,7 +1030,7 @@ fn format_percent(part: u64, whole: u64, limit: (u64, u64), slower: bool) -> Str
 }
 
 /// Limit ratio formatted as a whole percentage (for example `(105, 100)` -> `"105%"`).
-fn limit_percent((numerator, denominator): (u64, u64)) -> String {
+pub(crate) fn limit_percent((numerator, denominator): (u64, u64)) -> String {
     let denominator = u128::from(denominator.max(1));
     let whole = (u128::from(numerator) * 100 + denominator / 2) / denominator;
     format!("{whole}%")
