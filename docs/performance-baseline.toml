@@ -22,8 +22,8 @@ programs = "a01530df02c0131551547073ffbb1eaf8a1e99d0"
 
 # Peak-RSS ceilings calibrated ~15% above measured Linux VmHWM on `film_speed --threads 4`
 # after ADR 0642 (2801 MiB all six, 1806 MiB Ofcom, including 2x240 pre-built 1080p input
-# frames; vs v0.6.0 b3ac06d2 at 2933 MiB all six / 1885 MiB Ofcom). Enforced whenever
-# `film_speed` reports Linux VmHWM, even if the pinned speed baseline does not.
+# frames; vs v0.6.0 b3ac06d2 at 2933 MiB all six / 1885 MiB Ofcom). They hold the head, whether or
+# not the baseline prints its peak. A head that prints none on Linux ends the comparison with an error.
 # See docs/adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md.
 film_all6_max_peak_kib = 3300000
 film_ofcom_max_peak_kib = 2150000
