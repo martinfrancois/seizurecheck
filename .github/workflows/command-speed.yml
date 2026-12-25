@@ -20,7 +20,7 @@ on:
       - 'rust-toolchain.toml'
       - '.github/workflows/command-speed.yml'
   push:
-    branches: [main]
+    branches: [main, work/1.0.0-1010]
     paths:
       - 'crates/seizurecheck-cli/**'
       - 'crates/seizurecheck-core/src/**'
