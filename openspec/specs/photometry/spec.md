@@ -36,6 +36,8 @@ conversion is an interpretation, recorded in ADR 0058.
 - **WHEN** the 8-bit narrow-range BT.709 pixel Y' 255, Cb 255, Cr 255 is converted
 - **THEN** the result is R' 255, G' 174, B' 255
 
+### Requirement: The luma weights of FCC
+
 FCC MUST use luma weights 0.30, 0.59 and 0.11, as defined by ITU-T H.273 V4, July 2024,
 section 8.3, Table 4 and equations 30 to 38 and 45 to 47. Primaries and transfer continue to
 control photometry independently, as ADR 0260 records.

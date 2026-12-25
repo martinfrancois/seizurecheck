@@ -391,10 +391,11 @@ as many decimals as it takes to read on the same side of that limit as the value
 
 ### Requirement: Still frames with the flash area outlined
 
-The HTML report SHALL embed the still frames the caller passes for a failure, each with the
-display focus outlined when present, otherwise its flash area, next to that failure. It SHALL refuse a still frame for a failure that
-does not exist, one whose pixel data does not match its size, and one whose outline reaches
-outside it.
+The HTML report SHALL embed the still frames the caller passes for a failure next to that failure.
+The outline on each SHALL be the display focus where there is one, else the window the area was
+measured in, else the flash area, or the pattern area for a pattern failure. The report SHALL refuse
+a still frame for a failure that does not exist, one whose pixel data does not match its size, and
+one whose outline reaches outside it.
 
 #### Scenario: A still for a failure
 
@@ -417,9 +418,7 @@ outside it.
 When the viewing condition is the default, the HTML report SHALL say on its first screen which
 display and viewing distances the verdicts assume and that stating the real screen and distance
 gives verdicts for that viewing condition. When the user stated the viewing condition, the report SHALL show
-it without the warning. Refer to ADR 0021
-(`docs/adr/0021-viewing-condition-default-with-override.md`) and ADR 0339
-(`docs/adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md`).
+it without the warning. Refer to ADRs 0021, 0339 and 0431.
 
 #### Scenario: Default viewing condition
 
@@ -1464,8 +1463,8 @@ the decoder's order.
 In an entry that lists another display in `also_measured_with`, every failure and every warning
 SHALL name the display it was measured on: the JSON report as `measured_with`, the HTML report in
 a sentence under the failure or at the end of the warning. An entry measured on one display SHALL
-name none: in its JSON `also_measured_with` SHALL be empty and each `measured_with` null. The JSON
-report keeps these fields from ADR 0433 in schema version 2.0.
+name none: in its JSON `also_measured_with` SHALL be empty and each `measured_with` null. Refer to
+ADR 0433.
 
 #### Scenario: A failure on each display
 

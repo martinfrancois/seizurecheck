@@ -325,7 +325,7 @@ the preceding frame, so timing starts at the first changed frame (ADRs 0194 and 
 
 - **WHEN** a video at 10 frames per second changes between black and white seven times within
   one second
-- **THEN** every change is a transition and the three rule sets fail
+- **THEN** every change is a transition, and every rule set without a relaxed tier fails
 
 #### Scenario: A rise over two frames at 10 frames per second
 
@@ -338,7 +338,7 @@ the preceding frame, so timing starts at the first changed frame (ADRs 0194 and 
 - **WHEN** a video shows one picture for two seconds and then changes between black and white
   seven times, 100 ms apart
 - **THEN** the change that ends the still picture is the first of seven transitions within one
-  second, and the three rule sets fail
+  second, and every rule set without a relaxed tier fails
 
 #### Scenario: A small dip inside a rise
 
@@ -862,8 +862,8 @@ correction. Incomplete analysis SHALL NOT count as a complete pass.
 
 Each rule set SHALL hold one critical difference for SDR content and one for PQ and HLG content.
 The analysis core SHALL detect the luminance transitions of PQ and HLG content with the second
-one, and of sRGB content, SDR video and content that states a display gamma of 2.2 or 2.8 with the
-first.
+one, and of sRGB content, SDR video, content that states a display gamma of 2.2 or 2.8 and a PNG
+that states a gamma with the first.
 
 #### Scenario: The same luminances as SDR and as HDR content
 
