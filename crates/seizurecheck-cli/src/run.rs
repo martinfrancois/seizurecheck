@@ -40,6 +40,7 @@ use crate::setting_names::SettingNames;
 use crate::steps::{Progress, Silent};
 use crate::stills::{self, EncodedStill, KeptFrame, Wanted};
 use crate::time_range::{self, Asked, RequestedRange};
+use crate::waiting::WaitingPictures;
 
 /// What to check a file against, and what the check may use. A caller starts from
 /// [`CheckOptions::default`] and sets what differs, so a later option breaks no caller.
@@ -67,8 +68,8 @@ pub struct CheckOptions {
     /// What the user knows the settings by, for messages that ask for another one.
     #[doc(hidden)]
     pub names: SettingNames,
-    /// Optional directory for spilling pre-encoded still PNGs to an anonymous temporary file so
-    /// large HTML reports stay out of RAM (and out of RAM-backed `tmpfs` `/tmp`).
+    /// The folder of the HTML report, where its pictures wait in a temporary file until it is
+    /// written, outside the memory and outside a `/tmp` that is memory.
     #[doc(hidden)]
     pub picture_cache_dir: Option<PathBuf>,
 }
@@ -109,6 +110,11 @@ pub struct Checked {
     stills: Vec<EncodedStill>,
     marks: Vec<Mark>,
     map_frame: Option<report::MapFrame>,
+    waiting: WaitingPictures,
+    /// Whether the report shows any still frame when nothing keeps it from that.
+    wants_stills: bool,
+    /// The bytes the process may hold in all, or `None` when nobody could say.
+    most_memory: Option<u64>,
 }
 
 /// Writes an HTML report into any writer.
@@ -131,15 +137,21 @@ impl Checked {
         }
     }
 
-    /// The report as one HTML file, with the pictures the check kept.
+    /// The report as one HTML file, with the pictures the check kept. Once the still frames were
+    /// given up it has none.
     ///
     /// # Errors
     ///
     /// Returns a [`ReportError`] when a picture contradicts the report, which is a mistake in
     /// seizurecheck.
     pub fn html(&self) -> Result<HtmlWriter, ReportError> {
+        let stills = if self.waiting.gave_up() {
+            &[]
+        } else {
+            self.stills.as_slice()
+        };
         self.report.html_writer_with_still_data(
-            self.stills.iter().map(|still| {
+            stills.iter().map(|still| {
                 (
                     still.rule_set.as_str(),
                     still.failure,
@@ -153,6 +165,43 @@ impl Checked {
             &self.marks,
             self.map_frame.as_ref(),
         )
+    }
+
+    /// Moves the still frames from the disk into memory, for a report that could not be written, and
+    /// says whether that gave room back. When the memory has no room for them, they stay where they
+    /// are. Ask for [`Self::html`] again afterwards.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn move_pictures_into_memory(&self) -> bool {
+        self.waiting
+            .move_into_memory(memory::left(self.most_memory))
+    }
+
+    /// The same, but still frames the memory has no room for are given up, and later reports have
+    /// none. Says whether they took room on the disk.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn take_pictures_off_the_disk(&self) -> bool {
+        self.waiting.leave_the_disk(memory::left(self.most_memory))
+    }
+
+    /// Frees the room and the memory of the still frames, once every report is written.
+    #[doc(hidden)]
+    pub fn give_up_pictures(&self) {
+        self.waiting.give_up();
+    }
+
+    /// Whether a report written now lacks still frames it should have.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn lacks_pictures(&self) -> bool {
+        self.wants_stills && self.waiting.gave_up()
+    }
+
+    /// Lets the process hold `bytes` in all from now on, for a test without room in memory.
+    #[doc(hidden)]
+    pub fn hold_at_most(&mut self, bytes: u64) {
+        self.most_memory = Some(bytes);
     }
 }
 
@@ -169,6 +218,9 @@ struct Check {
     positions: Option<time_range::Positions>,
     threads: NonZeroUsize,
     memory: Option<u64>,
+    /// The bytes the process may hold in all: `memory`, and no more than the system had before the
+    /// file was read. [`measure`] asks for it.
+    most_memory: Option<u64>,
     pictures: bool,
     flash_maps: bool,
     names: SettingNames,
@@ -190,6 +242,7 @@ impl Check {
             positions,
             threads: options.threads,
             memory: options.memory,
+            most_memory: options.memory,
             pictures: options.pictures,
             flash_maps: options.flash_maps,
             names: options.names,
@@ -222,12 +275,9 @@ fn decoder_options() -> Options {
     Options::default()
 }
 
-fn system_allowance(check: &Check, probe: fn() -> Option<u64>) -> Option<u64> {
-    if check.memory.is_some() {
-        None
-    } else {
-        probe()
-    }
+/// What limits the analysis when the user states no `--memory`: what the system had `at_start`.
+fn system_allowance(check: &Check, at_start: Option<u64>) -> Option<u64> {
+    at_start.filter(|_| check.memory.is_none())
 }
 
 /// Checks `file` and gives the results with the reports still to write, or why there is no verdict.
@@ -320,7 +370,12 @@ fn measure(
     // Linux charges cached input pages to the control group. Read the allowance
     // before the hash fills that cache and reuse it on retries.
     // docs/adr/0421-read-the-memory-allowance-before-hashing-the-video.md
-    let available = system_allowance(check, probe);
+    let at_start = probe();
+    let available = system_allowance(check, at_start);
+    let check = &Check {
+        most_memory: [check.memory, at_start].into_iter().flatten().min(),
+        ..check.clone()
+    };
     let input = input_file(&check.file)?;
     let whole_file = check.time_range.is_none() && check.positions.is_none();
     let decode_threads = if whole_file && check.threads.get() >= 4 {
@@ -1013,8 +1068,10 @@ fn check_using(
         displays::combined(&stated_entries, &others).map_err(NoVerdict::run)?
     };
     let is_interlaced = decoder::has_interlaced_frames(&info, &notes);
+    let waiting = pictures.waiting().clone();
     let mut pictures = Some(pictures);
     let mut preloaded_stills = None;
+    let mut wants_stills = false;
     // What the report says of the pixels over the limit, counted once the analysis has freed its
     // memory and before the file is checked for changes.
     let marks_source = marks::Source {
@@ -1048,6 +1105,7 @@ fn check_using(
         if check.pictures {
             let wanted =
                 wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+            wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
             let plan = marks::plan(&analysis, &frame_entries, one_display);
             let no_more_reads = pics.finish_and_check_all(&wanted) && !plan.reads_the_file();
@@ -1055,6 +1113,8 @@ fn check_using(
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
             progress.step("reading still frames", 93);
+            // The analysis is over, so the pictures may take what memory is left.
+            waiting.may_take(memory::left(check.most_memory));
             preloaded_stills = Some(stills::read_encoded_with_cache(
                 path,
                 &options,
@@ -1137,9 +1197,11 @@ fn check_using(
 
     let mut stills = preloaded_stills.unwrap_or_default();
     if is_interlaced && let Some(pictures) = pictures.take().filter(|_| check.pictures) {
+        waiting.may_take(memory::left(check.most_memory));
         progress.step("reading still frames", 93);
         let wanted =
             wanted_stills(&frame_entries, None, file_read.clock).map_err(NoVerdict::run)?;
+        wants_stills = !wanted.is_empty();
         stills = stills::read_encoded_with_cache(
             path,
             &options,
@@ -1152,6 +1214,7 @@ fn check_using(
         if let FieldMeasurement::Measured(fields) = &fields {
             let wanted = wanted_stills(&fields.entries, Some(&frame_entries), fields.decoded.clock)
                 .map_err(NoVerdict::run)?;
+            wants_stills |= !wanted.is_empty();
             progress.step("reading field stills", 94);
             stills.extend(stills::read_encoded(
                 path,
@@ -1159,6 +1222,7 @@ fn check_using(
                 progress,
                 Some(fields.state),
                 &wanted,
+                waiting.clone(),
                 check.threads,
             )?);
         }
@@ -1173,13 +1237,16 @@ fn check_using(
     }
     // The still of the first failure listed shows where the video fails. A video without a failure
     // has the frame kept from the analysis.
+    // Pictures that were given up leave the maps without one.
     let map_frame = match (stills.first(), kept_frame) {
-        (Some(still), _) => Some(report::MapFrame {
-            time: still.time,
-            data_uri: still.data.to_validated_uri().map_err(|error| {
-                NoVerdict::unfinished(path, format!("cannot read cached still frame: {error}"))
-            })?,
-        }),
+        (Some(still), _) => still
+            .data
+            .to_validated_uri()
+            .ok()
+            .map(|data_uri| report::MapFrame {
+                time: still.time,
+                data_uri,
+            }),
         (None, Some(kept)) => Some(report::MapFrame {
             time: file_read
                 .clock
@@ -1206,6 +1273,9 @@ fn check_using(
         stills,
         marks,
         map_frame,
+        waiting,
+        wants_stills,
+        most_memory: check.most_memory,
     };
     Ok((checked, unchanged))
 }
@@ -1254,7 +1324,7 @@ fn analyzer_for(
     info: &VideoInfo,
     parallel: bool,
 ) -> Result<(ParallelAnalyzer, stills::Pictures), AnalysisError> {
-    let available = system_allowance(check, memory::available);
+    let available = system_allowance(check, memory::available());
     analyzer_for_with(check, format, info, parallel, available)
         .map(|(analyzer, pictures, _)| (analyzer, pictures))
 }
@@ -1321,7 +1391,10 @@ fn analyzer_for_with(
     .map(|analyzer| {
         (
             analyzer,
-            stills::Pictures::with_spill_dir(schedule.image_bytes, check.picture_cache_dir.clone()),
+            stills::Pictures::new(
+                schedule.image_bytes,
+                WaitingPictures::beside(check.picture_cache_dir.clone()),
+            ),
             schedule.frames_ahead,
         )
     })
@@ -1434,7 +1507,7 @@ fn parallel_buffer_bytes(pixels: u64, rules: usize, threads: usize) -> u64 {
 
 #[cfg(test)]
 fn memory_fit(check: &Check, info: &VideoInfo, rate_factor: u64) -> memory::Fit {
-    let available = system_allowance(check, memory::available);
+    let available = system_allowance(check, memory::available());
     memory_fit_with(check, info, rate_factor, available)
 }
 
@@ -2435,8 +2508,8 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{field_memory_warning, frames_shown, input_file, unchanged};
-    use crate::memory::Fit;
+    use super::{WaitingPictures, field_memory_warning, frames_shown, input_file, unchanged};
+    use crate::memory::{Fit, GIGABYTE};
 
     /// A check of a whole file on `threads`, under the rule set `id` or under every one.
     fn whole_file(id: Option<&str>, threads: usize) -> super::Check {
@@ -2607,6 +2680,28 @@ mod tests {
             refusal.to_string().contains("0.1 GB are available"),
             "{refusal}"
         );
+    }
+
+    /// The pictures of the report may take what is left of the allowance from before the file was
+    /// read, which the file's own cached pages don't lower.
+    #[test]
+    fn the_allowance_is_the_least_of_the_stated_memory_and_the_first_reading() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/apng-rgb-8.apng");
+        let most_memory = |memory| {
+            let options = super::CheckOptions {
+                memory,
+                ..super::CheckOptions::default()
+            };
+            let check = super::Check::new(&path, &options);
+            let (checked, _) =
+                super::measure(&check, &super::Silent, || Some(3 * GIGABYTE)).expect("a verdict");
+            checked.most_memory
+        };
+
+        assert_eq!(most_memory(None), Some(3 * GIGABYTE));
+        assert_eq!(most_memory(Some(2 * GIGABYTE)), Some(2 * GIGABYTE));
+        assert_eq!(most_memory(Some(4 * GIGABYTE)), Some(3 * GIGABYTE));
     }
 
     #[test]
@@ -2898,7 +2993,7 @@ mod tests {
         let first_frame = video.next().expect("has frame 0").expect("decoded frame 0");
         let second_frame = video.next().expect("has frame 1").expect("decoded frame 1");
 
-        let mut pics = crate::stills::Pictures::new(16 << 20);
+        let mut pics = crate::stills::Pictures::new(16 << 20, WaitingPictures::default());
         assert!(pics.finish_and_check_all(&[]));
         let wanted_one = vec![crate::stills::Wanted {
             rule_set: "rule".to_owned(),
@@ -2924,7 +3019,7 @@ mod tests {
         );
         // Capture into a fresh Pictures and call `finish_and_check_all` immediately (without
         // sleeping) so it joins in-flight background PNG workers first.
-        let mut pics = crate::stills::Pictures::new(16 << 20);
+        let mut pics = crate::stills::Pictures::new(16 << 20, WaitingPictures::default());
         pics.capture_arc(0, std::sync::Arc::new(first_frame));
         assert!(
             pics.finish_and_check_all(&wanted_one),
@@ -2960,6 +3055,28 @@ mod tests {
             !pics.finish_and_check_all(&wanted_mismatch),
             "timestamp mismatch must report finish_and_check_all == false"
         );
+    }
+
+    /// Without room for the still frames the check still gives its report, without them.
+    #[test]
+    fn a_report_whose_pictures_were_given_up_has_no_still_frames() {
+        let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../seizurecheck-decode/tests/fixtures/media/timecode-10h-flash.mov");
+        let checked = super::check(&fixture, &super::CheckOptions::default()).expect("a verdict");
+        let html = |checked: &super::Checked| {
+            let mut html = Vec::new();
+            checked.html().expect("a report")(&mut html).expect("it is written");
+            String::from_utf8(html).expect("text")
+        };
+        assert_eq!(checked.exit_code(), crate::EXIT_FAIL);
+        assert!(html(&checked).contains("First frame at"));
+
+        assert!(!checked.lacks_pictures());
+
+        checked.give_up_pictures();
+
+        assert!(checked.lacks_pictures());
+        assert!(!html(&checked).contains("First frame at"));
     }
 
     fn fixture_1080p25_info() -> (

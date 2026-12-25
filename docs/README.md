@@ -454,7 +454,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md): whole-frame red-share cohorts certify lazily with bounded in-memory Level-2 verification while windowed WCAG stays eager, narrowed by ADR 0650.
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
 - [ADR 0404](adr/0404-parallel-pattern-replay-with-shared-grey-planes-and-lpt-scheduling.md): parallel pattern replay runs up to four LPT-ordered workers on one shared Rayon pool with shared grey-code planes and guarded mid-stretch split trials.
-- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate.
+- [ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md): feature-film memory is bounded with disk-spilled streaming stills, per-block bit-sliced flash maps, shared replay scratch pools, glibc allocator tuning and a `film_speed` peak-RSS CI gate, narrowed by ADR 0605
 - [ADR 0376](adr/0376-reuse-pattern-measurements-on-repeated-pictures.md): repeated pictures reuse their frame maps while pattern and motion windows advance
 - [ADR 0359](adr/0359-the-frame-map-built-one-direction-at-a-time-may-take-2-6-percent-more-time.md): the frame map built one direction at a time may take the 2.6% more time measured on four threads on the fast cuts clip, an exception to the 1% rule for this change only
 - [ADR 0190](adr/0190-the-trace-tests-start-workers-in-proportion-to-the-test-memory-limit.md): the Trace tests start workers in proportion to the test memory limit
@@ -600,6 +600,8 @@ The program:
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
   `--no-html` turns it off, narrowed by ADR 0362
+- [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
+  the HTML report go from the disk into memory when a write fails, so they take no room from the reports
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393, ADR 0397,
   ADR 0454 and ADR 0511

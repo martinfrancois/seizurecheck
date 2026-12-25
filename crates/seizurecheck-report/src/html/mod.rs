@@ -18,11 +18,10 @@ pub(crate) use view::{outside_the_time_range, repository_url};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::fs::File;
-use std::io::{self, Read as _, Seek as _, SeekFrom};
+use std::io;
 use std::num::{NonZeroU32, NonZeroUsize};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread;
 
 use askama::Template as _;
@@ -88,9 +87,22 @@ impl ValidatedPngDataUri {
     }
 }
 
-/// Chunk size for streaming base64 encoding from raw or file-backed PNG bytes.
+/// Chunk size for streaming base64 encoding of a PNG file.
 /// Must be a multiple of 3 so intermediate chunks emit no `=` padding.
 const BASE64_STREAM_CHUNK: usize = 48 * 1024;
+
+/// A PNG file that is read when the report is written, from wherever the caller keeps it.
+pub trait PngSource: Send + Sync {
+    /// How many bytes the file has.
+    fn length(&self) -> usize;
+
+    /// Fills `buffer` with the bytes from `offset` on, which the file has.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`io::Error`] when the bytes can't be read. The report can't be written then.
+    fn read_at(&self, offset: usize, buffer: &mut [u8]) -> io::Result<()>;
+}
 
 /// A pre-encoded PNG still frame ready to stream as a `data:image/png;base64,...` URI into an
 /// HTML report without keeping the full base64 string in memory.
@@ -100,12 +112,7 @@ pub struct StillData(StillDataRepr);
 #[derive(Clone)]
 enum StillDataRepr {
     InlineUri(Arc<str>),
-    RawPng(Arc<[u8]>),
-    SpilledPng {
-        file: Arc<Mutex<File>>,
-        offset: u64,
-        len: u32,
-    },
+    Png(Arc<dyn PngSource>),
 }
 
 impl fmt::Debug for StillData {
@@ -115,15 +122,10 @@ impl fmt::Debug for StillData {
                 .debug_tuple("StillData::InlineUri")
                 .field(&uri.len())
                 .finish(),
-            StillDataRepr::RawPng(bytes) => f
-                .debug_tuple("StillData::RawPng")
-                .field(&bytes.len())
+            StillDataRepr::Png(png) => f
+                .debug_tuple("StillData::Png")
+                .field(&png.length())
                 .finish(),
-            StillDataRepr::SpilledPng { offset, len, .. } => f
-                .debug_struct("StillData::SpilledPng")
-                .field("offset", offset)
-                .field("len", len)
-                .finish_non_exhaustive(),
         }
     }
 }
@@ -135,24 +137,10 @@ impl StillData {
         Self(StillDataRepr::InlineUri(uri.0))
     }
 
-    /// Wraps raw PNG bytes that will be base64-encoded on the fly when rendering HTML.
+    /// References a PNG file, streamed and base64-encoded in fixed-size chunks when rendering HTML.
     #[must_use]
-    pub fn from_png_bytes(bytes: Arc<[u8]>) -> Self {
-        Self(StillDataRepr::RawPng(bytes))
-    }
-
-    /// References `len` raw PNG bytes starting at `offset` in a shared file, streamed and
-    /// base64-encoded in fixed-size chunks when rendering HTML.
-    #[must_use]
-    pub fn from_png_file(file: Arc<Mutex<File>>, offset: u64, len: u32) -> Self {
-        Self(StillDataRepr::SpilledPng { file, offset, len })
-    }
-
-    /// Returns `true` when this still's PNG bytes are stored in a backing spill file rather than
-    /// retained in memory.
-    #[must_use]
-    pub fn is_spilled(&self) -> bool {
-        matches!(self.0, StillDataRepr::SpilledPng { .. })
+    pub fn from_png_source(png: Arc<dyn PngSource>) -> Self {
+        Self(StillDataRepr::Png(png))
     }
 
     /// Materializes this still as a [`ValidatedPngDataUri`] in memory (used for single-image
@@ -160,28 +148,13 @@ impl StillData {
     ///
     /// # Errors
     ///
-    /// Returns an [`io::Error`] when reading a file-backed PNG fails.
+    /// Returns an [`io::Error`] when the PNG file can't be read.
     pub fn to_validated_uri(&self) -> io::Result<ValidatedPngDataUri> {
         match &self.0 {
             StillDataRepr::InlineUri(uri) => Ok(ValidatedPngDataUri(Arc::clone(uri))),
-            StillDataRepr::RawPng(bytes) => {
-                let encoded_len = base64::encoded_len(bytes.len(), true).unwrap_or(0);
-                let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
-                uri.push_str(DATA_URI_PREFIX);
-                base64::engine::general_purpose::STANDARD.encode_string(bytes, &mut uri);
-                Ok(ValidatedPngDataUri(Arc::from(uri)))
-            }
-            StillDataRepr::SpilledPng { file, offset, len } => {
-                let byte_len = usize::try_from(*len)
-                    .map_err(|_| io::Error::other("spilled PNG length overflows usize"))?;
-                let mut raw = vec![0_u8; byte_len];
-                {
-                    let mut guard = file
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.seek(SeekFrom::Start(*offset))?;
-                    guard.read_exact(&mut raw)?;
-                }
+            StillDataRepr::Png(png) => {
+                let mut raw = vec![0_u8; png.length()];
+                png.read_at(0, &mut raw)?;
                 let encoded_len = base64::encoded_len(raw.len(), true).unwrap_or(0);
                 let mut uri = String::with_capacity(DATA_URI_PREFIX.len() + encoded_len);
                 uri.push_str(DATA_URI_PREFIX);
@@ -192,44 +165,23 @@ impl StillData {
     }
 }
 
-fn write_base64_chunk(chunk: &[u8], out: &mut [u8], f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    let written = base64::engine::general_purpose::STANDARD
-        .encode_slice(chunk, out)
-        .map_err(|_| fmt::Error)?;
-    let text = std::str::from_utf8(&out[..written]).map_err(|_| fmt::Error)?;
-    f.write_str(text)
-}
-
 impl fmt::Display for StillData {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.0 {
             StillDataRepr::InlineUri(uri) => f.write_str(uri),
-            StillDataRepr::RawPng(bytes) => {
+            StillDataRepr::Png(png) => {
                 f.write_str(DATA_URI_PREFIX)?;
-                let mut encoded = vec![0_u8; BASE64_STREAM_CHUNK / 3 * 4 + 4];
-                for chunk in bytes.chunks(BASE64_STREAM_CHUNK) {
-                    write_base64_chunk(chunk, &mut encoded, f)?;
+                let length = png.length();
+                let mut raw = vec![0_u8; BASE64_STREAM_CHUNK.min(length)];
+                let mut encoded = vec![0_u8; raw.len().div_ceil(3) * 4];
+                for offset in (0..length).step_by(BASE64_STREAM_CHUNK) {
+                    let chunk = &mut raw[..BASE64_STREAM_CHUNK.min(length - offset)];
+                    png.read_at(offset, chunk).map_err(|_| fmt::Error)?;
+                    let written = base64::engine::general_purpose::STANDARD
+                        .encode_slice(chunk, &mut encoded)
+                        .map_err(|_| fmt::Error)?;
+                    f.write_str(std::str::from_utf8(&encoded[..written]).map_err(|_| fmt::Error)?)?;
                 }
-                Ok(())
-            }
-            StillDataRepr::SpilledPng { file, offset, len } => {
-                f.write_str(DATA_URI_PREFIX)?;
-                let mut remaining = usize::try_from(*len).map_err(|_| fmt::Error)?;
-                let mut pos = *offset;
-                let mut raw = vec![0_u8; BASE64_STREAM_CHUNK.min(remaining)];
-                let mut encoded = vec![0_u8; raw.len().div_ceil(3) * 4 + 4];
-                let mut guard = file
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                guard.seek(SeekFrom::Start(pos)).map_err(|_| fmt::Error)?;
-                while remaining > 0 {
-                    let take = remaining.min(raw.len());
-                    guard.read_exact(&mut raw[..take]).map_err(|_| fmt::Error)?;
-                    write_base64_chunk(&raw[..take], &mut encoded, f)?;
-                    pos += u64::try_from(take).map_err(|_| fmt::Error)?;
-                    remaining -= take;
-                }
-                let _ = pos;
                 Ok(())
             }
         }
@@ -514,8 +466,7 @@ impl Report {
     }
 
     /// Like [`Self::html_writer_with_validated_stills`], accepting [`StillData`] values that can
-    /// stream raw or disk-spilled PNG bytes directly to the HTML writer without keeping base64
-    /// strings in memory.
+    /// stream a PNG file directly to the HTML writer without keeping base64 strings in memory.
     ///
     /// # Errors
     ///
@@ -1696,8 +1647,19 @@ mod tests {
     }
 
     #[test]
-    fn still_data_raw_and_spilled_stream_byte_identical_to_validated_uri() {
-        use std::io::Write as _;
+    fn a_still_read_from_a_source_streams_the_same_bytes_as_its_validated_uri() {
+        struct Raw(Vec<u8>);
+
+        impl super::PngSource for Raw {
+            fn length(&self) -> usize {
+                self.0.len()
+            }
+
+            fn read_at(&self, offset: usize, buffer: &mut [u8]) -> std::io::Result<()> {
+                buffer.copy_from_slice(&self.0[offset..offset + buffer.len()]);
+                Ok(())
+            }
+        }
 
         // Large noisy image whose PNG exceeds BASE64_STREAM_CHUNK (48 KiB) to test multi-chunk streaming.
         let width = 320_u32;
@@ -1723,37 +1685,10 @@ mod tests {
             "test PNG should exceed one streaming chunk"
         );
 
-        let from_raw = super::StillData::from_png_bytes(Arc::from(raw_png.as_slice()));
-        assert_eq!(from_raw.to_string(), expected.as_str());
+        let still = super::StillData::from_png_source(Arc::new(Raw(raw_png)));
+        assert_eq!(still.to_string(), expected.as_str());
         assert_eq!(
-            from_raw.to_validated_uri().expect("raw to uri").as_str(),
-            expected.as_str()
-        );
-
-        let dir = std::env::temp_dir().join("seizurecheck-report-still-data-test");
-        std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = dir.join("spill.bin");
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(true)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .expect("open spill test file");
-        let prefix = b"HEADER_BYTES_17!!";
-        file.write_all(prefix).expect("write prefix");
-        let offset = u64::try_from(prefix.len()).expect("offset fits");
-        file.write_all(&raw_png).expect("write png");
-        let _ = std::fs::remove_file(&path);
-
-        let spilled = super::StillData::from_png_file(
-            Arc::new(std::sync::Mutex::new(file)),
-            offset,
-            u32::try_from(raw_png.len()).expect("len fits u32"),
-        );
-        assert_eq!(spilled.to_string(), expected.as_str());
-        assert_eq!(
-            spilled.to_validated_uri().expect("spilled to uri").as_str(),
+            still.to_validated_uri().expect("the file is read").as_str(),
             expected.as_str()
         );
     }
