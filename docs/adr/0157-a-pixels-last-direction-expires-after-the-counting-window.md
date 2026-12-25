@@ -23,6 +23,12 @@ every rule set but the Trace Center 2024 proposal now reads a time range from th
 because a turning point can lie any time before the range. The margins before a range below hold
 only when the proposal is checked alone.
 
+Narrowed by [ADR 0269](0269-retain-observed-turns-only-while-their-support-corresponds.md) and
+[ADR 0274](0274-read-motion-evidence-in-its-observation-frame.md): a pattern rule needs its time on
+screen plus one second before a range, not 0.5 s, because a turn of a pattern's motion can count for
+up to one second after the frame that shows it. Under the notes above, every rule set with a pattern
+rule reads from the start of the file, so this margin no longer decides where a check starts.
+
 ## Context and Problem Statement
 
 [ADR 0044](0044-count-runs-of-transitions-in-a-half-open-second.md) counts runs: consecutive

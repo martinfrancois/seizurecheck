@@ -319,7 +319,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157
-- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures, narrowed by ADR 0173, ADR 0449, ADR 0235 and ADR 0325
+- [ADR 0157](adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md): a pixel's last direction expires after the counting window, so a run ends after a second without a transition and a time range reports the whole file's flash failures, narrowed by ADR 0173, ADR 0449, ADR 0235, ADR 0325, ADR 0269 and ADR 0274
 - [ADR 0449](adr/0449-the-leading-edge-allowance-is-read-leniently-in-either-direction.md): the leading-edge
   allowance of ITU-R and Ofcom is read leniently in either direction, at 334 ms and 360 ms measured
   on the frames' times, and Ofcom's 9 frames of the video answer for the measure alone
