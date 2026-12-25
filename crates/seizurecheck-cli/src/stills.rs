@@ -8,10 +8,8 @@
 //! `docs/adr/0108-still-frames-come-from-a-second-pass-over-the-file.md`.
 
 use std::collections::{BTreeMap, HashSet};
-use std::fs::File;
-use std::io::{Seek as _, SeekFrom, Write as _};
 use std::num::{NonZeroU32, NonZeroUsize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -25,6 +23,7 @@ use seizurecheck_report::{StillData, StillImage, Time, ValidatedPngDataUri, Wind
 
 use crate::no_verdict::NoVerdict;
 use crate::steps::Progress;
+use crate::waiting::WaitingPictures;
 
 /// The widest a still frame is.
 const MAX_WIDTH: u32 = 960;
@@ -34,76 +33,6 @@ const BACKGROUND_WORKERS: usize = 4;
 
 /// Bounded queue depth for in-flight `Arc<Frame>` jobs handed to background thumbnail workers.
 const BACKGROUND_QUEUE: usize = 16;
-
-/// Append-only anonymous spill file holding raw PNG bytes for still frames on disk so large HTML
-/// reports (thousands of stills) keep only 32-byte file-slice handles in RAM.
-#[derive(Clone, Default)]
-struct SpillStore {
-    inner: Option<Arc<SpillInner>>,
-}
-
-struct SpillInner {
-    file: Arc<Mutex<File>>,
-    next_offset: Mutex<u64>,
-}
-
-impl SpillStore {
-    /// Creates an anonymous spill file in `preferred_dir` (usually the HTML report's directory,
-    /// avoiding RAM-backed `tmpfs` `/tmp`), falling back to `/var/tmp` on Unix and then
-    /// `std::env::temp_dir()`. Returns an empty store (in-memory raw PNG fallback) if no writable
-    /// temporary file can be created.
-    fn open(preferred_dir: Option<&Path>) -> Self {
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        if let Some(dir) = preferred_dir {
-            candidates.push(dir.to_path_buf());
-        }
-        #[cfg(unix)]
-        {
-            candidates.push(PathBuf::from("/var/tmp"));
-        }
-        candidates.push(std::env::temp_dir());
-        for dir in candidates {
-            if let Ok(file) = tempfile::tempfile_in(&dir) {
-                return Self {
-                    inner: Some(Arc::new(SpillInner {
-                        file: Arc::new(Mutex::new(file)),
-                        next_offset: Mutex::new(0),
-                    })),
-                };
-            }
-        }
-        Self { inner: None }
-    }
-
-    fn is_disk_backed(&self) -> bool {
-        self.inner.is_some()
-    }
-
-    /// Stores `png_bytes` in the spill file when available, falling back to an in-memory raw PNG
-    /// slice when no spill file is open or writing fails.
-    fn store(&self, png_bytes: &[u8]) -> StillData {
-        if let Some(inner) = &self.inner
-            && let Ok(len) = u32::try_from(png_bytes.len())
-        {
-            let mut off_guard = inner
-                .next_offset
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let offset = *off_guard;
-            let mut file_guard = inner
-                .file
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if file_guard.seek(SeekFrom::Start(offset)).is_ok()
-                && file_guard.write_all(png_bytes).is_ok()
-            {
-                *off_guard = offset.saturating_add(u64::from(len));
-                return StillData::from_png_file(Arc::clone(&inner.file), offset, len);
-            }
-        }
-        StillData::from_png_bytes(Arc::from(png_bytes))
-    }
-}
 
 /// A still frame the report needs.
 #[derive(Debug, Clone)]
@@ -149,13 +78,14 @@ impl KeptFrame {
 }
 
 /// Reads the file again, with the options of the first reading, and gives a pre-encoded still
-/// frame for each wanted one.
+/// frame for each wanted one, or none when `waiting` gave the pictures up.
 pub(super) fn read_encoded(
     path: &Path,
     options: &Options,
     progress: &dyn Progress,
     expected: Option<PresentationState>,
     wanted: &[Wanted],
+    waiting: WaitingPictures,
     threads: NonZeroUsize,
 ) -> Result<Vec<EncodedStill>, NoVerdict> {
     read_encoded_with_cache(
@@ -164,7 +94,7 @@ pub(super) fn read_encoded(
         progress,
         expected,
         wanted,
-        Pictures::default(),
+        Pictures::new(0, waiting),
         threads,
     )
 }
@@ -223,7 +153,7 @@ type SeekChunkResult = Result<Option<Vec<(u64, StoredStill)>>, NoVerdict>;
 fn drain_picture_queue(
     rx: &Mutex<mpsc::Receiver<PictureJob>>,
     store: &Mutex<PictureStore>,
-    spill: &SpillStore,
+    waiting: &WaitingPictures,
     cancel: &AtomicBool,
     pool: Option<&PlanePool>,
 ) {
@@ -243,7 +173,9 @@ fn drain_picture_queue(
         let timestamp = frame.timestamp();
         let scaled = scaled(&frame);
         recycle_frame(frame, pool);
-        let encoded = encode_stored(&scaled, &mut png_scratch, spill);
+        let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting) else {
+            continue;
+        };
         let mut guard = store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -258,7 +190,7 @@ pub(super) struct PictureCapture {
     seen: Arc<Mutex<HashSet<u64>>>,
     tx: Option<mpsc::SyncSender<PictureJob>>,
     store: Arc<Mutex<PictureStore>>,
-    spill: SpillStore,
+    waiting: WaitingPictures,
     pool: Option<PlanePool>,
 }
 
@@ -284,7 +216,9 @@ impl PictureCapture {
             let scaled = scaled(&frame);
             recycle_frame(frame, self.pool.as_ref());
             let mut png_scratch = Vec::new();
-            let encoded = encode_stored(&scaled, &mut png_scratch, &self.spill);
+            let Some(encoded) = encode_stored(&scaled, &mut png_scratch, &self.waiting) else {
+                return;
+            };
             let mut guard = self
                 .store
                 .lock()
@@ -295,9 +229,9 @@ impl PictureCapture {
 }
 
 /// One pre-encoded PNG thumbnail per source position, produced asynchronously by lightweight
-/// background workers during Pass 1 and spilled to an anonymous temporary file so large reports
-/// keep only compact file-slice handles in RAM. Keeps the source timestamp so the report can
-/// reject a mismatched cache entry and read the frame again.
+/// background workers during Pass 1 and kept in [`WaitingPictures`], outside the memory while the
+/// disk has room. Keeps the source timestamp so the report can reject a mismatched cache entry and
+/// read the frame again.
 pub(super) struct Pictures {
     budget: u64,
     seen: Arc<Mutex<HashSet<u64>>>,
@@ -305,8 +239,7 @@ pub(super) struct Pictures {
     tx: Option<mpsc::SyncSender<PictureJob>>,
     rx: Option<SharedPictureRx>,
     store: Arc<Mutex<PictureStore>>,
-    spill: SpillStore,
-    spill_dir: Option<PathBuf>,
+    waiting: WaitingPictures,
     cancel: Arc<AtomicBool>,
     workers: Vec<thread::JoinHandle<()>>,
     started: bool,
@@ -315,18 +248,9 @@ pub(super) struct Pictures {
     pub(super) map_frame_at: Option<u64>,
 }
 
-impl Default for Pictures {
-    fn default() -> Self {
-        Self::new(0)
-    }
-}
-
 impl Pictures {
-    pub(super) fn new(bytes: u64) -> Self {
-        Self::with_spill_dir(bytes, None)
-    }
-
-    pub(super) fn with_spill_dir(bytes: u64, spill_dir: Option<PathBuf>) -> Self {
+    /// Pictures of up to `bytes` in all, kept in `waiting`.
+    pub(super) fn new(bytes: u64, waiting: WaitingPictures) -> Self {
         Self {
             budget: bytes,
             seen: Arc::new(Mutex::new(HashSet::new())),
@@ -334,14 +258,18 @@ impl Pictures {
             tx: None,
             rx: None,
             store: Arc::new(Mutex::new(PictureStore::new(bytes))),
-            spill: SpillStore::default(),
-            spill_dir,
+            waiting,
             cancel: Arc::new(AtomicBool::new(false)),
             workers: Vec::new(),
             started: false,
             sync_scratch: Vec::new(),
             map_frame_at: None,
         }
+    }
+
+    /// Where the pictures wait for the report.
+    pub(super) fn waiting(&self) -> &WaitingPictures {
+        &self.waiting
     }
 
     pub(super) fn set_plane_pool(&mut self, pool: PlanePool) {
@@ -359,7 +287,7 @@ impl Pictures {
             seen: Arc::clone(&self.seen),
             tx: self.tx.clone(),
             store: Arc::clone(&self.store),
-            spill: self.spill.clone(),
+            waiting: self.waiting.clone(),
             pool: self.pool.clone(),
         })
     }
@@ -369,23 +297,21 @@ impl Pictures {
             return;
         }
         self.started = true;
-        if !self.spill.is_disk_backed() {
-            self.spill = SpillStore::open(self.spill_dir.as_deref());
-        }
+        self.waiting.use_a_file();
         let (tx, rx) = mpsc::sync_channel::<(u64, Arc<Frame>)>(BACKGROUND_QUEUE);
         let rx = Arc::new(Mutex::new(rx));
         let mut workers = Vec::with_capacity(BACKGROUND_WORKERS);
         for _ in 0..BACKGROUND_WORKERS {
             let worker_rx = Arc::clone(&rx);
             let worker_store = Arc::clone(&self.store);
-            let worker_spill = self.spill.clone();
+            let worker_waiting = self.waiting.clone();
             let worker_cancel = Arc::clone(&self.cancel);
             let worker_pool = self.pool.clone();
             if let Ok(handle) = thread::Builder::new().spawn(move || {
                 drain_picture_queue(
                     &worker_rx,
                     &worker_store,
-                    &worker_spill,
+                    &worker_waiting,
                     &worker_cancel,
                     worker_pool.as_ref(),
                 );
@@ -425,7 +351,10 @@ impl Pictures {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
             recycle_frame(frame, self.pool.as_ref());
-            let encoded = encode_stored(&scaled, &mut self.sync_scratch, &self.spill);
+            let Some(encoded) = encode_stored(&scaled, &mut self.sync_scratch, &self.waiting)
+            else {
+                return;
+            };
             let mut guard = self
                 .store
                 .lock()
@@ -460,7 +389,7 @@ impl Pictures {
             drain_picture_queue(
                 &rx,
                 &self.store,
-                &self.spill,
+                &self.waiting,
                 &self.cancel,
                 self.pool.as_ref(),
             );
@@ -472,13 +401,7 @@ impl Pictures {
         }
     }
 
-    fn finish(
-        mut self,
-    ) -> (
-        BTreeMap<u64, (Timestamp, StoredStill)>,
-        SpillStore,
-        Option<PathBuf>,
-    ) {
+    fn finish(mut self) -> (BTreeMap<u64, (Timestamp, StoredStill)>, WaitingPictures) {
         self.finish_background();
         let mut guard = self
             .store
@@ -486,7 +409,7 @@ impl Pictures {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let images = std::mem::take(&mut guard.images);
         drop(guard);
-        (images, self.spill.clone(), self.spill_dir.clone())
+        (images, self.waiting.clone())
     }
 }
 
@@ -508,7 +431,7 @@ fn read_seek_chunk(
     options: &Options,
     presentation: Presentation,
     chunk: &[(u64, Timestamp)],
-    spill: &SpillStore,
+    waiting: &WaitingPictures,
     progress: &dyn Progress,
 ) -> Result<Option<Vec<(u64, StoredStill)>>, NoVerdict> {
     const SEEK_THRESHOLD: u64 = 250;
@@ -527,10 +450,10 @@ fn read_seek_chunk(
                          at a failure than the analysis read",
                     ));
                 }
-                out.push((
-                    target_index,
-                    encode_stored(&scaled(&frame), &mut png_scratch, spill),
-                ));
+                let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) else {
+                    return Ok(Some(out));
+                };
+                out.push((target_index, still));
                 progress.frame();
                 position = target_index + 1;
                 continue;
@@ -557,10 +480,10 @@ fn read_seek_chunk(
                  failure than the analysis read",
             ));
         }
-        out.push((
-            target_index,
-            encode_stored(&scaled(&frame), &mut png_scratch, spill),
-        ));
+        let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) else {
+            return Ok(Some(out));
+        };
+        out.push((target_index, still));
         progress.frame();
         position += 1;
     }
@@ -570,7 +493,7 @@ fn read_seek_chunk(
 fn encode_decoded_missing(
     decoded: Vec<(u64, Frame)>,
     threads: NonZeroUsize,
-    spill: &SpillStore,
+    waiting: &WaitingPictures,
     images: &mut BTreeMap<u64, StoredStill>,
 ) {
     if decoded.is_empty() {
@@ -580,10 +503,9 @@ fn encode_decoded_missing(
     if workers == 1 {
         let mut png_scratch = Vec::new();
         for (index, frame) in decoded {
-            images.insert(
-                index,
-                encode_stored(&scaled(&frame), &mut png_scratch, spill),
-            );
+            if let Some(still) = encode_stored(&scaled(&frame), &mut png_scratch, waiting) {
+                images.insert(index, still);
+            }
         }
         return;
     }
@@ -596,10 +518,9 @@ fn encode_decoded_missing(
             let Some((position, frame)) = decoded.get(idx) else {
                 break;
             };
-            local.push((
-                *position,
-                encode_stored(&scaled(frame), &mut png_scratch, spill),
-            ));
+            if let Some(still) = encode_stored(&scaled(frame), &mut png_scratch, waiting) {
+                local.push((*position, still));
+            }
         }
         local
     };
@@ -641,7 +562,7 @@ pub(super) fn read_encoded_with_cache(
     } else {
         Presentation::StoredPictures
     };
-    let (mut saved_images, mut spill, spill_dir) = saved.finish();
+    let (mut saved_images, waiting) = saved.finish();
     let mut images: BTreeMap<u64, StoredStill> = BTreeMap::new();
     for still in wanted {
         if let Some((timestamp, image)) = saved_images.remove(&still.frame.frame)
@@ -660,8 +581,8 @@ pub(super) fn read_encoded_with_cache(
         }
     }
     if let Some((&last, _)) = missing.last_key_value() {
-        if !spill.is_disk_backed() && missing.len() >= 8 {
-            spill = SpillStore::open(spill_dir.as_deref());
+        if missing.len() >= 8 {
+            waiting.use_a_file();
         }
         if expected.is_none() {
             progress.pass(
@@ -677,7 +598,7 @@ pub(super) fn read_encoded_with_cache(
                 let chunk_len = missing_list.len().div_ceil(workers);
                 let mut worker_options = options.clone();
                 worker_options.decode_threads = 2.min(options.decode_threads.max(1));
-                let spill_ref = &spill;
+                let waiting_ref = &waiting;
                 let results: Vec<SeekChunkResult> = thread::scope(|scope| {
                     let handles: Vec<_> = missing_list
                         .chunks(chunk_len)
@@ -689,7 +610,7 @@ pub(super) fn read_encoded_with_cache(
                                     opts,
                                     presentation,
                                     chunk,
-                                    spill_ref,
+                                    waiting_ref,
                                     progress,
                                 )
                             })
@@ -717,8 +638,14 @@ pub(super) fn read_encoded_with_cache(
                     }
                 }
             } else {
-                match read_seek_chunk(path, options, presentation, &missing_list, &spill, progress)?
-                {
+                match read_seek_chunk(
+                    path,
+                    options,
+                    presentation,
+                    &missing_list,
+                    &waiting,
+                    progress,
+                )? {
                     Some(entries) => {
                         for (pos, encoded) in entries {
                             images.entry(pos).or_insert(encoded);
@@ -735,7 +662,7 @@ pub(super) fn read_encoded_with_cache(
                     .map_err(|error| NoVerdict::unfinished(path, error))?;
                 let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
                 for index in 0..=last {
-                    let Some(frame) = video.next() else {
+                    let Some(frame) = video.next().filter(|_| !waiting.gave_up()) else {
                         break;
                     };
                     let frame = frame.map_err(|error| NoVerdict::unfinished(path, error))?;
@@ -754,7 +681,7 @@ pub(super) fn read_encoded_with_cache(
                                 encode_decoded_missing(
                                     std::mem::take(&mut decoded),
                                     threads,
-                                    &spill,
+                                    &waiting,
                                     &mut images,
                                 );
                             }
@@ -762,7 +689,7 @@ pub(super) fn read_encoded_with_cache(
                     }
                 }
                 if !decoded.is_empty() {
-                    encode_decoded_missing(decoded, threads, &spill, &mut images);
+                    encode_decoded_missing(decoded, threads, &waiting, &mut images);
                 }
             }
         } else {
@@ -771,7 +698,7 @@ pub(super) fn read_encoded_with_cache(
                 .map_err(|error| NoVerdict::unfinished(path, error))?;
             let mut decoded = Vec::with_capacity(SEQUENTIAL_ENCODE_BATCH);
             for index in 0..=last {
-                let Some(frame) = video.next() else {
+                let Some(frame) = video.next().filter(|_| !waiting.gave_up()) else {
                     break;
                 };
                 let frame = frame.map_err(|error| NoVerdict::unfinished(path, error))?;
@@ -792,16 +719,19 @@ pub(super) fn read_encoded_with_cache(
                         encode_decoded_missing(
                             std::mem::take(&mut decoded),
                             threads,
-                            &spill,
+                            &waiting,
                             &mut images,
                         );
                     }
                 }
             }
             if !decoded.is_empty() {
-                encode_decoded_missing(decoded, threads, &spill, &mut images);
+                encode_decoded_missing(decoded, threads, &waiting, &mut images);
             }
         }
+    }
+    if waiting.gave_up() {
+        return Ok(Vec::new());
     }
     wanted
         .iter()
@@ -848,7 +778,7 @@ pub(super) fn encode_scaled(scaled: &Scaled, png_scratch: &mut Vec<u8>) -> Encod
     EncodedScaled { data_uri }
 }
 
-/// A scaled frame stored as raw PNG bytes (spilled to disk when available) for low-RAM streaming.
+/// A scaled frame as a PNG file that waits for the report.
 #[derive(Debug, Clone)]
 struct StoredStill {
     width: NonZeroU32,
@@ -858,17 +788,22 @@ struct StoredStill {
     data: StillData,
 }
 
-fn encode_stored(scaled: &Scaled, png_scratch: &mut Vec<u8>, spill: &SpillStore) -> StoredStill {
+/// The frame as a PNG file in `waiting`, or `None` when the pictures were given up.
+fn encode_stored(
+    scaled: &Scaled,
+    png_scratch: &mut Vec<u8>,
+    waiting: &WaitingPictures,
+) -> Option<StoredStill> {
     scaled.image.encode_png_into(png_scratch);
     let stored_bytes = u64::try_from(png_scratch.len()).unwrap_or(u64::MAX);
-    let data = spill.store(png_scratch);
-    StoredStill {
+    let data = waiting.keep(png_scratch)?;
+    Some(StoredStill {
         width: scaled.image.width,
         height: scaled.image.height,
         factor: scaled.factor,
         stored_bytes,
         data,
-    }
+    })
 }
 
 /// The frame as 8-bit R'G'B', each block of `factor` by `factor` pixels averaged into one, with
@@ -1014,6 +949,7 @@ pub(super) fn outline_for(
 #[cfg(test)]
 mod tests {
     use super::EightBits;
+    use crate::waiting::WaitingPictures;
     use seizurecheck_core::colour::Range;
     use seizurecheck_core::frame::BitDepth;
 
@@ -1064,7 +1000,7 @@ mod tests {
         }
         assert!(frames.len() >= 2, "fixture must have multiple frames");
 
-        let mut pictures = super::Pictures::new(1 << 24);
+        let mut pictures = super::Pictures::new(1 << 24, WaitingPictures::default());
         let handle = Arc::new(pictures.capture_handle().expect("cache enabled"));
         thread::scope(|scope| {
             for _ in 0..4 {
@@ -1130,6 +1066,7 @@ mod tests {
             &crate::steps::Silent,
             None,
             &wanted,
+            WaitingPictures::default(),
             threads,
         )
         .expect("uncached seek-chunk read succeeds");
@@ -1183,7 +1120,7 @@ mod tests {
         };
 
         // 1. Calling `finish_and_check_all` immediately joins in-flight background workers.
-        let mut pics = super::Pictures::new(16 << 20);
+        let mut pics = super::Pictures::new(16 << 20, WaitingPictures::default());
         pics.capture_arc(0, Arc::clone(&frames[0]));
         pics.capture_arc(1, Arc::clone(&frames[1]));
         assert!(pics.finish_and_check_all(&[make_wanted(0), make_wanted(1)]));
@@ -1192,7 +1129,7 @@ mod tests {
         // 2. When an unrelated still was evicted (so `store.images.len() < seen.len()`),
         //    `finish_and_check_all` still returns `true` for retained wanted stills and `false`
         //    if any wanted still is missing.
-        let mut pics_evict = super::Pictures::new(16 << 20);
+        let mut pics_evict = super::Pictures::new(16 << 20, WaitingPictures::default());
         pics_evict.capture_arc(0, Arc::clone(&frames[0]));
         pics_evict.capture_arc(1, Arc::clone(&frames[1]));
         pics_evict.finish_background();
@@ -1217,7 +1154,7 @@ mod tests {
     }
 
     #[test]
-    fn pictures_with_spill_dir_stores_pngs_on_disk_and_streams_identical_data_uri() {
+    fn pictures_wait_in_a_file_and_stream_the_same_data_uri() {
         use std::path::PathBuf;
         use std::sync::Arc;
 
@@ -1250,9 +1187,9 @@ mod tests {
             },
         }];
 
-        let spill_dir = tempfile::tempdir().expect("spill dir");
-        let mut pics =
-            super::Pictures::with_spill_dir(16 << 20, Some(spill_dir.path().to_path_buf()));
+        let folder = tempfile::tempdir().expect("a folder");
+        let waiting = WaitingPictures::beside(Some(folder.path().to_path_buf()));
+        let mut pics = super::Pictures::new(16 << 20, waiting.clone());
         pics.capture_arc(0, Arc::clone(&frame));
         assert!(pics.finish_and_check_all(&wanted));
         let encoded = super::read_encoded_with_cache(
@@ -1267,8 +1204,8 @@ mod tests {
         .expect("cached read");
         assert_eq!(encoded.len(), 1);
         assert!(
-            encoded[0].data.is_spilled(),
-            "stills must spill to disk when a writable spill directory is provided"
+            waiting.has_a_file(),
+            "the pictures must wait in a file when a folder takes one"
         );
         let expected_uri = super::encode_scaled(&super::scaled(&frame), &mut Vec::new()).data_uri;
         assert_eq!(encoded[0].data.to_string(), expected_uri.as_str());
@@ -1276,7 +1213,7 @@ mod tests {
             encoded[0]
                 .data
                 .to_validated_uri()
-                .expect("spilled URI")
+                .expect("the picture is read")
                 .as_str(),
             expected_uri.as_str()
         );

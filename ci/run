@@ -74,6 +74,10 @@ if [ -n "${SEIZURECHECK_BWDIF_OUTPUT:-}" ]; then
   bwdif_output=(--volume "$SEIZURECHECK_BWDIF_OUTPUT:/bwdif-output:ro,z" --env SEIZURECHECK_BWDIF_OUTPUT=/bwdif-output)
 fi
 
+# A small file system in memory, for the test that checks a video on a full disk
+# (crates/seizurecheck-cli/tests/full_disk.rs).
+small_disk=(--tmpfs "/small-disk:size=16m,mode=1777" --env SEIZURECHECK_SMALL_DISK=/small-disk)
+
 # ci/in-container.sh runs the command and, when a single command fails in a checkout whose FFmpeg
 # libraries were never fetched, says how to fetch them.
 # SOURCE_DATE_EPOCH, when set, is the time `cargo xtask dist` gives every file of a release
@@ -92,6 +96,7 @@ fi
 exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broadcasts[@]}"} \
   ${footage[@]+"${footage[@]}"} \
   ${bwdif_output[@]+"${bwdif_output[@]}"} \
+  "${small_disk[@]}" \
   --volume "$repo_root:/work:z" \
   --volume seizurecheck-ci-cargo:/var/cache/seizurecheck/cargo \
   --volume "$target_volume:/var/cache/seizurecheck/target" \

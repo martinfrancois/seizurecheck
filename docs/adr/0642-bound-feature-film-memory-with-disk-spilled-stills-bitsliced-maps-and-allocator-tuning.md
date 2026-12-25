@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Bound feature-film memory with disk-spilled stills, bit-sliced flash maps, shared replay pools and allocator tuning
 
+Narrowed by [ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md): when the disk has no
+room for the pictures and the reports, the pictures go into memory, and all of them wait in one
+file.
+
 ## Context and Problem Statement
 
 After the version 0.6.0 report and flash-map additions, checking the full two-hour 1080p *Dominion*
