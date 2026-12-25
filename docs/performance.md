@@ -340,6 +340,37 @@ and 132,015,644 B HTML SHA-256 `34f907b3dc86e36a0be11fe720f9650b47dbd6507bdec15e
 | Wave 2 (+ shared replay pool, no replay `lum_q` spares, tightened `batch_cap`) | 5.49 GiB (`5,757,756` KiB) | 4.54 GiB | 1.58 GiB | 28.23 s | 438.3 s |
 | Wave 3 (+ glibc `mallopt` 1 MiB mmap threshold + pre-window flash release) | 4.97 GiB (`5,216,228` KiB) | 3.43 GiB | 0.75 GiB | 29.13 s | 435.7 s |
 
+#### Full Dominion at version 0.7.0
+
+The code of version 0.7.0 on the whole film, measured on 2026-12-25 with 24 threads, both reports, no
+`--memory`, and no other job on the machine. The musl build is the archive for Linux x86-64 that users
+download, made with `cargo xtask dist` from `f0c582ac`. The glibc build
+(`x86_64-unknown-linux-gnu`, release) was made in the CI container from `d8fd9e0e`, the same program code
+([ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md)):
+
+| Build and rule sets | Elapsed through report writing | Frames/s | CPU time | Effective cores | Peak RSS | Exit code |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| glibc, Ofcom Annex 1 (`--rule-set ofcom`) | 16m01.54s (961.54 s) | 187.2 | 13,219.5 core-s | 13.7 | 5.39 GiB | 1 |
+| glibc, all six rule sets | 18m33.38s (1,113.38 s) | 161.7 | 21,290.6 core-s | 19.1 | 9.15 GiB | 1 |
+| musl, Ofcom Annex 1 (`--rule-set ofcom`) | 16m24.18s (984.18 s) | 182.9 | 13,390.8 core-s | 13.6 | 4.90 GiB | 1 |
+| musl, all six rule sets | 20m12.12s (1,212.12 s) | 148.5 | 22,288.5 core-s | 18.4 | 7.28 GiB | 1 |
+
+Both builds are over the 15 minutes of
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) for both rule set
+choices. The archive takes 2% longer than the glibc build under Ofcom and 9% longer under all six, and needs
+less memory. The JSON reports of the two builds are the same byte for byte.
+
+With glibc, all six take 12% less time than the 21m00.64s of version 0.6.0 with the memory reduction above, and
+7% less CPU time. The JSON report is the same as that of version 0.6.0 except for `tool_version`.
+
+The pinned baseline `6643b6bf` (glibc) ran again on the same day under Ofcom: 12m32.15s, 11,418.4 core-s,
+15.2 effective cores and a peak RSS of 12.04 GiB. Against that, version 0.7.0 with glibc takes 28% longer and 16% more CPU
+time. The operating system of the machine was installed anew after the runs of 2026-12-17 at the top of this
+section, which costs 4% of time and no CPU time. The rest is the program.
+[Issue 861](https://github.com/martinfrancois/seizurecheck/issues/861) is about winning the time back, and
+[issue 1010](https://github.com/martinfrancois/seizurecheck/issues/1010) about the speed check in CI, which didn't
+show the loss.
+
 ### Reproducing the full Dominion measurements
 
 To reproduce the 1080p *Dominion* timings anchored at
@@ -414,9 +445,8 @@ and verify byte-identical reports on a Linux machine:
 [Itochu's HD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/03/6972/)
 measured about 15 minutes for HardingFPA Desktop 6.2.1 to check one hour of HD ProRes 422
 under Ofcom on a Xeon E5-1620 v3. That rate would give 30 minutes for two hours. The test
-doesn't give an exact frame rate or raster. *Dominion* uses H.264 and the machine here is
-different. [Issue 694](https://github.com/martinfrancois/seizurecheck/issues/694) tracks
-a comparable ProRes test.
+doesn't give an exact frame rate or raster, and the machine here is different. The next section
+has an hour of ProRes on this machine.
 
 In [Itochu's separate UHD test](https://itochu-cable-systems.jp/esb/category/useful/cambridge-research-systems/hfpa-desktop/2024/01/6946/),
 one hour of 59.94p video took 38 minutes in SDR and 78 minutes in HDR on a Xeon W-2133.
@@ -428,6 +458,61 @@ On 6,512 frames from *Dominion*, one experimental build took 74.430 s for all si
 42.094 s for Ofcom alone. The extra rules added 77% on these excerpts. The sample covers
 the first 100 seconds, 100 seconds starting at second 1,000 and 60 seconds starting at
 second 700. Scene mix and the amount of detailed pattern analysis affect the ratio.
+
+### One hour of HD ProRes
+
+[Issue 694](https://github.com/martinfrancois/seizurecheck/issues/694) aims at 15 minutes for one
+hour of HD ProRes 422 under Ofcom. Measured on 2026-12-25 on the Intel Core Ultra 9 285, with
+24 threads, both reports written, and no other job on the machine. The programs are builds for glibc, made in
+the CI container, not the musl build of the release archives:
+
+| Program | Rule sets | Elapsed | Frames/s | CPU time | Effective cores | Peak RSS |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `4eb6cd07`, one decoder thread | Ofcom | 23m51.70s | 62.9 | 14,029.7 core-s | 9.8 | 2.57 GiB |
+| The same with [#992](https://github.com/martinfrancois/seizurecheck/pull/992), several decoder threads | Ofcom | 15m05.02s | 99.4 | 15,942.1 core-s | 17.6 | 2.73 GiB |
+| `d8fd9e0e`, version 0.7.0 | Ofcom | 14m52.19s | 100.9 | 15,645.0 core-s | 17.5 | 2.61 GiB |
+| `4eb6cd07` with #992 | All six | 36m53.48s | 40.7 | 39,118.6 core-s | 17.7 | 6.49 GiB |
+
+* **Ofcom alone:** decoding on several threads takes 37% off the time, for 14% more CPU time. Version 0.7.0
+  is just under 15 minutes on this file, but a real hour takes longer, as calculated below.
+* **All six:** the hour takes about 37 minutes, 2.4 times as long as Ofcom alone. Decoding on several
+  threads hardly helps here, because the analysis sets the pace. The minute below shows it.
+
+Each program ran the hour once. How much a run varies comes from one minute of the same film, three
+runs for each program in turning order, as median and range:
+
+| Rule sets | `4eb6cd07` | With #992 | Difference of the medians |
+| --- | ---: | ---: | ---: |
+| Ofcom | 21.19 s (21.10 to 21.72) | 14.22 s (14.15 to 14.31) | -32.9% |
+| All six | 35.61 s (35.55 to 36.18) | 33.99 s (33.84 to 35.29) | -4.5% |
+
+The JSON and HTML reports of the two programs are the same byte for byte in all six pairs of the
+minute and for the hour under Ofcom. Version 0.7.0 gives the same two reports for the hour as well. The
+hour under all six rule sets ran only with #992, because the minute shows so little difference between
+the programs.
+
+**The files.** Both are ProRes 422 standard, 1920 by 1080, 25 frames a second, progressive, 10-bit 4:2:2
+(`yuv422p10le`), BT.709, with a time base of 1/12800, converted from the 1080p copy of *Dominion* with
+`ffmpeg -c:v prores_ks -profile:v standard`. The minute (seconds 1,000 to 1,060 of the film) has
+1,500 frames and 875,321,157 bytes, the hour 90,000 frames. The program was given `--memory 6GB` for
+Ofcom and `--memory 20GB` for all six, enough for the parallel pass in both.
+
+**How the hour differs from a real one.** Its file holds ten minutes of the film (seconds 1,000 to 1,600) and
+lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
+
+* The scenes repeat.
+* The program reads the whole file for its fingerprint before the analysis, and once more at the end. The two
+  took about 40 s together here, 0.47 GB/s. By calculation, a file of 55.4 GB adds about 100 s
+  before the analysis, and up to 100 s more at the end, where the second one runs beside the writing of the
+  reports. The hour under Ofcom would then take about 17 to 18 minutes with version 0.7.0.
+  [Issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009) is about this time.
+* From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
+  read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
+
+**Per picture**, ProRes costs more CPU time than the film's own H.264, partly because video above 8 bits misses
+the fast paths of the analysis
+([#984](https://github.com/martinfrancois/seizurecheck/issues/984),
+[#985](https://github.com/martinfrancois/seizurecheck/issues/985)).
 
 ### Checks on the packed implementation
 
