@@ -57,8 +57,14 @@ refuse a stream whose left crop FFmpeg does not apply exactly?
 Chosen option: "Set `AV_CODEC_FLAG_UNALIGNED`, so FFmpeg applies the crop exactly", because it
 gives the picture the stream defines with one flag that FFmpeg reads in one place only.
 
-* Every decoder seizurecheck opens has the flag. In FFmpeg 9.0.2 only `apply_cropping` reads it, so
-  it changes no decoded sample, only where the planes of a cropped frame start.
+* Until [issue 1029](https://github.com/martinfrancois/seizurecheck/issues/1029), every decoder seizurecheck opens
+  had the flag. In FFmpeg 9.0.2 only `apply_cropping` reads it, so it changes no decoded sample, only where the
+  planes of a cropped frame start.
+* Since that issue, seizurecheck turns the crop off in `libavcodec` and calls `av_frame_apply_cropping` itself, with
+  the flag of that function (`AV_FRAME_CROP_UNALIGNED`), as the ffmpeg program does. The frames are the same.
+  seizurecheck sees where each frame is cut out, and reads a video whose crop moves without a seek for the still
+  pictures of the report
+  ([ADR 0613](0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md)).
 * The frames of a stream that crops at the left are narrower than before by the columns FFmpeg
   kept; frames of streams that crop at the top, right or bottom only, or not at all, stay as they
   were. No fixture other than the new one changed its digest.

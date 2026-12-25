@@ -1367,13 +1367,16 @@ The other files flash in the same way and are refused, most of them at their fif
 `h264-interlaced-pictures-before-smaller-ones.h264` flashes too. It holds four progressive pictures, four
 interlaced ones and four smaller progressive ones, and is read.
 
-A seek to the last part of two more files passes over a header, because its key frame does not repeat it. Both are
+A seek to the last part of three more files passes over a header, because its key frame does not repeat it. All are
 read:
 
 - `h264-pixel-shape-in-a-header-that-is-not-repeated.flv` holds four pictures with pixels of 4:3 and eight as
   large with square ones, and flashes from the start.
 - `h264-crop-in-a-header-that-is-not-repeated.flv` holds four pictures of 128 by 96 pixels and 58 that a header
   crops to 64 by 48. The part inside the crop flashes from the 40th picture on, and the part around it stays grey.
+- `h264-moved-crop-in-a-header-that-is-not-repeated.flv` holds the same stored pictures. The header of the first four
+  shows their right half, which stays grey, and the header of the next 58 their left half. Every frame has 64 by 96
+  pixels.
 
 Fifteen transport streams hold interlaced H.264, all but two at 25 frames per second, whose fields change 50 times
 a second:
