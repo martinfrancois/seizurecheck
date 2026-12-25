@@ -49,12 +49,13 @@ itself has no `film_speed`, and its two other examples print no digest.
 
 The baseline keeps its own picture generator. The head's is no longer copied.
 
-The digests now carry more weight. Before, both sides ran one source. Now each side has its own, and the
-comparison ends with an error when a digest differs or is missing. The digest covers the pictures, not
-the settings of the analysis, such as the length of a queue.
+The digests now carry more weight. Before, both sides ran one source. Now each side has its own,
+and the comparison ends with an error when a digest differs or is missing. The digest covers the
+pictures, not the settings of the analysis, such as the length of a queue.
 
-Any other commit given with `--base`, or as the input `base` of the workflow, is measured with its own
-examples.
+Any other commit given with `--base`, or as the input `base` of the workflow, is measured with its
+own examples. `--base` knows the pinned commit by any name. The workflow knows it by its full hash,
+because it chooses the programs before it checks out the baseline.
 
 ### Consequences
 

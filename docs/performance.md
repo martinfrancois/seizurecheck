@@ -98,13 +98,14 @@ After one untimed warmup pass on `film_speed`, each measurement runs 3 complete 
 (`base`, `head`, `head`, `base` per block) on the same machine and takes the median block ratio
 `(head₁ + head₂) / (base₁ + base₂)`, cancelling systematic first-slot or second-slot order bias. Any
 measurement that exceeds its budget after 3 blocks automatically runs 2 additional complete ABBA
-confirmation blocks (5 balanced blocks total) before failing. Both local and hosted comparisons measure the
-baseline with the examples of the commit that `programs` names in `docs/performance-baseline.toml`,
-which were written for its interface, and the head with its own. They end with an error when the
-SHA3-256 digests of the pictures differ
-([ADR 0604](adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)). Microbenchmark thread counts (`1 and 4`) are capped by the machine's
-available processors; `film_speed` always runs on at least 4 threads so `ParallelAnalyzer`'s
-bounded and parallel replay fast path stays active.
+confirmation blocks (5 balanced blocks total) before failing. Both local and hosted comparisons
+measure the baseline with the examples of the commit that `programs` names in
+`docs/performance-baseline.toml`, which were written for its interface, and the head with its own.
+They end with an error when the SHA3-256 digests of the pictures differ
+([ADR 0604](adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)).
+Microbenchmark thread counts (`1 and 4`) are capped by the machine's available processors;
+`film_speed` always runs on at least 4 threads so `ParallelAnalyzer`'s bounded and parallel replay
+fast path stays active.
 
 | Example | What it analyses | Threads | Frames | Slowdown limit |
 | --- | --- | ---: | ---: | ---: |
