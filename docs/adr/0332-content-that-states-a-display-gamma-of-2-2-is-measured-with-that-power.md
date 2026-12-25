@@ -135,10 +135,11 @@ display shows at 23.8 cd/m2.
   Trace, 51 under NHK/JBA) before this record and does not count them now, so a flash that
   rests on them can pass.
 * Bad, because FFmpeg gives code 4 to every `gAMA` value from 45,356 to 45,554, which state
-  exponents from 2.1952 to 2.2048, and seizurecheck measures all of them with 2.2. At the two
-  ends of that range, 14 and 2 pairs count at the stated exponent and not at 2.2.
-  [Issue 505](https://github.com/martinfrancois/seizurecheck/issues/505) tracks it, and
-  `a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2` in
+  exponents from 2.1952 to 2.2048, and seizurecheck measured all of them with 2.2. At the two
+  ends of that range, 14 and 2 pairs count at the stated exponent and not at 2.2. Since
+  [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md)
+  each is measured with the exponent it states, and
+  `a_gama_value_beside_1_over_2_2_is_measured_with_the_exponent_it_states` in
   `crates/seizurecheck-cli/tests/reports.rs` pins one such pair.
 * Neutral, because the report of a file tagged code 5 still names its transfer function
   `bt709`, the name of the SDR video group.

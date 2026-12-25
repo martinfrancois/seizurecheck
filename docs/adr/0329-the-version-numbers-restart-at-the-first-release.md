@@ -69,9 +69,10 @@ analysis version and its report digest change.
 
 ### Confirmation
 
-The test `the_rule_sets_pin_their_analysis_versions` pins analysis version 1 for every rule set,
-the report tests pin `schema_version` 1.0, and `xtask/src/results.rs` writes format 1. The recorded
-real-footage results hold analysis version 1 for every rule set.
+Until the first release the test `the_rule_sets_pin_their_analysis_versions` pinned analysis version
+1 for every rule set, the report tests `schema_version` 1.0, and `xtask/src/results.rs` wrote format 1.
+The recorded real-footage results held analysis version 1 for every rule set. Since then the same
+places hold the numbers of the current version.
 
 ## Pros and Cons of the Options
 
