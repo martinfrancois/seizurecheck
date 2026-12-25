@@ -86,8 +86,9 @@ pub use colour::ColourTags;
 pub use composition_playlist::Package;
 pub use error::{ColourProperty, DecodeError, Position, TimestampProblem};
 pub use info::{
-    Crop, DroppedPictures, EmptyFrameSlots, EnlargedFrames, LeadingPictures, Notes, PlacedFrames,
-    PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo, ZeroStuffing,
+    AvcIntraSet, Crop, DroppedPictures, EmptyFrameSlots, EnlargedFrames, LeadingPictures, Notes,
+    PlacedFrames, PlayCount, Rational, StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,
+    ZeroStuffing,
 };
 pub use orientation::{DisplayMatrix, Orientation};
 pub use picture::Backdrop;

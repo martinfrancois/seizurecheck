@@ -81,8 +81,8 @@ This changes how files are measured, so the analysis version of all six rule set
 * Bad, because the report says that the stream carries no parameter sets where a tool moved a set of a
   camera into the configuration record alone and that set is byte for byte one of FFmpeg's table. The
   narrow range is right there too.
-* Neutral, because a stream whose own sets state the full range keeps it. That is
-  [issue 865](https://github.com/martinfrancois/seizurecheck/issues/865).
+* Neutral, because this says nothing about a stream whose own sets state the full range.
+  [ADR 0506](0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md) decides that.
 
 ### Confirmation
 

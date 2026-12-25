@@ -3226,6 +3226,38 @@ done
 log unproven-avc-intra-50-without-parameter-sets-copied.mp4
 ff -i "$media/avc-intra-50-without-parameter-sets.mov" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/unproven-avc-intra-50-without-parameter-sets-copied.mp4"
+# AVC-Intra whose own sets state the full range, as those of camera recordings do. In a MOV file its
+# sample entry names the format. In MXF the label of the coding does, which FFmpeg's writer gives only
+# to frames of the size the class fixes. So the label of the copies is written over, from that of the
+# High 10 Intra profile to that of class 50 of SMPTE RP 2027 at 720 lines and 50 frames per second.
+# Their containers state no range, the narrow range and the full range. One file keeps the label of
+# the profile, which other H.264 has too.
+full_range=(-c copy -bsf:v "filter_units=remove_types=12,h264_metadata=video_full_range_flag=1"
+  -map_metadata -1 -fflags +bitexact)
+log avc-intra-50-full-range.mov
+ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" \
+  "$media/avc-intra-50-full-range.mov"
+log h264-high-10-intra-full-range.mxf
+ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" -f mxf \
+  "$media/h264-high-10-intra-full-range.mxf"
+for copy in \
+  "unspecified avc-intra-50-full-range.mxf" \
+  "tv avc-intra-50-full-range-in-a-narrow-range-container.mxf" \
+  "pc unproven-avc-intra-50-full-range-in-a-full-range-container.mxf"; do
+  read -r range name <<<"$copy"
+  log "$name"
+  ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" -color_range "$range" \
+    -f mxf "$media/$name"
+  label=$(offsets_of "$media/$name" "06 0e 2b 34 04 01 01 0a 04 01 02 02 01 32 20 01")
+  for at in $label; do
+    written_over "$name" "$((at + 14))" '\x21\x09'
+  done
+done
+# The set of FFmpeg's table, which camera recordings carry too, before each frame of a stream in a
+# container that names neither the format nor a colour.
+log avc-intra-50-with-the-set-of-the-table.ts
+ff -i "$media/avc-intra-50-without-parameter-sets.mov" -c copy -bsf:v dump_extra=freq=all \
+  -map_metadata -1 -fflags +bitexact "$media/avc-intra-50-with-the-set-of-the-table.ts"
 # The first frame of the stream without its parameter sets, then the whole stream: FFmpeg
 # decodes the first of the four frames with the made-up sets, and the second brings the stream's
 # own. While the ffmpeg program looks for the size of the joined stream it reports that the

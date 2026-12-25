@@ -44,8 +44,8 @@ use crate::colour::{Tag, Tags};
 use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
-use crate::h264::FrameNumbers;
-use crate::info::{Crop, LeadingPictures, Rational, ZeroStuffing};
+use crate::h264::{FirstSet, FrameNumbers};
+use crate::info::{AvcIntraSet, Crop, LeadingPictures, Rational, ZeroStuffing};
 use crate::mjpeg::RangeComments;
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
@@ -324,6 +324,9 @@ pub(crate) struct StreamFacts {
     /// What the JP2 header of a JPEG 2000 track outside MXF names, such as the one in the sample
     /// description of a MOV or MP4 file.
     pub(crate) jp2_header: Option<jp2_header::Stated>,
+    /// Whether the container names the coding of the stream as AVC-Intra: the sample entry of a
+    /// MOV or MP4 file, or the label in an MXF file.
+    pub(crate) names_avc_intra: bool,
 }
 
 /// What FFmpeg says about one decoded frame.
@@ -450,6 +453,18 @@ fn extradata(parameters: &codec::Parameters) -> Vec<u8> {
 fn codec_tag(parameters: &codec::Parameters) -> u32 {
     // SAFETY: the parameters are valid while `parameters` lives.
     unsafe { (*parameters.as_ptr()).codec_tag }
+}
+
+/// The sample entries of AVC-Intra in a MOV file, which FFmpeg makes a configuration for where they
+/// hold none (`TAG_IS_AVCI` in `libavformat/isom.h`). That list has `aivx` too, which is XAVC.
+const AVC_INTRA_ENTRIES: [&[u8; 4]; 13] = [
+    b"ai5p", b"ai5q", b"ai52", b"ai53", b"ai55", b"ai56", b"ai1p", b"ai1q", b"ai12", b"ai13",
+    b"ai15", b"ai16", b"AVin",
+];
+
+/// Whether a codec tag is the sample entry of AVC-Intra.
+fn is_avc_intra_entry(tag: u32) -> bool {
+    AVC_INTRA_ENTRIES.contains(&&tag.to_le_bytes())
 }
 
 /// The decoder configuration a packet brings along to replace the one of its stream. FLV and
@@ -1444,6 +1459,7 @@ impl Source {
                 facts.described = with_mxf(path, picture_descriptor::described)
                     .map_err(OpenFault::from)?
                     .map(|described| with_matrix(described, matrix));
+                facts.names_avc_intra |= facts.described.is_some_and(|said| said.avc_intra);
             }
             if let Some((start, size)) = packet_beyond(&stream, length) {
                 return Err(OpenFault::Stopped(Fault {
@@ -1948,10 +1964,22 @@ impl Source {
         }
     }
 
-    /// Whether FFmpeg decodes the first picture of an H.264 stream with a sequence parameter set
-    /// it made up, so the colour tags it gives the picture are not the file's.
-    pub(crate) fn starts_with_a_made_up_set(&self) -> bool {
-        matches!(&self.packet_rule, PacketRule::H264(numbers) if numbers.starts_with_a_made_up_set())
+    /// The sequence parameter set FFmpeg decodes the first picture of an AVC-Intra stream with,
+    /// where it states the full range, which is not taken for that of the picture. The stream is
+    /// AVC-Intra where FFmpeg made the set up, the container names the format, or the set is one
+    /// that FFmpeg makes up for it. Why:
+    /// `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
+    pub(crate) fn avc_intra_set(&self) -> Option<AvcIntraSet> {
+        let PacketRule::H264(numbers) = &self.packet_rule else {
+            return None;
+        };
+        match numbers.first_set()? {
+            FirstSet::MadeUp => Some(AvcIntraSet::SuppliedByFfmpeg),
+            FirstSet::FullRange { of_avc_intra } if of_avc_intra || self.facts.names_avc_intra => {
+                Some(AvcIntraSet::OfTheStream)
+            }
+            FirstSet::FullRange { .. } | FirstSet::Other => None,
+        }
     }
 
     /// How long before the first frame, whose time is `first`, the packets of the video read so
@@ -2545,7 +2573,9 @@ impl Source {
                             .to_owned(),
                     ));
                 }
-                if numbers.starts_with_a_made_up_set() && numbers.saw_alternative_transfer() {
+                if numbers.first_set() == Some(FirstSet::MadeUp)
+                    && numbers.saw_alternative_transfer()
+                {
                     return Err(PacketFault::NotRead(
                         "the AVC-Intra stream carries no parameter sets of its own, and an \
                          alternative transfer characteristics message in it names a transfer \
@@ -3468,6 +3498,7 @@ fn stream_facts(
         timecode: stated_timecode(input, stream),
         described: None,
         jp2_header: None,
+        names_avc_intra: is_avc_intra_entry(codec_tag(&parameters)),
     }
 }
 
@@ -5537,6 +5568,17 @@ mod tests {
             followed(Some(1), &[Some(i64::MAX), Some(i64::MAX)]),
             vec![true, false]
         );
+    }
+
+    #[test]
+    fn the_sample_entries_of_avc_intra_are_told_from_those_of_other_h264() {
+        for entry in [b"ai5q", b"ai15", b"AVin"] {
+            assert!(is_avc_intra_entry(u32::from_le_bytes(*entry)));
+        }
+        // H.264 of any kind, XAVC, and no entry at all.
+        for entry in [b"avc1", b"aivx", b"\0\0\0\0"] {
+            assert!(!is_avc_intra_entry(u32::from_le_bytes(*entry)));
+        }
     }
 
     #[test]

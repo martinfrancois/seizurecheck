@@ -562,11 +562,11 @@ impl VideoFile {
             position: start,
             reason,
         };
-        let made_up_set = source.starts_with_a_made_up_set();
-        let tags = if made_up_set {
-            colour::tags_beside_a_made_up_set(facts.container_colours).map_err(not_read)?
-        } else {
-            first.tags
+        let avc_intra_set = source.avc_intra_set();
+        let tags = match avc_intra_set {
+            Some(set) => colour::tags_of_avc_intra(set, first.tags, facts.container_colours)
+                .map_err(not_read)?,
+            None => first.tags,
         };
         let (mut colour, mut tagged) =
             colour::describe(plan.components(), tags, first.height, medium)?;
@@ -622,7 +622,7 @@ impl VideoFile {
             format,
             tagged,
             png_gamma_tag,
-            avc_intra_without_parameter_sets: made_up_set,
+            avc_intra_set,
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts
