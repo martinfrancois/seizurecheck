@@ -106,14 +106,25 @@ adds no new crate dependencies and adds negligible CI time.
    `docs/performance-baseline.toml`, unit tests):**
    `film_speed` resets and reports Linux `VmHWM` peak memory alongside its existing timing line,
    and `cargo xtask benchmark` checks both relative peak RSS (`<= 115%` of base, when base reports
-   `VmHWM`) and absolute ceilings (`film_all6_max_peak_kib`, `film_ofcom_max_peak_kib`) in
-   `docs/performance-baseline.toml` during the existing `.github/workflows/benchmark.yml` run. The
-   pinned speed baseline `commit` (`6643b6bf`) and ADR 0405's 15-minute update rule remain
-   unchanged; the memory ceilings are enforced whenever `head` reports Linux `VmHWM`, even if an
-   older speed baseline does not. Fast unit tests in `ci/run` verify disk-spilled still streaming,
-   `BitSlicedBlock` 1080p footprint (`<= 3 MiB`) and `Wide` (> 254 fps) footprint (`<= 8 MiB`),
-   coupled `PreScanScratch::trim_cold` cleanup, `ReplayBatchWorkerScratch::trim_cold`, and
-   pool/queue bounds.
+   `VmHWM`) and absolute ceilings (`film_all6_max_peak_kib = 3300000`,
+   `film_ofcom_max_peak_kib = 2150000`) in `docs/performance-baseline.toml`. The pinned speed
+   baseline `commit` (`6643b6bf`) and ADR 0405's 15-minute update rule remain unchanged; the
+   memory ceilings are enforced whenever `head` reports Linux `VmHWM`, even if an older speed
+   baseline does not. Because staging `v0.6.0`'s `film_speed.rs` onto `6643b6bf` currently fails
+   to compile on `main` (tracked in
+   [the baseline-compilation issue](https://github.com/martinfrancois/seizurecheck/issues/987)),
+   the hosted `.github/workflows/benchmark.yml` memory gate will activate once
+   [that baseline-compilation fix](https://github.com/martinfrancois/seizurecheck/issues/987)
+   lands; until then, local verification runs against `v0.6.0`
+   (`cargo xtask benchmark --base b3ac06d2408c0e02845229264efa311f2bda764c --suite film`). Because
+   4-thread `film_speed` includes 1.49 GiB of pre-built input frames and excludes CLI stills and
+   glibc `mallopt`, the absolute ceilings sit ~15% above the post-ADR-0642 `film_speed` readings
+   (2801 MiB all six, 1806 MiB Ofcom) to catch core-analysis memory growth of more than about 10%
+   beyond `v0.6.0` (and ~15% above post-ADR-0642) without flaking across runner glibc versions,
+   while fast unit tests in `ci/run` guard disk-spilled still streaming, the `BitSlicedBlock`
+   1080p (`<= 3 MiB`) and `Wide` (`<= 8 MiB`) footprints, both `trim_cold` functions,
+   `MapBufferPool::MAX_POOLED`, `max_in_flight`, and the CLI look-ahead and queue capacities; the
+   allocator tuning has a smoke test, and the full *Dominion* measurement confirms its effect.
 
 ### Consequences
 
@@ -135,7 +146,10 @@ adds no new crate dependencies and adds negligible CI time.
 
 * `cargo test -p seizurecheck-core --lib -- flash::map::tests pattern::detector::tests::replay_batch_worker_scratch_trim_cold pattern::detector::bounds::tests::prescan_scratch_trim_cold`
 * `cargo test -p seizurecheck-report -p seizurecheck-cli -p xtask`
-* `cargo xtask benchmark --against-baseline --suite film`
+* `cargo xtask benchmark --base b3ac06d2408c0e02845229264efa311f2bda764c --suite film`
+  (`--against-baseline --suite film` runs once
+  [the baseline-compilation fix](https://github.com/martinfrancois/seizurecheck/issues/987)
+  restores building `6643b6bf`)
 * Full 1080p *Dominion* before/after measurements and byte-exact JSON/HTML SHA-256 verification
   recorded in `docs/performance.md`.
 
@@ -159,8 +173,8 @@ Reduces memory by running fewer workers or disabling `replay_parallel`.
 * Good, because fewer concurrent workers hold fewer live buffers.
 * Bad, because it slows full-film analysis instead of keeping or improving wall time (paired
   measurements on a shared host improved from 21m59.49s at `v0.6.0` to 21m00.64s, and `film_speed`
-  improved to 98.2% all six / 98.1% Ofcom) and moves away from the 15-minute budget of ADR 0404
-  and ADR 0405.
+  improved to 98.2% all six / 98.1% Ofcom against `v0.6.0` `b3ac06d2`) and moves away from the
+  15-minute budget of ADR 0404 and ADR 0405.
 
 ### Replace the global allocator with a third-party crate (`jemalloc` or `mimalloc`)
 

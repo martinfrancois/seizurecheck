@@ -80,8 +80,12 @@ feature-film fast paths (`film_speed`) and the core microbenchmarks (`analysis_s
 `pattern_speed`) against the pinned reference commit in `docs/performance-baseline.toml`
 (currently [6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b),
 where full 1080p *Dominion* ran in 14m53.78s under all six rule sets and 12m05.83s under Ofcom
-Annex 1, plus `film_speed` peak-RSS ceilings calibrated against `v0.6.0` after
-[ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
+Annex 1, plus `film_speed` peak-RSS ceilings calibrated ~15% above measured Linux `VmHWM` on
+`film_speed --threads 4` after
+[ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md);
+the hosted workflow enforces those ceilings once
+[the baseline-compilation fix](https://github.com/martinfrancois/seizurecheck/issues/987)
+restores building `6643b6bf`).
 `film_speed` exercises `ParallelAnalyzer` on pre-built frames in memory and excludes FFmpeg decoding,
 report I/O and >4-thread CLI replay-window heuristics; those invariants are guarded separately by
 unit and integration tests in `ci/run`.
