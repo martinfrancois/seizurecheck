@@ -635,11 +635,8 @@ pub fn interpretation_ids(rule_set: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Writes a Matroska file of uncompressed full-range Y'CbCr 4:2:0 pictures, BT.709 primaries and
-/// matrix, whose colour element states the ITU-T H.273 transfer code `transfer`. Each picture is
-/// one grey: the luma of `lumas` and neutral chroma. It shows each for
-/// `1 / frames_per_second` seconds. The samples are stored as they are, so the decoder gives back
-/// exactly these values.
+/// Writes a file as [`write_ycbcr`] does, of full-range pictures that are one grey each: the luma of
+/// `lumas` and neutral chroma.
 pub fn write_ycbcr_greys(
     path: &Path,
     (width, height): (u32, u32),
@@ -647,10 +644,38 @@ pub fn write_ycbcr_greys(
     lumas: &[u8],
     transfer: u8,
 ) {
+    let luma_samples = usize::try_from(width * height).expect("a small picture");
+    let pictures = lumas.iter().map(|&luma| {
+        let mut picture = vec![luma; luma_samples];
+        picture.resize(luma_samples * 3 / 2, 128);
+        picture
+    });
+    let full = 2;
+    write_ycbcr(
+        path,
+        (width, height),
+        frames_per_second,
+        (full, transfer),
+        pictures,
+    );
+}
+
+/// Writes a Matroska file of uncompressed Y'CbCr 4:2:0 pictures, BT.709 primaries and matrix, whose
+/// colour element states the Matroska range code `range` (1 narrow, 2 full) and the ITU-T H.273
+/// transfer code `transfer`. A picture is its plane of luma and then its two of chroma. It shows
+/// each for `1 / frames_per_second` seconds. The samples are stored as they are, so the decoder
+/// gives back exactly these values.
+pub fn write_ycbcr(
+    path: &Path,
+    (width, height): (u32, u32),
+    frames_per_second: u16,
+    (range, transfer): (u8, u8),
+    pictures: impl Iterator<Item = Vec<u8>>,
+) {
     assert!(width % 2 == 0 && height % 2 == 0, "4:2:0 needs even sides");
     let colour = [
         ebml(&[0x55, 0xB1], &[1]),        // MatrixCoefficients: BT.709
-        ebml(&[0x55, 0xB9], &[2]),        // Range: full
+        ebml(&[0x55, 0xB9], &[range]),    // Range
         ebml(&[0x55, 0xBA], &[transfer]), // TransferCharacteristics
         ebml(&[0x55, 0xBB], &[1]),        // Primaries: BT.709
     ]
@@ -672,9 +697,10 @@ pub fn write_ycbcr_greys(
         ebml(&[0xE0], &video),                                       // Video
     ]
     .concat();
-    let luma_samples = usize::try_from(width * height).expect("a small picture");
+    let samples = usize::try_from(width * height / 2 * 3).expect("a small picture");
     let mut cluster = ebml(&[0xE7], &[0]); // Timestamp
-    for (index, &luma) in lumas.iter().enumerate() {
+    for (index, picture) in pictures.enumerate() {
+        assert_eq!(picture.len(), samples, "the three planes of a picture");
         let milliseconds =
             u64::try_from(index).expect("a countable frame") * 1000 / u64::from(frames_per_second);
         let mut block = vec![0x81]; // track 1
@@ -684,8 +710,7 @@ pub fn write_ycbcr_greys(
                 .to_be_bytes(),
         );
         block.push(0x80); // a key frame
-        block.extend(std::iter::repeat_n(luma, luma_samples));
-        block.extend(std::iter::repeat_n(128, luma_samples / 2));
+        block.extend_from_slice(&picture);
         cluster.extend(ebml(&[0xA3], &block)); // SimpleBlock
     }
     let info = [

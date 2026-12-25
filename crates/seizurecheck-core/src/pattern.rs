@@ -37,7 +37,7 @@ pub(crate) use frame_map::Dropped;
 pub(crate) use motion::MotionPeerDiverge;
 pub(crate) use motion::TURN_MEMORY as MOTION_LOOKBACK;
 pub(crate) use motion::WINDOW as MOTION_WINDOW;
-pub(crate) use scan::{GroupSkipMasks, StageCleanGroups, Staging, mark_bit_range};
+pub(crate) use scan::{GroupSkipMasks, ScanStep, StageCleanGroups, Staging, mark_bit_range};
 pub(crate) use scan_q::{BoundPlane, quantize_row};
 pub(crate) use still::{GreyCodeBuf, GreyCodePlane, GreyCodePool, GreyCodes};
 pub(crate) use timeline::Timeline;

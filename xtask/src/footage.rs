@@ -23,6 +23,10 @@
 //! `docs/adr/0155-the-real-footage-check-reads-time-ranges-side-by-side.md`. The files checked
 //! alone start first, then the longest runs:
 //! `docs/adr/0229-the-real-footage-check-starts-the-longest-runs-first.md`.
+//!
+//! A separate run checks the clips that must reach the shared pattern scan, and fails when the
+//! scan knew of no unchanged lines:
+//! `docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md`.
 
 // The time ranges' verdicts are derived here from exact times.
 #![deny(clippy::float_arithmetic)]
@@ -92,6 +96,18 @@ pub fn threads_per_job(processors: NonZeroUsize, jobs: NonZeroUsize) -> NonZeroU
 /// holds about 7 GB.
 const ALONE_ABOVE_PIXELS: u64 = 1920 * 1080;
 
+/// The threads of a run that must reach the shared pattern scan: the fewest that do. The same
+/// number everywhere, so that every machine checks the same path.
+pub const SHARED_PATTERN_SCAN_THREADS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
+
+/// The option that makes `seizurecheck` count its shared pattern scans, and the parts of the line
+/// it then writes to standard error, as `counted` in `crates/seizurecheck-cli/src/command.rs`
+/// writes them.
+const COUNT_SHARED_PATTERN_SCANS: &str = "--count-shared-pattern-scans";
+const PART_OF_THE_LINES_FIRST: &str = "shared pattern scan: part of the lines first ";
+const UNCHANGED_LINES_KNOWN: &str = ", unchanged lines known ";
+const LEFT_OUT: &str = ", left out ";
+
 /// The exit codes of `seizurecheck`, as `docs/reading-the-output.md` defines them. They repeat the
 /// constants of `crates/seizurecheck-cli/src/no_verdict.rs`, as that crate links FFmpeg and this task does not.
 const EXIT_PASS: i32 = 0;
@@ -104,6 +120,7 @@ const EXIT_REFUSED: i32 = 2;
 pub struct List {
     media: Media,
     harmless: Harmless,
+    shared_pattern_scan: SharedPatternScan,
     #[serde(default)]
     flashing: Vec<Flashing>,
     #[serde(default)]
@@ -128,6 +145,13 @@ struct Media {
     download: String,
     #[serde(default)]
     mirrors: Vec<String>,
+}
+
+/// The clips that must reach the shared pattern scan.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedPatternScan {
+    clips: Vec<String>,
 }
 
 /// What every harmless clip is expected to get.
@@ -631,6 +655,11 @@ impl List {
         }
     }
 
+    /// The names of the clips that must reach the shared pattern scan.
+    pub fn shared_pattern_scan_clips(&self) -> &[String] {
+        &self.shared_pattern_scan.clips
+    }
+
     fn media_urls(&self, file: &str) -> Vec<String> {
         std::iter::once(&self.media.download)
             .chain(&self.media.mirrors)
@@ -711,6 +740,16 @@ impl List {
             .flat_map(Clip::every_part)
             .map(|part| part.finding_name())
             .collect();
+        if self.shared_pattern_scan.clips.is_empty() {
+            return Err("no clip has to reach the shared pattern scan".to_owned());
+        }
+        for clip in &self.shared_pattern_scan.clips {
+            if !names.contains(clip.as_str()) {
+                return Err(format!(
+                    "the clip {clip} has to reach the shared pattern scan and is not in the list"
+                ));
+            }
+        }
         for finding in &self.finding {
             if !parts.contains(&finding.clip) {
                 return Err(format!(
@@ -1367,15 +1406,20 @@ pub struct Ran {
 }
 
 /// Runs `seizurecheck --threads <threads> --json - <path>`, with `--from` and `--to` for a time
-/// range and the options of a stated screen, and reads what it says, its report and the report's digest.
+/// range and the options of a stated screen, and reads what it says, its report and the report's
+/// digest. With `needs_the_shared_scan` a run without that scan is an error.
 pub fn run_seizurecheck(
     seizurecheck: &Path,
     path: &Path,
     part: &Part<'_>,
     threads: NonZeroUsize,
+    needs_the_shared_scan: bool,
 ) -> Result<Ran, String> {
     let mut command = Command::new(seizurecheck);
     command.args(["--threads", &threads.to_string()]);
+    if needs_the_shared_scan {
+        command.arg(COUNT_SHARED_PATTERN_SCANS);
+    }
     if let Some(range) = part.range {
         command.args(["--from", &range.from, "--to", &range.to]);
     }
@@ -1388,14 +1432,18 @@ pub fn run_seizurecheck(
         .output()
         .map_err(|error| format!("cannot start {}: {error}", seizurecheck.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
     let code = output.status.code();
     let report = report(code, &stdout)?;
+    if needs_the_shared_scan {
+        reached_the_shared_scan(&stderr)?;
+    }
     let observation = match &report {
         Some(report) => report.observation(),
         None => observation(
             code,
             &stdout,
-            &String::from_utf8_lossy(&output.stderr),
+            &stderr,
             &path.display().to_string(),
             &part.clip.name,
         )?,
@@ -1405,6 +1453,38 @@ pub fn run_seizurecheck(
         report_digest: report_digest(code, &stdout)?,
         report,
     })
+}
+
+/// Whether the shared pattern scan knew of unchanged lines, by what `seizurecheck` wrote to standard
+/// error, or why that proves nothing. The two steps after that are not asked for, as no clip of the
+/// list reaches them. A generated clip in `crates/seizurecheck-cli/tests/cli.rs` does.
+fn reached_the_shared_scan(stderr: &str) -> Result<(), String> {
+    let counts = stderr.lines().find_map(|line| {
+        let (sampled, rest) = line
+            .strip_prefix(PART_OF_THE_LINES_FIRST)?
+            .split_once(UNCHANGED_LINES_KNOWN)?;
+        let (known, _) = rest.split_once(LEFT_OUT)?;
+        Some((sampled, known))
+    });
+    let Some((sampled, known)) = counts else {
+        return Err(format!(
+            "seizurecheck did not say whether the shared pattern scan ran: {}",
+            stderr.trim()
+        ));
+    };
+    let count = |text: &str| {
+        text.parse::<u64>()
+            .map_err(|_| format!("{text:?} is no count of shared pattern scans"))
+    };
+    if count(sampled)? == 0 || count(known)? == 0 {
+        return Err(format!(
+            "the shared pattern scan did not run with unchanged lines: {sampled} scan(s) read part \
+             of the lines first and {known} knew of unchanged lines. It needs \
+             {SHARED_PATTERN_SCAN_THREADS} threads and the memory docs/agents/local-ci.md names. \
+             With both, the analysis no longer uses it for this clip."
+        ));
+    }
+    Ok(())
 }
 
 /// Runs `work` on every task, up to `jobs` at a time, and a task that is `alone` with no other
@@ -1549,6 +1629,9 @@ download = "https://example.org/media/raw/{{commit}}/{{file}}"
 expected = "pass"
 basis = "ordinary footage"
 
+[shared_pattern_scan]
+clips = ["meadow.mp4"]
+
 [[flashing]]
 file = "storm.webm"
 title = "Storm"
@@ -1685,6 +1768,49 @@ time_ranges = [
             .iter()
             .find(|clip| clip.name == "storm.webm")
             .expect("the sample lists storm.webm")
+    }
+
+    #[test]
+    fn only_a_run_that_knew_of_unchanged_lines_reached_the_shared_pattern_scan() {
+        let line = |sampled: u32, known: u32| {
+            format!(
+                "seizurecheck: warning: something else\n\
+                 shared pattern scan: part of the lines first {sampled}, \
+                 unchanged lines known {known}, left out 0, lines of two rule sets compared 0\n"
+            )
+        };
+        assert_eq!(reached_the_shared_scan(&line(172, 168)), Ok(()));
+        for (sampled, known) in [(0, 0), (172, 0)] {
+            let problem = reached_the_shared_scan(&line(sampled, known))
+                .expect_err("the scan knew of no unchanged lines");
+            assert!(problem.contains("4 threads"), "{problem}");
+        }
+        for silent in ["", "shared pattern scan: part of the lines first many\n"] {
+            let problem = reached_the_shared_scan(silent).expect_err("no counts");
+            assert!(problem.contains("did not say"), "{problem}");
+        }
+    }
+
+    #[test]
+    fn the_list_names_the_clips_that_must_reach_the_shared_pattern_scan() {
+        let named = |clips: &str| {
+            let text =
+                list_text("").replace(r#"clips = ["meadow.mp4"]"#, &format!("clips = [{clips}]"));
+            List::parse(&text)
+                .expect("the sample list is valid")
+                .clips(MANIFEST)
+        };
+        assert!(named(r#""meadow.mp4", "storm.webm""#).is_ok());
+        for (clips, reason) in [
+            ("", "no clip has to reach the shared pattern scan"),
+            (
+                r#""gone.mp4""#,
+                "gone.mp4 has to reach the shared pattern scan",
+            ),
+        ] {
+            let problem = named(clips).expect_err("the scan needs a clip of the list");
+            assert!(problem.contains(reason), "{problem}");
+        }
     }
 
     /// A directory of its own for one test, removed when the value is dropped.
@@ -2478,6 +2604,7 @@ size = 30"#,
                 .expect("the repository list is valid");
         // The sample manifest has different harmless clips.
         list.finding.clear();
+        list.shared_pattern_scan.clips = vec!["meadow.mp4".to_owned()];
         let clips = list.clips(MANIFEST).expect("the sample manifest is valid");
         let check = selected(&clips, &["check".to_owned()]).expect("the check names listed clips");
         let omitted: Vec<_> = clips

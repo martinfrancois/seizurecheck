@@ -242,6 +242,17 @@ jobs:
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           ci/run cargo xtask real-footage ${SELECTION:+"$SELECTION"}
 
+      # The step above gives a file one thread, or all of them when it is larger than 1080p, and no
+      # file reaches the scan that answers for two rule sets at once. This one fails when the scan
+      # did not run.
+      # docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md
+      - name: Check the shared pattern scan on real footage in the CI container
+        if: runner.os == 'Linux' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
+        run: ci/run cargo xtask real-footage --offline --shared-pattern-scan
+
       - name: Check the real footage
         if: runner.os != 'Linux' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
         shell: bash
@@ -255,6 +266,15 @@ jobs:
             program=(--program "$PWD/ci/macos-footage.sh")
           fi
           cargo xtask real-footage "${program[@]}" ${SELECTION:+"$SELECTION"}
+
+      # macOS leaves this out: the program starts the scan on these clips only with about 4.5 GB of
+      # available memory, and that runner has 7 GB for everything.
+      - name: Check the shared pattern scan on real footage
+        if: runner.os == 'Windows' && matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'
+        shell: bash
+        env:
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
+        run: cargo xtask real-footage --offline --shared-pattern-scan
 
   main-macos:
     # A main push that follows a PR leaves the five macOS runners available to the next PR

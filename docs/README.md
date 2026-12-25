@@ -1097,6 +1097,8 @@ Releases, with the steps in [Releasing](releasing.md):
   against `checksums.txt` and put the program on `PATH`
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
+- [ADR 0497](adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md): the release check runs
+  two clips on four threads and fails when the scan that serves two rule sets at once did not run
 - [ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md): check only private
   broadcasts locally for a release
 - [ADR 0138](adr/0138-every-release-archive-checks-a-generated-video-against-a-pinned-digest.md):

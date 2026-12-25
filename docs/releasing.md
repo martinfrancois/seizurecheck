@@ -109,7 +109,8 @@ numbers, which a release never changes.
    Verify the run's commit. In that run, read the
    [real footage step](agents/local-ci.md#real-footage-on-every-platform) in part 0 on Linux,
    macOS and Windows. Each platform must compare every whole file and range against the pinned
-   results with no skips or errors. Keep the run link with the commit.
+   results with no skips or errors. The step after it checks the shared pattern scan on Linux and
+   Windows and must pass too. Keep the run link with the commit.
 3. On a clean checkout of that same commit, check only the private broadcasts locally. Do not
    repeat the public footage comparison
    ([ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md)). Reuse a passing

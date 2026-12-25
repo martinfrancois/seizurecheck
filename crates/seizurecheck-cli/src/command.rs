@@ -17,6 +17,7 @@ use std::thread;
 use seizurecheck::{
     CheckOptions, Checked, EXIT_PASS, EXIT_UNFINISHED, NoVerdict, Progress as _, terminal,
 };
+use seizurecheck_core::analysis::SharedPatternScans;
 use tempfile::NamedTempFile;
 
 use crate::arguments::{self, Check, Destination, Html, Request};
@@ -134,6 +135,7 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
         progress.step("placing reports", 98);
     }
     let exit_code = built.checked.exit_code();
+    let scans = built.checked.shared_pattern_scans();
     write_everything(
         built.files,
         built.automatic,
@@ -159,7 +161,27 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
         check.colour,
     )?;
     progress.step("complete", 100);
+    if check.count_shared_pattern_scans {
+        progress.clear();
+        // The release check reads this line: xtask/src/footage.rs.
+        let _ = writeln!(io::stderr(), "{}", counted(scans));
+    }
     Ok(exit_code)
+}
+
+/// The line that `--count-shared-pattern-scans` adds to standard error.
+fn counted(scans: SharedPatternScans) -> String {
+    let SharedPatternScans {
+        part_of_the_lines_first,
+        unchanged_lines_known,
+        unchanged_lines_left_out,
+        lines_compared,
+    } = scans;
+    format!(
+        "shared pattern scan: part of the lines first {part_of_the_lines_first}, \
+         unchanged lines known {unchanged_lines_known}, left out {unchanged_lines_left_out}, \
+         lines of two rule sets compared {lines_compared}"
+    )
 }
 
 /// Whether the run writes the HTML report without being asked. It comes with the summary, whose
@@ -885,11 +907,26 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use super::{
-        Check, OutputContent, ProgressLine, Request, arguments, build_reports,
-        html_beside_the_first, report_reason, same_file,
+        Check, OutputContent, ProgressLine, Request, SharedPatternScans, arguments, build_reports,
+        counted, html_beside_the_first, report_reason, same_file,
     };
     #[cfg(unix)]
     use super::{names_a_placed_report, write_everything};
+
+    #[test]
+    fn the_line_of_the_shared_pattern_scan_names_each_count() {
+        let scans = SharedPatternScans {
+            part_of_the_lines_first: 12,
+            unchanged_lines_known: 8,
+            unchanged_lines_left_out: 5,
+            lines_compared: 3,
+        };
+        assert_eq!(
+            counted(scans),
+            "shared pattern scan: part of the lines first 12, unchanged lines known 8, left out 5, \
+             lines of two rule sets compared 3"
+        );
+    }
 
     /// An empty directory for one test. Unit tests get no `CARGO_TARGET_TMPDIR`, which the
     /// helper of the end-to-end tests uses, so this one is under the system's directory for

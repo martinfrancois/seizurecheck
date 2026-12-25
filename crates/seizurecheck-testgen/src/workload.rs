@@ -272,3 +272,52 @@ pub fn planes_420(pixels: &[[u16; 3]], width: usize, height: usize) -> [Vec<u16>
     }
     [y, cb, cr]
 }
+
+/// The luma of a frame of a clip that takes the pattern search for two rule sets at once through
+/// all its steps, as narrow-range code values, row by row. On a light ground stand:
+///
+/// - level bars over a quarter of the frame, exactly the area limit. Dark and light change places
+///   every 8 frames, and the dark changes by one code value with every frame.
+/// - two thin columns with the same bars, too thin for a pattern. A first estimate counts them, so
+///   it goes over the limit.
+/// - a patch of two bright halves, which only NHK/JBA can tell apart. Without it the two rule sets
+///   can't differ, and nothing is compared. The patch must never change: it is the only part that
+///   could hold a pattern and stands still longer than the result of an earlier frame can take.
+///
+/// Every rule set passes it, so an analysis reads it to its end. For a frame of 320 by 180 or
+/// 640 by 360.
+///
+/// The tests of the shared pattern scan use it, in `seizurecheck-core` and in `seizurecheck-cli`.
+/// Why: `docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md`.
+#[must_use]
+pub fn reversing_bars(width: usize, height: usize, frame: usize) -> Vec<u8> {
+    const BARS: usize = 15;
+    let bar = height / (BARS + 3);
+    let top = bar * 3 / 2;
+    let quarter = 48..48 + width * 3 / 10;
+    let turned = frame / 8 % 2 == 1;
+    let dark = if frame.is_multiple_of(2) { 100 } else { 101 };
+    let mut luma = Vec::with_capacity(width * height);
+    for row in 0..height {
+        let odd = row
+            .checked_sub(top)
+            .filter(|inside| *inside < bar * BARS)
+            .map(|inside| inside / bar % 2 == 1);
+        for column in 0..width {
+            let thin = [17, 49].contains(&(width - column));
+            luma.push(match odd {
+                Some(odd) if quarter.contains(&column) || thin => {
+                    if odd == turned {
+                        dark
+                    } else {
+                        165
+                    }
+                }
+                _ if row + bar >= height && column < 16 => 235,
+                _ if row + bar >= height && column < 32 => 217,
+                _ => 225,
+            });
+        }
+    }
+    luma
+}

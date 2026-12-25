@@ -12411,12 +12411,13 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{LenientOutcome, ParallelAnalyzer, Verdict};
+    use crate::analysis::{LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict};
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::{RULE_SETS, RuleSetId};
+    use crate::rule_set::{RULE_SETS, RuleSet, RuleSetId};
     use crate::viewing_condition::ViewingCondition;
+    use seizurecheck_testgen::workload;
     use std::num::NonZeroUsize;
     use std::slice::from_ref;
 
@@ -15315,6 +15316,67 @@ mod tests {
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
         }
+    }
+
+    /// The shared pattern scan serves two rule sets at once. The release check and the test of the
+    /// command rest on these counts
+    /// (docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md).
+    #[test]
+    fn the_shared_pattern_scan_counts_the_lines_it_leaves_out() {
+        let (width, height) = (320, 180);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 24).expect("24 fps");
+        let frames: Vec<Frame> = (0..120)
+            .map(|frame| {
+                let luma = workload::reversing_bars(width, height, frame);
+                let pts = i64::try_from(frame).expect("pts fits");
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    (luma[row * width + col], 124, 132)
+                })
+            })
+            .collect();
+        let analyse = |rule_sets: &[RuleSet]| {
+            let mut parallel = ParallelAnalyzer::new(
+                rule_sets,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                0,
+            )
+            .expect("parallel analyzer");
+            parallel
+                .feed(|offer| {
+                    for (i, frame) in frames.iter().enumerate() {
+                        let next = frames.get(i + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            parallel.shared_pattern_scans()
+        };
+
+        let six = analyse(&RULE_SETS);
+        assert!(six.lines_compared > 0, "{six:?}");
+        assert!(
+            six.lines_compared <= six.unchanged_lines_left_out,
+            "{six:?}"
+        );
+        assert!(
+            six.unchanged_lines_left_out <= six.unchanged_lines_known
+                && six.unchanged_lines_known <= six.part_of_the_lines_first,
+            "{six:?}"
+        );
+
+        let one: Vec<RuleSet> = RULE_SETS
+            .iter()
+            .filter(|rule_set| rule_set.id == RuleSetId::ItuRBt1702)
+            .copied()
+            .collect();
+        assert_eq!(analyse(&one), SharedPatternScans::default());
+
+        let (expected, actual) = run_direct_and_parallel(format, &frames);
+        assert_eq!(actual, expected);
     }
 
     /// Guards ADR 0401, ADR 0402 and ADR 0403 on the 25 fps 8-bit SDR BT.709 all-six fast path:

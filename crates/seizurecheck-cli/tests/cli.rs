@@ -6,10 +6,12 @@ mod support;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use seizurecheck_testgen::workload;
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, assert_refused, assert_unfinished, fixture,
     labelled_values, scratch, seizurecheck, seizurecheck_as_given, seizurecheck_in,
     seizurecheck_with, seizurecheck_without_a_reader, stderr, stdout, summary_verdicts, write_apng,
+    write_ycbcr,
 };
 
 /// The identifiers `--rule-set` takes, written out so that a renamed identifier fails here: a
@@ -1306,6 +1308,74 @@ fn the_number_of_threads_changes_no_result() {
     let on_one_thread = report_on("1");
     assert!(on_one_thread.contains("\"fail\""), "{on_one_thread}");
     assert_eq!(report_on("3"), on_one_thread);
+}
+
+/// The release check reads this line for clips that must reach the scan. A report that held the
+/// counts would differ with the threads.
+#[test]
+fn the_counts_of_the_shared_pattern_scan_go_to_standard_error_alone() {
+    let video = small_flash_video().to_str().expect("a UTF-8 path");
+    let given = ["--threads", "1", "--json", "-", video];
+    let counting = [&["--count-shared-pattern-scans"][..], &given].concat();
+
+    let plain = seizurecheck_as_given(given);
+    let counted = seizurecheck_as_given(counting);
+
+    assert_eq!(counted.status.code(), Some(1), "{}", stderr(&counted));
+    assert_eq!(stdout(&counted), stdout(&plain));
+    assert_eq!(stderr(&plain), "");
+    assert_eq!(
+        stderr(&counted),
+        "shared pattern scan: part of the lines first 0, unchanged lines known 0, left out 0, \
+         lines of two rule sets compared 0\n"
+    );
+    let help = stdout(&seizurecheck_as_given(["--help"]));
+    assert!(!help.contains("shared-pattern-scan"), "{help}");
+}
+
+/// No clip of the real footage is sure to take the last two steps of the scan, so this generated one
+/// must: `docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md`.
+#[test]
+fn a_generated_clip_takes_the_shared_pattern_scan_through_all_its_steps() {
+    let video = scratch("shared_pattern_scan").join("reversing-bars.mkv");
+    let (width, height) = (320, 180);
+    let pictures = (0..120).map(|frame| {
+        let mut picture = workload::reversing_bars(width, height, frame);
+        // A little colour: a grey video never reaches the scan.
+        picture.resize(width * height * 5 / 4, 124);
+        picture.resize(width * height * 3 / 2, 132);
+        picture
+    });
+    let (narrow, bt709) = (1, 1);
+    write_ycbcr(&video, (320, 180), 24, (narrow, bt709), pictures);
+    let video = video.to_str().expect("a UTF-8 path");
+    // The memory is stated, as the program does without the scan when little happens to be free.
+    let check = |threads| {
+        let output = seizurecheck_as_given([
+            "--memory",
+            "1GB",
+            "--count-shared-pattern-scans",
+            "--threads",
+            threads,
+            "--json",
+            "-",
+            video,
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        output
+    };
+
+    let alone = check("1");
+    let shared = check("4");
+
+    assert_eq!(stdout(&shared), stdout(&alone));
+    // Each count is among the one before, so the last one stands for all four.
+    let counts = stderr(&shared);
+    let compared = counts
+        .trim_end()
+        .rsplit_once(" lines of two rule sets compared ")
+        .and_then(|(_, count)| count.parse::<u64>().ok());
+    assert!(compared.is_some_and(|count| count > 0), "{counts}");
 }
 
 #[test]

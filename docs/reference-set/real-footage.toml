@@ -19,6 +19,11 @@
 #   expected           the verdict every harmless clip is expected to get under every rule set
 #   basis              why
 #
+# [shared_pattern_scan]
+#   clips              harmless clips that cargo xtask real-footage --shared-pattern-scan checks on
+#                      4 threads each. Each must reach the scan that answers for two rule sets at
+#                      once and know of unchanged lines there, or the run fails
+#
 # [[flashing]]: footage that flashes, fetched from its original source and never stored in any
 # repository of the project
 #   file               the name the file gets in the cache and in the results
@@ -73,6 +78,9 @@ mirrors = ["https://api.github.com/repos/martinfrancois/pse-reference-media/cont
 [harmless]
 expected = "pass"
 basis = "The media repository chose each clip as ordinary footage with no flash in it: pans, grain, water, foliage, text, fades and cuts. Its README says that a checker which flags one of them has a false positive. The broadcast standards (ITU-R BT.1702-3, Ofcom, ISO 9241-391) must pass them. WCAG 2.3.1 and the Trace 2024 proposal limit a much smaller area and can fail a small flashing part by design, so a fail there is looked at frame by frame before it is called right or wrong."
+
+[shared_pattern_scan]
+clips = ["sintel-credits-slow-fade.mkv", "tears-of-steel-credits-crawl.mov"]
 
 [[flashing]]
 file = "Lightningblackout1.webm"

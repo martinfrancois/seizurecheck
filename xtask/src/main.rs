@@ -85,6 +85,7 @@ fn main() -> ExitCode {
 const REAL_FOOTAGE_USAGE: &str = "
 cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--program PATH]
                          [check|harmless|flashing|published|CLIP...]
+cargo xtask real-footage --shared-pattern-scan [--offline] [--program PATH]
 
   The directory named by SEIZURECHECK_FOOTAGE keeps the clips. Missing clips are downloaded and
   checked by digest. --offline skips missing files unless --require-all makes their absence an
@@ -97,7 +98,10 @@ cargo xtask real-footage [--offline] [--require-all] [--record] [--jobs N] [--pr
   with the whole file. --jobs N checks up to N files side by side (default
   4, or one per processor when there are fewer), each on an equal share of the processors; a
   file with frames larger than 1080p is checked alone, on all of them. --program PATH checks
-  that program, such as the one of a release archive, in place of building one.";
+  that program, such as the one of a release archive, in place of building one.
+  --shared-pattern-scan checks the clips that the list names for the shared pattern scan, one
+  after the other on 4 threads each. A clip that is missing, or whose run never knew
+  of unchanged lines in that scan, is an error.";
 
 const BENCHMARK_USAGE: &str = "
 cargo xtask benchmark <base directory> <head directory> [--suite all|film]
@@ -341,6 +345,10 @@ fn fetch_pinned_ffmpeg() -> Result<String, String> {
 
 /// What `cargo xtask real-footage` was asked to do.
 #[derive(Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag of the command line is a field of its own"
+)]
 struct FootageRun {
     offline: bool,
     require_all: bool,
@@ -349,6 +357,8 @@ struct FootageRun {
     jobs: Option<NonZeroUsize>,
     /// A program built before, which the run checks in place of building its own.
     program: Option<PathBuf>,
+    /// Whether to check the clips that must reach the shared pattern scan, and that they do.
+    shared_pattern_scan: bool,
     selection: Vec<String>,
 }
 
@@ -373,6 +383,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
         record: false,
         jobs: None,
         program: None,
+        shared_pattern_scan: false,
         selection: Vec::new(),
     };
     let mut arguments = arguments.into_iter();
@@ -381,6 +392,7 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
             "--offline" => run.offline = true,
             "--require-all" => run.require_all = true,
             "--record" => run.record = true,
+            "--shared-pattern-scan" => run.shared_pattern_scan = true,
             "--jobs" => {
                 let count = arguments.next().unwrap_or_default();
                 run.jobs = Some(
@@ -401,6 +413,17 @@ fn footage_run(arguments: Vec<String>) -> Result<FootageRun, String> {
             }
             _ => run.selection.push(argument),
         }
+    }
+    if run.shared_pattern_scan {
+        if run.record || run.jobs.is_some() || !run.selection.is_empty() {
+            return Err(
+                "--shared-pattern-scan sets the clips and the jobs itself and records nothing"
+                    .to_owned(),
+            );
+        }
+        // A run that skips every clip would prove nothing and still pass.
+        run.require_all = true;
+        run.jobs = Some(NonZeroUsize::MIN);
     }
     Ok(run)
 }
@@ -448,7 +471,12 @@ fn checked_footage(run: &FootageRun) -> Result<bool, String> {
         return Ok(true);
     };
     let clips = list.clips(&footage::read(&manifest_path)?)?;
-    let selected = footage::selected(&clips, &run.selection)?;
+    let selection = if run.shared_pattern_scan {
+        list.shared_pattern_scan_clips()
+    } else {
+        &run.selection
+    };
+    let selected = footage::selected(&clips, selection)?;
 
     let results_path = repository().join(footage::RESULTS_FILE);
     let pinned = footage::Results::parse(&footage::read(&results_path)?)
@@ -564,14 +592,16 @@ fn observe(
         |(part, _)| part.alone(),
         |(part, _)| part.start_order(),
         |(part, path)| {
-            let threads = if part.alone() {
+            let threads = if run.shared_pattern_scan {
+                footage::SHARED_PATTERN_SCAN_THREADS
+            } else if part.alone() {
                 processors
             } else {
                 threads_beside_others
             };
             let start = Instant::now();
             (
-                footage::run_seizurecheck(&program, path, part, threads),
+                footage::run_seizurecheck(&program, path, part, threads, run.shared_pattern_scan),
                 start.elapsed(),
             )
         },
@@ -838,6 +868,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_run_for_the_shared_pattern_scan_takes_its_clips_from_the_list_and_skips_none() {
+        let words = |text: &str| text.split_whitespace().map(str::to_owned).collect();
+        let run = footage_run(words("--offline --shared-pattern-scan")).expect("valid options");
+        assert!(run.shared_pattern_scan && run.require_all);
+        assert_eq!(run.jobs.map(std::num::NonZeroUsize::get), Some(1));
+        for more in ["harmless", "--jobs 2", "--record"] {
+            let problem = footage_run(words(&format!("--shared-pattern-scan {more}")))
+                .expect_err("the option decides this itself");
+            assert!(problem.starts_with("--shared-pattern-scan "), "{problem}");
+        }
+    }
+
+    /// The two clips are among the harmless ones, which every hosted run with footage downloads.
+    #[test]
+    fn the_real_list_has_harmless_clips_for_the_shared_pattern_scan() {
+        let text = fs::read_to_string(repository().join(footage::LIST_FILE)).expect("the list");
+        let list = footage::List::parse(&text).expect("a valid list");
+        assert_eq!(
+            list.shared_pattern_scan_clips(),
+            [
+                "sintel-credits-slow-fade.mkv",
+                "tears-of-steel-credits-crawl.mov"
+            ]
+        );
+    }
+
     fn read_workflow(file: &str) -> Yaml {
         let path = repository().join(".github/workflows").join(file);
         let text = fs::read_to_string(path).expect("the workflow is readable");
@@ -939,8 +996,9 @@ mod tests {
             .filter(|(_, run)| run.contains("cargo xtask real-footage"))
             .collect();
         // One step in the CI container on Linux, one with the runner's Rust elsewhere, both only
-        // in part 0 and when a run by hand asks for footage.
-        assert_eq!(footage.len(), 2, "{footage:?}");
+        // in part 0 and when a run by hand asks for footage, and one each for the shared pattern
+        // scan where the runner has the memory for it.
+        assert_eq!(footage.len(), 4, "{footage:?}");
         let when = "matrix.part == 0 && github.event_name == 'workflow_dispatch' && inputs.footage != 'none'";
         let run_for = |platform: &str| {
             let condition = format!("runner.os {platform} && {when}");
@@ -953,6 +1011,26 @@ mod tests {
         assert_eq!(
             linux.lines().last(),
             Some(r#"ci/run cargo xtask real-footage ${SELECTION:+"$SELECTION"}"#)
+        );
+        let scan: Vec<(&str, &str)> = footage
+            .iter()
+            .copied()
+            .filter(|(_, run)| run.contains("--shared-pattern-scan"))
+            .collect();
+        let linux = format!("runner.os == 'Linux' && {when}");
+        let windows = format!("runner.os == 'Windows' && {when}");
+        assert_eq!(
+            scan,
+            [
+                (
+                    linux.as_str(),
+                    "ci/run cargo xtask real-footage --offline --shared-pattern-scan"
+                ),
+                (
+                    windows.as_str(),
+                    "cargo xtask real-footage --offline --shared-pattern-scan"
+                ),
+            ]
         );
         let native = run_for("!= 'Linux'");
         let commands: Vec<_> = native.lines().map(str::trim).collect();

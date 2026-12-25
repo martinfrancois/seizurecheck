@@ -329,6 +329,25 @@ recordings of broadcasts are never on a runner, and the broadcast test prints a 
 one it skips.
 [ADR 0290](../adr/0290-pin-the-report-digest-of-each-whole-footage-file.md) has the reasons.
 
+That comparison gives a file one thread on the runners. The two files above 1920x1080 get
+every processor, but one has 60 frames a second and the other 10 bits. One pattern scan can answer for
+ITU-R BT.1702-3 and NHK/JBA at once and leave out lines that have not changed, but the program uses
+it only for all six rule sets on four threads or more, with memory to spare, and for 8-bit SDR
+video, progressive, with colour and at most about 25 frames a second. So a second step on Linux and
+Windows runs
+
+```sh
+cargo xtask real-footage --offline --shared-pattern-scan
+```
+
+It checks the clips that `[shared_pattern_scan]` in `docs/reference-set/real-footage.toml` names,
+one after the other on four threads, against the same pins, and fails when the scan did not run with
+lines it knew to be unchanged. No real clip gets as far as comparing the lines of the two rule sets,
+so a generated clip in `crates/seizurecheck-cli/tests/cli.rs` covers that step on every platform.
+The program starts this scan only with about 4.5 GB of available memory, though it uses less. macOS
+leaves the step out, as its runner has too little memory for it.
+[ADR 0497](../adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md)
+
 On `macos-26`, `ci/macos-footage.sh` adds `--memory 11GB` for
 `big-buck-bunny-forest-2160p60.mp4` and `cosmos-laundromat-4k-10bit.mp4`. The other clips use
 the program's default memory check. The footage task still runs each 4K clip alone and compares

@@ -337,6 +337,12 @@ stricter side. When every failure of a rule set rests on one, the summary and th
 it next to the fail, unless another flash that moves is left out of the failures.
 _Avoid_: Strict reading, strict verdict, conservative reading
 
+**Shared pattern scan**:
+The one search for regular patterns in a frame that answers for ITU-R BT.1702-3 and NHK/JBA
+together. It can read part of the lines first and leave out lines that have not changed. Each rule
+set gets the result that a search of its own would give. It is not the scan of a video, below.
+_Avoid_: Scan alone, pair scan, double scan
+
 **Scan**:
 Whether a video's frames are progressive or interlaced, and for interlaced frames which field is
 shown first, as each decoded picture states it. A stream whose pictures state more than one is
