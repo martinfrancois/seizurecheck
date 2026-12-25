@@ -41,8 +41,12 @@ clip's address and SHA3-256 digest from it. It downloads a missing file, refuses
 differs, builds the command in the release profile and runs `seizurecheck --json -` on up to four
 files side by side; a file with frames larger than 1080p, or of a size the lists don't give, runs
 alone, so that by the command's estimate memory stays under about 10.4 GB. A command that finds
-enough spare memory uses more than its estimate, to go faster. `--jobs N` changes the four, and on fewer than four
-processors the default is one file per processor. The command without `--threads` analyses on one
+enough spare memory uses more than its estimate, to go faster. On today's clips the four files side
+by side still held at most 8,465 MiB together, on 25 December 2026 with 24 processors and spare
+memory. Nothing in the code holds them to the count, so measure that peak again when you add a clip
+of 1920 by 1080 that flashes over the whole frame
+([issue 927](https://github.com/martinfrancois/seizurecheck/issues/927)). `--jobs N` changes the
+four, and on fewer than four processors the default is one file per processor. The command without `--threads` analyses on one
 thread per processor, so the task gives each command beside others `--threads` with an equal share
 of the processors, the processors divided by the jobs and at least 1: 6 threads each for four
 files on 24 processors. A file that runs alone gets every processor
