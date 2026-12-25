@@ -61,17 +61,11 @@ const MICRO_LIMIT: (u64, u64) = (5, 4);
 /// Peak RSS growth limit for `film_speed` relative to the base build: `115/100` (+15%).
 const FILM_MEMORY_LIMIT: (u64, u64) = (115, 100);
 
-/// All benchmark example source files staged identically from `head` into `base` during ref
-/// comparisons so both revisions always run the exact same synthetic workload.
-const WORKLOAD_SOURCES: [&str; 3] = [
-    "crates/seizurecheck-core/examples/film_speed.rs",
-    "crates/seizurecheck-core/examples/analysis_speed.rs",
-    "crates/seizurecheck-core/examples/pattern_speed.rs",
-];
-
-/// Frame generator source tree staged identically from `head` into `base` so `analysis_speed` and
-/// `pattern_speed` render identical synthetic pictures on both revisions.
-const GENERATOR_SOURCE_DIR: &str = "crates/seizurecheck-testgen/src";
+/// Where `seizurecheck-core` keeps the speed examples. The pinned baseline takes them from the commit
+/// that `programs` in [`BASELINE_FILE`] names, never from `head`, so that a change to the library's
+/// interface can't stop them from compiling. Why:
+/// `docs/adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md`.
+const EXAMPLES_DIR: &str = "crates/seizurecheck-core/examples";
 
 /// Which subset of measurements to run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +79,7 @@ pub enum Suite {
 #[derive(Deserialize)]
 struct BaselineFile {
     commit: String,
+    programs: Option<String>,
     #[serde(default)]
     film_all6_max_peak_kib: Option<u64>,
     #[serde(default)]
@@ -135,14 +130,38 @@ pub fn pinned_baseline_commit(repository: &Path) -> Result<String, String> {
 fn parse_baseline_commit(text: &str) -> Result<String, String> {
     let parsed: BaselineFile =
         toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
-    let commit = parsed.commit.trim();
+    full_sha("commit", &parsed.commit)
+}
+
+/// The commit whose speed examples measure `base_ref`: the one `programs` in [`BASELINE_FILE`] names
+/// for the pinned baseline, and `None`, its own examples, for any other.
+fn programs_for(repository: &Path, base_ref: &str) -> Result<Option<String>, String> {
+    if base_ref != pinned_baseline_commit(repository)? {
+        return Ok(None);
+    }
+    let path = repository.join(BASELINE_FILE);
+    let text = fs::read_to_string(&path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    parse_programs_commit(&text)
+        .map(Some)
+        .map_err(|problem| format!("{BASELINE_FILE}: {problem}"))
+}
+
+fn parse_programs_commit(text: &str) -> Result<String, String> {
+    let parsed: BaselineFile =
+        toml::from_str(text).map_err(|error| format!("invalid TOML: {error}"))?;
+    full_sha("programs", &parsed.programs.unwrap_or_default())
+}
+
+fn full_sha(name: &str, value: &str) -> Result<String, String> {
+    let commit = value.trim();
     let valid_sha = commit.len() == 40
         && commit
             .bytes()
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
     if !valid_sha {
         return Err(format!(
-            "commit must be a 40-character lowercase hex SHA, got {commit:?}"
+            "{name} must be a 40-character lowercase hex SHA, got {commit:?}"
         ));
     }
     Ok(commit.to_owned())
@@ -625,9 +644,8 @@ impl Drop for WorktreeCleanup<'_> {
     }
 }
 
-/// Checks out `base_ref` in a temporary detached worktree, stages identical benchmark workload
-/// sources from the current checkout, builds the release examples for both revisions, and
-/// compares them.
+/// Checks out `base_ref` in a temporary detached worktree, with the speed examples that
+/// [`programs_for`] names, builds the release examples for both revisions, and compares them.
 pub fn compare_against_ref(
     repository: &Path,
     base_ref: &str,
@@ -658,9 +676,9 @@ pub fn compare_against_ref(
         worktree: base_worktree.clone(),
     };
 
-    // Always stage the benchmark example and frame-generator sources from `head` into the
-    // temporary `base` checkout so both revisions render and analyse identical synthetic frames.
-    stage_workload_sources(repository, &base_worktree)?;
+    if let Some(programs) = programs_for(repository, base_ref)? {
+        stage_programs(&base_worktree, &programs)?;
+    }
 
     let examples: &[&str] = match suite {
         Suite::Film => &["film_speed"],
@@ -746,50 +764,18 @@ fn parse_example_executables(messages: &str) -> BTreeMap<String, PathBuf> {
     executables
 }
 
-fn stage_workload_sources(head_repo: &Path, base_worktree: &Path) -> Result<(), String> {
-    for relative in WORKLOAD_SOURCES {
-        let src = head_repo.join(relative);
-        let dst = base_worktree.join(relative);
-        if src.exists() {
-            if let Some(parent) = dst.parent() {
-                fs::create_dir_all(parent)
-                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
-            }
-            fs::copy(&src, &dst)
-                .map_err(|error| format!("cannot stage {relative} into base checkout: {error}"))?;
-        }
-    }
-    let gen_src = head_repo.join(GENERATOR_SOURCE_DIR);
-    let gen_dst = base_worktree.join(GENERATOR_SOURCE_DIR);
-    if gen_src.is_dir() {
-        if gen_dst.exists() {
-            fs::remove_dir_all(&gen_dst)
-                .map_err(|error| format!("cannot clear {GENERATOR_SOURCE_DIR} in base: {error}"))?;
-        }
-        copy_dir_recursive(&gen_src, &gen_dst)?;
-    }
-    Ok(())
-}
-
-fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst).map_err(|error| format!("cannot create {}: {error}", dst.display()))?;
-    for entry in
-        fs::read_dir(src).map_err(|error| format!("cannot read {}: {error}", src.display()))?
-    {
-        let entry = entry.map_err(|error| format!("cannot inspect {}: {error}", src.display()))?;
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            copy_dir_recursive(&from, &to)?;
-        } else {
-            fs::copy(&from, &to).map_err(|error| {
-                format!(
-                    "cannot copy {} to {}: {error}",
-                    from.display(),
-                    to.display()
-                )
-            })?;
-        }
+/// Puts the speed examples of the commit `programs` into the checkout `base_worktree`.
+fn stage_programs(base_worktree: &Path, programs: &str) -> Result<(), String> {
+    let status = Command::new("git")
+        .current_dir(base_worktree)
+        .args(["checkout", "--quiet", programs, "--", EXAMPLES_DIR])
+        .status()
+        .map_err(|error| format!("cannot run git checkout: {error}"))?;
+    if !status.success() {
+        return Err(format!(
+            "cannot take {EXAMPLES_DIR} from {programs}, the programs of the baseline ({status}); \
+             if this is a shallow clone, fetch that commit first: git fetch origin {programs}"
+        ));
     }
     Ok(())
 }
@@ -847,7 +833,9 @@ fn verify_matching_digest(
 ) -> Result<(), String> {
     if base.input_digest != head.input_digest {
         return Err(format!(
-            "workload input digest mismatch for {} {}: base {} != head {}",
+            "workload input digest mismatch for {} {}: base {} != head {}. Both sides have to \
+             analyse the same pictures: when the pictures change on purpose, name programs for the \
+             baseline that draw the same ones in {BASELINE_FILE}",
             measurement.example.program(),
             measurement.arguments.join(" "),
             base.input_digest,
@@ -1089,54 +1077,69 @@ mod tests {
         );
     }
 
+    /// Runs git in `directory` with an identity of its own and gives what it prints.
+    fn git(directory: &Path, arguments: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(directory)
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
+            .args(arguments)
+            .output()
+            .expect("git runs");
+        assert!(output.status.success(), "git {arguments:?}: {output:?}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
     #[test]
-    fn staging_copies_examples_and_testgen_generator_into_base() {
+    fn the_baseline_gets_the_programs_of_the_commit_named_for_it_and_none_of_the_head() {
         let temp = TempDir::new().expect("temp dir");
-        let head = temp.path().join("head");
+        let repository = temp.path().join("repository");
+        let examples = repository.join(EXAMPLES_DIR);
+        fs::create_dir_all(&examples).expect("examples");
+        let commit = |analysis: &str, film: Option<&str>| {
+            fs::write(examples.join("analysis_speed.rs"), analysis).expect("write analysis");
+            if let Some(film) = film {
+                fs::write(examples.join("film_speed.rs"), film).expect("write film");
+            }
+            git(&repository, &["add", "."]);
+            git(&repository, &["commit", "--quiet", "-m", "programs"]);
+            git(&repository, &["rev-parse", "HEAD"])
+        };
+        git(&repository, &["init", "--quiet"]);
+        let baseline = commit("// of the baseline\n", None);
+        let programs = commit("// for the baseline\n", Some("// film for the baseline\n"));
+        commit("// of the head\n", Some("// film of the head\n"));
+
         let base = temp.path().join("base");
-        let head_ex = head.join("crates/seizurecheck-core/examples");
-        let base_ex = base.join("crates/seizurecheck-core/examples");
-        let head_gen = head.join(GENERATOR_SOURCE_DIR);
-        let base_gen = base.join(GENERATOR_SOURCE_DIR);
-        fs::create_dir_all(&head_ex).expect("head examples");
-        fs::create_dir_all(&base_ex).expect("base examples");
-        fs::create_dir_all(&head_gen).expect("head testgen");
-        fs::create_dir_all(&base_gen).expect("base testgen");
+        let checkout = base.to_str().expect("a path in UTF-8");
+        git(
+            &repository,
+            &[
+                "worktree", "add", "--quiet", "--detach", checkout, &baseline,
+            ],
+        );
+        stage_programs(&base, &programs).expect("the programs are there");
+        let staged = |name: &str| {
+            fs::read_to_string(base.join(EXAMPLES_DIR).join(name)).expect("a staged program")
+        };
+        assert_eq!(staged("analysis_speed.rs"), "// for the baseline\n");
+        assert_eq!(staged("film_speed.rs"), "// film for the baseline\n");
 
-        // Changed examples, missing film_speed in base, changed generator + stale file in base.
-        fs::write(head_ex.join("film_speed.rs"), "// head film_speed\n").expect("write head film");
-        fs::write(head_ex.join("analysis_speed.rs"), "// head analysis\n")
-            .expect("write head analysis");
-        fs::write(head_ex.join("pattern_speed.rs"), "// head pattern\n")
-            .expect("write head pattern");
-        fs::write(base_ex.join("analysis_speed.rs"), "// old base analysis\n")
-            .expect("write base analysis");
-        fs::write(base_ex.join("pattern_speed.rs"), "// old base pattern\n")
-            .expect("write base pattern");
-        fs::write(head_gen.join("workload.rs"), "const PAN_STEP: usize = 8;\n")
-            .expect("write head workload");
-        fs::write(base_gen.join("workload.rs"), "const PAN_STEP: usize = 4;\n")
-            .expect("write base workload");
-        fs::write(base_gen.join("stale.rs"), "// removed in head\n").expect("write stale file");
+        let problem = stage_programs(&base, &"0".repeat(40)).expect_err("no such commit");
+        assert!(problem.contains("git fetch origin 0000"), "{problem}");
+    }
 
-        stage_workload_sources(&head, &base).expect("staging succeeds");
-        assert_eq!(
-            fs::read_to_string(base_ex.join("film_speed.rs")).expect("read staged film"),
-            "// head film_speed\n"
-        );
-        assert_eq!(
-            fs::read_to_string(base_ex.join("analysis_speed.rs")).expect("read staged analysis"),
-            "// head analysis\n"
-        );
-        assert_eq!(
-            fs::read_to_string(base_ex.join("pattern_speed.rs")).expect("read staged pattern"),
-            "// head pattern\n"
-        );
-        assert_eq!(
-            fs::read_to_string(base_gen.join("workload.rs")).expect("read staged workload"),
-            "const PAN_STEP: usize = 8;\n"
-        );
-        assert!(!base_gen.join("stale.rs").exists());
+    #[test]
+    fn only_the_pinned_baseline_gets_other_programs_than_its_own() {
+        let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let commit = pinned_baseline_commit(&repository).expect("a baseline");
+        let programs = programs_for(&repository, &commit).expect("its programs");
+        assert!(programs.is_some_and(|programs| programs != commit));
+        assert_eq!(programs_for(&repository, "main"), Ok(None));
+
+        assert!(parse_programs_commit("commit = \"main\"\n").is_err());
+        let short = "commit = \"main\"\nprograms = \"a01530df\"\n";
+        assert!(parse_programs_commit(short).is_err());
     }
 
     #[test]

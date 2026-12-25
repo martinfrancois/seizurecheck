@@ -98,10 +98,11 @@ After one untimed warmup pass on `film_speed`, each measurement runs 3 complete 
 (`base`, `head`, `head`, `base` per block) on the same machine and takes the median block ratio
 `(head₁ + head₂) / (base₁ + base₂)`, cancelling systematic first-slot or second-slot order bias. Any
 measurement that exceeds its budget after 3 blocks automatically runs 2 additional complete ABBA
-confirmation blocks (5 balanced blocks total) before failing. Both local and hosted comparisons stage
-identical benchmark example sources and `crates/seizurecheck-testgen/src` from `head` into the
-temporary `base` checkout and verify matching SHA3-256 input digests so both revisions analyse
-byte-identical frames. Microbenchmark thread counts (`1 and 4`) are capped by the machine's
+confirmation blocks (5 balanced blocks total) before failing. Both local and hosted comparisons measure the
+baseline with the examples of the commit that `programs` names in `docs/performance-baseline.toml`,
+which were written for its interface, and the head with its own. They end with an error when the
+SHA3-256 digests of the pictures differ
+([ADR 0604](adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)). Microbenchmark thread counts (`1 and 4`) are capped by the machine's
 available processors; `film_speed` always runs on at least 4 threads so `ParallelAnalyzer`'s
 bounded and parallel replay fast path stays active.
 
@@ -132,10 +133,9 @@ cargo xtask benchmark --against-baseline --suite film  # fast feature-film gates
 ```
 
 `--against-baseline` checks out the pinned commit from `docs/performance-baseline.toml` in a
-temporary detached worktree, stages identical benchmark sources from the current checkout, builds
-the release examples for both revisions, runs the balanced ABBA comparison, and removes the
-temporary worktree automatically. Two pre-built example directories can
-still be compared directly with `cargo xtask benchmark <base_dir> <head_dir> [--suite all|film]`.
+temporary detached worktree, puts the examples named for it there, builds the release examples of
+both, runs the balanced ABBA comparison, and removes the worktree. Two pre-built example directories
+can still be compared directly with `cargo xtask benchmark <base_dir> <head_dir> [--suite all|film]`.
 
 What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,

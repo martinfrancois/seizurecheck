@@ -77,21 +77,29 @@ jobs:
         env:
           INPUT_BASE: ${{ inputs.base }}
         run: |
-          if [ -n "$INPUT_BASE" ]; then
-            if [[ "$INPUT_BASE" == *$'\n'* || "$INPUT_BASE" == *$'\r'* ]]; then
-              echo "baseline ref must be a single line" >&2
+          pinned() {
+            local sha
+            sha="$(awk -F '"' -v key="$1" '$1 ~ "^" key "[[:space:]]*=" { print $2; exit }' \
+              head/docs/performance-baseline.toml)"
+            if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "invalid $1 in docs/performance-baseline.toml: $sha" >&2
               exit 1
             fi
-            ref="$INPUT_BASE"
-          else
-            ref="$(awk -F '"' '/^commit[[:space:]]*=/ { print $2; exit }' head/docs/performance-baseline.toml)"
-            if ! [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "invalid baseline commit in docs/performance-baseline.toml: $ref" >&2
-              exit 1
-            fi
+            echo "$sha"
+          }
+          commit="$(pinned commit)"
+          ref="${INPUT_BASE:-$commit}"
+          if [[ "$ref" == *$'\n'* || "$ref" == *$'\r'* ]]; then
+            echo "baseline ref must be a single line" >&2
+            exit 1
+          fi
+          programs=""
+          if [ "$ref" = "$commit" ]; then
+            programs="$(pinned programs)"
           fi
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Comparing against baseline ref: $ref"
+          echo "programs=$programs" >> "$GITHUB_OUTPUT"
+          echo "Comparing against baseline ref: $ref, with the programs of ${programs:-the same commit}"
 
       - name: Check out the base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -100,15 +108,23 @@ jobs:
           ref: ${{ steps.baseline.outputs.ref }}
           persist-credentials: false
 
-      - name: Stage identical benchmark workload and generator sources into base
+      # Never the head's programs: a change to the library's interface would stop them from compiling
+      # against the baseline. See
+      # docs/adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md.
+      - name: Check out the programs that measure the pinned baseline
+        if: steps.baseline.outputs.programs != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: programs
+          ref: ${{ steps.baseline.outputs.programs }}
+          sparse-checkout: crates/seizurecheck-core/examples
+          persist-credentials: false
+
+      - name: Put them into the base
+        if: steps.baseline.outputs.programs != ''
         shell: bash
         run: |
-          for example in film_speed.rs analysis_speed.rs pattern_speed.rs; do
-            cp "head/crates/seizurecheck-core/examples/$example" \
-               "base/crates/seizurecheck-core/examples/$example"
-          done
-          rm -rf base/crates/seizurecheck-testgen/src
-          cp -R head/crates/seizurecheck-testgen/src base/crates/seizurecheck-testgen/src
+          cp programs/crates/seizurecheck-core/examples/*.rs base/crates/seizurecheck-core/examples/
 
       - name: Install the pinned Rust toolchain
         run: (cd head && rustup toolchain install)
