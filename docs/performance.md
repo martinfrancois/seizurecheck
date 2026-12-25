@@ -2227,7 +2227,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     `cttz` loops; and duplicating inlined expansions bloated `share_pair_with_tables` (`42.8 KiB`)
     well past the 32 KiB E-core L1I cache.
   * *Revisit criteria:* Keep Tier-1 passes fused and per-block metadata minimal; outline (do not
-    duplicate) hot dense filters so `share_pair_with_tables` fits in 32 KiB L1I.
+    duplicate) hot dense filters so `share_pair_with_tables_soa` fits in 32 KiB L1I.
 
 * **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
   * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity
