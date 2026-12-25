@@ -184,15 +184,62 @@ The draft release stays a draft and nobody sees it. Find the cause in the run's 
 
 - A cause outside the repository, such as a runner that did not start: rerun the failed jobs
   of the run.
-- A cause in the repository: fix it with a pull request, and delete the draft release and its
-  tag (`gh release delete v<version> --cleanup-tag`). That version is never published:
-  `.release-please-manifest.json` already names it, so release-please's next pull request
-  proposes the version after it, with the fix. Without the tag, release-please cannot find
-  where the last release was, so that pull request's changelog lists every commit since the
-  first one, and `CHANGELOG.md` keeps the section of the skipped version. So in the fix's pull
-  request, also remove that section and, if a release was published before, set
-  `"last-release-sha"` at the top of `release-please-config.json` to its commit. Remove the
-  option again once the next release is out.
+- A cause in the repository: fix it with a pull request, and delete only the draft
+  (`gh release delete v<version> --yes`). The tag stays, because the ruleset for version tags
+  refuses to delete it. That version is never published. `.release-please-manifest.json` already
+  names it, so release-please's next pull request proposes the version after it and lists the
+  commits since the tag. Give the fix a `fix:` commit, whatever it changes: release-please opens no
+  pull request when only types such as `ci:`, `build:`, `chore:` or `docs:` follow the tag. In the
+  fix's pull request, write under the heading of the skipped version in `CHANGELOG.md` that it was
+  never published. Once the next release is out, put
+  the changes of the skipped version into its notes too, with
+  `gh release edit v<next version> --notes-file <file>`.
+
+When only the publish job's last step failed, the release is out already, and a rerun stops at the
+job's first step. The log says what failed:
+
+- A file differs from the one the run built: publish a correction.
+- Release immutability was off: turn it on. The setting covers later releases only, so the next
+  version is the first one it protects. The step stopped before it compared the files.
+- The request to GitHub failed: nothing was checked.
+
+In the last two cases compare the files yourself, in an empty directory. The run keeps the files it
+built for 7 days:
+
+```sh
+gh run download <run> --repo martinfrancois/seizurecheck --name release --dir built
+gh release download v<version> --repo martinfrancois/seizurecheck --dir published
+diff -r built published    # only provenance.sigstore.json may be missing from built
+```
+
+### Correct a published release
+
+A published release and its tag never change
+([ADR 0541](adr/0541-a-published-release-and-its-tag-never-change.md)). Release immutability locks
+the files, and a ruleset refuses to change or delete a `v*` tag, for everyone. A correction is a new
+version:
+
+1. Fix the mistake with a pull request and release it as [above](#cut-a-release). A `fix:` commit
+   is enough for a new version.
+2. When people should no longer use the wrong version, say so at the top of its notes, with what
+   is wrong and which version corrects it: `gh release edit v<version> --notes-file <file>`. The
+   notes, the title and the "latest" mark are all that can still be edited.
+
+Never delete a published release. GitHub never lets its tag name be used for a release again, and
+the download links in the install scripts, the Homebrew formula and the WinGet manifest stop
+working.
+
+To check a published release, run these in an empty directory. The last two need the release to be
+immutable, which v0.2.0 and v0.2.1 are not:
+
+```sh
+gh release download v<version> --repo martinfrancois/seizurecheck
+cksum --check checksums.txt                                       # GNU coreutils 9.8 or newer
+gh release verify v<version> --repo martinfrancois/seizurecheck
+for file in *; do
+  gh release verify-asset v<version> "$file" --repo martinfrancois/seizurecheck || echo "FAILED: $file"
+done
+```
 
 ## The README at the first release
 
