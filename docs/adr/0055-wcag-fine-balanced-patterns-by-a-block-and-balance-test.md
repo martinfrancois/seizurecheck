@@ -51,9 +51,11 @@ For the WCAG rule set only, with `k` the scale of the frame as for the area wind
 
 Deciding steps of the [four-step procedure](0015-four-step-procedure-for-interpretations.md): the
 size of the block is WCAG's own text. No source gives a measure of balance, so the limit of 1/4
-is ours and waits for step 2. The one published method, a blur before detection (step 1c), was
-not taken for the reason given under its option. Until step 2 has run, a WCAG verdict in which
-this test dropped a transition carries the step 4 note of that procedure.
+is ours. The one published method, a blur before detection (step 1c), was not taken for the reason
+given under its option. Steps 2 and 3 ran on 2026-12-26 and kept 1/4, see
+[The balance limit on the reference set](#the-balance-limit-on-the-reference-set). A WCAG verdict in
+which this test dropped a transition still carries the step 4 note of that procedure, because a
+verdict of the reference set depends on the test.
 
 ### Consequences
 
@@ -64,8 +66,12 @@ this test dropped a transition carries the step 4 note of that procedure.
   flash in one direction.
 * Good, because white noise keeps about 14% of its transitions in the same prototype, below the
   25% that fails.
-* Bad, because the limit of 1/4 has no published source. It goes to measurement on the reference
-  set.
+* Bad, because the limit of 1/4 has no published source. It rests on our own measurement alone.
+* Bad, because the balance box holds fewer pixels on a smaller frame, and chance puts it out of
+  balance more often. White noise in which every pixel is black or white on its own fails on frames
+  of 576 lines and less, and on 900 lines when every pixel swaps at once
+  ([issue 1026](https://github.com/martinfrancois/seizurecheck/issues/1026)). That is a false
+  alarm and hides no flash.
 * Bad, because bars that alternate in direction behave unevenly: at the 1920 x 1080 scale, bars
   3 pixels wide are dropped, bars 2 pixels wide keep half of their transitions, and bars 4 pixels
   wide keep all. WCAG's text names noise and checkerboards only.
@@ -76,7 +82,8 @@ this test dropped a transition carries the step 4 note of that procedure.
 
 Tests seizurecheck generates: alternating checkerboards with squares of 1, 2 and 3 pixels over the
 whole 1920 x 1080 frame pass under WCAG and fail under ITU-R; squares of 4 and 5 pixels fail under
-both; white noise passes under WCAG. Trace's three WCAG area sets keep the results in
+both; white noise passes under WCAG at 1920 x 1080 and, when every pixel swaps at once, at
+1280 x 720. Trace's three WCAG area sets keep the results in
 [Trace test media](../research/trace-test-media.md).
 
 ## Pros and Cons of the Options
@@ -116,6 +123,53 @@ The block test says whether the pattern is fine, the balance test whether it is 
 * Good, because the block test follows the size WCAG states, exactly.
 * Good, because both tests are sums over integral images, like the area windows.
 * Neutral, because any flashing square of 0.1 degree or more counts in full, also inside noise.
+
+## The balance limit on the reference set
+
+Measured on 2026-12-26 with commit 0fde978e under WCAG alone: 1/4 and 1/2 of the transitions in the
+box, and no exemption at all, on 76 real clips and 14 drawn ones. The limits 1/8, 1/6 and 1/3 ran on
+21 of the 90, those of the shorter clips on which the first runs differ. White noise was also drawn
+at smaller frame sizes and run at every limit.
+
+Two of the 76 clips give no verdict, because a cut without a new encoding left their frame times
+unclear. At 1/4 22 of the others pass and 52 fail. One verdict changes with the limit:
+
+| | No exemption | 1/8 | 1/6 | 1/4 | 1/3 | 1/2 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Harmless interlaced recording | fail | fail | pass | pass | pass | pass |
+| Drawn at 1920 x 1080: noise, every pixel swaps | fail | fail | fail | pass | pass | pass |
+| Drawn at 1920 x 1080: noise, half of the pixels swap | fail | fail | pass | pass | pass | pass |
+| Drawn at 1920 x 1080: 14 of 36 pixels against 22 | fail | fail | fail | pass | pass | pass |
+| Drawn at 1920 x 1080: 13 of 36 pixels against 23 | fail | fail | fail | fail | pass | pass |
+| Drawn at 1280 x 720: noise, every pixel swaps | fail | fail | fail | pass | pass | pass |
+
+On the other real clips the limit moves only the times of failures. Against 1/4, a clip fails for at
+most 4.9 seconds more without the exemption, on a clip that fails for 102 seconds, and for at most
+1.2 seconds less at 1/2.
+
+Step 3 takes the strictest limit that gets the set right, and that is 1/4. WCAG names white noise as
+exempt, and the limits below 1/4 fail it. At 1280 x 720 a full box holds 16 pixels. When all of them
+change, their imbalance is a multiple of 1/8, so every limit from 1/8 to just under 1/4 drops the
+same transitions there.
+
+White noise at other sizes, at 1/4, as the largest share of the area window that fails, where 25% is
+the limit:
+
+| Frame | Pixels in the box | Every pixel swaps at each frame | New noise in each frame |
+| --- | ---: | --- | --- |
+| 1920 x 1080 | 36 | pass | pass |
+| 1600 x 900 | 25 | 26% | pass |
+| 1280 x 720 | 16 | pass | pass |
+| 1024 x 576, 854 x 480, 720 x 480 | 9 | 62 to 63% | 37% |
+| 640 x 360 | 4 | 74% | 76% |
+
+Another limit doesn't mend the small frames: from 576 lines down the block has 2 x 2 pixels, noise
+forms such blocks by chance, and swapping noise fails there at 1/2 too. That needs another method,
+which issue 1026 asks for.
+
+Not measured: 15 clips of more than 5 gigapixels each, all frames together, and two clips in 4K. At
+an earlier version 14 of the 15 failed with 14 failures or more. The other three have no earlier
+result.
 
 ## More Information
 

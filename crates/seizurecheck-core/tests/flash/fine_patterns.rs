@@ -269,6 +269,20 @@ fn noise_that_inverts_at_every_frame_passes_under_wcag() {
 }
 
 #[test]
+fn noise_that_inverts_at_every_frame_passes_under_wcag_at_720_lines() {
+    // A box of 16 pixels that all change is out of balance by more than a
+    // quarter when 11 or more of them go one way, a chance of 21.0%. Any
+    // lower limit counts 10 of 16 too, a chance of 45.4%, and more than 25%
+    // of the window fails.
+    let frames = grey_frames_sized(1280, 720, 10, |frame, index| {
+        grey_of(noise(0, index) != (frame.min(7) % 2 == 1))
+    });
+    let analysis = support::analyse_frames(ViewingCondition::Default, frames, &ITU_R_AND_WCAG);
+    let verdicts = analysis.results.iter().map(|result| result.verdict);
+    assert!(verdicts.eq([Fail, Pass]));
+}
+
+#[test]
 fn new_noise_in_every_frame_passes_under_wcag() {
     // 40 frames of noise. In the model a pixel sees up to 17 admitted runs
     // in a second, and the fullest window holds 3,350 pixels with seven or
