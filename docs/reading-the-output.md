@@ -18,10 +18,10 @@ other code like 3: the system ended the program, for example with 137 in a Linux
 ran out.
 
 When the code is 2 or 3, standard error says what was wrong, and the run leaves no report of its own
-on disk. Standard output is empty, unless writing to it failed partway, and never holds a complete
-report. A report an earlier run wrote to the same path usually stays, but not when the failure came
-after the new report had replaced it. So read the exit code rather than checking whether the report
-file exists.
+on disk, unless the system refuses to remove one. Standard output is empty, unless writing to it
+failed partway, and never holds a complete report. A report an earlier run wrote to the same path
+usually stays, but not when the failure came after the new report had replaced it. So read the exit
+code rather than checking whether the report file exists.
 
 A program that stops reading early changes nothing: `seizurecheck video.mp4 | head -n 1` prints the
 first line, writes the report, and seizurecheck still exits with the code of the verdict. After a
@@ -363,9 +363,10 @@ A run writes the HTML report without being asked, as `<file name>.seizurecheck.h
 of the same name there is replaced. When that folder takes no file, the run writes it to the
 temporary folder instead (`TMPDIR` on Unix, `TMP` or `TEMP` on Windows), where on Unix only
 you can read it. The summary's line labelled "Report"
-gives the path. When neither folder takes it, that line says why, and the verdict and the
-exit code stay what they are. `--html PATH` writes the report to that path instead; a report
-there that can't be written then gives exit code 3, like any report you ask for. `--no-html`
+gives the path. When neither folder takes it, or it had to go again because its disk had no room for the
+summary, that line says why, and the verdict and the exit code stay what they are. When the path was
+already written by then, a second line labelled "Report" follows the summary, and the last one counts.
+`--html PATH` writes the report to that path instead; a report there that can't be written then gives exit code 3, like any report you ask for. `--no-html`
 writes no HTML report. With `--json -` the run writes no HTML report unless you give `--html`.
 Why: [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md).
 
@@ -1211,7 +1212,9 @@ the same ([ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md)).
 
 A disk that is too small for the reports themselves is another matter. A report you asked for then ends
 the run with [exit code 3](#exit-codes). An HTML report you did not ask for goes to the temporary
-folder, and is left out only when that has no room either.
+folder, and is left out only when that has no room either. When it takes the last room of the disk that
+the summary goes to, as with `> summary.txt`, seizurecheck removes it, and the summary says so
+([ADR 0606](adr/0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md)).
 
 The system deletes the temporary file when the run ends, also when you interrupt it. A run stopped
 while it writes a report can leave a file in that report's folder. The name of this file starts with a
