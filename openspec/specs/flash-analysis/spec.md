@@ -457,12 +457,19 @@ The analysis core SHALL refuse a format of 2^32 pixels or more for a rule set th
 windows. It SHALL refuse a frame whose format differs from the analysis's, whose time base
 differs from the first frame's, or whose timestamp is not after the one before. A refused frame
 SHALL change nothing, and its message SHALL count the frames from 1. A video without frames SHALL
-get no verdict. Every transfer function has a photometric model, so no content is refused for it.
+get no verdict. It SHALL refuse content in cinema-white P3 primaries with HLG (ADR 0278).
 
 #### Scenario: PQ content
 
-- **WHEN** an analysis is set up for content with the PQ or the HLG transfer function
+- **WHEN** an analysis is set up for content with the PQ transfer function, or with HLG in primaries
+  other than cinema-white P3
 - **THEN** it is set up, and every selected rule set gets a verdict
+
+#### Scenario: HLG content in cinema-white P3 primaries
+
+- **WHEN** an analysis is set up for content in cinema-white P3 primaries with the HLG transfer
+  function
+- **THEN** it is refused with an error that names the two, because no display model exists for them
 
 #### Scenario: A timestamp that does not rise
 
