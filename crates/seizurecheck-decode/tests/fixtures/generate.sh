@@ -4795,6 +4795,71 @@ with_a_profile_in_the_track() {
 with_a_profile_in_the_track "$media/jpeg2000-icc-display-p3.mov" sRGB-v4 jpeg2000-icc-beside-another-in-the-track.mov
 with_a_profile_in_the_track "$media/jpeg2000-icc-in-the-stream-header.mov" sRGB-v4 \
   jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov
+# FFmpeg takes the content of a `glbl` box for the header of the stream. With a whole sample entry in that box, a
+# copy in Matroska has the header that mkvmerge gives a track it has no name for (`V_QUICKTIME`).
+# Writes the MOV file $1 to $3 with the sample entry of the MOV file $2 in the header of its stream, and copies it
+# to Matroska.
+with_a_sample_entry_in_the_header() {
+  local at size
+  # The entry comes behind the version, the flags and the count of the box `stsd`.
+  at=$(($(offset_of "$2" 73747364) + 12))
+  size=$(big_endian_at "$2" "$at" 4)
+  {
+    printf '%bglbl' "$(big_endian $((size + 8)) 4)"
+    tail -c "+$((at + 1))" "$2" | head -c "$size"
+  } >"$scratch/glbl"
+  with_a_box_in_the_sample_entry "$1" "$(od -An -v -tx1 "$scratch/glbl" | xargs)" "$3.mov"
+  ff -i "$media/$3.mov" -c copy -map_metadata -1 -fflags +bitexact "$media/$3.mkv"
+}
+ff -f lavfi -i "color=gray:s=16x8:r=25" -frames:v 3 -an -map_metadata -1 -fflags +bitexact -flags:v +bitexact \
+  -pix_fmt rgb24 -c:v qtrle "$scratch/animation.mov"
+while read -r name profile; do
+  with_a_profile_in_the_track "$scratch/animation.mov" "$profile" "$name.mov"
+  mv "$media/$name.mov" "$scratch/$name.mov"
+  with_a_sample_entry_in_the_header "$scratch/animation.mov" "$scratch/$name.mov" "$name"
+done <<'ANIMATIONS'
+qtrle-icc-display-p3 DisplayP3-v4
+qtrle-icc-linear scRGB-v2
+ANIMATIONS
+with_a_profile_in_the_track "$media/qtrle-icc-display-p3.mov" sRGB-v4 qtrle-icc-beside-another-in-the-track.mov
+# The colour tags of BT.709 beside a profile of Display P3.
+name=qtrle-icc-beside-other-tags
+with_a_box_in_the_sample_entry "$scratch/qtrle-icc-display-p3.mov" \
+  "00 00 00 12 63 6f 6c 72 6e 63 6c 63 00 01 00 01 00 01" "$name.mov"
+mv "$media/$name.mov" "$scratch/$name.mov"
+with_a_sample_entry_in_the_header "$scratch/animation.mov" "$scratch/$name.mov" "$name"
+# The colour tags of Display P3 beside the `jp2h` box with the profile.
+name="jpeg2000-icc-in-a-sample-entry-in-the-stream-header"
+with_a_box_in_the_sample_entry "$media/jpeg2000-icc-in-the-sample-entry.mov" \
+  "00 00 00 12 63 6f 6c 72 6e 63 6c 63 00 0c 00 0d 00 00" "$name.mov"
+mv "$media/$name.mov" "$scratch/$name.mov"
+with_a_sample_entry_in_the_header "$media/jpeg2000-without-a-profile.mov" "$scratch/$name.mov" "$name"
+# MP4 has the header of such a stream in the box `esds`. FFmpeg reads it there and no longer writes it, so this adds
+# a second `esds` box with the object type of JPEG 2000 (0x6E) and that entry.
+# Writes the start of the descriptor with the tag $1 and $2 bytes.
+descriptor() {
+  printf '%b' "$(big_endian "$1" 1)$(big_endian $((128 + $2 / 128)) 1)$(big_endian $(($2 % 128)) 1)"
+}
+size=$(($(stat -c %s "$scratch/glbl") - 8))
+{
+  printf '%besds%b' "$(big_endian $((37 + size)) 4)" "$(big_endian 0 4)"
+  descriptor 3 $((22 + size))
+  printf '%b' "$(big_endian 0 3)"
+  descriptor 4 $((16 + size))
+  printf '%b' "$(big_endian $((0x6E11)) 2)$(big_endian 0 3)$(big_endian 0 4)$(big_endian 0 4)"
+  descriptor 5 "$size"
+  tail -c +9 "$scratch/glbl"
+} >"$scratch/esds"
+ff -i "$media/jpeg2000-without-a-profile.mov" -c copy -map_metadata -1 -fflags +bitexact "$scratch/$name.mp4"
+with_a_box_in_the_sample_entry "$scratch/$name.mp4" "$(od -An -v -tx1 "$scratch/esds" | xargs)" "$name.mp4"
+# The colour tags of BT.709 in such an entry beside pictures that hold a profile of Display P3.
+name=mjpeg-icc-beside-tags-in-the-stream-header
+ff -framerate 25 -f image2 -c:v mjpeg -i "$scratch/display-p3-%d.jpg" -c copy -map_metadata -1 \
+  -fflags +bitexact "$scratch/display-p3.mov"
+with_a_box_in_the_sample_entry "$scratch/display-p3.mov" \
+  "00 00 00 12 63 6f 6c 72 6e 63 6c 63 00 01 00 01 00 01" "$name.mov"
+mv "$media/$name.mov" "$scratch/$name.mov"
+with_a_sample_entry_in_the_header "$scratch/display-p3.mov" "$scratch/$name.mov" "$name"
 # FFmpeg gives such a picture the profile of the track.
 ff -framerate 25 -f image2 -c:v mjpeg -i "$scratch/part-missing-%d.jpg" -c copy -map_metadata -1 \
   -fflags +bitexact "$scratch/part-missing.mov"
