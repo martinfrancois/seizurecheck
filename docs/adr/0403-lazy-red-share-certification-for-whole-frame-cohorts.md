@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Lazy red-share certification for whole-frame cohorts
 
+Narrowed by [ADR 0650](0650-the-red-check-looks-back-a-limited-way.md): a frame close behind one
+that Level 2 has to do goes to Level 2 too, and the walk back through the kept frames has a limit.
+
 ## Context and Problem Statement
 
 [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md) and

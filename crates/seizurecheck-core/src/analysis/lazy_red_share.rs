@@ -848,6 +848,8 @@ struct LazyRedStats {
     l1_rgb_f: u64,
     l1_full_rgb_alloc_f: u64,
     l1_chrom_f: u64,
+    /// Pixels Level 1.5 read in the background worker.
+    l15_bg_reads: u64,
     sl2_f: u64,
 }
 
@@ -1657,6 +1659,7 @@ struct BgL1StatsDelta {
     l1_rgb_f: u64,
     l1_full_rgb_alloc_f: u64,
     l1_chrom_f: u64,
+    l15_reads: u64,
 }
 
 /// Completion result returned from [`AsyncLazyRedWorker`] to [`LazyRedShare`].
@@ -1723,6 +1726,8 @@ impl AsyncLazyRedWorker {
                     .and_then(|n| Bands::with_threads(frame_size.width, n).ok())
                     .unwrap_or_else(|| Bands::new(frame_size.width));
                 let mut cert_opt = initial_cert;
+                let mut walk = WalkBudget::default();
+                let mut uncertified_to: FrameNumber = 0;
                 let cohort_specs: Vec<CertCohortSpec> = cohorts
                     .iter()
                     .copied()
@@ -1815,6 +1820,11 @@ impl AsyncLazyRedWorker {
                                 if !cert.failed_checks.is_empty() {
                                     let failed = core::mem::take(&mut cert.failed_checks);
                                     for chk in failed {
+                                        if chk.w_from <= uncertified_to {
+                                            uncertified_to = uncertified_to.max(chk.number);
+                                            max_uncertified = max_uncertified.max(chk.number);
+                                            continue;
+                                        }
                                         let outcome = run_level15_check_with(
                                             chk,
                                             &cert,
@@ -1831,6 +1841,7 @@ impl AsyncLazyRedWorker {
                                             &table_256,
                                             distance,
                                             job.gate,
+                                            &mut walk,
                                             &worker_bands,
                                         );
                                         match outcome {
@@ -1846,6 +1857,7 @@ impl AsyncLazyRedWorker {
                                                 }
                                             }
                                             Level15Outcome::Uncertified => {
+                                                uncertified_to = uncertified_to.max(chk.number);
                                                 max_uncertified = max_uncertified.max(chk.number);
                                             }
                                         }
@@ -1868,6 +1880,7 @@ impl AsyncLazyRedWorker {
                                         })
                                         .count() as u64;
                                 delta.l1_chrom_f = cert.chrom_frames - chrom_before;
+                                delta.l15_reads = core::mem::take(&mut walk.reads);
                             }
                             cert_opt = Some(cert);
                             // Release `Arc<Frame>` and `Arc<Vec<u64>>` handles immediately after each stretch.
@@ -1989,6 +2002,8 @@ pub(super) struct LazyRedShare {
     /// Persistent background online Level-1/1.5 certifier lazily spawned when `bands.thread_count() >= 4`
     /// and `oldest_num > 1` so Pass-1 `batch_all6` overlaps cleanly with red-share certification.
     bg_worker: Option<AsyncLazyRedWorker>,
+    /// What Level 1.5 has spent on looking far back, on this thread.
+    walk: WalkBudget,
     /// Bounded in-memory Level-2 exact runner that advances ONLY up to `online_max_uncertified`
     /// while required prefix frames remain resident in `ReplayWindow` (avoiding both external
     /// disk replay and runaway full-movie Level-2 streaming).
@@ -2197,6 +2212,7 @@ impl LazyRedShare {
                 online_max_uncertified: 0,
                 online_l1: None,
                 bg_worker: None,
+                walk: WalkBudget::default(),
                 in_memory_l2: None,
                 local_exact_results: vec![Vec::new(); num_cohorts],
                 tile_summaries: VecDeque::new(),
@@ -2417,6 +2433,7 @@ impl LazyRedShare {
             self.stats.l1_rgb_f += d.l1_rgb_f;
             self.stats.l1_full_rgb_alloc_f += d.l1_full_rgb_alloc_f;
             self.stats.l1_chrom_f += d.l1_chrom_f;
+            self.stats.l15_bg_reads += d.l15_reads;
         }
     }
 
@@ -3831,6 +3848,15 @@ impl LazyRedShare {
                         let failed = core::mem::take(&mut cert.failed_checks);
                         let allow_local_exact = oldest_num > 1 && self.in_memory_l2.is_none();
                         for chk in failed {
+                            // Level 2 follows every pixel through each frame up to
+                            // `online_max_uncertified` once. Following on to a frame whose window
+                            // reaches that far costs less than walking back from it.
+                            if chk.w_from <= self.online_max_uncertified {
+                                self.online_max_uncertified =
+                                    self.online_max_uncertified.max(chk.number);
+                                continue;
+                            }
+                            let mut walk = self.walk;
                             let outcome = self.run_level15_check(
                                 chk,
                                 &cert,
@@ -3838,8 +3864,10 @@ impl LazyRedShare {
                                 oldest_num,
                                 allow_local_exact,
                                 gate,
+                                &mut walk,
                                 bands,
                             );
+                            self.walk = walk;
                             match outcome {
                                 Level15Outcome::Certified => {}
                                 Level15Outcome::LocalExact { count, area } => {
@@ -4215,6 +4243,10 @@ impl LazyRedShare {
                     if !cert.failed_checks.is_empty() {
                         let failed = core::mem::take(&mut cert.failed_checks);
                         for chk in failed {
+                            if chk.w_from <= *max_uncertified {
+                                *max_uncertified = (*max_uncertified).max(chk.number);
+                                continue;
+                            }
                             let outcome = run_level15_check_with(
                                 chk,
                                 &cert,
@@ -4231,6 +4263,7 @@ impl LazyRedShare {
                                 &self.table_256,
                                 self.distance,
                                 gate,
+                                &mut self.walk,
                                 bands,
                             );
                             match outcome {
@@ -4715,6 +4748,7 @@ impl LazyRedShare {
         oldest_num: FrameNumber,
         allow_local_exact: bool,
         gate: Gate,
+        walk: &mut WalkBudget,
         bands: &Bands,
     ) -> Level15Outcome {
         run_level15_check_with(
@@ -4733,6 +4767,7 @@ impl LazyRedShare {
             &self.table_256,
             self.distance,
             gate,
+            walk,
             bands,
         )
     }
@@ -5156,6 +5191,42 @@ fn check_pixels_exceed_spec(
     }
 }
 
+/// How much Level 1.5 has walked back further than one counting window before the window it checks.
+///
+/// Level 1.5 walks each pixel back through the kept frames to one from which its state is certain.
+/// Nothing is kept for the next check, so without a limit the work of each check grows with the
+/// number of kept frames, and more memory makes the analysis slower. A deep walk can spare the
+/// exact Level 2 run over all frames so far, so such walks may go on until they have read as many
+/// pixels as those frames have. The way forward again can read them a second time. Each thread
+/// counts its own walks, and only a new check looks at the count. After that Level 1.5 sees one
+/// counting window before the window it checks, and what it can't settle goes to Level 2. See
+/// `docs/adr/0650-the-red-check-looks-back-a-limited-way.md`.
+#[derive(Clone, Copy, Debug, Default)]
+struct WalkBudget {
+    /// Pixels read on the way back, in frames more than one counting window before the checked
+    /// window.
+    deep_reads: u64,
+    /// Every pixel Level 1.5 read in a frame.
+    #[cfg(test)]
+    reads: u64,
+}
+
+impl WalkBudget {
+    /// The first frame Level 1.5 may read for `check`.
+    fn first_frame(
+        self,
+        check: CandidateCheck,
+        oldest_num: FrameNumber,
+        pixels: usize,
+    ) -> FrameNumber {
+        if self.deep_reads < pixels as u64 * u64::from(check.number) {
+            return oldest_num;
+        }
+        let span = check.number.saturating_sub(check.w_from);
+        check.w_from.saturating_sub(span).max(oldest_num)
+    }
+}
+
 /// Per-band parallel output of Level-1.5 pixel simulation.
 struct L15ChunkOut {
     /// Per `d_off in 1..=span`: pixels that may emit a Rising (0) or Falling (1) transition on
@@ -5171,6 +5242,11 @@ struct L15ChunkOut {
     /// `true` iff any simulated pixel had an uncertain (`state_known == false`) transition/event
     /// on `(w_from..=T]`, disqualifying Stage 1.5B exact local settlement.
     any_uncertain: bool,
+    /// Pixels read in frames more than one counting window before the checked window.
+    deep_reads: u64,
+    /// Every pixel read in a frame.
+    #[cfg(test)]
+    reads: u64,
 }
 
 /// Core Level-1.5 engine implementing Theorem 2 (zero-light reset + universal non-black coupling),
@@ -5199,10 +5275,14 @@ fn run_level15_check_with(
     table_256: &[u32; 256],
     distance: ChromaticityDistance,
     gate: Gate,
+    walk: &mut WalkBudget,
     bands: &Bands,
 ) -> Level15Outcome {
     let t_num = check.number;
     let w_from = check.w_from;
+    let first_num = walk.first_frame(check, oldest_num, frame_size.width * frame_size.height);
+    let unread = (first_num - oldest_num) as usize;
+    let oldest_num = first_num;
     if !window_from_monotonic || w_from < oldest_num || t_num <= w_from {
         return Level15Outcome::Uncertified;
     }
@@ -5212,7 +5292,7 @@ fn run_level15_check_with(
     }
     let t_off = (t_num - oldest_num) as usize;
     let total_pics = pictures_slices.0.len() + pictures_slices.1.len();
-    if t_off >= total_pics {
+    if unread + t_off >= total_pics {
         return Level15Outcome::Uncertified;
     }
     let w_off = (w_from - oldest_num) as usize;
@@ -5222,6 +5302,7 @@ fn run_level15_check_with(
         .0
         .iter()
         .chain(pictures_slices.1.iter())
+        .skip(unread)
         .take(t_off + 1)
     {
         let Some(src) = L15FrameSource::from_frame(pic) else {
@@ -5381,10 +5462,10 @@ fn run_level15_check_with(
     // `CoarseBlocks` dilation/admission; Phase 1B = Theorem-1 with `CoarseBlocks`; Phase 2A =
     // Theorem 2 backward reset/coupling + exact ShareExtrema on hot tiles; Phase 2B = full
     // `changing_red_bits` + Stage 1.5B exact local settlement).
-    let run_pass = |use_theorem2: bool,
-                    use_coarse_adm: bool,
-                    chg_mask: &[u64],
-                    collect_exact_flag: bool|
+    let mut run_pass = |use_theorem2: bool,
+                        use_coarse_adm: bool,
+                        chg_mask: &[u64],
+                        collect_exact_flag: bool|
      -> Level15Outcome {
         let do_adm = use_coarse_adm && coarse_block > 1;
         let sim_bits = if do_adm {
@@ -5421,6 +5502,9 @@ fn run_level15_check_with(
                 Vec::new()
             };
             let mut any_uncertain = false;
+            let mut deep_reads = 0_u64;
+            #[cfg(test)]
+            let mut reads = 0_u64;
             let mut cache = BeyondCache::new();
             let mut peak_stack: Vec<(FrameNumber, [u8; 3])> = Vec::with_capacity(16);
             let mut valley_stack: Vec<(FrameNumber, [u8; 3])> = Vec::with_capacity(16);
@@ -5555,9 +5639,20 @@ fn run_level15_check_with(
                                 }
                             }
                         }
+                        let reached = exact_start.map_or(0, |(idx, _)| idx);
+                        deep_reads += (w_off - reached).saturating_sub(span) as u64;
+                        #[cfg(test)]
+                        {
+                            reads += (w_off - reached + 1) as u64;
+                        }
                         if exact_start.is_none() && oldest_num == 1 {
                             exact_start = Some((0, ShareExtrema::default()));
                         }
+                    }
+
+                    #[cfg(test)]
+                    {
+                        reads += exact_start.map_or(span, |(start, _)| t_off - start) as u64;
                     }
 
                     // Theorem 1: Sound monotone-stack superset over `[w_from..=T]`, switching
@@ -5728,6 +5823,9 @@ fn run_level15_check_with(
                 cand_events,
                 exact_events,
                 any_uncertain,
+                deep_reads,
+                #[cfg(test)]
+                reads,
             }
         };
 
@@ -5745,6 +5843,11 @@ fn run_level15_check_with(
             })
         };
 
+        walk.deep_reads += chunks.iter().map(|c| c.deep_reads).sum::<u64>();
+        #[cfg(test)]
+        {
+            walk.reads += chunks.iter().map(|c| c.reads).sum::<u64>();
+        }
         let any_uncertain = chunks.iter().any(|c| c.any_uncertain);
         let total_cand: usize = chunks.iter().map(|c| c.cand_events.len()).sum();
         if total_cand == 0 {
@@ -16055,6 +16158,104 @@ mod tests {
         );
         assert_eq!(got_bg, got_sync);
         assert_eq!(got_bg, expected);
+    }
+
+    /// More memory keeps more frames. The red check must not read more because of that.
+    #[test]
+    fn more_kept_frames_do_not_make_the_red_check_read_more() {
+        // With 256 kept frames the first clip needed 510 reads of each pixel before the check had a
+        // limit, and the last one 266. Now no clip needs more than 3.
+        const MOST_READS: u64 = 20;
+        // A name, a number of frames, and the colour of each frame.
+        type Clip<'a> = (&'a str, i64, &'a dyn Fn(i64) -> [u8; 3]);
+        let (w, h) = (128_u32, 64_u32);
+        let rules = [OFCOM_ANNEX_1, ISO_9241_391];
+        // A change between blue and red takes six frames, so two frames alone don't settle it.
+        let flash = |t: i64| {
+            let at = t.rem_euclid(16);
+            let sixths = if at < 8 {
+                (at + 1).min(6)
+            } else {
+                6 - (at - 7).min(6)
+            };
+            [(60, 215), (70, 25), (150, 30)].map(|(blue, red): (i64, i64)| {
+                u8::try_from(blue + (red - blue) * sixths / 6).expect("a colour value")
+            })
+        };
+        // Slow changes of colour. Level 1.5 settles many of these frames, each time by walking far
+        // back.
+        let slow = |t: i64| match t.rem_euclid(36) / 2 {
+            0..2 => [249, 38, 27],
+            2..8 => [245, 5, 5],
+            8..12 | 13..15 => [245, 130, 130],
+            12 => [255, 33, 7],
+            15..17 => [10, 10, 240],
+            _ => [47, 43, 240],
+        };
+        let clips: [Clip<'_>; 4] = [
+            ("flashing from the start", 300, &flash),
+            ("flashing after a still picture", 300, &|t| {
+                flash((t - 150).max(-1))
+            }),
+            // Every pixel is certain from a black frame on.
+            ("flashing after a black frame", 420, &|t| match t {
+                250 => [0; 3],
+                _ => flash((t - 251).max(-1)),
+            }),
+            ("slow changes", 300, &|t| slow((t - 24).max(0))),
+        ];
+        for (name, count, colour) in clips {
+            let frames: Vec<Frame> = (0..count)
+                .map(|t| {
+                    let [red, green, blue] = colour(t);
+                    // A little movement, so that no pixel is the same in two frames.
+                    let shift = usize::try_from(t * 3).expect("positive");
+                    make_rgb_frame(w, h, t, 24, |_, column| {
+                        let moved = u8::try_from((shift + column) % 5).expect("below 5");
+                        let blue = if red == 0 { 0 } else { blue + moved };
+                        [red, green, blue]
+                    })
+                })
+                .collect();
+            let expected = run_eager(&rules, &frames);
+            let every_pixel = u64::from(w * h) * u64::try_from(count).expect("positive");
+            for keep in [60, 120, 256] {
+                let mut par = ParallelAnalyzer::new(
+                    &rules,
+                    ViewingCondition::Default,
+                    *frames[0].format(),
+                    NonZeroUsize::new(4).expect("4 threads"),
+                    true,
+                    1 << 20,
+                )
+                .expect("parallel");
+                par.keep_recent((w * h) as usize * 6 * keep);
+                par.feed(|offer| {
+                    for (i, f) in frames.iter().enumerate() {
+                        let next = frames.get(i + 1).map(Frame::timestamp);
+                        assert_eq!(offer(f.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                })
+                .expect("feed");
+                par.replay_recent(None, |_, _| {});
+                let reads = {
+                    let lazy = par.primary_mut().lazy_red_share.as_deref();
+                    let lazy = lazy.expect("the red check is deferred");
+                    lazy.stats.l15_bg_reads + lazy.walk.reads
+                };
+                for (first, last) in par.replay_stretches(None) {
+                    for pos in first..=last {
+                        par.replay(pos, &frames[usize::try_from(pos).expect("position")]);
+                    }
+                }
+                let got = par.finish(None).expect("finish").expect("resolved");
+                assert_eq!(got, expected, "{name}, {keep} frames kept");
+                assert!(
+                    reads <= MOST_READS * every_pixel,
+                    "{name}, {keep} frames kept: {reads} reads of {every_pixel} pixels"
+                );
+            }
+        }
     }
 
     #[test]
