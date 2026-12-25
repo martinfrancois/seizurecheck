@@ -1817,6 +1817,26 @@ The first version took 7.5% more for all six. What made it cheap:
 
 The two-hour film of the table above was not measured again.
 
+### The highest count of a failure
+
+[ADR 0532](adr/0532-a-failure-reports-its-highest-count.md) has a counter write down the starts of runs
+that its rings have no place for. In 0.6.0 this took about 1.4 times the instructions where most of the
+frame flashes. Most of it was one step: when a counter gives up its packed form, it looked up the frame
+of each such start in an ordered map, pixel by pixel. It now gathers the starts of 64 pixels first and
+looks up each frame once for them ([issue 990](https://github.com/martinfrancois/seizurecheck/issues/990)).
+The strengths of the relaxed tier now also look up the newest runs of 64 pixels at once.
+
+Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames, counted with Valgrind on
+2026-12-25, in thousand millions:
+
+| Content | Picture | 0.5.0 | 0.6.0 | Now | Now against 0.5.0 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| sRGB | flashing | 77.5 | 110.3 | 77.2 | -0.4% |
+| PQ 10 bit | flashing red | 177.9 | 243.8 | 183.1 | +2.9% |
+
+A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
+more frames than these 30.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
