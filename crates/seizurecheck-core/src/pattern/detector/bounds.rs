@@ -189,6 +189,13 @@ pub(crate) struct PreScanScratch {
 }
 
 impl PreScanScratch {
+    /// How far the scan since the last call got in reading fewer lines.
+    pub(crate) fn take_step(&mut self) -> scan::ScanStep {
+        self.bound_lines
+            .as_mut()
+            .map_or_default(|lines| std::mem::take(&mut lines.step))
+    }
+
     /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
     /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
     pub(crate) fn trim_cold(&mut self) {
@@ -1413,27 +1420,32 @@ pub(crate) fn pre_scan_bound_pair(
     let both_exceed = exceeds(cov_a.0.covered as u64) && exceeds(cov_b.0.covered as u64);
     let same_chk = least_pairs > 0 && checkerboards_exempt_a == checkerboards_exempt_b;
     if same_chk && both_exceed && compact_pair_path {
-        let compact_identical = bound_lines.as_ref().is_some_and(|bl| {
-            bl.rm_q_pair_compact_identical(
+        let compact_identical = bound_lines.as_mut().is_some_and(|bl| {
+            let identical = bl.rm_q_pair_compact_identical(
                 least_pairs,
                 checkerboards_exempt_a,
                 prior.is_some(),
                 usize::try_from(band.tile).unwrap_or(usize::MAX),
                 fine_mask.as_slice(),
                 !crit_b_subset_of_a,
-            ) && !bl.any_unread_row_group(|group| {
-                // Nobody has compared these rows. Bright stripes in them can be a pattern for one
-                // of the two rule sets only.
-                let columns = width.div_ceil(crate::bands::BAND_ROWS);
-                let blocks = &block_ranges[group * columns..(group + 1) * columns];
-                let wider = if crit_b_subset_of_a { crit_a } else { crit_b };
-                let edges = scan::block_row_edge_ub(block_ranges, width, columns, group, wider);
-                blocks
-                    .iter()
-                    .any(|&(_, max)| max >= cutoff.saturating_add(change_units))
-                    && edges + 2 >= 2 * usize::from(least_pairs)
-                    && !skip.is_some_and(|skip| skip.full[0][group])
-            })
+            );
+            if bl.step == scan::ScanStep::UnchangedLeftOut && bl.holds_two_rule_sets() {
+                bl.step = scan::ScanStep::Compared;
+            }
+            identical
+                && !bl.any_unread_row_group(|group| {
+                    // Nobody has compared these rows. Bright stripes in them can be a pattern for one
+                    // of the two rule sets only.
+                    let columns = width.div_ceil(crate::bands::BAND_ROWS);
+                    let blocks = &block_ranges[group * columns..(group + 1) * columns];
+                    let wider = if crit_b_subset_of_a { crit_a } else { crit_b };
+                    let edges = scan::block_row_edge_ub(block_ranges, width, columns, group, wider);
+                    blocks
+                        .iter()
+                        .any(|&(_, max)| max >= cutoff.saturating_add(change_units))
+                        && edges + 2 >= 2 * usize::from(least_pairs)
+                        && !skip.is_some_and(|skip| skip.full[0][group])
+                })
         });
         if compact_identical {
             if crit_b_subset_of_a
@@ -4620,6 +4632,21 @@ mod tests {
             [first, second]: [crate::rule_set::CriticalDifference; 2],
             skip: Option<&scan::GroupSkipMasks>,
         ) -> ([PreScanned; 2], [scan::StageCleanGroups; 2]) {
+            self.shared_with(
+                picture,
+                [first, second],
+                skip,
+                &mut PreScanScratch::default(),
+            )
+        }
+
+        fn shared_with(
+            &self,
+            picture: &[u32],
+            [first, second]: [crate::rule_set::CriticalDifference; 2],
+            skip: Option<&scan::GroupSkipMasks>,
+            scratch: &mut PreScanScratch,
+        ) -> ([PreScanned; 2], [scan::StageCleanGroups; 2]) {
             let (blocks, range) = block_ranges(picture, self.width);
             let (first, second, first_clean, second_clean) = pre_scan_bound_pair(
                 &crate::pattern::BoundPlane::Exact(Arc::new(picture.to_vec())),
@@ -4638,7 +4665,7 @@ mod tests {
                 false,
                 skip,
                 &crate::bands::Bands::new(self.width),
-                &mut PreScanScratch::default(),
+                scratch,
                 false,
                 &|count| count > self.limit,
             );
@@ -4660,6 +4687,32 @@ mod tests {
             let skip = unchanged_groups(before, picture, self.width, &clean);
             self.shared(picture, criticals, Some(&skip)).0
         }
+    }
+
+    /// The scan says how far it got in reading fewer lines, once for each scan.
+    #[test]
+    fn a_shared_scan_says_which_lines_it_left_out_and_compared() {
+        let (width, height) = (640, 360);
+        let scans = Scans::new(640, 360, true);
+        let picture = |more| bars_with_a_bright_edge((width, height), false, (48, 192, 300), more);
+        let (before, after) = (picture(1), picture(0));
+        let criticals = itu_r_and_nhk_jba();
+        let mut scratch = PreScanScratch::default();
+
+        let (_, clean) = scans.shared_with(&before, criticals, None, &mut scratch);
+        assert_eq!(scratch.take_step(), scan::ScanStep::PartFirst);
+        assert_eq!(scratch.take_step(), scan::ScanStep::EveryLine);
+
+        let skip = unchanged_groups(&before, &after, width, &clean);
+        let _ = scans.shared_with(&after, criticals, Some(&skip), &mut scratch);
+        assert_eq!(scratch.take_step(), scan::ScanStep::Compared);
+
+        let whole = Scans {
+            sampled: false,
+            ..scans
+        };
+        let _ = whole.shared_with(&after, criticals, Some(&skip), &mut scratch);
+        assert_eq!(scratch.take_step(), scan::ScanStep::EveryLine);
     }
 
     #[test]

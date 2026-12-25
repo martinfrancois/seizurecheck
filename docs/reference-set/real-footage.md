@@ -28,7 +28,13 @@ ci/run cargo xtask real-footage sea-waves-pier.webm # one clip by name
 ci/run cargo xtask real-footage --offline           # only what the directory holds
 ci/run cargo xtask real-footage --jobs 2            # two files side by side instead of four
 ci/run cargo xtask real-footage --program PATH      # a program built before, in place of building one
+ci/run cargo xtask real-footage --shared-pattern-scan # two clips on 4 threads, for the shared pattern scan
 ```
+
+The last one fails unless the program used the pattern scan that answers for two rule sets at once.
+No clip here makes that scan compare the lines of the two rule sets. A generated clip in the tests of
+the command does. The other runs reach the scan only where a file gets four threads and enough memory
+([ADR 0497](../adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md)).
 
 For an empty cache, the task tries the primary address first. If the download fails or its
 bytes differ from the pinned SHA3-256, it tries the HTTPS mirrors listed for that file in

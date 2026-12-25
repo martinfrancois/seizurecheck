@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc,
 };
 
@@ -18,7 +18,7 @@ use super::replay::Restart;
 use crate::bands::{BAND_ROWS, Bands};
 use crate::frame::Timestamp;
 use crate::pattern::{
-    Band, BoundPlane, GroupSkipMasks, PreScanScratch, PreScanned, StageCleanGroups,
+    Band, BoundPlane, GroupSkipMasks, PreScanScratch, PreScanned, ScanStep, StageCleanGroups,
     pre_scan_bound_pair, pre_scan_bound_single,
 };
 use crate::rule_set::{AreaLimit, CriticalDifference};
@@ -942,6 +942,23 @@ struct WorkerScratch {
     skip_scratch: GroupSkipMasks,
 }
 
+/// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
+/// never depend on it. Why anyone counts:
+/// `docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md`.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SharedPatternScans {
+    /// The scans that read part of the lines first, to see whether the rest is needed.
+    pub part_of_the_lines_first: u64,
+    /// Those of them that knew of lines that had not changed since an earlier frame.
+    pub unchanged_lines_known: u64,
+    /// Those of them that left such lines out, although the lines could hold a pattern.
+    pub unchanged_lines_left_out: u64,
+    /// Those of them that then compared the lines of the two rule sets, to give both one result.
+    /// It doesn't say how the comparison ended.
+    pub lines_compared: u64,
+}
+
 // A worker owns one scratch set from submission until it returns that set.
 // The same lock protects the last pop and the return, so a new job either
 // starts a worker or finds one that will still check the queue.
@@ -961,6 +978,11 @@ struct SharedState {
     work: Mutex<Work>,
     cancel: AtomicBool,
     detailed: AtomicBool,
+    /// The counts of [`SharedPatternScans`].
+    part_of_the_lines_first: AtomicU64,
+    unchanged_lines_known: AtomicU64,
+    unchanged_lines_left_out: AtomicU64,
+    lines_compared: AtomicU64,
     tx: mpsc::Sender<PreScanOut>,
 }
 
@@ -1078,6 +1100,16 @@ impl AsyncPatternBounds {
         self.shared.max_concurrent
     }
 
+    /// The counts of the scans that have ended.
+    pub(super) fn shared_pattern_scans(&self) -> SharedPatternScans {
+        SharedPatternScans {
+            part_of_the_lines_first: self.shared.part_of_the_lines_first.load(Ordering::Relaxed),
+            unchanged_lines_known: self.shared.unchanged_lines_known.load(Ordering::Relaxed),
+            unchanged_lines_left_out: self.shared.unchanged_lines_left_out.load(Ordering::Relaxed),
+            lines_compared: self.shared.lines_compared.load(Ordering::Relaxed),
+        }
+    }
+
     /// Schedules up to `max_concurrent` single-threaded frame pre-scan tasks on `bands`.
     pub(super) fn new(max_concurrent: usize, width: usize, bands: Arc<Bands>) -> Self {
         let threads = bands.thread_count();
@@ -1121,6 +1153,10 @@ impl AsyncPatternBounds {
                 }),
                 cancel: AtomicBool::new(false),
                 detailed: AtomicBool::new(false),
+                part_of_the_lines_first: AtomicU64::new(0),
+                unchanged_lines_known: AtomicU64::new(0),
+                unchanged_lines_left_out: AtomicU64::new(0),
+                lines_compared: AtomicU64::new(0),
                 tx: done_tx,
             }),
             rx: done_rx,
@@ -1580,6 +1616,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     compact.materialize_into(skip_scratch);
                     &*skip_scratch
                 });
+                scratch.take_step();
                 let (res_a, res_b, clean_a, clean_b) = pre_scan_bound_pair(
                     &snap.luminance,
                     width,
@@ -1601,6 +1638,15 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     shortcut,
                     &exceeds,
                 );
+                let step = scratch.take_step();
+                for (count, least) in [
+                    (&shared.part_of_the_lines_first, ScanStep::PartFirst),
+                    (&shared.unchanged_lines_known, ScanStep::UnchangedKnown),
+                    (&shared.unchanged_lines_left_out, ScanStep::UnchangedLeftOut),
+                    (&shared.lines_compared, ScanStep::Compared),
+                ] {
+                    count.fetch_add(u64::from(step >= least), Ordering::Relaxed);
+                }
                 clean_groups[first_idx] = clean_a;
                 clean_groups[second_idx] = clean_b;
                 if res_a.known_mapped() != Some(false) || res_b.known_mapped() != Some(false) {

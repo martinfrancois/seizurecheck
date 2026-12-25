@@ -70,6 +70,9 @@ pub struct Check {
     pub memory: Option<u64>,
     /// Whether the summary is coloured: on a terminal, or always, or never.
     pub colour: anstream::ColorChoice,
+    /// Whether standard error says how far the shared pattern scans got in reading fewer
+    /// lines.
+    pub count_shared_pattern_scans: bool,
 }
 
 /// Where the HTML report is written.
@@ -206,6 +209,13 @@ struct Arguments {
     #[arg(long, value_name = "WHEN", value_enum, default_value_t = clap::ColorChoice::Auto)]
     color: clap::ColorChoice,
 
+    /// Say on standard error how far the scans that serve two rule sets at once got in reading
+    /// fewer lines.
+    /// For the release check of the project, so the help leaves it out. Why:
+    /// docs/adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md.
+    #[arg(long, hide = true)]
+    count_shared_pattern_scans: bool,
+
     /// Print this help. Takes no other argument.
     #[arg(short = 'h', long, exclusive = true)]
     help: bool,
@@ -305,6 +315,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
             clap::ColorChoice::Always => anstream::ColorChoice::Always,
             clap::ColorChoice::Never => anstream::ColorChoice::Never,
         },
+        count_shared_pattern_scans: parsed.count_shared_pattern_scans,
     }))
 }
 

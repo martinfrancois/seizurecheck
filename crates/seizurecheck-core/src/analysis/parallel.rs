@@ -13,6 +13,7 @@ use std::thread;
 use super::replay::WindowEnd;
 use super::{
     Analysis, AnalysisError, Analyzer, AnalyzerOptions, FrameTime, MeasurementPass, Offered,
+    SharedPatternScans,
 };
 use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
@@ -665,6 +666,17 @@ impl ParallelAnalyzer {
             self.analyzers[0].async_pattern_workers()
         } else {
             0
+        }
+    }
+
+    /// How far the scans that serve two rule sets at once got in reading fewer lines, after
+    /// [`Self::feed`] and before a replay. All zero when no such scan ran.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_pattern_scans(&self) -> SharedPatternScans {
+        match self.analyzers.as_slice() {
+            [analyzer] => analyzer.shared_pattern_scans(),
+            _ => SharedPatternScans::default(),
         }
     }
 

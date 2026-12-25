@@ -1319,6 +1319,23 @@ pub(super) fn diag_group_edge_ub(
     )
 }
 
+/// How far a [`covered_union`] got in reading fewer lines. A scan takes the steps in this order, so
+/// each includes the ones before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum ScanStep {
+    /// It read every line, or gave up before.
+    #[default]
+    EveryLine,
+    /// It read part of the lines, to see whether the rest is needed.
+    PartFirst,
+    /// It knew of groups that had not changed since an earlier frame.
+    UnchangedKnown,
+    /// It left out such groups, although they could hold a pattern.
+    UnchangedLeftOut,
+    /// It then compared the lines of two rule sets, to give both the same result.
+    Compared,
+}
+
 /// Cached per-direction scan lines for [`covered_pixels_bounded`].
 #[derive(Debug)]
 #[expect(
@@ -1386,6 +1403,8 @@ pub(crate) struct BoundLines {
     tile_masks: [Vec<[u64; 4]>; 2],
     /// Touched tile indices for O(touched) popcnt + O(touched) cleanup of `tile_masks` / `tile_ub`.
     tile_touched: [Vec<u32>; 2],
+    /// How far the scan got in reading fewer lines.
+    pub(super) step: ScanStep,
 }
 
 impl BoundLines {
@@ -1464,6 +1483,11 @@ impl BoundLines {
         true
     }
 
+    /// Whether the lines of two rule sets are there to compare.
+    pub(super) fn holds_two_rule_sets(&self) -> bool {
+        (self.pair_identical_valid || self.rm_q.valid_plane_ptr != 0) && self.rm_q.valid_has_peer
+    }
+
     /// Returns `true` iff Stage 1 `compact_planes` is provably bit-identical to Stage 0 on every
     /// pixel that `compact_presence` can read:
     /// - `rm_q` was populated with a valid peer pair (`valid_has_peer`),
@@ -1495,10 +1519,7 @@ impl BoundLines {
         fine_tile_mask: &[u64],
         require_valid_on_weak_mask: bool,
     ) -> bool {
-        if (!self.pair_identical_valid && self.rm_q.valid_plane_ptr == 0)
-            || !self.rm_q.valid_has_peer
-            || tile_side == 0
-        {
+        if !self.holds_two_rule_sets() || tile_side == 0 {
             return false;
         }
         let check_peers = self.rm_q.peer_used != 0;
@@ -1713,6 +1734,7 @@ impl BoundLines {
             tile_ub: [Vec::new(), Vec::new()],
             tile_masks: [Vec::new(), Vec::new()],
             tile_touched: [Vec::new(), Vec::new()],
+            step: ScanStep::default(),
         }
     }
 }
@@ -8206,8 +8228,10 @@ pub(super) fn covered_union<const N: usize>(
         tile_ub: cached_tile_ub,
         tile_masks: cached_tile_masks,
         tile_touched: cached_tile_touched,
+        step,
         ..
     } = cached;
+    *step = ScanStep::default();
     rm_q.valid_plane_ptr = 0;
     *pair_identical_valid = false;
     let sdr_all4_eligible = usize::from(least) >= LEAST_PAIRS
@@ -8432,6 +8456,7 @@ pub(super) fn covered_union<const N: usize>(
         let [ub_rows_val, ..] = most_edges;
         let mut init_strong_w = [0_u64; N];
         let mut any_nonzero_cd_skipped = false;
+        let mut left_out = false;
         let mut apply_sampled_cached = |d: Direction, ub: &[bool]| -> (Vec<bool>, Vec<bool>) {
             let di = d.index();
             let mult = 2_u64;
@@ -8445,6 +8470,7 @@ pub(super) fn covered_union<const N: usize>(
                 }
                 let is_clean_s = skip.is_some_and(|s| s.sampled[di][gi]);
                 if is_clean_s {
+                    left_out = true;
                     pass1.push(false);
                     clean_s.push(false);
                     continue;
@@ -8454,6 +8480,7 @@ pub(super) fn covered_union<const N: usize>(
                         && (0..N).all(|j| finished[j] || s.sampled_spx[j][di][gi].is_some())
                 });
                 if all_cached {
+                    left_out = true;
                     let s = skip.unwrap();
                     let mut any_nz = false;
                     for j in 0..N {
@@ -8497,6 +8524,11 @@ pub(super) fn covered_union<const N: usize>(
         if init_all_busted {
             do_full_all4 = true;
         } else {
+            *step = match skip {
+                Some(_) if left_out => ScanStep::UnchangedLeftOut,
+                Some(_) => ScanStep::UnchangedKnown,
+                None => ScanStep::PartFirst,
+            };
             let scan_rows_s = rows_s.iter().any(|&v| v);
             let scan_cols_s = cols_s.iter().any(|&v| v);
             let scan_right_s = dr_s.iter().any(|&v| v);

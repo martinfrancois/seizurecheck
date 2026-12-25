@@ -47,6 +47,8 @@ pub use marking::{MarkedPixels, Marker, ToMark};
 mod parallel;
 pub use parallel::{ParallelAnalyzer, ParallelOptions};
 mod pattern_async;
+#[doc(hidden)]
+pub use pattern_async::SharedPatternScans;
 #[cfg(test)]
 mod plain;
 mod red_cohorts;
@@ -533,6 +535,15 @@ impl Analyzer {
         self.async_pattern
             .as_ref()
             .map_or(0, AsyncPatternBounds::max_concurrent)
+    }
+
+    /// The counts of the scans that served two rule sets at once, until the buffers of the first
+    /// pass are released.
+    pub(super) fn shared_pattern_scans(&self) -> SharedPatternScans {
+        self.async_pattern.as_ref().map_or_else(
+            SharedPatternScans::default,
+            AsyncPatternBounds::shared_pattern_scans,
+        )
     }
 
     /// Enables asynchronous frame-parallel pattern-bound pre-scans up to `workers` concurrent tasks.

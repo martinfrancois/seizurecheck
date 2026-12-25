@@ -15,7 +15,7 @@ use std::thread;
 use seizurecheck_core::analysis::{
     Analysis, AnalysisError, FrameTime, NotChecked, Offered, not_checked, unchecked_field_order,
 };
-use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions};
+use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, SharedPatternScans};
 use seizurecheck_core::colour::Transfer;
 use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
@@ -115,6 +115,7 @@ pub struct Checked {
     wants_stills: bool,
     /// The bytes the process may hold in all, or `None` when nobody could say.
     most_memory: Option<u64>,
+    shared_pattern_scans: SharedPatternScans,
 }
 
 /// Writes an HTML report into any writer.
@@ -165,6 +166,14 @@ impl Checked {
             &self.marks,
             self.map_frame.as_ref(),
         )
+    }
+
+    /// How far the scans that serve two rule sets at once got in reading fewer lines. The report
+    /// does not have it, as it depends on the threads and the memory of the run and the results do not.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shared_pattern_scans(&self) -> SharedPatternScans {
+        self.shared_pattern_scans
     }
 
     /// Moves the still frames from the disk into memory, for a report that could not be written, and
@@ -739,6 +748,7 @@ fn check_using(
             progress,
         );
     }
+    let shared_pattern_scans = analyzer.shared_pattern_scans();
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
@@ -1309,6 +1319,7 @@ fn check_using(
         waiting,
         wants_stills,
         most_memory: check.most_memory,
+        shared_pattern_scans,
     };
     Ok((checked, unchanged))
 }
