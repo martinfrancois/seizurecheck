@@ -1,20 +1,22 @@
-# Pinned reference commit for performance and memory regression checks (`cargo xtask benchmark`
+# Pinned reference commit for performance regression checks (`cargo xtask benchmark`
 # and `.github/workflows/benchmark.yml`).
 #
 # Full 1080p Dominion (179,995 frames, 25 fps, 1h59m59.8s, H.264 SDR BT.709 4:2:0,
-# --json and --html enabled) measured on an Intel Core Ultra 9 285
-# (24 threads, release x86_64-unknown-linux-gnu build):
-#   v0.6.0 (b3ac06d2 / 9c82c5dd) all six: 20.42 GiB peak RSS (+6.30 GiB swap), 21m59.49s wall
-#   After ADR 0642 memory work all six:    8.27 GiB peak RSS (0 swap, -59.5%), 21m00.64s wall
+# --json and --html enabled) measured back-to-back on an Intel Core Ultra 9 285
+# (24 threads, release x86_64-unknown-linux-gnu build, 2026-12-17):
+#   All six rule sets: 14m53.78s (893.78 s, 201.39 fps) against the 15m00s (900.00 s) budget
+#   Ofcom Annex 1:     12m05.83s (725.83 s, 247.99 fps) against the 15m00s (900.00 s) budget
 #
-# Update `commit` only after clean, uninstrumented full Dominion runs confirm bit-exact JSON and
-# HTML reports and acceptable runtime/memory.
-# See docs/adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md and
-# docs/adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md.
+# Update `commit` only after clean, uninstrumented back-to-back full Dominion runs confirm
+# both rule selections remain under 15 minutes with byte-identical JSON and HTML reports.
+# See docs/adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md.
 
-commit = "b3ac06d2408c0e02845229264efa311f2bda764c"
-# Calibrated ~15% above measured Linux VmHWM on `film_speed --threads 4` (2801 MiB all six,
-# 1806 MiB Ofcom, including 2x240 pre-built 1080p input frames) to catch memory regressions
-# without flaking across runner glibc variations.
+commit = "6643b6bfccc817b0e73c6d04fe9c36ad2356a53b"
+
+# Peak-RSS ceilings calibrated ~15% above measured Linux VmHWM on `film_speed --threads 4`
+# after ADR 0642 (2801 MiB all six, 1806 MiB Ofcom, including 2x240 pre-built 1080p input
+# frames; vs v0.6.0 b3ac06d2 at 2933 MiB all six / 1885 MiB Ofcom). Enforced whenever
+# `film_speed` reports Linux VmHWM, even if the pinned speed baseline does not.
+# See docs/adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md.
 film_all6_max_peak_kib = 3300000
 film_ofcom_max_peak_kib = 2150000

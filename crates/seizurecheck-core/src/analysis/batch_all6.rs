@@ -15853,4 +15853,131 @@ mod tests {
             }
         }
     }
+
+    fn build_pause_lenient_tier_frames(format: FrameFormat, time_base: TimeBase) -> Vec<Frame> {
+        (0..57_usize)
+            .map(|idx| {
+                let a_lit = (idx / 2).is_multiple_of(2);
+                // Region C (rows 13..20, 10.9%): 7 transitions on 28..=40, so A+C (31.25%) opens
+                // both the applied and without-pauses NHK tier spans and C ages out at frame 53.
+                let c_changes = [28, 30, 32, 34, 36, 38, 40]
+                    .into_iter()
+                    .filter(|&at| idx >= at)
+                    .count();
+                let c_lit = c_changes % 2 == 1;
+                // Region B (rows 20..28, 12.5%): rises 16 -> 140 at frame 1, pauses >1s, then
+                // rises again 140 -> 235 at frame 46 so that first post-pause run counts with
+                // pauses (7 runs at 52..=55, keeping A+B > 25%) but not without pauses (6 runs
+                // at 52..=55, dropping A alone to 20.3% <= 25%) until its 8th transition at
+                // frame 56 (the batch's `is_last_f`) re-opens the without-pauses lenient span.
+                let b_y = if idx == 0 {
+                    16
+                } else if idx < 46 {
+                    140
+                } else if idx <= 52 {
+                    if (idx - 46).is_multiple_of(2) {
+                        235
+                    } else {
+                        16
+                    }
+                } else if idx < 56 {
+                    235
+                } else {
+                    16
+                };
+                make_ycbcr_frame(
+                    format,
+                    i64::try_from(idx).expect("pts fits"),
+                    time_base,
+                    |row, _| {
+                        // Keep a non-grey patch so `ever_non_grey` enables `batch_all6`.
+                        if row >= 60 {
+                            return (110, 120, 136);
+                        }
+                        let y = if row < 13 {
+                            if a_lit { 235 } else { 16 }
+                        } else if row < 20 {
+                            if c_lit { 235 } else { 16 }
+                        } else if row < 28 {
+                            b_y
+                        } else {
+                            16
+                        };
+                        (y, 128, 128)
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// A frame inside a batch can stay over the standard flash area limit while dropping below it
+    /// once post-pause runs are excluded, closing a lenient tier span that re-opens on the batch's
+    /// final frame (`is_last_f`, resolved via `FusedSnapTask`) and requires `tier_snap.since`.
+    #[test]
+    fn all6_batches_compute_tier_since_when_pauses_close_and_reopen_lenient_span() {
+        // Width 128 (two 64-pixel blocks) activates the bit-sliced counter path.
+        let format = test_format(128, 64);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        let frames = build_pause_lenient_tier_frames(format, time_base);
+
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+
+        let mut parallel = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel analyzer");
+        parallel.set_queue_capacity(48);
+        // Feed 0..51 first so both applied and lenient tier spans are already open
+        // (`needs_since() == false`), then feed 51..57 as one 6-frame batch so frame 56 (where
+        // the without-pauses lenient span re-opens after closing at frame 53) lands on `is_last_f`.
+        for range in [0..51, 51..frames.len()] {
+            if range.start == 51 {
+                let primary = parallel.primary_mut();
+                assert!(
+                    primary
+                        .countings
+                        .iter()
+                        .any(|stage| stage.counter.is_bitsliced()),
+                    "width 128 must use bit-sliced counters"
+                );
+                assert!(
+                    primary
+                        .rules
+                        .iter()
+                        .filter_map(|r| r.tier.as_ref())
+                        .all(|t| !t.needs_since()),
+                    "tier spans must already be open before the 51..57 batch"
+                );
+                primary.max_committed_all6_batch = 0;
+            }
+            parallel
+                .feed(|offer| {
+                    for index in range.clone() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frames[index].clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+        }
+        assert_eq!(
+            parallel.primary_mut().max_committed_all6_batch,
+            6,
+            "51..57 must commit as one 6-frame batch with frame 56 on is_last_f"
+        );
+        let got = parallel
+            .finish(None)
+            .expect("parallel finish")
+            .expect("parallel resolved");
+        assert_eq!(got, expected);
+    }
 }

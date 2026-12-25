@@ -2417,10 +2417,6 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 16)
     }
 
-    /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
-    /// every field read by replay setup and [`Self::finish`] (`levels`, `rules`, `has_merged`,
-    /// `against_black`, `red_cohorts[*].merged`/`count`/`area`, `patterns[*].band`/`key`,
-    /// `timeline`, and any pending end-of-stream counting stages).
     /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
     /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
     /// and `timeline` intact for in-window pattern replay.
@@ -2470,6 +2466,10 @@ impl Analyzer {
         crate::flash::admission::drain_sync_scratch_pool();
     }
 
+    /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
+    /// every field read by replay setup and [`Self::finish`] (`levels`, `rules`, `has_merged`,
+    /// `against_black`, `red_cohorts[*].merged`/`count`/`area`, `patterns[*].band`/`key`,
+    /// `timeline`, and any pending end-of-stream counting stages).
     #[expect(
         clippy::too_many_lines,
         reason = "parallelizes deallocation of every independent Pass-1 subsystem before replay"

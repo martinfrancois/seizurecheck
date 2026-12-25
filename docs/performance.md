@@ -75,16 +75,20 @@ It takes `--frames`, `--repeat` and `--threads` as `analysis_speed` does, 60 fra
 
 ## Benchmark
 
-`cargo xtask benchmark` guards core-analysis throughput for both the 1080p25 feature-film fast
-paths (`film_speed`) and the core microbenchmarks (`analysis_speed` and `pattern_speed`) against the
-pinned reference commit in `docs/performance-baseline.toml` (currently [6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b),
-where full 1080p *Dominion* ran in 14m53.78s under all six rule sets and 12m05.83s under Ofcom Annex 1).
+`cargo xtask benchmark` guards core-analysis throughput and Linux peak RSS for both the 1080p25
+feature-film fast paths (`film_speed`) and the core microbenchmarks (`analysis_speed` and
+`pattern_speed`) against the pinned reference commit in `docs/performance-baseline.toml`
+(currently [6643b6bf](https://github.com/martinfrancois/seizurecheck/commit/6643b6bfccc817b0e73c6d04fe9c36ad2356a53b),
+where full 1080p *Dominion* ran in 14m53.78s under all six rule sets and 12m05.83s under Ofcom
+Annex 1, plus `film_speed` peak-RSS ceilings calibrated against `v0.6.0` after
+[ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)).
 `film_speed` exercises `ParallelAnalyzer` on pre-built frames in memory and excludes FFmpeg decoding,
 report I/O and >4-thread CLI replay-window heuristics; those invariants are guarded separately by
 unit and integration tests in `ci/run`.
-[ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md) and
-[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) record the design
-and thresholds.
+[ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md),
+[ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md) and
+[ADR 0642](adr/0642-bound-feature-film-memory-with-disk-spilled-stills-bitsliced-maps-and-allocator-tuning.md)
+record the design and thresholds.
 
 After one untimed warmup pass on `film_speed`, each measurement runs 3 complete balanced ABBA blocks
 (`base`, `head`, `head`, `base` per block) on the same machine and takes the median block ratio
@@ -342,15 +346,17 @@ and verify byte-identical reports on a Linux machine:
 
 3. **Check host load, RAM and cooling before starting.** Record 1-minute load average
    (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
-   (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). For 24-thread all-six 1080p25 analysis,
-   the CLI's parallel reserve is 15.4 GiB and large lookahead queues (`128`/`128`) require 18.1 GiB,
-   so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
-   concurrent builds or tests. Warm the OS page cache once (`cat Dominion_2018_1080p.mp4 > /dev/null`)
-   or stage the file on a RAM-backed filesystem so disk seek latency does not distort the first run.
+   (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). After ADR 0642, 24-thread all-six
+   1080p25 analysis uses bounded lookahead queues (`32`/`48`) and peaks around 8.3 GiB RSS with
+   0 swap, so ensure at least 12 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and
+   avoid concurrent builds or tests. Warm the OS page cache once
+   (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk
+   seek latency does not distort the first run.
 
 4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
-   outputs to a clean temporary directory with at least 4 GiB free (the all-six HTML report is
-   2.7 GB because it embeds still frames for every failure):
+   outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
+   all-six HTML report is 5.51 GB because it embeds still frames for every failure, and the
+   temporary raw-PNG spill file in the same directory uses roughly 4.1 GB while the command runs):
 
    ```sh
    out="$(mktemp -d)"

@@ -398,7 +398,7 @@ fn compare_executables(
     }
 
     let mut blocks: Vec<Vec<(u64, u64)>> = vec![Vec::with_capacity(INITIAL_BLOCKS); selected.len()];
-    let mut mem_blocks: Vec<Vec<(u64, u64)>> =
+    let mut mem_blocks: Vec<Vec<(Option<u64>, u64)>> =
         vec![Vec::with_capacity(INITIAL_BLOCKS); selected.len()];
     for block in 0..INITIAL_BLOCKS {
         eprintln!("ABBA block {} of {INITIAL_BLOCKS}", block + 1);
@@ -410,8 +410,8 @@ fn compare_executables(
             let head_bin = lookup_executable(head_bins, measurement.example)?;
             let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
             history.push((res.base_us, res.head_us));
-            if let (Some(base_kb), Some(head_kb)) = (res.base_peak_kb, res.head_peak_kb) {
-                mem_history.push((base_kb, head_kb));
+            if let Some(head_kb) = res.head_peak_kb {
+                mem_history.push((res.base_peak_kb, head_kb));
             }
         }
     }
@@ -422,13 +422,9 @@ fn compare_executables(
         selected.iter().zip(&mut blocks).zip(&mut mem_blocks)
     {
         let (base_sum, head_sum) = median_block(history);
-        let mem_over = measurement.example == Example::Film && !mem_history.is_empty() && {
-            let (base_kb, head_kb) = median_block(mem_history);
-            is_too_slow(base_kb, head_kb, FILM_MEMORY_LIMIT)
-                || memory_ceilings
-                    .for_measurement(measurement)
-                    .is_some_and(|cap| head_kb > cap)
-        };
+        let mem_over = measurement.example == Example::Film
+            && !mem_history.is_empty()
+            && memory_exceeds_budget(mem_history, memory_ceilings.for_measurement(measurement));
         if is_too_slow(base_sum, head_sum, measurement.limit) || mem_over {
             let threads = measurement.threads(processors);
             let base_bin = lookup_executable(base_bins, measurement.example)?;
@@ -442,8 +438,8 @@ fn compare_executables(
             for _ in 0..CONFIRM_BLOCKS {
                 let res = run_abba_block(base_bin, head_bin, measurement, threads)?;
                 history.push((res.base_us, res.head_us));
-                if let (Some(base_kb), Some(head_kb)) = (res.base_peak_kb, res.head_peak_kb) {
-                    mem_history.push((base_kb, head_kb));
+                if let Some(head_kb) = res.head_peak_kb {
+                    mem_history.push((res.base_peak_kb, head_kb));
                 }
             }
         }
@@ -512,11 +508,32 @@ fn format_mib(kib: u64) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
+fn median_memory(history: &[(Option<u64>, u64)]) -> (Option<u64>, u64) {
+    let paired: Vec<(u64, u64)> = history
+        .iter()
+        .filter_map(|&(b, h)| b.map(|base| (base, h)))
+        .collect();
+    if paired.len() == history.len() {
+        let (base_kb, head_kb) = median_block(&paired);
+        return (Some(base_kb), head_kb);
+    }
+    let mut heads: Vec<u64> = history.iter().map(|&(_, h)| h).collect();
+    heads.sort_unstable();
+    (None, heads[heads.len() / 2])
+}
+
+fn memory_exceeds_budget(history: &[(Option<u64>, u64)], ceiling: Option<u64>) -> bool {
+    let (base_kb, head_kb) = median_memory(history);
+    let over_ratio = base_kb.is_some_and(|b| is_too_slow(b, head_kb, FILM_MEMORY_LIMIT));
+    let over_ceiling = ceiling.is_some_and(|cap| head_kb > cap);
+    over_ratio || over_ceiling
+}
+
 fn append_memory_table(
     table: &mut String,
     too_slow: &mut Vec<String>,
     selected: &[&Measurement],
-    mem_blocks: &[Vec<(u64, u64)>],
+    mem_blocks: &[Vec<(Option<u64>, u64)>],
     processors: usize,
     memory_ceilings: MemoryCeilings,
 ) {
@@ -525,34 +542,49 @@ fn append_memory_table(
         if measurement.example != Example::Film || mem_history.is_empty() {
             continue;
         }
-        let (base_kb, head_kb) = median_block(mem_history);
-        let over_ratio = is_too_slow(base_kb, head_kb, FILM_MEMORY_LIMIT);
+        let (base_kb, head_kb) = median_memory(mem_history);
         let ceiling = memory_ceilings.for_measurement(measurement);
+        if base_kb.is_none() && ceiling.is_none() {
+            continue;
+        }
+        let over_ratio = base_kb.is_some_and(|b| is_too_slow(b, head_kb, FILM_MEMORY_LIMIT));
         let over_ceiling = ceiling.is_some_and(|cap| head_kb > cap);
         let over = over_ratio || over_ceiling;
         let example = measurement.example.program();
         let arguments = measurement.arguments.join(" ");
         let threads = measurement.threads(processors);
-        let ratio_text = format_percent(head_kb, base_kb, FILM_MEMORY_LIMIT, over_ratio);
-        let limit_text = match ceiling {
-            Some(cap) => format!(
-                "<= {}, <= {} MiB",
-                limit_percent(FILM_MEMORY_LIMIT),
-                format_mib(cap),
-            ),
-            None => format!("<= {}", limit_percent(FILM_MEMORY_LIMIT)),
-        };
-        let base_mib = format_mib(base_kb);
         let head_mib = format_mib(head_kb);
+        let (base_cell, ratio_text, limit_text) = match (base_kb, ceiling) {
+            (Some(b), Some(cap)) => (
+                format!("{} MiB", format_mib(b)),
+                format_percent(head_kb, b, FILM_MEMORY_LIMIT, over_ratio),
+                format!(
+                    "<= {}, <= {} MiB",
+                    limit_percent(FILM_MEMORY_LIMIT),
+                    format_mib(cap),
+                ),
+            ),
+            (Some(b), None) => (
+                format!("{} MiB", format_mib(b)),
+                format_percent(head_kb, b, FILM_MEMORY_LIMIT, over_ratio),
+                format!("<= {}", limit_percent(FILM_MEMORY_LIMIT)),
+            ),
+            (None, Some(cap)) => (
+                String::from("n/a"),
+                String::from("n/a"),
+                format!("<= {} MiB", format_mib(cap)),
+            ),
+            (None, None) => unreachable!("skipped above"),
+        };
         mem_rows.push(format!(
-            "| {example} | {arguments} | {threads} | {base_mib} MiB | {head_mib} MiB | \
+            "| {example} | {arguments} | {threads} | {base_cell} | {head_mib} MiB | \
              {ratio_text}{} | {limit_text} |",
             if over { ", too much memory" } else { "" },
         ));
         if over {
             too_slow.push(format!(
                 "{example} {arguments} peak memory on {threads} threads ({head_mib} MiB vs \
-                 {base_mib} MiB, {ratio_text}, limit {limit_text})",
+                 {base_cell}, {ratio_text}, limit {limit_text})",
             ));
         }
     }
@@ -1544,6 +1576,28 @@ mod tests {
             assert!(reason.contains("peak memory"), "{reason}");
             assert!(cmp.table.contains("too much memory"), "{}", cmp.table);
             assert!(cmp.table.contains("<= 2441.4 MiB"), "{}", cmp.table);
+
+            // Ceiling is also enforced when an older base binary omits `peak memory`.
+            let base_no_mem = scratch.0.join("base-no-mem");
+            fs::create_dir_all(&base_no_mem).expect("dir");
+            Scratch::write_script(
+                &base_no_mem.join("film_speed"),
+                &format!(
+                    "#!/bin/sh\necho '1080p25 film, mock: 10.00 ms per frame, \
+                     100.0 frames per second, 1 failed, 2 replay stretches, input {MOCK_DIGEST}'\n"
+                ),
+            );
+            let cmp_no_base =
+                compare_suite_with_baseline(&base_no_mem, &head, Suite::Film, &repo).expect("runs");
+            let reason = cmp_no_base
+                .too_slow
+                .expect("ceiling breach without base peak memory must fail");
+            assert!(reason.contains("peak memory"), "{reason}");
+            assert!(
+                cmp_no_base.table.contains("| n/a |"),
+                "{}",
+                cmp_no_base.table
+            );
         }
 
         #[test]

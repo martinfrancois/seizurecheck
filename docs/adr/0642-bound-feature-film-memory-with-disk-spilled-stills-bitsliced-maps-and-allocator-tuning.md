@@ -102,14 +102,18 @@ adds no new crate dependencies and adds negligible CI time.
    via `mmap`/`munmap` instead of triggering glibc's 32 MiB ramp-up, and `memory::reclaim_heap`
    calls `malloc_trim(0)` after `release_pass1_flash_buffers`, `release_pass1_buffers_if_ready`,
    and `file_read.finish`. `seizurecheck-core` remains `#![forbid(unsafe_code)]`.
-5. **Zero-extra-time CI memory regression guard (`film_speed`, `xtask/src/benchmark.rs`, unit
-   tests):**
+5. **Zero-extra-time CI memory regression guard (`film_speed`, `xtask/src/benchmark.rs`,
+   `docs/performance-baseline.toml`, unit tests):**
    `film_speed` resets and reports Linux `VmHWM` peak memory alongside its existing timing line,
-   and `cargo xtask benchmark` checks both relative peak RSS (`<= 115%` of base) and optional
-   absolute ceilings in `docs/performance-baseline.toml` during the existing
-   `.github/workflows/benchmark.yml` run. Fast unit tests in `ci/run` verify disk-spilled still
-   streaming, `BitSlicedBlock` 1080p footprint (`<= 3 MiB`), coupled `PreScanScratch::trim_cold`
-   cleanup, `ReplayBatchWorkerScratch::trim_cold`, and pool/queue bounds.
+   and `cargo xtask benchmark` checks both relative peak RSS (`<= 115%` of base, when base reports
+   `VmHWM`) and absolute ceilings (`film_all6_max_peak_kib`, `film_ofcom_max_peak_kib`) in
+   `docs/performance-baseline.toml` during the existing `.github/workflows/benchmark.yml` run. The
+   pinned speed baseline `commit` (`6643b6bf`) and ADR 0405's 15-minute update rule remain
+   unchanged; the memory ceilings are enforced whenever `head` reports Linux `VmHWM`, even if an
+   older speed baseline does not. Fast unit tests in `ci/run` verify disk-spilled still streaming,
+   `BitSlicedBlock` 1080p footprint (`<= 3 MiB`) and `Wide` (> 254 fps) footprint (`<= 8 MiB`),
+   coupled `PreScanScratch::trim_cold` cleanup, `ReplayBatchWorkerScratch::trim_cold`, and
+   pool/queue bounds.
 
 ### Consequences
 
@@ -129,7 +133,7 @@ adds no new crate dependencies and adds negligible CI time.
 
 ### Confirmation
 
-* `cargo test -p seizurecheck-core --lib flash::map::tests pattern::detector::tests::replay_batch_worker_scratch_trim_cold pattern::detector::bounds::tests::prescan_scratch_trim_cold`
+* `cargo test -p seizurecheck-core --lib -- flash::map::tests pattern::detector::tests::replay_batch_worker_scratch_trim_cold pattern::detector::bounds::tests::prescan_scratch_trim_cold`
 * `cargo test -p seizurecheck-report -p seizurecheck-cli -p xtask`
 * `cargo xtask benchmark --against-baseline --suite film`
 * Full 1080p *Dominion* before/after measurements and byte-exact JSON/HTML SHA-256 verification
@@ -153,8 +157,10 @@ parallelism or adding external allocator dependencies.
 Reduces memory by running fewer workers or disabling `replay_parallel`.
 
 * Good, because fewer concurrent workers hold fewer live buffers.
-* Bad, because it slows full-film analysis past the 15-minute budget established in ADR 0404 and
-  ADR 0405.
+* Bad, because it slows full-film analysis instead of keeping or improving wall time (paired
+  measurements on a shared host improved from 21m59.49s at `v0.6.0` to 21m00.64s, and `film_speed`
+  improved to 98.2% all six / 98.1% Ofcom) and moves away from the 15-minute budget of ADR 0404
+  and ADR 0405.
 
 ### Replace the global allocator with a third-party crate (`jemalloc` or `mimalloc`)
 

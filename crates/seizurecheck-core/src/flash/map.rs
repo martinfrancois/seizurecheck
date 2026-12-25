@@ -918,5 +918,36 @@ mod tests {
             total_bytes <= 3 * 1024 * 1024,
             "1080p flash map Tally exceeded 3 MiB: {total_bytes} bytes"
         );
+
+        // Above 254 fps (> 254 frames per 1 s window), Wide promotion uses one flat u32 per pixel
+        // (~7.91 MiB at 1080p) with zero per-block heap vectors.
+        let wide_mf = MapFrame {
+            number: 301,
+            window_from: 1,
+            reported: true,
+        };
+        for (band, runs) in tally.runs_mut().iter_mut().enumerate() {
+            let rows = BAND_ROWS.min(height - band * BAND_ROWS);
+            let _ = runs.take_rows(
+                grid,
+                band,
+                [&rise[..rows * words], &fall[..rows * words]],
+                wide_mf,
+            );
+        }
+        let wide_bytes: usize = tally
+            .runs
+            .iter()
+            .map(|b| match &b.storage {
+                BandStorage::Wide { entries, .. } => {
+                    entries.capacity() * core::mem::size_of::<u32>()
+                }
+                _ => panic!(">254-frame window 1080p must promote to Wide"),
+            })
+            .sum();
+        assert!(
+            wide_bytes <= 8 * 1024 * 1024,
+            "1080p Wide flash map Tally exceeded 8 MiB: {wide_bytes} bytes"
+        );
     }
 }
