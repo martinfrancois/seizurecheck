@@ -15,6 +15,7 @@ No behaviour changes.
   proposal passes red changes that go one way within 66 ms.
 - Flash analysis: two scenarios say which rule sets fail, and the SDR critical difference also holds
   for a PNG that states a gamma.
+- Flash analysis: a scenario for stripes of three pixels in 720p at the default viewing condition.
 - Pattern analysis: a scenario gets a title that agrees with its text.
 - Photometry and decoding: the rules for FCC and YCgCo content become requirements of their own.
 - Decoding: the error for zeros in place of the last slice is given as it reads.
@@ -30,7 +31,7 @@ None.
 
 ### Modified Capabilities
 
-- `flash-analysis`: four requirements.
+- `flash-analysis`: five requirements.
 - `pattern-analysis`: the title of one scenario.
 - `photometry`: one requirement becomes two.
 - `decoding`: two requirements, and a new one for FCC and YCgCo without primaries.
@@ -39,4 +40,4 @@ None.
 
 ## Impact
 
-Specifications only.
+Specifications, and tests for scenarios that no test held.
