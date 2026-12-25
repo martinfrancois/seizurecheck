@@ -1091,13 +1091,15 @@ has a transition: checkerboards with squares of 1, 2 and 3 pixels lose every tra
 `crates/seizurecheck-core/tests/flash/fine_patterns.rs` hold the checkerboards; no test holds the
 share of white noise. The balance test alone would also drop squares of 4 pixels, which
 is why the block test exists. The limit of 1/4 has no published source. It is the
-strictest limit that passes white noise at 1280 x 720 and 1920 x 1080, and one harmless clip of the
-reference set needs 1/6 or more.
+strictest limit that passes white noise at 1280 x 720 and 1920 x 1080. One harmless clip of the
+reference set fails at 1/8 and passes at 1/6.
 
-The balance box shrinks with the frame: 25 pixels at 900 lines, 16 at 720, 9 at 480 to 576 and 4 at
-360. The fewer pixels it holds, the more often chance puts noise out of balance. So noise of single
-black and white pixels fails WCAG on frames of 576 lines and less, although WCAG exempts it
+The balance box shrinks with the frame. At 16:9 it holds 25 pixels at 900 lines, 16 at 720, 9 from
+476 to 633 and 4 from 317 to 475. The fewer pixels it holds, the more often chance puts noise out of
+balance. So noise of single black and white pixels fails WCAG at 317 to 633 lines, and at 900 lines
+when every pixel swaps at once, although WCAG exempts it
 ([issue 1026](https://github.com/martinfrancois/seizurecheck/issues/1026)). That is a false alarm.
+With fewer lines a pixel is larger than 0.1 degree, and noise fails as the text asks.
 
 The test runs after detection and before counting, on the transitions of one frame. It is the
 admission rule of the WCAG detector, so the WCAG rule set keeps its own counts.
