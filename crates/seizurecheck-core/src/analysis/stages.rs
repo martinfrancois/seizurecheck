@@ -8,7 +8,9 @@ use crate::bands::{Bands, same};
 use crate::conversion::{CodeValues, rgb_row_into_grey_hint};
 use crate::flash::clock::{Clock, Edge, FrameNumber};
 use crate::flash::concurrent::{SmallBursts, changed_bounds};
-use crate::flash::counting::{BandRecordPlan, BandRing, Bounds, Recorded, TwinBand};
+use crate::flash::counting::{
+    BandRecordPlan, BandRing, Bounds, DirectionWords, Recorded, TwinBandBits,
+};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, ExtremaVec, TurningBand, count_directions, detect,
     detect_extrema_band_sparse, detect_extrema_band_sparse_counted, detect_turns,
@@ -4983,6 +4985,38 @@ impl Analyzer {
                             .map(|idx| &turns_tr_masks[idx][..band_blocks])
                     })
             };
+            // Counters with twins and the tiers read the transitions as words of 64 pixels.
+            let mut words: Vec<(Detection, DirectionWords)> = Vec::new();
+            let of_twins = fused_count_metas_ref.iter().filter_map(|twin| {
+                let parent = &fused_count_metas_ref[twin.twin_parent_fused_pos?];
+                Some([parent.detection, twin.detection])
+            });
+            let of_tiers = fused_tier_metas_ref
+                .iter()
+                .map(|tier| Detection::Luminance(tier.det_idx));
+            for detection in of_twins.flatten().chain(of_tiers) {
+                if words.iter().any(|(known, _)| *known == detection) {
+                    continue;
+                }
+                let (any, transitions, masks) = match detection {
+                    Detection::Luminance(di) => (
+                        det_any[di],
+                        job.dets[di].1.as_deref().expect("active det transitions"),
+                        det_masks_of(di),
+                    ),
+                    Detection::Red(ri) => (red_out[ri].0.any, &*job.reds[ri].0, None),
+                };
+                if any {
+                    words.push((detection, DirectionWords::of(transitions, masks)));
+                }
+            }
+            let words_of = |detection: Detection| {
+                words
+                    .iter()
+                    .find(|(known, _)| *known == detection)
+                    .map(|(_, words)| (words.rise.as_slice(), words.fall.as_slice()))
+            };
+            let no_words = vec![0_u64; band_blocks];
             let mut count_recorded: Vec<Option<Recorded>> =
                 (0..fused_count_metas_ref.len()).map(|_| None).collect();
             for fc_idx in 0..fused_count_metas_ref.len() {
@@ -5016,18 +5050,7 @@ impl Analyzer {
                             Some(job.counts[fc_idx].record(tr_slice, tr_masks, cmeta.plan));
                     }
                 } else {
-                    let (parent_any, parent_tr, parent_masks): (
-                        bool,
-                        &[Option<Direction>],
-                        Option<&[u64]>,
-                    ) = match cmeta.detection {
-                        Detection::Luminance(p_di) => (
-                            det_any[p_di],
-                            job.dets[p_di].1.as_deref().expect("active det transitions"),
-                            det_masks_of(p_di),
-                        ),
-                        Detection::Red(p_ri) => (red_out[p_ri].0.any, job.reds[p_ri].0, None),
-                    };
+                    let of_parent = words_of(cmeta.detection);
                     let (left_c, right_c) = job.counts.split_at_mut(fc_idx + 1);
                     let parent_ring = &mut left_c[fc_idx];
                     let mut child_rings: Vec<&mut BandRing<'_>> = Vec::with_capacity(n_children);
@@ -5049,36 +5072,29 @@ impl Analyzer {
                         rem_d = rest_d;
                         base = child_idx + 1;
                     }
-                    let mut twin_bands: Vec<TwinBand<'_, '_, '_>> = Vec::with_capacity(n_children);
-                    for (ti, (ring, detached)) in
-                        child_rings.into_iter().zip(child_detached).enumerate()
+                    let mut twin_bands: Vec<TwinBandBits<'_, '_, '_>> =
+                        Vec::with_capacity(n_children);
+                    for (&child, (ring, detached)) in
+                        children.iter().zip(child_rings.into_iter().zip(child_detached))
                     {
-                        let (c_any, c_tr, c_masks): (bool, &[Option<Direction>], Option<&[u64]>) =
-                            match fused_count_metas_ref[children[ti]].detection {
-                                Detection::Luminance(c_di) => (
-                                    det_any[c_di],
-                                    job.dets[c_di].1.as_deref().expect("active det transitions"),
-                                    det_masks_of(c_di),
-                                ),
-                                Detection::Red(c_ri) => {
-                                    (red_out[c_ri].0.any, job.reds[c_ri].0, None)
-                                }
-                            };
-                        twin_bands.push(TwinBand {
+                        let of_child = words_of(fused_count_metas_ref[child].detection);
+                        let (rise, fall) = of_child.unwrap_or((&no_words, &no_words));
+                        twin_bands.push(TwinBandBits {
                             ring,
-                            transitions: c_tr,
-                            tr_masks: c_masks,
-                            any: c_any,
+                            rise,
+                            fall,
+                            any: of_child.is_some(),
+                            nz_blocks: None,
+                            known_same_inputs: false,
                             detached,
-                            mask_eq_sufficient: false,
                         });
                     }
+                    let (rise, fall) = of_parent.unwrap_or((&no_words, &no_words));
                     let mut dep_scratch = crate::flash::counting::TwinDepScratch::default();
-                    parent_ring.record_twin_group_into(
-                        parent_tr,
-                        parent_masks,
-                        parent_any,
-                        None,
+                    parent_ring.record_twin_group_bits_into(
+                        rise,
+                        fall,
+                        of_parent.is_some(),
                         0,
                         &mut twin_bands,
                         cmeta.plan,
@@ -5092,10 +5108,9 @@ impl Analyzer {
 
             for (ft_idx, t_slots) in job.tiers.iter_mut().enumerate() {
                 let tmeta = &fused_tier_metas_ref[ft_idx];
-                if !det_any[tmeta.det_idx] {
+                let Some((rise, fall)) = words_of(Detection::Luminance(tmeta.det_idx)) else {
                     continue;
-                }
-                let tr_slice = job.dets[tmeta.det_idx].1.as_deref().expect("det tr");
+                };
                 let org_slice = job.dets[tmeta.det_idx].2.as_deref().expect("det org");
                 let lum_slice: &[u32] = job.photos[tmeta.photometry_idx].0;
                 let (place0, uniform) = job.counts[tmeta.fused_count_pos].place0_and_uniform();
@@ -5107,12 +5122,13 @@ impl Analyzer {
                     (p_heads, p_uni, detached, 0)
                 });
                 t_slots.2.fill(0);
-                RunStrengths::record_band(
+                RunStrengths::record_band_bits(
                     tmeta.limit,
                     t_slots.0,
                     t_slots.1,
-                    tr_slice,
-                    det_masks_of(tmeta.det_idx),
+                    rise,
+                    fall,
+                    None,
                     org_slice,
                     lum_slice,
                     place0,
