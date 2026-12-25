@@ -261,6 +261,34 @@ pub fn available() -> Option<u64> {
     }))
 }
 
+/// The bytes this process may still take, when it may hold `most` in all: what is left of that, and
+/// no more than the system has now. `None` when neither is known.
+///
+/// `most` is a reading from before the file was read. The free memory of a control group is not
+/// asked for again here, because it counts the pages of the file that the system keeps and can drop
+/// (`docs/adr/0421-read-the-memory-allowance-before-hashing-the-video.md`).
+pub fn left(most: Option<u64>) -> Option<u64> {
+    reclaim_heap();
+    let mut system = System::new().ok();
+    let available = system.as_mut().and_then(|system| {
+        system.refresh_memory();
+        Some(system.available_memory()).filter(|&bytes| bytes > 0)
+    });
+    let held = system.as_mut().and_then(|system| {
+        let pid = sysinfo::get_current_pid().ok()?;
+        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+        system.process(pid).map(sysinfo::Process::memory)
+    });
+    may_still_take(available, most, held.unwrap_or(0))
+}
+
+/// The bytes a process that holds `held` may still take when the system has `available` and the
+/// process may hold `most` in all.
+fn may_still_take(available: Option<u64>, most: Option<u64>, held: u64) -> Option<u64> {
+    let of_the_most = most.map(|most| most.saturating_sub(held));
+    [available, of_the_most].into_iter().flatten().min()
+}
+
 /// The bytes a process that holds `held` may hold in all when the system has `available` and its
 /// control groups leave `free_in_group`, if they set a limit. The estimate counts the whole
 /// process, including the memory it already holds before reading the input.
@@ -637,6 +665,23 @@ mod tests {
                     .to_owned()
             )
         );
+    }
+
+    #[test]
+    fn a_process_may_still_take_what_the_system_has_and_its_allowance_leaves() {
+        assert_eq!(super::may_still_take(Some(900), None, 300), Some(900));
+        assert_eq!(
+            super::may_still_take(Some(900), Some(1_000), 300),
+            Some(700)
+        );
+        assert_eq!(
+            super::may_still_take(Some(900), Some(5_000), 300),
+            Some(900)
+        );
+        assert_eq!(super::may_still_take(Some(900), Some(200), 300), Some(0));
+        // A system that says nothing does not lift the allowance.
+        assert_eq!(super::may_still_take(None, Some(1_000), 300), Some(700));
+        assert_eq!(super::may_still_take(None, None, 300), None);
     }
 
     #[test]

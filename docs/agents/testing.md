@@ -39,6 +39,12 @@ and use the decoder's fixtures for damaged files and for what the decoder decide
   time, about 600 MB each. Keep it to one test function so that the videos never run in
   parallel; its command runs alone and takes every processor.
 
+`tests/full_disk.rs` runs the command on a disk that is full, and
+`pictures_without_room_in_memory_are_given_up_only_when_no_place_takes_the_report` in
+`src/command.rs` writes its reports there. Both need a small file system of their own, whose folder
+`SEIZURECHECK_SMALL_DISK` names. `ci/run` provides one of 16 MiB in memory. Without the variable, as
+on macOS and Windows, these two tests check nothing.
+
 ## Every rule is tested at its threshold
 
 A rule the tool checks has tests on both sides of each limit: the largest input that still passes

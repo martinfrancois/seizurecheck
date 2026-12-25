@@ -63,6 +63,7 @@ pub mod terminal;
 #[doc(hidden)]
 pub mod time_range;
 mod timecode;
+mod waiting;
 
 #[doc(hidden)]
 pub use mapping::offered_rule_sets;
