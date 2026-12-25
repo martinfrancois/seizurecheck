@@ -676,7 +676,7 @@ The program:
   flashes in videos that can trigger seizures" wherever the name stands alone
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
   command analyses on one thread per processor, the core on one unless asked; narrowed by
-  ADR 0200, ADR 0385 and ADR 0580
+  ADR 0200, ADR 0385, ADR 0573 and ADR 0580
 - [ADR 0580](adr/0580-an-analysis-is-set-up-in-one-call.md): an analysis gets its time range,
   threads and memory budgets when it is set up, in one call
 - [ADR 0581](adr/0581-an-error-leaves-its-cause-to-source.md): an error of the libraries leaves its
@@ -699,6 +699,9 @@ The program:
   ADR 0572
 - [ADR 0522](adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md): `--memory` takes a size in MB or
   GB, with the unit in the value; narrows ADR 0337 and ADR 0572
+- [ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md): unless the parallel schedule
+  grants the longer queue, the queue of decoded frames holds eight frames or 425 MB, whichever is
+  less, and at least one frame; narrows ADR 0125
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input.
 

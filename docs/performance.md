@@ -1848,8 +1848,12 @@ some of the estimates:
 | animated PNG of `eight_k.rs`, 10 frames | Trace proposal | 4,316 | 2.0, 5.7 | 30.4 s | 5,633 | 34.8 s |
 
 Every peak lies between the two estimates, except the animated PNG's on one thread, which is
-0.2 GB above the second. The animated PNG is analysed as a loop, its 10 frames and 5 seconds
-more, 160 frames in all against the HEVC clip's 60
+0.3 GB above the second.
+[ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md) then limited the frames decoded
+ahead in bytes. On 2026-12-24 the same pictures in an animated PNG written by FFmpeg peaked at
+4,498 MiB on one thread and 4,312 MiB on four, and an HEVC clip like the first at 3,796 and
+3,810 MiB, all below the second estimate. The animated PNG is analysed as a loop, its 10 frames and 5
+seconds more, 160 frames in all against the HEVC clip's 60
 ([ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md)).
 
 The other rule sets were not run at this size. Since

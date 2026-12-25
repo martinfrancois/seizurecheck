@@ -17,6 +17,10 @@ Narrowed by [ADR 0385](0385-bound-pattern-area-before-classifying-motion.md). In
 Narrowed by [ADR 0580](0580-an-analysis-is-set-up-in-one-call.md): the number of threads is an
 option of the call that sets up the analysis.
 
+Narrowed by [ADR 0573](0573-the-frames-decoded-ahead-are-limited-in-bytes.md): up to
+eight decoded frames wait for the analysis, fewer above 4096 by 2160 pixels, unless the parallel
+schedule grants the longer queue.
+
 ## Context and Problem Statement
 
 The work on a frame now splits over threads, with the same result on any number of them

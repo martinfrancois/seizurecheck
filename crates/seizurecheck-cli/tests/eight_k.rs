@@ -51,8 +51,7 @@ fn write_video(path: &Path, scale: u32) {
 }
 
 /// The report of the Trace proposal alone on the video at `path`, of `scale` times 3840 by 2160
-/// pixels. The command takes a thread per processor: it runs with no other beside it, and on one
-/// thread the analysis of 7680 by 4320 held 1.4 GB more.
+/// pixels. The command takes a thread per processor, because it runs with no other beside it.
 fn trace_report(path: &Path, scale: u32) -> Value {
     let output = seizurecheck_as_given([
         path.as_os_str(),
