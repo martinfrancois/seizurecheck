@@ -46,7 +46,7 @@ use crate::edit_list::{EditedFrames, Edits, Shown, Time};
 use crate::flv_metadata;
 use crate::h264::{FrameNumbers, Misplaced};
 use crate::info::{Crop, LeadingPictures, Rational, ZeroStuffing};
-use crate::mjpeg::{self, RangeComments};
+use crate::mjpeg::{self, Form, RangeComments, Weave};
 use crate::mpeg_start_codes::{self, NotFound, Sent};
 use crate::mpeg_video::{MpegPresentation, Outside, tag_decoded_another_way};
 use crate::mxf::picture_descriptor::{self, Described, Samples};
@@ -744,16 +744,22 @@ pub(crate) struct SourcePresentationProof {
 /// The formats whose field timing seizurecheck reads, in words.
 const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 and H.264 \
     video in an MPEG transport stream, \
-    of MPEG-2 video in an MPEG program stream, and of MPEG-2, H.264, ProRes and \
-    DNxHD video in MXF, MP4 and MOV files";
+    of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes and \
+    DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG video in AVI, MP4 and MOV files";
+
+/// The codecs whose pictures in an AVI file the field model measures.
+const AVI_FIELD_CODECS: [codec::Id; 2] = [codec::Id::FFV1, codec::Id::MJPEG];
 
 /// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
-/// keep row 0 of the stored picture and read each picture's field order from the stream.
-const FIELD_CODECS: [codec::Id; 4] = [
+/// keep row 0 of the stored picture and read each picture's field order from the stream. For Motion
+/// JPEG [`Weave`] gives the order.
+const FIELD_CODECS: [codec::Id; 6] = [
     codec::Id::MPEG2VIDEO,
     codec::Id::H264,
     codec::Id::PRORES,
     codec::Id::DNXHD,
+    codec::Id::MJPEG,
+    codec::Id::MJPEGB,
 ];
 
 /// The clock an MXF or MP4/MOV file states for the pictures of its video, which the field model
@@ -1242,6 +1248,8 @@ pub(crate) struct Source {
     /// How many frames of the video the data packets of an ASF file hold, `None` for another
     /// container or an ASF file whose packets seizurecheck cannot count.
     asf_frames: Option<asf::Frames>,
+    /// How FFmpeg weaves the fields of a Motion JPEG stream, `None` for another codec.
+    weave: Option<Weave>,
     /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
     avi_presentation: Option<stated_length::AviPresentation>,
     mpeg_timestamps: Option<MpegTimestamps>,
@@ -1562,7 +1570,19 @@ impl Source {
             codec::Id::JPEG2000 => PacketRule::Jpeg2000(None),
             _ => PacketRule::Plain,
         };
-        let avi_presentation = (facts.container == AVI && codec == codec::Id::FFV1)
+        let motion_jpeg = match codec {
+            codec::Id::MJPEG | codec::Id::JPEGLS => Some(Form::Jpeg),
+            codec::Id::MJPEGB => Some(Form::FormatB),
+            codec::Id::MEDIA100 => Some(Form::Media100),
+            _ => None,
+        };
+        let weave = motion_jpeg.map(|form| {
+            let bottom_first = input
+                .stream(facts.stream)
+                .is_some_and(|stream| weaves_the_bottom_field_first(&stream.parameters()));
+            Weave::new(form, bottom_first, &configuration)
+        });
+        let avi_presentation = (facts.container == AVI && AVI_FIELD_CODECS.contains(&codec))
             .then(|| stated_length::avi_presentation(path, facts.stream))
             .flatten();
         let timed = matches!(
@@ -1605,6 +1625,7 @@ impl Source {
             },
             references: RefCell::new(None),
             profiles: PictureProfiles::default(),
+            weave,
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1800,7 +1821,7 @@ impl Source {
             return self.container_proof(clock, facts);
         }
         let Some(declaration) = self.avi_presentation else {
-            if self.facts.container == AVI && self.decoder.id() == codec::Id::FFV1 {
+            if self.facts.container == AVI && AVI_FIELD_CODECS.contains(&self.decoder.id()) {
                 return Err(Unproved::new(
                     FieldCondition::ExactTiming,
                     "the AVI headers of the video state no rate or picture size, or a sample \
@@ -1819,8 +1840,9 @@ impl Source {
             .as_ref()
             .ok_or_else(|| timing("the AVI file has no index of its chunks"))?;
         let index = usize::try_from(index).map_err(|_| timing("the picture count overflows"))?;
-        // FFV1 emits one picture per packet without reordering (FFmpeg 9.0.2,
-        // libavcodec/ffv1dec.c, decode_frame). Require that correspondence here as well.
+        // FFV1 and Motion JPEG emit one picture per packet without reordering (FFmpeg 9.0.3,
+        // libavcodec/ffv1dec.c, decode_frame, and libavcodec/mjpegdec.c). Require that
+        // correspondence here as well.
         if index.checked_add(1) != Some(listed.next) || self.packets_without_data != 0 {
             return Err(timing(
                 "a picture does not come from the next chunk the AVI index lists",
@@ -1860,13 +1882,14 @@ impl Source {
             ));
         }
         self.unturned()?;
+        self.fields_have_their_own_rows()?;
         Ok(SourcePresentationProof {
             period: declaration.period,
             timestamp,
             origin: IntervalOrigin::AviStreamHeader,
             known_row_parity: true,
             source_field_order: None,
-            chroma_field_layout: ChromaFieldLayout::Unknown,
+            chroma_field_layout: self.chroma_field_layout(),
         })
     }
 
@@ -1905,6 +1928,7 @@ impl Source {
             ));
         }
         self.unturned()?;
+        self.fields_have_their_own_rows()?;
         let period = u32::try_from(delta)
             .ok()
             .and_then(|delta| delta.checked_mul(base.numerator))
@@ -1924,21 +1948,50 @@ impl Source {
             }
             _ => {}
         }
-        // H.262 6.1.1.8 and H.264 6.2 lay out the chroma rows of an interlaced 4:2:0 frame by
-        // field, and FFmpeg's decoders of both give an interlaced frame in that layout. Other
-        // codecs get no 4:2:0 field chroma, which the model then refuses.
-        let chroma_field_layout = match self.decoder.id() {
-            codec::Id::MPEG2VIDEO | codec::Id::H264 => ChromaFieldLayout::AlternateFieldRows420,
-            _ => ChromaFieldLayout::Unknown,
-        };
         Ok(SourcePresentationProof {
             period,
             timestamp,
             origin,
             known_row_parity: true,
             source_field_order: None,
-            chroma_field_layout,
+            chroma_field_layout: self.chroma_field_layout(),
         })
+    }
+
+    /// H.262 6.1.1.8 and H.264 6.2 lay out the chroma rows of an interlaced 4:2:0 frame by field, and
+    /// FFmpeg's decoders of both give an interlaced frame in that layout. The fields of Motion JPEG are
+    /// pictures of their own, whose rows FFmpeg weaves in each plane. Other codecs get no 4:2:0 field
+    /// chroma, which the model then refuses.
+    fn chroma_field_layout(&self) -> ChromaFieldLayout {
+        match self.decoder.id() {
+            codec::Id::MPEG2VIDEO | codec::Id::H264 | codec::Id::MJPEG | codec::Id::MJPEGB => {
+                ChromaFieldLayout::AlternateFieldRows420
+            }
+            _ => ChromaFieldLayout::Unknown,
+        }
+    }
+
+    /// Fails where FFmpeg gives the rows of each Motion JPEG field to the other one: where it turns the frame
+    /// upside down, and where the container states that the bottom field is coded first and shown second, see
+    /// [`weaves_the_bottom_field_first`].
+    fn fields_have_their_own_rows(&self) -> Result<(), Unproved> {
+        let Some(weave) = &self.weave else {
+            return Ok(());
+        };
+        let swapped = |found| Err(Unproved::new(FieldCondition::UncroppedPicture, found));
+        if weave.upside_down() {
+            return swapped(
+                "a comment in the pictures names a program whose pictures the decoder turns upside down",
+            );
+        }
+        if self.input.stream(self.stream).is_some_and(|stream| {
+            field_order_number(&stream.parameters()) == sys::AVFieldOrder::AV_FIELD_BT as c_int
+        }) {
+            return swapped(
+                "the track gives the field coded first the bottom rows, and FFmpeg gives it the top ones",
+            );
+        }
+        Ok(())
     }
 
     /// Fails when the stream or its pictures ask a player to turn, mirror or crop the picture,
@@ -2508,6 +2561,9 @@ impl Source {
                 note_mpeg_headers(&mut self.container_mpeg, self.held.released_presentation());
                 self.awaited_grey_b =
                     self.grey_b_to_await(sending.grey_forward_reference, &held.packet)?;
+                if let Some(weave) = &mut self.weave {
+                    weave.packet(held.packet.data().unwrap_or_default());
+                }
                 let sent = self.sink.within(|| self.decoder.send_packet(&held.packet));
                 let checked = sent
                     .map_err(|error| self.failed(error))
@@ -3142,6 +3198,13 @@ impl Source {
         };
         let tags = self.described_tags(pixel_format, &layout, tags)?;
         let pixel_shape = self.pixel_shape(&frame);
+        let woven = self
+            .weave
+            .as_ref()
+            .map_or(Ok(None), |weave| {
+                weave.field_order(frame.width(), frame.height())
+            })
+            .map_err(|reason| self.not_read(reason.to_owned()))?;
         let facts = FrameFacts {
             width: frame.width(),
             height: frame.height(),
@@ -3150,8 +3213,11 @@ impl Source {
             duration,
             tags,
             png_gamma,
-            interlaced: frame.is_interlaced(),
-            top_field_first: frame.is_top_first(),
+            interlaced: frame.is_interlaced() || woven.is_some(),
+            top_field_first: woven.map_or_else(
+                || frame.is_top_first(),
+                |order| order == FieldOrder::TopFieldFirst,
+            ),
             repeated_fields,
             pixel_shape,
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
@@ -4372,15 +4438,30 @@ fn codec_frame_rate(parameters: &codec::Parameters) -> Option<Rational> {
     Rational::new((rate.num, rate.den))
 }
 
-/// What a stream's parameters say about interlacing, when they say anything.
-fn stated_field_order(parameters: &codec::Parameters) -> Option<FieldOrder> {
+/// The number of FFmpeg's `AVFieldOrder` in a stream's parameters.
+fn field_order_number(parameters: &codec::Parameters) -> c_int {
     // SAFETY: the parameters are valid while `parameters` lives. `field_order` is a C enum that
     // the bindings declare as a Rust enum, so it is read as the integer it is stored as.
-    let order = unsafe {
+    unsafe {
         (&raw const (*parameters.as_ptr()).field_order)
             .cast::<c_int>()
             .read()
-    };
+    }
+}
+
+/// Whether FFmpeg's Motion JPEG decoder takes the field coded first for the bottom one, as far as the
+/// stream's parameters say: where the container states that order, and where it states none beside the codec
+/// tag `MJPG` (`ff_mjpeg_decode_init` in `libavcodec/mjpegdec.c`).
+fn weaves_the_bottom_field_first(parameters: &codec::Parameters) -> bool {
+    let order = field_order_number(parameters);
+    order == sys::AVFieldOrder::AV_FIELD_BB as c_int
+        || (order == sys::AVFieldOrder::AV_FIELD_UNKNOWN as c_int
+            && codec_tag(parameters) == u32::from_le_bytes(*b"MJPG"))
+}
+
+/// What a stream's parameters say about interlacing, when they say anything.
+fn stated_field_order(parameters: &codec::Parameters) -> Option<FieldOrder> {
+    let order = field_order_number(parameters);
     // In FFmpeg's names the first letter is the field coded first and the second the field
     // shown first. Only the second matters for what a viewer sees.
     if order == sys::AVFieldOrder::AV_FIELD_PROGRESSIVE as c_int {

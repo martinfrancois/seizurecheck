@@ -3,7 +3,7 @@
 use seizurecheck_core::frame::FieldOrder;
 use seizurecheck_decode::{FieldCondition, VideoFile};
 
-use super::{once, open};
+use super::{ending, not_read, once, open};
 
 fn picture_orders(mut video: VideoFile) -> Vec<FieldOrder> {
     std::iter::from_fn(|| video.next_picture())
@@ -608,6 +608,51 @@ fn the_chroma_rows_of_interlaced_h264_belong_to_the_fields_in_turn() {
     );
 }
 
+/// The red field is coded first. FFmpeg weaves it into the top rows of the first and the last file and into
+/// the bottom rows of the other. The codec tag and Avid's comment decide that in AVI.
+#[test]
+fn the_field_of_motion_jpeg_that_is_coded_first_is_shown_first() {
+    for (name, order) in [
+        ("mjpeg-field-colours-tff.mov", FieldOrder::TopFieldFirst),
+        ("mjpeg-field-colours-bff.avi", FieldOrder::BottomFieldFirst),
+        (
+            "mjpeg-field-colours-avid-tff.avi",
+            FieldOrder::TopFieldFirst,
+        ),
+    ] {
+        let first = open(name, &once()).next_picture().unwrap().unwrap();
+        assert_eq!(first.flags.field_order(), order, "{name}");
+        assert_field_colours(name, 4, [[76, 84, 255], [29, 255, 107]]);
+    }
+}
+
+#[test]
+fn motion_jpeg_with_pictures_the_decoder_does_not_show_whole_ends_the_decoding_at_the_first_frame()
+{
+    for (name, expected) in [
+        (
+            "mjpeg-second-picture-not-shown.avi",
+            "more pictures in a packet than the decoder shows",
+        ),
+        (
+            "mjpeg-b-one-field-in-a-packet.mov",
+            "a packet that holds one field",
+        ),
+    ] {
+        let reason = not_read(name);
+        assert!(reason.contains(expected), "{name}: {reason}");
+        assert_eq!(ending(name, &once()).0, 0, "{name}");
+    }
+}
+
+#[test]
+fn motion_jpeg_with_one_picture_a_frame_is_progressive() {
+    for picture in open("mjpeg-420-full-range.avi", &once()) {
+        let picture = picture.unwrap();
+        assert_eq!(picture.format().field_order, FieldOrder::Progressive);
+    }
+}
+
 #[test]
 fn each_field_of_the_gamma_files_is_one_exact_grey() {
     for (file, dark) in [
@@ -663,7 +708,7 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
             "mpeg4-field-patch-tff.mov",
             25,
             FieldCondition::ReadFormat,
-            "MPEG-2, H.264, ProRes and DNxHD video in MXF, MP4 and MOV files",
+            "Motion JPEG video in AVI, MP4 and MOV files",
         ),
         (
             "prores-field-patch-two-durations.mov",

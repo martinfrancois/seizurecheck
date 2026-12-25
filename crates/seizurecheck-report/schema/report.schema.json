@@ -661,6 +661,11 @@
           "description": "The decoder's retained per-picture flags.",
           "type": "string",
           "const": "decoder_output"
+        },
+        {
+          "description": "The order in which the fields are coded, for a codec whose decoder flags none.",
+          "type": "string",
+          "const": "coded_order"
         }
       ]
     },
@@ -1327,7 +1332,7 @@
           }
         },
         "field_order_origin": {
-          "description": "Provenance of the retained per-picture field flags.",
+          "description": "Where the field order of the source pictures comes from.",
           "$ref": "#/$defs/FieldOrderOrigin"
         },
         "interval_origin": {

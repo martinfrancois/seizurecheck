@@ -1211,6 +1211,17 @@ into the header of the Matroska track and into a `glbl` box of the MOV track.
 `jpeg2000-icc-beside-another-in-the-track.mov` is `jpeg2000-icc-display-p3.mov` with sRGB v4 in the track, and
 `jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov` is the copy in MOV with sRGB v4 there.
 
+Four files of 25 frames code each field in Motion JPEG. The field coded first is lit in a patch of 40 % of the picture
+and the other is dark, so all frames are the same. In `mjpeg-field-patch-bff.avi` and `mjpeg-field-patch-tff.mov` each
+packet holds two JPEG pictures. `mjpeg-b-field-patch-tff.mov` has them in format B, which the generator makes from the
+JPEG pictures, because FFmpeg does not write it. `mjpeg-avid-field-patch-tff.mov` has Avid's codec tag `AVRn` and one
+picture for both fields, with a restart marker between them. `mjpeg-field-colours-tff.mov` holds two frames with a red
+field and a blue one in 4:2:0, the red one coded first. `mjpeg-field-colours-bff.avi` has the same packets, which FFmpeg
+weaves the other way round there. The pictures of `mjpeg-field-colours-avid-tff.avi` hold Avid's comment for PAL, and
+those of `mjpeg-field-colours-upside-down.avi` a comment that makes FFmpeg turn the frames upside down.
+`mjpeg-second-picture-not-shown.avi` has the same packets too and states the height of one picture, so FFmpeg shows the
+red one alone. `mjpeg-b-one-field-in-a-packet.mov` has one field in each packet, in format B.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to

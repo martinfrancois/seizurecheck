@@ -2832,7 +2832,7 @@ pub struct PresentationReport {
     pub source_video: Video,
     /// Source field order used by this fixed-order model.
     pub source_field_order: PresentationOrder,
-    /// Provenance of the retained per-picture field flags.
+    /// Where the field order of the source pictures comes from.
     pub field_order_origin: FieldOrderOrigin,
     /// Prepared sample field order.
     pub analysis_field_order: PresentationOrder,
@@ -2916,6 +2916,8 @@ pub enum PresentationOrder {
 pub enum FieldOrderOrigin {
     /// The decoder's retained per-picture flags.
     DecoderOutput,
+    /// The order in which the fields are coded, for a codec whose decoder flags none.
+    CodedOrder,
 }
 
 /// Independent declaration establishing picture duration.

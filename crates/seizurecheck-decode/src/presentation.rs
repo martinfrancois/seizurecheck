@@ -30,8 +30,11 @@ pub struct PresentationState {
     pub source_format: FrameFormat,
     /// Format of the prepared analysis samples, at the size a player shows them.
     pub analysis_format: FrameFormat,
-    /// The fixed decoder-reported field order used by the assumption.
+    /// The fixed field order used by the assumption.
     pub field_order: FieldOrder,
+    /// Whether the decoder reports no order, as for Motion JPEG, so that the one above is the order in which
+    /// the fields are coded.
+    pub in_coded_order: bool,
     /// Independent source-picture interval provenance.
     pub interval_origin: IntervalOrigin,
     /// Number of samples handed to the caller, starting at the beginning of the source.
@@ -272,6 +275,7 @@ impl PresentedVideo {
                     source_format,
                     analysis_format: *first.frame().format(),
                     field_order: metadata.field_order,
+                    in_coded_order: matches!(self.video.info().codec.as_str(), "mjpeg" | "mjpegb"),
                     interval_origin: first.interval().origin,
                     samples: 0,
                     source_pictures: 0,

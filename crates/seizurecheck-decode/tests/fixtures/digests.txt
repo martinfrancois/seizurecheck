@@ -531,6 +531,15 @@ refused  jpeg2000-two-fields-in-a-packet.mxf
 refused  jpeg2000-xyz-12.mxf
 refused  jpegls-icc-part-missing.avi
 9f166409175b22086fac11895b73686f8256a51abdfb7e11716ea82f3c258716  mjpeg-420-full-range.avi
+3e74b792339aa1581200a33fd0485e220b735cd0866ad88ac0b662236c5c443b  mjpeg-avid-field-patch-tff.mov
+3e74b792339aa1581200a33fd0485e220b735cd0866ad88ac0b662236c5c443b  mjpeg-b-field-patch-tff.mov
+refused  mjpeg-b-one-field-in-a-packet.mov
+23d92380a306f9992a4af697fc13662f972015b23c23afb455e8401c781aacd9  mjpeg-field-colours-avid-tff.avi
+115aee9180f26975c6247b5d80e6a39aba2f7a71e11c5f78d80d95ba0c94fc19  mjpeg-field-colours-bff.avi
+31ce42e51d69d989b6698d3526814e150625cdb4f5188378aed96befa9343e39  mjpeg-field-colours-tff.mov
+9ef7443a20ed24a1914486dc947aae20765cc95be1091bbfab6374c9edd27793  mjpeg-field-colours-upside-down.avi
+f88af9ade8940538b751d91d103d515ba1052d0572bf1be86cbf71ceb14a3d5e  mjpeg-field-patch-bff.avi
+3e74b792339aa1581200a33fd0485e220b735cd0866ad88ac0b662236c5c443b  mjpeg-field-patch-tff.mov
 refused  mjpeg-icc-changes.avi
 e6345dfeb7afb7f33c722264687bfec55462a7b711135ee682dc6419eaef7939  mjpeg-icc-display-p3.avi
 refused  mjpeg-icc-in-one-field-alone.avi
@@ -540,6 +549,7 @@ refused  mjpeg-icc-part-missing-beside-one-in-the-track.mov
 refused  mjpeg-icc-part-missing.avi
 refused  mjpeg-larger-pictures-with-a-pixel-shape.mkv
 refused  mjpeg-pixel-shape-before-smaller-pictures.mkv
+refused  mjpeg-second-picture-not-shown.avi
 432d48f16f3926cbd5499355c3bf6b16dab1d153d8009478fb688675ab1fb366  mpeg1-at-24000-over-1001.m1v
 006cd72c12ddac740f98527f7aa2372bdfd83aa8b3f657e3b425ed69894ca9e1  mpeg1-at-30-cut-before-a-long-group.m1v
 38761aedabdca0edaca964d57a61e9d1cade4d64db49b61a4aeb83cbaea3a4f3  mpeg1-b-pictures-predicting-backward-in-a-closed-group.m1v
