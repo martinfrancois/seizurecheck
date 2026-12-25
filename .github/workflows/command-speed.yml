@@ -3,7 +3,7 @@ name: Speed of the whole command
 # Compares the program of the release archive with the one of the pinned baseline on a real clip:
 # decoder, analysis, both reports and the memory allocator of the archive. `benchmark.yml` measures
 # the analysis alone, on pictures prepared in memory. See
-# docs/adr/0606-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md.
+# docs/adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md.
 on:
   pull_request:
     paths:

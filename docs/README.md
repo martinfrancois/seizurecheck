@@ -725,10 +725,14 @@ Platform, language and decoding:
   benchmark fails when the head takes a quarter longer than the base, narrowed by ADR 0405
 - [ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): feature-film
   speed is guarded by fast structural tests in `ci/run` and a pinned-baseline ABBA `film_speed`
-  benchmark workflow on code pull requests, main pushes and nightly, narrowed by ADR 0604
+  benchmark workflow on code pull requests, main pushes and nightly, narrowed by ADR 0604 and
+  ADR 0607
 - [ADR 0604](adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md): the
   speed check measures its pinned baseline with programs written for it, from a commit named beside
   it, and fails when the two sides analyse different pictures; narrows ADR 0405
+- [ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md): a second
+  speed check compares the time, the processor time and the busiest thread of the whole command on a
+  public film with the pinned baseline; narrows ADR 0405
 - [ADR 0311](adr/0311-the-core-crate-is-built-as-one-codegen-unit-in-release-builds.md): release
   builds compile `seizurecheck-core` as one codegen unit, so that where code sits in the crate does
   not decide what the compiler inlines into the analysis

@@ -156,6 +156,23 @@ temporary detached worktree, puts the examples named for it there, builds the re
 both, runs the balanced ABBA comparison, and removes the worktree. Two pre-built example directories
 can still be compared directly with `cargo xtask benchmark <base_dir> <head_dir> [--suite all|film]`.
 
+### The whole command on a real clip
+
+On Linux, a second comparison measures the program of the release archive against the same baseline:
+
+```sh
+export SEIZURECHECK_FOOTAGE=<directory for the clips>
+cargo xtask benchmark --suite command --against-baseline
+cargo xtask benchmark --suite command <base program> <head program>
+```
+
+It checks eight seconds of *Tears of Steel* with `--threads 24` and both reports, under all six rule
+sets and under Ofcom alone. It has a limit for the time, for the processor time and for the
+processor time of the busiest thread. The last one shows a loss that the other threads hide by
+waiting. The first run downloads the clip, 4 MB. `.github/workflows/command-speed.yml` runs it for
+every change to the program
+([ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
+
 What Rust takes on the frames of the pattern model's cost table, `pattern_speed` with the pattern
 check on bands, each frame as a still picture at 1920 by 1080, the fastest of 3 runs of 60 frames,
 in the CI container. Each figure is the pattern check's part of the time per frame, for one

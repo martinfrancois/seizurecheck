@@ -93,6 +93,10 @@ SSE2). Remeasure before generalizing cache-size thresholds to ARM64 or other cac
   ([ADR 0604](../adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)).
   It doesn't notice a change to the analysis settings in an example, so don't make one while a
   baseline is pinned.
+- `cargo xtask benchmark --suite command --against-baseline` compares the whole command on a real clip,
+  and `.github/workflows/command-speed.yml` runs it in CI. Look at the processor time of the busiest
+  thread first: a film can take a third longer while the work of all threads together stays the same
+  ([ADR 0607](../adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
 - Update `docs/performance-baseline.toml` only after clean, uninstrumented back-to-back full
   *Dominion* runs (Ofcom-only followed by all six, `--json` and `--html`) confirm both stay under
   15 minutes with byte-identical reports. Move `programs` together with `commit`: to the same commit

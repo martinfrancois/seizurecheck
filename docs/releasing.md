@@ -111,6 +111,13 @@ numbers, which a release never changes.
    macOS and Windows. Each platform must compare every whole file and range against the pinned
    results with no skips or errors. The step after it checks the shared pattern scan on Linux and
    Windows and must pass too. Keep the run link with the commit.
+
+   Also check a whole film with the program of the Linux archive from that commit, on a quiet
+   machine with 24 threads, under all six rule sets and under Ofcom alone, as
+   [the performance page](performance.md#reproducing-the-full-dominion-measurements) describes. Each
+   run must end within 15 minutes with both reports. A hosted runner has four processors, so it
+   can't show that fewer of 24 are busy
+   ([ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
 3. On a clean checkout of that same commit, check only the private broadcasts locally. Do not
    repeat the public footage comparison
    ([ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md)). Reuse a passing

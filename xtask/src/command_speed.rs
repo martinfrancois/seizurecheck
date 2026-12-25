@@ -12,7 +12,7 @@
 //!
 //! The kernel counts processor time in `/proc`, so the comparison runs on Linux alone.
 //!
-//! See `docs/adr/0606-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md`.
+//! See `docs/adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md`.
 
 use std::collections::BTreeMap;
 use std::env;
