@@ -1166,7 +1166,8 @@ figures and how they were measured.
 With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
 go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.8 GB
 available, and a flashing video then peaked at 8.0 GB without an HTML report.
-The pictures for the report can take up to 4.3 GB more of what is free.
+The pictures for the HTML report wait in [a temporary file](#how-much-disk-space-the-html-report-takes).
+They take memory only when there are few of them, no folder takes the file, or the disk has no room.
 
 To hold seizurecheck to less, for example under the limit of a service or when several checks run
 side by side, state the memory each may take with `--memory`, such as `--memory 4GB` or
@@ -1177,6 +1178,33 @@ At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal an
 WCAG 2.3.1. Under all six rule sets the estimate is about 38.5 GB with a report, and the analysis needs a
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
+
+## How much disk space the HTML report takes
+
+A run that writes an HTML report keeps the pictures for it in a temporary file until the reports are
+written, so it needs room for the pictures and the reports at the same time. The pictures usually
+take about three quarters of the size of the HTML report, or less when several rule sets fail at the
+same frames. For a film of two hours under all six rule sets that is about 4.1 GB, beside a report of 5.5 GB
+([the figures](performance.md#reproducing-the-full-dominion-measurements)). A run with `--no-html`, or
+with `--json -` and no `--html`, keeps no pictures.
+
+The file goes into the folder of the report: that of the path `--html` gives, otherwise the folder you
+run seizurecheck from. When that folder takes no file, it goes to `/var/tmp` on macOS and Linux, and
+otherwise to the temporary folder.
+
+When the disk has no room for the pictures and the reports, the pictures move into memory, and the
+reports are the same as on a disk with room. The pictures take no more memory than the system has
+available and `--memory` leaves. When the memory has no room for them either, the HTML report can lose
+its still frames, and a warning on standard error then says so. The verdict and the JSON report stay
+the same ([ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md)).
+
+A disk that is too small for the reports themselves is another matter. A report you asked for then ends
+the run with [exit code 3](#exit-codes). An HTML report you did not ask for goes to the temporary
+folder, and is left out only when that has no room either.
+
+The system deletes the temporary file when the run ends, also when you interrupt it. A run stopped
+while it writes a report can leave a file in that report's folder. The name of this file starts with a
+dot and ends in `.seizurecheck-partial`. You can delete it.
 
 ## The self-test
 
