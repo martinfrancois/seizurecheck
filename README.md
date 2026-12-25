@@ -320,7 +320,8 @@ The codes of a run that checks a file. With 2 and 3, standard error says why.
 Pick the rule set your platform, broadcaster or contract names; without one, all six run, each
 with its own verdict ([ADR 0027](docs/adr/0027-command-defaults-exit-codes-and-report.md),
 [ADR 0007](docs/adr/0007-definite-verdict-per-standard-and-version.md)). All six check luminance and
-red flashes, SDR and HDR.
+red flashes, SDR and HDR. Their texts leave
+[questions open](docs/open-questions-in-the-standards.md), each with the reading seizurecheck applies.
 
 | Identifier | Rule set and edition | Who it is for | Patterns | Also |
 | --- | --- | --- | --- | --- |
