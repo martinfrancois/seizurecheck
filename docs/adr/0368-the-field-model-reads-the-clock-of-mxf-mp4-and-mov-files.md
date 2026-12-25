@@ -18,6 +18,8 @@ report names flashes shown in that order as not checked.
 Narrowed by [ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md), which admits
 MPEG-2 frames coded as two field pictures in one packet when both fields pass the header
 checks and the container gives the frame's time.
+Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): MP4 and MOV files with Motion JPEG
+are measured too, in the order in which their fields are coded.
 
 ## Context and Problem Statement
 

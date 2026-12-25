@@ -4813,5 +4813,93 @@ little_endian_height() {
 little_endian_height "$(($(offset_of "$media/$name" 61766968) + 44))"
 little_endian_height "$(($(offset_of "$media/$name" 73747266) + 16))"
 
+# Motion JPEG that codes each field of a frame as a picture of its own. The field coded first is lit in a
+# patch of 40 % of the picture, and the other is dark. The container states the height of both, which tells
+# FFmpeg to weave them.
+jpeg=(-frames:v 1 -an -map_metadata -1 -fflags +bitexact -flags:v +bitexact -huffman default -q:v 2 -c:v mjpeg)
+ff -f lavfi -i "color=black:s=100x32,format=gray,geq=lum='255*between(X,30,69)',format=yuvj422p" \
+  "${jpeg[@]}" "$scratch/lit.jpg"
+ff -f lavfi -i "color=black:s=100x32,format=yuvj422p" "${jpeg[@]}" "$scratch/dark.jpg"
+# Copies standard input with the bytes $1 replaced by $2, both in hexadecimal as `od` writes them. The `sed` of
+# Alpine finds no zero byte in a pattern, so it gets the digits.
+with_bytes() {
+  od -An -v -tx1 | tr -d '\n' | sed "s/$1/$2/g" | xxd -r -p
+}
+# Copies JPEG picture $1 to $2 as Motion JPEG format B has it: a header with offsets, and coded data without
+# the zero byte that JPEG puts after 0xff. The offsets are those of the next field, or 0 where $3 is 0, and
+# of the segments without their markers. The markers stay between them, where no reader looks.
+format_b() {
+  local header=40 scan data size marker
+  scan=$(($(offset_of "$1" ffda) + 2))
+  data=$((scan + 12))
+  tail -c "+$((data + 1))" "$1" | head -c -2 | with_bytes ' ff 00' ' ff' >"$scratch/coded"
+  size=$((header + data + $(stat -c %s "$scratch/coded")))
+  {
+    printf '%bmjpg' "$(big_endian 0 4)"
+    printf '%b' "$(big_endian "$size" 4)$(big_endian "$size" 4)$(big_endian "$((size * $3))" 4)"
+    for marker in ffdb ffc4 ffc0; do
+      printf '%b' "$(big_endian "$((header + $(offset_of "$1" "$marker") + 2))" 4)"
+    done
+    printf '%b' "$(big_endian "$((header + scan))" 4)$(big_endian "$((header + data))" 4)"
+    head -c "$data" "$1"
+    cat "$scratch/coded"
+  } >"$2"
+}
+format_b "$scratch/lit.jpg" "$scratch/lit-b" 1
+format_b "$scratch/dark.jpg" "$scratch/dark-b" 0
+# One picture with both fields, as Avid's codec tag `AVRn` has it: a restart marker stands between them.
+{
+  head -c -2 "$scratch/lit.jpg"
+  printf '\377\321'
+  tail -c "+$(($(offset_of "$scratch/dark.jpg" ffda) + 15))" "$scratch/dark.jpg"
+} >"$scratch/both.jpg"
+for number in $(seq 25); do
+  cat "$scratch/lit.jpg" "$scratch/dark.jpg" >"$scratch/pair-$number.jpg"
+  cat "$scratch/lit-b" "$scratch/dark-b" >"$scratch/pair-b-$number.jpg"
+  cp "$scratch/both.jpg" "$scratch/both-$number.jpg"
+done
+# Copies the pictures $1 of codec $2, at $3 a second and of size $4, to $5. The rest are options of the input.
+video_of_fields() {
+  local pictures=$1 codec=$2 rate=$3 size=$4 name=$5
+  shift 5
+  log "$name"
+  ff -f image2 -c:v "$codec" -framerate "$rate" -video_size "$size" "$@" -i "$scratch/$pictures" -c copy \
+    -map_metadata -1 -fflags +bitexact "$media/$name"
+}
+# FFmpeg weaves the first picture into the bottom rows where an AVI file with the tag `MJPG` states no order.
+video_of_fields pair-%d.jpg mjpeg 25 100x64 mjpeg-field-patch-bff.avi
+video_of_fields pair-%d.jpg mjpeg 25 100x64 mjpeg-field-patch-tff.mov -field_order tt
+video_of_fields pair-b-%d.jpg mjpegb 25 100x64 mjpeg-b-field-patch-tff.mov -field_order tt
+video_of_fields both-%d.jpg mjpeg 25 100x64 mjpeg-avid-field-patch-tff.mov -tag:v AVRn
+# A red field and a blue one with 4:2:0 chroma.
+for colour in red blue; do
+  ff -f lavfi -i "color=$colour:s=32x16,format=yuvj420p" "${jpeg[@]}" "$scratch/$colour.jpg"
+done
+# Copies the two pictures to $1-1.jpg and $1-2.jpg, each time in one packet and with comment $2 in both.
+pairs_with_a_comment() {
+  local colour
+  for colour in red blue; do
+    head -c 2 "$scratch/$colour.jpg"
+    [ -z "$2" ] || printf '\377\376%b%b' "$(big_endian "$(($(printf '%b' "$2" | wc -c) + 2))" 2)" "$2"
+    tail -c +3 "$scratch/$colour.jpg"
+  done >"$scratch/$1-1.jpg"
+  cp "$scratch/$1-1.jpg" "$scratch/$1-2.jpg"
+}
+pairs_with_a_comment colours ''
+video_of_fields colours-%d.jpg mjpeg 25 32x32 mjpeg-field-colours-tff.mov
+video_of_fields colours-%d.jpg mjpeg 25 32x32 mjpeg-field-colours-bff.avi
+# Avid's comment for PAL, which makes FFmpeg weave the first picture into the top rows.
+pairs_with_a_comment avid 'AVID\0\0\0\0\0\0\0\0\002'
+video_of_fields avid-%d.jpg mjpeg 25 32x32 mjpeg-field-colours-avid-tff.avi
+# A comment that makes FFmpeg turn the frame upside down.
+pairs_with_a_comment upside-down 'Metasoft MJPEG Codec'
+video_of_fields upside-down-%d.jpg mjpeg 25 32x32 mjpeg-field-colours-upside-down.avi
+# The container states the height of one picture, and FFmpeg shows the first one alone.
+video_of_fields colours-%d.jpg mjpeg 25 32x16 mjpeg-second-picture-not-shown.avi
+# Format B with one field in a packet.
+format_b "$scratch/red.jpg" "$scratch/alone-1.jpg" 0
+format_b "$scratch/blue.jpg" "$scratch/alone-2.jpg" 0
+video_of_fields alone-%d.jpg mjpegb 50 32x32 mjpeg-b-one-field-in-a-packet.mov
+
 rm -r "$scratch"
 ls -l "$media" >&2

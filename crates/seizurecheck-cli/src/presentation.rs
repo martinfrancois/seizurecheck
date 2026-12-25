@@ -114,7 +114,11 @@ pub fn report(
             FieldOrder::BottomFieldFirst => PresentationOrder::BottomFieldFirst,
             FieldOrder::Progressive => PresentationOrder::Progressive,
         },
-        field_order_origin: FieldOrderOrigin::DecoderOutput,
+        field_order_origin: if state.in_coded_order {
+            FieldOrderOrigin::CodedOrder
+        } else {
+            FieldOrderOrigin::DecoderOutput
+        },
         analysis_field_order: PresentationOrder::Progressive,
         source_pictures: state.source_pictures,
         samples: state.samples,
@@ -156,6 +160,7 @@ mod tests {
             source_format: on_a_television,
             analysis_format: on_a_television,
             field_order: FieldOrder::TopFieldFirst,
+            in_coded_order: false,
             interval_origin: IntervalOrigin::CallerDeclared,
             // Enough fields for every still of the entries.
             samples: 2_048,
@@ -193,6 +198,7 @@ mod tests {
             },
             analysis_format: format,
             field_order: FieldOrder::TopFieldFirst,
+            in_coded_order: false,
             interval_origin: IntervalOrigin::CallerDeclared,
             samples: 6,
             source_pictures: 3,

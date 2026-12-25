@@ -2215,6 +2215,10 @@ fn a_file_coded_as_two_field_pictures_is_measured_on_the_fields() {
         presentation["source_field_order"], "bottom_field_first",
         "{report}"
     );
+    assert_eq!(
+        presentation["field_order_origin"], "decoder_output",
+        "{report}"
+    );
     assert_eq!(presentation["source_pictures"], 10, "{report}");
     assert_eq!(presentation["samples"], 20, "{report}");
     assert_eq!(support::not_checked(&report), ["moving-flashes"]);
@@ -3537,11 +3541,43 @@ const LINES_21_AND_584: &[u8] = b"\x00\x00\x00\x15\x00\x00\x02\x48";
 /// The field dominance of an MXF descriptor: tag 3212, length 1.
 const DOMINANCE: &[u8] = b"\x32\x12\x00\x01";
 
+/// Checks what the summary and the reports of a file say of its field order: the one measured, and the other
+/// one that the container states.
+fn assert_reported_field_order(directory: &Path, path: &Path, measured: &str, other: Option<&str>) {
+    let json = directory.join("report.json");
+    let html = directory.join("report.html");
+    let output = seizurecheck([
+        path.as_os_str(),
+        "--rule-set".as_ref(),
+        "wcag-2-3-1".as_ref(),
+        "--json".as_ref(),
+        json.as_os_str(),
+        "--html".as_ref(),
+        html.as_os_str(),
+    ]);
+    let name = path.display();
+    assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
+    let report = support::json_file(&json);
+    assert_eq!(
+        report["presentation"]["source_field_order"], measured,
+        "{name}"
+    );
+    assert_names_the_other_field_order(&report, other, &name.to_string());
+    let summary = stdout(&output)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let page = std::fs::read_to_string(&html).unwrap();
+    for limit in [BOTTOM_FIRST, TOP_FIRST] {
+        let named = other == Some(limit);
+        assert_eq!(summary.contains(limit), named, "{name}: {summary}");
+        assert_eq!(page.contains(limit), named, "{name}");
+    }
+}
+
 #[test]
 fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
     let directory = scratch("container_field_order");
-    let json = directory.join("report.json");
-    let html = directory.join("report.html");
     // The MOV `fiel` atom: 2 fields, then 1 for TT, 6 for BB, 9 for TB and 14 for BT. In MXF,
     // FFmpeg 9.0.2 reads an order only from a descriptor whose video line map is not zero: lines
     // 21 and 584 put the top field first in the file, and a field dominance of 1 shows it first
@@ -3604,33 +3640,38 @@ fn the_reports_name_the_other_field_order_only_when_the_container_disagrees() {
         ),
     ];
     for (path, measured, other) in cases {
-        let output = seizurecheck([
-            path.as_os_str(),
-            "--rule-set".as_ref(),
-            "wcag-2-3-1".as_ref(),
-            "--json".as_ref(),
-            json.as_os_str(),
-            "--html".as_ref(),
-            html.as_os_str(),
-        ]);
-        let name = path.display();
-        assert_eq!(output.status.code(), Some(1), "{name}: {}", stderr(&output));
-        let report = support::json_file(&json);
-        assert_eq!(
-            report["presentation"]["source_field_order"], measured,
-            "{name}"
-        );
-        assert_names_the_other_field_order(&report, other, &name.to_string());
-        let summary = stdout(&output)
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let page = std::fs::read_to_string(&html).unwrap();
-        for limit in [BOTTOM_FIRST, TOP_FIRST] {
-            let named = other == Some(limit);
-            assert_eq!(summary.contains(limit), named, "{name}: {summary}");
-            assert_eq!(page.contains(limit), named, "{name}");
-        }
+        assert_reported_field_order(&directory, &path, measured, other);
+    }
+}
+
+/// The numbers of the `fiel` atom are those of the test before.
+#[test]
+fn the_reports_name_the_other_field_order_of_motion_jpeg() {
+    let directory = scratch("container_field_order_of_motion_jpeg");
+    let cases = [
+        // Motion JPEG whose track states that the bottom field comes first, and that the top field is coded
+        // first and shown second.
+        (
+            with_bytes_after(
+                "mjpeg-field-patch-tff.mov",
+                &[(b"fiel\x02", &[6])],
+                &directory.join("mjpeg-bb.mov"),
+            ),
+            "bottom_field_first",
+            None,
+        ),
+        (
+            with_bytes_after(
+                "mjpeg-field-patch-tff.mov",
+                &[(b"fiel\x02", &[9])],
+                &directory.join("mjpeg-tb.mov"),
+            ),
+            "top_field_first",
+            Some(BOTTOM_FIRST),
+        ),
+    ];
+    for (path, measured, other) in cases {
+        assert_reported_field_order(&directory, &path, measured, other);
     }
 }
 
@@ -3648,6 +3689,40 @@ fn an_interlaced_ffv1_bff_avi_fails_a_flash_between_its_fields_without_an_option
         "ffv1-field-patch-bff.avi",
         "avi_stream_header",
     );
+}
+
+/// The field coded first is lit and the other dark. FFmpeg puts the first one into the bottom rows of an
+/// AVI file with the codec tag `MJPG`. The MOV files hold JPEG pictures, format B, and one picture for both
+/// fields. `docs/adr/0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md`.
+#[test]
+fn interlaced_motion_jpeg_fails_a_flash_between_its_fields_without_an_option() {
+    for (name, origin, order) in [
+        (
+            "mjpeg-field-patch-bff.avi",
+            "avi_stream_header",
+            "bottom_field_first",
+        ),
+        (
+            "mjpeg-field-patch-tff.mov",
+            "mp4_sample_table",
+            "top_field_first",
+        ),
+        (
+            "mjpeg-b-field-patch-tff.mov",
+            "mp4_sample_table",
+            "top_field_first",
+        ),
+        (
+            "mjpeg-avid-field-patch-tff.mov",
+            "mp4_sample_table",
+            "top_field_first",
+        ),
+    ] {
+        let report = assert_interlaced_file_fails_a_flash_between_its_fields(name, origin);
+        let presentation = &report["presentation"];
+        assert_eq!(presentation["source_field_order"], order, "{name}");
+        assert_eq!(presentation["field_order_origin"], "coded_order", "{name}");
+    }
 }
 
 #[test]
@@ -3978,8 +4053,9 @@ fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
 fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
     let unread = "seizurecheck does not read the field timing of this file (it reads the field \
                   timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
-                  stream, of MPEG-2 video in an MPEG program stream, and of MPEG-2, H.264, \
-                  ProRes and DNxHD video in MXF, MP4 and MOV files)";
+                  stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes \
+                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG video in AVI, MP4 \
+                  and MOV files)";
     for (name, reason) in [
         ("mpeg4-field-patch-tff.mov", unread),
         // A raw stream of field pictures has no container timing.
@@ -4040,6 +4116,42 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
                 .contains(&words(&format!("The fields were not measured: {reason}."))),
             "{name}: {}",
             stdout(&summary)
+        );
+    }
+}
+
+/// The track of the first file states that the bottom field is coded first and shown second, and FFmpeg
+/// weaves the field coded first into the top rows. It turns the frames of the second file upside down.
+#[test]
+fn motion_jpeg_whose_fields_get_the_rows_of_each_other_is_measured_as_frames() {
+    let directory = scratch("mjpeg-fields-with-the-rows-of-each-other");
+    for (path, reason) in [
+        (
+            with_bytes_after(
+                "mjpeg-field-patch-tff.mov",
+                &[(b"fiel\x02", &[14])],
+                &directory.join("bt.mov"),
+            ),
+            "the track gives the field coded first the bottom rows, and FFmpeg gives it the top ones",
+        ),
+        (
+            fixture("mjpeg-field-colours-upside-down.avi"),
+            "a comment in the pictures names a program whose pictures the decoder turns upside down",
+        ),
+    ] {
+        let output = seizurecheck([path.as_os_str(), "--json".as_ref(), "-".as_ref()]);
+        let report = support::json(&output);
+        assert_eq!(
+            support::not_covered_text(&report, "flashes-between-fields"),
+            format!(
+                "flashes between the two fields of an interlaced frame. The fields were not \
+                 measured: the top row of the picture is not known to be the top row stored \
+                 ({reason})."
+            )
+        );
+        assert_eq!(
+            support::not_checked(&report),
+            ["moving-flashes", "flashes-between-fields"]
         );
     }
 }
