@@ -274,6 +274,29 @@ fn a_reader_of_pictures_that_change_their_size_or_shape_does_not_seek() {
     assert!(sought_and_read(name, &sizes_change, 20).0.is_none());
 }
 
+/// A crop that moves changes no size, so the decoder notes it for the readings that follow.
+#[test]
+fn a_reader_of_a_video_whose_crop_moves_does_not_seek() {
+    // The crop moves from a half that never changes to one that is light in the frame at index 41.
+    let name = "h264-moved-crop-in-a-header-that-is-not-repeated.flv";
+    let (_, notes) = decoded(name);
+    assert!(notes.crop_changes);
+    assert_eq!(notes.enlarged_frames, None);
+    let (_, notes) = decoded("h264-420-8-bt709.mp4");
+    assert!(!notes.crop_changes);
+
+    let (sought, read) = sought_and_read(name, &Options::default(), 41);
+    assert!(
+        sought.is_some_and(|sought| sought != read),
+        "a seek misses the move"
+    );
+    let sizes_change = Options {
+        sizes_change: true,
+        ..Options::default()
+    };
+    assert!(sought_and_read(name, &sizes_change, 41).0.is_none());
+}
+
 #[test]
 fn a_reader_of_vp8_or_vp9_pictures_that_change_their_size_seeks() {
     let sizes_change = Options {

@@ -347,6 +347,8 @@ pub(crate) struct StreamFacts {
 /// What FFmpeg says about one decoded frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FrameFacts {
+    /// The picture the decoder stored, and where the frame was cut out of it.
+    pub(crate) cut_out_of: CodedPicture,
     /// The width in pixels.
     pub(crate) width: u32,
     /// The height in pixels.
@@ -374,6 +376,13 @@ pub(crate) struct FrameFacts {
     pub(crate) premultiplied: bool,
     /// What FFmpeg dropped before the frame where a coded video sequence starts.
     pub(crate) dropped: Dropped,
+}
+
+/// A picture as a decoder stores it, and the top left corner of the frame that the stream cuts out of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CodedPicture {
+    size: (u32, u32),
+    corner: (usize, usize),
 }
 
 /// The primaries the bindings have an enumerator for. FFmpeg knows a few more, which the
@@ -2484,11 +2493,12 @@ impl Source {
             match received {
                 Ok(()) => {
                     self.check()?;
+                    let cut_out_of = cut_out(&mut frame).map_err(|error| self.failed(error))?;
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
                     }
                     self.check_order(&frame)?;
-                    let mut picture = self.picture(frame)?;
+                    let mut picture = self.picture(frame, cut_out_of)?;
                     if self.first_picture == FirstPicture::Awaited {
                         self.first_picture = FirstPicture::Returned;
                         picture.group_time_code = self.held.first_group_time_code();
@@ -3170,7 +3180,7 @@ impl Source {
     }
 
     /// Checks a decoded frame and wraps it for reading.
-    fn picture(&mut self, frame: Video) -> Result<Picture, Fault> {
+    fn picture(&mut self, frame: Video, cut_out_of: CodedPicture) -> Result<Picture, Fault> {
         // SAFETY: `frame` holds a frame the decoder just filled, so the pointer is valid.
         // `decode_error_flags`, `duration` and `repeat_pict` are plain integers. `alpha_mode` and the four
         // colour tags are C enums that the bindings declare as Rust enums. Several decoders
@@ -3243,6 +3253,7 @@ impl Source {
             })
             .map_err(|reason| self.not_read(reason.to_owned()))?;
         let facts = FrameFacts {
+            cut_out_of,
             width: frame.width(),
             height: frame.height(),
             pts: frame.pts(),
@@ -3303,6 +3314,27 @@ fn failed_read(input: &format::context::Input) -> Option<String> {
     // for the file, or null for a format that reads without one.
     let code = unsafe { (*input.as_ptr()).pb.as_ref() }?.error;
     (code < 0).then(|| format!("reading the file failed: {}", ffmpeg::Error::from(code)))
+}
+
+/// Applies the crop the stream states to a frame, and returns the picture it cuts the frame out of.
+///
+/// Without `AV_FRAME_CROP_UNALIGNED`, FFmpeg moves the left edge of the crop left until every plane starts on
+/// 32 bytes, and keeps up to 63 columns of 8-bit 4:2:0 video that the stream crops off. Why:
+/// `docs/adr/0212-the-crop-a-stream-states-is-applied-exactly.md`.
+fn cut_out(frame: &mut Video) -> Result<CodedPicture, ffmpeg::Error> {
+    let size = (frame.width(), frame.height());
+    // SAFETY: `frame` holds a frame the decoder just filled, and the two fields are plain integers. The call
+    // moves the plane pointers of the frame inside its buffers and sets its size.
+    let (corner, code) = unsafe {
+        let raw = frame.as_mut_ptr();
+        let corner = ((*raw).crop_left, (*raw).crop_top);
+        let unaligned = sys::AV_FRAME_CROP_UNALIGNED as c_int;
+        (corner, sys::av_frame_apply_cropping(raw, unaligned))
+    };
+    if code < 0 {
+        return Err(code.into());
+    }
+    Ok(CodedPicture { size, corner })
 }
 
 /// What the container says about its streams before FFmpeg reads ahead into the packets.
@@ -4135,12 +4167,10 @@ unsafe fn open_decoder(
             count: 1,
         }
     });
-    // FFmpeg applies the crop a stream states after it decodes each frame. Without this flag it
-    // moves the left edge of the crop left until every plane starts on 32 bytes, and keeps up to
-    // 63 columns of 8-bit 4:2:0 video that the stream crops off (`av_frame_apply_cropping` in
-    // `libavutil/frame.c`). The flag changes nothing else in decoding. Why:
-    // `docs/adr/0212-the-crop-a-stream-states-is-applied-exactly.md`.
-    let mut flags = codec::Flags::UNALIGNED;
+    // SAFETY: the context is valid and not open yet, and the field is a plain integer. FFmpeg then leaves the
+    // crop a stream states on each frame, and `cut_out` applies it.
+    unsafe { (*context.as_mut_ptr()).apply_cropping = 0 };
+    let mut flags = codec::Flags::empty();
     // FFmpeg's VVC decoder keeps one frame in decoding per processor, up to 16, whatever the
     // thread count (`vvc_decode_init` in `libavcodec/vvc/dec.c`). Without low delay, which keeps
     // one, the frame a refusal names, and whether a time range gets a verdict, depend on the number

@@ -1244,6 +1244,13 @@ ff -f h264 -i "$scratch/whole" -c copy -bsf:v 'filter_units=remove_types=7|8' -f
 cat "$scratch/first-four" "$scratch/cropped" "$scratch/no-header" >"$scratch/pictures.h264"
 ff -r 10 -f h264 -i "$scratch/pictures.h264" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/h264-crop-in-a-header-that-is-not-repeated.flv"
+# The same with a crop that moves from the right half of the picture, which never changes, to the left half.
+log h264-moved-crop-in-a-header-that-is-not-repeated.flv
+ff -f h264 -i "$scratch/first-four" -c copy -bsf:v h264_metadata=crop_left=64 -f h264 "$scratch/right-half"
+ff -f h264 -i "$scratch/first-four" -c copy -bsf:v h264_metadata=crop_right=64 -f h264 "$scratch/left-half"
+cat "$scratch/right-half" "$scratch/left-half" "$scratch/no-header" >"$scratch/pictures.h264"
+ff -r 10 -f h264 -i "$scratch/pictures.h264" -c copy -map_metadata -1 -fflags +bitexact \
+  "$media/h264-moved-crop-in-a-header-that-is-not-repeated.flv"
 log h264-interlaced-pictures-before-smaller-ones.h264
 cat "$scratch/progressive" "$scratch/interlaced-large" "$scratch/progressive-small" \
   >"$media/h264-interlaced-pictures-before-smaller-ones.h264"

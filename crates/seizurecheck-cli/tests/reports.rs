@@ -4126,10 +4126,23 @@ fn a_picture_held_for_long_before_the_flashes_is_part_of_the_second_count() {
 }
 
 /// The key frame of the flashing pictures does not repeat the header that crops them, so a seek to it would give
-/// the second count the pictures without the crop.
+/// the second count the pictures with the crop before.
 #[test]
-fn a_failure_after_a_change_of_the_picture_size_has_its_pixels_marked() {
-    let directory = scratch("a_failure_after_a_change_of_the_picture_size");
+fn a_failure_after_a_change_of_the_crop_has_its_pixels_marked() {
+    for (name, pixels) in [
+        ("h264-crop-in-a-header-that-is-not-repeated.flv", "12,288"),
+        (
+            "h264-moved-crop-in-a-header-that-is-not-repeated.flv",
+            "3,072",
+        ),
+    ] {
+        assert_marks(name, pixels);
+    }
+}
+
+/// Asserts that the report marks `pixels` pixels for the first failure of a fixture against ITU-R BT.1702-3.
+fn assert_marks(name: &str, pixels: &str) {
+    let directory = scratch(name);
     let html_path = directory.join("report.html");
 
     let output = seizurecheck([
@@ -4137,13 +4150,14 @@ fn a_failure_after_a_change_of_the_picture_size_has_its_pixels_marked() {
         "itu-r-bt1702".as_ref(),
         "--html".as_ref(),
         html_path.as_os_str(),
-        support::fixture("h264-crop-in-a-header-that-is-not-repeated.flv").as_os_str(),
+        support::fixture(name).as_os_str(),
     ]);
 
     assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
     let html = fs::read_to_string(&html_path).expect("the HTML report exists");
     let card = failure_cards(&html)[0];
-    assert!(card.contains("in white: 12,288 pixels"), "{card}");
+    let marked = format!("in white: {pixels} pixels");
+    assert!(card.contains(&marked), "{name}: {card}");
 }
 
 #[test]
