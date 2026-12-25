@@ -435,6 +435,9 @@ pub struct Analyzer {
     /// (test observation only).
     #[cfg(test)]
     pub(crate) max_committed_band_batch: usize,
+    /// Frames committed through `run_band_batch` (test observation only).
+    #[cfg(test)]
+    pub(crate) frames_in_band_batches: usize,
     /// Whether `run_band_batch` executed its `SoA` + compact-bitset fast path
     /// (test observation only).
     #[cfg(test)]
