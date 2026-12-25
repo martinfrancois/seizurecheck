@@ -67,6 +67,10 @@ pub struct CheckOptions {
     /// What the user knows the settings by, for messages that ask for another one.
     #[doc(hidden)]
     pub names: SettingNames,
+    /// Optional directory for spilling pre-encoded still PNGs to an anonymous temporary file so
+    /// large HTML reports stay out of RAM (and out of RAM-backed `tmpfs` `/tmp`).
+    #[doc(hidden)]
+    pub picture_cache_dir: Option<PathBuf>,
 }
 
 impl Default for CheckOptions {
@@ -89,6 +93,7 @@ impl Default for CheckOptions {
             pictures: true,
             flash_maps: true,
             names: SettingNames::default(),
+            picture_cache_dir: None,
         }
     }
 }
@@ -133,7 +138,7 @@ impl Checked {
     /// Returns a [`ReportError`] when a picture contradicts the report, which is a mistake in
     /// seizurecheck.
     pub fn html(&self) -> Result<HtmlWriter, ReportError> {
-        self.report.html_writer_with_validated_stills(
+        self.report.html_writer_with_still_data(
             self.stills.iter().map(|still| {
                 (
                     still.rule_set.as_str(),
@@ -142,7 +147,7 @@ impl Checked {
                     still.width,
                     still.height,
                     still.outline,
-                    still.data_uri.clone(),
+                    still.data.clone(),
                 )
             }),
             &self.marks,
@@ -167,6 +172,7 @@ struct Check {
     pictures: bool,
     flash_maps: bool,
     names: SettingNames,
+    picture_cache_dir: Option<PathBuf>,
 }
 
 impl Check {
@@ -187,6 +193,7 @@ impl Check {
             pictures: options.pictures,
             flash_maps: options.flash_maps,
             names: options.names,
+            picture_cache_dir: options.picture_cache_dir.clone(),
         }
     }
 }
@@ -197,18 +204,18 @@ impl Check {
 const FRAMES_AHEAD_DEFAULT: usize = 8;
 
 /// Larger lookahead capacity enabled only when multi-threaded analysis has verified memory headroom
-/// for both the decoder queue and the analyzer worker queue.
-const FRAMES_AHEAD_LARGE: usize = 128;
+/// for both the decoder queue and the analyzer worker queue. Sized above one 20-frame batch while
+/// avoiding hundreds of MiB of idle queued frames.
+const FRAMES_AHEAD_LARGE: usize = 32;
 
 /// Analyzer worker queue capacity matching `FRAMES_AHEAD_LARGE` when budgeted.
 const PARALLEL_QUEUE_DEFAULT: usize = 16;
 
-const PARALLEL_QUEUE_LARGE: usize = 128;
+const PARALLEL_QUEUE_LARGE: usize = 48;
 
 /// Lookahead frame buffer for parallel replay stretch readers when 3+ readers run concurrently
-/// (saves RAM & L3 while staying well ahead of the 12..16-frame multi-worker batch cap; 1..2 live
-/// readers use 64 frames to stay ahead of the 24..48-frame batch cap).
-const REPLAY_FRAMES_AHEAD: usize = 48;
+/// (stays a full batch ahead of the 8..16-frame multi-worker batch cap while trimming replay RSS).
+const REPLAY_FRAMES_AHEAD: usize = 16;
 
 /// How the decoder reads the file, the same in both passes.
 fn decoder_options() -> Options {
@@ -268,6 +275,7 @@ pub fn check_with<T>(
     progress: &dyn Progress,
     then: impl FnOnce(Checked) -> T,
 ) -> Result<T, NoVerdict> {
+    memory::configure_allocator();
     let check = Check::new(file, options);
     refuse_unusable_rule_sets(&check.rule_sets)?;
     let (checked, unchanged) = measure(&check, progress, memory::available)?;
@@ -695,6 +703,9 @@ fn check_using(
         return Err(NoVerdict::unfinished(path, reason));
     }
     progress.step("checking recent frames", 65);
+    if analyzer.release_pass1_flash_buffers() {
+        memory::reclaim_heap();
+    }
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
     });
@@ -878,7 +889,7 @@ fn check_using(
                 };
                 let needed: Vec<bool> = (first..=last).map(need_frame).collect();
                 let ahead = if reader.live_readers.load(Ordering::Acquire) <= 2 {
-                    64
+                    24
                 } else {
                     REPLAY_FRAMES_AHEAD
                 };
@@ -896,7 +907,9 @@ fn check_using(
                     }
                 }
             };
-        let _ = analyzer.release_pass1_buffers_if_ready();
+        if analyzer.release_pass1_buffers_if_ready() {
+            memory::reclaim_heap();
+        }
         if let Some(picture_capture) = pictures.capture_handle() {
             analyzer.replay_parallel_with_pictures(
                 file_read.last_frame_ends,
@@ -967,6 +980,7 @@ fn check_using(
             progress,
         );
     };
+    memory::reclaim_heap();
     let decided = decoder::interpretations(&info, &notes, &options, file_read.clock);
     let range_end = check.time_range.and_then(TimeRange::to);
     let stated_entries = mapping::entries(&analysis, file_read.clock, &decided, range_end)
@@ -1162,7 +1176,9 @@ fn check_using(
     let map_frame = match (stills.first(), kept_frame) {
         (Some(still), _) => Some(report::MapFrame {
             time: still.time,
-            data_uri: still.data_uri.clone(),
+            data_uri: still.data.to_validated_uri().map_err(|error| {
+                NoVerdict::unfinished(path, format!("cannot read cached still frame: {error}"))
+            })?,
         }),
         (None, Some(kept)) => Some(report::MapFrame {
             time: file_read
@@ -1305,7 +1321,7 @@ fn analyzer_for_with(
     .map(|analyzer| {
         (
             analyzer,
-            stills::Pictures::new(schedule.image_bytes),
+            stills::Pictures::with_spill_dir(schedule.image_bytes, check.picture_cache_dir.clone()),
             schedule.frames_ahead,
         )
     })
@@ -3049,13 +3065,13 @@ mod tests {
         let (format, info) = fixture_1080p25_info();
         let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
         let cases = [
-            // 24t all-six: 32 GiB (>19.06 GiB), 17 GiB (16.37..19.06 GiB), 8 GiB (<16.37 GiB).
+            // 24t all-six: 32 GiB (>17.1 GiB), 17 GiB (16.37..17.1 GiB), 8 GiB (<16.37 GiB).
             ScheduleExpect {
                 asks: (None, 24, None),
                 ram_gib: 32,
                 bounds: true,
-                ahead: 128,
-                qcap: 128,
+                ahead: 32,
+                qcap: 48,
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
@@ -3085,8 +3101,8 @@ mod tests {
                 asks: (Some("ofcom"), 24, None),
                 ram_gib: 16,
                 bounds: true,
-                ahead: 128,
-                qcap: 128,
+                ahead: 32,
+                qcap: 48,
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
@@ -3095,8 +3111,8 @@ mod tests {
                 asks: (Some("ofcom"), 12, None),
                 ram_gib: 16,
                 bounds: true,
-                ahead: 128,
-                qcap: 128,
+                ahead: 32,
+                qcap: 48,
                 min_workers: 6,
                 exact_workers: Some(6),
                 budget: window,
@@ -3106,8 +3122,8 @@ mod tests {
                 asks: (None, 12, None),
                 ram_gib: 24,
                 bounds: true,
-                ahead: 128,
-                qcap: 128,
+                ahead: 32,
+                qcap: 48,
                 min_workers: 2,
                 exact_workers: None,
                 budget: window,
@@ -3116,8 +3132,8 @@ mod tests {
                 asks: (None, 4, None),
                 ram_gib: 32,
                 bounds: true,
-                ahead: 128,
-                qcap: 128,
+                ahead: 32,
+                qcap: 48,
                 min_workers: 2,
                 exact_workers: Some(2),
                 budget: 0,

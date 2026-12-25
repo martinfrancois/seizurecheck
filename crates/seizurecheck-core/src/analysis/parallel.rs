@@ -1039,6 +1039,17 @@ impl ParallelAnalyzer {
             .collect()
     }
 
+    /// Releases dead Pass-1 flash and batch buffers once all frames have been offered, before
+    /// [`Self::replay_recent`] / [`Self::replay_recent_arc`] allocates a detailed replay analyzer
+    /// for frames still in the retained window. Returns `true` when buffers were released.
+    pub fn release_pass1_flash_buffers(&mut self) -> bool {
+        if self.analyzers.len() != 1 || self.window.budget == 0 {
+            return false;
+        }
+        self.analyzers[0].release_pass1_flash_buffers();
+        true
+    }
+
     /// Releases dead Pass-1 buffers early before parallel replay when at least one pattern
     /// replay stretch or deferred red-share stretch is pending.
     ///

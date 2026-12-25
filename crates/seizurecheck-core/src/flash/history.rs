@@ -57,7 +57,7 @@ impl<T: Copy + Default> History<T> {
 
     /// Recycles the plane when no other stage holds a reference.
     pub(crate) fn recycle(&mut self, plane: Arc<Vec<T>>) {
-        if self.spares.len() < 48
+        if self.spares.len() < 16
             && let Ok(buffer) = Arc::try_unwrap(plane)
             && buffer.len() == self.pixels
         {

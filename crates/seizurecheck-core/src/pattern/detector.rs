@@ -170,6 +170,19 @@ pub(crate) struct ReplayBatchWorkerScratch {
     pub(crate) replay: ReplayScratch,
 }
 
+impl ReplayBatchWorkerScratch {
+    /// Releases large cold fallback buffers while keeping hot photometry/witness/scan buffers warm.
+    pub(crate) fn trim_cold(&mut self) {
+        self.staging.chains = None;
+        self.staging.samples = Vec::new();
+        if self.staging.dot_rows.capacity() > 65_536 {
+            self.staging.dot_rows = Vec::new();
+        }
+        self.staging.witness_scratch = None;
+        self.replay.staging = None;
+    }
+}
+
 /// Thread-safe pool of reusable full-frame (`(Vec<MapPixel>, [u64; 2])`) and compact-band
 /// (`Vec<MapPixel>`) map buffers shared between Phase-1 precompute workers and Phase-2 detectors,
 /// eliminating per-frame `16.6 MiB` `mmap`/`munmap` churn and dense-frame serial `memcpy`s.
@@ -180,7 +193,7 @@ pub(crate) struct MapBufferPool {
 }
 
 impl MapBufferPool {
-    const MAX_POOLED: usize = 32;
+    const MAX_POOLED: usize = 8;
 
     pub(crate) fn take_full(&self, len: usize) -> (Vec<MapPixel>, [u64; 2]) {
         let maybe = self
@@ -8166,6 +8179,33 @@ mod tests {
                     "lum_arc={use_lum_arc} frame {number}: stillness mismatch"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn replay_batch_worker_scratch_trim_cold_releases_fallback_and_keeps_hot_witness_buffers() {
+        let mut w = ReplayBatchWorkerScratch {
+            codes: vec![[1, 2, 3]; 16],
+            lum_q: vec![4; 16],
+            witness_lum_b: vec![5; 16],
+            witness_lum_q_b: vec![6; 16],
+            ..Default::default()
+        };
+        w.staging.dot_rows = vec![7; 100_000];
+        w.staging.witness_scratch = Some(Box::default());
+        w.replay.staging = Some(Box::default());
+
+        w.trim_cold();
+
+        assert_eq!(w.codes.len(), 16);
+        assert_eq!(w.lum_q.len(), 16);
+        assert_eq!(w.witness_lum_b.len(), 16);
+        assert_eq!(w.witness_lum_q_b.len(), 16);
+        assert_eq!(w.staging.dot_rows.capacity(), 0);
+        assert!(w.staging.witness_scratch.is_none());
+        assert!(w.replay.staging.is_none());
+        const {
+            assert!(MapBufferPool::MAX_POOLED <= 8);
         }
     }
 }

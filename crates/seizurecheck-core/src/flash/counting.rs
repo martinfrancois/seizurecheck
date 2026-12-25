@@ -1624,10 +1624,10 @@ impl Counter {
             }
         }
         self.bs = bs_bands;
-        self.heads.clear();
-        self.spill.clear();
-        self.spill_active.clear();
-        self.uniform.clear();
+        self.heads = Vec::new();
+        self.spill = Vec::new();
+        self.spill_active = Vec::new();
+        self.uniform = Vec::new();
         self.block_newest.clear();
         self.band_newest = vec![vec![0; self.ring]; num_bands];
         self.band_hist_total = vec![0_u32; num_bands * self.ring];

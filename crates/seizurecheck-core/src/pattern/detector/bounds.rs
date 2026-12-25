@@ -188,6 +188,22 @@ pub(crate) struct PreScanScratch {
     fine_mask: Vec<u64>,
 }
 
+impl PreScanScratch {
+    /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
+    /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
+    pub(crate) fn trim_cold(&mut self) {
+        if self.dot_rows.capacity() > 65_536 {
+            self.dot_rows = Vec::new();
+        }
+        self.exact_u32 = Vec::new();
+        self.chains = None;
+        self.samples = Vec::new();
+        self.map = Vec::new();
+        self.raster = Vec::new();
+        self.touched = Vec::new();
+    }
+}
+
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
 #[derive(Clone, Debug)]
 pub(crate) enum PreScanned {
@@ -4760,5 +4776,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn prescan_scratch_trim_cold_clears_coupled_raster_and_touched() {
+        let mut scratch = PreScanScratch {
+            raster: vec![[1, 2, 3, 4]; 128],
+            touched: vec![0, 5, 42],
+            exact_u32: vec![9; 1024],
+            dot_rows: vec![1; 100_000],
+            ..Default::default()
+        };
+        scratch.trim_cold();
+        assert_eq!(scratch.raster.capacity(), 0);
+        assert_eq!(scratch.touched.capacity(), 0);
+        assert_eq!(scratch.exact_u32.capacity(), 0);
+        assert_eq!(scratch.dot_rows.capacity(), 0);
+
+        // Small dot_rows buffers stay retained.
+        scratch.dot_rows = vec![42];
+        scratch.trim_cold();
+        assert_eq!(scratch.dot_rows, [42]);
     }
 }

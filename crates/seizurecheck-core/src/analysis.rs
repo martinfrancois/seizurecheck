@@ -142,8 +142,7 @@ type DualPrecomputeItem = (
     Vec<Vec<ReplayStageSpecInput>>,
     Vec<u32>,
     Vec<u32>,
-    Option<Vec<i16>>,
-    Vec<i16>,
+    bool,
 );
 
 type SinglePrecomputeItem = (usize, usize, Vec<Vec<ReplayStageSpecInput>>, Vec<u32>);
@@ -186,19 +185,19 @@ struct PrecomputedReplayBatch {
     raw_repeat: Vec<bool>,
     meta: Vec<ReplayBatchFrameMeta>,
     per_frame: Vec<Vec<Option<PrecomputedFramePhoto>>>,
-    returned_lum_q: Vec<(usize, Vec<i16>)>,
     verify_ok: bool,
 }
 
-struct BatchWorkerGuard<'a, W> {
-    pool: &'a std::sync::Mutex<Vec<W>>,
+struct BatchWorkerGuard<'a> {
+    pool: &'a std::sync::Mutex<Vec<crate::pattern::ReplayBatchWorkerScratch>>,
     max_pool: usize,
-    worker: Option<W>,
+    worker: Option<crate::pattern::ReplayBatchWorkerScratch>,
 }
 
-impl<W> Drop for BatchWorkerGuard<'_, W> {
+impl Drop for BatchWorkerGuard<'_> {
     fn drop(&mut self) {
-        if let Some(w) = self.worker.take() {
+        if let Some(mut w) = self.worker.take() {
+            w.trim_cold();
             let mut guard = self
                 .pool
                 .lock()
@@ -2418,6 +2417,55 @@ impl Analyzer {
         (threads / num_photos.max(1)).clamp(2, 16)
     }
 
+    /// Releases dead Pass-1 flash, detection, counting, and batch buffers before `use_window`
+    /// (`replay_recent_arc`), while keeping `patterns`, `photometries`, `async_window`, `ledger`,
+    /// and `timeline` intact for in-window pattern replay.
+    pub(super) fn release_pass1_flash_buffers(&mut self) {
+        self.flush_async_pattern_bounds();
+        for history in &mut self.tier_red {
+            history.bands = Vec::new();
+            history.bt709 = Vec::new();
+        }
+        let mut keep_counting = vec![false; self.countings.len()];
+        for (ci, stage) in self.countings.iter().enumerate() {
+            if stage.is_pending_for_end() {
+                keep_counting[ci] = true;
+                if let Some(parent) = stage.twin_parent {
+                    keep_counting[parent] = true;
+                }
+                if let Some(stand_in) = stage.stand_in {
+                    keep_counting[stand_in] = true;
+                }
+            }
+        }
+        let clear_transitions = self.countings.iter().all(|c| !c.is_waiting());
+        self.async_pattern = None;
+        self.code_values.clear();
+        for photo in &mut self.photometries {
+            photo.lum_q_spares = Vec::new();
+        }
+        self.pattern_temporal = TemporalPatternTracker::new(0, 0);
+        self.all6_static = None;
+        self.last_batch_frame = None;
+        self.packed_u64_pool = Vec::new();
+        self.scratch = Scratch::default();
+        for (ci, stage) in self.countings.iter_mut().enumerate() {
+            if !keep_counting[ci] {
+                stage.release_pass1_buffers();
+            }
+        }
+        for det in &mut self.detections {
+            det.release_pass1_buffers(clear_transitions);
+        }
+        for red in &mut self.red_detections {
+            red.release_pass1_buffers(clear_transitions);
+        }
+        for cohort in &mut self.red_cohorts {
+            cohort.release_pass1_buffers();
+        }
+        crate::flash::admission::drain_sync_scratch_pool();
+    }
+
     /// Releases dead Pass-1 buffers right before parallel pattern replay while preserving
     /// every field read by replay setup and [`Self::finish`] (`levels`, `rules`, `has_merged`,
     /// `against_black`, `red_cohorts[*].merged`/`count`/`area`, `patterns[*].band`/`key`,
@@ -2837,10 +2885,7 @@ impl Analyzer {
                 let lum_b = self.photometries[photo_plans[1].photo_idx]
                     .luminance
                     .take_buffer();
-                let lum_q_a = split_dual
-                    .then(|| self.photometries[photo_plans[0].photo_idx].take_lum_q_buffer());
-                let lum_q_b = self.photometries[photo_plans[1].photo_idx].take_lum_q_buffer();
-                dual_items.push((f, specs_a, specs_b, lum_a, lum_b, lum_q_a, lum_q_b));
+                dual_items.push((f, specs_a, specs_b, lum_a, lum_b, split_dual));
             }
         } else {
             single_items.reserve(batch_len * num_plans);
@@ -2901,7 +2946,6 @@ impl Analyzer {
         let mut per_frame: Vec<Vec<Option<PrecomputedFramePhoto>>> = (0..batch_len)
             .map(|_| (0..num_plans).map(|_| None).collect())
             .collect();
-        let mut returned_lum_q: Vec<(usize, Vec<i16>)> = Vec::new();
         let verify_failed = std::sync::atomic::AtomicBool::new(false);
 
         if num_plans == 2 {
@@ -2918,7 +2962,7 @@ impl Analyzer {
             let verify_failed_ref = &verify_failed;
             let dual_results = bands.run_fine(
                 dual_items,
-                |(f, specs_a, specs_b, mut lum_a, mut lum_b, mut lum_q_a_opt, mut lum_q_b)| {
+                |(f, specs_a, specs_b, mut lum_a, mut lum_b, split_dual)| {
                     let frame = entries_ref[f].frame.as_frame();
                     if let Some(verify_fn) = verify {
                         if verify_failed_ref.load(std::sync::atomic::Ordering::Relaxed) {
@@ -2929,15 +2973,13 @@ impl Analyzer {
                             return None;
                         }
                     }
-                    if let Some(mut lum_q_a) = lum_q_a_opt.take() {
+                    if split_dual {
                         // Tail/small-batch split: release measurement scratch before `bands.join`
                         // so no Rayon thread holds more than 1 worker scratch at a time while
                         // dispatching `2 × batch_len` precompute tasks across heterogeneous cores.
-                        lum_q_a.resize(lum_a.len(), 0);
-                        lum_q_b.resize(lum_b.len(), 0);
                         let mut gbuf_a = grey_pool_a.take_buf(grey_a.is_u8(), lum_a.len());
                         let mut gbuf_b = grey_pool_b.take_buf(grey_b.is_u8(), lum_b.len());
-                        let (serial_a, serial_b) = {
+                        let (serial_a, serial_b, lum_q_a, lum_q_b) = {
                             let checked_out = worker_pool
                                 .lock()
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -2949,7 +2991,9 @@ impl Analyzer {
                                 worker: Some(checked_out),
                             };
                             let worker = guard.worker.as_mut().expect("checked out");
-                            stages::measure_dual_photo_plane_serial(
+                            worker.lum_q.resize(lum_a.len(), 0);
+                            worker.witness_lum_q_b.resize(lum_b.len(), 0);
+                            let (sa, sb) = stages::measure_dual_photo_plane_serial(
                                 frame,
                                 photo_a,
                                 cutoffs_a,
@@ -2957,18 +3001,21 @@ impl Analyzer {
                                 cutoffs_b,
                                 &mut worker.codes,
                                 &mut lum_a,
-                                Some(lum_q_a.as_mut_slice()),
+                                Some(worker.lum_q.as_mut_slice()),
                                 Some((grey_a.as_ref(), &mut gbuf_a)),
                                 &mut lum_b,
-                                Some(lum_q_b.as_mut_slice()),
+                                Some(worker.witness_lum_q_b.as_mut_slice()),
                                 Some((grey_b.as_ref(), &mut gbuf_b)),
-                            )
+                            );
+                            let lqa = core::mem::take(&mut worker.lum_q);
+                            let lqb = core::mem::take(&mut worker.witness_lum_q_b);
+                            (sa, sb, lqa, lqb)
                         };
                         let grey_arc_a = grey_pool_a.freeze(gbuf_a);
                         let grey_arc_b = grey_pool_b.freeze(gbuf_b);
                         let lum_first = &lum_a;
                         let lum_second = &lum_b;
-                        let ((groups_a, lum_q_a), (groups_b, lum_q_b)) = bands.join(
+                        let (groups_a, groups_b) = bands.join(
                             || {
                                 let checked_out = worker_pool
                                     .lock()
@@ -2981,7 +3028,7 @@ impl Analyzer {
                                     worker: Some(checked_out),
                                 };
                                 let worker = guard.worker.as_mut().expect("checked out");
-                                core::mem::swap(&mut worker.lum_q, &mut lum_q_a);
+                                let prev = core::mem::replace(&mut worker.lum_q, lum_q_a);
                                 let mut groups_a = Vec::with_capacity(specs_a.len());
                                 for specs in &specs_a {
                                     let built: Vec<_> = specs
@@ -3008,8 +3055,10 @@ impl Analyzer {
                                         Some(map_pool_ref),
                                     ));
                                 }
-                                core::mem::swap(&mut worker.lum_q, &mut lum_q_a);
-                                (groups_a, lum_q_a)
+                                if prev.capacity() > worker.lum_q.capacity() {
+                                    worker.lum_q = prev;
+                                }
+                                groups_a
                             },
                             || {
                                 let checked_out = worker_pool
@@ -3023,7 +3072,7 @@ impl Analyzer {
                                     worker: Some(checked_out),
                                 };
                                 let worker = guard.worker.as_mut().expect("checked out");
-                                core::mem::swap(&mut worker.lum_q, &mut lum_q_b);
+                                let prev = core::mem::replace(&mut worker.lum_q, lum_q_b);
                                 let mut groups_b = Vec::with_capacity(specs_b.len());
                                 for specs in &specs_b {
                                     let built: Vec<_> = specs
@@ -3050,16 +3099,16 @@ impl Analyzer {
                                         Some(map_pool_ref),
                                     ));
                                 }
-                                core::mem::swap(&mut worker.lum_q, &mut lum_q_b);
-                                (groups_b, lum_q_b)
+                                if prev.capacity() > worker.lum_q.capacity() {
+                                    worker.lum_q = prev;
+                                }
+                                groups_b
                             },
                         );
                         Some((
                             f,
                             (Arc::new(lum_a), grey_arc_a, serial_a, groups_a),
                             (Arc::new(lum_b), grey_arc_b, serial_b, groups_b),
-                            Some(lum_q_a),
-                            lum_q_b,
                         ))
                     } else {
                         let checked_out = worker_pool
@@ -3074,7 +3123,7 @@ impl Analyzer {
                         };
                         let worker = guard.worker.as_mut().expect("checked out");
                         worker.lum_q.resize(lum_a.len(), 0);
-                        lum_q_b.resize(lum_b.len(), 0);
+                        worker.witness_lum_q_b.resize(lum_b.len(), 0);
                         let mut gbuf_a = grey_pool_a.take_buf(grey_a.is_u8(), lum_a.len());
                         let mut gbuf_b = grey_pool_b.take_buf(grey_b.is_u8(), lum_b.len());
                         let (serial_a, serial_b) = stages::measure_dual_photo_plane_serial(
@@ -3088,7 +3137,7 @@ impl Analyzer {
                             Some(worker.lum_q.as_mut_slice()),
                             Some((grey_a.as_ref(), &mut gbuf_a)),
                             &mut lum_b,
-                            Some(lum_q_b.as_mut_slice()),
+                            Some(worker.witness_lum_q_b.as_mut_slice()),
                             Some((grey_b.as_ref(), &mut gbuf_b)),
                         );
                         let grey_arc_a = grey_pool_a.freeze(gbuf_a);
@@ -3119,7 +3168,7 @@ impl Analyzer {
                                 Some(map_pool_ref),
                             ));
                         }
-                        core::mem::swap(&mut worker.lum_q, &mut lum_q_b);
+                        core::mem::swap(&mut worker.lum_q, &mut worker.witness_lum_q_b);
                         let mut groups_b = Vec::with_capacity(specs_b.len());
                         for specs in &specs_b {
                             let built: Vec<_> = specs
@@ -3146,13 +3195,11 @@ impl Analyzer {
                                 Some(map_pool_ref),
                             ));
                         }
-                        core::mem::swap(&mut worker.lum_q, &mut lum_q_b);
+                        core::mem::swap(&mut worker.lum_q, &mut worker.witness_lum_q_b);
                         Some((
                             f,
                             (Arc::new(lum_a), grey_arc_a, serial_a, groups_a),
                             (Arc::new(lum_b), grey_arc_b, serial_b, groups_b),
-                            None,
-                            lum_q_b,
                         ))
                     }
                 },
@@ -3178,16 +3225,9 @@ impl Analyzer {
                     });
                 }
             }
-            let first_photo_idx = photo_plans[0].photo_idx;
-            let second_photo_idx = photo_plans[1].photo_idx;
-            returned_lum_q.reserve(dual_results.len() * 2);
-            for (f, out_a, out_b, lum_q_a_opt, lum_q_b) in dual_results.into_iter().flatten() {
+            for (f, out_a, out_b) in dual_results.into_iter().flatten() {
                 per_frame[f][0] = Some(out_a);
                 per_frame[f][1] = Some(out_b);
-                if let Some(lum_q_a) = lum_q_a_opt {
-                    returned_lum_q.push((first_photo_idx, lum_q_a));
-                }
-                returned_lum_q.push((second_photo_idx, lum_q_b));
             }
         } else {
             let entries_ref = &entries;
@@ -3292,7 +3332,6 @@ impl Analyzer {
             raw_repeat,
             meta,
             per_frame,
-            returned_lum_q,
             verify_ok: !verify_failed.load(std::sync::atomic::Ordering::Relaxed),
         }
     }
@@ -3308,12 +3347,8 @@ impl Analyzer {
         let PrecomputedReplayBatch {
             photo_plans,
             per_frame,
-            returned_lum_q,
             ..
         } = pre;
-        for (photo_idx, lum_q) in returned_lum_q {
-            self.photometries[photo_idx].put_lum_q_buffer(lum_q);
-        }
         for frame_slots in per_frame {
             for (plan_idx, slot) in frame_slots.into_iter().enumerate() {
                 if let Some((lum_arc, grey_arc, _, group_outs)) = slot {
@@ -3370,12 +3405,8 @@ impl Analyzer {
             raw_repeat,
             meta,
             mut per_frame,
-            returned_lum_q,
             verify_ok: _,
         } = pre;
-        for (photo_idx, lum_q) in returned_lum_q {
-            self.photometries[photo_idx].put_lum_q_buffer(lum_q);
-        }
         let num_plans = photo_plans.len();
         let family = |i: usize, stage: &PatternStage| stage.peer.map_or(i, |p| p.index);
         let frame_pixels = frame_pixels(self.frame);

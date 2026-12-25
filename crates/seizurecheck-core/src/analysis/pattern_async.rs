@@ -1097,7 +1097,7 @@ impl AsyncPatternBounds {
             .saturating_sub(max_concurrent + 1)
             .min(4)
             .max(max_burst);
-        let max_in_flight = (max_concurrent * 24).clamp(160, 224);
+        let max_in_flight = (max_concurrent * 8).clamp(48, 80);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
             bands,
@@ -1377,6 +1377,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
+            scratch.prescan.trim_cold();
             work.idle.push(scratch);
             return;
         };
@@ -1389,6 +1390,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
+            scratch.prescan.trim_cold();
             work.idle.push(scratch);
             return;
         }
@@ -1401,6 +1403,9 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
     }
 }
 
+/// Maximum number of idle burst-worker scratch sets retained between bursts.
+const MAX_BURST_IDLE: usize = 2;
+
 /// Reusable burst worker spawned while the analyzer thread is waiting on pattern bounds;
 /// returns its warm scratch to `work.burst_idle` so subsequent bursts avoid cold allocations.
 fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: WorkerScratch) {
@@ -1410,7 +1415,12 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            work.burst_idle.push(scratch);
+            scratch.prescan.trim_cold();
+            if work.burst_idle.len() < MAX_BURST_IDLE {
+                work.burst_idle.push(scratch);
+            } else {
+                work.burst_created = work.burst_created.saturating_sub(1);
+            }
             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
             return;
         };
@@ -1423,7 +1433,12 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            work.burst_idle.push(scratch);
+            scratch.prescan.trim_cold();
+            if work.burst_idle.len() < MAX_BURST_IDLE {
+                work.burst_idle.push(scratch);
+            } else {
+                work.burst_created = work.burst_created.saturating_sub(1);
+            }
             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
             return;
         }
@@ -1825,7 +1840,7 @@ mod tests {
         let bands =
             Arc::new(Bands::with_threads(width, core::num::NonZeroUsize::new(6).unwrap()).unwrap());
         let mut pool = AsyncPatternBounds::new(2, width, Arc::clone(&bands));
-        assert!((160..=224).contains(&pool.max_in_flight));
+        assert!((48..=80).contains(&pool.max_in_flight));
 
         let plane = Arc::new(vec![0_u32; width * height]);
         let block_ranges = Arc::new(vec![(0_u32, 0_u32); 4]);

@@ -19,6 +19,61 @@ pub const MEGABYTE: u64 = 1_000_000;
 /// Bytes of a gigabyte, `GB` in the value of `--memory` and in every message about memory.
 pub const GIGABYTE: u64 = 1_000 * MEGABYTE;
 
+/// Configures the glibc allocator once so multi-megabyte frame, luminance, and pattern-map
+/// buffers bypass per-thread arenas via `mmap`/`munmap` instead of triggering glibc's dynamic
+/// `M_MMAP_THRESHOLD` ramp-up (which otherwise retains freed 4 to 32 MiB allocations inside
+/// worker-thread arenas across analysis phases).
+pub fn configure_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        static CONFIGURED: std::sync::Once = std::sync::Once::new();
+        CONFIGURED.call_once(|| {
+            const M_TRIM_THRESHOLD: std::ffi::c_int = -1;
+            const M_MMAP_THRESHOLD: std::ffi::c_int = -3;
+            const MMAP_THRESHOLD_BYTES: std::ffi::c_int = 1024 * 1024;
+            const TRIM_THRESHOLD_BYTES: std::ffi::c_int = 128 * 1024;
+            #[expect(
+                unsafe_code,
+                reason = "declares glibc mallopt, a process-wide allocator tuning function taking two ints"
+            )]
+            unsafe extern "C" {
+                fn mallopt(param: std::ffi::c_int, value: std::ffi::c_int) -> std::ffi::c_int;
+            }
+            #[expect(
+                unsafe_code,
+                reason = "mallopt with M_MMAP_THRESHOLD and M_TRIM_THRESHOLD is safe and documented by glibc"
+            )]
+            unsafe {
+                let _ = mallopt(M_MMAP_THRESHOLD, MMAP_THRESHOLD_BYTES);
+                let _ = mallopt(M_TRIM_THRESHOLD, TRIM_THRESHOLD_BYTES);
+            }
+        });
+    }
+}
+
+/// Returns freed heap arena pages to the operating system after a heavy analysis phase so later
+/// phases (such as parallel pattern replay or report rendering) do not stack their resident set on
+/// top of retained Pass-1 arenas.
+pub fn reclaim_heap() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        #[expect(
+            unsafe_code,
+            reason = "declares glibc malloc_trim, a thread-safe advisory function taking no pointers"
+        )]
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        #[expect(
+            unsafe_code,
+            reason = "malloc_trim(0) is safe to call from any thread at any time and releases free arena pages"
+        )]
+        unsafe {
+            let _ = malloc_trim(0);
+        }
+    }
+}
+
 /// The bytes an analysis holds whatever the size of its pictures: the program, FFmpeg and the
 /// decoder's threads.
 const FIXED: u64 = 160 * MEGABYTE;
@@ -607,5 +662,14 @@ mod tests {
         if cfg!(target_os = "linux") {
             assert!(super::available().is_some_and(|bytes| bytes > 0));
         }
+    }
+
+    #[test]
+    fn allocator_configuration_and_heap_reclaim_succeed() {
+        super::configure_allocator();
+        let big = vec![1_u8; 4 * 1024 * 1024];
+        assert_eq!(big[0], 1);
+        drop(big);
+        super::reclaim_heap();
     }
 }

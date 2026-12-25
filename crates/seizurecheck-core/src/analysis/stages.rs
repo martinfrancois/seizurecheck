@@ -420,17 +420,10 @@ impl PhotometryStage {
 
     /// Recycles a quantized `i16` luminance plane when no other stage holds a reference.
     pub(super) fn recycle_lum_q(&mut self, plane: Arc<Vec<i16>>) {
-        if self.lum_q_spares.len() < 320
+        if self.lum_q_spares.len() < 64
             && let Ok(buffer) = Arc::try_unwrap(plane)
             && buffer.len() == self.luminance.pixels()
         {
-            self.lum_q_spares.push(buffer);
-        }
-    }
-
-    /// Returns a uniquely owned `i16` luminance buffer to the spare pool.
-    pub(super) fn put_lum_q_buffer(&mut self, buffer: Vec<i16>) {
-        if self.lum_q_spares.len() < 320 && buffer.len() == self.luminance.pixels() {
             self.lum_q_spares.push(buffer);
         }
     }

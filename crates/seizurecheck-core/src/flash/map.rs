@@ -93,56 +93,111 @@ pub(crate) struct MapFrame {
     pub(crate) reported: bool,
 }
 
-/// The last transitions of 64 pixels of one row.
-#[derive(Clone, Debug, Default)]
-struct Block {
+/// The last transitions of 64 pixels of one row, stored bit-sliced relative to this block's
+/// `epoch` (`off == 0` means older than `epoch` or never transitioned; `off in 1..=255` means
+/// frame `epoch + off - 1`). Uses 80 bytes per 64 pixels (1.25 B/px) with zero heap allocations
+/// and keeps every block independent so tile-major batching across frames never aliases epochs.
+#[derive(Clone, Copy, Debug, Default)]
+struct BitSlicedBlock {
     /// The pixels whose last transition brightens.
     rising: u64,
-    /// The pixels that changed at the newest frame with a transition here.
-    newest: u64,
-    newest_at: FrameNumber,
-    /// The pixels whose last transition is older, by its frame. A pixel is in
-    /// one entry at most.
-    older: Vec<(FrameNumber, u64)>,
+    /// 8-bit unsigned `(last_transition_frame - epoch + 1)` per pixel (`0` = expired).
+    off: [u64; 8],
+    /// Base frame for `off` (`0` = uninitialized).
+    epoch: FrameNumber,
 }
 
-impl Block {
-    /// Takes the transitions of the frame `now` and gives the pixels in which
-    /// one starts a run: its direction is not that of the pixel's last
-    /// transition, or that one lies before `window_from`.
+impl BitSlicedBlock {
+    #[inline]
     fn take(&mut self, rise: u64, fall: u64, frame: MapFrame) -> u64 {
-        let MapFrame {
-            number: now,
-            window_from,
-            ..
-        } = frame;
         let changed = rise | fall;
-        if self.newest_at < window_from {
-            self.newest = 0;
+        if self.epoch == 0 {
+            self.epoch = frame.window_from.max(1);
+        } else if frame.number < self.epoch || frame.number - self.epoch > 254 {
+            let new_epoch = frame.window_from.max(1);
+            if new_epoch >= self.epoch {
+                self.rebase(new_epoch - self.epoch);
+            } else {
+                self.off = [0; 8];
+            }
+            self.epoch = new_epoch;
         }
-        let mut recent = self.newest;
-        self.older.retain_mut(|(at, pixels)| {
-            if *at < window_from {
-                return false;
-            }
-            recent |= *pixels;
-            *pixels &= !changed;
-            *pixels != 0
-        });
-        let continues = recent & ((rise & self.rising) | (fall & !self.rising));
-        if self.newest_at == now {
-            self.newest |= changed;
+        let epoch = self.epoch;
+        let recent = if frame.window_from <= epoch {
+            self.off[0]
+                | self.off[1]
+                | self.off[2]
+                | self.off[3]
+                | self.off[4]
+                | self.off[5]
+                | self.off[6]
+                | self.off[7]
         } else {
-            let kept = self.newest & !changed;
-            if kept != 0 {
-                self.older.push((self.newest_at, kept));
+            let thresh = frame.window_from - epoch + 1;
+            if thresh > 255 {
+                0
+            } else {
+                let mut ge = u64::MAX;
+                for (bit, &plane) in self.off.iter().enumerate() {
+                    if (thresh >> bit) & 1 != 0 {
+                        ge &= plane;
+                    } else {
+                        ge |= plane;
+                    }
+                }
+                ge
             }
-            self.newest = changed;
-            self.newest_at = now;
+        };
+        let continues = recent & ((rise & self.rising) | (fall & !self.rising));
+        let now_off = frame.number - epoch + 1;
+        debug_assert!((1..=255).contains(&now_off));
+        let keep = !changed;
+        for (bit, plane) in self.off.iter_mut().enumerate() {
+            let set = if (now_off >> bit) & 1 != 0 {
+                changed
+            } else {
+                0
+            };
+            *plane = (*plane & keep) | set;
         }
         self.rising = (self.rising | rise) & !fall;
         changed & !continues
     }
+
+    #[inline]
+    fn rebase(&mut self, delta: u32) {
+        if delta >= 255 {
+            self.off = [0; 8];
+            return;
+        }
+        let mut borrow = 0_u64;
+        let mut diff = [0_u64; 8];
+        for bit in 0..8 {
+            let a = self.off[bit];
+            let d = if (delta >> bit) & 1 != 0 { u64::MAX } else { 0 };
+            diff[bit] = a ^ d ^ borrow;
+            borrow = (!a & d) | (!(a ^ d) & borrow);
+        }
+        let keep = !borrow;
+        for bit in 0..8 {
+            self.off[bit] = diff[bit] & keep;
+        }
+    }
+}
+
+/// Storage for one band's last-transition state: empty before the first transition, 8-bit
+/// bit-sliced blocks for all frame rates up to 254 fps, or exact 32-bit packed entries
+/// `(frame << 1) | rising` for extreme frame rates (> 254 frames in a 1-second window).
+#[derive(Clone, Debug, Default)]
+enum BandStorage {
+    #[default]
+    Empty,
+    BitSliced(Vec<BitSlicedBlock>),
+    Wide {
+        words_per_row: usize,
+        /// Per pixel `(last_frame << 1) | u32::from(rising)`, `0` = none.
+        entries: Vec<u32>,
+    },
 }
 
 /// The transitions of one frame that start a run in one band, by cell.
@@ -157,11 +212,72 @@ pub(crate) struct Started {
 /// The runs of the pixels of one band.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct BandRuns {
-    /// One for each word of each row, or none before the first transition.
-    blocks: Vec<Block>,
+    storage: BandStorage,
 }
 
 impl BandRuns {
+    /// Ensures `self.storage` can represent `frame` (initializing bit-sliced blocks or promoting
+    /// to `Wide` if the counting window spans more than 254 frames).
+    fn prepare(&mut self, grid: Grid, band: usize, frame: MapFrame) {
+        let words = grid.words_per_row();
+        let first = band * BAND_ROWS;
+        let last = (first + BAND_ROWS).min(grid.height) - 1;
+        let rows = last + 1 - first;
+        let min_epoch = frame.window_from.max(1);
+        let fits_bitsliced = frame.number >= min_epoch && frame.number - min_epoch <= 254;
+        match &mut self.storage {
+            BandStorage::Empty => {
+                if fits_bitsliced {
+                    self.storage =
+                        BandStorage::BitSliced(vec![BitSlicedBlock::default(); words * rows]);
+                } else {
+                    self.storage = BandStorage::Wide {
+                        words_per_row: words,
+                        entries: vec![0_u32; words * rows * BLOCK],
+                    };
+                }
+            }
+            BandStorage::BitSliced(blocks) => {
+                if fits_bitsliced {
+                    return;
+                }
+                // Promote losslessly to exact 32-bit per-pixel `(frame << 1) | rising`.
+                let mut entries = vec![0_u32; blocks.len() * BLOCK];
+                for (blk_idx, block) in blocks.iter().enumerate() {
+                    if block.epoch == 0 {
+                        continue;
+                    }
+                    let any = block.off[0]
+                        | block.off[1]
+                        | block.off[2]
+                        | block.off[3]
+                        | block.off[4]
+                        | block.off[5]
+                        | block.off[6]
+                        | block.off[7];
+                    let mut mask = any;
+                    let base = blk_idx * BLOCK;
+                    while mask != 0 {
+                        let bit = mask.trailing_zeros() as usize;
+                        mask &= mask - 1;
+                        let mut off = 0_u32;
+                        for (p, &plane) in block.off.iter().enumerate() {
+                            off |= u32::from((plane >> bit) & 1 != 0) << p;
+                        }
+                        let f = block.epoch + off - 1;
+                        let rising = u32::from((block.rising >> bit) & 1 != 0);
+                        entries[base + bit] = (f << 1) | rising;
+                    }
+                }
+                self.storage = BandStorage::Wide {
+                    words_per_row: words,
+                    entries,
+                };
+            }
+            BandStorage::Wide { .. } => {}
+        }
+    }
+
     /// Takes the transitions `rise` and `fall` of a whole band, whose rows
     /// start at a word each.
     pub(crate) fn take_rows(
@@ -214,14 +330,38 @@ impl BandRuns {
         frame: MapFrame,
         started: &mut Started,
     ) {
+        self.prepare(grid, band, frame);
         let words = grid.words_per_row();
         let first = band * BAND_ROWS;
         let last = (first + BAND_ROWS).min(grid.height) - 1;
-        if self.blocks.is_empty() {
-            self.blocks
-                .resize_with(words * (last + 1 - first), Block::default);
-        }
-        let runs = self.blocks[row * words + word].take(rise, fall, frame);
+        let runs = match &mut self.storage {
+            BandStorage::Empty => unreachable!("prepare initializes storage"),
+            BandStorage::BitSliced(blocks) => blocks[row * words + word].take(rise, fall, frame),
+            BandStorage::Wide {
+                words_per_row,
+                entries,
+            } => {
+                let base = (row * *words_per_row + word) * BLOCK;
+                let mut changed = rise | fall;
+                let mut out = 0_u64;
+                while changed != 0 {
+                    let bit = changed.trailing_zeros() as usize;
+                    let mask = 1_u64 << bit;
+                    changed ^= mask;
+                    let is_rising = (rise & mask) != 0;
+                    let prev = entries[base + bit];
+                    let prev_frame = prev >> 1;
+                    let prev_rising = (prev & 1) != 0;
+                    let continues =
+                        prev != 0 && prev_frame >= frame.window_from && prev_rising == is_rising;
+                    if !continues {
+                        out |= mask;
+                    }
+                    entries[base + bit] = (frame.number << 1) | u32::from(is_rising);
+                }
+                out
+            }
+        };
         if runs == 0 {
             return;
         }
@@ -459,7 +599,7 @@ mod tests {
         let mut counts = vec![0; grid.columns * grid.rows];
         for pixel in 0..grid.width * grid.height {
             let mut last: Option<(FrameNumber, Direction)> = None;
-            for (number, transitions) in (1..).zip(frames) {
+            for (number, transitions) in (1_u32..).zip(frames) {
                 let Some(direction) = transitions[pixel] else {
                     continue;
                 };
@@ -583,5 +723,231 @@ mod tests {
         let falling = vec![Some(Direction::Falling); 16];
         map.take_each(&falling, None, frame(3), &bands);
         assert_eq!(map.counts(), [1; 16]);
+    }
+
+    fn one_by_one_with_window(
+        grid: Grid,
+        frames: &[Vec<Option<Direction>>],
+        window: FrameNumber,
+    ) -> Vec<u64> {
+        let mut counts = vec![0; grid.columns * grid.rows];
+        for pixel in 0..grid.width * grid.height {
+            let mut last: Option<(FrameNumber, Direction)> = None;
+            for (number, transitions) in (1_u32..).zip(frames) {
+                let Some(direction) = transitions[pixel] else {
+                    continue;
+                };
+                let window_from = number.saturating_sub(window);
+                let goes_on =
+                    last.is_some_and(|(at, before)| before == direction && at >= window_from);
+                if !goes_on {
+                    let (row, column) = (pixel / grid.width, pixel % grid.width);
+                    counts[row / grid.cell * grid.columns + column / grid.cell] += 1;
+                }
+                last = Some((number, direction));
+            }
+        }
+        counts
+    }
+
+    fn run_tiled_batches(
+        grid: Grid,
+        width: usize,
+        height: usize,
+        frames: &[Vec<Option<Direction>>],
+        window: u32,
+    ) -> Tally {
+        let mut tally = Tally::new(width, height);
+        for (batch_idx, batch) in frames.chunks(16).enumerate() {
+            let base_num = u32::try_from(batch_idx * 16 + 1).unwrap();
+            let num_bands = height.div_ceil(BAND_ROWS);
+            for band in 0..num_bands {
+                let band_rows = BAND_ROWS.min(height - band * BAND_ROWS);
+                for row_off in (0..band_rows).step_by(2) {
+                    let tile_rows = 2.min(band_rows - row_off);
+                    for (f_off, transitions) in batch.iter().enumerate() {
+                        let number = base_num + u32::try_from(f_off).unwrap();
+                        let mf = MapFrame {
+                            number,
+                            window_from: number.saturating_sub(window),
+                            reported: true,
+                        };
+                        let start_px = (band * BAND_ROWS + row_off) * width;
+                        let slice = &transitions[start_px..start_px + tile_rows * width];
+                        let mut started = Started::default();
+                        tally.runs_mut()[band].take_tile(
+                            grid,
+                            [band, row_off],
+                            [
+                                &bits(slice, Direction::Rising),
+                                &bits(slice, Direction::Falling),
+                            ],
+                            mf,
+                            &mut started,
+                        );
+                        tally.add(&started);
+                    }
+                }
+            }
+        }
+        tally
+    }
+
+    #[test]
+    fn bitsliced_rebasing_and_wide_promotion_match_pixel_by_pixel() {
+        let (width, height) = (128, 33);
+        let pixels = width * height;
+        let mut state = 0x1234_5678_9ABC_DEF1_u64;
+        let frames: Vec<Vec<Option<Direction>>> = (0..620)
+            .map(|number| {
+                (0..pixels)
+                    .map(|_| {
+                        state ^= state << 13;
+                        state ^= state >> 7;
+                        state ^= state << 17;
+                        match (number / 20 % 4, state % 19) {
+                            (0 | 2, 0) => Some(Direction::Rising),
+                            (0 | 1, 1) => Some(Direction::Falling),
+                            _ => None,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        let grid = Grid::of(width, height);
+        let bands = Bands::new(width);
+
+        // Case 1: 25-frame window over 620 frames forces multiple 8-bit epoch rebases, including
+        // tile-outer / frame-inner batches matching `batch_all6`.
+        let expected_rebased = one_by_one_with_window(grid, &frames, 25);
+        let mut rebased = Tally::new(width, height);
+        let mut rebased_packed = Tally::new(width, height);
+        for (number, transitions) in (1_u32..).zip(&frames) {
+            let mf = MapFrame {
+                number,
+                window_from: number.saturating_sub(25),
+                reported: true,
+            };
+            rebased.take_each(transitions, None, mf, &bands);
+            let rows = packed_bands(width, transitions);
+            let rows = rows.iter().map(Some).collect();
+            rebased_packed.take_packed(&[(mf, rows)], &bands);
+        }
+        let rebased_tiled = run_tiled_batches(grid, width, height, &frames, 25);
+        assert_eq!(rebased.counts(), expected_rebased);
+        assert_eq!(rebased_packed.counts(), expected_rebased);
+        assert_eq!(rebased_tiled.counts(), expected_rebased);
+        assert!(
+            rebased
+                .runs
+                .iter()
+                .all(|b| matches!(b.storage, BandStorage::BitSliced(_)))
+        );
+        assert!(
+            rebased_tiled
+                .runs
+                .iter()
+                .all(|b| matches!(b.storage, BandStorage::BitSliced(_)))
+        );
+
+        // Case 2: 300-frame window exceeds 8-bit span (> 254) and promotes losslessly to Wide.
+        let expected_wide = one_by_one_with_window(grid, &frames, 300);
+        let mut wide = Tally::new(width, height);
+        let mut wide_packed = Tally::new(width, height);
+        for (number, transitions) in (1..).zip(&frames) {
+            let mf = MapFrame {
+                number,
+                window_from: number.saturating_sub(300),
+                reported: true,
+            };
+            wide.take_each(transitions, None, mf, &bands);
+            let rows = packed_bands(width, transitions);
+            let rows = rows.iter().map(Some).collect();
+            wide_packed.take_packed(&[(mf, rows)], &bands);
+        }
+        assert_eq!(wide.counts(), expected_wide);
+        assert_eq!(wide_packed.counts(), expected_wide);
+        assert!(
+            wide.runs
+                .iter()
+                .all(|b| matches!(b.storage, BandStorage::Wide { .. }))
+        );
+    }
+
+    #[test]
+    fn bitsliced_tally_1080p_stays_compact_without_per_block_heap_allocations() {
+        assert!(
+            core::mem::size_of::<BitSlicedBlock>() <= 80,
+            "BitSlicedBlock grew beyond 80 bytes: {}",
+            core::mem::size_of::<BitSlicedBlock>()
+        );
+        let (width, height) = (1920, 1080);
+        let mut tally = Tally::new(width, height);
+        let words = width.div_ceil(BLOCK);
+        let rise = vec![0x5555_5555_5555_5555_u64; words * BAND_ROWS];
+        let fall = vec![0xAAAA_AAAA_AAAA_AAAA_u64; words * BAND_ROWS];
+        let grid = tally.grid;
+        for number in 1_u32..=300 {
+            let mf = MapFrame {
+                number,
+                window_from: number.saturating_sub(25),
+                reported: true,
+            };
+            for (band, runs) in tally.runs_mut().iter_mut().enumerate() {
+                let rows = BAND_ROWS.min(height - band * BAND_ROWS);
+                let _ = runs.take_rows(
+                    grid,
+                    band,
+                    [&rise[..rows * words], &fall[..rows * words]],
+                    mf,
+                );
+            }
+        }
+        let total_bytes: usize = tally
+            .runs
+            .iter()
+            .map(|b| match &b.storage {
+                BandStorage::BitSliced(blocks) => {
+                    blocks.capacity() * core::mem::size_of::<BitSlicedBlock>()
+                }
+                BandStorage::Empty => 0,
+                BandStorage::Wide { .. } => panic!("25 fps 1080p must stay BitSliced"),
+            })
+            .sum();
+        assert!(
+            total_bytes <= 3 * 1024 * 1024,
+            "1080p flash map Tally exceeded 3 MiB: {total_bytes} bytes"
+        );
+
+        // Above 254 fps (> 254 frames per 1 s window), Wide promotion uses one flat u32 per pixel
+        // (~7.91 MiB at 1080p) with zero per-block heap vectors.
+        let wide_mf = MapFrame {
+            number: 301,
+            window_from: 1,
+            reported: true,
+        };
+        for (band, runs) in tally.runs_mut().iter_mut().enumerate() {
+            let rows = BAND_ROWS.min(height - band * BAND_ROWS);
+            let _ = runs.take_rows(
+                grid,
+                band,
+                [&rise[..rows * words], &fall[..rows * words]],
+                wide_mf,
+            );
+        }
+        let wide_bytes: usize = tally
+            .runs
+            .iter()
+            .map(|b| match &b.storage {
+                BandStorage::Wide { entries, .. } => {
+                    entries.capacity() * core::mem::size_of::<u32>()
+                }
+                _ => panic!(">254-frame window 1080p must promote to Wide"),
+            })
+            .sum();
+        assert!(
+            wide_bytes <= 8 * 1024 * 1024,
+            "1080p Wide flash map Tally exceeded 8 MiB: {wide_bytes} bytes"
+        );
     }
 }
