@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.7.0](https://github.com/martinfrancois/seizurecheck/compare/v0.6.0...v0.7.0) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cli:** count the other fields of a stated screen in the memory estimates ([61fa10e](https://github.com/martinfrancois/seizurecheck/commit/61fa10e8df14775ddea72116eb57dc680d88216b)), refs [#825](https://github.com/martinfrancois/seizurecheck/issues/825)
+* **cli:** keep the verdict and the reports on a full disk ([4a79791](https://github.com/martinfrancois/seizurecheck/commit/4a797911ac1c4e58bf32e19b6a897c59dbca180c)), refs [#998](https://github.com/martinfrancois/seizurecheck/issues/998)
+* **cli:** limit the frames decoded ahead in bytes ([e2a2342](https://github.com/martinfrancois/seizurecheck/commit/e2a2342adf365cdba4de28c39f70861664ca7bce))
+* **cli:** warn of memory only below 3.3 GB at 1080p and 12.5 GB at 4K ([f59658c](https://github.com/martinfrancois/seizurecheck/commit/f59658ce85f0fe2daf31426f8e1e4c23021b130f))
+* **core:** check strong coloured flashing as fast with more memory ([a59fe4d](https://github.com/martinfrancois/seizurecheck/commit/a59fe4d91363547637ecd4bede62b9ac57d73b72)), refs [#956](https://github.com/martinfrancois/seizurecheck/issues/956)
+
+
+### Performance Improvements
+
+* **core:** count a failure without a look into a map for each pixel ([719f3be](https://github.com/martinfrancois/seizurecheck/commit/719f3be2d8e6de7438f7f674f0cf348ca7b6f181)), refs [#990](https://github.com/martinfrancois/seizurecheck/issues/990)
+* **core:** share the red histories of pixels that turned together ([2423eee](https://github.com/martinfrancois/seizurecheck/commit/2423eeed70aad63bb2e2011882b001ad2990821f))
+* cut full 1080p all-six feature-film peak RSS by 59.5% (20.42 GiB to 8.27 GiB) ([#994](https://github.com/martinfrancois/seizurecheck/issues/994)) ([4eb6cd0](https://github.com/martinfrancois/seizurecheck/commit/4eb6cd07219a346b1886ab417bc377db89dccbd1))
+* decode ProRes on several threads ([52869ea](https://github.com/martinfrancois/seizurecheck/commit/52869ea44d5729f2cfaa5eaeabadbbf3ba007eae))
+
+
+### Documentation
+
+* give the film times and the Linux memory peaks of version 0.7.0 ([144222f](https://github.com/martinfrancois/seizurecheck/commit/144222f5b72930d9cd5b0a34132506cc88e6aafd))
+
 ## [0.6.0](https://github.com/martinfrancois/seizurecheck/compare/v0.5.0...v0.6.0) (2026-12-24)
 
 
