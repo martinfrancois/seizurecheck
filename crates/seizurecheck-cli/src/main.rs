@@ -12,6 +12,7 @@ mod command;
 mod progress;
 mod self_test;
 mod summary;
+mod summary_file;
 
 use std::io::Write as _;
 use std::panic::{self, UnwindSafe};

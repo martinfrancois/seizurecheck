@@ -617,17 +617,19 @@ The program:
   example of the pipeline page is a Node program that reads the report from standard output, and
   lets only a pass with nothing left to read through without a person, narrowed by ADR 0630
 - [ADR 0520](adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader that
-  stops early, as `head` does, changes neither the exit code nor the reports
+  stops early, as `head` does, changes neither the exit code nor the reports, narrowed by ADR 0606
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
   the report is written to a new temporary file beside its destination
 - [ADR 0413](adr/0413-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
   directory takes no file is refused before the file to check is read
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
-  `--no-html` turns it off, narrowed by ADR 0362
+  `--no-html` turns it off, narrowed by ADR 0362 and ADR 0606
 - [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
   the HTML report go from the disk into memory when a write fails, so they take no room from the reports,
   narrowed by ADR 0603
+- [ADR 0606](adr/0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): an HTML report nobody
+  asked for that takes the room of the summary is removed, and the rest of the summary is written
 - [ADR 0108](adr/0108-still-frames-come-from-a-second-pass-over-the-file.md): still frames come
   from a second pass over the file, narrowed by ADR 0356, ADR 0385, ADR 0393, ADR 0397,
   ADR 0454 and ADR 0511
