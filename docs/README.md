@@ -788,7 +788,7 @@ Platform, language and decoding:
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
-  ADR 0440, ADR 0562 and ADR 0617
+  ADR 0440, ADR 0441, ADR 0562 and ADR 0617
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one;
   narrowed by ADR 0613, ADR 0614 and ADR 0622
@@ -956,7 +956,7 @@ Platform, language and decoding:
 - [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of
-  an unspecified or unknown transfer function counts as one of its own
+  an unspecified or unknown transfer function counts as one of its own, narrowed by ADR 0395
 - [ADR 0202](adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
   decoded in strict mode, so dav1d finds damage in a tile by the bits after its last symbol, and
   for the other codecs it tried the record says what finds damage in their coded data and how
@@ -1077,7 +1077,7 @@ Platform, language and decoding:
 - [ADR 0365](adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md): the picture is
   turned and mirrored as the container's display matrix asks, read as the `ffmpeg` program reads
   it, so a phone video stored on its side is judged as shown; a turn by an angle that is no
-  multiple of 90 degrees gets no verdict; narrows ADR 0081; narrowed by ADR 0432
+  multiple of 90 degrees gets no verdict; narrows ADR 0081; narrowed by ADR 0432 and ADR 0436
 - [ADR 0432](adr/0432-a-turn-that-the-pictures-of-a-stream-state-is-applied.md): a turn that an
   H.264 or HEVC stream states in its pictures is applied as the `ffmpeg` program applies it, and a
   video whose pictures ask for two turns, or that the container and the pictures turn two ways,

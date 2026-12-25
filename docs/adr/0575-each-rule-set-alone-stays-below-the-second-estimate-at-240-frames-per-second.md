@@ -77,7 +77,7 @@ where the second estimate counts 3,465.
 
 `the_second_estimate_covers_the_peaks_measured_at_240_frames_per_second` in
 `crates/seizurecheck-cli/src/memory.rs` holds the second estimate to the highest peak of each rule set,
-and `each_frame_per_second_above_60_adds_4_bytes_per_pixel_and_10_in_flashing_video` there holds the
+and `each_frame_per_second_above_60_adds_4_bytes_per_pixel_and_4_to_13_in_flashing_video` there holds the
 bytes for each frame per second.
 
 ## Pros and Cons of the Options

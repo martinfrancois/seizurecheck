@@ -81,7 +81,7 @@ a `--memory-mb` above about 100 GB, keeps it.
 `crates/seizurecheck-decode/tests/decode/facts.rs` checks 25 for `dv25-pal.dv` and
 `dv25-pal.avi` and 30,000/1,001 for `dv25-ntsc.dv`.
 `a_raw_dv_file_has_the_memory_estimate_of_the_same_pictures_in_avi` in
-`crates/seizurecheck-cli/tests/cli.rs` runs the command with `--memory-mb 600` on both raw DV files
+`crates/seizurecheck-cli/tests/cli.rs` runs the command with `--memory 660MB` on both raw DV files
 and the AVI file and checks the figures of the memory warning and that the analysis starts.
 
 ## Pros and Cons of the Options
