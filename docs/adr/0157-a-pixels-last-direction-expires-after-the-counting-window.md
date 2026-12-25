@@ -17,6 +17,12 @@ Narrowed by [ADR 0449](0449-the-leading-edge-allowance-is-read-leniently-in-eith
 ITU-R and Ofcom follow from the count only when the rises and the falls are both paced, and a
 failure says when it rests on reading the allowance for either direction.
 
+Narrowed by [ADR 0235](0235-wcag-luminance-transitions-follow-adjacent-extrema.md) and
+[ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md):
+every rule set but the Trace Center 2024 proposal now reads a time range from the start of the file,
+because a turning point can lie any time before the range. The margins before a range below hold
+only when the proposal is checked alone.
+
 ## Context and Problem Statement
 
 [ADR 0044](0044-count-runs-of-transitions-in-a-half-open-second.md) counts runs: consecutive
