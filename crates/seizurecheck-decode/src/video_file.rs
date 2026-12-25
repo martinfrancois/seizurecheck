@@ -15,7 +15,8 @@ use crate::colour::{self, Medium, Tags};
 use crate::composition_playlist::package_of;
 use crate::error::{DecodeError, Position, TimestampProblem};
 use crate::ffi::{
-    Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source, StreamFacts,
+    CodedPicture, Fault, FaultCause, FrameFacts, Layout, OpenFault, Picture, PixelShape, Source,
+    StreamFacts,
 };
 use crate::frame_slots::FrameSlots;
 use crate::icc;
@@ -92,7 +93,7 @@ pub struct Options {
     /// `None`, because the pixels of every frame are square. A reader with one given seeks for a
     /// replay as [`Self::sizes_change`] says.
     pub picture_size: Option<PictureSize>,
-    /// Whether a size or a pixel shape is known to change in the video, for a reader without
+    /// Whether a size, a pixel shape or the crop is known to change in the video, for a reader without
     /// [`Self::picture_size`]. A seek can pass over the header that states it, and the decoder then gives the
     /// pictures after it those of another part. So such a reader seeks for a replay only in VP8 and VP9, where
     /// every key frame states its size and only the container states a pixel shape.
@@ -303,6 +304,8 @@ pub struct VideoFile {
     pass_frames: u64,
     looping: Option<Loop>,
     notes: Notes,
+    /// The picture the first frame was cut out of.
+    first_cut_out_of: Option<CodedPicture>,
     /// The exact times of an animated PNG whose delays FFmpeg rounds.
     delays: Option<Delays>,
     /// The delays of an animated image as a browser shows them.
@@ -690,6 +693,7 @@ impl VideoFile {
             pass_frames: 0,
             looping: None,
             notes,
+            first_cut_out_of: None,
             delays: timing.exact(),
             shown,
             slots: None,
@@ -1168,6 +1172,8 @@ impl VideoFile {
     ) -> Result<Option<DecodedPicture>, DecodeError> {
         self.check_or_grow(picture)?;
         let facts = picture.facts();
+        let first = *self.first_cut_out_of.get_or_insert(facts.cut_out_of);
+        self.notes.crop_changes |= facts.cut_out_of != first;
         let position = self.here();
         let mut stored = self
             .stored_time(facts)
@@ -1413,7 +1419,7 @@ impl VideoFile {
         self.seek_replay(target, Landing::OnScreenAt)
     }
 
-    /// Whether a seek can pass over the header that states the size or the pixel shape of a picture.
+    /// Whether a seek can pass over the header that states the size, the pixel shape or the crop of a picture.
     fn misses_a_size_after_a_seek(&self) -> bool {
         (self.options.picture_size.is_some() || self.options.sizes_change)
             && !matches!(self.info.codec.as_str(), "vp8" | "vp9")

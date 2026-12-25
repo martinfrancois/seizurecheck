@@ -461,6 +461,7 @@ refused  h264-interlaced-red-fields-before-progressive-pictures.ts
 69a7e68af8e193e2ed99ede1e73ea55ad339b6c801b82d263eae2c60d8905c87  h264-long-gop-copied-from-mxf.mp4
 b82ddb5eeae72b6b5e6cc77df4afc12669f69d4060979f9a431194877ac12de1  h264-long-gop.mxf
 f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-frame.mkv
+a5210d8496d6945485444815ec6d4f30c1a9a6f2928496102720a3b356bf8ebd  h264-moved-crop-in-a-header-that-is-not-repeated.flv
 5c3c46982f08e84b56f09b58c39bd70351bd4064a4bd7e8b26ee2f1522ca25ee  h264-new-parameter-sets.flv
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-no-timestamps.h264
 c81e60990e6fd40d61fedeb9ac55c0d86a191153b5dcfd24aa3af90f7b6c92b1  h264-ntsc-1ms.mkv

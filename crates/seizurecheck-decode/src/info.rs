@@ -349,6 +349,9 @@ pub struct Notes {
     /// The first pixel shape whose pixels the decoder made square, because the picture size of the
     /// video changes. The pixels of all frames are square then.
     pub pixels_made_square: Option<Rational>,
+    /// Whether the stream cut a frame read so far out of a picture of another size than it did the first frame,
+    /// or at another place.
+    pub crop_changes: bool,
     /// The slots of the frame rate that hold no frame, when the frames of a video file sit on
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.

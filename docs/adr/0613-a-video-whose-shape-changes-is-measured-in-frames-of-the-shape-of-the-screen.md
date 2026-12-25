@@ -77,8 +77,8 @@ because each rule set then gets the pictures in the way that keeps what it measu
   a verdict.
 * The still pictures of the report and the marks on them are read without a seek, because a seek can pass over the
   header that states the size or the pixel shape of the pictures after it. FFmpeg would then give them those of
-  another part. The same holds where only the size changes. VP8 and VP9 still seek, as every key frame there
-  states its size. Without a seek, a failure after the first 1,000 frames gets no marks
+  another part. The same holds where only the size or the crop changes. VP8 and VP9 still seek, as every key frame
+  there states its size. Without a seek, a failure after the first 1,000 frames gets no marks
   ([ADR 0511](0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)), and the report says so.
 * Two pictures have one shape under the rule of ADR 0563, up to 1 part in 100. Pictures that differ in size by
   less than that, one wider and the other higher, also count as one shape now.
