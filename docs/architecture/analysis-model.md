@@ -1087,8 +1087,14 @@ has a transition: checkerboards with squares of 1, 2 and 3 pixels lose every tra
 `checkerboards_with_squares_of_4_and_5_pixels_count_in_full` in
 `crates/seizurecheck-core/tests/flash/fine_patterns.rs` hold the checkerboards; no test holds the
 share of white noise. The balance test alone would also drop squares of 4 pixels, which
-is why the block test exists. The limit of 1/4 has no published source and goes to measurement on
-the reference set.
+is why the block test exists. The limit of 1/4 has no published source. It is the
+strictest limit that passes white noise at 1280 x 720 and 1920 x 1080, and one harmless clip of the
+reference set needs 1/6 or more.
+
+The balance box shrinks with the frame: 25 pixels at 900 lines, 16 at 720, 9 at 480 to 576 and 4 at
+360. The fewer pixels it holds, the more often chance puts noise out of balance. So noise of single
+black and white pixels fails WCAG on frames of 576 lines and less, although WCAG exempts it
+([issue 1026](https://github.com/martinfrancois/seizurecheck/issues/1026)). That is a false alarm.
 
 The test runs after detection and before counting, on the transitions of one frame. It is the
 admission rule of the WCAG detector, so the WCAG rule set keeps its own counts.
@@ -1464,5 +1470,5 @@ The test generator needs definitions for each, on both sides of the limit:
 | The whole frame is analysed | agent choice; no published tool trims a border | [ADR 0036](../adr/0036-analyse-the-whole-frame.md) |
 | The ITU-R boundary for bright images is "more than 1/17", for HDR content only | the text: Guideline 1 over the note in Annex 2 | [ADR 0052](../adr/0052-itu-r-guideline-1-wording-decides-the-hdr-flash-boundary.md) |
 | Ofcom and ISO take that boundary for bright images of HDR content | step 1a (ITU-R BT.1702-3) | [ADR 0333](../adr/0333-ofcom-and-iso-take-the-hdr-flash-limits-of-itu-r-bt1702.md) |
-| WCAG fine balanced patterns are dropped by a block test and a balance test | WCAG's text for the size; balance limit open for step 2 | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) |
+| WCAG fine balanced patterns are dropped by a block test and a balance test | WCAG's text for the size; step 3 for the balance limit | [ADR 0055](../adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) |
 | Motion counts as flashing; a luminance flash failure names it from an eighth of its transitions balanced | step 4, the gap between flashes on a still picture and failures on a moving one | [ADR 0140](../adr/0140-motion-stays-in-the-flash-count.md), [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) |
