@@ -1444,6 +1444,73 @@ at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `anal
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) collects what could take it
 back.
 
+### The red check and the kept frames
+
+A clip with coloured flashing in nearly every frame took many times longer with much memory than
+with little ([issue 956](https://github.com/martinfrancois/seizurecheck/issues/956)). The cause was
+the exact check of red changes. For each frame it walked every pixel back through all frames in
+memory, and more memory keeps more of them. The proof was a generated clip of 220 frames, 320 by
+180, with 128 kept frames and four threads. Each change alone made it faster, with the same
+results:
+
+| Change to the check | Time | Pixels read while walking back |
+| --- | ---: | ---: |
+| none | 48.4 s | 1,517 million |
+| walks back at most 26 frames before the counting window | 23.6 s | 575 million |
+| left out close behind a frame that needs the exact Level 2 run | 13.5 s | 423 million |
+| both | 6.6 s | 137 million |
+
+The fix has both parts
+([ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md)). The clips below have 360 frames
+of 320 by 180 at 24 frames per second, as H.264, with blue and red in blocks that change into each
+other over six frames. All six rule sets were checked, once per line, on the machine above,
+shared with other work. `main` was b3ac06d2. Processor time is user and system time together. On 4
+threads the command never sets aside extra memory for kept frames, so those lines only show that
+nothing got slower. Figures of 2026-12-25:
+
+| Clip | Threads | `--memory` | `main`, wall | Processor | With the fix, wall | Processor |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| flashes from the start | 4 | 600MB | 1.9 s | 6.0 s | 1.9 s | 6.1 s |
+| | 4 | 4000MB | 1.1 s | 3.6 s | 1.1 s | 3.5 s |
+| | 8 | 600MB | 1.4 s | 6.5 s | 1.3 s | 6.5 s |
+| | 8 | 4000MB | 31.2 s | 199.2 s | 0.8 s | 3.4 s |
+| | 12 | 600MB | 1.5 s | 7.5 s | 1.6 s | 7.7 s |
+| | 12 | 4000MB | 29.5 s | 204.0 s | 0.8 s | 3.6 s |
+| flashes after a still picture | 4 | 600MB | 1.7 s | 5.6 s | 1.8 s | 5.7 s |
+| | 4 | 4000MB | 0.7 s | 2.1 s | 0.7 s | 2.1 s |
+| | 8 | 600MB | 1.4 s | 6.6 s | 1.5 s | 6.7 s |
+| | 8 | 4000MB | 19.1 s | 119.9 s | 0.7 s | 3.0 s |
+| | 12 | 600MB | 1.9 s | 7.2 s | 1.8 s | 7.2 s |
+| | 12 | 4000MB | 17.4 s | 120.6 s | 0.4 s | 2.9 s |
+| flashes after a black picture | 4 | 600MB | 1.7 s | 5.8 s | 1.8 s | 5.9 s |
+| | 4 | 4000MB | 0.7 s | 2.1 s | 0.7 s | 2.2 s |
+| | 8 | 600MB | 1.4 s | 6.6 s | 1.5 s | 6.6 s |
+| | 8 | 4000MB | 19.2 s | 116.6 s | 0.7 s | 2.9 s |
+| | 12 | 600MB | 0.8 s | 6.4 s | 0.7 s | 6.3 s |
+| | 12 | 4000MB | 11.8 s | 112.6 s | 0.4 s | 2.9 s |
+
+The wall time of the same program varies here with the other work on the machine. The instructions
+that valgrind counted do not. For the clip that flashes after a still picture, on 8 threads:
+
+| `--memory` | `main` | With the fix |
+| ---: | ---: | ---: |
+| 600MB | 83.5 billion | 83.5 billion |
+| 4000MB | 529.9 billion | 36.8 billion |
+
+The JSON reports of each clip were the same in every run. At 640 by 360 with 600 frames, `main`
+did not finish within 120 s on 8 threads from 2100MB on. With the fix it took 3.1 s with 2100MB
+and 2.8 s with 6000MB.
+
+Ordinary clips take the same time as before. These are clips of the
+[real footage](reference-set/real-footage.md) on 8 threads with 6000MB:
+
+| Clip | `main`, processor | With the fix |
+| --- | ---: | ---: |
+| `sintel-cave-dark.mkv` | 5.5 s | 5.4 s |
+| `tears-of-steel-street-pan.mov` | 12.7 s | 12.6 s |
+| `tears-of-steel-credits-crawl.mov` | 21.5 s | 21.4 s |
+| `tears-of-steel-dark-interior.mov` | 5.6 s | 5.6 s |
+
 ### At 120 frames per second
 
 [Issue 587](https://github.com/martinfrancois/seizurecheck/issues/587) asked what an analysis at
