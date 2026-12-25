@@ -57,8 +57,10 @@ beside it, and the command takes a thread per processor.
 
 The release build's analysis of that animated PNG peaked at 4,316 MiB, 4.5 GB, on four threads
 and at 5,633 MiB, 5.9 GB, on one. That is why the test does not hold the command to one thread,
-as the other tests of the command do. The test program has written its pictures and dropped them
-before the analysis starts.
+as the other tests of the command do. Since
+[ADR 0573](0573-the-frames-decoded-ahead-are-limited-in-bytes.md) the same pictures in an animated PNG
+written by FFmpeg peak at 4,312 and 4,498 MiB. The test program has written its pictures and dropped
+them before the analysis starts.
 
 HEVC at level 6 in MP4, lossy and lossless, was measured once under the Trace proposal and WCAG
 2.3.1, whose estimates for video that flashes over the whole frame are below 8 GB. The figures

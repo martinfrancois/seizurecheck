@@ -256,6 +256,16 @@ impl Check {
 /// the decoding thread.
 const FRAMES_AHEAD_DEFAULT: usize = 8;
 
+/// The most bytes the queue of decoded frames takes unless the parallel schedule grants
+/// [`FRAMES_AHEAD_LARGE`], or a single frame is larger: eight frames of 4096 by 2160 pixels. The
+/// decoder holds one more finished frame while the queue is full. An 8K animated image on one
+/// thread filled the queue with 1.6 GB, more than the memory estimate left room for then. Why:
+/// `docs/adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md`.
+const BYTES_AHEAD_DEFAULT: u64 = 8 * 4096 * 2160 * MOST_BYTES_PER_DECODED_PIXEL;
+
+/// The bytes per pixel of the largest decoded frames: three components of 16 bits.
+const MOST_BYTES_PER_DECODED_PIXEL: u64 = 6;
+
 /// Larger lookahead capacity enabled only when multi-threaded analysis has verified memory headroom
 /// for both the decoder queue and the analyzer worker queue. Sized above one 20-frame batch while
 /// avoiding hundreds of MiB of idle queued frames.
@@ -1446,7 +1456,7 @@ fn plan_parallel_schedule(
         spare = spare.saturating_sub(extra_queue_bytes);
         (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
     } else {
-        (FRAMES_AHEAD_DEFAULT, PARALLEL_QUEUE_DEFAULT)
+        (default_frames_ahead(pixels), PARALLEL_QUEUE_DEFAULT)
     };
     let target_pattern_workers = if threads >= 16 {
         (threads / 3).clamp(4, 8)
@@ -1491,6 +1501,17 @@ fn plan_parallel_schedule(
         recent_budget,
         image_bytes,
     }
+}
+
+/// How many frames of `pixels` pixels the decoder may be ahead of the analysis unless the
+/// parallel schedule grants [`FRAMES_AHEAD_LARGE`]: up to [`FRAMES_AHEAD_DEFAULT`], as many as
+/// fit in [`BYTES_AHEAD_DEFAULT`], and at least one, so that decoding and analysis still run side
+/// by side.
+fn default_frames_ahead(pixels: u64) -> usize {
+    let frame = pixels.saturating_mul(MOST_BYTES_PER_DECODED_PIXEL).max(1);
+    usize::try_from(BYTES_AHEAD_DEFAULT / frame)
+        .unwrap_or(usize::MAX)
+        .clamp(1, FRAMES_AHEAD_DEFAULT)
 }
 
 /// Recent luminance for two pattern detectors per rule, plus 16 queued pictures and
@@ -2531,6 +2552,59 @@ mod tests {
             super::parallel_buffer_bytes(u64::MAX, usize::MAX, usize::MAX),
             u64::MAX
         );
+    }
+
+    #[test]
+    fn the_frames_decoded_ahead_stay_within_their_bytes() {
+        for (width, height, frames) in [
+            (0, 0, 8),
+            (1920, 1080, 8),
+            (3840, 2160, 8),
+            (4096, 2160, 8),
+            // One row more than eight frames fit.
+            (4096, 2161, 7),
+            (7680, 4320, 2),
+            (15_360, 8640, 1),
+            (u64::from(u32::MAX), u64::from(u32::MAX), 1),
+        ] {
+            assert_eq!(
+                super::default_frames_ahead(width * height),
+                frames,
+                "{width} by {height}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_8k_video_gets_a_shorter_queue_unless_the_long_one_fits() {
+        let pixels = 7680 * 4320;
+        let schedule = |parallel, threads, spare: u64| {
+            super::plan_parallel_schedule(parallel, false, false, 1, threads, pixels, spare, 0)
+                .frames_ahead
+        };
+        assert_eq!(schedule(false, 1, u64::MAX), 2);
+        assert_eq!(schedule(false, 4, u64::MAX), 2);
+        // 56 more frames of 6 bytes per pixel: 24 decoded ahead and 32 in the analysis.
+        let long_queues = pixels * 6 * 56;
+        assert_eq!(schedule(true, 4, long_queues - 1), 2);
+        assert_eq!(schedule(true, 4, long_queues), 32);
+    }
+
+    #[test]
+    fn an_8k_video_is_set_up_with_the_shorter_queue() {
+        let (mut format, mut info) = fixture_1080p25_info();
+        let gib = 1024 * 1024 * 1024;
+        for (width, height, ahead) in [(1920, 1080, 8), (7680, 4320, 2)] {
+            (format.width, format.height) = (width, height);
+            info.format = format;
+            for (threads, bytes) in [(1, 64 * gib), (4, gib)] {
+                let check = whole_file(Some("trace"), threads);
+                let (_, _, frames_ahead) =
+                    super::analyzer_for_with(&check, format, &info, true, Some(bytes))
+                        .expect("analyzer builds");
+                assert_eq!(frames_ahead, ahead, "{width} by {height} on {threads}");
+            }
+        }
     }
 
     #[test]
