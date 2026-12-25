@@ -358,7 +358,7 @@ Per ADR 0292 a stationary tile whose edges are shown in place reads no turn.
   pixel back, and all return 15 frames later
 - **THEN** the video fails under the four rule sets
 
-#### Scenario: A turn is read for half a second
+#### Scenario: A supported observed turn is still read after half a second
 
 - **WHEN** the left and right halves of upright period-10 stripes over 31.25% of a 960 by 540
   frame each move one pixel and return more than half a second later, with the two returns

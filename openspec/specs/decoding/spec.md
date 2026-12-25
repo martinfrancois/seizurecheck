@@ -302,17 +302,18 @@ BT.601 matrix for Y'CbCr. See ADRs 0042, 0075, 0279, 0346 and 0562.
 - **THEN** its frames have the sRGB primaries and transfer function, and every rule set gives a fail
 - **AND** the report lists both properties as filled in by the rule for animated images
 
-For FCC, the decoder MUST refuse absent primaries rather than infer an unsupported historical
-primary set or substitute BT.601. ADR 0260 narrows the interpretation of ADR 0075 for this case.
+### Requirement: FCC and YCgCo need stated primaries
+
+The decoder MUST refuse FCC content that states no primaries rather than infer an unsupported
+historical primary set or substitute BT.601. It MUST refuse YCgCo content that states no supported
+primaries, because its matrix alone supplies no primary set. ADR 0260 and ADR 0275 narrow the
+interpretation of ADR 0075 for these cases.
 
 #### Scenario: FCC without primaries
 
 - **WHEN** a generated FCC file states no primaries
 - **THEN** opening fails with an error naming the absent primaries
 - **AND** no frame is yielded
-
-YCgCo MUST have supported stated primaries; its matrix alone supplies no primary set.
-ADR 0275 narrows the missing-primary interpretation of ADR 0075 for this case.
 
 #### Scenario: YCgCo without primaries
 
@@ -1634,8 +1635,8 @@ seizurecheck does not read the layout and names the element they follow. Why:
 
 - **WHEN** zeros stand in place of the last slice of an MPEG-1 picture, where the pictures
   around them are numbered without a gap
-- **THEN** the error says the file is damaged and quotes what FFmpeg reports for the
-  macroblocks no slice decoded
+- **THEN** the error says the file is damaged and quotes FFmpeg's error, "Invalid data found when
+  processing input"
 
 ### Requirement: Sequence parameter sets that describe the colours differently
 

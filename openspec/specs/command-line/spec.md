@@ -457,7 +457,7 @@ The command SHALL take a stated viewing condition as `--screen <size>` together 
 `--distance <length>` or `--distance <nearest>..<farthest>`. A size SHALL be a diagonal, one
 number, or the picture's width and height, two numbers joined by `x`. Under "Screen" the summary
 SHALL give the stated condition, or what a rule set with a window or a pattern rule assumed and an
-example of both options. Refer to ADRs 0021, 0070, 0339, 0369 and 0590.
+example of both options. Refer to ADRs 0021, 0070, 0339, 0369, 0431 and 0590.
 
 #### Scenario: A stated screen
 
