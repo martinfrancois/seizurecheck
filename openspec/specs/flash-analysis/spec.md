@@ -686,9 +686,13 @@ recorded in ADR 0048.
 
 #### Scenario: Transitions in one direction only
 
-- **WHEN** a pixel repeats (25, 134, 134), the red primary and (204, 78, 78), so that every
-  change into red is a red transition and no change out of red is one
-- **THEN** the transitions form one run and the rule sets pass
+- **WHEN** the frames of a video at 30 frames per second repeat (25, 134, 134), the red primary and two
+  frames of (204, 78, 78), so that (25, 134, 134) comes back 66.7 ms after the first frame that shows
+  a change from the red
+- **THEN** only the changes into red are transitions under the Trace Center 2024 proposal, they form
+  one run, and the proposal passes
+- **AND** ITU-R BT.1702-3, Ofcom, ISO 9241-391 and WCAG 2.3.1 also count the changes out of red,
+  between turning points of the red share, and fail
 
 #### Scenario: A luminance area and a red area in step
 
