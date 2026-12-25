@@ -13,6 +13,13 @@
 
 commit = "6643b6bfccc817b0e73c6d04fe9c36ad2356a53b"
 
+# The commit whose speed examples (crates/seizurecheck-core/examples) measure the baseline. They have
+# to compile against `commit` and draw the same pictures as those of the head, which the comparison
+# checks. This one added the check itself. When `commit` moves to one that has all three examples,
+# name the same commit here.
+# See docs/adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md.
+programs = "a01530df02c0131551547073ffbb1eaf8a1e99d0"
+
 # Peak-RSS ceilings calibrated ~15% above measured Linux VmHWM on `film_speed --threads 4`
 # after ADR 0642 (2801 MiB all six, 1806 MiB Ofcom, including 2x240 pre-built 1080p input
 # frames; vs v0.6.0 b3ac06d2 at 2933 MiB all six / 1885 MiB Ofcom). Enforced whenever

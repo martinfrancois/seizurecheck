@@ -87,6 +87,12 @@ SSE2). Remeasure before generalizing cache-size thresholds to ARM64 or other cac
   `docs/performance-baseline.toml` on code PRs, pushes to `main` (cancelling superseded `main` runs
   so merges never queue), nightly and on demand
   ([ADR 0405](../adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md)).
+- The baseline runs the examples of the commit that `programs` names in that file, not the head's.
+  When the pictures of an example change, the comparison ends with an error until the baseline has
+  programs that draw the same ones
+  ([ADR 0604](../adr/0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md)).
+  It doesn't notice a change to the analysis settings in an example, so don't make one while a
+  baseline is pinned.
 - Update `docs/performance-baseline.toml` only after clean, uninstrumented back-to-back full
   *Dominion* runs (Ofcom-only followed by all six, `--json` and `--html`) confirm both stay under
   15 minutes with byte-identical reports. The exact reproduction procedure is in
