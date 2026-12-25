@@ -350,7 +350,7 @@ pub(crate) fn detect<C: CodeValues>(
 
 /// Fused 8-bit sampled red detection for two `1/5` chromaticity rules sharing identical
 /// `now` and `earlier` planes (e.g., `> 1/5` for WCAG/ITU-R/NHK and `>= 1/5` for Trace),
-/// backed by a persistent [`BeyondCache`] shared with `share_pair` for the same photometer.
+/// backed by a persistent [`BeyondCache`] shared with `share_pair_with_tables_soa` for the same photometer.
 /// Both output slices must already be cleared to `None` by the caller.
 #[inline(never)]
 #[expect(
@@ -593,7 +593,7 @@ pub(crate) fn detect_pair_fifth_8_soa(
 
 /// Fast 8-bit single-rule sampled red detection for strict `> 1/5` chromaticity (e.g., Ofcom/ISO),
 /// using bit-packed red masks, `changed_mask`, BT.709 fast filters, and a persistent [`BeyondCache`]
-/// shared with `share_pair` for the same photometer. Output bitmask slices must already be cleared.
+/// shared with `share_pair_with_tables_soa` for the same photometer. Output bitmask slices must already be cleared.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
@@ -3957,14 +3957,14 @@ impl ShareBand<'_> {
     }
 }
 
-/// Cold slow-path pixel handler for [`share_pair`]'s 14-bit fast loop (handles genuine
+/// Cold slow-path pixel handler for [`share_pair_with_tables_soa`]'s 14-bit fast loop (handles genuine
 /// new minima, dark resets, saturated-red pixels, and post-red extremes).
 #[cold]
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "outlined cold slow path keeps registers clean inside share_pair's hot loop"
+    reason = "outlined cold slow path keeps registers clean inside the paired pass's hot loop"
 )]
 fn share_pair_slow_one(
     band: &mut ShareBand<'_>,
@@ -4676,7 +4676,7 @@ struct UvMatrix16 {
     valid: bool,
 }
 
-/// Precomputed per-photometry-pair constants for [`share_pair_with_tables`], hoisted out of
+/// Precomputed per-photometry-pair constants for [`share_pair_with_tables_soa`], hoisted out of
 /// the per-tile hot loop so 32-bit scaled light tables, clamped-red UV tables, red-entry
 /// `q_far_excl` tables, and pure-byte block-max `safe_gb` tables are built once per batch.
 pub(crate) struct SharePairTables {
@@ -5216,7 +5216,7 @@ fn fast_uv_packed_bt709_check(
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "outlined cold extreme-UV turning check to keep share_pair hot loop register-clean"
+    reason = "outlined cold extreme-UV turning check to keep the paired hot loop register-clean"
 )]
 fn share_pair_extreme_uv_update_turning(
     band: &mut ShareBand<'_>,
@@ -5300,7 +5300,7 @@ fn share_pair_extreme_uv_update_turning(
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "outlined exact quantized-UV check keeps share_pair hot loop register-clean"
+    reason = "outlined exact quantized-UV check keeps the paired hot loop register-clean"
 )]
 fn share_pair_extreme_uv_exact(
     band: &mut ShareBand<'_>,
@@ -5338,8 +5338,7 @@ fn share_pair_extreme_uv_exact(
     }
 }
 
-/// Visit changed RGB values once. If neither detector has seen red yet,
-/// both need only the order of two red shares, each under its own transfer table.
+/// [`share_pair_with_tables_soa`] for the interleaved colours of a single frame.
 pub(crate) fn share_pair(
     number: FrameNumber,
     before: &[[u8; 3]],
@@ -5359,10 +5358,31 @@ pub(crate) fn share_pair(
     );
     let mut cache_a = BeyondCache::new();
     let mut cache_b = BeyondCache::new();
-    share_pair_with_tables(
+    if !tables.fast_16 {
+        return share_pair_slow_tables(
+            number,
+            before,
+            now,
+            changed_mask,
+            a,
+            b,
+            &tables,
+            &mut cache_a,
+            &mut cache_b,
+        );
+    }
+    let before = SeparateColours::of_changed_blocks(before, changed_mask);
+    let now = SeparateColours::of_changed_blocks(now, changed_mask);
+    let [before_r, before_g, before_b] = before.channels();
+    let [now_r, now_g, now_b] = now.channels();
+    share_pair_with_tables_soa(
         number,
-        before,
-        now,
+        before_r,
+        before_g,
+        before_b,
+        now_r,
+        now_g,
+        now_b,
         changed_mask,
         a,
         b,
@@ -5370,6 +5390,43 @@ pub(crate) fn share_pair(
         &mut cache_a,
         &mut cache_b,
     )
+}
+
+/// Red, green and blue of a run of pixels, each channel on its own.
+struct SeparateColours {
+    values: Vec<u8>,
+}
+
+impl SeparateColours {
+    /// Splits the blocks of 64 pixels that `changed_mask` marks, or all of them without a mask.
+    /// The others stay zero, for a reader that skips them.
+    fn of_changed_blocks(colours: &[[u8; 3]], changed_mask: Option<&[u64]>) -> Self {
+        let mut values = vec![0_u8; 3 * colours.len()];
+        let (red, others) = values.split_at_mut(colours.len());
+        let (green, blue) = others.split_at_mut(colours.len());
+        for (block, (((of_block, red), green), blue)) in colours
+            .chunks(64)
+            .zip(red.chunks_mut(64))
+            .zip(green.chunks_mut(64))
+            .zip(blue.chunks_mut(64))
+            .enumerate()
+        {
+            if changed_mask.is_some_and(|masks| masks[block] == 0) {
+                continue;
+            }
+            for (((&[r, g, b], red), green), blue) in of_block.iter().zip(red).zip(green).zip(blue)
+            {
+                (*red, *green, *blue) = (r, g, b);
+            }
+        }
+        Self { values }
+    }
+
+    fn channels(&self) -> [&[u8]; 3] {
+        let (red, others) = self.values.split_at(self.values.len() / 3);
+        let (green, blue) = others.split_at(red.len());
+        [red, green, blue]
+    }
 }
 
 #[inline]
@@ -5466,43 +5523,6 @@ fn recompute_bmr_only(vals: &[u16; 64]) -> u16 {
     max_q | any_wt
 }
 
-/// Pure-SSE2 LUT-free filter for `bmr_q == 2048` blocks: passes every pixel with
-/// `r >= strict_r && r > g && r > b`.
-#[inline(never)]
-#[expect(
-    clippy::needless_bitwise_bool,
-    reason = "branchless bitwise logic preserves SSE2 auto-vectorization"
-)]
-fn eval_gt_gb_strict(seen64: &[[u8; 3]; 64], mask: u64, strict_r: u8) -> u64 {
-    if is_dense_u64(mask) {
-        let mut fail = [0_u8; 64];
-        let mut any_fail = 0_u8;
-        for k in 0..64 {
-            let [r, g, b] = seen64[k];
-            let f = u8::from(!((r >= strict_r) & (r > g) & (r > b)));
-            fail[k] = f;
-            any_fail |= f;
-        }
-        if any_fail == 0 {
-            0
-        } else {
-            mask & pack_flags_64(&fail, 64)
-        }
-    } else {
-        let mut rem = mask;
-        let mut kept = 0_u64;
-        while rem != 0 {
-            let k = rem.trailing_zeros() as usize;
-            rem &= rem - 1;
-            let [r, g, b] = seen64[k];
-            if !((r >= strict_r) & (r > g) & (r > b)) {
-                kept |= 1_u64 << k;
-            }
-        }
-        kept
-    }
-}
-
 #[inline(never)]
 fn compute_block_ratio_summary(vals: &[u16]) -> (u16, u64, u64) {
     let mut max_q = 0_u16;
@@ -5537,830 +5557,6 @@ fn compute_block_ratio_summary(vals: &[u16]) -> (u16, u64, u64) {
         0
     };
     (max_q | any_wt, dark_mask, uv_mask)
-}
-
-#[inline(never)]
-fn eval_still_dark(seen: &[[u8; 3]; 64], mask: u64, min_u8: u8) -> u64 {
-    if min_u8 == 0 {
-        return 0;
-    }
-    let t1 = mask & mask.wrapping_sub(1);
-    let t2 = t1 & t1.wrapping_sub(1);
-    let t3 = t2 & t2.wrapping_sub(1);
-    if (t3 & t3.wrapping_sub(1)) == 0 {
-        let mut rem = mask;
-        let mut out = 0_u64;
-        while rem != 0 {
-            let k = rem.trailing_zeros() as usize;
-            rem &= rem - 1;
-            let c = seen[k];
-            if c[0] < min_u8 && c[1] < min_u8 && c[2] < min_u8 {
-                out |= 1_u64 << k;
-            }
-        }
-        return out;
-    }
-    let mut flags = [0_u8; 64];
-    let mut any = 0_u8;
-    for (flag, c) in flags.iter_mut().zip(seen) {
-        let d = u8::from(c[0].max(c[1]).max(c[2]) < min_u8);
-        *flag = d;
-        any |= d;
-    }
-    if any != 0 {
-        mask & pack_flags_64(&flags, 64)
-    } else {
-        0
-    }
-}
-
-/// Outlined slow path for rare non-red pixels that need `ShareBand` method calls
-/// (`emit_transition`, `extreme_uv_update_turning`, `extreme_uv_exact`, `AFTER_FALLING_COUNTERED`,
-/// or `share_pair_slow_one`), keeping [`share_pair_todo_nonred`] bounds-check-free and compact.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "outlined slow non-red handler keeps share_pair_todo_nonred zero-bounds-check"
-)]
-fn share_pair_todo_nonred_slow(
-    band: &mut ShareBand<'_>,
-    base: usize,
-    mut slow_mask: u64,
-    shown: &[[u8; 3]; 64],
-    seen: &[[u8; 3]; 64],
-    number: FrameNumber,
-    min_nz: usize,
-    uvd: &[[u64; 3]; 3],
-    fifth: bool,
-    bt709: bool,
-    flat_low: u8,
-    clamped_red_uv: &[u16; 256],
-    cache: &mut BeyondCache,
-    meta: &mut BlockMeta,
-) -> bool {
-    let mut any = false;
-    let red_prev_mask = band.red_block_prev(base >> 6);
-    while slow_mask != 0 {
-        let offset = slow_mask.trailing_zeros() as usize;
-        slow_mask &= slow_mask - 1;
-        let bit = 1_u64 << offset;
-        let i = base + offset;
-        let current = seen[offset];
-        let r = current[0];
-        let g = current[1];
-        let bl = current[2];
-        let ra = band.min_ratio[i];
-        let qa = ra & !SHARE_WAS_TURNING_BIT;
-        let mut handled_inline = false;
-        if (SHARE_EXTREME_UV_BIT..SHARE_BMR_UNINIT).contains(&qa)
-            && band.hot[i].phase != PHASE_AFTER_FALLING_COUNTERED
-        {
-            let was_red = ((red_prev_mask >> offset) & 1) != 0;
-            let (handled, em, _d) = share_pair_extreme_uv_exact(
-                band,
-                i,
-                number,
-                shown[offset],
-                current,
-                ra,
-                qa,
-                uvd,
-                was_red,
-            );
-            if handled {
-                any |= em;
-                handled_inline = true;
-            }
-        } else if band.hot[i].phase == PHASE_AFTER_FALLING_COUNTERED {
-            let prior = shown[offset];
-            let ext = band.cold[i].extreme;
-            let turn = band.hot[i].turning;
-            let s_r = u64::from(band.table[usize::from(r)]);
-            let s_o =
-                u64::from(band.table[usize::from(g)]) + u64::from(band.table[usize::from(bl)]);
-            let [er, eg, eb] = light_8(band.table, ext);
-            if s_r * (eg + eb) <= er * s_o {
-                if prior == turn {
-                    band.origins[i] = number - 1;
-                }
-                band.cold[i].extreme = current;
-                band.cold[i].extreme_frame = number;
-                band.hot[i].phase = PHASE_AFTER_FALLING;
-                if ra != SHARE_RATIO_SENTINEL {
-                    band.min_ratio[i] = SHARE_RATIO_SENTINEL;
-                }
-                handled_inline = true;
-            } else {
-                let [tr, tg, tb] = light_8(band.table, turn);
-                let turn_is_red = tr > 0 && tr >= 4 * (tg + tb);
-                let mut far_handled = !turn_is_red;
-                let mut fell = false;
-                if turn_is_red
-                    && fifth
-                    && bt709
-                    && band.table[255] < (1_u32 << 24)
-                    && let Some((far, _)) = bt709_fifth_fast_pair(band.table, turn, current)
-                {
-                    far_handled = true;
-                    fell = far;
-                }
-                if far_handled {
-                    if prior == ext {
-                        band.cold[i].extreme_frame = number - 1;
-                    }
-                    if prior == turn {
-                        band.origins[i] = number - 1;
-                    }
-                    if fell {
-                        band.cold[i].continuous_from = band.origins[i];
-                        band.cold[i].extreme = current;
-                        band.cold[i].extreme_frame = number;
-                        band.hot[i].phase = PHASE_AFTER_FALLING;
-                        band.emit_transition(i, Direction::Falling);
-                        any = true;
-                    } else if s_r * (tg + tb) >= tr * s_o {
-                        band.hot[i].turning = current;
-                        band.origins[i] = number;
-                    }
-                    if fell && ra != SHARE_RATIO_SENTINEL {
-                        band.min_ratio[i] = SHARE_RATIO_SENTINEL;
-                    }
-                    handled_inline = true;
-                }
-            }
-        }
-        if !handled_inline {
-            any |= share_pair_slow_one(
-                band,
-                i,
-                number,
-                shown[offset],
-                current,
-                false,
-                ra,
-                min_nz,
-                uvd,
-                fifth,
-                bt709,
-                flat_low,
-                clamped_red_uv,
-                cache,
-            );
-        }
-        let new_ra = band.min_ratio[i];
-        if new_ra != ra {
-            meta.update(ra, new_ra, bit);
-        }
-    }
-    any
-}
-
-/// Outlined handler for non-red changed pixels in a 64-pixel block that failed the fast idle
-/// ratio proof (`PHASE_DARK`, post-red `EXTREME_UV`, or genuine new turning minima).
-/// Pre-slices all 4 per-pixel band arrays to `&mut [T; 64]` once for zero per-pixel bounds checks,
-/// handles `EXTREME_UV` (including `was_red`, `q5 == 31`, turning updates, and batched `fall_w`
-/// emissions) in a single pass, and updates `meta` incrementally without 64-pixel rescans.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "outlined single-pass non-red handler keeps share_pair_with_tables compact and zero-bounds-check"
-)]
-fn share_pair_todo_nonred(
-    band: &mut ShareBand<'_>,
-    base: usize,
-    mut todo_mask: u64,
-    shown: &[[u8; 3]; 64],
-    seen: &[[u8; 3]; 64],
-    number: FrameNumber,
-    min_nz: usize,
-    min_u8: u8,
-    strict: u8,
-    lo32: &[u32; 256],
-    hi32: &[u32; 256],
-    uvd_bt709: &[[u64; 256]; 3],
-    safe_uv_gb: &[u8; 256],
-    uvd: &[[u64; 3]; 3],
-    fifth: bool,
-    bt709: bool,
-    flat_low: u8,
-    clamped_red_uv: &[u16; 256],
-    cache: &mut BeyondCache,
-    meta: &mut BlockMeta,
-) -> bool {
-    let mut fall_w = 0_u64;
-    let mut slow_mask = 0_u64;
-    let red_prev_mask = band.red_block_prev(base >> 6);
-    {
-        let table = band.table;
-        let mr_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let hot_blk: &mut [HotShare8; 64] = (&mut band.hot[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let orig_blk: &mut [FrameNumber; 64] = (&mut band.origins[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let cold_blk: &mut [ColdShare8; 64] = (&mut band.cold[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        while todo_mask != 0 {
-            let offset = todo_mask.trailing_zeros() as usize;
-            todo_mask &= todo_mask - 1;
-            let bit = 1_u64 << offset;
-            let current = seen[offset];
-            let r = current[0];
-            let g = current[1];
-            let bl = current[2];
-            let ra = mr_blk[offset];
-            let qa = ra & !SHARE_WAS_TURNING_BIT;
-            // 1. ALL dark pixels (already dark OR non-dark -> dark reset) handled inline.
-            if r < min_u8 && g < min_u8 && bl < min_u8 {
-                if hot_blk[offset].phase != PHASE_DARK {
-                    hot_blk[offset] = HotShare8::default();
-                    orig_blk[offset] = 0;
-                    cold_blk[offset] = ColdShare8 {
-                        continuous_from: number,
-                        ..ColdShare8::default()
-                    };
-                }
-                if ra != SHARE_DARK {
-                    mr_blk[offset] = SHARE_DARK;
-                    meta.update(ra, SHARE_DARK, bit);
-                }
-                continue;
-            }
-            // 2. Idle non-red phases (`qa < SHARE_EXTREME_UV_BIT`): zero-red, exact grey, or exact ratio.
-            if qa < SHARE_EXTREME_UV_BIT {
-                if r < min_u8 {
-                    hot_blk[offset].turning = current;
-                    orig_blk[offset] = number;
-                    hot_blk[offset].phase = (hot_blk[offset].phase & 8) | PHASE_BEFORE_ZERO_RED;
-                    if ra != SHARE_WAS_TURNING_BIT {
-                        mr_blk[offset] = SHARE_WAS_TURNING_BIT;
-                        meta.update(ra, SHARE_WAS_TURNING_BIT, bit);
-                    }
-                    continue;
-                }
-                if qa != 0 {
-                    // Hoist exact grey / Ofcom clamped-black (`qa == 2048`) ABOVE `table` loads.
-                    if qa == 2048
-                        && ((r == g && g == bl)
-                            || (min_u8 == 0 && r < strict && g < strict && bl < strict))
-                    {
-                        let t = hot_blk[offset].turning;
-                        if (t[0] == t[1] && t[1] == t[2])
-                            || (min_u8 == 0 && t[0] < strict && t[1] < strict && t[2] < strict)
-                        {
-                            hot_blk[offset].turning = current;
-                            orig_blk[offset] = number;
-                            let target = 2048 | SHARE_WAS_TURNING_BIT;
-                            if ra != target {
-                                mr_blk[offset] = target;
-                                meta.update(ra, target, bit);
-                            }
-                            continue;
-                        }
-                    }
-                    let s_r = u64::from(table[usize::from(r)]);
-                    let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);
-                    if (s_r << 12) > u64::from(qa) * s_o {
-                        if ra != qa {
-                            orig_blk[offset] = number - 1;
-                            mr_blk[offset] = qa;
-                            meta.update(ra, qa, bit);
-                        }
-                        continue;
-                    }
-                    let first_turning = hot_blk[offset].turning;
-                    if current == first_turning {
-                        orig_blk[offset] = number;
-                        let target = qa | SHARE_WAS_TURNING_BIT;
-                        if ra != target {
-                            mr_blk[offset] = target;
-                            meta.update(ra, target, bit);
-                        }
-                        continue;
-                    }
-                    let [tr, tg, tb] = light_8(table, first_turning);
-                    if s_r * (tg + tb) <= tr * s_o {
-                        hot_blk[offset].turning = current;
-                        orig_blk[offset] = number;
-                        let q_base = if r == g && g == bl {
-                            2048
-                        } else {
-                            ratio_upper_bound_4096(s_r, s_o)
-                        };
-                        let q_new = if q_base < SHARE_EXTREME_UV_BIT {
-                            q_base | SHARE_WAS_TURNING_BIT
-                        } else {
-                            SHARE_RATIO_SENTINEL
-                        };
-                        if ra != q_new {
-                            mr_blk[offset] = q_new;
-                            meta.update(ra, q_new, bit);
-                        }
-                    } else {
-                        if shown[offset] == first_turning {
-                            orig_blk[offset] = number - 1;
-                        }
-                        if ra != qa {
-                            mr_blk[offset] = qa;
-                            meta.update(ra, qa, bit);
-                        }
-                    }
-                    continue;
-                }
-            } else if qa < SHARE_BMR_UNINIT {
-                // 3. Single-pass post-red `EXTREME_UV` handler using branchless packed 21-bit
-                // `(u, v, d)` LUTs (hoisting `bt709_safe_16` out of the hot path and resolving
-                // ambiguous `None` inline via `bt709_fifth_fast_pair` to bypass `slow_mask`).
-                if bt709 {
-                    let was_red = ((red_prev_mask >> offset) & 1) != 0;
-                    let uv_bits = qa & 0x01FF;
-                    let uv_excl = safe_uv_gb[usize::from(r)];
-                    let (mut uv_res, mut safe_opt) = if g < uv_excl && bl < uv_excl {
-                        (Some(true), Some(true))
-                    } else {
-                        (
-                            fast_uv_packed_bt709_check(uvd_bt709, qa, table, current),
-                            None,
-                        )
-                    };
-                    if uv_res.is_none() {
-                        let cur_gt_gb = r > g && r > bl;
-                        let s = cur_gt_gb
-                            && bt709_safe_16(
-                                lo32[usize::from(r)],
-                                hi32[usize::from(g)],
-                                hi32[usize::from(bl)],
-                                true,
-                            );
-                        safe_opt = Some(s);
-                        if s {
-                            uv_res = Some(true);
-                        } else if fifth && table[255] < (1_u32 << 24) {
-                            let red_ref = if hot_blk[offset].phase == PHASE_AFTER_FALLING_COUNTERED
-                            {
-                                hot_blk[offset].turning
-                            } else {
-                                cold_blk[offset].extreme
-                            };
-                            if let Some((far, _)) = bt709_fifth_fast_pair(table, red_ref, current) {
-                                uv_res = Some(!far);
-                            }
-                        }
-                    }
-                    match uv_res {
-                        Some(true) => {
-                            let q5 = usize::from((qa >> 9) & 0x1F);
-                            #[expect(
-                                clippy::needless_bitwise_bool,
-                                reason = "collapse 4 short-circuit branches in EXTREME_UV fast-skip into 1 branch"
-                            )]
-                            let fast_noop = (r >= min_u8)
-                                & !was_red
-                                & (q5 < 31)
-                                & ((q5 == 0)
-                                    | ((lo32[usize::from(r)] << 6)
-                                        > u32::from(Q5_THRESH[q5])
-                                            * (hi32[usize::from(g)] + hi32[usize::from(bl)])));
-                            if fast_noop {
-                                if ra != qa {
-                                    orig_blk[offset] = number - 1;
-                                    mr_blk[offset] = qa;
-                                }
-                                continue;
-                            }
-                            let h = hot_blk[offset];
-                            let base_p = h.phase & PHASE_VALUE_MASK;
-                            if base_p == PHASE_AFTER_FALLING_COUNTERED {
-                                if was_red && shown[offset] == h.turning {
-                                    orig_blk[offset] = number - 1;
-                                }
-                                let [er, eg, eb] = light_8(table, cold_blk[offset].extreme);
-                                let sr = u64::from(table[usize::from(r)]);
-                                let ob = u64::from(table[usize::from(g)])
-                                    + u64::from(table[usize::from(bl)]);
-                                if sr * (eg + eb) <= er * ob {
-                                    cold_blk[offset].extreme = current;
-                                    cold_blk[offset].extreme_frame = number;
-                                    hot_blk[offset].phase = PHASE_AFTER_FALLING;
-                                    mr_blk[offset] = SHARE_RATIO_SENTINEL;
-                                }
-                                continue;
-                            }
-                            if was_red && shown[offset] == cold_blk[offset].extreme {
-                                cold_blk[offset].extreme_frame = number - 1;
-                            }
-                            let safe = safe_opt.unwrap_or_else(|| {
-                                r > g
-                                    && r > bl
-                                    && bt709_safe_16(
-                                        lo32[usize::from(r)],
-                                        hi32[usize::from(g)],
-                                        hi32[usize::from(bl)],
-                                        true,
-                                    )
-                            });
-                            let safe_bit = if safe { PHASE_TURNING_SAFE_RED_BIT } else { 0 };
-                            if base_p == PHASE_AFTER_RISING {
-                                hot_blk[offset].turning = current;
-                                orig_blk[offset] = number;
-                                hot_blk[offset].phase = PHASE_AFTER_RISING_COUNTERED | safe_bit;
-                                let new_q5 = encode_q5(hot_blk[offset], table);
-                                let wt = if new_q5 < 31 {
-                                    SHARE_WAS_TURNING_BIT
-                                } else {
-                                    0
-                                };
-                                mr_blk[offset] =
-                                    SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
-                            } else if current == h.turning {
-                                hot_blk[offset].phase = base_p | safe_bit;
-                                orig_blk[offset] = number;
-                                if q5 < 31 && ra == qa {
-                                    mr_blk[offset] = qa | SHARE_WAS_TURNING_BIT;
-                                }
-                            } else {
-                                let [tr, tg, tb] = light_8(table, h.turning);
-                                let sr = u64::from(table[usize::from(r)]);
-                                let ob = u64::from(table[usize::from(g)])
-                                    + u64::from(table[usize::from(bl)]);
-                                if sr * (tg + tb) <= tr * ob {
-                                    hot_blk[offset].turning = current;
-                                    hot_blk[offset].phase = base_p | safe_bit;
-                                    orig_blk[offset] = number;
-                                    let new_q5 = encode_q5(hot_blk[offset], table);
-                                    let wt = if new_q5 < 31 {
-                                        SHARE_WAS_TURNING_BIT
-                                    } else {
-                                        0
-                                    };
-                                    mr_blk[offset] =
-                                        SHARE_EXTREME_UV_BIT | (new_q5 << 9) | uv_bits | wt;
-                                } else {
-                                    if shown[offset] == h.turning {
-                                        orig_blk[offset] = number - 1;
-                                    }
-                                    if ra != qa {
-                                        mr_blk[offset] = qa;
-                                    }
-                                }
-                            }
-                            continue;
-                        }
-                        Some(false) => {
-                            let cold = &mut cold_blk[offset];
-                            if hot_blk[offset].phase == PHASE_AFTER_FALLING_COUNTERED {
-                                let [er, eg, eb] = light_8(table, cold.extreme);
-                                let sr = u64::from(table[usize::from(r)]);
-                                let ob = u64::from(table[usize::from(g)])
-                                    + u64::from(table[usize::from(bl)]);
-                                if was_red && shown[offset] == hot_blk[offset].turning {
-                                    orig_blk[offset] = number - 1;
-                                }
-                                if sr * (eg + eb) <= er * ob {
-                                    cold.extreme = current;
-                                    cold.extreme_frame = number;
-                                    hot_blk[offset].phase = PHASE_AFTER_FALLING;
-                                    mr_blk[offset] = SHARE_RATIO_SENTINEL;
-                                } else {
-                                    cold.continuous_from = orig_blk[offset];
-                                    cold.extreme = current;
-                                    cold.extreme_frame = number;
-                                    hot_blk[offset].phase = PHASE_AFTER_FALLING;
-                                    fall_w |= bit;
-                                    mr_blk[offset] = SHARE_RATIO_SENTINEL;
-                                }
-                                continue;
-                            }
-                            if was_red && shown[offset] == cold.extreme {
-                                cold.extreme_frame = number - 1;
-                            }
-                            hot_blk[offset].turning = cold.extreme;
-                            orig_blk[offset] = cold.extreme_frame;
-                            cold.extreme = current;
-                            cold.extreme_frame = number;
-                            hot_blk[offset].phase = PHASE_AFTER_FALLING;
-                            fall_w |= bit;
-                            mr_blk[offset] = SHARE_RATIO_SENTINEL;
-                            continue;
-                        }
-                        None => {}
-                    }
-                }
-            } else if qa == SHARE_DARK {
-                // 4a. `PHASE_DARK` -> non-dark wake-up when `shown` was dark.
-                let prev = shown[offset];
-                if prev[0] < min_u8 && prev[1] < min_u8 && prev[2] < min_u8 {
-                    hot_blk[offset].turning = current;
-                    orig_blk[offset] = number;
-                    cold_blk[offset].extreme = current;
-                    cold_blk[offset].extreme_frame = number;
-                    cold_blk[offset].continuous_from = number - 1;
-                    let new_ra = if r < min_u8 {
-                        hot_blk[offset].phase = PHASE_BEFORE_ZERO_RED;
-                        SHARE_WAS_TURNING_BIT
-                    } else {
-                        hot_blk[offset].phase = PHASE_BEFORE_NOT_RED;
-                        let q_base = if r == g && g == bl {
-                            2048
-                        } else {
-                            let s_r = u64::from(table[usize::from(r)]);
-                            let s_o = u64::from(table[usize::from(g)])
-                                + u64::from(table[usize::from(bl)]);
-                            ratio_upper_bound_4096(s_r, s_o)
-                        };
-                        if q_base < SHARE_EXTREME_UV_BIT {
-                            q_base | SHARE_WAS_TURNING_BIT
-                        } else {
-                            SHARE_RATIO_SENTINEL
-                        }
-                    };
-                    mr_blk[offset] = new_ra;
-                    meta.update(ra, new_ra, bit);
-                    continue;
-                }
-            } else if qa == SHARE_RATIO_SENTINEL && hot_blk[offset].phase == PHASE_AFTER_FALLING {
-                // 4b. Inline `PHASE_AFTER_FALLING` folding on subsequent non-red frame.
-                let turn = cold_blk[offset].extreme;
-                hot_blk[offset].turning = turn;
-                orig_blk[offset] = cold_blk[offset].extreme_frame;
-                let new_ra = if turn[0] < min_u8 {
-                    hot_blk[offset].phase = PHASE_FOLDED_FALL_BIT | PHASE_BEFORE_ZERO_RED;
-                    if r < min_u8 {
-                        hot_blk[offset].turning = current;
-                        orig_blk[offset] = number;
-                        SHARE_WAS_TURNING_BIT
-                    } else {
-                        if shown[offset] == turn {
-                            orig_blk[offset] = number - 1;
-                        }
-                        0
-                    }
-                } else if r < min_u8 {
-                    hot_blk[offset].turning = current;
-                    orig_blk[offset] = number;
-                    hot_blk[offset].phase = PHASE_FOLDED_FALL_BIT | PHASE_BEFORE_ZERO_RED;
-                    SHARE_WAS_TURNING_BIT
-                } else {
-                    hot_blk[offset].phase = PHASE_FOLDED_FALL_BIT | PHASE_BEFORE_NOT_RED;
-                    let s_r = u64::from(table[usize::from(r)]);
-                    let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);
-                    let [tr, tg, tb] = light_8(table, turn);
-                    let to = tg + tb;
-                    if s_r * to <= tr * s_o {
-                        hot_blk[offset].turning = current;
-                        orig_blk[offset] = number;
-                        let q_base = if r == g && g == bl {
-                            2048
-                        } else {
-                            ratio_upper_bound_4096(s_r, s_o)
-                        };
-                        if q_base < SHARE_EXTREME_UV_BIT {
-                            q_base | SHARE_WAS_TURNING_BIT
-                        } else {
-                            SHARE_RATIO_SENTINEL
-                        }
-                    } else {
-                        if shown[offset] == turn {
-                            orig_blk[offset] = number - 1;
-                        }
-                        if turn[0] == turn[1] && turn[1] == turn[2] {
-                            2048
-                        } else {
-                            ratio_upper_bound_4096(tr, to)
-                        }
-                    }
-                };
-                mr_blk[offset] = new_ra;
-                meta.update(ra, new_ra, bit);
-                continue;
-            }
-            slow_mask |= bit;
-        }
-    }
-    let mut any = false;
-    if fall_w != 0 {
-        any = true;
-        if let Some(fall) = band.fall.as_deref_mut() {
-            fall[base >> 6] |= fall_w;
-        } else {
-            let mut m = fall_w;
-            while m != 0 {
-                let k = m.trailing_zeros() as usize;
-                m &= m - 1;
-                band.transitions[base + k] = Some(Direction::Falling);
-            }
-        }
-    }
-    if slow_mask != 0 {
-        any |= share_pair_todo_nonred_slow(
-            band,
-            base,
-            slow_mask,
-            shown,
-            seen,
-            number,
-            min_nz,
-            uvd,
-            fifth,
-            bt709,
-            flat_low,
-            clamped_red_uv,
-            cache,
-            meta,
-        );
-    }
-    any
-}
-
-/// Outlined red-only handler for a single detector (`red_a` or `red_b`) replacing the dual
-/// `share_pair_block_general`, so `b` stays on its 1-LUT fast path for all `red_a && !red_b` pixels.
-/// Updates `meta` incrementally without 64-pixel rescans on `try_red_jitter_fast`.
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "outlined single-detector saturated-red handler keeps share_pair_with_tables lean"
-)]
-fn share_pair_red_one(
-    band: &mut ShareBand<'_>,
-    base: usize,
-    mut red_mask: u64,
-    shown: &[[u8; 3]; 64],
-    seen: &[[u8; 3]; 64],
-    number: FrameNumber,
-    min_nz: usize,
-    min_u8: u8,
-    uvd: &[[u64; 3]; 3],
-    fifth: bool,
-    bt709: bool,
-    flat_low: u8,
-    clamped_red_uv: &[u16; 256],
-    q_far_excl: &[u16; 256],
-    cache: &mut BeyondCache,
-    meta: &mut BlockMeta,
-) -> bool {
-    let mut any = false;
-    let mut rise_w = 0_u64;
-    let mut slow_mask = 0_u64;
-    {
-        let hot_blk: &mut [HotShare8; 64] = (&mut band.hot[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let cold_blk: &mut [ColdShare8; 64] = (&mut band.cold[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let orig_blk: &mut [FrameNumber; 64] = (&mut band.origins[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let mr_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let table = band.table;
-        while red_mask != 0 {
-            let offset = red_mask.trailing_zeros() as usize;
-            red_mask &= red_mask - 1;
-            let old_ra = mr_blk[offset];
-            let (handled, _d, em) = try_red_jitter_fast(
-                &mut hot_blk[offset],
-                &mut cold_blk[offset],
-                &mut orig_blk[offset],
-                &mut mr_blk[offset],
-                table,
-                number,
-                shown[offset],
-                seen[offset],
-                min_u8,
-                flat_low,
-                clamped_red_uv,
-                q_far_excl,
-                fifth,
-                bt709,
-            );
-            if handled {
-                let new_ra = mr_blk[offset];
-                if new_ra != old_ra {
-                    meta.update(old_ra, new_ra, 1_u64 << offset);
-                }
-                if em {
-                    rise_w |= 1_u64 << offset;
-                }
-            } else {
-                slow_mask |= 1_u64 << offset;
-            }
-        }
-    }
-    if rise_w != 0 {
-        any = true;
-        if let Some(rise) = band.rise.as_deref_mut() {
-            rise[base >> 6] |= rise_w;
-        } else {
-            let mut m = rise_w;
-            while m != 0 {
-                let k = m.trailing_zeros() as usize;
-                m &= m - 1;
-                band.transitions[base + k] = Some(Direction::Rising);
-            }
-        }
-    }
-    if slow_mask != 0 {
-        meta.full_rescan = true;
-        meta.changed = true;
-        while slow_mask != 0 {
-            let offset = slow_mask.trailing_zeros() as usize;
-            slow_mask &= slow_mask - 1;
-            let i = base + offset;
-            let ra = band.min_ratio[i];
-            any |= share_pair_slow_one(
-                band,
-                i,
-                number,
-                shown[offset],
-                seen[offset],
-                true,
-                ra,
-                min_nz,
-                uvd,
-                fifth,
-                bt709,
-                flat_low,
-                clamped_red_uv,
-                cache,
-            );
-        }
-    }
-    any
-}
-
-#[inline(never)]
-#[expect(
-    clippy::needless_bitwise_bool,
-    reason = "branchless bitwise logic preserves SSE2 auto-vectorization"
-)]
-fn eval_safe_gb(seen64: &[[u8; 3]; 64], mask: u64, min_r: u8, safe_gb: &[u8; 256]) -> u64 {
-    let mut kept = 0_u64;
-    for q in 0..4 {
-        let shift = q * 16;
-        let qm = ((mask >> shift) & 0xFFFF) as u32;
-        if qm == 0 {
-            continue;
-        }
-        let base = shift;
-        if qm.count_ones() <= 6 {
-            let mut rem = qm;
-            let mut q_kept = 0_u32;
-            while rem != 0 {
-                let off = rem.trailing_zeros() as usize;
-                rem &= rem - 1;
-                let cur = seen64[base + off];
-                let r = cur[0];
-                let lim = safe_gb[usize::from(r)];
-                if !((r >= min_r) & (cur[1] <= lim) & (cur[2] <= lim)) {
-                    q_kept |= 1_u32 << off;
-                }
-            }
-            kept |= u64::from(q_kept) << shift;
-        } else {
-            let mut q_fail = 0_u32;
-            for off in 0..16 {
-                let cur = seen64[base + off];
-                let r = cur[0];
-                let lim = safe_gb[usize::from(r)];
-                q_fail |= u32::from(!((r >= min_r) & (cur[1] <= lim) & (cur[2] <= lim))) << off;
-            }
-            kept |= u64::from(q_fail & qm) << shift;
-        }
-    }
-    kept
-}
-
-#[inline(never)]
-fn eval_min_r_only(seen64: &[[u8; 3]; 64], mask: u64, min_r: u8) -> u64 {
-    if min_r == 0 {
-        return 0;
-    }
-    if is_dense_u64(mask) {
-        let mut out = 0_u64;
-        for (k, &[r, _, _]) in seen64.iter().enumerate() {
-            out |= u64::from(r < min_r) << k;
-        }
-        mask & out
-    } else {
-        let mut rem = mask;
-        let mut kept = 0_u64;
-        while rem != 0 {
-            let k = rem.trailing_zeros() as usize;
-            rem &= rem - 1;
-            if seen64[k][0] < min_r {
-                kept |= 1_u64 << k;
-            }
-        }
-        kept
-    }
 }
 
 #[inline(never)]
@@ -6403,449 +5599,14 @@ fn clear_was_turning_block(
     }
 }
 
-/// Single-detector non-red 4-wide `u32` SSE2 ratio filter. On dark/shadow blocks
-/// (`max(r,g,b) < dark_exact_limit`), uses exact unshifted `(band.table, band.table)` with zero
-/// quantization false positives while keeping identical 4-wide `u32` SSE2 vectorization.
-/// Returns `todo_mask` (`bmr_q`/`dm`/`um` are invariant under `WAS_TURNING` clears).
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    clippy::needless_bitwise_bool,
-    reason = "single-detector 4-wide SSE2 ratio filter uses branchless bitwise logic to preserve auto-vectorization"
-)]
-fn filter_nonred_one(
-    band: &mut ShareBand<'_>,
-    base: usize,
-    seen64: &[[u8; 3]; 64],
-    mut mask: u64,
-    min_u8: u8,
-    strict: u8,
-    lo32: &[u32; 256],
-    hi32: &[u32; 256],
-    dark_exact_limit: u16,
-    max_rgb_opt: Option<u8>,
-    number: FrameNumber,
-) -> u64 {
-    if is_dense_u64(mask) {
-        let max_rgb = max_rgb_opt.unwrap_or_else(|| {
-            let mut m = 0_u8;
-            for &c in seen64.as_flattened() {
-                m = m.max(c);
-            }
-            m
-        });
-        let (lo_use, hi_use) = if u16::from(max_rgb) < dark_exact_limit {
-            (band.table, band.table)
-        } else {
-            (lo32, hi32)
-        };
-        let r64: &[u16; 64] = band.min_ratio[base..base + 64]
-            .try_into()
-            .expect("64-pixel block");
-        let mut todo = [0_u8; 64];
-        let mut wt = [0_u8; 64];
-        let mut any_todo = 0_u8;
-        let mut any_wt = 0_u8;
-        for k in 0..64 {
-            let cur = seen64[k];
-            let r = cur[0];
-            let g = cur[1];
-            let bl = cur[2];
-            let raw = r64[k];
-            let q = raw & !SHARE_WAS_TURNING_BIT;
-            let q_mul = u32::from(q & 0x3FFF);
-            let sr = lo_use[usize::from(r)];
-            let o = hi_use[usize::from(g)] + hi_use[usize::from(bl)];
-            let cur_ge_gb = (r >= g) & (r >= bl);
-            let cur_gt_gb = cur_ge_gb & ((r > g) | (r > bl));
-            let thresh = 2048 + u16::from(cur_gt_gb & (r >= strict));
-            let ok = (q < SHARE_EXTREME_UV_BIT)
-                & ((((q == 0) | (cur_ge_gb & (q < thresh))) & (r >= min_u8))
-                    | ((sr << 12) > q_mul * o));
-            let n = u8::from(!ok);
-            let w = u8::from(ok & (raw >= SHARE_WAS_TURNING_BIT));
-            todo[k] = n;
-            wt[k] = w;
-            any_todo |= n;
-            any_wt |= w;
-        }
-        if any_wt != 0 {
-            let mut clr = mask & pack_flags_64(&wt, 64);
-            if clr != 0 {
-                let mr_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                let orig_blk: &mut [FrameNumber; 64] = (&mut band.origins[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                while clr != 0 {
-                    let k = clr.trailing_zeros() as usize;
-                    clr &= clr - 1;
-                    orig_blk[k] = number - 1;
-                    mr_blk[k] &= !SHARE_WAS_TURNING_BIT;
-                }
-            }
-        }
-        if any_todo != 0 {
-            mask & pack_flags_64(&todo, 64)
-        } else {
-            0
-        }
-    } else {
-        let r_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let orig: &mut [FrameNumber; 64] = (&mut band.origins[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let mut m = 0_u64;
-        while mask != 0 {
-            let offset = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            let cur = seen64[offset];
-            let r = cur[0];
-            let g = cur[1];
-            let bl = cur[2];
-            let raw = r_blk[offset];
-            let q = raw & !SHARE_WAS_TURNING_BIT;
-            let cur_ge_gb = r >= g && r >= bl;
-            let cur_gt_gb = cur_ge_gb && (r > g || r > bl);
-            let thresh = 2048 + u16::from(cur_gt_gb && r >= strict);
-            let mut ok = r >= min_u8 && (q == 0 || (cur_ge_gb && q < thresh));
-            if !ok && q != 0 && q < SHARE_EXTREME_UV_BIT && !(q == 2048 && r == g && g == bl) {
-                let s_r = u64::from(band.table[usize::from(r)]);
-                let s_o =
-                    u64::from(band.table[usize::from(g)]) + u64::from(band.table[usize::from(bl)]);
-                ok = (s_r << 12) > u64::from(q) * s_o;
-            }
-            if ok {
-                if raw != q {
-                    orig[offset] = number - 1;
-                    r_blk[offset] = q;
-                }
-            } else {
-                m |= 1_u64 << offset;
-            }
-        }
-        m
-    }
-}
-
-/// Fused dual-detector 16-bit ratio filter sharing a single `seen64` de-interleave and 3 packed
-/// LUT loads (`lo16`/`hi16`, or exact unshifted `dark16` when `max_rgb < dark16_limit`) across
-/// both `a` and `b`. Returns `(todo_a, todo_b)` (`bmr_q`/`dm`/`um` are invariant under
-/// `WAS_TURNING` clears).
-#[inline(never)]
-#[expect(
-    clippy::too_many_arguments,
-    clippy::too_many_lines,
-    clippy::similar_names,
-    clippy::needless_bitwise_bool,
-    reason = "fused dual-detector ratio filter uses branchless bitwise logic to preserve SSE2 auto-vectorization"
-)]
-fn filter_nonred_both(
-    a: &mut ShareBand<'_>,
-    b: &mut ShareBand<'_>,
-    base: usize,
-    seen64: &[[u8; 3]; 64],
-    rem_a: u64,
-    rem_b: u64,
-    min_a_u8: u8,
-    min_b_u8: u8,
-    strict_a: u8,
-    strict_b: u8,
-    tables: &SharePairTables,
-    max_rgb_opt: Option<u8>,
-    number: FrameNumber,
-) -> (u64, u64) {
-    let mut ma = 0_u64;
-    let mut mb = 0_u64;
-    let mut nr_mask = rem_a | rem_b;
-    if is_dense_u64(nr_mask) {
-        let max_rgb = max_rgb_opt.unwrap_or_else(|| {
-            let mut m = 0_u8;
-            for &c in seen64.as_flattened() {
-                m = m.max(c);
-            }
-            m
-        });
-        let (lo_use, hi_use) = if u16::from(max_rgb) < tables.dark16_limit {
-            (&tables.dark16, &tables.dark16)
-        } else {
-            (&tables.lo16, &tables.hi16)
-        };
-        let ra64: &[u16; 64] = a.min_ratio[base..base + 64]
-            .try_into()
-            .expect("64-pixel block");
-        let rb64: &[u16; 64] = b.min_ratio[base..base + 64]
-            .try_into()
-            .expect("64-pixel block");
-        let mut todo_a = [0_u8; 64];
-        let mut todo_b = [0_u8; 64];
-        let mut wt_a = [0_u8; 64];
-        let mut wt_b = [0_u8; 64];
-        let mut any_a_todo = 0_u8;
-        let mut any_b_todo = 0_u8;
-        let mut any_a_wt = 0_u8;
-        let mut any_b_wt = 0_u8;
-        for k in 0..64 {
-            let cur = seen64[k];
-            let r = cur[0];
-            let g = cur[1];
-            let bl = cur[2];
-            let cr = lo_use[usize::from(r)];
-            let cg = hi_use[usize::from(g)];
-            let cb = hi_use[usize::from(bl)];
-            let ra = ra64[k];
-            let rb = rb64[k];
-            let qa = ra & !SHARE_WAS_TURNING_BIT;
-            let qb = rb & !SHARE_WAS_TURNING_BIT;
-            let qma = u32::from(qa & 0x3FFF);
-            let qmb = u32::from(qb & 0x3FFF);
-            let sra16 = cr & 0xffff;
-            let oa16 = (cg & 0xffff) + (cb & 0xffff);
-            let srb16 = cr >> 16;
-            let ob16 = (cg >> 16) + (cb >> 16);
-            let cur_ge_gb = (r >= g) & (r >= bl);
-            let cur_gt_gb = cur_ge_gb & ((r > g) | (r > bl));
-            let thresh_a = 2048 + u16::from(cur_gt_gb & (r >= strict_a));
-            let thresh_b = 2048 + u16::from(cur_gt_gb & (r >= strict_b));
-            let ok_a = (qa < SHARE_EXTREME_UV_BIT)
-                & ((((qa == 0) | (cur_ge_gb & (qa < thresh_a))) & (r >= min_a_u8))
-                    | ((sra16 << 12) > qma * oa16));
-            let ok_b = (qb < SHARE_EXTREME_UV_BIT)
-                & ((((qb == 0) | (cur_ge_gb & (qb < thresh_b))) & (r >= min_b_u8))
-                    | ((srb16 << 12) > qmb * ob16));
-            let na = u8::from(!ok_a);
-            let nb = u8::from(!ok_b);
-            let wa = u8::from(ok_a & (ra >= SHARE_WAS_TURNING_BIT));
-            let wb = u8::from(ok_b & (rb >= SHARE_WAS_TURNING_BIT));
-            todo_a[k] = na;
-            todo_b[k] = nb;
-            wt_a[k] = wa;
-            wt_b[k] = wb;
-            any_a_todo |= na;
-            any_b_todo |= nb;
-            any_a_wt |= wa;
-            any_b_wt |= wb;
-        }
-        if any_a_wt != 0 {
-            let mut clr = rem_a & pack_flags_64(&wt_a, 64);
-            if clr != 0 {
-                let mr_blk: &mut [u16; 64] = (&mut a.min_ratio[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                let orig_blk: &mut [FrameNumber; 64] = (&mut a.origins[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                while clr != 0 {
-                    let k = clr.trailing_zeros() as usize;
-                    clr &= clr - 1;
-                    orig_blk[k] = number - 1;
-                    mr_blk[k] &= !SHARE_WAS_TURNING_BIT;
-                }
-            }
-        }
-        if any_b_wt != 0 {
-            let mut clr = rem_b & pack_flags_64(&wt_b, 64);
-            if clr != 0 {
-                let mr_blk: &mut [u16; 64] = (&mut b.min_ratio[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                let orig_blk: &mut [FrameNumber; 64] = (&mut b.origins[base..base + 64])
-                    .try_into()
-                    .expect("64-pixel block");
-                while clr != 0 {
-                    let k = clr.trailing_zeros() as usize;
-                    clr &= clr - 1;
-                    orig_blk[k] = number - 1;
-                    mr_blk[k] &= !SHARE_WAS_TURNING_BIT;
-                }
-            }
-        }
-        if any_a_todo != 0 {
-            ma = rem_a & pack_flags_64(&todo_a, 64);
-        }
-        if any_b_todo != 0 {
-            mb = rem_b & pack_flags_64(&todo_b, 64);
-        }
-    } else {
-        let ra_blk: &mut [u16; 64] = (&mut a.min_ratio[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let rb_blk: &mut [u16; 64] = (&mut b.min_ratio[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let orig_a: &mut [FrameNumber; 64] = (&mut a.origins[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        let orig_b: &mut [FrameNumber; 64] = (&mut b.origins[base..base + 64])
-            .try_into()
-            .expect("64-pixel block");
-        while nr_mask != 0 {
-            let offset = nr_mask.trailing_zeros() as usize;
-            nr_mask &= nr_mask - 1;
-            let bit = 1_u64 << offset;
-            let need_a = (rem_a & bit) != 0;
-            let need_b = (rem_b & bit) != 0;
-            let current = seen64[offset];
-            let r = current[0];
-            let g = current[1];
-            let bl = current[2];
-            let ra = ra_blk[offset];
-            let rb = rb_blk[offset];
-            let qa = ra & !SHARE_WAS_TURNING_BIT;
-            let qb = rb & !SHARE_WAS_TURNING_BIT;
-            let cur_ge_gb = r >= g && r >= bl;
-            let cur_gt_gb = cur_ge_gb && (r > g || r > bl);
-            let is_grey = r == g && g == bl;
-            let thresh_a = 2048 + u16::from(cur_gt_gb && r >= strict_a);
-            let thresh_b = 2048 + u16::from(cur_gt_gb && r >= strict_b);
-            let mut ok_a = !need_a || (r >= min_a_u8 && (qa == 0 || (cur_ge_gb && qa < thresh_a)));
-            let mut ok_b = !need_b || (r >= min_b_u8 && (qb == 0 || (cur_ge_gb && qb < thresh_b)));
-            if !ok_a && qa != 0 && qa < SHARE_EXTREME_UV_BIT && !(qa == 2048 && is_grey) {
-                let s_r = u64::from(a.table[usize::from(r)]);
-                let s_o = u64::from(a.table[usize::from(g)]) + u64::from(a.table[usize::from(bl)]);
-                ok_a = (s_r << 12) > u64::from(qa) * s_o;
-            }
-            if !ok_b && qb != 0 && qb < SHARE_EXTREME_UV_BIT && !(qb == 2048 && is_grey) {
-                let s_r = u64::from(b.table[usize::from(r)]);
-                let s_o = u64::from(b.table[usize::from(g)]) + u64::from(b.table[usize::from(bl)]);
-                ok_b = (s_r << 12) > u64::from(qb) * s_o;
-            }
-            if need_a {
-                if ok_a {
-                    if ra != qa {
-                        orig_a[offset] = number - 1;
-                        ra_blk[offset] = qa;
-                    }
-                } else {
-                    ma |= bit;
-                }
-            }
-            if need_b {
-                if ok_b {
-                    if rb != qb {
-                        orig_b[offset] = number - 1;
-                        rb_blk[offset] = qb;
-                    }
-                } else {
-                    mb |= bit;
-                }
-            }
-        }
-    }
-    (ma, mb)
-}
-
 #[cold]
 #[inline(never)]
 #[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    clippy::many_single_char_names,
-    reason = "outlined short-block tail keeps share_pair_with_tables inside L1I"
-)]
-fn share_pair_short_block(
-    number: FrameNumber,
-    block: usize,
-    base: usize,
-    mut rem: u64,
-    shown: &[[u8; 3]],
-    seen: &[[u8; 3]],
-    a: &mut ShareBand<'_>,
-    b: &mut ShareBand<'_>,
-    tables: &SharePairTables,
-    uvd_a: &[[u64; 3]; 3],
-    uvd_b: &[[u64; 3]; 3],
-    fifth_a: bool,
-    fifth_b: bool,
-    bt709_a: bool,
-    bt709_b: bool,
-    cache_a: &mut BeyondCache,
-    cache_b: &mut BeyondCache,
-) -> (bool, bool) {
-    let mut any_a = false;
-    let mut any_b = false;
-    let no_red_a = a.no_red_now;
-    let no_red_b = b.no_red_now;
-    let len = seen.len();
-    while rem != 0 {
-        let offset = rem.trailing_zeros() as usize;
-        rem &= rem - 1;
-        let i = base + offset;
-        let current = seen[offset];
-        let ra = a.min_ratio[i];
-        let rb = b.min_ratio[i];
-        any_a |= share_pair_slow_one(
-            a,
-            i,
-            number,
-            shown[offset],
-            current,
-            !no_red_a && a.is_red_now(i),
-            ra,
-            tables.min_a,
-            uvd_a,
-            fifth_a,
-            bt709_a,
-            tables.flat_low_a,
-            &tables.clamped_red_uv_a,
-            cache_a,
-        );
-        any_b |= share_pair_slow_one(
-            b,
-            i,
-            number,
-            shown[offset],
-            current,
-            !no_red_b && b.is_red_now(i),
-            rb,
-            tables.min_b,
-            uvd_b,
-            fifth_b,
-            bt709_b,
-            tables.flat_low_b,
-            &tables.clamped_red_uv_b,
-            cache_b,
-        );
-    }
-    if let (Some(bmr), Some(dm), Some(um)) = (
-        a.block_max_ratio.as_deref_mut(),
-        a.block_dark_mask.as_deref_mut(),
-        a.block_uv_mask.as_deref_mut(),
-    ) {
-        let (m, d, u) = compute_block_ratio_summary(&a.min_ratio[base..base + len]);
-        bmr[block] = m;
-        dm[block] = d;
-        um[block] = u;
-    }
-    if let (Some(bmr), Some(dm), Some(um)) = (
-        b.block_max_ratio.as_deref_mut(),
-        b.block_dark_mask.as_deref_mut(),
-        b.block_uv_mask.as_deref_mut(),
-    ) {
-        let (m, d, u) = compute_block_ratio_summary(&b.min_ratio[base..base + len]);
-        bmr[block] = m;
-        dm[block] = d;
-        um[block] = u;
-    }
-    (any_a, any_b)
-}
-
-/// Like [`share_pair`], reusing precomputed [`SharePairTables`] and persistent [`BeyondCache`]s
-/// across tiles and frames.
-#[expect(
     clippy::too_many_lines,
     clippy::too_many_arguments,
-    clippy::many_single_char_names,
-    clippy::similar_names,
-    reason = "paired two-table red share fast path with unchanged-block and monotone-ratio pruning"
+    reason = "outlined non-SDR slow-tables fallback keeps share_pair_with_tables_soa inside L1I"
 )]
-pub(crate) fn share_pair_with_tables(
+fn share_pair_slow_tables(
     number: FrameNumber,
     before: &[[u8; 3]],
     now: &[[u8; 3]],
@@ -6860,485 +5621,6 @@ pub(crate) fn share_pair_with_tables(
     let uvd_b = b.photometer.uvd_matrix();
     let fifth_a = a.distance.numerator == 1 && a.distance.denominator == 5;
     let fifth_b = b.distance.numerator == 1 && b.distance.denominator == 5;
-    if !tables.fast_16 {
-        return share_pair_slow_tables(
-            number,
-            before,
-            now,
-            changed_mask,
-            a,
-            b,
-            tables,
-            uvd_a,
-            uvd_b,
-            fifth_a,
-            fifth_b,
-            cache_a,
-            cache_b,
-        );
-    }
-    let min_a = tables.min_a;
-    let min_b = tables.min_b;
-    let strict_a = tables.strict_a;
-    let strict_b = tables.strict_b;
-    let bt709_a = a.photometer.primaries() == Primaries::Bt709 && fifth_a;
-    let bt709_b = b.photometer.primaries() == Primaries::Bt709 && fifth_b;
-    let no_red_a = a.no_red_now;
-    let no_red_b = b.no_red_now;
-    let b_subset_a = tables.b_red_subset_of_a;
-    let min_ok = tables.min_ok;
-    let min_a_u8 = tables.min_a_u8;
-    let min_b_u8 = tables.min_b_u8;
-    let mut any_a = false;
-    let mut any_b = false;
-
-    for (block, (shown, seen)) in before.chunks(64).zip(now.chunks(64)).enumerate() {
-        let mask = if let Some(masks) = changed_mask {
-            masks[block]
-        } else {
-            let mut flags = [0_u8; 64];
-            for ((flag, prior), current) in flags.iter_mut().zip(shown).zip(seen) {
-                *flag = u8::from(prior != current);
-            }
-            pack_flags_64(&flags, seen.len())
-        };
-        if mask == 0 {
-            continue;
-        }
-        let base = block * 64;
-        if !(min_ok && seen.len() == 64) {
-            let (ea, eb) = share_pair_short_block(
-                number, block, base, mask, shown, seen, a, b, tables, &uvd_a, &uvd_b, fifth_a,
-                fifth_b, bt709_a, bt709_b, cache_a, cache_b,
-            );
-            any_a |= ea;
-            any_b |= eb;
-            continue;
-        }
-        let shown64: &[[u8; 3]; 64] = shown.try_into().expect("64-pixel block");
-        let seen64: &[[u8; 3]; 64] = seen.try_into().expect("64-pixel block");
-        let red_mask_a = if no_red_a { 0 } else { a.red_block_now(block) };
-        let red_mask_b = if no_red_b || (b_subset_a && red_mask_a == 0) {
-            0
-        } else {
-            b.red_block_now(block)
-        };
-        let red_a = mask & red_mask_a;
-        let red_b = mask & red_mask_b;
-        let non_red_a = mask & !red_a;
-        let non_red_b = mask & !red_b;
-        let (bmr_a, dark_a, uv_a) = match (
-            a.block_max_ratio.as_deref_mut(),
-            a.block_dark_mask.as_deref_mut(),
-            a.block_uv_mask.as_deref_mut(),
-        ) {
-            (Some(bmr), Some(dm), Some(um)) => {
-                if bmr[block] == SHARE_BMR_UNINIT {
-                    let (m, d, u) = compute_block_ratio_summary(&a.min_ratio[base..base + 64]);
-                    bmr[block] = m;
-                    dm[block] = d;
-                    um[block] = u;
-                }
-                (bmr[block], dm[block], um[block])
-            }
-            _ => (SHARE_RATIO_SENTINEL, 0, 0),
-        };
-        let (bmr_b, dark_b, uv_b) = match (
-            b.block_max_ratio.as_deref_mut(),
-            b.block_dark_mask.as_deref_mut(),
-            b.block_uv_mask.as_deref_mut(),
-        ) {
-            (Some(bmr), Some(dm), Some(um)) => {
-                if bmr[block] == SHARE_BMR_UNINIT {
-                    let (m, d, u) = compute_block_ratio_summary(&b.min_ratio[base..base + 64]);
-                    bmr[block] = m;
-                    dm[block] = d;
-                    um[block] = u;
-                }
-                (bmr[block], dm[block], um[block])
-            }
-            _ => (SHARE_RATIO_SENTINEL, 0, 0),
-        };
-        let mut meta_a = BlockMeta {
-            bmr: bmr_a,
-            dm: dark_a,
-            um: uv_a,
-            changed: false,
-            bmr_rescan: false,
-            full_rescan: false,
-        };
-        let mut meta_b = BlockMeta {
-            bmr: bmr_b,
-            dm: dark_b,
-            um: uv_b,
-            changed: false,
-            bmr_rescan: false,
-            full_rescan: false,
-        };
-        let bmr_qa = bmr_a & !SHARE_WAS_TURNING_BIT;
-        let bmr_qb = bmr_b & !SHARE_WAS_TURNING_BIT;
-        if (non_red_a | non_red_b) != 0 {
-            let mut wake_a = non_red_a & uv_a;
-            let mut wake_b = non_red_b & uv_b;
-            let non_uv_a = non_red_a & !uv_a;
-            let non_uv_b = non_red_b & !uv_b;
-            let dark_ch_a = non_uv_a & dark_a;
-            let dark_ch_b = non_uv_b & dark_b;
-            if min_a_u8 == min_b_u8 {
-                let dark_ch_u = dark_ch_a | dark_ch_b;
-                if dark_ch_u != 0 {
-                    // Still-dark pixels emit no transitions and defer `cold.continuous_from`
-                    // until wake-up (`number - 1`), which is Cohorts-identical to eager dark
-                    // writes because no transition can occur during `[d, wake - 1]`.
-                    let sd = eval_still_dark(seen64, dark_ch_u, min_a_u8);
-                    wake_a |= dark_ch_a & !sd;
-                    wake_b |= dark_ch_b & !sd;
-                }
-            } else {
-                if dark_ch_a != 0 {
-                    let sd = eval_still_dark(seen64, dark_ch_a, min_a_u8);
-                    wake_a |= dark_ch_a & !sd;
-                }
-                if dark_ch_b != 0 {
-                    let sd = eval_still_dark(seen64, dark_ch_b, min_b_u8);
-                    wake_b |= dark_ch_b & !sd;
-                }
-            }
-            let lit_a = non_uv_a & !dark_a;
-            let lit_b = non_uv_b & !dark_b;
-            let eval_safe_dispatch =
-                |lit: u64, bmr_q: u16, min_r_lim: u8, safe_gb: &[u8; 256], strict_lim: u8| -> u64 {
-                    if bmr_q == 2048 {
-                        eval_gt_gb_strict(seen64, lit, strict_lim)
-                    } else {
-                        eval_safe_gb(seen64, lit, min_r_lim, safe_gb)
-                    }
-                };
-            let (rem_a, rem_b) = if lit_a != 0
-                && lit_b != 0
-                && bmr_qa < SHARE_EXTREME_UV_BIT
-                && bmr_qb < SHARE_EXTREME_UV_BIT
-            {
-                let lit_union = lit_a | lit_b;
-                if bmr_qa == 0 && bmr_qb == 0 {
-                    let fail_mask = eval_min_r_only(seen64, lit_union, min_a_u8.max(min_b_u8));
-                    let pass_a = lit_a & !fail_mask;
-                    let pass_b = lit_b & !fail_mask;
-                    if pass_a != 0 && bmr_a >= SHARE_WAS_TURNING_BIT {
-                        clear_was_turning_block(a, base, pass_a, number, &mut meta_a);
-                    }
-                    if pass_b != 0 && bmr_b >= SHARE_WAS_TURNING_BIT {
-                        clear_was_turning_block(b, base, pass_b, number, &mut meta_b);
-                    }
-                    if min_a_u8 == min_b_u8 {
-                        wake_a |= lit_a & fail_mask;
-                        wake_b |= lit_b & fail_mask;
-                        (0, 0)
-                    } else {
-                        (lit_a & fail_mask, lit_b & fail_mask)
-                    }
-                } else {
-                    let fail_mask = if bmr_qa == 0 {
-                        let bi = q_bucket(bmr_qb);
-                        eval_safe_dispatch(
-                            lit_union,
-                            bmr_qb,
-                            tables.min_r_b_only[bi].max(min_a_u8),
-                            &tables.safe_gb_b_only[bi],
-                            strict_b.max(min_a_u8).max(min_b_u8),
-                        )
-                    } else if bmr_qb == 0 {
-                        let bi = q_bucket(bmr_qa);
-                        eval_safe_dispatch(
-                            lit_union,
-                            bmr_qa,
-                            tables.min_r_a_only[bi].max(min_b_u8),
-                            &tables.safe_gb_a_only[bi],
-                            strict_a.max(min_a_u8).max(min_b_u8),
-                        )
-                    } else {
-                        let bmr_max = bmr_qa.max(bmr_qb);
-                        let bi = q_bucket(bmr_max);
-                        eval_safe_dispatch(
-                            lit_union,
-                            bmr_max,
-                            tables.min_r_both[bi],
-                            &tables.safe_gb_both[bi],
-                            strict_a.max(strict_b).max(min_a_u8).max(min_b_u8),
-                        )
-                    };
-                    let pass_a = lit_a & !fail_mask;
-                    let pass_b = lit_b & !fail_mask;
-                    if pass_a != 0 && bmr_a >= SHARE_WAS_TURNING_BIT {
-                        clear_was_turning_block(a, base, pass_a, number, &mut meta_a);
-                    }
-                    if pass_b != 0 && bmr_b >= SHARE_WAS_TURNING_BIT {
-                        clear_was_turning_block(b, base, pass_b, number, &mut meta_b);
-                    }
-                    (lit_a & fail_mask, lit_b & fail_mask)
-                }
-            } else {
-                let ra_rem = if lit_a == 0 {
-                    0
-                } else if bmr_qa < SHARE_EXTREME_UV_BIT {
-                    if bmr_qa == 0 {
-                        let fail = eval_min_r_only(seen64, lit_a, min_a_u8);
-                        let pass = lit_a & !fail;
-                        if pass != 0 && bmr_a >= SHARE_WAS_TURNING_BIT {
-                            clear_was_turning_block(a, base, pass, number, &mut meta_a);
-                        }
-                        wake_a |= fail;
-                        0
-                    } else {
-                        let bi = q_bucket(bmr_qa);
-                        let fail = eval_safe_dispatch(
-                            lit_a,
-                            bmr_qa,
-                            tables.min_r_a_only[bi],
-                            &tables.safe_gb_a_only[bi],
-                            strict_a.max(min_a_u8),
-                        );
-                        let pass = lit_a & !fail;
-                        if pass != 0 && bmr_a >= SHARE_WAS_TURNING_BIT {
-                            clear_was_turning_block(a, base, pass, number, &mut meta_a);
-                        }
-                        fail
-                    }
-                } else {
-                    lit_a
-                };
-                let rb_rem = if lit_b == 0 {
-                    0
-                } else if bmr_qb < SHARE_EXTREME_UV_BIT {
-                    if bmr_qb == 0 {
-                        let fail = eval_min_r_only(seen64, lit_b, min_b_u8);
-                        let pass = lit_b & !fail;
-                        if pass != 0 && bmr_b >= SHARE_WAS_TURNING_BIT {
-                            clear_was_turning_block(b, base, pass, number, &mut meta_b);
-                        }
-                        wake_b |= fail;
-                        0
-                    } else {
-                        let bi = q_bucket(bmr_qb);
-                        let fail = eval_safe_dispatch(
-                            lit_b,
-                            bmr_qb,
-                            tables.min_r_b_only[bi],
-                            &tables.safe_gb_b_only[bi],
-                            strict_b.max(min_b_u8),
-                        );
-                        let pass = lit_b & !fail;
-                        if pass != 0 && bmr_b >= SHARE_WAS_TURNING_BIT {
-                            clear_was_turning_block(b, base, pass, number, &mut meta_b);
-                        }
-                        fail
-                    }
-                } else {
-                    lit_b
-                };
-                (ra_rem, rb_rem)
-            };
-            let mut ma = wake_a;
-            let mut mb = wake_b;
-            if rem_a != 0 && rem_b != 0 {
-                let (fa, fb) = filter_nonred_both(
-                    a, b, base, seen64, rem_a, rem_b, min_a_u8, min_b_u8, strict_a, strict_b,
-                    tables, None, number,
-                );
-                ma |= fa;
-                mb |= fb;
-            } else if rem_a != 0 {
-                ma |= filter_nonred_one(
-                    a,
-                    base,
-                    seen64,
-                    rem_a,
-                    min_a_u8,
-                    strict_a,
-                    &tables.lo32_a,
-                    &tables.hi32_a,
-                    tables.dark_exact_limit_a,
-                    None,
-                    number,
-                );
-            } else if rem_b != 0 {
-                mb |= filter_nonred_one(
-                    b,
-                    base,
-                    seen64,
-                    rem_b,
-                    min_b_u8,
-                    strict_b,
-                    &tables.lo32_b,
-                    &tables.hi32_b,
-                    tables.dark_exact_limit_b,
-                    None,
-                    number,
-                );
-            }
-            if ma != 0 {
-                any_a |= share_pair_todo_nonred(
-                    a,
-                    base,
-                    ma,
-                    shown64,
-                    seen64,
-                    number,
-                    min_a,
-                    min_a_u8,
-                    strict_a,
-                    &tables.lo32_a,
-                    &tables.hi32_a,
-                    &tables.uvd_bt709_a,
-                    &tables.safe_uv_gb_a,
-                    &uvd_a,
-                    fifth_a,
-                    bt709_a,
-                    tables.flat_low_a,
-                    &tables.clamped_red_uv_a,
-                    cache_a,
-                    &mut meta_a,
-                );
-            }
-            if mb != 0 {
-                any_b |= share_pair_todo_nonred(
-                    b,
-                    base,
-                    mb,
-                    shown64,
-                    seen64,
-                    number,
-                    min_b,
-                    min_b_u8,
-                    strict_b,
-                    &tables.lo32_b,
-                    &tables.hi32_b,
-                    &tables.uvd_bt709_b,
-                    &tables.safe_uv_gb_b,
-                    &uvd_b,
-                    fifth_b,
-                    bt709_b,
-                    tables.flat_low_b,
-                    &tables.clamped_red_uv_b,
-                    cache_b,
-                    &mut meta_b,
-                );
-            }
-        }
-        if red_a != 0 {
-            any_a |= share_pair_red_one(
-                a,
-                base,
-                red_a,
-                shown64,
-                seen64,
-                number,
-                min_a,
-                min_a_u8,
-                &uvd_a,
-                fifth_a,
-                bt709_a,
-                tables.flat_low_a,
-                &tables.clamped_red_uv_a,
-                &tables.q_far_excl_a,
-                cache_a,
-                &mut meta_a,
-            );
-        }
-        if red_b != 0 {
-            any_b |= share_pair_red_one(
-                b,
-                base,
-                red_b,
-                shown64,
-                seen64,
-                number,
-                min_b,
-                min_b_u8,
-                &uvd_b,
-                fifth_b,
-                bt709_b,
-                tables.flat_low_b,
-                &tables.clamped_red_uv_b,
-                &tables.q_far_excl_b,
-                cache_b,
-                &mut meta_b,
-            );
-        }
-        if meta_a.changed
-            && let (Some(bmr), Some(dm), Some(um)) = (
-                a.block_max_ratio.as_deref_mut(),
-                a.block_dark_mask.as_deref_mut(),
-                a.block_uv_mask.as_deref_mut(),
-            )
-        {
-            if meta_a.full_rescan {
-                let (m, d, u) = compute_block_ratio_summary(&a.min_ratio[base..base + 64]);
-                bmr[block] = m;
-                dm[block] = d;
-                um[block] = u;
-            } else {
-                if meta_a.bmr_rescan {
-                    let r64: &[u16; 64] = a.min_ratio[base..base + 64]
-                        .try_into()
-                        .expect("64-pixel block");
-                    meta_a.bmr = recompute_bmr_only(r64);
-                }
-                bmr[block] = meta_a.bmr;
-                dm[block] = meta_a.dm;
-                um[block] = meta_a.um;
-            }
-        }
-        if meta_b.changed
-            && let (Some(bmr), Some(dm), Some(um)) = (
-                b.block_max_ratio.as_deref_mut(),
-                b.block_dark_mask.as_deref_mut(),
-                b.block_uv_mask.as_deref_mut(),
-            )
-        {
-            if meta_b.full_rescan {
-                let (m, d, u) = compute_block_ratio_summary(&b.min_ratio[base..base + 64]);
-                bmr[block] = m;
-                dm[block] = d;
-                um[block] = u;
-            } else {
-                if meta_b.bmr_rescan {
-                    let r64: &[u16; 64] = b.min_ratio[base..base + 64]
-                        .try_into()
-                        .expect("64-pixel block");
-                    meta_b.bmr = recompute_bmr_only(r64);
-                }
-                bmr[block] = meta_b.bmr;
-                dm[block] = meta_b.dm;
-                um[block] = meta_b.um;
-            }
-        }
-    }
-    (any_a, any_b)
-}
-
-#[cold]
-#[inline(never)]
-#[expect(
-    clippy::too_many_lines,
-    clippy::too_many_arguments,
-    reason = "outlined non-SDR slow-tables fallback keeps share_pair_with_tables inside L1I"
-)]
-fn share_pair_slow_tables(
-    number: FrameNumber,
-    before: &[[u8; 3]],
-    now: &[[u8; 3]],
-    changed_mask: Option<&[u64]>,
-    a: &mut ShareBand<'_>,
-    b: &mut ShareBand<'_>,
-    tables: &SharePairTables,
-    uvd_a: [[u64; 3]; 3],
-    uvd_b: [[u64; 3]; 3],
-    fifth_a: bool,
-    fifth_b: bool,
-    cache_a: &mut BeyondCache,
-    cache_b: &mut BeyondCache,
-) -> (bool, bool) {
     let min_a = tables.min_a;
     let min_b = tables.min_b;
     let strict_a = tables.strict_a;
@@ -9712,8 +7994,8 @@ fn share_pair_short_block_soa(
     (any_a, any_b)
 }
 
-/// Structure-of-Arrays variant of [`share_pair_with_tables`], reading contiguous `(r, g, b)`
-/// tile planes directly with 16-wide baseline-SSE2 filtering and phase-split non-red handling.
+/// The red shares of two detectors on the changed pixels, from contiguous `(r, g, b)`
+/// tile planes, with 16-wide baseline-SSE2 filtering and phase-split non-red handling.
 #[expect(
     clippy::too_many_lines,
     clippy::too_many_arguments,
@@ -9755,10 +8037,6 @@ pub(crate) fn share_pair_with_tables_soa(
             a,
             b,
             tables,
-            uvd_a,
-            uvd_b,
-            fifth_a,
-            fifth_b,
             cache_a,
             cache_b,
         );
@@ -11504,59 +9782,172 @@ mod tests {
     fn check_share_histories(frames: &[Vec<[u8; 3]>]) {
         check_share_histories_of(
             [PhotometricModel::Bt1886, PhotometricModel::OfcomTable],
+            Primaries::Bt709,
             frames,
         );
     }
 
+    /// The histories of one detector over a run of pixels, as [`ShareBand`] borrows them.
+    struct ShareHistories {
+        hot: Vec<HotShare8>,
+        origins: Vec<FrameNumber>,
+        cold: Vec<ColdShare8>,
+        min_ratio: Vec<u16>,
+        block_max_ratio: Vec<u16>,
+        block_dark_mask: Vec<u64>,
+        block_uv_mask: Vec<u64>,
+        last_transition: Vec<FrameNumber>,
+    }
+
+    impl ShareHistories {
+        fn new(pixels: usize) -> Self {
+            let blocks = pixels.div_ceil(64);
+            Self {
+                hot: vec![HotShare8::default(); pixels],
+                origins: vec![0; pixels],
+                cold: vec![ColdShare8::default(); pixels],
+                min_ratio: vec![SHARE_DARK; pixels],
+                block_max_ratio: vec![SHARE_BMR_UNINIT; blocks],
+                block_dark_mask: vec![0; blocks],
+                block_uv_mask: vec![0; blocks],
+                last_transition: vec![0; pixels],
+            }
+        }
+
+        /// Whether each change of this frame starts where the scalar history says, and breaks
+        /// the row of changes before it in the same cases.
+        fn assert_changes_match(
+            &mut self,
+            transitions: &[Option<Direction>],
+            expected: &[Option<Direction>],
+            states: &[ShareExtrema],
+            number: FrameNumber,
+            of: &str,
+        ) {
+            assert_eq!(transitions, expected, "{of} frame={number}");
+            for (i, state) in states.iter().enumerate() {
+                if expected[i].is_none() {
+                    continue;
+                }
+                assert_eq!(
+                    self.origins[i],
+                    state.origin_frame(),
+                    "{of} px={i} frame={number}"
+                );
+                let got = self.cold[i].continuous_from;
+                let exp = state.continuous_from();
+                assert!(
+                    got >= exp && got < number,
+                    "{of} px={i} frame={number} got={got} exp={exp}"
+                );
+                let last = self.last_transition[i];
+                if last > 0 {
+                    assert_eq!(
+                        last < got,
+                        last < exp,
+                        "{of} px={i} frame={number} prev_tr={last} got={got} exp={exp}"
+                    );
+                }
+                self.last_transition[i] = number;
+            }
+        }
+    }
+
+    /// Checks both ways into the paired pass against the scalar history of each detector: a
+    /// single frame, with interleaved colours and a flag for each pixel, and a batch, with the
+    /// channels apart, bit masks and the summaries of each block.
     #[expect(
         clippy::too_many_lines,
         reason = "differential test checking share histories across photometers"
     )]
-    fn check_share_histories_of(models: [PhotometricModel; 2], frames: &[Vec<[u8; 3]>]) {
+    fn check_share_histories_of(
+        models: [PhotometricModel; 2],
+        primaries: Primaries,
+        frames: &[Vec<[u8; 3]>],
+    ) {
         let pixels = frames[0].len();
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
         let photos = models.map(|model| {
-            Photometer::new(
-                model,
-                BitDepth::new(8).unwrap(),
-                Range::Narrow,
-                Primaries::Bt709,
-            )
+            Photometer::new(model, BitDepth::new(8).unwrap(), Range::Narrow, primaries)
         });
-        let mut states = [0, 1].map(|_| {
-            (
-                vec![HotShare8::default(); pixels],
-                vec![0_u32; pixels],
-                vec![ColdShare8::default(); pixels],
-                vec![SHARE_RATIO_SENTINEL; pixels],
-                vec![ShareExtrema::default(); pixels],
-            )
-        });
-        let mut last_tr = [0, 1].map(|_| vec![0_u32; pixels]);
+        let tables = SharePairTables::new(
+            photos[0].table().try_into().unwrap(),
+            photos[1].table().try_into().unwrap(),
+            &photos[0],
+            &photos[1],
+            distance,
+            distance,
+            photos[1].red_is_subset_of(&photos[0]),
+        );
+        let mut expected_states = [0, 1].map(|_| vec![ShareExtrema::default(); pixels]);
+        let mut of_frames = [0, 1].map(|_| ShareHistories::new(pixels));
+        let mut of_batches = [0, 1].map(|_| ShareHistories::new(pixels));
+        let mut caches = [BeyondCache::new(), BeyondCache::new()];
+        let flags_of = |frame: &[[u8; 3]]| {
+            photos.each_ref().map(|photo| {
+                frame
+                    .iter()
+                    .map(|c| photo.luminance_and_own_red(c.rgb()).1)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let packed = |flags: &[bool]| -> Vec<u64> {
+            flags
+                .chunks(64)
+                .map(|block| {
+                    block
+                        .iter()
+                        .rev()
+                        .fold(0, |bits, &flag| (bits << 1) | u64::from(flag))
+                })
+                .collect()
+        };
+        let mut prev_flags = flags_of(&frames[0]);
         for idx in 1..frames.len() {
             let number = u32::try_from(idx + 1).unwrap();
             let prev = &frames[idx - 1];
             let curr = &frames[idx];
-            let prev_flags = photos.each_ref().map(|photo| {
-                prev.iter()
-                    .map(|c| photo.luminance_and_own_red(c.rgb()).1)
-                    .collect::<Vec<_>>()
+            let flags = flags_of(curr);
+            let expected = [0, 1].map(|k| {
+                let mut transitions = vec![None; pixels];
+                let any = detect_share_extrema(
+                    number,
+                    &mut expected_states[k],
+                    RedPlanes {
+                        saturated_red: &prev_flags[k],
+                        code_values: prev,
+                    },
+                    RedPlanes {
+                        saturated_red: &flags[k],
+                        code_values: curr,
+                    },
+                    RedShares {
+                        photometer: &photos[k],
+                        test: RedTest::Own,
+                    },
+                    distance,
+                    &mut transitions,
+                );
+                (any, transitions)
             });
-            let flags = photos.each_ref().map(|photo| {
-                curr.iter()
-                    .map(|c| photo.luminance_and_own_red(c.rgb()).1)
-                    .collect::<Vec<_>>()
-            });
+
+            let changed = packed(
+                &prev
+                    .iter()
+                    .zip(curr)
+                    .map(|(before, now)| before != now)
+                    .collect::<Vec<_>>(),
+            );
             let mut transitions = [0, 1].map(|_| vec![None; pixels]);
-            let [mut first, mut second]: [ShareBand<'_>; 2] = [0, 1]
-                .into_iter()
-                .zip(states.iter_mut())
+            let [mut first, mut second]: [ShareBand<'_>; 2] = of_frames
+                .iter_mut()
                 .zip(transitions.iter_mut())
-                .map(|((k, (hot, origins, cold, min_ratio, _)), tr)| ShareBand {
-                    hot,
-                    origins,
-                    cold,
-                    min_ratio,
+                .enumerate()
+                .map(|(k, (of, tr))| ShareBand {
+                    hot: &mut of.hot,
+                    origins: &mut of.origins,
+                    cold: &mut of.cold,
+                    min_ratio: &mut of.min_ratio,
                     block_max_ratio: None,
                     block_dark_mask: None,
                     block_uv_mask: None,
@@ -11577,59 +9968,94 @@ mod tests {
                 .try_into()
                 .ok()
                 .unwrap_or_else(|| unreachable!());
-            let (a, b) = share_pair(number, prev, curr, None, &mut first, &mut second);
+            let known_changes = (idx % 2 == 1).then_some(&changed[..]);
+            let (a, b) = share_pair(number, prev, curr, known_changes, &mut first, &mut second);
+            assert_eq!([a, b], [expected[0].0, expected[1].0], "frame={number}");
             for k in 0..2 {
-                let (_, origins, cold, _, expected_states) = &mut states[k];
-                let prior: Vec<_> = prev
-                    .iter()
-                    .map(|c| photos[k].luminance_and_own_red(c.rgb()).1)
-                    .collect();
-                let mut expected = vec![None; pixels];
-                let any = detect_share_extrema(
+                of_frames[k].assert_changes_match(
+                    &transitions[k],
+                    &expected[k].1,
+                    &expected_states[k],
                     number,
-                    expected_states,
-                    RedPlanes {
-                        saturated_red: &prior,
-                        code_values: prev,
-                    },
-                    RedPlanes {
-                        saturated_red: &flags[k],
-                        code_values: curr,
-                    },
-                    RedShares {
-                        photometer: &photos[k],
-                        test: RedTest::Own,
-                    },
-                    distance,
-                    &mut expected,
+                    &format!("frame det={k}"),
                 );
-                assert_eq!(any, [a, b][k]);
-                assert_eq!(expected, transitions[k]);
-                for i in 0..pixels {
-                    if expected[i].is_some() {
-                        assert_eq!(
-                            origins[i],
-                            expected_states[i].origin_frame(),
-                            "det={k} px={i} frame={number}"
-                        );
-                        let got = cold[i].continuous_from;
-                        let exp = expected_states[i].continuous_from();
-                        assert!(
-                            got >= exp && got < number,
-                            "det={k} px={i} frame={number} got={got} exp={exp}"
-                        );
-                        if last_tr[k][i] > 0 {
-                            assert_eq!(
-                                last_tr[k][i] < got,
-                                last_tr[k][i] < exp,
-                                "det={k} px={i} frame={number} prev_tr={} got={got} exp={exp}",
-                                last_tr[k][i]
-                            );
-                        }
-                        last_tr[k][i] = number;
-                    }
-                }
             }
+
+            let bits = flags.each_ref().map(|flags| packed(flags));
+            let prev_bits = prev_flags.each_ref().map(|flags| packed(flags));
+            let mut rises = [0, 1].map(|_| vec![0_u64; changed.len()]);
+            let mut falls = [0, 1].map(|_| vec![0_u64; changed.len()]);
+            let [mut first, mut second]: [ShareBand<'_>; 2] = of_batches
+                .iter_mut()
+                .zip(rises.iter_mut().zip(falls.iter_mut()))
+                .enumerate()
+                .map(|(k, (of, (rise, fall)))| ShareBand {
+                    hot: &mut of.hot,
+                    origins: &mut of.origins,
+                    cold: &mut of.cold,
+                    min_ratio: &mut of.min_ratio,
+                    block_max_ratio: Some(&mut of.block_max_ratio),
+                    block_dark_mask: Some(&mut of.block_dark_mask),
+                    block_uv_mask: Some(&mut of.block_uv_mask),
+                    table: photos[k].table().try_into().unwrap(),
+                    flags: &[],
+                    prev_flags: &[],
+                    flags_bits: Some(&bits[k]),
+                    prev_flags_bits: Some(&prev_bits[k]),
+                    no_red_now: !flags[k].contains(&true),
+                    no_red_prev: !prev_flags[k].contains(&true),
+                    photometer: &photos[k],
+                    distance,
+                    transitions: &mut [],
+                    rise: Some(rise),
+                    fall: Some(fall),
+                })
+                .collect::<Vec<_>>()
+                .try_into()
+                .ok()
+                .unwrap_or_else(|| unreachable!());
+            let channels = |frame: &[[u8; 3]]| {
+                [0, 1, 2].map(|c| frame.iter().map(|colour| colour[c]).collect::<Vec<_>>())
+            };
+            let [before_r, before_g, before_b] = channels(prev);
+            let [now_r, now_g, now_b] = channels(curr);
+            let [cache_a, cache_b] = &mut caches;
+            let (a, b) = share_pair_with_tables_soa(
+                number,
+                &before_r,
+                &before_g,
+                &before_b,
+                &now_r,
+                &now_g,
+                &now_b,
+                Some(&changed),
+                &mut first,
+                &mut second,
+                &tables,
+                cache_a,
+                cache_b,
+            );
+            assert_eq!([a, b], [expected[0].0, expected[1].0], "frame={number}");
+            for k in 0..2 {
+                let transitions: Vec<_> = (0..pixels)
+                    .map(|i| {
+                        let is_set = |masks: &[u64]| (masks[i >> 6] >> (i & 63)) & 1 != 0;
+                        if is_set(&rises[k]) {
+                            Some(Direction::Rising)
+                        } else {
+                            is_set(&falls[k]).then_some(Direction::Falling)
+                        }
+                    })
+                    .collect();
+                of_batches[k].assert_changes_match(
+                    &transitions,
+                    &expected[k].1,
+                    &expected_states[k],
+                    number,
+                    &format!("batch det={k}"),
+                );
+            }
+            prev_flags = flags;
         }
     }
 
@@ -11642,7 +10068,11 @@ mod tests {
             ([Bt1886, Srgb], 3),
             ([Pq, Srgb], 4),
         ] {
-            check_share_histories_of(models, &held_colours(2_048, 200, seed * 0x9E37_79B9));
+            check_share_histories_of(
+                models,
+                Primaries::Bt709,
+                &held_colours(2_048, 200, seed * 0x9E37_79B9),
+            );
         }
     }
 
@@ -11704,45 +10134,19 @@ mod tests {
     }
 
     #[test]
-    #[expect(
-        clippy::too_many_lines,
-        clippy::many_single_char_names,
-        reason = "differential test covering dark/zero-red/grey/non-red/EXTREME_UV/red/divergent cases"
-    )]
-    fn share_pair_with_tables_soa_matches_aos_bit_for_bit() {
-        let depth = BitDepth::new(8).expect("8-bit");
-        let photos = [
-            Photometer::new(
-                PhotometricModel::Bt1886,
-                depth,
-                Range::Narrow,
-                Primaries::Bt709,
-            ),
-            Photometer::new(
-                PhotometricModel::Srgb,
-                depth,
-                Range::Narrow,
-                Primaries::Bt709,
-            ),
-        ];
-        let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
-        let table_a: &[u32; 256] = photos[0].table().try_into().unwrap();
-        let table_b: &[u32; 256] = photos[1].table().try_into().unwrap();
-        let b_sub_a = photos[1].red_is_subset_of(&photos[0]);
-        let tables = SharePairTables::new(
-            table_a, table_b, &photos[0], &photos[1], distance, distance, b_sub_a,
-        );
+    fn paired_share_matches_both_scalar_histories_on_mixed_blocks() {
+        use PhotometricModel::{Bt1886, Srgb};
 
-        for (pixels, use_meta) in [(256_usize, true), (256_usize, false), (263_usize, true)] {
-            let blocks = pixels.div_ceil(64);
+        // Whole blocks, and a last block that is not full.
+        for pixels in [256_usize, 263] {
             let mut frames = share_test_frames(pixels);
             let mut seed = 0x5EED_CAFE_u32;
             for step in 0..180 {
-                let mut f = Vec::with_capacity(pixels);
+                let mut frame = Vec::with_capacity(pixels);
                 for px in 0..pixels {
                     seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
                     let [a, b, c, d] = seed.to_le_bytes();
-                    let v = match (step % 19, px / 64) {
+                    frame.push(match (step % 19, px / 64) {
                         (0 | 4, _) => [16, 16, 16], // dark / back to dark
                         (1, 0) => [10, 200, 150],   // zero-red non-dark
                         (1, 1) => [120, 120, 120],  // exact grey
@@ -11756,238 +10160,14 @@ mod tests {
                         (9, _) => [20, 25, 22],    // dark exact range
                         (10, _) => [180, 100, 90], // r > g, r > b non-red
                         (11, _) => [60, 180, 170], // r < g, b ratio drop
+                        (12 | 13, block) if block % 2 == 0 => frames.last().unwrap()[px],
                         _ => [a, b, c],
-                    };
-                    f.push(v);
+                    });
                 }
-                frames.push(f);
+                frames.push(frame);
             }
-
-            let init_state = || {
-                (
-                    vec![HotShare8::default(); pixels],
-                    vec![0_u32; pixels],
-                    vec![ColdShare8::default(); pixels],
-                    vec![SHARE_DARK; pixels],
-                    vec![SHARE_BMR_UNINIT; blocks],
-                    vec![0_u64; blocks],
-                    vec![0_u64; blocks],
-                )
-            };
-            let mut aos_states = [init_state(), init_state()];
-            let mut soa_states = [init_state(), init_state()];
-            let mut aos_caches = [BeyondCache::new(), BeyondCache::new()];
-            let mut soa_caches = [BeyondCache::new(), BeyondCache::new()];
-
-            let pack_red_bits = |frame: &[[u8; 3]], photo: &Photometer| -> (Vec<u64>, bool) {
-                let mut bits = vec![0_u64; blocks];
-                let mut any = false;
-                for (i, &c) in frame.iter().enumerate() {
-                    if photo.luminance_and_own_red(c.rgb()).1 {
-                        bits[i >> 6] |= 1_u64 << (i & 63);
-                        any = true;
-                    }
-                }
-                (bits, any)
-            };
-
-            let mut prev_red_bits = [
-                pack_red_bits(&frames[0], &photos[0]),
-                pack_red_bits(&frames[0], &photos[1]),
-            ];
-
-            for (idx, pair) in frames.windows(2).enumerate() {
-                let number = u32::try_from(idx + 1).unwrap();
-                let prev = &pair[0];
-                let curr = &pair[1];
-                let mut changed = vec![0_u64; blocks];
-                for i in 0..pixels {
-                    if prev[i] != curr[i] {
-                        changed[i >> 6] |= 1_u64 << (i & 63);
-                    }
-                }
-                let now_red_bits = [
-                    pack_red_bits(curr, &photos[0]),
-                    pack_red_bits(curr, &photos[1]),
-                ];
-
-                let mut aos_rise = [vec![0_u64; blocks], vec![0_u64; blocks]];
-                let mut aos_fall = [vec![0_u64; blocks], vec![0_u64; blocks]];
-                let (aos_any_a, aos_any_b) = {
-                    let [s0, s1] = &mut aos_states;
-                    let [r0, r1] = &mut aos_rise;
-                    let [f0, f1] = &mut aos_fall;
-                    let [c0, c1] = &mut aos_caches;
-                    let mut b0 = ShareBand {
-                        hot: &mut s0.0,
-                        origins: &mut s0.1,
-                        cold: &mut s0.2,
-                        min_ratio: &mut s0.3,
-                        block_max_ratio: use_meta.then_some(&mut s0.4[..]),
-                        block_dark_mask: use_meta.then_some(&mut s0.5[..]),
-                        block_uv_mask: use_meta.then_some(&mut s0.6[..]),
-                        table: table_a,
-                        flags: &[],
-                        prev_flags: &[],
-                        flags_bits: Some(&now_red_bits[0].0),
-                        prev_flags_bits: Some(&prev_red_bits[0].0),
-                        no_red_now: !now_red_bits[0].1,
-                        no_red_prev: !prev_red_bits[0].1,
-                        photometer: &photos[0],
-                        distance,
-                        transitions: &mut [],
-                        rise: Some(r0),
-                        fall: Some(f0),
-                    };
-                    let mut b1 = ShareBand {
-                        hot: &mut s1.0,
-                        origins: &mut s1.1,
-                        cold: &mut s1.2,
-                        min_ratio: &mut s1.3,
-                        block_max_ratio: use_meta.then_some(&mut s1.4[..]),
-                        block_dark_mask: use_meta.then_some(&mut s1.5[..]),
-                        block_uv_mask: use_meta.then_some(&mut s1.6[..]),
-                        table: table_b,
-                        flags: &[],
-                        prev_flags: &[],
-                        flags_bits: Some(&now_red_bits[1].0),
-                        prev_flags_bits: Some(&prev_red_bits[1].0),
-                        no_red_now: !now_red_bits[1].1,
-                        no_red_prev: !prev_red_bits[1].1,
-                        photometer: &photos[1],
-                        distance,
-                        transitions: &mut [],
-                        rise: Some(r1),
-                        fall: Some(f1),
-                    };
-                    share_pair_with_tables(
-                        number,
-                        prev,
-                        curr,
-                        Some(&changed),
-                        &mut b0,
-                        &mut b1,
-                        &tables,
-                        c0,
-                        c1,
-                    )
-                };
-
-                let prev_r: Vec<u8> = prev.iter().map(|c| c[0]).collect();
-                let prev_g: Vec<u8> = prev.iter().map(|c| c[1]).collect();
-                let prev_b: Vec<u8> = prev.iter().map(|c| c[2]).collect();
-                let curr_r: Vec<u8> = curr.iter().map(|c| c[0]).collect();
-                let curr_g: Vec<u8> = curr.iter().map(|c| c[1]).collect();
-                let curr_b: Vec<u8> = curr.iter().map(|c| c[2]).collect();
-
-                let mut soa_rise = [vec![0_u64; blocks], vec![0_u64; blocks]];
-                let mut soa_fall = [vec![0_u64; blocks], vec![0_u64; blocks]];
-                let (soa_any_a, soa_any_b) = {
-                    let [s0, s1] = &mut soa_states;
-                    let [r0, r1] = &mut soa_rise;
-                    let [f0, f1] = &mut soa_fall;
-                    let [c0, c1] = &mut soa_caches;
-                    let mut b0 = ShareBand {
-                        hot: &mut s0.0,
-                        origins: &mut s0.1,
-                        cold: &mut s0.2,
-                        min_ratio: &mut s0.3,
-                        block_max_ratio: use_meta.then_some(&mut s0.4[..]),
-                        block_dark_mask: use_meta.then_some(&mut s0.5[..]),
-                        block_uv_mask: use_meta.then_some(&mut s0.6[..]),
-                        table: table_a,
-                        flags: &[],
-                        prev_flags: &[],
-                        flags_bits: Some(&now_red_bits[0].0),
-                        prev_flags_bits: Some(&prev_red_bits[0].0),
-                        no_red_now: !now_red_bits[0].1,
-                        no_red_prev: !prev_red_bits[0].1,
-                        photometer: &photos[0],
-                        distance,
-                        transitions: &mut [],
-                        rise: Some(r0),
-                        fall: Some(f0),
-                    };
-                    let mut b1 = ShareBand {
-                        hot: &mut s1.0,
-                        origins: &mut s1.1,
-                        cold: &mut s1.2,
-                        min_ratio: &mut s1.3,
-                        block_max_ratio: use_meta.then_some(&mut s1.4[..]),
-                        block_dark_mask: use_meta.then_some(&mut s1.5[..]),
-                        block_uv_mask: use_meta.then_some(&mut s1.6[..]),
-                        table: table_b,
-                        flags: &[],
-                        prev_flags: &[],
-                        flags_bits: Some(&now_red_bits[1].0),
-                        prev_flags_bits: Some(&prev_red_bits[1].0),
-                        no_red_now: !now_red_bits[1].1,
-                        no_red_prev: !prev_red_bits[1].1,
-                        photometer: &photos[1],
-                        distance,
-                        transitions: &mut [],
-                        rise: Some(r1),
-                        fall: Some(f1),
-                    };
-                    share_pair_with_tables_soa(
-                        number,
-                        &prev_r,
-                        &prev_g,
-                        &prev_b,
-                        &curr_r,
-                        &curr_g,
-                        &curr_b,
-                        Some(&changed),
-                        &mut b0,
-                        &mut b1,
-                        &tables,
-                        c0,
-                        c1,
-                    )
-                };
-
-                assert_eq!(
-                    (soa_any_a, soa_any_b),
-                    (aos_any_a, aos_any_b),
-                    "any mismatch frame={number} pixels={pixels} use_meta={use_meta}"
-                );
-                assert_eq!(
-                    soa_rise, aos_rise,
-                    "rise mismatch frame={number} pixels={pixels} use_meta={use_meta}"
-                );
-                assert_eq!(
-                    soa_fall, aos_fall,
-                    "fall mismatch frame={number} pixels={pixels} use_meta={use_meta}"
-                );
-                for k in 0..2 {
-                    assert_eq!(
-                        soa_states[k].0, aos_states[k].0,
-                        "hot mismatch det={k} frame={number} pixels={pixels} use_meta={use_meta}"
-                    );
-                    assert_eq!(
-                        soa_states[k].1, aos_states[k].1,
-                        "origins mismatch det={k} frame={number} pixels={pixels} use_meta={use_meta}"
-                    );
-                    for i in 0..pixels {
-                        assert_eq!(
-                            soa_states[k].2[i].extreme, aos_states[k].2[i].extreme,
-                            "cold.extreme mismatch det={k} px={i} frame={number} pixels={pixels} use_meta={use_meta}"
-                        );
-                        assert_eq!(
-                            soa_states[k].2[i].extreme_frame, aos_states[k].2[i].extreme_frame,
-                            "cold.extreme_frame mismatch det={k} px={i} frame={number} pixels={pixels} use_meta={use_meta}"
-                        );
-                        assert_eq!(
-                            soa_states[k].2[i].continuous_from, aos_states[k].2[i].continuous_from,
-                            "cold.continuous_from mismatch det={k} px={i} frame={number} pixels={pixels} use_meta={use_meta}"
-                        );
-                    }
-                    assert_eq!(
-                        soa_states[k].3, aos_states[k].3,
-                        "min_ratio mismatch det={k} frame={number} pixels={pixels} use_meta={use_meta}"
-                    );
-                }
-                prev_red_bits = now_red_bits;
+            for primaries in [Primaries::Bt709, Primaries::Bt2020, Primaries::P3D65] {
+                check_share_histories_of([Bt1886, Srgb], primaries, &frames);
             }
         }
     }
