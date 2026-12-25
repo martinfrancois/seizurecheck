@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A reader that stops early changes nothing about the run
 
+Narrowed by [ADR 0606](0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): when the disk
+has no room for the summary, the HTML report nobody asked for is removed, and the rest of the summary is
+written.
+
 ## Context and Problem Statement
 
 [ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md) ends a

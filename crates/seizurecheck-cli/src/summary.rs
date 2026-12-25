@@ -67,6 +67,8 @@ pub enum FullReport {
     At(String),
     /// Nowhere, for this reason.
     NotWritten(String),
+    /// Nowhere any more, as its disk had no room for it and this summary.
+    Removed,
     /// Nowhere, as `--no-html` asked.
     Off,
 }
@@ -131,30 +133,7 @@ pub fn text(checked: &Checked, full_report: &FullReport) -> String {
             &seizurecheck_report::what_a_pass_does_not_cover_url(),
         );
     }
-    match full_report {
-        // A path can hold control characters, which a terminal would act on, and spaces, at its
-        // start or in a row, that name another file once collapsed, so it stands as it is.
-        FullReport::At(path) => {
-            let _ = writeln!(text, "{:LABEL_WIDTH$}{}", "Report", terminal::line(path));
-        }
-        FullReport::NotWritten(reason) => labelled(
-            &mut text,
-            "Report",
-            &format!(
-                "not written, as no directory took it ({}); give one with --html PATH{}",
-                terminal::line(reason),
-                every_failure(rows.left_out)
-            ),
-        ),
-        FullReport::Off => labelled(
-            &mut text,
-            "Report",
-            &format!(
-                "not written, as --no-html asked{}",
-                every_failure(rows.left_out)
-            ),
-        ),
-    }
+    text.push_str(&report_line(checked, full_report));
     labelled(
         &mut text,
         "Help",
@@ -163,9 +142,36 @@ pub fn text(checked: &Checked, full_report: &FullReport) -> String {
     text
 }
 
-/// Where the failures the summary leaves out are, when no HTML report holds them.
-fn every_failure(left_out: bool) -> &'static str {
-    if left_out {
+/// The value labelled "Report": where the HTML report is, or why there is none.
+pub fn report_line(checked: &Checked, full_report: &FullReport) -> String {
+    let mut text = String::new();
+    let none = match full_report {
+        // A path can hold control characters, which a terminal would act on, and spaces, at its
+        // start or in a row, that name another file once collapsed, so it stands as it is.
+        FullReport::At(path) => {
+            let _ = writeln!(text, "{:LABEL_WIDTH$}{}", "Report", terminal::line(path));
+            return text;
+        }
+        FullReport::NotWritten(reason) => format!(
+            "not written, as no directory took it ({}); give one with --html PATH",
+            terminal::line(reason)
+        ),
+        FullReport::Removed => "removed again, as its disk has no room for it and this summary; \
+                                give one with --html PATH"
+            .to_owned(),
+        FullReport::Off => "not written, as --no-html asked".to_owned(),
+    };
+    let every_failure = every_failure(checked.report.rule_sets());
+    labelled(&mut text, "Report", &format!("{none}{every_failure}"));
+    text
+}
+
+/// How to list the failures the summary leaves out, when no HTML report holds them.
+fn every_failure(results: &[RuleSetResult]) -> &'static str {
+    if results
+        .iter()
+        .any(|result| result.failures.len() > SHOWN_FAILURES)
+    {
         "; run again with --json - to list every failure"
     } else {
         ""
@@ -210,11 +216,10 @@ fn verdict_line(results: &[RuleSetResult], exit_code: u8, rows: &Rows) -> String
     )
 }
 
-/// The lines of the rule sets, the width of the widest, and whether a failure was left out.
+/// The lines of the rule sets, and the width of the widest.
 struct Rows {
     lines: Vec<String>,
     width: usize,
-    left_out: bool,
 }
 
 /// The paragraphs of a failure's row: what failed, the timecodes and frames it spans, and the
@@ -260,7 +265,6 @@ fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
     let mut rows = Rows {
         lines: Vec::new(),
         width: 0,
-        left_out: false,
     };
     for (result, name) in results.iter().zip(&names) {
         let style = verdict_style(result.verdict);
@@ -275,7 +279,6 @@ fn rule_set_rows(results: &[RuleSetResult], html_report: bool) -> Rows {
             }
         );
         let more = result.failures.len().saturating_sub(SHOWN_FAILURES);
-        rows.left_out |= more > 0;
         // The first row of a block starts with the head, every other with spaces as wide.
         let mut head = Some(head);
         let mut row = |span: String, paragraphs: Vec<Vec<String>>| {

@@ -24,6 +24,7 @@ use crate::arguments::{self, Check, Destination, Html, Request};
 use crate::progress::ProgressLine;
 use crate::self_test;
 use crate::summary::{self, FullReport};
+use crate::summary_file;
 
 /// Runs the command with the arguments that follow the program name and gives the exit code.
 pub fn main(arguments: &[OsString]) -> u8 {
@@ -136,7 +137,8 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     }
     let exit_code = built.checked.exit_code();
     let scans = built.checked.shared_pattern_scans();
-    write_everything(
+    let mut json = built.standard_output;
+    let removed = write_everything(
         built.files,
         built.automatic,
         |automatic| {
@@ -145,21 +147,25 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
             } else {
                 progress.step("writing standard output", 99);
             }
-            built.standard_output.unwrap_or_else(|| {
+            json.take().unwrap_or_else(|| {
                 let full_report = match (&check.html, automatic) {
                     (Html::At(html), _) => FullReport::At(html.display().to_string()),
-                    (Html::Automatic, Some(Ok(placed))) => {
-                        FullReport::At(placed.display().to_string())
-                    }
-                    (Html::Automatic, Some(Err(reason))) => FullReport::NotWritten(reason),
+                    (Html::Automatic, Some(report)) => report,
                     // A summary always has an automatic report to name unless --no-html is given.
                     (Html::Off, _) | (Html::Automatic, None) => FullReport::Off,
                 };
                 summary::text(&built.checked, &full_report)
             })
         },
+        || summary::report_line(&built.checked, &FullReport::Removed),
         check.colour,
     )?;
+    if let Some(report) = removed {
+        progress.warn(&format!(
+            "{}: the HTML report was removed again, as its disk has no room for it and the summary.",
+            report.display()
+        ));
+    }
     progress.step("complete", 100);
     if check.count_shared_pattern_scans {
         progress.clear();
@@ -588,13 +594,18 @@ type AutomaticPlaced = Result<PathBuf, String>;
 /// complete. When any of it fails, the files this run wrote are removed, so a run without a
 /// verdict leaves no report. The automatic report was not asked for, so a directory that takes no
 /// file costs the run its report but never its verdict
-/// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`).
+/// (`docs/adr/0356-a-run-writes-the-html-report-without-being-asked.md`). When it took the room the
+/// summary needs, it is removed and the rest of the summary says so. When what was already written
+/// tells of the report, `report_removed` gives the line that follows the summary, and the path of
+/// the removed report is returned
+/// (`docs/adr/0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md`).
 fn write_everything(
     files: Vec<(PathBuf, OutputContent)>,
     mut automatic: Option<Automatic<'_>>,
-    standard_output: impl FnOnce(Option<AutomaticPlaced>) -> String,
+    mut standard_output: impl FnMut(Option<FullReport>) -> String,
+    report_removed: impl FnOnce() -> String,
     colour: anstream::ColorChoice,
-) -> Result<(), NoVerdict> {
+) -> Result<Option<PathBuf>, NoVerdict> {
     let mut placed: Vec<(PathBuf, File)> = Vec::new();
     let result = (|| {
         // A side file that is not moved into place is removed when it is dropped.
@@ -617,7 +628,11 @@ fn write_everything(
         let automatic = automatic
             .as_mut()
             .map(|automatic| place_automatic(automatic, &mut placed));
-        let text = standard_output(automatic);
+        let may_make_room = matches!(automatic, Some(Ok(_)));
+        let text = standard_output(automatic.map(|placed| match placed {
+            Ok(path) => FullReport::At(path.display().to_string()),
+            Err(reason) => FullReport::NotWritten(reason),
+        }));
         // anstream keeps the summary's styles for a terminal that shows them, with NO_COLOR
         // unset, and strips them otherwise; on Windows it turns the console's colours on. auto
         // colours a terminal only, so CLICOLOR_FORCE colours no pipe.
@@ -627,9 +642,41 @@ fn write_everything(
         } else {
             colour
         };
+        let unwritten =
+            |error: io::Error| NoVerdict::run(format!("cannot write to standard output: {error}"));
+        if may_make_room && let Some(mut file) = summary_file::on_standard_output() {
+            let first = shown(&text, colour);
+            let written = summary_file::write_what_fits(&mut file, &first).map_err(unwritten)?;
+            if written == first.len() {
+                return Ok(None);
+            }
+            let (path, report) = placed.pop().expect("the automatic report is placed last");
+            // An open file keeps its room when its name is removed.
+            drop(report);
+            match std::fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(NoVerdict::leaving_a_report(format!(
+                        "cannot write to standard output: its disk is full, and the report {} \
+                         can't be removed to make room: {error}",
+                        path.display()
+                    )));
+                }
+                _ => {}
+            }
+            let without_it = shown(&standard_output(Some(FullReport::Removed)), colour);
+            // What is out stays, as other programs may write to the file too.
+            if let Some(rest) = without_it.strip_prefix(&first[..written]) {
+                file.write_all(rest).map_err(unwritten)?;
+                return Ok(None);
+            }
+            let mut rest = first[written..].to_vec();
+            rest.extend(shown(&report_removed(), colour));
+            file.write_all(&rest).map_err(unwritten)?;
+            return Ok(Some(path));
+        }
         let mut out = anstream::AutoStream::new(stdout, colour);
-        write_out(&mut out, &text)
-            .map_err(|error| NoVerdict::run(format!("cannot write to standard output: {error}")))
+        write_out(&mut out, &text).map_err(unwritten)?;
+        Ok(None)
     })();
     if result.is_err() {
         for (path, _) in placed {
@@ -637,6 +684,14 @@ fn write_everything(
         }
     }
     result
+}
+
+/// The bytes standard output gets for `text`, whose styles `colour` keeps or strips.
+fn shown(text: &str, colour: anstream::ColorChoice) -> Vec<u8> {
+    let mut out = anstream::AutoStream::new(Vec::with_capacity(text.len()), colour);
+    out.write_all(text.as_bytes())
+        .expect("a vector takes every byte");
+    out.into_inner()
 }
 
 /// Places the automatic report in the working directory, or in the directory for temporary files
@@ -964,6 +1019,7 @@ mod tests {
             ],
             None,
             |_| String::new(),
+            String::new,
             anstream::ColorChoice::Never,
         );
 

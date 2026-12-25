@@ -11,6 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0362](0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the line labelled "Report" gives the path, or why there is
 none, and the line labelled "Help" follows it.
 
+Narrowed by [ADR 0606](0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): a report that
+took the room of the summary is removed again, and the summary says so.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
