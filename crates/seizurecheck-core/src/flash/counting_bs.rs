@@ -1174,17 +1174,39 @@ impl<'a> BoxTally<'a> {
         if self.counts.is_empty() {
             self.counts.resize(self.len, [0, 0]);
         }
-        let row_start = ((self.first_row + row) / self.side - self.first_box_row) * self.columns;
-        for (direction, mut lanes) in transitions.into_iter().enumerate() {
-            if self.whole_blocks {
-                self.counts[row_start + col / self.side][direction] += lanes.count_ones();
-                continue;
-            }
-            while lanes != 0 {
-                let at = col + lanes.trailing_zeros() as usize;
-                lanes &= lanes - 1;
-                self.counts[row_start + at / self.side][direction] += 1;
-            }
+        let box_row = (self.first_row + row) / self.side - self.first_box_row;
+        add_block_to_boxes(
+            &mut self.counts[box_row * self.columns..][..self.columns],
+            col,
+            self.side,
+            self.whole_blocks,
+            transitions,
+        );
+    }
+}
+
+/// The rising and falling transitions of one block of pixels, which starts at `first_col`, added to
+/// the boxes of its row. `box_aligned` says that no block crosses from one box into the next.
+#[inline]
+pub(crate) fn add_block_to_boxes(
+    of_row: &mut [[u32; 2]],
+    first_col: usize,
+    box_side: usize,
+    box_aligned: bool,
+    rise_and_fall: [u64; 2],
+) {
+    if box_aligned {
+        let of_box = &mut of_row[first_col / box_side];
+        for (count, mask) in of_box.iter_mut().zip(rise_and_fall) {
+            *count += mask.count_ones();
+        }
+        return;
+    }
+    for (direction, mut mask) in rise_and_fall.into_iter().enumerate() {
+        while mask != 0 {
+            let bit = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            of_row[(first_col + bit) / box_side][direction] += 1;
         }
     }
 }
@@ -7448,6 +7470,33 @@ mod tests {
         strong: [FlashArea; 2],
         started: [bool; 2],
         boxes: Vec<[u32; 2]>,
+    }
+
+    /// Boxes with a side of 64 and 128 pixels, as at 960 and 1920 pixels a row, take a block at
+    /// once. The others take it bit by bit. Here each bit is looked at alone.
+    #[test]
+    fn a_block_adds_each_transition_to_the_box_of_its_pixel() {
+        let rise_and_fall = [0x8000_0000_0000_0007_u64, 0x0100_0000_0010_0000];
+        for (side, box_aligned) in [
+            (64, true),
+            (128, true),
+            (64, false),
+            (128, false),
+            (48, false),
+        ] {
+            let mut of_row = vec![[0, 0]; 256_usize.div_ceil(side)];
+            let mut expected = of_row.clone();
+            for first_col in [0, 64, 64, 192] {
+                add_block_to_boxes(&mut of_row, first_col, side, box_aligned, rise_and_fall);
+                for bit in 0..64 {
+                    for (direction, bits) in rise_and_fall.iter().enumerate() {
+                        expected[(first_col + bit) / side][direction] +=
+                            u32::from(bits >> bit & 1 == 1);
+                    }
+                }
+            }
+            assert_eq!(of_row, expected, "side {side}, aligned {box_aligned}");
+        }
     }
 
     /// The snapshot joins whole blocks of 64 pixels. Here each pixel is looked at alone, in frames

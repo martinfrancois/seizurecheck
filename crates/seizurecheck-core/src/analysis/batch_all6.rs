@@ -10161,31 +10161,6 @@ impl<'a> SnapCountings<'a> {
     }
 }
 
-/// The transitions of one block, added to the boxes of its row.
-#[inline]
-fn add_block_to_boxes(
-    of_row: &mut [[u32; 2]],
-    first_col: usize,
-    box_side: usize,
-    box_aligned: bool,
-    rise_and_fall: [u64; 2],
-) {
-    if box_aligned {
-        let of_box = &mut of_row[first_col / box_side];
-        for (count, mask) in of_box.iter_mut().zip(rise_and_fall) {
-            *count += mask.count_ones();
-        }
-        return;
-    }
-    for (direction, mut mask) in rise_and_fall.into_iter().enumerate() {
-        while mask != 0 {
-            let bit = mask.trailing_zeros() as usize;
-            mask &= mask - 1;
-            of_row[(first_col + bit) / box_side][direction] += 1;
-        }
-    }
-}
-
 /// Counts the transitions of each box of one band on the pixels with enough runs, for a counter
 /// in bit slices, whose frames are a multiple of 64 pixels wide. `None` where no such pixel has
 /// a transition.
@@ -10203,7 +10178,7 @@ fn balance_boxes_on_band(
     source: &SnapSource<'_>,
     [self_walker, parent_walker]: [Option<&crate::flash::counting_bs::BandCntWalker<'_>>; 2],
 ) -> Option<BatchOverSnap> {
-    use crate::flash::counting_bs::{BandCntWalker, cnt_ge_mask};
+    use crate::flash::counting_bs::{BandCntWalker, add_block_to_boxes, cnt_ge_mask};
 
     let box_side = boxes_val.side();
     let box_cols = boxes_val.columns();
