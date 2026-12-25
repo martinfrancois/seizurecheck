@@ -5,7 +5,7 @@ use seizurecheck_testgen::ColourEncoding;
 
 use super::{Broken, EIGHT_BY_EIGHT, Found, THIRTY, found, found_in, found_on, result, video};
 use crate::red::{CYAN, JUST_OVER_0_2, JUST_RED, JUST_UNDER_0_2, NEARLY_RED};
-use crate::support::{RED, grey, toggling};
+use crate::support::{RED, grey, repeated, toggling};
 
 /// A saturated red of 8-bit sRGB and a colour just more than 0.2 away from
 /// it on the u'v' diagram. The two differ by 0.01 cd/m2, so no change
@@ -33,6 +33,18 @@ fn three_red_flashes_within_a_second_are_no_finding() {
 fn a_seventh_red_transition_within_the_second_fails_without_a_tier() {
     assert_eq!(
         red_flashing(64, &[2, 4, 6, 8, 10, 12, 14]),
+        Found::Broke(vec![Broken::RedFlashes])
+    );
+}
+
+#[test]
+fn red_that_is_left_through_a_near_colour_counts_in_both_directions() {
+    // The colours of `transitions_into_red_that_are_never_left_by_a_transition_are_one_run` of
+    // `flash/red.rs`: the red is a peak of the red share and the cyan the next valley, so the
+    // change between them counts as well, 15 red transitions a second.
+    let colours = repeated(&[CYAN, RED, NEARLY_RED, NEARLY_RED], 12);
+    assert_eq!(
+        found_on(THIRTY, EIGHT_BY_EIGHT, 64, colours),
         Found::Broke(vec![Broken::RedFlashes])
     );
 }

@@ -125,6 +125,14 @@ thread counts.
 - **THEN** WCAG 2.3.1 reports a luminance flash failure with one thread and with four
 - **AND** the first count starts at frame 3 in both analyses
 
+#### Scenario: Three-pixel stripes at 720p and the default viewing condition
+
+- **WHEN** a 1280 by 720 video has such stripes over columns 0 through 1277, which swap from frame 3
+  on, and is analysed at the default viewing condition
+- **THEN** WCAG 2.3.1 reports a luminance flash failure with one thread, with four and when it is
+  analysed alone
+- **AND** the first count starts at frame 3 in all three analyses
+
 ### Requirement: Rule sets with equal limits share their work
 
 The core MUST share photometry by model and detection by model, threshold, transition reading
@@ -689,8 +697,8 @@ recorded in ADR 0048.
   a change from the red
 - **THEN** only the changes into red are transitions under the Trace Center 2024 proposal, they form
   one run, and the proposal passes
-- **AND** ITU-R BT.1702-3, Ofcom, ISO 9241-391 and WCAG 2.3.1 also count the changes out of red,
-  between turning points of the red share, and fail
+- **AND** ITU-R BT.1702-3, Ofcom, ISO 9241-391, NHK/JBA and WCAG 2.3.1 also count the changes out of
+  red, between turning points of the red share, and fail
 
 #### Scenario: A luminance area and a red area in step
 

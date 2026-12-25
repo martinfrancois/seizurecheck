@@ -242,3 +242,30 @@ fn the_default_fine_end_counts_a_chain_from_a_mean_period_of_3_pixels() {
         "a mean period of 47/16 pixels by default"
     );
 }
+
+#[test]
+fn stripes_of_one_line_count_up_to_728_lines_by_default() {
+    // From 3 picture heights the fine end is 522/256 pixels a pair at 720 lines, 527/256 at 728
+    // and 528/256 at 729. A chain of 2 pixels has its upper end at 528/256, which must lie above
+    // the fine end.
+    for (height, expected) in [
+        (720, ALL_STATIONARY),
+        (728, ALL_STATIONARY),
+        (729, ALL_PASS),
+    ] {
+        let lines = Pattern::Stripes {
+            a: 0,
+            b: 1,
+            period: 2,
+            duty: 1,
+            light: 255,
+            dark: 0,
+            wave: None,
+        };
+        assert_eq!(
+            kinds(still(1280, height, 30, lines), ViewingCondition::Default),
+            expected,
+            "{height} lines"
+        );
+    }
+}
