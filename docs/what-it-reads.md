@@ -64,8 +64,8 @@ no verdict where something else changes with the size, or where the size cannot 
 - The video is interlaced, or it is MPEG-1 or MPEG-2 video
   ([ADR 0185](adr/0185-every-mpeg-sequence-end-code-is-checked-and-a-sequence-header-keeps-its-values.md)).
 
-The memory grows with the pixels. At 7680 by 4320 the command estimates about 2.9 GB under the
-Trace proposal, 5.7 GB under WCAG 2.3.1 and 38.5 GB under all six rule sets when it writes a report,
+The memory grows with the pixels. At 7680 by 4320 the command estimates about 3.5 GB under the
+Trace proposal, 5.9 GB under WCAG 2.3.1 and 37.9 GB under all six rule sets when it writes a report,
 and refuses an
 analysis that does not fit
 ([How much memory the analysis takes](reading-the-output.md#how-much-memory-the-analysis-takes)).

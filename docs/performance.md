@@ -1856,10 +1856,12 @@ ahead in bytes. On 2026-12-24 the same pictures in an animated PNG written by FF
 seconds more, 160 frames in all against the HEVC clip's 60
 ([ADR 0078](adr/0078-animated-images-are-analysed-as-loops.md)).
 
-The other rule sets were not run at this size. Since
-[ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md) their
+[ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md)
+measured both again on 2026-12-25: at most 4,782 and 4,492 MiB on one, four and 24 threads.
+
+The other rule sets were not run at this size. Since ADR 0576 their
 estimates for typical video, with a report, are 10.8 GB for ITU-R BT.1702-3, 12.8 GB for ISO
-9241-391, 11.7 GB for Ofcom, 12.5 GB for NHK/JBA and 38.5 GB for all six. Under all
+9241-391, 11.7 GB for Ofcom, 12.5 GB for NHK/JBA and 37.9 GB for all six. Under all
 six, the command ended without a verdict on the HEVC clip on this machine on 2026-12-20, before the
 analysis, with the estimate of that day: "needs about 31.7 GB of memory under the selected rule
 sets, and 28.4 GB are available".

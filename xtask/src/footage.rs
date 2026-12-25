@@ -65,8 +65,8 @@ const PARTIAL_SUFFIX: &str = ".partial";
 const MOST_JOBS: NonZeroUsize = NonZeroUsize::new(4).expect("4 is not 0");
 
 /// The most a run of the complete check's clips holds at once, in megabytes, by the command's own
-/// estimate: [`MOST_JOBS`] files of 1080p side by side at 2,560 MB each, or the largest file
-/// alone, 4096 by 2160 at 10,380 MB. The command refuses a file whose estimate the memory available
+/// estimate: [`MOST_JOBS`] files of 1080p side by side at 2,520 MB each, or the largest file
+/// alone, 4096 by 2160 at 10,210 MB. The command refuses a file whose estimate the memory available
 /// does not hold, so the complete check runs the clips beside the tests only where this fits next
 /// to them. See
 /// `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md`.

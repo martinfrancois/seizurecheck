@@ -614,7 +614,7 @@ The program:
   frames before it, or says why it does not
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
-  narrows ADR 0572
+  narrows ADR 0572, narrowed by ADR 0576
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
@@ -694,11 +694,11 @@ The program:
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522, ADR 0534, ADR 0574, ADR 0591 and ADR 0603
+  ADR 0522, ADR 0534, ADR 0574, ADR 0576, ADR 0591 and ADR 0603
 - [ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
   estimate for flashing video has a frame-rate term of its own, and both estimates count what a
   failure's count past the limit keeps; narrows ADR 0316, ADR 0337, ADR 0380 and
-  ADR 0572
+  ADR 0572, narrowed by ADR 0576
 - [ADR 0522](adr/0522-the-memory-limit-is-stated-in-mb-or-gb.md): `--memory` takes a size in MB or
   GB, with the unit in the value; narrows ADR 0337 and ADR 0572
 - [ADR 0573](adr/0573-the-frames-decoded-ahead-are-limited-in-bytes.md): unless the parallel schedule
@@ -706,10 +706,14 @@ The program:
   less, and at least one frame; narrows ADR 0125
 - [ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md): the memory
   estimates count a rule set once for each 10 degree field it measures on a stated screen; narrows
-  ADR 0445, ADR 0572 and ADR 0590
+  ADR 0445, ADR 0572 and ADR 0590, narrowed by ADR 0576
 - [ADR 0575](adr/0575-each-rule-set-alone-stays-below-the-second-estimate-at-240-frames-per-second.md): the
   second memory estimate keeps 10 bytes per pixel for each frame per second above 60, measured under
-  each rule set at 240 frames per second
+  each rule set at 240 frames per second, narrowed by ADR 0576
+- [ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+  a memory estimate falls when a change removed the memory it was measured for, a peak is the highest
+  from one to 24 threads, and every figure is measured again; narrows ADR 0534, ADR 0572, ADR 0574,
+  ADR 0575 and ADR 0591
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input.
 

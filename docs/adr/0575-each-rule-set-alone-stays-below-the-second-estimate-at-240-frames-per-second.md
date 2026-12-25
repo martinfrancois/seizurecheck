@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Each rule set alone stays below the second estimate at 240 frames per second
 
+Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+each frame per second above 60 adds 4 bytes per pixel and rule set to the second estimate, at most 13, in
+place of 10 for any selection.
+
 ## Context and Problem Statement
 
 Each frame per second above 60 adds 10 bytes per pixel to the second memory estimate and 4 to the

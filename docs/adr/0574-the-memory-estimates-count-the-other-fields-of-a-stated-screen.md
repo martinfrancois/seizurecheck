@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The memory estimates count the other fields of a stated screen
 
+Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+the figures of the rule sets that measure a 10 degree field are set anew, and the Trace proposal no longer
+goes over its second estimate. Its first counts 190 bytes per pixel on a stated screen in place of 110.
+
 ## Context and Problem Statement
 
 With `--screen` and `--distance`, WCAG 2.3.1 is measured in two 10 degree fields and the Trace

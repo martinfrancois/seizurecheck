@@ -1149,31 +1149,31 @@ Under all six rule sets, at up to 60 frames per second, in a run that writes a r
 
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
 | --- | ---: | ---: | --- | --- |
-| 1920 by 1080 | 2.6 GB | 3.7 GB | Starts; no warning when 3.7 GB are available | Starts; no warning when 3.7 GB are available |
-| 3840 by 2160 | 9.8 GB | 14.0 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.8 GB are available; warns below 14.0 GB |
+| 1920 by 1080 | 2.6 GB | 3.3 GB | Starts; no warning when 3.3 GB are available | Starts; no warning when 3.3 GB are available |
+| 3840 by 2160 | 9.6 GB | 12.5 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.6 GB are available; warns below 12.5 GB |
 
-[The flash maps](#the-flash-map) are up to 60 bytes per pixel of it, 0.1 GB at 1920 by 1080 and 0.5 GB
+[The flash maps](#the-flash-map) are up to 20 bytes per pixel of it, 0.05 GB at 1920 by 1080 and 0.2 GB
 at 3840 by 2160. A run with `--no-html` and without `--json` makes none.
 
 With `--screen` and `--distance`, WCAG 2.3.1 is measured in two 10 degree fields and the Trace
 proposal in three, for a range of distances from both ends, and the estimates count each
 ([ADR 0574](adr/0574-the-memory-estimates-count-the-other-fields-of-a-stated-screen.md)).
 
-Each frame per second above 60 adds 4 bytes per pixel to the first estimate and 10 to the second. At
-120 frames per second that is 0.5 and 1.3 GB more at 1920 by 1080, and 2.0 and 5.0 GB more at 3840 by
-2160. Both are estimates: a file can need more than either. In the clips measured for them at 60
-frames per second or fewer, ordinary video peaked at 2.0 to 2.3 GB at 1920 by 1080, and stripes that
-flash over the whole frame at 3.3 GB. At 3840 by 2160 the last measurement was for version 0.5.0, 8.0
-GB for ordinary video.
-[ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
-[ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md) have the
+Each frame per second above 60 adds 4 bytes per pixel to the first estimate. To the second it adds 4
+for each rule set and at most 13. Under all six rule sets that is 0.5 and 1.7 GB more at 1920 by 1080
+and 120 frames per second, and 2.0 and 6.5 GB more at 3840 by 2160. Both are estimates: a file can
+need more than either. In the clips measured for them at 60 frames per second or fewer, ordinary video
+peaked at 2.1 to 2.3 GB at 1920 by 1080, and stripes that flash over the whole frame at 3.0 GB. At
+3840 by 2160 the last measurement was for version 0.5.0, 8.0 GB for ordinary video.
+[ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) has the
 figures and how they were measured.
 
 With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
-go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.8 GB
-available, and a flashing video then peaked at 8.0 GB without an HTML report.
+go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.0 GB
+available, and a flashing video then peaked at 5.4 to 6.3 GB without an HTML report.
 The pictures for the HTML report wait in [a temporary file](#how-much-disk-space-the-html-report-takes).
 They take memory only when there are few of them, no folder takes the file, or the disk has no room.
+Neither estimate counts them, so the run can then need more than both.
 
 A ProRes file decodes on several threads only when their pictures fit beside the second estimate: up to
 0.4 GB at 1920 by 1080 and 1.4 GB at 3840 by 2160. For interlaced video that estimate counts the
@@ -1185,8 +1185,8 @@ side by side, state the memory each may take with `--memory`, such as `--memory 
 `--memory 1500MB`. A GB is 1,000,000,000 bytes and an MB 1,000,000 bytes, as in the messages. The
 verdicts and the reports stay the same. Checking fewer rule sets with `--rule-set` needs less.
 
-At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 GB under the Trace proposal and 5.4 GB under
-WCAG 2.3.1. Under all six rule sets the estimate is about 38.5 GB with a report, and the analysis needs a
+At 7680 by 4320, 8K, a clip of HEVC peaked at 4.3 to 4.8 GB under the Trace proposal and 5.4 GB under
+WCAG 2.3.1. Under all six rule sets the estimate is about 37.9 GB with a report, and the analysis needs a
 machine with that much memory available
 ([the figures](performance.md#7680-by-4320-pixels)).
 
