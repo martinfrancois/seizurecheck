@@ -115,6 +115,10 @@ impl Counter {
         let last = self.ring - 1;
         let band_pixels =
             usize::try_from(self.width).expect("a width fits") * crate::bands::BAND_ROWS;
+        // The pixels of one block that started a run at each frame from `from` on. The map of a band
+        // takes them for the whole block, because one look into it for each pixel costs more than
+        // the count itself.
+        let mut masks: Vec<u64> = Vec::new();
         for (band, fallen) in all.bands_mut(self.uniform.len()).enumerate() {
             if self.band_newest[band][last] < from {
                 continue;
@@ -128,15 +132,25 @@ impl Counter {
                     continue;
                 }
                 let base = first + block * RING_BLOCK;
-                for pixel in 0..RING_BLOCK.min(pixels - block * RING_BLOCK) {
-                    let of = base + if uniform_block { 0 } else { pixel };
+                let len = RING_BLOCK.min(pixels - block * RING_BLOCK);
+                // The pixels of a uniform block share the runs of its first.
+                let every = u64::MAX >> (RING_BLOCK - len);
+                for pixel in 0..if uniform_block { 1 } else { len } {
+                    let same = if uniform_block { every } else { 1 << pixel };
                     let mut place = 0;
-                    self.for_each_start(of, from, FrameNumber::MAX, |date| {
+                    self.for_each_start(base + pixel, from, FrameNumber::MAX, |date| {
                         if place > last {
-                            fallen.mark(uniform.len(), block, date, 1 << pixel);
+                            let at = (date - from) as usize;
+                            if at >= masks.len() {
+                                masks.resize(at + 1, 0);
+                            }
+                            masks[at] |= same;
                         }
                         place += 1;
                     });
+                }
+                for (date, mask) in (from..).zip(&mut masks) {
+                    fallen.mark(uniform.len(), block, date, core::mem::take(mask));
                 }
             }
         }

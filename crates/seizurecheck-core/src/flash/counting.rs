@@ -3734,6 +3734,14 @@ impl Counter {
         }
     }
 
+    /// Gives the newest run of a pixel by its place in the block of 64 pixels that begins at
+    /// `first`. For a whole block this takes much less than to look for the block of each pixel.
+    pub(crate) fn newest_runs(&self, first: usize) -> impl Fn(usize) -> Run + use<'_> {
+        let heads = &self.heads[first..(first + RING_BLOCK).min(self.heads.len())];
+        let shared = heads.len() > 1 && self.representative(first + 1) == first;
+        move |place| heads[if shared { 0 } else { place }].head
+    }
+
     /// The first frame of the run at `place` of the ring of `pixel`, where
     /// place 0 holds the newest run, or 0 when the ring has no run there.
     pub(crate) fn run_frame(&self, pixel: usize, place: usize) -> FrameNumber {

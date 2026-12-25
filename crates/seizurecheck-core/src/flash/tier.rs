@@ -1906,23 +1906,24 @@ impl RunStrengths {
                         continue;
                     }
                     let start = block * 64;
+                    let newest = counter.newest_runs(first + start);
                     for (offset, direction) in directions.iter().enumerate() {
                         if direction.is_none() {
                             continue;
                         }
                         let local = start + offset;
                         let pixel = first + local;
-                        let run = counter.run_frame(pixel, 0);
+                        let newest = newest(offset);
+                        let run = newest.frame();
                         if run != now && strong_band[local].strong_frame() == run {
                             continue;
                         }
-                        let before_lum = origins[pixel];
-                        let lum = luminance[pixel];
+                        let (before_lum, lum) = (origins[pixel], luminance[pixel]);
                         let darker = before_lum.min(lum);
                         let brighter = before_lum.max(lum);
                         if limit.is_exceeded(darker, brighter) {
                             strong_band[local] = StrengthSlot(
-                                (run << 1) | u32::from(counter.started_after_a_pause(pixel, 0)),
+                                (run << 1) | u32::from(newest.started_after_a_pause()),
                             );
                         }
                     }
@@ -1951,13 +1952,15 @@ impl RunStrengths {
                     continue;
                 }
                 let start = block * 64;
+                let newest = counter.newest_runs(first + start);
                 for (offset, direction) in directions.iter().enumerate() {
                     if direction.is_none() {
                         continue;
                     }
                     let local = start + offset;
                     let pixel = first + local;
-                    let run = counter.run_frame(pixel, 0);
+                    let newest = newest(offset);
+                    let run = newest.frame();
                     let before_lum = if run == now {
                         let origin = origins[pixel];
                         before_band[local] = origin;
@@ -1973,9 +1976,8 @@ impl RunStrengths {
                     let darker = before_lum.min(lum);
                     let brighter = before_lum.max(lum);
                     if limit.is_exceeded(darker, brighter) {
-                        strong_band[local] = StrengthSlot(
-                            (run << 1) | u32::from(counter.started_after_a_pause(pixel, 0)),
-                        );
+                        strong_band[local] =
+                            StrengthSlot((run << 1) | u32::from(newest.started_after_a_pause()));
                     }
                 }
             }
