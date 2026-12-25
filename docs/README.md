@@ -126,6 +126,8 @@ UNVERIFIED marks.
   and FFmpeg facts
 - [Existing tools](research/existing-tools.md): Harding FPA, PEAT, IRIS and others, and how seizurecheck
   differs from IRIS
+- [Expert reviews of December 2026](research/expert-reviews-2026-12.md): what each reviewer inspected,
+  ran, left out and found before the first release
 - [Interlaced presentation controls](research/interlaced-presentation/README.md): public repeat-bob controls and a pinned BWDIF counterexample
 - [Trace test media](research/trace-test-media.md): what the Trace Center's test definitions
   contain, where they contradict themselves, and how far a prototype of the analysis model agrees
