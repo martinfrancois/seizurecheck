@@ -1211,6 +1211,16 @@ into the header of the Matroska track and into a `glbl` box of the MOV track.
 `jpeg2000-icc-beside-another-in-the-track.mov` is `jpeg2000-icc-display-p3.mov` with sRGB v4 in the track, and
 `jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov` is the copy in MOV with sRGB v4 there.
 
+`qtrle-icc-display-p3` and `qtrle-icc-linear` are three grey frames of QuickTime Animation in MOV and in Matroska. The
+header of the stream is the whole sample entry of a MOV track, which holds the profile Display P3 v4 or scRGB v2.
+`qtrle-icc-beside-another-in-the-track.mov` is the first of them in MOV with sRGB v4 in its track. The entry in the
+header of the files `qtrle-icc-beside-other-tags` has the profile Display P3 v4 and the tags of BT.709. The entry in
+the header of the files `jpeg2000-icc-in-a-sample-entry-in-the-stream-header` is that of
+`jpeg2000-icc-in-the-sample-entry.mov` with colour tags beside its `jp2h` box. Its copy in MP4 has the entry in a
+second `esds` box. FFmpeg reads such a header there and no longer writes one. The pictures of the files
+`mjpeg-icc-beside-tags-in-the-stream-header` hold the profile Display P3 v4, and the entry in the header has the tags
+of BT.709.
+
 Four files of 25 frames code each field in Motion JPEG. The field coded first is lit in a patch of 40 % of the picture
 and the other is dark, so all frames are the same. In `mjpeg-field-patch-bff.avi` and `mjpeg-field-patch-tff.mov` each
 packet holds two JPEG pictures. `mjpeg-b-field-patch-tff.mov` has them in format B, which the generator makes from the

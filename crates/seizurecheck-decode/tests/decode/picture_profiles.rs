@@ -18,6 +18,13 @@ fn a_profile_in_the_pictures_gives_the_colours_of_the_video() {
         // In the header of the stream, as FFmpeg copies that box.
         "jpeg2000-icc-in-the-stream-header.mkv",
         "jpeg2000-icc-in-the-stream-header.mov",
+        // In a header that is the sample entry of a MOV file.
+        "qtrle-icc-display-p3.mkv",
+        "qtrle-icc-display-p3.mov",
+        // The entry also has colour tags.
+        "jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mkv",
+        "jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mov",
+        "jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mp4",
     ] {
         let tagged = open(name, &once()).info().tagged;
         assert_eq!(tagged.primaries, Some(Primaries::P3D65), "{name}");
@@ -44,6 +51,15 @@ fn a_profile_that_is_not_recognised_ends_the_decoding_at_the_first_picture() {
         let start = "the video has an unsupported ICC profile named \"cRGB\"";
         assert!(reason.starts_with(start), "{name}: {reason}");
         assert_eq!(ending(name, &once()).0, 0, "{name}");
+    }
+}
+
+#[test]
+fn a_profile_that_is_not_recognised_in_a_header_that_is_a_sample_entry_gives_no_verdict() {
+    for name in ["qtrle-icc-linear.mkv", "qtrle-icc-linear.mov"] {
+        let reason = not_read(name);
+        let start = "the video has an unsupported ICC profile named \"cRGB\"";
+        assert!(reason.starts_with(start), "{name}: {reason}");
     }
 }
 
@@ -104,7 +120,32 @@ fn a_track_and_pictures_with_two_profiles_end_the_decoding_at_the_first_picture(
 }
 
 #[test]
+fn a_profile_and_other_colour_tags_in_a_stream_header_end_the_decoding_at_the_first_picture() {
+    for name in [
+        "qtrle-icc-beside-other-tags.mkv",
+        "qtrle-icc-beside-other-tags.mov",
+        // The pictures hold the profile.
+        "mjpeg-icc-beside-tags-in-the-stream-header.mkv",
+        "mjpeg-icc-beside-tags-in-the-stream-header.mov",
+    ] {
+        let reason = not_read(name);
+        let expected =
+            "and its container states other colours: primaries bt709, transfer function bt709";
+        assert!(reason.contains(expected), "{name}: {reason}");
+        assert_eq!(ending(name, &once()).0, 0, "{name}");
+    }
+}
+
+#[test]
 fn a_track_and_a_stream_header_with_two_profiles_do_not_open() {
-    let name = "jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov";
-    assert_eq!(not_read(name), "the file has more than one ICC profile");
+    for name in [
+        "jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov",
+        "qtrle-icc-beside-another-in-the-track.mov",
+    ] {
+        assert_eq!(
+            not_read(name),
+            "the file has more than one ICC profile",
+            "{name}"
+        );
+    }
 }

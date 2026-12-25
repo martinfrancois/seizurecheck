@@ -57,6 +57,8 @@ in theirs, gets no verdict.
 In a picture and in that header, seizurecheck looks for the colour specification boxes before the code stream. It
 searches for the name of the box and does not follow the boxes around it. A reader goes by the first box of a method
 it knows, and readers know different methods. So a profile beside any other colour specification box gets no verdict.
+Where that header is a whole sample entry of a MOV track, its boxes are followed as
+[ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md) says.
 
 Deciding step of the [four-step procedure](0015-four-step-procedure-for-interpretations.md): step 1c, as for a
 profile in the track.

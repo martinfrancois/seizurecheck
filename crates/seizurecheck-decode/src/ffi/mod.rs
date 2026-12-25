@@ -329,9 +329,11 @@ pub(crate) struct StreamFacts {
     pub(crate) major_brand: Option<String>,
     /// The colour tags the container states for the stream, before FFmpeg reads into it.
     pub(crate) container_colours: Option<Tags>,
-    /// The ICC profile that an animated WebP or the track of an MP4, MOV or AVIF file states beside its
-    /// pictures. `Source` reads that of a PNG with its other colour chunks.
+    /// The ICC profile that an animated WebP, the track of an MP4, MOV or AVIF file, or the header of the stream
+    /// states beside the pictures. `Source` reads that of a PNG with its other colour chunks.
     pub(crate) icc_profile: Option<Vec<u8>>,
+    /// The colour tags in the stream headers that are a sample entry of a MOV file. FFmpeg does not read them.
+    pub(crate) header_colours: Vec<Tags>,
     /// The start timecode the container states for the stream, as FFmpeg's readers write it,
     /// such as `10:00:00:00`.
     pub(crate) timecode: Option<String>,
@@ -1524,7 +1526,9 @@ impl Source {
             }
             let edits = edits_of(path, length, &stream, &facts, &stated)?;
             let durations = sample_durations_of(path, length, &stream, &facts, &stated)?;
-            facts.icc_profile = icc_profile_of(path, length, &stream, &facts, &stated)?;
+            let colours = colours_beside_pictures(path, length, &stream, &facts, &stated)?;
+            facts.icc_profile = colours.profile;
+            facts.header_colours = tags_in_headers(&colours.tags_in_headers);
             // Frame threads read ahead. Keep the last provable field before a missing
             // PES time independent of the worker count (ADR 0425).
             let decode_threads = if presentation
@@ -3645,6 +3649,7 @@ fn stream_facts(
         major_brand: input.metadata().get("major_brand").map(str::to_owned),
         container_colours: None,
         icc_profile: None,
+        header_colours: Vec::new(),
         timecode: stated_timecode(input, stream),
         described: None,
         jp2_header: None,
@@ -3946,20 +3951,21 @@ fn jp2_header_of(
     })
 }
 
-/// The ICC profile that an animated WebP, the track of an MP4, MOV or AVIF file, or the header of a JPEG 2000
-/// stream states beside the pictures, or `None` for another file. Why:
+/// The ICC profile that a file states beside its pictures: in an animated WebP, in the track of an MP4, MOV or
+/// AVIF file, in the header of a JPEG 2000 stream, or in a stream header that is a sample entry of a MOV file, as
+/// the track of a Matroska file can hold it. Such an entry can also hold colour tags. Why:
 /// `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`,
 /// `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md` and, for JPEG 2000,
 /// `docs/adr/0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md`.
-fn icc_profile_of(
+fn colours_beside_pictures(
     path: &Path,
     length: u64,
     stream: &format::stream::Stream,
     facts: &StreamFacts,
     stated: &Statement,
-) -> Result<Option<Vec<u8>>, OpenFault> {
+) -> Result<mp4::EntryColours, OpenFault> {
     if facts.container == ANIMATED_WEBP {
-        return webp::icc_profile(path)
+        let profile = webp::icc_profile(path)
             .map_err(OpenFault::from)?
             .map_err(|message| {
                 OpenFault::Stopped(Fault {
@@ -3967,32 +3973,52 @@ fn icc_profile_of(
                     byte: None,
                     cause: FaultCause::NotRead,
                 })
-            });
+            })?;
+        return Ok(mp4::EntryColours {
+            profile,
+            ..mp4::EntryColours::default()
+        });
     }
     let parameters = stream.parameters();
-    let jpeg_2000 = parameters.id() == codec::Id::JPEG2000;
+    let id = parameters.id();
+    let codec = mp4::HeaderCodec {
+        names_the_codec: &|kind| codec_of_sample_entry(kind) == id,
+        jpeg_2000: id == codec::Id::JPEG2000,
+    };
+    // FFmpeg copies the `jp2h` box of a MOV file to the header of a Matroska, AVI or NUT stream.
+    let in_the_header = mp4::colours_in_header(&extradata(&parameters), codec);
     if facts.container.split(',').next() != Some("mov") {
-        if !jpeg_2000 {
-            return Ok(None);
-        }
-        // FFmpeg copies the `jp2h` box of a MOV file to the header of a Matroska, AVI or NUT stream.
-        return match jpeg2000::icc_profile(&extradata(&parameters)) {
-            Ok(profile) => Ok(profile.map(<[u8]>::to_vec)),
-            Err(unsettled) => Err(OpenFault::Stopped(Fault {
-                message: unsettled.to_string(),
-                byte: None,
-                cause: FaultCause::NotRead,
-            })),
-        };
+        return Ok(read_mp4_boxes(in_the_header, stated)?.unwrap_or_default());
     }
     // `edits_of` refuses a track without a number first.
     let Ok(track) = u32::try_from(stream.id()) else {
-        return Ok(None);
+        return Ok(mp4::EntryColours::default());
     };
     let file = std::fs::File::open(path).map_err(OpenFault::from)?;
-    let mut file = BufReader::new(file);
-    let profile = mp4::colour_profile(&mut file, length, track, jpeg_2000);
-    Ok(read_mp4_boxes(profile, stated)?.flatten())
+    // FFmpeg can take the header from a box that is not read here.
+    let colours = mp4::colours_of_the_track(&mut BufReader::new(file), length, track, codec)
+        .and_then(|of_the_track| of_the_track.with(in_the_header?));
+    Ok(read_mp4_boxes(colours, stated)?.unwrap_or_default())
+}
+
+/// The colour tags for the `numbers` of primaries and transfer functions. See [`StreamFacts::header_colours`].
+fn tags_in_headers(numbers: &[[u16; 2]]) -> Vec<Tags> {
+    const NOT_STATED: c_int = 2;
+
+    numbers
+        .iter()
+        .map(|&[primaries, transfer]| tags_of(primaries.into(), transfer.into(), NOT_STATED, 0))
+        .collect()
+}
+
+/// The codec that FFmpeg's table for the video tracks of MOV files gives the type `kind`, or [`codec::Id::None`].
+fn codec_of_sample_entry(kind: [u8; 4]) -> codec::Id {
+    // SAFETY: the table is a constant of FFmpeg that ends with an entry for no codec, and the list of tables
+    // ends with a null pointer.
+    unsafe {
+        let tables = [sys::avformat_get_mov_video_tags(), ptr::null()];
+        sys::av_codec_get_id(tables.as_ptr(), u32::from_le_bytes(kind)).into()
+    }
 }
 
 /// What seizurecheck's reading of the MP4 boxes gave. A file whose container states it is cut
