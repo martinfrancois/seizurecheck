@@ -96,7 +96,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | MPEG-1 | MPEG-PS, AVI, bare |
 | JPEG 2000 | MXF, as the video track file of an IMF package, MOV and Motion JPEG 2000 (`.mj2`), Matroska |
 | MPEG-4 Part 2 | MOV and 3GP, AVI, ASF, bare |
-| Motion JPEG | AVI, JPEG still |
+| Motion JPEG, format B included | AVI, MOV, JPEG still |
 | FFV1 | Matroska, AVI |
 | Uncompressed | AVI, NUT |
 | Theora | Ogg |
@@ -169,6 +169,7 @@ the light model you expect.
 | An IMF package | Its composition playlist is XML that names other files, and seizurecheck opens none of them ([ADR 0481](adr/0481-a-composition-playlist-is-refused-by-name.md)). Its MXF video track files are read one by one | Export the whole composition as one video file, or check each video track file. A flash across the join of two track files is only checked in an export |
 | JPEG 2000 with whole chroma, 4:4:4 or R'G'B', whose file does not say which of the two it is, such as bare code streams in MOV or AVI or a copy of them to MXF by FFmpeg, or in MXF with a component beside its colours. Also JPEG 2000 with a palette, with another order of the channels in its JP2 header, or in a MOV or MP4 track with two sample descriptions | Refuses it: read the wrong way, a flash can pass ([ADR 0482](adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md), [ADR 0561](adr/0561-jpeg-2000-with-whole-chroma-needs-a-file-that-says-what-it-is.md)) | Export the video in another format, such as ProRes in MOV, from the program that made it |
 | JPEG 2000 with a picture for each field, as an interlaced MXF or MOV file can hold it | Refuses it where a packet holds two pictures or the MXF track says that each holds one field: FFmpeg decodes only the first of two, or shows the fields at half their rate ([ADR 0483](adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md)) | Export the video as a progressive file, or as interlaced video in another codec, such as ProRes |
+| Motion JPEG in which FFmpeg loses a picture or a field without an error: more pictures in a packet than it shows, one field alone in format B, fields coded as JPEG-LS, or a change of the field order | Refuses it: the lost picture can hold a flash ([ADR 0623](adr/0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md)) | Export the video in another format, such as ProRes in MOV, from the program that made it |
 | A QuickTime reference movie | seizurecheck does not set FFmpeg's option to open the files a reference movie points to, so it reads none of their tracks. Not tested with a real reference movie | Export a self-contained movie |
 | RealMedia, GXF | Refuses the format: neither is on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Convert it to a listed container |
 | AV1 in its Annex B form | Refuses the format: FFmpeg's reader for it is not on the list ([issue 18](https://github.com/martinfrancois/seizurecheck/issues/18)) | Put the stream in IVF, MP4 or Matroska |
