@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers]
 
 # Read the memory allowance before hashing the video
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+too little memory ends the run with code 3.
+
 ## Context and Problem Statement
 
 [Issue 541](https://github.com/martinfrancois/seizurecheck/issues/541) asks whether reading

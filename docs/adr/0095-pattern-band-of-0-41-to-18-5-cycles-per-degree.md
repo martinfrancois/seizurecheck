@@ -16,6 +16,10 @@ Narrowed by [ADR 0451](0451-pixels-between-shifted-rows-stay-in-their-stripes.md
 a pixel whose rows or columns read a chain finer than the band can still count where the other of
 the two reads stripes inside the band and the picture around it shows those stripes without it.
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+without a stated viewing condition the fine end of the band is taken from 3 picture heights, 3.06
+pixels a pair at 1920 x 1080, not from 3.2 heights and 3.26 pixels.
+
 ## Context and Problem Statement
 
 No pattern rule says how wide a stripe may be. A single dark-to-light edge across the frame is

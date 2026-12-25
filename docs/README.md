@@ -194,7 +194,7 @@ What seizurecheck claims and checks:
 - [ADR 0008](adr/0008-standards-text-decides-over-harding.md): the standard's text decides where it disagrees with
   Harding FPA
 - [ADR 0009](adr/0009-six-rule-sets-in-version-1.md): verdicts for all six rule sets in version 1, with ISO
-  provisional, narrowed by ADR 0351
+  provisional, narrowed by ADR 0351 and ADR 0523
 - [ADR 0351](adr/0351-the-iso-rule-set-follows-the-published-2016-text.md): the ISO rule set follows the
   published ISO 9241-391:2016, cites its clause numbers and is no longer provisional
 - [ADR 0010](adr/0010-current-editions-only-one-wcag-choice.md): current editions only, one WCAG choice for 2.0 to 2.2
@@ -232,18 +232,18 @@ How gaps in the standards are filled:
   ADR 0367, narrowed by ADR 0574
 - [ADR 0369](adr/0369-a-screen-and-a-distance-are-stated-with-their-units.md): `--screen` and
   `--distance` take a number with its unit, `mm`, `cm`, `m` or `in`, to the micrometre; a
-  diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362, narrowed
-  by ADR 0442
+  diagonal is taken in the video's own shape; narrows ADR 0070, ADR 0106 and ADR 0362, narrowed by
+  ADR 0442, ADR 0436 and ADR 0521
 - [ADR 0442](adr/0442-a-screen-stated-by-its-diagonal-takes-the-coarse-end-from-a-16-9-screen-turned-the-other-way.md):
   a screen stated by its diagonal takes the fine end of the pattern band from the picture of the
   video's own shape and the coarse end from a 16:9 screen of that diagonal turned the other way
 - [ADR 0370](adr/0370-a-file-can-be-checked-at-the-size-a-web-page-shows-it.md): `--shown-at`
   takes the size in CSS pixels at which a web page shows the file, and WCAG and the Trace
-  proposal scale their CSS-pixel windows to it, narrowed by ADR 0431 and ADR 0444
+  proposal scale their CSS-pixel windows to it, narrowed by ADR 0431, ADR 0444 and ADR 0521
 - [ADR 0022](adr/0022-pattern-viewing-distance-default.md): 3.2 picture heights for pattern checks, superseded by ADR 0339
 - [ADR 0339](adr/0339-the-default-pattern-band-reaches-from-3-2-to-9-picture-heights.md): without a
   stated viewing condition the pattern band takes its fine end from 3.2 picture heights and its
-  coarse end from 9, narrowed by ADR 0431
+  coarse end from 9, narrowed by ADR 0431 and ADR 0434
 - [ADR 0429](adr/0429-a-portrait-or-square-video-keeps-the-landscape-default-display.md): a
   portrait or square video is judged on the same landscape default display, and the guide gives
   the settings for an upright phone
@@ -433,7 +433,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   by ADR 0165
 - [ADR 0087](adr/0087-a-failure-names-the-limit-it-breaks-and-a-pass-through-a-tier-is-a-warning.md): a failure names the limit it breaks, and a pass through a relaxed tier is a warning, narrowed by ADR 0407
 - [ADR 0088](adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md): the command offers a rule set once the report can show its results, superseded by ADR 0147
-- [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit, narrowed by ADR 0472
+- [ADR 0147](adr/0147-the-command-offers-every-rule-set-and-a-failure-names-its-limit.md): the command offers every rule set, and a failure names its limit, narrowed by ADR 0472, ADR 0521 and ADR 0523
 - [ADR 0089](adr/0089-the-flash-tests-analyse-within-a-memory-limit.md): the flash tests analyse within a memory limit, superseded by ADR 0118
 - [ADR 0118](adr/0118-the-flash-tests-analyse-without-the-pattern-check-within-a-1-8-gb-limit.md): the flash tests analyse without the pattern check within a 1.8 GB limit, narrowed by ADR 0187, ADR 0126 and ADR 0157
 - [ADR 0187](adr/0187-the-memory-limit-of-the-test-analyses-can-be-raised-from-the-environment.md): the memory limit of the test analyses can be raised from the environment, narrowed by ADR 0190 and ADR 0305
@@ -479,7 +479,7 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 
 - [ADR 0093](adr/0093-four-rule-sets-judge-regular-patterns-with-itu-r-numbers-for-nhk-jba.md): which rule sets judge patterns, and the limits of each
 - [ADR 0094](adr/0094-stripes-count-when-they-differ-by-the-flash-critical-difference.md): stripes count when they differ by the flash critical difference, narrowed by ADR 0333
-- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree, narrowed by ADR 0339 and ADR 0451
+- [ADR 0095](adr/0095-pattern-band-of-0-41-to-18-5-cycles-per-degree.md): stripe pairs count between 0.41 and 18.5 cycles per degree, narrowed by ADR 0339, ADR 0451 and ADR 0431
 - [ADR 0096](adr/0096-find-patterns-by-chains-of-edges-along-scan-lines.md): patterns are chains of edges along scan lines, with the regularity tolerance, narrowed by ADR 0175, ADR 0207, ADR 0219, ADR 0237, ADR 0245, ADR 0247 and ADR 0283
 - [ADR 0097](adr/0097-checkerboards-are-not-counted.md): checkerboards are not counted, narrowed by ADR 0209
 - [ADR 0098](adr/0098-a-pattern-counts-once-it-has-been-on-screen-for-half-a-second.md): a pattern counts after half a second on screen, narrowed by ADR 0292
@@ -490,7 +490,8 @@ How regular patterns are measured, summed up in the [pattern model](architecture
 - [ADR 0117](adr/0117-turning-patterns-and-pans-across-unequal-stripes-stay-partly-changing.md): turning patterns and pans across unequal stripes stay partly changing, narrowed by ADR 0175
 - [ADR 0293](adr/0293-returned-pixels-keep-counting-under-a-pan.md): returned pixels keep counting under a pan across an irregular fence, and three readings that leave them out are not adopted
 - [ADR 0126](adr/0126-the-pattern-scan-hands-out-16-lines-of-a-direction-at-a-time.md): the
-  pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows
+  pattern scan hands out 16 lines of a direction at a time, so it runs on bands of rows, narrowed by
+  ADR 0434
 - [ADR 0175](adr/0175-a-tile-at-the-edge-of-a-pattern-counts-toward-the-pattern-next-to-it.md): a
   tile at the edge of a pattern counts toward the pattern next to it
 - [ADR 0176](adr/0176-a-flip-that-keeps-its-stripe-s-ends-is-a-reversal.md): a flip whose stripe
@@ -562,7 +563,7 @@ The program:
 - [ADR 0583](adr/0583-from-1-0-0-the-library-promises-only-the-check-of-a-file.md): from 1.0.0 the
   library promises the check of a file and reading its report, and the crates stay unpublished
 - [ADR 0027](adr/0027-command-defaults-exit-codes-and-report.md): default checks, exit codes and the report,
-  narrowed by ADR 0356 and ADR 0521
+  narrowed by ADR 0356, ADR 0521 and ADR 0523
 - [ADR 0028](adr/0028-html-report-follows-the-owners-ui-standards.md): the HTML report's contrast and themes
 - [ADR 0253](adr/0253-trace-focus-shows-the-first-reported-failing-frame.md): Trace display focus selects the densest failing-pixel window
   at the first reported frame, without changing the area or verdict
@@ -595,12 +596,12 @@ The program:
 - [ADR 0520](adr/0520-a-reader-that-stops-early-changes-nothing-about-the-run.md): a reader that
   stops early, as `head` does, changes neither the exit code nor the reports
 - [ADR 0336](adr/0336-the-report-is-written-to-a-new-temporary-file-beside-its-destination.md):
-  the report is written to a new temporary file beside its destination
+  the report is written to a new temporary file beside its destination, narrowed by ADR 0521
 - [ADR 0413](adr/0413-a-report-path-is-checked-before-the-file-is-read.md): a report path whose
-  directory takes no file is refused before the file to check is read
+  directory takes no file is refused before the file to check is read, narrowed by ADR 0521
 - [ADR 0356](adr/0356-a-run-writes-the-html-report-without-being-asked.md): a run writes the
   HTML report without being asked, in the working directory or else the temporary directory, and
-  `--no-html` turns it off, narrowed by ADR 0362
+  `--no-html` turns it off, narrowed by ADR 0362 and ADR 0521
 - [ADR 0605](adr/0605-the-pictures-of-the-report-leave-a-full-disk.md): the pictures that wait for
   the HTML report go from the disk into memory when a write fails, so they take no room from the reports,
   narrowed by ADR 0603
@@ -625,8 +626,8 @@ The program:
 - [ADR 0109](adr/0109-command-tests-write-animated-png-inputs.md): the command's tests write
   animated PNG files as their input, narrowed by ADR 0170
 - [ADR 0110](adr/0110-the-report-says-where-the-cores-result-is-incomplete.md): the report says
-  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147, ADR 0149 and
-  ADR 0532
+  where the core's result is incomplete, narrowed by ADR 0165, ADR 0148, ADR 0147, ADR 0149,
+  ADR 0532, ADR 0248 and ADR 0521
 - [ADR 0248](adr/0248-whole-video-counts-require-the-rules-area.md): whole-video counts require
   the rule's area and disclose saturated history, narrowed by ADR 0532
 - [ADR 0148](adr/0148-the-mapping-matches-the-cores-enums-without-a-wildcard-arm.md): the mapping
@@ -638,17 +639,17 @@ The program:
 - [ADR 0112](adr/0112-ffmpeg-is-named-in-the-help-with-its-licence.md): the help names FFmpeg and
   its licence
 - [ADR 0113](adr/0113-only-the-selected-rule-sets-are-analysed.md): only the selected rule sets
-  are analysed
+  are analysed, narrowed by ADR 0523
 - [ADR 0114](adr/0114-the-summary-uses-the-words-of-the-html-report.md): the summary uses the
   words of the HTML report, narrowed by ADR 0355 and ADR 0362
 - [ADR 0355](adr/0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md):
   the summary gives the answer first, the first failure of each rule set with one value per line,
   and leaves the interpretations, the lenient readings, the evidence notes and the light model to
-  the reports, narrowed by ADR 0362 and ADR 0453
+  the reports, narrowed by ADR 0362, ADR 0453 and ADR 0431
 - [ADR 0362](adr/0362-the-summary-is-one-aligned-line-per-rule-set-in-the-readers-order.md): the
   summary is one aligned row per rule set by short name, in the reader's order that every output
-  takes, with a bold answer, coloured symbols and a footer of labelled values, narrowed by
-  ADR 0369, ADR 0430 and ADR 0453
+  takes, with a bold answer, coloured symbols and a footer of labelled values, narrowed by ADR 0369,
+  ADR 0430, ADR 0453 and ADR 0431
 - [ADR 0430](adr/0430-the-report-states-the-frame-count-frame-rate-scan-codec-and-container.md):
   the reports and the summary state the frame count, the frame rate on whose grid every frame
   sits, the scan, the codec and the container
@@ -668,17 +669,17 @@ The program:
   standard, narrowed by ADR 0158, ADR 0329, ADR 0463 and ADR 0583
 - [ADR 0154](adr/0154-the-command-checks-a-time-range-given-with-from-and-to.md): `--from` and
   `--to` check a time range, and every output says that its verdicts cover the range only,
-  narrowed by ADR 0355, ADR 0362, ADR 0409 and ADR 0437
+  narrowed by ADR 0355, ADR 0362, ADR 0409, ADR 0437 and ADR 0521
 - [ADR 0409](adr/0409-a-range-that-ends-after-the-file-checks-to-the-end.md): a range that ends
   after the end of the file checks to the end and states the end of the file, while a range that
-  starts after it still gets no verdict
+  starts after it still gets no verdict, narrowed by ADR 0521
 - [ADR 0033](adr/0033-no-telemetry.md): no telemetry
 - [ADR 0029](adr/0029-the-first-name-joined-pse-and-check-in-one-word.md): the first name, superseded by ADR 0328
 - [ADR 0328](adr/0328-the-name-is-seizurecheck.md): the name is seizurecheck, with the tagline "find
   flashes in videos that can trigger seizures" wherever the name stands alone
 - [ADR 0125](adr/0125-the-command-analyses-on-one-thread-per-processor-and-the-core-on-one.md): the
-  command analyses on one thread per processor, the core on one unless asked; narrowed by
-  ADR 0200, ADR 0385, ADR 0573 and ADR 0580
+  command analyses on one thread per processor, the core on one unless asked; narrowed by ADR 0200,
+  ADR 0385, ADR 0573, ADR 0580, ADR 0395 and ADR 0603
 - [ADR 0580](adr/0580-an-analysis-is-set-up-in-one-call.md): an analysis gets its time range,
   threads and memory budgets when it is set up, in one call
 - [ADR 0581](adr/0581-an-error-leaves-its-cause-to-source.md): an error of the libraries leaves its
@@ -715,12 +716,12 @@ The program:
   from one to 24 threads, and every figure is measured again; narrows ADR 0534, ADR 0572, ADR 0574,
   ADR 0575 and ADR 0591
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
-  command reads available memory before hashing the input.
+  command reads available memory before hashing the input, narrowed by ADR 0521.
 
 Platform, language and decoding:
 
 - [ADR 0018](adr/0018-cpu-only-and-a-benchmark-instead-of-a-speed-target.md): processor only, with a CI benchmark,
-  narrowed by ADR 0127
+  narrowed by ADR 0127 and ADR 0405
 - [ADR 0127](adr/0127-the-benchmark-fails-when-the-head-takes-a-quarter-longer-than-the-base.md): the
   benchmark fails when the head takes a quarter longer than the base, narrowed by ADR 0405
 - [ADR 0405](adr/0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): feature-film
@@ -751,7 +752,7 @@ Platform, language and decoding:
   release at once so it can be checked
 - [ADR 0020](adr/0020-apache-2-0-licence.md): Apache-2.0
 - [ADR 0072](adr/0072-the-ffmpeg-archive-is-fetched-by-an-xtask-from-one-pin-file.md): the pinned
-  FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`
+  FFmpeg build is fetched and checked by `cargo xtask fetch-ffmpeg`, narrowed by ADR 0136
 - [ADR 0073](adr/0073-decoding-is-an-iterator-of-frames-behind-one-type.md): the decoding
   interface, one type that is an iterator of frames
 - [ADR 0074](adr/0074-pixel-formats-are-read-through-ffmpegs-own-description.md): one reader for
@@ -850,7 +851,7 @@ Platform, language and decoding:
   release builds compile `seizurecheck-decode` as one codegen unit, so that a change to one part of
   the decoder does not move the time of another, narrowed by ADR 0311
 - [ADR 0422](adr/0422-release-builds-check-integer-overflow-in-the-decode-crate.md):
-  release builds check integer overflow in the decode crate
+  release builds check integer overflow in the decode crate, narrowed by ADR 0521
 - [ADR 0191](adr/0191-an-error-about-a-stream-seizurecheck-does-not-analyse-does-not-end-the-decoding.md):
   an error FFmpeg's own decoder reports about an audio, a subtitle or an attached stream does not
   end the decoding, and once the video is picked the decoder leaves out the packets of every

@@ -11,6 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0351](0351-the-iso-rule-set-follows-the-published-2016-text.md): the ISO rule set follows the published ISO 9241-391:2016,
 and its verdicts are no longer provisional.
 
+Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): the
+option that selects rule sets is `--rule-set`.
+
 ## Context and Problem Statement
 
 Six published texts set photosensitive epilepsy limits for video:

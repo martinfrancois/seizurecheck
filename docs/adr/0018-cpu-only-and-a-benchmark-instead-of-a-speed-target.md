@@ -12,6 +12,10 @@ Narrowed by [ADR 0127](0127-the-benchmark-fails-when-the-head-takes-a-quarter-lo
 the benchmark runs when someone starts its workflow by hand, not in every CI run, and fails when
 the head takes a quarter longer than the base.
 
+Narrowed by [ADR 0405](0405-guard-feature-film-speed-against-a-pinned-baseline-in-ci.md): the
+benchmark also runs on pull requests and pushes to `main` that change the analysis or the benchmark,
+and every night, against a pinned commit too.
+
 ## Context and Problem Statement
 
 martinfrancois's brief asked that the tool "should have a good performance"

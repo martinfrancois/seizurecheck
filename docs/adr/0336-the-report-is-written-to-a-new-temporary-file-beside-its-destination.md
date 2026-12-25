@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The report is written to a new temporary file beside its destination
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+two report paths that name one file end the run with code 3.
+
 ## Context and Problem Statement
 
 The command writes each report beside its destination first and moves it into place once every

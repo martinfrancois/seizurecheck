@@ -20,6 +20,9 @@ Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-re
 fail whose every failure rests on the stricter side of a point the text is silent on names that
 reading on the rule set's first row, before its failures.
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+patterns are seen from 3 to 9 screen heights by default, and the line labelled "Screen" says so.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)
