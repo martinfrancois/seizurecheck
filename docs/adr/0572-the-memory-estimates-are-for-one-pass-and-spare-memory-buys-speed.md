@@ -25,6 +25,10 @@ stated screen the estimates count a rule set once for each 10 degree field it me
 Narrowed by [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): the parallel
 pass also asks for the pictures that the decoder threads of a ProRes file hold.
 
+Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+a figure falls when a change removed the memory it was measured for, peaks are taken on up to 24 threads,
+and every figure is measured again.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

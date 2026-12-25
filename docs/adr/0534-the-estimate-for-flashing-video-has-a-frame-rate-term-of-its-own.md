@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The estimate for flashing video has a frame-rate term of its own
 
+Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+every figure is measured again, and the second estimate adds 4 bytes per pixel and rule set, at most 13,
+for each frame per second above 60.
+
 ## Context and Problem Statement
 
 [ADR 0532](0532-a-failure-reports-its-highest-count.md) counts the transitions of a failure past the

@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A map adds up the counted transitions of each part of the picture
 
+Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
+the flash maps are smaller, and the memory estimates count 5 bytes per pixel for each rule set and at most 20.
+
 ## Context and Problem Statement
 
 The HTML report shows when a video fails, and for each failure a still and a marked picture

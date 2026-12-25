@@ -1288,7 +1288,7 @@ the user can do. Why:
 
 #### Scenario: A raw DV file has the estimate of the same pictures in AVI
 
-- **WHEN** a user runs `seizurecheck --memory 650MB` on a raw DV file of DV25 PAL, on an AVI file
+- **WHEN** a user runs `seizurecheck --memory 660MB` on a raw DV file of DV25 PAL, on an AVI file
   of the same pictures, and on a raw DV file of DV25 NTSC
 - **THEN** standard error warns with about 0.7 GB and about 0.9 GB for both PAL files and about
   0.6 GB and about 0.8 GB for the NTSC file, and each analysis starts
@@ -1305,7 +1305,7 @@ the user can do. Why:
 - **WHEN** a user runs `seizurecheck --no-html --memory 700MB --screen 509x286mm` on that video,
   once with `--distance 711mm` and once with `--distance 500mm..711mm`
 - **THEN** standard error holds no memory warning for the first run
-- **AND** for the second run it warns with about 0.5 GB and about 0.9 GB, and the analysis starts
+- **AND** for the second run it warns with about 0.6 GB and about 0.9 GB, and the analysis starts
 
 ### Requirement: A warning when video that flashes over the frame may not fit
 
@@ -1318,9 +1318,9 @@ SHALL show control characters of the file name as escapes, as the reason for no 
 #### Scenario: A small video between the two estimates
 
 - **WHEN** a user runs `seizurecheck --memory 450MB` on that video, whose estimates are
-  412,288,000 and 529,792,000 bytes
+  416,896,000 and 496,384,000 bytes
 - **THEN** the exit code is 1 and standard output is the one the run with `--memory 1GB` gives
-- **AND** standard error warns with both figures, shown as about 0.5 GB and about 0.6 GB, the 0.4 GB
+- **AND** standard error warns with both figures, both shown as about 0.5 GB, the 0.4 GB
   that `--memory` allows, that the system can end the run with no verdict, and a value of `--memory`
   that covers both estimates
 

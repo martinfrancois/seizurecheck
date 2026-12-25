@@ -497,9 +497,9 @@ seizurecheck also analyses the loop for 5 s past the end
 ([ADR 0078](../adr/0078-animated-images-are-analysed-as-loops.md)), so it handles more frames than
 the count says. The analysis has changed since that commit. The peak memory of today's analysis
 is in
-[ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and,
-for the video measured again since then, in
-[ADR 0534](../adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md).
+[ADR 0576](../adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) and,
+for the clips not measured again since version 0.5.0, in
+[ADR 0572](../adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md).
 
 | Clip | Size | Frame rate | Frames | Seconds | Frames per second |
 | --- | --- | --- | --- | --- | --- |

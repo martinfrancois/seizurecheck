@@ -2789,18 +2789,18 @@ mod tests {
             super::decoder_threads(&check, info, true, 2, None)
         };
 
-        // 160 MB, and 50 shared bytes, 125 for the rule set, 15 for its map and 4 pictures of 8
+        // 160 MB, and 50 shared bytes, 170 for the rule set, 5 for its map and 4 pictures of 8
         // on each of 128 pixels.
         let prores = fixture_info("prores-4444-alpha.mov");
         assert_eq!((prores.format.width, prores.format.height), (16, 8));
-        assert_eq!(threads_with("trace", &prores, 160_028_416), 2);
-        assert_eq!(threads_with("trace", &prores, 160_028_415), 1);
-        // On a stated screen the Trace proposal measures two more fields, 125 bytes each.
+        assert_eq!(threads_with("trace", &prores, 160_032_896), 2);
+        assert_eq!(threads_with("trace", &prores, 160_032_895), 1);
+        // On a stated screen the Trace proposal measures two more fields, 170 bytes each.
         let mut check = whole_file(Some("trace"), 4);
         check.viewing_condition =
             ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
                 .expect("a screen and a distance");
-        for (memory, threads) in [(160_060_416, 2), (160_060_415, 1)] {
+        for (memory, threads) in [(160_076_416, 2), (160_076_415, 1)] {
             check.memory = Some(memory);
             assert_eq!(
                 super::decoder_threads(&check, &prores, true, 2, None),
@@ -2817,7 +2817,7 @@ mod tests {
         assert_eq!(super::decoder_threads(&check, &prores, true, 2, None), 2);
 
         // The fields of video with 50 pictures a second come at 100, and above 60 the estimate grows
-        // by 10 bytes per pixel for each.
+        // by 4 bytes per pixel for each.
         let mut interlaced = fixture_info("prores-field-patch-tff.mov");
         interlaced.frame_rate = Some(seizurecheck_decode::Rational {
             numerator: 50,
@@ -2827,13 +2827,13 @@ mod tests {
         progressive.format.field_order = super::FieldOrder::Progressive;
         let (width, height) = interlaced.shown_size();
         let pixels = u64::from(width) * u64::from(height);
-        let progressive_needs = 160_000_000 + (50 + 125 + 15 + 4 * 8) * pixels;
+        let progressive_needs = 160_000_000 + (50 + 170 + 5 + 4 * 8) * pixels;
         assert_eq!(threads_with("trace", &progressive, progressive_needs), 2);
         assert_eq!(
             threads_with("trace", &progressive, progressive_needs - 1),
             1
         );
-        let interlaced_needs = progressive_needs + 400 * pixels;
+        let interlaced_needs = progressive_needs + 160 * pixels;
         assert_eq!(threads_with("trace", &interlaced, interlaced_needs), 2);
         assert_eq!(threads_with("trace", &interlaced, interlaced_needs - 1), 1);
     }
@@ -2895,10 +2895,10 @@ mod tests {
                     .expect("the analyzer starts");
             (threads, analyzer.uses_bounds_pass())
         };
-        // The estimate for Ofcom is 160 MB and 50 + 475 + 15 bytes on each of 128 pixels. The
+        // The estimate for Ofcom is 160 MB and 50 + 455 + 5 bytes on each of 128 pixels. The
         // parallel pass asks for twice that and 832 bytes per pixel for its queues, and with two
         // decoder threads for the 4,096 bytes of their pictures.
-        let one_thread = 2 * 160_069_120 + 832 * 128;
+        let one_thread = 2 * 160_065_280 + 832 * 128;
         assert_eq!(run(one_thread - 1, true), (2, false));
         assert_eq!(run(one_thread, true), (1, true));
         assert_eq!(run(one_thread + 4_095, true), (1, true));
@@ -2924,17 +2924,17 @@ mod tests {
             denominator: 2,
         });
         let format = info.format;
-        // For 128 pixels at 61 fps, count 160 MB plus 60 shared bytes, 15 for
+        // For 128 pixels at 61 fps, count 160 MB plus 50 shared bytes, 4 for the 61st frame, 5 for
         // the flash map and the rule's flashing allowance per pixel. Parallel analysis reserves
         // twice that estimate plus 832 bytes per pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_039_680, 320_185_856, false),
-            ("trace", 160_025_600, 320_157_696, false),
-            ("iso-9241-391", 160_067_840, 320_242_176, true),
-            ("itu-r-bt1702", 160_063_360, 320_233_216, true),
-            ("ofcom", 160_070_400, 320_247_296, true),
-            ("nhk-jba", 160_069_120, 320_244_736, true),
+            ("wcag-2-3-1", 160_036_992, 320_180_480, false),
+            ("trace", 160_029_312, 320_165_120, false),
+            ("iso-9241-391", 160_069_632, 320_245_760, true),
+            ("itu-r-bt1702", 160_061_312, 320_229_120, true),
+            ("ofcom", 160_065_792, 320_238_080, true),
+            ("nhk-jba", 160_070_272, 320_247_040, true),
         ];
         assert_eq!(cases.len(), crate::mapping::offered_rule_sets().len());
         for (id, estimate, reserve, eligible) in cases {
@@ -3003,14 +3003,14 @@ mod tests {
             nearest: Length::millimetres(500),
             farthest: far,
         };
-        // Twice 160 MB and 1,605 bytes for each of 128 pixels under all six rule sets with 60 for
+        // Twice 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for
         // the flash maps, plus 2,688 bytes per pixel for queued work. On a stated screen the
-        // estimate counts 235 bytes more for WCAG and twice 125 for the Trace proposal, and for a
-        // range of distances 3 times 235 and 5 times 125.
+        // estimate counts 230 bytes more for WCAG and twice 170 for the Trace proposal, and for a
+        // range of distances 3 times 230 and 5 times 170.
         for (viewing_condition, reserve) in [
-            (ViewingCondition::Default, 320_770_304),
-            (seen_from(far.into()), 320_894_464),
-            (seen_from(range), 321_110_784),
+            (ViewingCondition::Default, 320_722_944),
+            (seen_from(far.into()), 320_868_864),
+            (seen_from(range), 321_117_184),
         ] {
             let mut check = whole_file(None, 4);
             check.viewing_condition = viewing_condition;
@@ -3606,7 +3606,7 @@ mod tests {
         let (format, info) = fixture_1080p25_info();
         let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
         let cases = [
-            // 24t all-six: 32 GiB (>17.1 GiB), 17 GiB (16.37..17.1 GiB), 8 GiB (<16.37 GiB).
+            // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB), 8 GiB (<15.66 GiB).
             ScheduleExpect {
                 asks: (None, 24, None),
                 ram_gib: 32,
@@ -3619,7 +3619,7 @@ mod tests {
             },
             ScheduleExpect {
                 asks: (None, 24, None),
-                ram_gib: 17,
+                ram_gib: 16,
                 bounds: true,
                 ahead: 8,
                 qcap: 16,
