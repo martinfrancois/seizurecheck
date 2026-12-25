@@ -95,5 +95,6 @@ SSE2). Remeasure before generalizing cache-size thresholds to ARM64 or other cac
   baseline is pinned.
 - Update `docs/performance-baseline.toml` only after clean, uninstrumented back-to-back full
   *Dominion* runs (Ofcom-only followed by all six, `--json` and `--html`) confirm both stay under
-  15 minutes with byte-identical reports. The exact reproduction procedure is in
+  15 minutes with byte-identical reports. Move `programs` together with `commit`: to the same commit
+  when it has all three examples. The exact reproduction procedure is in
   [Reproducing the full Dominion measurements](../performance.md#reproducing-the-full-dominion-measurements).

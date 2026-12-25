@@ -1394,4 +1394,27 @@ mod tests {
             "benchmark.yml must pass baseline ref through env rather than shell interpolation"
         );
     }
+
+    #[test]
+    fn the_hosted_benchmark_takes_the_programs_from_the_commit_named_for_the_baseline() {
+        let workflow = read_workflow("benchmark.yml");
+        let steps = workflow["jobs"]["benchmark"]["steps"]
+            .as_vec()
+            .expect("benchmark steps");
+        let named = Some("steps.baseline.outputs.programs != ''");
+        let checkout = steps
+            .iter()
+            .find(|step| step["with"]["path"].as_str() == Some("programs"))
+            .expect("a checkout of the programs");
+        assert_eq!(
+            checkout["with"]["ref"].as_str(),
+            Some("${{ steps.baseline.outputs.programs }}")
+        );
+        assert_eq!(checkout["if"].as_str(), named);
+        let copy = steps
+            .iter()
+            .find(|step| step["run"].as_str().is_some_and(|run| run.contains("cp ")))
+            .expect("a step that copies the programs");
+        assert_eq!(copy["if"].as_str(), named);
+    }
 }

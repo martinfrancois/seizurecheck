@@ -133,10 +133,10 @@ fn parse_baseline_commit(text: &str) -> Result<String, String> {
     full_sha("commit", &parsed.commit)
 }
 
-/// The commit whose speed examples measure `base_ref`: the one `programs` in [`BASELINE_FILE`] names
-/// for the pinned baseline, and `None`, its own examples, for any other.
-fn programs_for(repository: &Path, base_ref: &str) -> Result<Option<String>, String> {
-    if base_ref != pinned_baseline_commit(repository)? {
+/// The commit whose speed examples measure the commit `base`, a full hash: the one `programs` in
+/// [`BASELINE_FILE`] names for the pinned baseline, and `None`, its own examples, for any other.
+fn programs_for(repository: &Path, base: &str) -> Result<Option<String>, String> {
+    if base != pinned_baseline_commit(repository)? {
         return Ok(None);
     }
     let path = repository.join(BASELINE_FILE);
@@ -676,7 +676,7 @@ pub fn compare_against_ref(
         worktree: base_worktree.clone(),
     };
 
-    if let Some(programs) = programs_for(repository, base_ref)? {
+    if let Some(programs) = programs_for(repository, &checked_out_commit(&base_worktree)?)? {
         stage_programs(&base_worktree, &programs)?;
     }
 
@@ -762,6 +762,24 @@ fn parse_example_executables(messages: &str) -> BTreeMap<String, PathBuf> {
         }
     }
     executables
+}
+
+/// The full hash of the commit that `checkout` holds, whatever name it was checked out by.
+fn checked_out_commit(checkout: &Path) -> Result<String, String> {
+    let output = Command::new("git")
+        .current_dir(checkout)
+        .args(["rev-parse", "HEAD"])
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|error| format!("cannot run git rev-parse: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git rev-parse HEAD failed in {} with {}",
+            checkout.display(),
+            output.status
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 /// Puts the speed examples of the commit `programs` into the checkout `base_worktree`.
@@ -1081,6 +1099,10 @@ mod tests {
     fn git(directory: &Path, arguments: &[&str]) -> String {
         let output = Command::new("git")
             .current_dir(directory)
+            // Git sets these for a hook, and they would name the real repository.
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
             .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
             .args(arguments)
@@ -1106,6 +1128,8 @@ mod tests {
             git(&repository, &["rev-parse", "HEAD"])
         };
         git(&repository, &["init", "--quiet"]);
+        // Git for Windows writes other line ends by default.
+        git(&repository, &["config", "core.autocrlf", "false"]);
         let baseline = commit("// of the baseline\n", None);
         let programs = commit("// for the baseline\n", Some("// film for the baseline\n"));
         commit("// of the head\n", Some("// film of the head\n"));
@@ -1115,9 +1139,15 @@ mod tests {
         git(
             &repository,
             &[
-                "worktree", "add", "--quiet", "--detach", checkout, &baseline,
+                "worktree",
+                "add",
+                "--quiet",
+                "--detach",
+                checkout,
+                &baseline[..12],
             ],
         );
+        assert_eq!(checked_out_commit(&base), Ok(baseline));
         stage_programs(&base, &programs).expect("the programs are there");
         let staged = |name: &str| {
             fs::read_to_string(base.join(EXAMPLES_DIR).join(name)).expect("a staged program")
@@ -1134,8 +1164,8 @@ mod tests {
         let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let commit = pinned_baseline_commit(&repository).expect("a baseline");
         let programs = programs_for(&repository, &commit).expect("its programs");
-        assert!(programs.is_some_and(|programs| programs != commit));
-        assert_eq!(programs_for(&repository, "main"), Ok(None));
+        assert!(programs.is_some());
+        assert_eq!(programs_for(&repository, &"0".repeat(40)), Ok(None));
 
         assert!(parse_programs_commit("commit = \"main\"\n").is_err());
         let short = "commit = \"main\"\nprograms = \"a01530df\"\n";
