@@ -26,7 +26,7 @@ while a replacement trajectory policy remains unresolved?
 * The selected primary text takes precedence over borrowed implementation rules.
 * A result must explain the reading actually computed, including the limits of a pass.
 * Replacing a two-dimensional colour path with a scalar must not silently discard comparisons.
-* [ADR 0015](0015-every-interpretation-is-decided-by-a-four-step-procedure.md) still requires
+* [ADR 0015](0015-four-step-procedure-for-interpretations.md) still requires
   source selection and, where needed, reference-set comparisons before adopting a new reading.
 
 ## Considered Options

@@ -17,6 +17,20 @@ stripes continue into, and a tile that is stationary or flowing by its flips is 
 its stripes or the edges around them turn or its stripes have no end in reach, and flows only
 when edges move with its flips.
 
+Narrowed by [ADR 0226](0226-a-tile-whose-stripes-step-one-way-and-back-is-changing.md): a stationary
+tile is also changing when its stripes get brighter and darker again, or the other way round, within
+0.5 s, in place or while they drift, so stripes that pulse count toward the limit of 25%.
+
+Narrowed by [ADR 0281](0281-count-observed-turns-of-bounded-flat-stripes.md): in stripes of two
+flat levels, a pixel counts as changing area on its own, also in a stationary tile, where the ends
+of its stripe were seen to turn both along its row and along its column.
+
+Narrowed by
+[ADR 0292](0292-turns-and-returns-do-not-count-where-the-stripes-are-shown-unchanged.md): in a tile
+that is stationary by its flips, a turn of the edges does not count where the sums of grey code values
+show the edges in place. Pixels that come back after an absence do not count where those sums show
+the stripes unchanged, unless the tile would flow without those pixels.
+
 ## Context and Problem Statement
 
 The texts treat a pattern by how it moves (Ofcom Annex 1, paragraphs 5 and 5.1; ITU-R

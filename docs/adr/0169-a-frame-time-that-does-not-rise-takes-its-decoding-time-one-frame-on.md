@@ -138,10 +138,10 @@ times were placed, how many frames and where, so a user can look at those places
 In `crates/seizurecheck-decode/src/timing.rs`, the unit tests
 `a_repeated_time_takes_a_decoding_time_one_frame_later`,
 `a_time_that_steps_back_takes_a_decoding_time_one_frame_later`,
-`a_decoding_time_one_tick_off_one_frame_later_places_nothing`,
+`a_time_that_steps_back_takes_only_a_decoding_time_exactly_one_frame_later`,
 `the_frame_after_a_placed_one_must_be_one_frame_later`,
 `the_frame_after_a_placed_one_needs_a_timestamp_of_its_own`,
-`two_frames_in_a_row_that_need_their_decoding_time_are_an_error`, `a_gap_is_kept_as_stored`,
+`three_frames_in_a_row_that_need_their_decoding_time_are_an_error`, `a_gap_is_kept_as_stored`,
 `a_repeated_time_without_a_stated_frame_rate_stays_an_error`,
 `a_repeated_time_without_a_decoding_time_stays_an_error`,
 `a_frame_placed_on_the_finer_grid_of_a_coarse_time_base` and `a_placed_last_frame_keeps_its_place`

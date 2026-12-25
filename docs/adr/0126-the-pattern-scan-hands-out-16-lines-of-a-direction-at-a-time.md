@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # The pattern scan hands out 16 lines of a direction at a time
 
+Narrowed by [ADR 0434](0434-the-frame-map-reaches-every-end-of-a-stripe-on-its-line.md): a sample of
+the scan holds 8 bytes, so the plane of samples below takes 8 bytes per pixel, not 6.
+
 ## Context and Problem Statement
 
 The pattern check scans each luminance frame along rows, columns and both diagonals, and builds a

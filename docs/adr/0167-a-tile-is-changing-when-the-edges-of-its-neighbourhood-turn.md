@@ -435,13 +435,14 @@ that such stripes are stationary when they stay, and
 `still_fine_stripes_with_soft_edges_never_flow_under_noise`, beside
 `a_still_pattern_under_noise_stays_stationary`. In `frame_rates.rs`,
 `a_pattern_that_oscillates_once_a_second_fails_over_a_quarter_at_every_rate` puts the limit of
-25% on both sides at every frame rate, `a_turn_is_read_for_half_a_second_at_every_rate` and its
-twin at variable frame times put the 0.5 s of a turn's reading on both sides, and
+25% on both sides at every frame rate, `a_supported_turn_remains_read_at_half_a_second_at_every_rate`,
+`a_supported_turn_expires_at_one_second_at_every_rate` and their twins at variable frame times hold
+how long a turn is read since ADR 0269, and
 `a_slow_pan_across_slanted_stripes_flows_at_every_rate` and its twin hold the flow of a pan
 that moves few edges per frame. The unit tests of
 `crates/seizurecheck-core/src/pattern/motion.rs` pin the sign test at its limit, the quarter that
 may move against a flow on both sides, each class rule at its share, the reach of the frame
-map at 254 and 255 samples, how long a turn is read, the way without a time limit, and the
+map on both sides, how long a turn is read, the way without a time limit, and the
 tile that forgets.
 
 ## Pros and Cons of the Options

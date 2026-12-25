@@ -55,7 +55,7 @@ How it works:
   definition and checks both.
 - Expected results come from each set's list, never from a definition's `expected_result`, and
   `TraceMedia::contradictions` lists every place the two disagree (31 definitions, 67 rule set
-  entries at `ef78542`).
+  entries at `ef78542`, the commit vendored then).
 
 ### Consequences
 

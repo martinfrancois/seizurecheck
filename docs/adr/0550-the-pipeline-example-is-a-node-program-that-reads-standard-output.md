@@ -60,8 +60,8 @@ standard output there is no path at which an old report can lie.
 * Bad, because the major version in the example changes with every breaking change of the report. The
   test fails until it does.
 * Bad, because each new gap is another field of the report, and a program written before it reads the
-  report as a plain pass. [Issue 928](https://github.com/martinfrancois/seizurecheck/issues/928) is
-  to put every gap in one list with stable identifiers.
+  report as a plain pass. [Issue 928](https://github.com/martinfrancois/seizurecheck/issues/928)
+  asked for one list of every gap with stable identifiers, and ADR 0630 added it.
 * Bad, because a service that takes MPEG transport streams gets "pass that needs attention" for each
   one, since such a file never states its length. It can drop that condition.
 

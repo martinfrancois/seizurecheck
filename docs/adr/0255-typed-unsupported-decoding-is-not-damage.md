@@ -65,7 +65,7 @@ Validation used the full GNU helper archive built from commit
 `25ceb9ba786cd44599a47fc06b91f2c722b05ae08ee1365d0368f37f7470591d`.
 The public API and command regressions failed before the mapping change and passed after it;
 all 426 existing decoded-fixture digests stayed unchanged. These checks need that
-coefficient-checking helper, or a release containing it, until the release pin is updated.
+coefficient-checking helper. The pinned release holds it now, so they run on the pinned build.
 
 ## Pros and Cons of the Options
 

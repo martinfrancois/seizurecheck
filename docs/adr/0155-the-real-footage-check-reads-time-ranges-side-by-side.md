@@ -88,11 +88,10 @@ releases, and took the run from 34 minutes to 12, measured before the pattern ch
 ### Confirmation
 
 The unit tests in `xtask/src/footage.rs`:
-`a_clip_with_time_ranges_is_checked_in_them_unless_the_run_asks_for_whole_files`,
-`a_file_larger_than_1080p_or_of_unknown_size_is_checked_alone`,
-`recording_ranges_keeps_the_result_of_the_whole_file_and_the_other_way_round` and
+`a_file_larger_than_1080p_or_of_unknown_size_is_checked_alone` and
 `side_by_side_gives_the_results_in_the_order_of_the_tasks_whatever_the_jobs`. The pull request
 that added the ranges compared each range's failures with the whole file's, see More Information.
+ADR 0324 removed the option to choose ranges or whole files, and its two tests.
 
 ## Pros and Cons of the Options
 

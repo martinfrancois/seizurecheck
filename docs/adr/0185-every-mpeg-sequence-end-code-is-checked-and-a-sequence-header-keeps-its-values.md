@@ -203,7 +203,8 @@ stay the same.
 
 ### Confirmation
 
-`crates/seizurecheck-decode/src/stuffing.rs` holds the rule and its unit tests:
+Most of the tests named here went with the code that ADR 0186 replaced, and its own tests took their
+place. Until then `crates/seizurecheck-decode/src/stuffing.rs` held the rule and its unit tests:
 `a_sequence_end_code_ffmpeg_reads_past_is_sent_whole_only_at_the_end_of_the_stream`,
 `a_code_ffmpeg_reads_past_after_a_new_sequence_stays_too`,
 `a_code_with_bytes_after_it_is_named_before_the_header_after_it`,

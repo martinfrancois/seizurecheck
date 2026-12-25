@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A range that ends after the file checks to the end
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+range that starts at or after the end of the file ends the run with code 3.
+
 ## Context and Problem Statement
 
 [ADR 0154](0154-the-command-checks-a-time-range-given-with-from-and-to.md) ends a run with code 2

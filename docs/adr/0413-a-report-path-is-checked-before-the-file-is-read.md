@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A report path is checked before the file is read
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+report path that takes no file ends the run with code 3.
+
 ## Context and Problem Statement
 
 Before this change, a report path in a directory that does not exist, or one the user may not

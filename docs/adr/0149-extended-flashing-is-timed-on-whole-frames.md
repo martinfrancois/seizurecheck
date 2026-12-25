@@ -13,6 +13,11 @@ the margin before a time range gets a second counting window for the warning's s
 [ADR 0214](0214-the-last-frame-lasts-as-long-as-the-file-says.md): the last frame lasts until the
 end the file states, or after a time range until the end of the margin after it.
 
+Narrowed by
+[ADR 0325](0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): the
+three rule sets that give this warning now read a time range from the start of the file, so the
+margin of five seconds below no longer decides what is read.
+
 ## Context and Problem Statement
 
 [ADR 0051](0051-extended-flashing-warning-at-four-runs-for-80-percent-of-five-seconds.md) set the

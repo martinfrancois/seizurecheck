@@ -125,11 +125,12 @@ report carries the schema version and the analysis versions.
 * Neutral, because a PNG with a `gAMA` chunk that FFmpeg tags code 4 is measured on a television
   too, although a PNG viewer follows the chunk. A PNG can reach a television as a frame of a
   video made from it, and the extra display never removes a failure.
-* Neutral, because a `gAMA` value in the range FFmpeg tags code 4 or 5 is still measured with
-  exactly 2.2 or 2.8 on the stated display, not with its own exponent.
-  [Issue 505](https://github.com/martinfrancois/seizurecheck/issues/505) tracks it, and
-  `a_gama_value_beside_1_over_2_2_is_measured_with_exactly_2_2` in
-  `crates/seizurecheck-cli/tests/reports.rs` pins a pair neither display counts.
+* Neutral, because a `gAMA` value in the range FFmpeg tags code 4 or 5 was still measured with
+  exactly 2.2 or 2.8 on the stated display, until
+  [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md)
+  gave it its own exponent.
+  `a_gama_value_beside_1_over_2_2_is_measured_with_the_exponent_it_states` in
+  `crates/seizurecheck-cli/tests/reports.rs` pins a pair that neither 2.2 nor the television counts.
 
 ### Confirmation
 

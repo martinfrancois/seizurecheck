@@ -478,3 +478,57 @@ impl PresentedVideo {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
+    use seizurecheck_core::frame::BitDepth;
+
+    #[test]
+    fn a_sample_names_its_picture_and_field_without_a_table() {
+        for (field_order, even, odd) in [
+            (
+                FieldOrder::TopFieldFirst,
+                SourceField::Top,
+                SourceField::Bottom,
+            ),
+            (
+                FieldOrder::BottomFieldFirst,
+                SourceField::Bottom,
+                SourceField::Top,
+            ),
+        ] {
+            let format = FrameFormat {
+                width: 720,
+                height: 576,
+                bit_depth: BitDepth::new(8).expect("8 bits"),
+                colour: ColourDescription {
+                    matrix: Matrix::Bt601,
+                    range: Range::Narrow,
+                    primaries: Primaries::Bt601Line625,
+                    transfer: Transfer::SdrVideo,
+                },
+                field_order,
+            };
+            let state = PresentationState {
+                source_format: format,
+                analysis_format: format,
+                field_order,
+                interval_origin: IntervalOrigin::CallerDeclared,
+                in_coded_order: false,
+                samples: 200,
+                source_pictures: 100,
+            };
+            let source = |sample| {
+                state
+                    .source_at(sample)
+                    .map(|origin| (origin.sample, origin.picture, origin.field))
+            };
+            assert_eq!(source(0), Some((0, 0, even)));
+            assert_eq!(source(198), Some((198, 99, even)));
+            assert_eq!(source(199), Some((199, 99, odd)));
+            assert_eq!(source(200), None);
+        }
+    }
+}

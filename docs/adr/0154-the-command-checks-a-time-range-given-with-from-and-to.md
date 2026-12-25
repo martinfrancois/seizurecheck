@@ -22,6 +22,10 @@ Narrowed by [ADR 0437](0437-a-time-in-the-report-gives-its-frame-and-the-file-s-
 `--from` and `--to` also take a timecode or a frame number, which only the file can turn into a
 time, and a position the file can't place gets no verdict.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+refused option and a range the file does not have end the run with code 3. A damaged file keeps code
+2.
+
 ## Context and Problem Statement
 
 [ADR 0153](0153-a-time-range-is-analysed-with-margins-the-rule-sets-set.md) lets the core analyse

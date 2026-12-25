@@ -13,6 +13,9 @@ that FFmpeg gives each decoded picture is applied as well, such as one an H.264 
 states in a display orientation message, and a video whose pictures ask for two turns gets no
 verdict.
 
+Narrowed by [ADR 0436](0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md):
+the pixel shape is applied as well, by repeating whole columns or rows before the turn.
+
 ## Context and Problem Statement
 
 A phone held upright often stores its video as a landscape picture, 1920 by 1080, and asks the
@@ -114,7 +117,10 @@ digest and this record's interpretation.
 `each_matrix_the_ffmpeg_program_writes_is_read_as_the_program_shows_it` and
 `a_matrix_that_does_more_than_move_whole_pixels_is_a_distortion` in
 `crates/seizurecheck-decode/src/orientation.rs`,
-`a_picture_stored_on_its_side_is_judged_as_the_same_picture_stored_upright` and
+`a_portrait_flash_stored_on_its_side_is_judged_as_upright`,
+`a_portrait_flash_seen_close_stored_on_its_side_is_judged_as_upright`,
+`portrait_fine_stripes_stored_on_their_side_are_judged_as_upright`,
+`portrait_coarse_stripes_stored_on_their_side_are_judged_as_upright` and
 `the_interpretation_of_a_turned_file_says_how_the_picture_is_turned` in
 `crates/seizurecheck-cli/tests/reports.rs`, and
 `a_file_that_asks_for_a_turn_by_45_degrees_gets_no_verdict` and

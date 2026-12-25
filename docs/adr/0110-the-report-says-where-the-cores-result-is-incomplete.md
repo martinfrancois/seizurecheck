@@ -23,6 +23,12 @@ warning for extended flashing.
 Narrowed by [ADR 0532](0532-a-failure-reports-its-highest-count.md): a failure's count is a lower
 bound only where the core says so.
 
+Narrowed by [ADR 0248](0248-whole-video-counts-require-the-rules-area.md): the count stretches cover
+the whole video, not only the failures.
+
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
+an error of the mapping ends the run with code 3.
+
 ## Context and Problem Statement
 
 The report's model ([ADR 0061](0061-report-crate-has-its-own-input-model.md)) asks for more than

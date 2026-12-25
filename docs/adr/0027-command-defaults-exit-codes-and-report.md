@@ -13,6 +13,9 @@ Narrowed by [ADR 0356](0356-a-run-writes-the-html-report-without-being-asked.md)
 Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
 code 2 means that the file is refused, and a run that could not finish exits with 3.
 
+Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): the
+option that selects rule sets is `--rule-set`, not `--standard`.
+
 ## Context and Problem Statement
 
 The six rule sets differ a lot in strictness. Under the WCAG default a flash covering 1.05% of the

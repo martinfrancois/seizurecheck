@@ -91,7 +91,7 @@ last", because it makes 0 and 1 reachable from one place only, after the last wr
 `a_colour_without_a_reading_gets_no_verdict`, `a_still_image_gets_no_verdict`,
 `a_report_that_cannot_be_written_takes_the_verdict_away`,
 `a_report_already_in_place_is_removed_when_a_later_one_fails`, the unit test
-`a_panic_ends_the_run_with_code_2` in `crates/seizurecheck-cli/src/main.rs`, and
+`a_panic_ends_the_run_with_code_3` in `crates/seizurecheck-cli/src/main.rs`, and
 `a_file_that_changed_since_its_fingerprint_gives_no_verdict` in `crates/seizurecheck-cli/src/run.rs`.
 
 ## Pros and Cons of the Options

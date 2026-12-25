@@ -118,10 +118,10 @@ a WCAG pass and 41,068 as a fail, full-width bands of 87 and 88 rows, full-heigh
 and 118, Trace's bands of 103 and 104 rows, a square metre seen from two and four metres, a field larger
 than the frame, and a checkerboard of 5 pixels that is not fine from 2,860 mm on a screen of one
 pixel per millimetre, where a hundredth of the circle's diameter would make it fine.
-`a_full_width_band_fails_wcag_on_a_stated_screen_where_the_known_display_rectangle_fails_it` in
-`crates/seizurecheck-cli/tests/reports.rs` runs the bands of 84 and 96 rows of issue 403 through
-the command. The expected sizes were worked out in exact rational arithmetic outside the code
-base.
+`a_96_row_band_fails_wcag_on_a_stated_96_ppi_screen`, `an_84_row_band_passes_wcag_on_a_stated_96_ppi_screen`
+and their twins on the default display in `crates/seizurecheck-cli/tests/reports.rs` run the bands of
+issue 403 through the command. The expected sizes were worked out in exact rational arithmetic outside the
+code base.
 
 ## Pros and Cons of the Options
 

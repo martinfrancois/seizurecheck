@@ -14,6 +14,9 @@ none, and the line labelled "Help" follows it.
 Narrowed by [ADR 0606](0606-the-report-nobody-asked-for-leaves-the-summary-its-room.md): a report that
 took the room of the summary is removed again, and the summary says so.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+report that was asked for and can't be written ends the run with code 3.
+
 ## Context and Problem Statement
 
 [ADR 0355](0355-the-summary-gives-the-answer-first-and-leaves-the-details-to-the-reports.md)

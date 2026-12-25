@@ -227,8 +227,8 @@ failure alone for the two `fl` videos. The luminance controls slow a fall to 67 
 the 66 ms of the applied reading. A decision of issue 181 that counts slower changes under these
 rule sets changes the controls and leaves the dispositions. The controls of ADR 0194 and ADR 0157
 stay as they are: `slow_changes::a_flicker_with_one_blended_frame_on_each_side_fails`,
-`slow_changes::only_wcag_counts_the_three_step_rise_at_30_frames_per_second`,
-`red::a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not` and
+`slow_changes::only_the_proposal_leaves_out_the_three_step_rise_at_30_frames_per_second`,
+`red::under_the_proposal_a_red_transition_counts_up_to_66_ms_after_its_first_frame_and_one_frame_later_does_not` and
 `pacing::at_30_frames_per_second_the_count_decides_between_9_and_10_frames`.
 
 Reopen this record when a publisher of one of the three texts states that only neighbouring

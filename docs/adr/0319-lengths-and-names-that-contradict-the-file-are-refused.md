@@ -105,8 +105,10 @@ The checks:
   does not search inside a `JUNK` chunk longer than 99,999,992 bytes, the longest VLC reads, so
   that memory stays bounded; it goes on after such a chunk.
 * Bad, because FFmpeg's H.264 decoder also reports "Late SEI" as not implemented, an SEI message
-  after the slices of a picture with frame threads, so such a stream is refused. None of the 419
-  valid files is refused for it.
+  after the slices of a picture with frame threads, so a caller of the library that asks for frame
+  threads gets such a stream refused. The command reads the file again on one thread
+  ([ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md)), where FFmpeg reads the
+  message. None of the 419 valid files is refused for it.
 * Neutral, because a refusal at the end of the reading names the frame after the last one the
   decoder returned, and the byte of the last packet read; the message gives the byte of the
   fault.

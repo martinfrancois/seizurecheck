@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Every coded video sequence carries the alternative transfer message, and an unspecified one counts
 
+Narrowed by [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md): the decoder can
+have frame threads again. With them it refuses an H.264 stream that carries such a message, and the
+command reads the file again on one thread, where the rule below holds.
+
 ## Context and Problem Statement
 
 [ADR 0197](0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md)

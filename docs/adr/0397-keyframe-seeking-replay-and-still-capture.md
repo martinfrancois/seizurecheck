@@ -43,8 +43,8 @@ while failing closed to sequential decoding whenever seeking cannot land cleanly
 `PresentedVideo::seek_replay_to` maps the requested presentation timestamp back into container
 stream units using the stream's single-entry edit list (`media_time`) when present, and seeks with
 `AVSEEK_FLAG_BACKWARD`. If the first decoded picture after a seek lands at or after the target (for
-instance due to B-frame `ctts` offsets), it retries with progressively larger backward offsets (0.5
-s, 2 s, 8 s) before returning `None`. Between the landed keyframe and the target position,
+instance due to B-frame `ctts` offsets), it seeks again from 8, then 64, 512 and 4,096 frames earlier
+before returning `None`. Between the landed keyframe and the target position,
 `skip_replay_picture` advances FFmpeg's decoder state without copying or converting pixel planes.
 If seeking returns `None`, the CLI disables seeking for that stream and reopens from frame zero.
 
@@ -96,3 +96,9 @@ edit lists, reorder backoff or replay fingerprints.
 
 * Good, because it requires less code.
 * Bad, because B-frame offsets and edit lists can cause seeks to overshoot or misalign frames.
+
+## More Information
+
+Until 2026-12-25 this record said that a seek is repeated from 0.5 s, 2 s and 8 s earlier. The code
+has counted frames from its first version on: `BACKOFF_FRAMES` in
+`crates/seizurecheck-decode/src/video_file.rs`. The decision is the same, only the numbers were wrong.

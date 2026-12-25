@@ -70,8 +70,9 @@ Neither issue181 nor the release reference gate is closed by this decision.
 
 `the_six_trace_timing_dispositions_keep_their_source_event_failures` checks original CSV passes,
 actual failure kinds, first failure frames and seven-transition thresholds through the public
-analysis API. The existing `only_wcag_counts_the_three_step_rise_at_30_frames_per_second` test
-checks the Figure 8 two-step/three-step distinction. The exact overall and kind ledgers reject
+analysis API. The existing `only_the_proposal_leaves_out_the_three_step_rise_at_30_frames_per_second` test
+checks the Figure 8 two-step/three-step distinction. Since ADR 0325 every rule set but the proposal
+counts the three steps. The exact overall and kind ledgers reject
 stale or unlisted disagreements. Reproduce the independent event witnesses from the original
 CSV rows and masks named in the evidence page before reconsidering a disposition.
 

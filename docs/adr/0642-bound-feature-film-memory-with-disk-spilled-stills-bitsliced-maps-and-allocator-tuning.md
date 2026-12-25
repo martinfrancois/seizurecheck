@@ -72,7 +72,7 @@ and `26.67` GiB to `8.27` GiB including swap, with zero swap), improves wall tim
 adds no new crate dependencies and adds negligible CI time.
 
 1. **Disk-backed streaming stills (`seizurecheck-report`, `seizurecheck-cli`):**
-   `StillData` supports file-backed raw PNG slices (`SpilledPng`) that stream base64 directly into
+   `StillData` supports raw PNG bytes from a file (a `PngSource`) that stream base64 directly into
    the HTML writer in 48 KiB chunks via `Report::html_writer_with_still_data`. `Pictures` writes
    raw PNG bytes into an anonymous temporary file placed in the HTML output directory when one is
    given (avoiding RAM-backed `tmpfs` `/tmp` on Linux), falling back to `/var/tmp` on Unix, then

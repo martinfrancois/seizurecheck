@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Only the selected rule sets are analysed
 
+Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): the
+option is `--rule-set`, and the identifier in the example is `itu-r-bt1702`.
+
 ## Context and Problem Statement
 
 `--standard` selects rule sets ([ADR 0106](0106-the-command-takes-one-file-and-options-for-rule-sets-viewing-and-reports.md)).

@@ -104,7 +104,9 @@ with the words of
 
 * `cargo test -p seizurecheck-core --test flash motion_acceptance` holds the scenes a reading has to
   keep failing, among them lights of 4 and 8 pixels.
-* `cargo test -p seizurecheck-core --test flash moving_flashes` holds the moving patch that passes.
+* `cargo test -p seizurecheck-core --test flash moving_flashes` holds the moving patch, which
+  passed when this was measured and fails since
+  [ADR 0465](0465-a-flash-that-moves-is-counted-over-the-whole-frame.md).
 * `cargo test -p seizurecheck-core --test flash transitions_of_different_pixels_do_not_add_up_to_a_count`
   holds areas that flash one after the other as a pass.
 * [The research page](../research/motion-fourth-attempt.md) defines each form so that it can be

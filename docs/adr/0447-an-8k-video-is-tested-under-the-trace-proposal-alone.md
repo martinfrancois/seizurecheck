@@ -17,7 +17,7 @@ message of
 for its memory and time to be stated. No test went above 4096 by 2160.
 
 A frame of 7680 by 4320 has 33,177,600 pixels. The command's estimates for typical video at
-30 frames per second are about 2.0 GB under the Trace proposal, 5.2 GB under WCAG 2.3.1, 9.8 to
+30 frames per second were then about 2.0 GB under the Trace proposal, 5.2 GB under WCAG 2.3.1, 9.8 to
 12.0 GB under each of the four broadcast rule sets, and 31.7 GB under all six. The tests run on
 hosted runners, of which the macOS runner has the least memory: 7 GB, of which 6.1 to 6.2 GB
 were available when
@@ -51,8 +51,8 @@ second: a square that turns white and black, a square that turns saturated red a
 still upright stripes. It writes the same pictures at 3840 by 2160, each pixel of which is 2 by 2
 pixels of the larger one. Under the Trace proposal both fail with the same failures, once each
 count of pixels is divided by 4 and each length in pixels by 2. First the same test checks that
-all six rule sets are refused before the analysis with `--memory-mb 8000`, with the figure of
-31.7 GB. The file is a test program of its own with this one test, so no other analysis runs
+all six rule sets are refused before the analysis with `--memory 8GB`, with the estimate in the
+message. The file is a test program of its own with this one test, so no other analysis runs
 beside it, and the command takes a thread per processor.
 
 The release build's analysis of that animated PNG peaked at 4,316 MiB, 4.5 GB, on four threads
@@ -63,9 +63,9 @@ written by FFmpeg peak at 4,312 and 4,498 MiB. The test program has written its 
 them before the analysis starts.
 
 HEVC at level 6 in MP4, lossy and lossless, was measured once under the Trace proposal and WCAG
-2.3.1, whose estimates for video that flashes over the whole frame are below 8 GB. The figures
+2.3.1, whose estimates for video that flashes over the whole frame were below 8 GB. The figures
 and the commands are in `docs/performance.md`, "7680 by 4320 pixels". The four broadcast rule sets
-and all six were not run at 8K: their estimates are 9.8 GB and more, above what the shared machine
+and all six were not run at 8K: their estimates were 9.8 GB and more, above what the shared machine
 could give one run.
 
 ### Consequences
@@ -81,9 +81,8 @@ could give one run.
 
 ### Confirmation
 
-`a_video_of_7680_by_4320_pixels_gets_the_verdict_of_the_same_pictures_at_3840_by_2160` and
-`a_video_of_7680_by_4320_pixels_under_all_six_rule_sets_is_refused_before_the_analysis` in
-`crates/seizurecheck-cli/tests/eight_k.rs`.
+`a_video_of_7680_by_4320_pixels_gets_the_verdict_of_the_same_pictures_at_3840_by_2160` in
+`crates/seizurecheck-cli/tests/eight_k.rs` checks the refusal under all six rule sets too.
 
 ## Pros and Cons of the Options
 
@@ -112,7 +111,7 @@ The test would analyse the same files under WCAG 2.3.1.
 The test would analyse the 8K file under every rule set.
 
 * Good, because every stage would run at 8K.
-* Bad, because the estimates are 9.8 to 31.7 GB, more than any hosted runner has.
+* Bad, because the estimates were 9.8 to 31.7 GB, more than any hosted runner has.
 
 ### Measure 8K once and add no test
 
