@@ -1,10 +1,11 @@
 # Performance engineering
 
 Methodology and empirical lessons from cutting full two-hour 1080p *Dominion* analysis from a
-projected 4h52m to 14m53.78s (all six rule sets) and 12m05.83s (Ofcom Annex 1 alone) with 100%
-bit-exact JSON and HTML parity. Read this page before changing hot analysis/decoding paths,
-investigating a speed regression, reproducing full-film numbers, or updating
-`docs/performance-baseline.toml`.
+projected 4h52m to 14m53.78s (all six rule sets) and 12m05.83s (Ofcom Annex 1 alone) at the pinned
+baseline, with 100% bit-exact JSON and HTML parity.
+[Version 0.7.0 takes longer](../performance.md#full-dominion-at-version-070). Read this page before
+changing hot analysis/decoding paths, investigating a speed regression, reproducing full-film numbers,
+or updating `docs/performance-baseline.toml`.
 
 ## Before proposing an optimisation
 

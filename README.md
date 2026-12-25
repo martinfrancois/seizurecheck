@@ -5,7 +5,7 @@ patterns that can trigger seizures in people with photosensitive epilepsy (PSE).
 
 - **Reads** a video you exported, such as an MP4 or MOV, or an animated GIF.
 - **Gives** a pass or a fail under each of [six published rule sets](#rule-sets), and says where and why it fails.
-- **Fast:** checks a two-hour 1080p film across all rule sets in under 15 minutes (over 8× real time, over 200 fps; [how long a film takes](#how-long-a-film-takes)).
+- **Fast:** checks a two-hour 1080p film across all rule sets in about 20 minutes (5.9× real time, 148 fps, on 24 cores; [how long a film takes](#how-long-a-film-takes)).
 - **Runs** on your own machine, uploads nothing and sends no telemetry.
 - **Costs** nothing: [free and open source](#licence).
 
@@ -356,12 +356,13 @@ seizurecheck finds hazards. It does not write a corrected copy of a video
 
 | Rule sets | Elapsed time&nbsp;¹ | Playback speed | Frames/s |
 | --- | ---: | ---: | ---: |
-| All six rule sets (default) | 14m 54s | 8.1× | 201 |
-| Ofcom Annex 1 (`--rule-set ofcom`) | 12m 06s | 9.9× | 248 |
+| All six rule sets (default) | 20m 12s | 5.9× | 148 |
+| Ofcom Annex 1 (`--rule-set ofcom`) | 16m 24s | 7.3× | 183 |
 
-¹ Measured with default settings (plus JSON output) on a 24-core Intel Core Ultra 9 285 desktop
-checking the two-hour 1080p H.264 copy of [*Dominion*](https://dominionmovement.com/download)
-(1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4); see
+¹ Measured on 25 December 2026 with the Linux program of version 0.7.0, 24 threads and an HTML and a JSON
+report, on a 24-core Intel Core Ultra 9 285 desktop checking the two-hour 1080p H.264 copy of
+[*Dominion*](https://dominionmovement.com/download) (1920×1080, 25 fps, 179,995 frames, 4.6 GB MP4). The
+runs held at most 7.8 and 5.3 GB of memory. The first needs about 18 GB available to go this fast. See
 [native 1080p feature film measurements](docs/performance.md#native-1080p-feature-film) for full
 hardware details, methodology and reproduction steps. Times vary with frame count, resolution (4K
 has four times as many pixels as 1080p), processor core count, selected rule sets and pattern
