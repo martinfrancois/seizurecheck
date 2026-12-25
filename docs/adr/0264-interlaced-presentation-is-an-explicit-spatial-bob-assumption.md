@@ -21,7 +21,9 @@ Narrowed by
 frames coded as pairs of field pictures in timed containers, taking the field order from the first
 coded field picture and checking both field pictures' picture display extensions.
 Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): the model also admits Motion
-JPEG in AVI, MP4 and MOV, and takes the field coded first as the first in time.
+JPEG in AVI, MP4 and MOV, and takes the field coded first as the first in time. Narrowed by
+[ADR 0624](0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md): the same holds for
+uncompressed Avid video.
 
 ## Context and Problem Statement
 

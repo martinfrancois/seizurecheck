@@ -82,7 +82,7 @@ BT.1702-3, Annex 3, asks for the fields to be taken apart and gives no method.
 
 * `interlaced_motion_jpeg_fails_a_flash_between_its_fields_without_an_option` in
   `crates/seizurecheck-cli/tests/cli.rs` measures an AVI file, a MOV file, format B and Avid's codec tag.
-* `motion_jpeg_whose_fields_get_the_rows_of_each_other_is_measured_as_frames` in the same file.
+* `a_file_whose_fields_get_the_rows_of_each_other_is_measured_as_frames` in the same file.
 * `the_field_of_motion_jpeg_that_is_coded_first_is_shown_first`,
   `motion_jpeg_with_pictures_the_decoder_does_not_show_whole_ends_the_decoding_at_the_first_frame` and
   `motion_jpeg_with_one_picture_a_frame_is_progressive` in

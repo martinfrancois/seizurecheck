@@ -996,14 +996,14 @@ The model measures a file whose time for each picture and field order it can rea
 | File | Where each picture's time comes from |
 | --- | --- |
 | MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
-| MPEG-2, H.264, ProRes, DNxHD or Motion JPEG in MOV or MP4 | The sample table of the track, every picture of one duration |
+| MPEG-2, H.264, ProRes, DNxHD, Motion JPEG or uncompressed Avid video in MOV or MP4 | The sample table of the track, every picture of one duration |
 | MPEG-2 in an MPEG transport stream | A timestamp on every frame, matching the sequence's frame rate |
 | H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
 | MPEG-2 frame pictures in an MPEG program stream | The sequence rate and picture order, checked against the time of the first picture in each packet |
-| FFV1 or Motion JPEG in an indexed AVI file | The stream header's rate, one frame per chunk |
+| FFV1, Motion JPEG or uncompressed Avid video in an indexed AVI file | The stream header's rate, one frame per chunk |
 
 The fields are measured in the order the decoder flags on each picture. The decoder flags none for
-Motion JPEG, whose fields are measured in the order in which they are coded. A MOV, MP4 or MXF track
+Motion JPEG and uncompressed Avid video, whose fields are measured in the order in which they are coded. A MOV, MP4 or MXF track
 can state the other order: FFmpeg's MOV writer, for one, stores bottom field first for ProRes and
 MPEG-2 pictures flagged top field first. A player that follows the track shows each pair of fields
 the other way round, and can show a flash the measured order misses. The summary and both reports

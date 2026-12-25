@@ -40,6 +40,7 @@ use seizurecheck_core::frame::FieldOrder;
 use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
 use crate::asf;
+use crate::avid;
 use crate::colour::{Tag, Tags};
 use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
@@ -745,21 +746,28 @@ pub(crate) struct SourcePresentationProof {
 const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 and H.264 \
     video in an MPEG transport stream, \
     of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes and \
-    DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG video in AVI, MP4 and MOV files";
+    DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG and uncompressed Avid video in AVI, MP4 and \
+    MOV files";
 
 /// The codecs whose pictures in an AVI file the field model measures.
-const AVI_FIELD_CODECS: [codec::Id; 2] = [codec::Id::FFV1, codec::Id::MJPEG];
+const AVI_FIELD_CODECS: [codec::Id; 4] = [
+    codec::Id::FFV1,
+    codec::Id::MJPEG,
+    codec::Id::AVRN,
+    codec::Id::AVUI,
+];
 
 /// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
 /// keep row 0 of the stored picture and read each picture's field order from the stream. For Motion
-/// JPEG [`Weave`] gives the order.
-const FIELD_CODECS: [codec::Id; 6] = [
+/// JPEG [`Weave`] gives the order, and for Avid's `AVUI` [`avid::field_stored_first`].
+const FIELD_CODECS: [codec::Id; 7] = [
     codec::Id::MPEG2VIDEO,
     codec::Id::H264,
     codec::Id::PRORES,
     codec::Id::DNXHD,
     codec::Id::MJPEG,
     codec::Id::MJPEGB,
+    codec::Id::AVUI,
 ];
 
 /// The clock an MXF or MP4/MOV file states for the pictures of its video, which the field model
@@ -1250,6 +1258,9 @@ pub(crate) struct Source {
     asf_frames: Option<asf::Frames>,
     /// How FFmpeg weaves the fields of a Motion JPEG stream, `None` for another codec.
     weave: Option<Weave>,
+    /// The field stored first in each picture of uncompressed Avid video, `None` where the video is of another
+    /// codec or holds whole pictures. An error where the decoder leaves rows out.
+    avid_fields: Result<Option<FieldOrder>, &'static str>,
     /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
     avi_presentation: Option<stated_length::AviPresentation>,
     mpeg_timestamps: Option<MpegTimestamps>,
@@ -1582,6 +1593,7 @@ impl Source {
                 .is_some_and(|stream| weaves_the_bottom_field_first(&stream.parameters()));
             Weave::new(form, bottom_first, &configuration)
         });
+        let avid_fields = avid::field_stored_first(codec, decoder.height(), &configuration);
         let avi_presentation = (facts.container == AVI && AVI_FIELD_CODECS.contains(&codec))
             .then(|| stated_length::avi_presentation(path, facts.stream))
             .flatten();
@@ -1626,6 +1638,7 @@ impl Source {
             references: RefCell::new(None),
             profiles: PictureProfiles::default(),
             weave,
+            avid_fields,
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1840,9 +1853,9 @@ impl Source {
             .as_ref()
             .ok_or_else(|| timing("the AVI file has no index of its chunks"))?;
         let index = usize::try_from(index).map_err(|_| timing("the picture count overflows"))?;
-        // FFV1 and Motion JPEG emit one picture per packet without reordering (FFmpeg 9.0.3,
-        // libavcodec/ffv1dec.c, decode_frame, and libavcodec/mjpegdec.c). Require that
-        // correspondence here as well.
+        // FFV1, Motion JPEG, AVRn and AVUI emit one picture per packet without reordering (FFmpeg 9.0.3,
+        // libavcodec/ffv1dec.c, decode_frame, libavcodec/mjpegdec.c, libavcodec/avrndec.c and
+        // libavcodec/avuidec.c). Require that correspondence here as well.
         if index.checked_add(1) != Some(listed.next) || self.packets_without_data != 0 {
             return Err(timing(
                 "a picture does not come from the next chunk the AVI index lists",
@@ -1971,27 +1984,35 @@ impl Source {
         }
     }
 
-    /// Fails where FFmpeg gives the rows of each Motion JPEG field to the other one: where it turns the frame
-    /// upside down, and where the container states that the bottom field is coded first and shown second, see
-    /// [`weaves_the_bottom_field_first`].
+    /// Fails where FFmpeg gives the rows of each field of Motion JPEG or uncompressed Avid video to the other
+    /// one: where it turns the frame upside down, and where the container states that the field coded first has
+    /// the other rows and is shown second. For Motion JPEG see [`weaves_the_bottom_field_first`].
     fn fields_have_their_own_rows(&self) -> Result<(), Unproved> {
-        let Some(weave) = &self.weave else {
-            return Ok(());
-        };
         let swapped = |found| Err(Unproved::new(FieldCondition::UncroppedPicture, found));
-        if weave.upside_down() {
+        if self.weave.as_ref().is_some_and(Weave::upside_down) {
             return swapped(
                 "a comment in the pictures names a program whose pictures the decoder turns upside down",
             );
         }
-        if self.input.stream(self.stream).is_some_and(|stream| {
-            field_order_number(&stream.parameters()) == sys::AVFieldOrder::AV_FIELD_BT as c_int
-        }) {
-            return swapped(
+        let given = if self.weave.is_some() {
+            Some(FieldOrder::TopFieldFirst)
+        } else {
+            self.avid_fields.ok().flatten()
+        };
+        let stated = self
+            .input
+            .stream(self.stream)
+            .map(|stream| field_order_number(&stream.parameters()));
+        let tells = |order: sys::AVFieldOrder| stated == Some(order as c_int);
+        match given {
+            Some(FieldOrder::TopFieldFirst) if tells(sys::AVFieldOrder::AV_FIELD_BT) => swapped(
                 "the track gives the field coded first the bottom rows, and FFmpeg gives it the top ones",
-            );
+            ),
+            Some(FieldOrder::BottomFieldFirst) if tells(sys::AVFieldOrder::AV_FIELD_TB) => swapped(
+                "the track gives the field coded first the top rows, and FFmpeg gives it the bottom ones",
+            ),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Fails when the stream or its pictures ask a player to turn, mirror or crop the picture,
@@ -3201,7 +3222,7 @@ impl Source {
         let woven = self
             .weave
             .as_ref()
-            .map_or(Ok(None), |weave| {
+            .map_or(self.avid_fields, |weave| {
                 weave.field_order(frame.width(), frame.height())
             })
             .map_err(|reason| self.not_read(reason.to_owned()))?;

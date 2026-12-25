@@ -99,6 +99,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | Motion JPEG, format B included | AVI, MOV, JPEG still |
 | FFV1 | Matroska, AVI |
 | Uncompressed | AVI, NUT |
+| Uncompressed Avid video, `AVRn` and `AVUI` | AVI, `AVUI` in MOV too |
 | Theora | Ogg |
 | WMV2 | ASF |
 | Sorenson H.263 (FLV1) | FLV |

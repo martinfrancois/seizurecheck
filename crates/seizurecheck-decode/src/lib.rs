@@ -44,6 +44,7 @@ mod apng;
 mod asf;
 mod av1;
 mod avi_indexes;
+mod avid;
 mod colour;
 mod colour_descriptions;
 mod composition_playlist;

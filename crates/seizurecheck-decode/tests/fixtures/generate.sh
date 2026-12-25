@@ -4901,5 +4901,93 @@ format_b "$scratch/red.jpg" "$scratch/alone-1.jpg" 0
 format_b "$scratch/blue.jpg" "$scratch/alone-2.jpg" 0
 video_of_fields alone-%d.jpg mjpegb 50 32x32 mjpeg-b-one-field-in-a-packet.mov
 
+# Uncompressed Avid video, which stores the two fields of a frame one after the other and four bytes between
+# them.
+# Prints the samples of $1 pairs of pixels in UYVY: Cb is $2, Cr is $3 and Y is $4.
+uyvy() {
+  local pair
+  pair=$(little_endian $(($2 | $4 << 8 | $3 << 16 | $4 << 24)) 4)
+  printf "${pair//\\0/\\}%.0s" $(seq "$1")
+}
+# Prints 8 rows of 40 pixels that are black, with a white patch of 40 % of the picture where $1 is `lit`.
+patch_field() {
+  local luma=16
+  [ "$1" != lit ] || luma=235
+  for _ in $(seq 8); do
+    uyvy 6 128 128 16
+    uyvy 8 128 128 "$luma"
+    uyvy 6 128 128 16
+  done
+}
+{
+  patch_field lit
+  head -c 4 /dev/zero
+  patch_field dark
+} >"$scratch/avrn-patch"
+# AVUI has 8 rows above each field, 5 in 525-line pictures, which FFmpeg leaves out.
+{
+  head -c 640 /dev/zero
+  patch_field lit
+  head -c 644 /dev/zero
+  patch_field dark
+  head -c 4 /dev/zero
+} >"$scratch/avui-patch"
+# A red field and a blue one of 16 pixels a row.
+{
+  uyvy 64 90 240 81
+  head -c 4 /dev/zero
+  uyvy 64 240 110 41
+} >"$scratch/avrn-colours"
+{
+  head -c 160 /dev/zero
+  uyvy $((8 * 243)) 90 240 81
+  head -c 164 /dev/zero
+  uyvy $((8 * 243)) 240 110 41
+  head -c 4 /dev/zero
+} >"$scratch/avui-colours"
+for number in $(seq 25); do
+  for pictures in avrn-patch avui-patch; do
+    cp "$scratch/$pictures" "$scratch/$pictures-$number.raw"
+  done
+done
+for number in 1 2; do
+  for pictures in avrn-colours avui-colours; do
+    cp "$scratch/$pictures" "$scratch/$pictures-$number.raw"
+  done
+done
+# Writes the configuration of an `AVRn` stream behind the format in AVI file $1. It says that the pictures hold
+# two fields, and $2 says which one is stored first. FFmpeg writes a chunk `JUNK` of 4,120 bytes there, which
+# gets shorter.
+avrn_configuration() {
+  local format
+  format=$(($(offset_of "$media/$1" 73747266) + 4))
+  written_over "$1" "$format" "$(little_endian 104 4)$(little_endian 104 4)"
+  written_over "$1" $((format + 44)) "$(little_endian 44 4)$(little_endian 24 4)$(little_endian 0 20)1:1($(
+    little_endian 0 20
+  )$(little_endian "$2" 4)$(little_endian 0 8)JUNK$(little_endian $((4120 - 64)) 4)"
+}
+video_of_fields avrn-patch-%d.raw avrn 25 40x16 avrn-field-patch-bff.avi
+avrn_configuration avrn-field-patch-bff.avi 1
+video_of_fields avrn-colours-%d.raw avrn 25 16x16 avrn-field-colours-bff.avi
+avrn_configuration avrn-field-colours-bff.avi 1
+video_of_fields avrn-colours-%d.raw avrn 25 16x16 avrn-field-colours-tff.avi
+avrn_configuration avrn-field-colours-tff.avi 2
+# Writes the boxes $2 into the sample entry of `AVUI` file $1 in place of what FFmpeg writes there. That is four
+# bytes of 0 before the box `fiel` with the field order, and its reader stops at them.
+avui_boxes() {
+  written_over "$1" $(($(offset_of "$media/$1" 41565549) + 82)) "$2\0\0\0\0"
+}
+video_of_fields avui-patch-%d.raw avui 25 40x16 avui-field-patch-tff.mov -field_order tt
+avui_boxes avui-field-patch-tff.mov '\0\0\0\012fiel\002\001'
+video_of_fields avui-patch-%d.raw avui 25 40x16 avui-field-patch-tff.avi -tag:v AVUI
+video_of_fields avui-colours-%d.raw avui 25 16x486 avui-field-colours-bff.mov -field_order bb
+# A box of 24 bytes, for whose place the generator writes the atom `APRG` with 1. It says that the pictures are
+# whole, and `fiel` says the same.
+with_a_box_in_the_sample_entry "$media/avui-field-colours-bff.mov" \
+  "00 00 00 18 66 72 65 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00" avui-of-whole-pictures.mov
+avui_boxes avui-of-whole-pictures.mov \
+  '\0\0\0\012fiel\001\0\0\0\0\030APRGAPRG0001\0\0\0\001\0\0\0\0'
+avui_boxes avui-field-colours-bff.mov '\0\0\0\012fiel\002\006'
+
 rm -r "$scratch"
 ls -l "$media" >&2

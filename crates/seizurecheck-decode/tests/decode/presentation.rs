@@ -653,6 +653,29 @@ fn motion_jpeg_with_one_picture_a_frame_is_progressive() {
     }
 }
 
+/// The red field is stored first in all three files.
+#[test]
+fn the_field_of_uncompressed_avid_video_that_is_stored_first_is_shown_first() {
+    for (name, order) in [
+        ("avrn-field-colours-bff.avi", FieldOrder::BottomFieldFirst),
+        ("avrn-field-colours-tff.avi", FieldOrder::TopFieldFirst),
+        ("avui-field-colours-bff.mov", FieldOrder::BottomFieldFirst),
+    ] {
+        let first = open(name, &once()).next_picture().unwrap().unwrap();
+        assert_eq!(first.flags.field_order(), order, "{name}");
+        assert_field_colours(name, 4, [[81, 90, 240], [41, 240, 110]]);
+    }
+}
+
+#[test]
+fn uncompressed_avid_video_of_whole_pictures_is_progressive() {
+    let first = open("avui-of-whole-pictures.mov", &once())
+        .next_picture()
+        .unwrap()
+        .unwrap();
+    assert_eq!(first.flags.field_order(), FieldOrder::Progressive);
+}
+
 #[test]
 fn each_field_of_the_gamma_files_is_one_exact_grey() {
     for (file, dark) in [
@@ -708,7 +731,7 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
             "mpeg4-field-patch-tff.mov",
             25,
             FieldCondition::ReadFormat,
-            "Motion JPEG video in AVI, MP4 and MOV files",
+            "Motion JPEG and uncompressed Avid video in AVI, MP4 and MOV files",
         ),
         (
             "prores-field-patch-two-durations.mov",

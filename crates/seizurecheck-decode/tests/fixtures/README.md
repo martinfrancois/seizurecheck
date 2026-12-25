@@ -1222,6 +1222,14 @@ those of `mjpeg-field-colours-upside-down.avi` a comment that makes FFmpeg turn 
 `mjpeg-second-picture-not-shown.avi` has the same packets too and states the height of one picture, so FFmpeg shows the
 red one alone. `mjpeg-b-one-field-in-a-packet.mov` has one field in each packet, in format B.
 
+Six files hold uncompressed Avid video, whose pictures store one field after the other. In `avrn-field-patch-bff.avi`,
+`avui-field-patch-tff.avi` and `avui-field-patch-tff.mov` the first one is lit in a patch of 40 % of the picture and the
+other is dark, in 25 equal frames. `avrn-field-colours-bff.avi`, `avrn-field-colours-tff.avi` and
+`avui-field-colours-bff.mov` hold two frames with a red field and then a blue one. The configuration of the `AVRn` files, which the generator writes, and the 486 rows of
+the `AVUI` file say which rows the first field fills. `avui-of-whole-pictures.mov` is a copy of the last with an atom
+that says that each picture is whole. The generator puts the box with the field order of the MOV files to where FFmpeg
+reads it.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to
