@@ -178,7 +178,7 @@ Repository setup, written with the first commit:
 
 - [ADR 0001](adr/0001-record-decisions-as-madr-4.md): decisions are recorded as MADR 4
 - [ADR 0002](adr/0002-openspec-changes-with-a-decision-review-step.md): OpenSpec changes with a
-  decision review step, narrowed by ADR 0353
+  decision review step, narrowed by ADR 0353 and ADR 0542
 - [ADR 0003](adr/0003-run-ci-checks-in-a-pinned-container-image.md): CI checks run in a pinned
   container image, narrowed by ADR 0373
 - [ADR 0004](adr/0004-macos-and-windows-jobs-run-on-demand-while-the-repository-is-private.md):
@@ -1190,6 +1190,8 @@ How the work is run:
   checks use CI's warning flags by default so they can reuse build artifacts
 - [ADR 0352](adr/0352-openspec-stays-and-no-other-spec-tool-replaces-it.md): OpenSpec stays, and
   no other spec tool replaces it
+- [ADR 0542](adr/0542-the-npm-packages-of-the-ci-image-are-locked-and-the-release-build-has-none.md):
+  the npm packages of the CI image are locked in `ci/npm/`, and the release build has none
 - [ADR 0353](adr/0353-the-generated-openspec-skills-are-removed.md): the generated OpenSpec skills
   are removed
 - [ADR 0354](adr/0354-openspec-verify-is-not-used-and-the-spec-reviewer-stays-the-gate.md):

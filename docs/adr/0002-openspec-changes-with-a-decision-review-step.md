@@ -9,7 +9,9 @@ informed: [Future maintainers and coding agents working on this repository]
 # Specify behaviour with OpenSpec changes that include a decision review step
 
 Narrowed by [ADR 0353](0353-the-generated-openspec-skills-are-removed.md): the generated skills
-are removed, and contributors install them for themselves if they want them.
+are removed, and contributors install them for themselves if they want them. Narrowed by
+[ADR 0542](0542-the-npm-packages-of-the-ci-image-are-locked-and-the-release-build-has-none.md):
+`ci/npm/` pins OpenSpec in place of `mise.toml`.
 
 ## Context and Problem Statement
 

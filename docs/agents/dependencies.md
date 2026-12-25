@@ -12,15 +12,16 @@ which keeps the pins, the seven-day wait and the security exemption of
 | --- | --- |
 | Rust | `rust-toolchain.toml` |
 | Crates | the member `Cargo.toml` files, as exact `=` requirements, and `Cargo.lock`; the fuzz target's own `Cargo.toml` and `Cargo.lock` in `crates/seizurecheck-decode/fuzz`, see [the fuzz target](#the-fuzz-target) |
-| Node, OpenSpec, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg | `mise.toml` |
+| Node, cargo-deny, cargo-about, actionlint, shellcheck, cargo-fuzz, asciinema, agg | `mise.toml` |
+| OpenSpec and every npm package it needs | `ci/npm/package.json` for OpenSpec, `ci/npm/package-lock.json` for all of them; see [the npm packages](#the-npm-packages) |
 | Base image, rustup, mise | `ci/Containerfile` |
 | GitHub actions | `.github/workflows/`, by full commit SHA with the version in a comment |
 | FFmpeg libraries | `crates/seizurecheck-decode/ffmpeg-pin.toml`, as a release tag and a SHA3-256 digest per platform |
 | release-please | `.github/workflows/release-please.yml`, as the commit SHA of release-please-action, which bundles release-please |
 | seizurecheck's own version | `Cargo.toml`, `[workspace.package]`, raised by release-please; see [Releasing](../releasing.md) |
 
-`ci/Containerfile` installs Rust from `rust-toolchain.toml` and the tools from `mise.toml`, so
-neither file's versions are repeated anywhere. Keep it that way: a version that appears twice
+`ci/Containerfile` installs Rust from `rust-toolchain.toml`, the tools from `mise.toml` and OpenSpec
+from `ci/npm/`, so none of these versions is repeated anywhere. Keep it that way: a version that appears twice
 will drift.
 
 ## Established solutions before own ones
@@ -126,6 +127,29 @@ unrelated updates.
 Renovate merges nothing whose checks did not run. When a job is missing from a pull request,
 start the workflow on its branch, `gh workflow run ci.yml --ref <branch>`. See
 [Local CI and platforms](local-ci.md).
+
+## The npm packages
+
+`npm ci --ignore-scripts` installs exactly what `ci/npm/package-lock.json` names and runs no script of
+a package. Renovate's lock file maintenance proposes new versions of the packages OpenSpec needs. To
+change something by hand, let npm write the lockfile, with a date seven days back so that the wait
+holds for every package:
+
+```sh
+cd ci/npm
+npm install --package-lock-only --ignore-scripts --before "$(date -u -d '7 days ago' +%FT%TZ)"
+npm audit
+```
+
+For a security fix younger than seven days, leave out `--before` only for the fixed package:
+`npm update --package-lock-only --ignore-scripts <name>`, and check the dates of the others that
+moved. `overrides` in `package.json` holds `tar` at a version without the open advisories of the one
+that OpenSpec asks for. Remove the entry when `npm audit` reports nothing without it.
+
+A new npm program goes into the same `package.json`, never into `mise.toml`: mise would choose the
+versions of its packages while the image is built. The release build has no npm package at all. The
+reasons are in
+[ADR 0542](../adr/0542-the-npm-packages-of-the-ci-image-are-locked-and-the-release-build-has-none.md).
 
 ## The fuzz target
 
