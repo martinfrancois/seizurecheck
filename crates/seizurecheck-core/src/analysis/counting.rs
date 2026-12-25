@@ -15,7 +15,7 @@ use crate::flash::counting::{
     Bounds, Counter, EdgeAllowance, FlashArea, PACING_FRAMES, RunReadings, WindowBandCheck,
     WithRuns,
 };
-use crate::flash::detection::Direction;
+use crate::flash::detection::{Direction, pack_bools_into_bits};
 use crate::flash::map::{MapFrame, Tally};
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
@@ -584,10 +584,23 @@ impl CountingStage {
     fn place_the_tally_reads(&mut self, window_from: FrameNumber) -> Option<usize> {
         let near_runs = runs_at(self.transition_limit);
         let pixels = self.counter.active_pixels(near_runs, window_from)?;
+        self.breaks_an_area_limit(pixels).then(|| near_runs - 1)
+    }
+
+    /// Whether a flash of `pixels` breaks the area limit of a rule set that
+    /// reads this stage. One that is only large in the view does not.
+    pub(super) fn breaks_an_area_limit(&self, pixels: u64) -> bool {
         self.area_checks
             .iter()
             .any(|&(limit, region)| limit != EVERY_PIXEL && limit.is_exceeded(pixels, region))
-            .then(|| near_runs - 1)
+    }
+
+    /// Whether a flash of `pixels` is large in the view for a rule set that
+    /// warns of it.
+    pub(super) fn is_large_in_view(&self, pixels: u64) -> bool {
+        self.area_checks
+            .iter()
+            .any(|&(limit, region)| limit == EVERY_PIXEL && limit.is_exceeded(pixels, region))
     }
 
     /// Takes the runs up to frame `number`, whose counting window starts at
@@ -1327,13 +1340,7 @@ impl Analyzer {
             for step in 1..=frames {
                 let may_fail = match limit.checked_sub(step) {
                     None => true,
-                    Some(place) => {
-                        let active = stage.counter.hist_total_at(place)?;
-                        stage
-                            .area_checks
-                            .iter()
-                            .any(|&(limit, region)| limit.is_exceeded(active, region))
-                    }
+                    Some(place) => stage.breaks_an_area_limit(stage.counter.hist_total_at(place)?),
                 };
                 if may_fail {
                     frames = step - 1;
@@ -2215,18 +2222,8 @@ impl Analyzer {
             if any_red_own {
                 let sat = self.photometries[pi].saturated_red.now();
                 let mut words = vec![0_u64; sat.len().div_ceil(64)];
-                for (wi, chunk) in sat.chunks(64).enumerate() {
-                    let mut word = 0_u64;
-                    for (b, &flag) in chunk.iter().enumerate() {
-                        if flag {
-                            word |= 1_u64 << b;
-                        }
-                    }
-                    if word != 0 {
-                        red_pop += word.count_ones();
-                        words[wi] = word;
-                    }
-                }
+                pack_bools_into_bits(sat, &mut words);
+                red_pop = words.iter().map(|word| word.count_ones()).sum();
                 if red_pop > 0 {
                     red_bands.push(super::lazy_red_share::RedBitBand { w0: 0, words });
                 }

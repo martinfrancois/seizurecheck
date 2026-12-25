@@ -18,10 +18,12 @@ use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, detec
 use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_pixels};
 use crate::bands::BAND_ROWS;
 use crate::flash::clock::{ClockError, Edge, FrameNumber};
-use crate::flash::counting::{BandRecordPlan, BandRing, FlashArea, Recorded, TwinDepScratch};
+use crate::flash::counting::{
+    BandRecordPlan, BandRing, BatchOverSnap, FlashArea, Recorded, TwinDepScratch,
+};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
-    pack_flags_64,
+    pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::Levels;
@@ -53,6 +55,9 @@ struct BatchPlan {
     near_place: Option<usize>,
     near_counts: Vec<usize>,
     need_near_area: Vec<[bool; MAX_BATCH_FRAMES]>,
+    /// For each stage, whether the flash area at each frame before the last can be large in the
+    /// view. The last frame measures its own area.
+    need_view_area: Vec<[bool; MAX_BATCH_FRAMES]>,
     red_needs_count: Vec<bool>,
 }
 
@@ -113,6 +118,8 @@ struct BatchBandFrameOut {
     red_counts: Vec<[usize; 2]>,
     count_recorded: Vec<Option<Recorded>>,
     near_areas: Vec<Option<FlashArea>>,
+    /// The flash area of each stage that can be large in the view.
+    view_areas: Vec<Option<FlashArea>>,
     /// The transitions of each detection stage in cells, where it has any.
     cells: [Option<BandCells>; 2],
     sample_lum: Vec<u32>,
@@ -224,6 +231,8 @@ struct BandFrameEnd<'a> {
     map_stages: &'a [usize],
     count_detections: &'a [Detection],
     near_count_flags: &'a [bool],
+    /// For each stage, the place of the run that takes a pixel over the transition limit.
+    fail_places: &'a [usize],
     red_is_gradual: &'a [bool],
     links_moving: [bool; 2],
 }
@@ -338,6 +347,7 @@ impl BandFrameEnd<'_> {
         let num_counts = counts.len();
         let mut count_recorded = Vec::with_capacity(num_counts);
         let mut near_areas = vec![None; num_counts];
+        let mut view_areas = vec![None; num_counts];
         let mut started = vec![Started::default(); self.map_stages.len()];
         for (ci, ring) in counts.iter_mut().enumerate() {
             let found = match self.count_detections[ci] {
@@ -370,6 +380,10 @@ impl BandFrameEnd<'_> {
             {
                 near_areas[ci] = Some(ring.area_of(near, fp.window_from, self.width, first_row));
             }
+            if self.plan.need_view_area[ci][f] {
+                let place = self.fail_places[ci];
+                view_areas[ci] = Some(ring.area_of(place, fp.window_from, self.width, first_row));
+            }
             count_recorded.push(recorded);
         }
 
@@ -392,6 +406,7 @@ impl BandFrameEnd<'_> {
             red_counts,
             count_recorded,
             near_areas,
+            view_areas,
             cells,
             sample_lum,
             sparse_red,
@@ -849,7 +864,8 @@ impl Analyzer {
         photo.saturated_red.frame_slice(prev_num)?;
 
         // Derive the exact upper bound `k_safe` on how many frames can execute before any
-        // intermediate frame could possibly exceed the failure area limit.
+        // intermediate frame could possibly exceed the failure area limit. A flash that can only
+        // draw the warning of one large in the view does not end the batch.
         let mut k_safe = batch.len();
         for stage in &self.countings {
             let fail_place = usize::try_from(stage.transition_limit).ok()?;
@@ -857,11 +873,7 @@ impl Analyzer {
             for step in 1..k_safe {
                 let prior_place = fail_place - step;
                 let active = stage.counter.hist_total_at(prior_place)?;
-                if stage
-                    .area_checks
-                    .iter()
-                    .any(|&(limit, region)| limit.is_exceeded(active, region))
-                {
+                if stage.breaks_an_area_limit(active) {
                     k_safe = step;
                     break;
                 }
@@ -988,6 +1000,15 @@ impl Analyzer {
             }
         }
 
+        // A pixel starts at most one run in a frame.
+        let mut need_view_area = vec![[false; MAX_BATCH_FRAMES]; self.countings.len()];
+        for (stage, needs) in self.countings.iter().zip(&mut need_view_area) {
+            let fail_place = usize::try_from(stage.transition_limit).ok()?;
+            for (f, need) in needs.iter_mut().enumerate().take(k_safe - 1) {
+                *need = stage.is_large_in_view(stage.counter.hist_total_at(fail_place - (f + 1))?);
+            }
+        }
+
         Some(BatchPlan {
             frames: frame_plans,
             long_det,
@@ -995,6 +1016,7 @@ impl Analyzer {
             near_place,
             near_counts,
             need_near_area,
+            need_view_area,
             red_needs_count,
         })
     }
@@ -1199,6 +1221,11 @@ impl Analyzer {
         let num_reds = self.red_detections.len();
         let num_counts = self.countings.len();
 
+        let fail_places: Vec<usize> = self
+            .countings
+            .iter()
+            .map(|stage| runs_over(stage.transition_limit) - 1)
+            .collect();
         let near_place = plan.near_place;
         let near_count_flags: Vec<bool> = (0..num_counts)
             .map(|ci| plan.near_counts.contains(&ci))
@@ -1415,6 +1442,7 @@ impl Analyzer {
             map_stages: &map_stages,
             count_detections: &count_detections,
             near_count_flags: &near_count_flags,
+            fail_places: &fail_places,
             red_is_gradual: &red_is_gradual,
             links_moving,
         };
@@ -2645,6 +2673,7 @@ impl Analyzer {
                 (0..num_counts).map(|_| Vec::new()).collect();
             let mut near_totals = vec![FlashArea::default(); num_counts];
             let mut near_present = vec![false; num_counts];
+            let mut view_totals: Vec<Option<FlashArea>> = vec![None; num_counts];
             // One list per band, because each ends with what the unbroken reading changes in it.
             let mut sparse_reds: Vec<Vec<Vec<SparseRedEvent>>> =
                 (0..num_reds).map(|_| Vec::new()).collect();
@@ -2717,6 +2746,11 @@ impl Analyzer {
                     if let Some(area) = na {
                         near_totals[ci] = near_totals[ci].join(area);
                         near_present[ci] = true;
+                    }
+                }
+                for (total, area) in view_totals.iter_mut().zip(bo.view_areas) {
+                    if let Some(area) = area {
+                        *total = Some(total.map_or(area, |total| total.join(area)));
                     }
                 }
             }
@@ -2914,6 +2948,10 @@ impl Analyzer {
                 for ci in 0..num_counts {
                     let stage = &self.countings[ci];
                     let near_area = near_present[ci].then_some(near_totals[ci]);
+                    let view_area = view_totals[ci].map(|area| BatchOverSnap {
+                        area,
+                        ..BatchOverSnap::default()
+                    });
                     for rule in &mut self.rules {
                         rule.take_counted_batch_intermediate(
                             ci,
@@ -2922,6 +2960,7 @@ impl Analyzer {
                             at,
                             frame_px,
                             near_area,
+                            view_area.as_ref(),
                             &self.red_cohorts,
                             self.gate,
                         );
@@ -2968,18 +3007,6 @@ impl Analyzer {
                 break;
             }
         }
-    }
-}
-
-fn pack_bools_into_bits(flags: &[bool], bits: &mut [u64]) {
-    for (slot, chunk) in bits.iter_mut().zip(flags.chunks(64)) {
-        let mut word = 0_u64;
-        for (i, &flag) in chunk.iter().enumerate() {
-            if flag {
-                word |= 1_u64 << i;
-            }
-        }
-        *slot = word;
     }
 }
 

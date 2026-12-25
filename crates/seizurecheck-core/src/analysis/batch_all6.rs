@@ -215,7 +215,7 @@ use crate::flash::counting::{
 use crate::flash::counting::{Counter, WindowBandCheck};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
-    detect_turns_and_joint_bits, pack_flags_64,
+    detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
 use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::{Levels, Samples};
@@ -12256,23 +12256,6 @@ fn copy_tile_bits_into(
             }
             rise_dst[w_off + wi] = rv & mask;
             fall_dst[w_off + wi] = fv & mask;
-        }
-    }
-}
-
-/// Packs a `bool` slice into 64-pixel bitmask words.
-#[inline(never)]
-fn pack_bools_into_bits(src: &[bool], dst: &mut [u64]) {
-    for (blk_i, chunk) in src.chunks(64).enumerate() {
-        if let Ok(arr) = <&[bool; 64]>::try_from(chunk) {
-            let flags = arr.map(u8::from);
-            dst[blk_i] = pack_flags_64(&flags, 64);
-        } else {
-            let mut flags = [0_u8; 64];
-            for (k, &b) in chunk.iter().enumerate() {
-                flags[k] = u8::from(b);
-            }
-            dst[blk_i] = pack_flags_64(&flags, chunk.len());
         }
     }
 }
