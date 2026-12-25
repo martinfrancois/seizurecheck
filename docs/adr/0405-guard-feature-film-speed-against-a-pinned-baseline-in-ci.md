@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Guard feature-film speed against a pinned baseline in CI
 
+Narrowed by [ADR 0604](0604-the-pinned-baseline-is-measured-with-programs-written-for-it.md): the
+baseline is measured with programs written for it, from a commit named beside it, and no longer with
+the head's.
+
 ## Context and Problem Statement
 
 [PR #723](https://github.com/martinfrancois/seizurecheck/pull/723) and

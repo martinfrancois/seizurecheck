@@ -107,7 +107,8 @@ cargo xtask benchmark --base <git ref> [--suite all|film]
   Compares `film_speed`, `analysis_speed` and `pattern_speed` (or `film_speed` alone with
   --suite film) across balanced ABBA blocks with adaptive confirmation. --against-baseline
   checks out the pinned commit in docs/performance-baseline.toml in a temporary detached
-  worktree, stages identical benchmark sources, and compares it against the current checkout.";
+  worktree, with the programs that file names for it, and compares it against the current
+  checkout. --base compares a git ref in the same way, with its own programs.";
 
 fn benchmark(arguments: &[String]) -> ExitCode {
     let mut suite = benchmark::Suite::All;
@@ -1379,8 +1380,10 @@ mod tests {
             "benchmark.yml must build film_speed"
         );
         assert!(
-            runs.contains("crates/seizurecheck-testgen/src"),
-            "benchmark.yml must stage crates/seizurecheck-testgen/src into base"
+            runs.contains("cp programs/crates/seizurecheck-core/examples/*.rs")
+                && !runs.contains("head/crates"),
+            "benchmark.yml must measure the baseline with the programs named for it, not with the \
+             head's"
         );
         assert!(
             runs.contains("cargo xtask benchmark"),
