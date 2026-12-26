@@ -2347,6 +2347,31 @@ impl BitSlicedBand {
         }
     }
 
+    /// Calls `each` with every block in which a run starts at `frame`, and its pixels.
+    pub(crate) fn for_each_block_with_starts(
+        &self,
+        frame: FrameNumber,
+        mut each: impl FnMut(usize, u64),
+    ) {
+        let slot = (frame as usize) & BS_RING_MASK;
+        if self.slot_frame[slot] != frame {
+            return;
+        }
+        for tile in 0..self.num_tiles {
+            let ts = tile * BS_RING_W + slot;
+            let starts = &self.start_ring[ts * self.tile_blocks..][..self.tile_blocks];
+            let words = &self.tile_has_start[ts * self.tile_bmp_words..][..self.tile_bmp_words];
+            for (word, &bitmap) in words.iter().enumerate() {
+                let mut left = bitmap;
+                while left != 0 {
+                    let block = word * 64 + left.trailing_zeros() as usize;
+                    each(tile * self.tile_blocks + block, starts[block]);
+                    left &= left - 1;
+                }
+            }
+        }
+    }
+
     /// Stores a non-zero run-start mask `mask` at `(frame, blk)`.
     #[inline(always)]
     #[expect(
