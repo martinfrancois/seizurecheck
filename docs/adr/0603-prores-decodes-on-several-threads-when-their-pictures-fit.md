@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # ProRes decodes on several threads when their pictures fit in memory
 
+Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the warning
+about two close frames, which comes while the analysis runs, counts the pictures of the decoder threads.
+The second estimate rose for four rule sets, and so did the memory from which ProRes decodes on several threads.
+
 ## Context and Problem Statement
 
 [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md) lets the command decode H.264,

@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use seizurecheck_core::analysis::{
-    Analysis, AnalysisError, Analyzer, Bounds, Failure, FrameTime, NotChecked, Verdict,
+    Analysis, AnalysisError, Analyzer, Bounds, Failure, FrameTime, NotChecked, ParallelAnalyzer,
+    ParallelOptions, Verdict,
 };
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
@@ -846,6 +847,37 @@ fn iso_counts_apart_from_the_first_frame_that_comes_within_its_merge_interval() 
     // far.
     assert_eq!(counting_stages_after_frames_at(&[0, 16, 31]), (4, 6));
     assert_eq!(counting_stages_after_frames_at(&[0, 15]), (4, 6));
+}
+
+/// The command warns of the memory of a count of its own when two frames are as close as the analysis
+/// says. A warning at another distance would come for nothing, or not at all.
+#[test]
+fn iso_counts_apart_from_the_frames_as_close_as_the_analysis_says() {
+    // At 13,000 ticks a second, 1/65 s is 200 ticks.
+    for (ticks, apart) in [(200, true), (201, false)] {
+        let mut analyzer = ParallelAnalyzer::with_options(
+            &BROADCAST,
+            ViewingCondition::Default,
+            srgb_format(2, 2),
+            ParallelOptions::default(),
+        )
+        .expect("sRGB content");
+        let until = analyzer.shares_a_count_until().expect("a shared count");
+        let (first, second) = (time(0, 13_000), time(ticks, 13_000));
+        assert_eq!(until.reaches(first, second), apart, "{ticks} ticks");
+        analyzer
+            .feed(|offer| {
+                offer(grey_frame(100, first), Some(second)).expect("the first frame");
+                offer(grey_frame(100, second), None).expect("the second frame");
+            })
+            .expect("a feed");
+        let still_shared = (!apart).then_some(until);
+        assert_eq!(
+            analyzer.shares_a_count_until(),
+            still_shared,
+            "{ticks} ticks"
+        );
+    }
 }
 
 #[test]

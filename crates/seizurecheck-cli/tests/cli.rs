@@ -2953,7 +2953,7 @@ fn an_analysis_that_needs_more_memory_than_allowed_gets_no_verdict_before_it_sta
     // flash maps, at 165 and 5 under WCAG alone.
     for (rule_sets, needed, enough) in [
         (None, "72.8 GB", "95GB"),
-        (Some("wcag-2-3-1"), "11.1 GB", "19GB"),
+        (Some("wcag-2-3-1"), "11.1 GB", "21GB"),
     ] {
         let mut arguments = vec!["--memory", "1GB"];
         arguments.extend(rule_sets.iter().flat_map(|id| ["--rule-set", id]));
@@ -3057,6 +3057,91 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 }
 
 #[test]
+fn a_pair_of_close_frames_warns_of_the_memory_it_takes_once_it_is_read() {
+    let directory = scratch("a_pair_of_close_frames_warns_of_the_memory_it_takes");
+    let path = directory.join("video.apng");
+    let grey = Picture::filled(640, 360, GREY);
+    let pictures = alternating(
+        &grey.clone().with_rectangle((260, 120, 120, 120), BLACK),
+        &grey.with_rectangle((260, 120, 120, 120), WHITE),
+        20,
+    );
+    // Each frame is shown for 1/20 s, only the tenth for `tenth` 1/2000 s.
+    let run = |tenth: u16, memory: &str, rule_sets: &[&str]| {
+        let mut video = support::Apng::create(&path, 640, 360, 20, 20);
+        for (index, picture) in pictures.iter().enumerate() {
+            video.push_for(picture, (if index == 9 { tenth } else { 100 }, 2_000));
+        }
+        video.finish();
+        let mut args = vec!["--no-html", "--threads", "1", "--memory", memory];
+        for rule_set in rule_sets {
+            args.extend(["--rule-set", rule_set]);
+        }
+        args.push(path.to_str().expect("a UTF-8 path"));
+        let output = seizurecheck_as_given(args);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        (stderr(&output), stdout(&output))
+    };
+
+    // 160 MB and 230,400 pixels at 1,460 bytes each, 496,384,000 bytes, fit in 520 MB. ISO 9241-391
+    // merges flashes 1/65 s apart, which is between 30 and 31 of these ticks, and with such a pair of
+    // frames the 1,725 bytes make 557,440,000.
+    assert_eq!(run(31, "520MB", &[]).0, "");
+    assert_eq!(
+        run(30, "520MB", &[]).0,
+        format!(
+            "seizurecheck: warning: {}: two frames of the video are so close in time that ISO \
+             9241-391 needs a count of its own, which takes more memory. The analysis of pictures \
+             of 640 by 360 pixels now needs about 0.6 GB if the video flashes over much of the \
+             frame, and --memory allows 0.5 GB. The analysis goes on; if memory runs short, the \
+             system may end it with no verdict, no report and no message from seizurecheck. To \
+             make that less likely, raise the memory limit and --memory with it, such as --memory \
+             1GB, or select fewer rule sets with --rule-set.\n",
+            path.display()
+        )
+    );
+    assert_eq!(run(30, "558MB", &[]).0, "");
+    // A run that starts with a warning gives no second one.
+    let warned = run(30, "450MB", &[]).0;
+    assert_eq!(warned.matches("warning").count(), 1, "{warned}");
+    // The warning changes nothing in the verdicts.
+    assert_eq!(run(30, "520MB", &[]).1, run(30, "1GB", &[]).1);
+    // The Trace proposal merges flashes within 15 ms, but it never reads the count of another rule set.
+    let others = ["itu-r-bt1702", "ofcom", "wcag-2-3-1", "nhk-jba", "trace"];
+    assert_eq!(run(20, "520MB", &others).0, "");
+}
+
+/// The run starts again in frames of the shape of the page, which are as large as those it started with.
+#[test]
+fn a_shape_that_changes_at_the_same_frame_size_brings_one_memory_warning() {
+    let video = scratch("a_shape_that_changes_at_the_same_frame_size").join("video.h264");
+    // Pictures of 96 by 72 and 64 by 48 pixels, then of 64 by 32 and 16 by 8.
+    let parts = ["h264-columns-shrink-partway.h264", "size-changes.h264"]
+        .map(|name| std::fs::read(fixture(name)).expect("read the H.264 stream"));
+    std::fs::write(&video, parts.concat()).expect("written");
+    let output = seizurecheck_as_given([
+        "--no-html".as_ref(),
+        "--memory".as_ref(),
+        "169MB".as_ref(),
+        "--shown-at".as_ref(),
+        "640x480px".as_ref(),
+        "--json".as_ref(),
+        "-".as_ref(),
+        video.as_os_str(),
+    ]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let report = support::json(&output);
+    assert_eq!(report["video"]["width"], 96);
+    assert_eq!(report["video"]["height"], 72);
+    assert!(
+        support::interpretation_ids(support::rule_set(&report, "ofcom"))
+            .contains(&"pictures-of-several-shapes-stretched".to_owned())
+    );
+    let warned = stderr(&output);
+    assert_eq!(warned.matches("warning").count(), 1, "{warned}");
+}
+
+#[test]
 fn a_stated_screen_warns_of_the_memory_its_other_fields_need() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
     let run = |memory: &str, distance: Option<&str>| {
@@ -3071,7 +3156,7 @@ fn a_stated_screen_warns_of_the_memory_its_other_fields_need() {
     };
 
     // 230,400 pixels under all six rule sets need up to 496,384,000 bytes by default. On a stated
-    // screen the one more field of WCAG and the two of the Trace proposal make it 627,712,000.
+    // screen the one more field of WCAG and the two of the Trace proposal make it 643,840,000.
     assert_eq!(run("600MB", None), "");
     let warning = run("600MB", Some("711mm"));
     assert!(
@@ -3082,7 +3167,7 @@ fn a_stated_screen_warns_of_the_memory_its_other_fields_need() {
         "{warning}"
     );
 
-    // From a range of distances, three more of WCAG and five of the Trace proposal: 851,200,000.
+    // From a range of distances, three more of WCAG and five of the Trace proposal: 894,976,000.
     assert_eq!(run("700MB", Some("711mm")), "");
     let warning = run("700MB", Some("500mm..711mm"));
     assert!(
