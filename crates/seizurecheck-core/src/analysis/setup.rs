@@ -268,6 +268,8 @@ impl Analyzer {
             #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
+            frames_in_band_batches: 0,
+            #[cfg(test)]
             used_soa_bits_band_batch: false,
         };
         // The band and the tile depend on the frame's size and the viewing
@@ -380,6 +382,8 @@ impl Analyzer {
             max_committed_all6_batch: 0,
             #[cfg(test)]
             max_committed_band_batch: 0,
+            #[cfg(test)]
+            frames_in_band_batches: 0,
             #[cfg(test)]
             used_soa_bits_band_batch: false,
         };

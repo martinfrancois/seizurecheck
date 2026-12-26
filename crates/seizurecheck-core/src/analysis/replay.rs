@@ -773,6 +773,19 @@ impl Ledger {
         })
     }
 
+    /// The first frame from `from` to `last` that waits for its detailed patterns and has none yet.
+    /// `from` is where the stretch being read begins: an earlier stretch can still wait too, for
+    /// frames this reading doesn't reach.
+    fn first_waiting(&self, from: u32, last: u32) -> Option<u32> {
+        self.backlog
+            .iter()
+            .map(|entry| (entry.number, entry.bounds.is_none()))
+            .find(|&(number, waits)| {
+                waits && (from..=last).contains(&number) && !self.replayed.contains_key(&number)
+            })
+            .map(|(number, _)| number)
+    }
+
     /// Drops stretches whose inconclusive frames were already replayed (e.g. by `use_window`),
     /// preventing post-Pass-1 replay from decoding and replaying settled stretches a second time.
     fn prune_settled_stretches(&mut self) {
@@ -2605,17 +2618,7 @@ fn replay_into_parts(
     }
     let waits = [number - 1, number].map(|number| ledger.waits_for(number));
     let trial = trial_opt.map(|(from, _)| *from);
-    let requested = trial.and_then(|_| {
-        ledger
-            .backlog
-            .iter()
-            .find(|entry| {
-                entry.number <= last
-                    && entry.bounds.is_none()
-                    && !ledger.replayed.contains_key(&entry.number)
-            })
-            .map(|entry| entry.number)
-    });
+    let requested = trial.and_then(|_| ledger.first_waiting(stretch.from, last));
     let run = ledger.run.as_mut()?;
     let step = DetailedStep {
         timeline,
@@ -2678,6 +2681,7 @@ fn replay_batch_into_parts(
     let frames = timeline.frames();
     let stretch = ledger.stretches.get(ledger.next)?;
     let (first, read_last) = stretch.read?;
+    let from = stretch.from;
     let min_measure = if !ledger.exact
         && let Some((tfrom, _)) = stretch.trials.first()
     {
@@ -2731,23 +2735,9 @@ fn replay_batch_into_parts(
                 let k = start_n + u32::try_from(idx).expect("small batch");
                 if !ledger.exact
                     && !ledger.stretches[ledger.next].trials.is_empty()
-                    && let Some((requested, deadline)) = ledger
-                        .backlog
-                        .iter()
-                        .find(|entry| {
-                            entry.number <= read_last
-                                && entry.bounds.is_none()
-                                && !ledger.replayed.contains_key(&entry.number)
-                        })
-                        .map(|entry| {
-                            (
-                                entry.number,
-                                crate::pattern::PatternDetector::history_due(
-                                    entry.number,
-                                    timeline,
-                                ),
-                            )
-                        })
+                    && let Some(requested) = ledger.first_waiting(from, read_last)
+                    && let deadline =
+                        crate::pattern::PatternDetector::history_due(requested, timeline)
                     && (k + 1 == deadline || k == requested)
                 {
                     let valid = analyzer
