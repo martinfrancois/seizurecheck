@@ -8,8 +8,9 @@
 //! The edit list of the video track, which seizurecheck applies to the frames itself. Why:
 //! `docs/adr/0308-seizurecheck-applies-the-edit-list-of-an-mp4-video-track-itself.md`.
 //!
-//! The ICC profiles of an AVIF image sequence, of which FFmpeg hands on one kind and the last. Why:
-//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`.
+//! The ICC profiles of an MP4, MOV or AVIF file, of which FFmpeg hands on one kind and the last. Why:
+//! `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md` and
+//! `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
 
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom};
 use std::ops::Range;
@@ -616,8 +617,6 @@ pub(crate) fn colour_profile<R: Read + Seek>(
 ) -> io::Result<Option<Vec<u8>>> {
     /// The version and flags of an `stsd` box, and how many entries it holds.
     const DESCRIPTION_HEADER: u64 = 8;
-    /// What a visual sample entry holds before its boxes (12.1.3.2).
-    const VISUAL_ENTRY: u64 = 78;
 
     let mut of_the_track: Option<Option<Vec<u8>>> = None;
     let mut top = 0..length;
@@ -631,31 +630,87 @@ pub(crate) fn colour_profile<R: Read + Seek>(
         };
         let descriptions = find_box(file, &mut samples.body(), length, *b"stsd")?
             .ok_or_else(|| missing_in_track("stsd"))?;
+        let count = u32::from_be_bytes(read_at(file, &descriptions, 4)?);
         let mut entries = descriptions.after(DESCRIPTION_HEADER);
-        while let Some(entry) = BoxHeader::next(file, &mut entries, length)? {
+        for _ in 0..count {
+            let Some(entry) = BoxHeader::next(file, &mut entries, length)? else {
+                break;
+            };
             let mut of_the_entry = None;
-            let mut properties = entry.after(VISUAL_ENTRY);
-            while let Some(colour) = find_box(file, &mut properties, length, *b"colr")? {
+            let mut properties = entry.after(VISUAL_ENTRY + palette_bytes(file, &entry)?);
+            while let Some(colour) = next_colour(file, &mut properties, length)? {
                 if matches!(&read_at::<_, 4>(file, &colour, 0)?, b"prof" | b"rICC") {
                     let mut profile = Vec::new();
                     let bytes = (colour.end - colour.body - 4).min(MOST_BYTES);
                     file.by_ref().take(bytes).read_to_end(&mut profile)?;
                     if of_the_entry.replace(profile).is_some() {
-                        return Err(invalid(
-                            "the image has more than one ICC profile".to_owned(),
-                        ));
+                        return Err(invalid("the file has more than one ICC profile".to_owned()));
                     }
                 }
             }
             if *of_the_track.get_or_insert_with(|| of_the_entry.clone()) != of_the_entry {
                 return Err(invalid(
-                    "the sample entries of the image do not all have the same ICC profile"
+                    "the sample entries of the file do not all have the same ICC profile"
                         .to_owned(),
                 ));
             }
         }
     }
     Ok(of_the_track.flatten())
+}
+
+/// What a visual sample entry holds before its boxes (ISO/IEC 14496-12:2015, 12.1.3.2).
+const VISUAL_ENTRY: u64 = 78;
+
+/// How many bytes the palette of the pictures takes, which a MOV file can hold before the boxes of a sample
+/// entry, by the rule of FFmpeg (`ff_get_qtpalette` in `libavformat/qtpalette.c`).
+fn palette_bytes<R: Read + Seek>(file: &mut R, entry: &BoxHeader) -> io::Result<u64> {
+    /// Where the entry states the bits of a pixel and after them the number of its palette. The number 0
+    /// means the one in the entry.
+    const DEPTH: u64 = 74;
+    const GREY: u8 = 0x20;
+    /// The first colour takes four bytes, some flags two and the last colour two.
+    const PALETTE_HEADER: u64 = 8;
+    const COLOUR: u64 = 8;
+    const LAST_COLOUR: u64 = 255;
+
+    let [_, depth, number @ ..] = read_at::<_, 4>(file, entry, DEPTH)?;
+    let grey_cinepak = entry.kind == *b"cvid" && depth & GREY != 0;
+    if number != [0; 2] || grey_cinepak || ![1, 2, 4, 8].contains(&(depth & 0x1F)) {
+        return Ok(0);
+    }
+    let first = u64::from(u32::from_be_bytes(read_at(file, entry, VISUAL_ENTRY)?));
+    let last = u64::from(u16::from_be_bytes(read_at(file, entry, VISUAL_ENTRY + 6)?));
+    let colours = if first <= LAST_COLOUR && last <= LAST_COLOUR {
+        (last + 1).saturating_sub(first)
+    } else {
+        0
+    };
+    Ok(PALETTE_HEADER + COLOUR * colours)
+}
+
+/// The next `colr` box among the boxes of a sample entry. A MOV file can hold other bytes after the boxes,
+/// such as four bytes of 0, so the search ends where no box fits. It is an error when the type `colr`
+/// stands in what is left, as FFmpeg cuts a box that is too long to the end of the entry and reads it.
+fn next_colour<R: Read + Seek>(
+    file: &mut R,
+    properties: &mut Range<u64>,
+    length: u64,
+) -> io::Result<Option<BoxHeader>> {
+    match find_box(file, properties, length, *b"colr") {
+        Err(error) if error.kind() == ErrorKind::InvalidData => {
+            let mut rest = Vec::new();
+            file.seek(SeekFrom::Start(properties.start))?;
+            file.by_ref()
+                .take((properties.end - properties.start).min(MOST_BYTES))
+                .read_to_end(&mut rest)?;
+            if rest.windows(4).any(|kind| kind == b"colr") {
+                return Err(error);
+            }
+            Ok(None)
+        }
+        found => found,
+    }
 }
 
 /// How many entries an `stts` box holds (8.6.1.2). The box must be version 0 without flags. A box
@@ -808,17 +863,21 @@ mod tests {
         [boxed(*b"ftyp", b"isom"), boxed(*b"moov", &body)].concat()
     }
 
-    /// A track of an image with a sample entry for each of `entries`, which holds those boxes after what
+    /// A track of a video with a sample entry for each of `entries`, which holds those boxes after what
     /// every visual entry holds.
-    fn track_of_an_image(id: u32, entries: &[&[Vec<u8>]]) -> Vec<u8> {
-        let count = u32::try_from(entries.len()).unwrap();
-        let entries: Vec<u8> = entries
+    fn track_of_a_video(id: u32, entries: &[&[Vec<u8>]]) -> Vec<u8> {
+        let entries: Vec<Vec<u8>> = entries
             .iter()
-            .flat_map(|properties| boxed(*b"av01", &[vec![0; 78], properties.concat()].concat()))
+            .map(|properties| boxed(*b"av01", &[vec![0; 78], properties.concat()].concat()))
             .collect();
+        track_with_entries(id, &entries)
+    }
+
+    fn track_with_entries(id: u32, entries: &[Vec<u8>]) -> Vec<u8> {
+        let count = u32::try_from(entries.len()).unwrap();
         let descriptions = boxed(
             *b"stsd",
-            &[&[0; 4][..], &count.to_be_bytes(), &entries].concat(),
+            &[&[0; 4][..], &count.to_be_bytes(), &entries.concat()].concat(),
         );
         let samples = boxed(*b"minf", &boxed(*b"stbl", &descriptions));
         let media = boxed(*b"mdia", &[header(*b"mdhd", 1000), samples].concat());
@@ -831,14 +890,14 @@ mod tests {
         let (one, other) = (colour(b"prof", b"one"), colour(b"rICC", b"other"));
         let nclx = colour(b"nclx", &[0; 7]);
         let file = movie(&[
-            track_of_an_image(1, &[slice::from_ref(&other)]),
-            track_of_an_image(2, &[&[boxed(*b"av1C", &[0; 4]), nclx.clone(), one.clone()]]),
-            track_of_an_image(3, &[&[nclx]]),
-            track_of_an_image(4, &[slice::from_ref(&one), &[colour(b"rICC", b"one")]]),
-            track_of_an_image(5, &[&[one.clone(), one.clone()]]),
-            track_of_an_image(6, &[slice::from_ref(&one), slice::from_ref(&other)]),
-            track_of_an_image(7, &[&[], slice::from_ref(&one)]),
-            track_of_an_image(8, &[&[one], &[]]),
+            track_of_a_video(1, &[slice::from_ref(&other)]),
+            track_of_a_video(2, &[&[boxed(*b"av1C", &[0; 4]), nclx.clone(), one.clone()]]),
+            track_of_a_video(3, &[&[nclx]]),
+            track_of_a_video(4, &[slice::from_ref(&one), &[colour(b"rICC", b"one")]]),
+            track_of_a_video(5, &[&[one.clone(), one.clone()]]),
+            track_of_a_video(6, &[slice::from_ref(&one), slice::from_ref(&other)]),
+            track_of_a_video(7, &[&[], slice::from_ref(&one)]),
+            track_of_a_video(8, &[&[one], &[]]),
         ]);
         let profile = |file: &[u8], track_id| {
             colour_profile(&mut Cursor::new(file), file.len() as u64, track_id)
@@ -852,12 +911,117 @@ mod tests {
             assert_eq!(profile(&file, track), Ok(None), "{track}");
         }
         assert_eq!(profile(b"", 1), Ok(None));
-        let two = "the image has more than one ICC profile";
+        let two = "the file has more than one ICC profile";
         assert_eq!(profile(&file, 5), Err(two.to_owned()));
         for track in [6, 7, 8] {
-            let differ = "the sample entries of the image do not all have the same ICC profile";
+            let differ = "the sample entries of the file do not all have the same ICC profile";
             assert_eq!(profile(&file, track), Err(differ.to_owned()), "{track}");
         }
+    }
+
+    /// The profile of a video with one sample entry of the type `kind`, which states `depth` and the palette
+    /// with the number `number`, and holds `rest` after that. Another track follows in the file.
+    fn profile_after(
+        kind: [u8; 4],
+        depth: u8,
+        number: u16,
+        rest: &[&[u8]],
+    ) -> io::Result<Option<Vec<u8>>> {
+        let entry = [
+            &[0; 75][..],
+            &[depth],
+            &number.to_be_bytes(),
+            &rest.concat(),
+        ]
+        .concat();
+        let file = movie(&[
+            track_with_entries(1, &[boxed(kind, &entry)]),
+            track_with_entries(2, &[]),
+        ]);
+        colour_profile(&mut Cursor::new(&file), file.len() as u64, 1)
+    }
+
+    #[test]
+    fn a_profile_after_the_palette_of_a_mov_file_is_read() {
+        // The number of the first colour, flags and the number of the last colour, then eight bytes for
+        // each colour.
+        let palette = |first: u32, last: u16, colours: usize| {
+            let head = [&first.to_be_bytes()[..], &[0x80, 0], &last.to_be_bytes()].concat();
+            [head, vec![0x55; 8 * colours]].concat()
+        };
+        let colour = boxed(*b"colr", b"rICCone");
+        let one = Some(b"one".to_vec());
+        for (kind, depth, number, palette) in [
+            (*b"raw ", 8, 0, palette(0, 255, 256)),
+            (*b"raw ", 1, 0, palette(0, 1, 2)),
+            (*b"raw ", 2, 0, palette(1, 3, 3)),
+            (*b"raw ", 4, 0, palette(255, 255, 1)),
+            // Numbers above 255 and a last colour before the first give no colours.
+            (*b"raw ", 8, 0, palette(256, 255, 0)),
+            (*b"raw ", 8, 0, palette(0, 256, 0)),
+            (*b"raw ", 8, 0, palette(5, 3, 0)),
+            // Shades of grey, which take no palette in Cinepak.
+            (*b"raw ", 0x20 | 8, 0, palette(0, 1, 2)),
+            (*b"cvid", 0x20 | 8, 0, Vec::new()),
+            (*b"cvid", 8, 0, palette(0, 1, 2)),
+            // A palette of the system, and a depth without one.
+            (*b"raw ", 8, 0xFFFF, Vec::new()),
+            (*b"raw ", 24, 0, Vec::new()),
+        ] {
+            let profile = profile_after(kind, depth, number, &[&palette, &colour]);
+            let case = format!("{} {depth} {number} {}", kind.escape_ascii(), palette.len());
+            assert_eq!(profile.expect(&case), one, "{case}");
+        }
+        let two = profile_after(*b"raw ", 8, 0, &[&palette(0, 1, 2), &colour, &colour]);
+        assert_eq!(
+            two.unwrap_err().to_string(),
+            "the file has more than one ICC profile"
+        );
+    }
+
+    #[test]
+    fn bytes_that_hold_no_box_end_the_search_for_a_profile() {
+        let colour = boxed(*b"colr", b"profone");
+        for rest in [
+            &[0; 4][..],
+            &[0; 12],
+            b"\0\0\0\x07pasp",
+            b"\0\0\0\xFFpasp\0\0\0\x01",
+        ] {
+            let profile = profile_after(*b"raw ", 24, 0xFFFF, &[&colour, rest]);
+            let case = rest.escape_ascii().to_string();
+            assert_eq!(profile.expect(&case), Some(b"one".to_vec()), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_colour_box_that_does_not_fit_is_an_error() {
+        // The size of a box counts its header of 8 bytes, the type of the colours and the profile.
+        let sized = |size: u32| [&size.to_be_bytes()[..], b"colrprofone"].concat();
+        for (rest, reason) in [
+            (
+                sized(16),
+                "colr box at byte 250 states a size of 16 bytes, and only 15 bytes fit",
+            ),
+            (
+                sized(7),
+                "colr box at byte 250 states a size of 7 bytes, and its header alone needs 8 bytes",
+            ),
+            // The size 0 means the rest of the file.
+            (
+                sized(0),
+                "colr box at byte 250 states a size of 127 bytes, and only 15 bytes fit",
+            ),
+            (
+                [&b"\0\0\0\xFFpasp"[..], &sized(15)].concat(),
+                "pasp box at byte 250 states a size of 255 bytes, and only 23 bytes fit",
+            ),
+        ] {
+            let error = profile_after(*b"raw ", 24, 0xFFFF, &[&rest]).expect_err(reason);
+            assert_eq!(error.to_string(), format!("the MP4 {reason}"));
+        }
+        let profile = profile_after(*b"raw ", 24, 0xFFFF, &[&sized(15)]);
+        assert_eq!(profile.expect("no error"), Some(b"one".to_vec()));
     }
 
     fn read(file: &[u8], track_id: u32) -> io::Result<Option<StoredEditList>> {

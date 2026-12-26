@@ -327,8 +327,8 @@ pub(crate) struct StreamFacts {
     pub(crate) major_brand: Option<String>,
     /// The colour tags the container states for the stream, before FFmpeg reads into it.
     pub(crate) container_colours: Option<Tags>,
-    /// The ICC profile that an animated WebP or an AVIF image sequence embeds. `Source` reads that of a
-    /// PNG with its other colour chunks.
+    /// The ICC profile that an animated WebP or the track of an MP4, MOV or AVIF file embeds. `Source` reads
+    /// that of a PNG with its other colour chunks.
     pub(crate) icc_profile: Option<Vec<u8>>,
     /// The start timecode the container states for the stream, as FFmpeg's readers write it,
     /// such as `10:00:00:00`.
@@ -3817,8 +3817,10 @@ fn jp2_header_of(
     })
 }
 
-/// The ICC profile that an animated WebP or an AVIF image sequence embeds, or `None` for another file.
-/// Why: `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md`.
+/// The ICC profile that an animated WebP, or the track of an MP4, MOV or AVIF file, embeds, or `None`
+/// for another file. Why:
+/// `docs/adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md` and
+/// `docs/adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md`.
 fn icc_profile_of(
     path: &Path,
     length: u64,
@@ -3837,10 +3839,11 @@ fn icc_profile_of(
                 })
             });
     }
+    if facts.container.split(',').next() != Some("mov") {
+        return Ok(None);
+    }
     // `edits_of` refuses a track without a number first.
-    let (Some(AVIF_SEQUENCE_BRAND), Ok(track)) =
-        (facts.major_brand.as_deref(), u32::try_from(stream.id()))
-    else {
+    let Ok(track) = u32::try_from(stream.id()) else {
         return Ok(None);
     };
     let file = std::fs::File::open(path).map_err(OpenFault::from)?;

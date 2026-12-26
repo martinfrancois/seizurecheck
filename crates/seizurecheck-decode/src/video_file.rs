@@ -560,12 +560,11 @@ impl VideoFile {
             Medium::Video
         };
         let profile = facts.icc_profile.as_deref();
-        let tags =
-            icc::with_profile(first.tags, facts.container_colours, profile).map_err(|reason| {
-                DecodeError::NotRead {
-                    position: start,
-                    reason,
-                }
+        let container = facts.container_colours;
+        let tags = icc::with_profile(medium, first.tags, first.png_gamma, container, profile)
+            .map_err(|reason| DecodeError::NotRead {
+                position: start,
+                reason,
             })?;
         let (mut colour, mut tagged) =
             colour::describe(plan.components(), tags, first.height, medium)?;
