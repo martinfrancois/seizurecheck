@@ -37,9 +37,9 @@ the specifications are under [openspec/](../openspec/).
 ## The crates
 
 The analysis lives in the `seizurecheck-core` library. The `seizurecheck-report` crate writes the
-JSON report, with a published schema in
+JSON report and the HTML report. The JSON report has a published schema in
 [`crates/seizurecheck-report/schema/report.schema.json`](../crates/seizurecheck-report/schema/report.schema.json),
-and the HTML report as one file that never animates;
+and each release has a copy of it. The HTML report is one file that never animates;
 [`example-report.html`](../crates/seizurecheck-report/tests/data/example-report.html) shows one.
 The `seizurecheck-decode` crate reads a video file or an animated image through a decode-only
 FFmpeg build and hands out its frames with exact timestamps and the colour description. Its tests
@@ -1095,6 +1095,8 @@ Releases, with the steps in [Releasing](releasing.md):
 - [ADR 0378](adr/0378-each-release-publishes-an-install-script-for-each-system.md): each release
   publishes an install script for Linux and macOS and one for Windows, which check the archive
   against `checksums.txt` and put the program on `PATH`
+- [ADR 0662](adr/0662-each-release-has-the-schema-of-its-json-report.md): each release has the
+  schema of its JSON report
 - [ADR 0137](adr/0137-release-please-opens-the-release-pull-request-and-starts-the-release-build.md):
   release-please opens the release pull request and starts the release build
 - [ADR 0497](adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md): the release check runs

@@ -325,8 +325,16 @@ studies on screens brighter than 200 cd/m2.
 ## The reports
 
 `--json PATH` writes the JSON report, and `--json -` writes it to standard output in place of the
-summary. Its schema is `crates/seizurecheck-report/schema/report.schema.json` in the seizurecheck
-repository, and `schema_version` says which version a report follows.
+summary. `schema_version` says which version of the schema a report follows, and the schema of
+another version refuses it. From 1.0.0 on, each release has the schema of the reports it writes.
+Take it from the release that `tool_version` names:
+
+```text
+https://github.com/martinfrancois/seizurecheck/releases/download/v<tool_version>/report.schema.json
+```
+
+`checksums.txt` of the same release has its SHA-256. A program you built from source between two
+releases names the release before it. Take the schema from the commit you built.
 
 The HTML report is one file that loads nothing, never plays the video and never animates. Each
 failure shows its first frame as a still and, when it lasts more than one frame, its last frame
