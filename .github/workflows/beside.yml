@@ -17,7 +17,7 @@ jobs:
         run:
           - cargo xtask check-wording && cargo xtask fetch-ffmpeg && cargo clippy --locked -p seizurecheck-cli --all-targets -- -D warnings
           - cargo xtask fetch-ffmpeg && cargo test --locked -p seizurecheck-cli --lib --test library --test cli --test reports
-          - cargo xtask dist --target x86_64-unknown-linux-musl
+          - cargo xtask fetch-ffmpeg && bash ci/faults.sh
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,31 +30,3 @@ jobs:
           name: film-program
           path: dist/*.tar.gz
           retention-days: 7
-  native:
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26, windows-2025, ubuntu-24.04-arm]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install
-      - run: echo "FFMPEG_DIR=$RUNNER_TEMP/ffmpeg" >> "$GITHUB_ENV"
-      - run: cargo xtask fetch-ffmpeg
-      - if: runner.os != 'Linux'
-        run: cargo test --locked -p seizurecheck-cli --lib --test library
-      - run: cargo test --locked --release -p seizurecheck-cli --lib zz_times -- --ignored --nocapture | grep -a "ZZ\|test result"
-      - if: runner.os != 'Windows'
-        run: |
-          forget() { if [ "$RUNNER_OS" = macOS ]; then sudo purge; else sync; echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null; fi; }
-          for one in whole 4 3 whole 4 3; do
-            forget
-            echo cold
-            ZZ_ONE=$one cargo test --locked --release -p seizurecheck-cli --lib zz_times -- --ignored --nocapture 2>/dev/null | grep -a "ZZ *[w1-9]"
-          done

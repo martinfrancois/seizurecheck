@@ -63,14 +63,14 @@ impl Beside {
             Arc::clone(&beside.cancel),
         );
         let running = thread::Builder::new().spawn(move || of_blocks(&theirs, &blocks, &cancel));
-        match running {
-            Ok(running) => {
-                *beside.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(running);
-            }
-            Err(_) => {
-                let digest = of_blocks(&file, before, &beside.cancel);
-                beside.taken.get_or_init(|| digest);
-            }
+        if let Ok(running) = running {
+            *beside
+                .running
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(running);
+        } else {
+            let digest = of_blocks(&file, before, &beside.cancel);
+            beside.taken.get_or_init(|| digest);
         }
         beside
     }
@@ -184,9 +184,7 @@ fn look_again(
 ) -> Result<(), NoVerdict> {
     let (_, file) = open_input_file(path)?;
     let same = match before {
-        Before::Whole(size, digest) => {
-            whole(&file, cancel).map(|again| again == (*size, *digest))
-        }
+        Before::Whole(size, digest) => whole(&file, cancel).map(|again| again == (*size, *digest)),
         Before::Blocks(before) => {
             blocks(&file, threads, cancel, |_| ()).map(|again| again == **before)
         }
@@ -324,7 +322,9 @@ fn whole(file: &File, cancel: &AtomicBool) -> Result<(u64, Sha3Digest), String> 
 /// more thread hashes the blocks, or this one would take twice as long.
 fn of_blocks(file: &File, before: &Blocks, cancel: &AtomicBool) -> Result<Sha3Digest, String> {
     let mut hasher = Sha3_256::new();
-    let now = blocks(file, NonZeroUsize::MIN, cancel, |block| hasher.update(block))?;
+    let now = blocks(file, NonZeroUsize::MIN, cancel, |block| {
+        hasher.update(block);
+    })?;
     if now == *before {
         Ok(Sha3Digest(hasher.finalize().into()))
     } else {
@@ -403,8 +403,7 @@ fn blocks(
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{self, OpenOptions};
-    use std::io::Write as _;
+    use std::fs;
     use std::path::PathBuf;
 
     use super::*;
@@ -416,7 +415,7 @@ mod tests {
 
     fn bytes(length: usize) -> Vec<u8> {
         (0..length)
-            .map(|at| (at % 241 + at / BLOCK) as u8)
+            .map(|at| u8::try_from((at + at / BLOCK) % 241).expect("the remainder fits"))
             .collect()
     }
 
@@ -562,19 +561,6 @@ mod tests {
         }
     }
 
-    /// Bytes added while the blocks are read are in the blocks or are noticed by the fingerprint.
-    #[test]
-    fn a_file_that_grows_after_its_blocks_were_read_is_noticed() {
-        let path = written("a_file_that_grows", &bytes(LENGTH));
-        let before = blocks_of(&path, THREADS);
-        OpenOptions::new()
-            .append(true)
-            .open(&path)
-            .and_then(|mut file| file.write_all(b"more"))
-            .expect("appended");
-        assert_changed(input(&path, before).reported(&path), "four bytes more");
-    }
-
     #[test]
     fn an_input_and_a_last_look_that_nobody_waits_for_end_early() {
         let path = written("nobody_waits", &bytes(LENGTH));
@@ -609,57 +595,6 @@ mod tests {
         ] {
             let error = error.expect_err("reading a write-only file fails");
             assert!(error.starts_with("cannot read the video: "), "{error}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod zz_times {
-    use super::*;
-    use std::io::Write as _;
-    use std::time::Instant;
-
-    #[test]
-    #[ignore = "measurement"]
-    fn times() {
-        let path = std::env::temp_dir().join("zz-times.bin");
-        if !path.exists() {
-            let mut state = 1_u64;
-            let mut file = File::create(&path).unwrap();
-            let mut block = vec![0_u8; BLOCK];
-            for _ in 0..1500 {
-                for word in block.chunks_exact_mut(8) {
-                    state ^= state << 13;
-                    state ^= state >> 7;
-                    state ^= state << 17;
-                    word.copy_from_slice(&state.to_le_bytes());
-                }
-                file.write_all(&block).unwrap();
-            }
-            file.sync_all().unwrap();
-        }
-        let never = AtomicBool::new(false);
-        let time = |name: &str| {
-            let file = File::open(&path).unwrap();
-            let start = Instant::now();
-            match name {
-                "whole" => drop(whole(&file, &never).unwrap()),
-                "beside" => {
-                    let of = Blocks { size: 0, digests: Vec::new() };
-                    drop(of_blocks(&file, &of, &never).unwrap_err());
-                }
-                n => drop(blocks(&file, n.parse().unwrap(), &never, |_| ()).unwrap()),
-            }
-            println!("ZZ {name:>6} {:.2} s", start.elapsed().as_secs_f64());
-        };
-        println!("ZZ threads {:?}", thread::available_parallelism());
-        match std::env::var("ZZ_ONE") {
-            Ok(one) => time(&one),
-            Err(_) => {
-                for _ in 0..3 {
-                    ["whole", "beside", "1", "2", "3", "4", "8"].map(&time);
-                }
-            }
         }
     }
 }

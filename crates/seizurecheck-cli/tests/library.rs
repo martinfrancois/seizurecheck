@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use seizurecheck::report::Failure;
+use seizurecheck::report::{Failure, Sha3Digest};
 use seizurecheck::{
     CheckOptions, Distance, Length, NoVerdict, Progress, RequestedRange, RuleSetId, Screen,
     Verdict, ViewingCondition, check, check_with,
@@ -327,10 +327,7 @@ fn a_long_file_that_changes_during_the_check_gets_no_verdict() {
     lengthen();
     let checked = check(&path, &CheckOptions::default()).expect("a verdict");
     let bytes = fs::read(&path).expect("read");
-    let digest: String = Sha3_256::digest(&bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest = Sha3Digest(Sha3_256::digest(&bytes).into()).to_string();
     let json = checked.report.to_json();
     assert!(json.contains(&digest), "{digest} is not in {json}");
     assert!(json.contains(&length.to_string()), "{json}");
