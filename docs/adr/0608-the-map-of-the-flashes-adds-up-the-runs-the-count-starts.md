@@ -69,12 +69,14 @@ again.
   frames per second.
 * Bad, because the map has to be taken before the count records another frame, unless the count is in bit
   slices.
+* Bad, because the map of a twin counted one frame at a time has to wait until its parent has counted the
+  frame too.
 
 ### Confirmation
 
 - `flash/map/tests.rs` compares the map with a count pixel by pixel: for packed and unpacked rings, bit
   slices, merging, windows of 25, 60 and 300 frames, a frame that leaves a batch, and a twin that leaves
-  its parent.
+  its parent, in batches and one frame at a time.
 - `crates/seizurecheck-core/tests/agreement` compares the results of every way of analysing a video, maps
   included.
 
