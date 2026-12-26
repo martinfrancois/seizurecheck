@@ -801,7 +801,7 @@ Platform, language and decoding:
 - [ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md): a video whose
   colour tags change is analysed once in each colour description, with the other pictures converted to it, and a
   failure counts where it reaches a part stored in that description; narrows ADR 0192, ADR 0196,
-  ADR 0563 and ADR 0613; narrowed by ADR 0622
+  ADR 0563 and ADR 0613; narrowed by ADR 0506 and ADR 0622
 - [ADR 0622](adr/0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md): where
   the pictures of interlaced video change their size, shape or colours, the frames are enlarged woven, and each
   field after it is taken out of the stored picture; narrows ADR 0264, ADR 0563, ADR 0613 and ADR 0614

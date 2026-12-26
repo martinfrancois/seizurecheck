@@ -55,6 +55,13 @@ compares them with the container's. A container that states the full range too g
 0505, because a stream copy of the ffmpeg program writes the range of the set there. A set that states the
 narrow range or nothing is read as before.
 
+Later pictures whose sets state other primaries, another transfer function or another matrix get the same
+range as the first ones, and the video is analysed in each description as
+[ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md) says. A stream
+whose sets state the full range for some pictures and not for others gets no verdict, like every H.264
+stream whose sets state two ranges, because FFmpeg can give a frame the tags of another set than its own
+([ADR 0192](0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md)).
+
 The report lists the interpretation `avc-intra-full-range-not-followed`. `colour-without-a-tag` does not
 name the range then, because the file does state one.
 
@@ -71,12 +78,18 @@ one does not raise it again ([ADR 0032](0032-tool-version-and-analysis-version-p
 * Bad, because a copy in MP4 or Matroska loses the name of the format. It is recognised only when its set
   is one of FFmpeg's table, and keeps the full range otherwise. So does an MXF file that a program
   gives the decoding library through a pipe, whose label the library does not read.
+* Bad, because the set of the first slice decides for the whole stream. Where a set of FFmpeg's table comes
+  only later, in a container that does not name the format, all frames keep the full range that the first
+  set states too. Where one comes first and ordinary H.264 with the full range follows, that part is read
+  at the narrow range too.
 
 ### Confirmation
 
 `crates/seizurecheck-decode/tests/decode/made_up_sets.rs` reads streams whose own set states the full
 range in MOV, MXF and a transport stream, and the same stream in MXF under the label of High 10 Intra, which
-keeps the full range. `the_full_range_avc_intra_states_is_not_followed_and_the_report_says_so` in
+keeps the full range. It also reads one whose sets change the other colours partway, from the start and
+after a seek, and one whose pictures get smaller, and refuses one whose sets change the range.
+`the_full_range_avc_intra_states_is_not_followed_and_the_report_says_so` in
 `crates/seizurecheck-cli/tests/reports.rs` pins the interpretation.
 
 ## Pros and Cons of the Options

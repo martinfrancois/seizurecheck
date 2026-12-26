@@ -16,7 +16,9 @@ use std::path::Path;
 
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::FieldOrder;
-use seizurecheck_decode::{AvcIntraSet, ColourTags, DecodeError, Options};
+use seizurecheck_decode::{
+    AvcIntraSet, ColourTags, DecodeError, Options, PictureSize, Presentation, PresentedVideo,
+};
 
 use crate::{error_of, fixture, frames, once, open};
 
@@ -272,6 +274,79 @@ fn other_h264_that_states_the_full_range_keeps_it() {
         assert_eq!(info.format.colour.range, Range::Full, "{name}");
         assert_eq!(info.avc_intra_set, None, "{name}");
     }
+}
+
+/// How many frames a fixture decodes to with these options, and the colours of its parts.
+fn parts_of(name: &str, options: &Options) -> (usize, Vec<ColourDescription>) {
+    let mut video = open(name, options);
+    let mut decoded = 0;
+    for frame in video.by_ref() {
+        frame.expect("it decodes");
+        decoded += 1;
+    }
+    let parts = video.colour_parts().iter().map(|part| part.colour);
+    (decoded, parts.collect())
+}
+
+/// AVC-Intra with sets of its own that state the full range and other colours from the fourth of six
+/// frames on.
+const COLOURS_CHANGE: &str = "avc-intra-50-full-range-colour-changes.mov";
+
+#[test]
+fn later_pictures_of_avc_intra_that_states_the_full_range_have_the_narrow_range_too() {
+    let bt709 = ColourDescription {
+        primaries: Primaries::Bt709,
+        transfer: Transfer::SdrVideo,
+        matrix: Matrix::Bt709,
+        range: Range::Narrow,
+    };
+    let bt601 = ColourDescription {
+        primaries: Primaries::Bt601Line525,
+        matrix: Matrix::Bt601,
+        ..bt709
+    };
+    assert_eq!(parts_of(COLOURS_CHANGE, &once()), (6, vec![bt709, bt601]));
+    // The pixels are not square, so pictures of two sizes need frames of the shape on the screen.
+    let on_the_screen = Options {
+        picture_size: Some(PictureSize {
+            width: 1280,
+            height: 720,
+        }),
+        ..once()
+    };
+    assert_eq!(
+        parts_of(
+            "avc-intra-50-full-range-with-smaller-pictures.mov",
+            &on_the_screen
+        ),
+        (6, vec![bt709])
+    );
+}
+
+#[test]
+fn a_later_picture_of_avc_intra_has_the_narrow_range_after_a_seek() {
+    let presented = || {
+        PresentedVideo::open_with(
+            fixture(COLOURS_CHANGE),
+            &once(),
+            Presentation::StoredPictures,
+        )
+        .expect("the file opens")
+    };
+    let frame = presented()
+        .nth(4)
+        .expect("the file has the frame")
+        .expect("the frame decodes");
+    let sought = presented().seek_replay_to(frame.timestamp());
+    assert_eq!(sought, Some(frame));
+}
+
+#[test]
+fn avc_intra_that_states_the_full_range_for_its_later_pictures_alone_is_not_read() {
+    assert_eq!(
+        refusal("unproven-avc-intra-50-full-range-from-the-fourth-frame.mov"),
+        (0, 0, two_ways(BT709, MADE_UP))
+    );
 }
 
 #[test]

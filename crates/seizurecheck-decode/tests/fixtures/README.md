@@ -290,8 +290,8 @@ The script works in three steps.
    two streams whose headers describe the colours alike. `still-written-twice.png` is
    `still.png` written twice into one file, so a second PNG starts at byte 134, the first
    file's length.
-   The files named `h264-in-mxf-` and `avc-intra-`, the two `h264-long-gop` files and three
-   `unproven-` files test the sequence parameter set FFmpeg makes up for an H.264 stream in MXF
+   The files named `h264-in-mxf-` and `avc-intra-`, the two `h264-long-gop` files and the
+   `unproven-` files of this paragraph test the sequence parameter set FFmpeg makes up for an H.264 stream in MXF
    or MOV that is 1920, 1440, 1280 or
    960 pixels wide, which states the full range and BT.709. The six `h264-in-mxf-` files are
    lossless streams of the test picture at 32 lines, one for each made-up set, with sets of
@@ -305,11 +305,18 @@ The script works in three steps.
    data: one container states no range, one the levels of the narrow range and one those of the full
    range. `unproven-avc-intra-50-without-parameter-sets-copied.mp4` is a copy of the MOV file by the
    ffmpeg program, which writes the made-up set and its full range into the copy. The files named
-   `avc-intra-50-full-range` are the stream of `avc-intra-50.mov` with the full range flag set in
-   its own sets, in MOV and in MXF containers that state no range, the narrow range and the full
+   `avc-intra-50-full-range`, but for the three below whose sets or sizes change, are the stream of
+   `avc-intra-50.mov` with the full range flag set in its own sets, in MOV and in MXF containers that state no range, the narrow range and the full
    range, whose label is written over with that of AVC-Intra class 50.
    `h264-high-10-intra-full-range.mxf` keeps the label of the High 10 Intra profile.
    `avc-intra-50-with-the-set-of-the-table.ts` carries FFmpeg's made-up sets in the stream itself.
+   `avc-intra-50-full-range-colour-changes.mov` has three frames whose own sets state the full range and
+   BT.709, then three whose sets state the full range and BT.601 with 525 lines.
+   `avc-intra-50-full-range-with-smaller-pictures.mov` states the full range and BT.709 throughout and has
+   three frames of 960 by 720 pixels, then three of 480 by 360.
+   `unproven-avc-intra-50-full-range-from-the-fourth-frame.mov` states BT.709 throughout, with the
+   narrow range for three frames and the full range for the next three. The containers of the three state
+   no colours.
    `unproven-colour-description-after-none.mxf` joins a stream without a colour description to
    one with BT.709. `unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov` is the
    first frame of the stream of `avc-intra-50.mov` without its two sets, then the whole stream,

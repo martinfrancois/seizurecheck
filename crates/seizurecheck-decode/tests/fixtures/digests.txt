@@ -55,7 +55,9 @@ a991929123584eb33d1105ebfddb3f2945d763983c12d83bde8933c784058643  av1-at-30.obu
 refused  av1-without-a-frame-rate.obu
 6862264eaa411def3cf537ed1a1f76fc3ae9bdb8a2b635109a0f5c29254281cb  av1.ivf
 e9e8bf804bfa01f969594127cfe1a1718112536240b23cc12d1dea3b6ed9583f  avc-intra-100.mxf
+07d9b3f45bc886f8a4cae2e67d33e5db0ae6d846e5818891b0242f04606d6dc6  avc-intra-50-full-range-colour-changes.mov
 389f842a5f85bac58824ce53c3ec55d92710d0a024f1099ea099bd1652babc20  avc-intra-50-full-range-in-a-narrow-range-container.mxf
+refused  avc-intra-50-full-range-with-smaller-pictures.mov
 be004c4d17611908cb8387cb298def430fa8b8a4f523030aa8b0e2907c5b13fa  avc-intra-50-full-range.mov
 389f842a5f85bac58824ce53c3ec55d92710d0a024f1099ea099bd1652babc20  avc-intra-50-full-range.mxf
 b317e513636c9c44fe5f7309558b360f9c49f76051b0fa5e95b35bd6c655b4cb  avc-intra-50-with-the-set-of-the-table.ts
@@ -877,6 +879,7 @@ refused  times-step-back-at-a-join.mkv
 ae96affa43ec259fdfb1f1a777f6a42c74279367c1fa0c37e94c03a334eee7a0  two-video-streams.mkv
 45057a22e355da959184e507250ab91b10cbd906cce4e5a1030701dd1e3c0a22  unnoticed-cut-at-a-frame-boundary.h264
 80262962b7a3d1c6c9c5fba2f255822c6830d09eb44fcd1bc3bf12cc49deef67  unnoticed-missing-frame-nothing-depends-on.h264
+refused  unproven-avc-intra-50-full-range-from-the-fourth-frame.mov
 refused  unproven-avc-intra-50-full-range-in-a-full-range-container.mxf
 refused  unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov
 refused  unproven-avc-intra-50-without-parameter-sets-copied.mp4

@@ -37,6 +37,37 @@ where the container states the full range. Why:
 - **WHEN** the same stream is decoded from an MXF file with the label of the High 10 Intra profile
 - **THEN** its frames have the full range, which is marked as stated
 
+### Requirement: AVC-Intra whose stated colours change partway
+
+Where later pictures of an AVC-Intra stream state other colours or have another size than the first, the
+decoder SHALL give each of them the range that the requirement "AVC-Intra whose own set states the full
+range" gives the first, after a seek too. A stream whose sets state two ranges SHALL get the error of any
+H.264 stream whose sets do. Why:
+`docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
+
+#### Scenario: Two colour descriptions under the full range
+
+- **WHEN** the sets of an AVC-Intra stream state BT.709 for three pictures and BT.601 for the next three,
+  all with the full range, and the container states no range
+- **THEN** the video has two parts, one in each description, both with the narrow range
+
+#### Scenario: A seek into the second part
+
+- **WHEN** a reader of that file seeks to its fifth picture for a replay
+- **THEN** the frame is the one that a reader from the start gives
+
+#### Scenario: Smaller pictures under the full range
+
+- **WHEN** the pictures of an AVC-Intra stream get smaller partway, and all its sets state the full range and
+  BT.709
+- **THEN** the video has one part, with the narrow range
+
+#### Scenario: The full range from a later picture on
+
+- **WHEN** the sets of an AVC-Intra stream state the narrow range for three pictures and the full range for
+  the next three
+- **THEN** decoding ends with an error that names both descriptions
+
 ## MODIFIED Requirements
 
 ### Requirement: Stated colour tags
