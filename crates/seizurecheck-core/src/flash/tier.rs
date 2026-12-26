@@ -2056,6 +2056,138 @@ mod tests {
         }
     }
 
+    /// The area, the area at the faster limit and the strength of the tier, measured together in
+    /// blocks of 64 pixels, are those that each measure finds alone.
+    #[test]
+    fn the_tier_measured_in_blocks_is_the_tier_of_its_pixels() {
+        const WIDTH: usize = 192;
+        const PIXELS: usize = WIDTH * 35;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let bands = Bands::new(WIDTH);
+        let columns = u32::try_from(WIDTH).expect("a width");
+        let random = |seed: usize, now: FrameNumber| {
+            (seed ^ (now as usize * 0x9e37)).wrapping_mul(0x2545_f491_4f6c_dd1d) >> 40
+        };
+        for packed in [true, false] {
+            let mut counter = Counter::new(columns, PIXELS, &[6, 10], None);
+            if packed {
+                counter = counter.compact(&[6, 10], false);
+            }
+            let mut strengths = RunStrengths::new(PIXELS, limit);
+            // How often there was a strong area, a flash area that is smaller without the run after a
+            // pause, a start, and a strong area that is smaller without it.
+            let mut seen = [0; 4];
+            for now in 1..=90_u32 {
+                let from = now.saturating_sub(24).max(1);
+                // Some blocks turn as one, in some each pixel turns on its own, and some turn as
+                // one until frame 40. A quarter of them rests for 30 frames.
+                let source = |pixel: usize| match (pixel / 64) % 3 {
+                    0 => pixel / 64,
+                    2 if now <= 40 || pixel % 64 != 9 => 1000 + pixel / 64,
+                    _ => pixel * 31,
+                };
+                let turn = |pixel: usize| {
+                    let rests = (pixel / 64) % 4 == 3 && (15..45).contains(&now);
+                    let falls = !now.is_multiple_of(2);
+                    (!rests && random(source(pixel), now) % 8 != 0).then_some(if falls {
+                        Direction::Falling
+                    } else {
+                        Direction::Rising
+                    })
+                };
+                let transitions: Vec<_> = (0..PIXELS).map(turn).collect();
+                let origins = vec![0; PIXELS];
+                let light = |pixel: usize| if random(pixel, now) % 9 == 0 { 50 } else { 30 };
+                let luminance: Vec<u32> = (0..PIXELS).map(|pixel| light(pixel) * 65_536).collect();
+                counter.record(&transitions, None, now, from, None, &bands);
+                strengths.record(
+                    &transitions,
+                    None,
+                    &origins,
+                    &luminance,
+                    &counter,
+                    now,
+                    &bands,
+                );
+                assert_eq!(counter.is_packed(), packed, "frame {now}");
+
+                let found = counter
+                    .tier_frame(6, 10, from, now, &strengths.strong, &bands)
+                    .expect("a width of whole blocks");
+                let alone = (
+                    counter.flash_area(7, from, &bands),
+                    counter.flash_area(11, from, &bands),
+                    strengths.measure(&counter, 7, from, now, &bands),
+                );
+                assert_eq!(found, alone, "frame {now}, {packed}");
+                let (area, _, flashing) = found;
+                seen[0] += usize::from(flashing.strong.pixels > 0);
+                seen[1] += usize::from(area.under[1] < area.pixels);
+                seen[2] += usize::from(flashing.run_started);
+                seen[3] += usize::from(flashing.strong.under[1] < flashing.strong.pixels);
+            }
+            assert!(seen.iter().all(|&frames| frames > 0), "{seen:?}, {packed}");
+        }
+    }
+
+    /// Every pixel that is past the limit needs its run after a pause for that, so none starts a
+    /// run that counts without it. The block has one state, or a pixel that never changes.
+    #[test]
+    fn a_tier_over_the_limit_only_with_the_run_after_a_pause_starts_no_run_without_it() {
+        const WIDTH: usize = 128;
+        const PIXELS: usize = WIDTH * 16;
+        const LAST: FrameNumber = 46;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let bands = Bands::new(WIDTH);
+        for (packed, mixed) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut counter = Counter::new(128, PIXELS, &[6, 10], None);
+            if packed {
+                counter = counter.compact(&[6, 10], false);
+            }
+            let mut strengths = RunStrengths::new(PIXELS, limit);
+            for now in 1..=LAST {
+                // One run, a pause longer than the window, and seven runs.
+                let turn = match now {
+                    1 => Some(Direction::Rising),
+                    40.. if now % 2 == 0 => Some(Direction::Rising),
+                    40.. => Some(Direction::Falling),
+                    _ => None,
+                };
+                let transitions: Vec<_> = (0..PIXELS)
+                    .map(|pixel| turn.filter(|_| !mixed || pixel % 64 != 9))
+                    .collect();
+                let from = now.saturating_sub(24).max(1);
+                counter.record(&transitions, None, now, from, None, &bands);
+                strengths.record(
+                    &transitions,
+                    None,
+                    &vec![0; PIXELS],
+                    &vec![50 * 65_536; PIXELS],
+                    &counter,
+                    now,
+                    &bands,
+                );
+            }
+            assert_eq!(counter.is_packed(), packed);
+            let (area, fast, flashing) = counter
+                .tier_frame(6, 10, LAST - 24, LAST, &strengths.strong, &bands)
+                .expect("a width of whole blocks");
+            let changing = PIXELS - if mixed { PIXELS / 64 } else { 0 };
+            assert_eq!([area.pixels, fast.pixels], [changing as u64, 0]);
+            assert_eq!(area.under[1], 0, "{packed}, {mixed}");
+            assert!(flashing.run_started, "{packed}, {mixed}");
+            assert!(!flashing.run_started_without_pauses, "{packed}, {mixed}");
+        }
+    }
+
     #[test]
     fn strength_history_keeps_origins_and_pauses_across_partial_bands() {
         // Five pixel roles do not repeat at the 112-pixel band boundary. The third block of 64
