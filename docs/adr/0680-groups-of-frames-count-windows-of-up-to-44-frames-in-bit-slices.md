@@ -8,9 +8,6 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # Groups of frames count windows of up to 44 frames in bit slices
 
-Narrows [ADR 0571](0571-what-the-flash-stages-still-hold-per-pixel.md): a counting stage no longer
-unpacks its ring above 26 frames per second where the width of the picture is a multiple of 64.
-
 ## Context and Problem Statement
 
 seizurecheck analyses frames in groups, which saves loading the same part of the picture into the
@@ -41,6 +38,10 @@ Chosen option: "Count long windows in the bit slices that exist", because their 
 the starts of 64 frames, so the longer window needs no new layout and takes less memory than
 analysing the frames alone.
 
+This narrows [ADR 0571](0571-what-the-flash-stages-still-hold-per-pixel.md): a counting stage no
+longer unpacks its ring above 26 frames per second where the width of the picture is a multiple of
+64 and frames are analysed in groups.
+
 The answer to the question of the issue, per pixel and counting stage:
 
 | How the runs are held | Longest window | Bytes per pixel |
@@ -63,6 +64,9 @@ The rules that follow:
   video, keep the limit of 26 frames.
 - Groups look back at most 2 frames for the 66 ms of a transition. Above about 30 frames per second
   they are not formed, for a reason that has nothing to do with the window.
+- Frames that wait for the synchrony interval are counted with the group after them, so a counter
+  behind that rule can take more frames at once than the group has. Where the ring cannot hold them,
+  that counter takes the frames of the group one by one.
 
 ### Consequences
 
@@ -110,6 +114,8 @@ work for every width.
   frames per second. Nobody has measured what that costs.
 
 ### Keep analysing the frames alone and make that faster
+
+Frames at 30 frames per second stay outside of groups, and the functions they run through get cheaper.
 
 * Good, because it helps every width. The count of the changes of a cell became
   faster for that reason.

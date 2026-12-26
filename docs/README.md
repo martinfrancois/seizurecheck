@@ -441,7 +441,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0323](adr/0323-the-code-values-of-8-bit-video-are-kept-in-8-bits.md): the code values of 8-bit video are kept in 8 bits, and a change for memory may make the analysis up to about 1% slower, narrowed by ADR 0359
 - [ADR 0326](adr/0326-the-frame-map-is-built-one-direction-at-a-time.md): the frame map is built one direction at a time
 - [ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md): pixels that turned together share one red history, 4 bytes per pixel and count
-- [ADR 0571](adr/0571-what-the-flash-stages-still-hold-per-pixel.md): what the flash stages still hold per pixel, and why
+- [ADR 0571](adr/0571-what-the-flash-stages-still-hold-per-pixel.md): what the flash stages still hold per pixel, and why, narrowed by ADR 0680
 - [ADR 0385](adr/0385-bound-pattern-area-before-classifying-motion.md) records the area and time bounds used to settle pattern results on multiple cores, narrowed by ADR 0387 and ADR 0402
 - [ADR 0386](adr/0386-reuse-pattern-worker-buffers-across-frames.md) records the allocation cost of the detailed pattern checks on Linux.
 - [ADR 0387](adr/0387-report-short-pattern-warnings-from-the-presence-map.md) records how the bounded check counts short exposures and reuses their pixel maps, narrowed by ADR 0391.
@@ -451,6 +451,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0397](adr/0397-keyframe-seeking-replay-and-still-capture.md): pattern replay and missing still capture seek backward to nearby keyframes with verification and sequential fallback, narrowed by ADR 0404.
 - [ADR 0398](adr/0398-band-persistent-multi-frame-flash-batching.md): eligible whole-frame flash passes batch up to 7 consecutive frames per band to keep per-pixel state in L2 cache, narrowed by ADR 0401.
 - [ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md): all-six flash passes batch up to 20 consecutive frames per band with 64-pixel bit-sliced counters and overlapped Phase 1b execution.
+- [ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md): groups of frames count windows of up to 44 frames in bit slices, so video at 30 frames per second is analysed in groups where its width is a multiple of 64.
 - [ADR 0402](adr/0402-quantized-row-major-pattern-bounding-and-compaction.md): pattern bounding scans quantized `i16` row-major tiles with proven hitting-set sampling, descending-edge Boyer-Moore probing and single-pass compaction.
 - [ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md): whole-frame red-share cohorts certify lazily with bounded in-memory Level-2 verification while windowed WCAG stays eager, narrowed by ADR 0650.
 - [ADR 0650](adr/0650-the-red-check-looks-back-a-limited-way.md): the red check looks back a limited way
