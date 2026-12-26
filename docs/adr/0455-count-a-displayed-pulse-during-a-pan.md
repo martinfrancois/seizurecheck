@@ -8,6 +8,8 @@ informed: [Future maintainers]
 
 # Count a displayed pulse during a pan
 
+Narrowed by [ADR 0509](0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md), which finds the neighbouring stripes by their edges and lets their levels differ a little.
+
 ## Context and Problem Statement
 
 In [issue 299](https://github.com/martinfrancois/seizurecheck/issues/299), a regular pattern

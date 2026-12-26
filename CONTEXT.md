@@ -284,7 +284,8 @@ _Avoid_: Moving pattern, dynamic pattern
 **Pulse**:
 A step of the level of a stripe of a regular pattern, the mean luminance across it, by the
 critical difference one way and back within half a second, while the stripe stays in place or
-drifts. A pulse on screen counts even when a pan over stripes of different levels produces it.
+drifts. A pulse on screen counts during a pan too. It doesn't count when stripes of steady levels
+move past and one with the earlier level is still in view.
 A tile whose pulses within half a second, with the pixels that return, reach half of its pattern
 pixels is changing.
 _Avoid_: Throb, breathing

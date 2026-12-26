@@ -12,9 +12,9 @@ use seizurecheck_core::pattern::PatternKind;
 use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
 
 use crate::support::{
-    ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn_by_key, drawn_by_key_analysis, drawn_columns,
-    drawn_columns_analysis, drawn_columns_analysis_at, drawn_columns_at, fill_row_from, found,
-    largest, on_four_threads, repeat_first_row,
+    ALL_FAIL, ALL_PASS, WITH_A_PATTERN_RULE, drawn, drawn_by_key, drawn_by_key_analysis,
+    drawn_columns, drawn_columns_analysis, drawn_columns_analysis_at, drawn_columns_at,
+    fill_row_from, found, largest, on_four_threads, repeat_first_row,
 };
 
 /// One pixel, in 1,024ths of a pixel.
@@ -325,6 +325,221 @@ fn issue_299_thin_stripes_with_a_widening_gap_pass() {
         }
         20
     });
+}
+
+/// Light stripes that start every 20 pixels and slide by `slide` pixels a frame, `widths` pixels
+/// wide in turn, over [`COLUMNS`]. `light` gives the code value of each from the frame and the
+/// number of the stripe.
+fn check_slide(
+    fps: u32,
+    slide: i64,
+    widths: [i64; 2],
+    expected: bool,
+    light: impl Fn(u32, i64) -> u16,
+) {
+    check_pan(fps, expected, |frame, x| {
+        if !COLUMNS.contains(&x) {
+            return 128;
+        }
+        let position = i64::from(x) - slide * i64::from(frame);
+        let stripe = position.div_euclid(20);
+        let width = widths[usize::from(stripe.rem_euclid(2) == 1)];
+        if position.rem_euclid(20) < width {
+            light(frame, stripe)
+        } else {
+            20
+        }
+    });
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_narrower_than_their_gaps() {
+    // At four pixels a frame less than half of a stripe lies where it lay before.
+    for slide in [3, -3, 4] {
+        check_slide(15, slide, [7, 7], true, |frame, _| 255 - dip(frame));
+    }
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_of_two_widths() {
+    for slide in [3, -3] {
+        check_slide(15, slide, [10, 9], true, |frame, _| 255 - dip(frame));
+    }
+}
+
+/// How far encoding lifts the level of stripe `stripe` in frame `frame`, by 0 to 8 code values.
+/// Most neighbours differ by 2 of them and some by 7, about 4 and 13 cd/m2 near white, which is
+/// about the spread of an H.264 file of ordinary quality.
+fn spread(frame: u32, stripe: i64) -> u16 {
+    let mixed = (stripe * 7 + i64::from(frame) * 5).rem_euclid(9);
+    u16::try_from(mixed).expect("below 9")
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_whose_levels_differ_a_little() {
+    check_slide(15, 3, [10, 10], true, |frame, stripe| {
+        247 - dip(frame) + spread(frame, stripe)
+    });
+    // The same differences without a pulse are a smooth flow.
+    check_slide(15, 3, [10, 10], false, |frame, stripe| {
+        247 + spread(frame, stripe)
+    });
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_dark_stripes() {
+    // Dark stripes of 7 pixels between light ones of 13 go from code value 20 to 120 and back.
+    check_pan(15, true, |frame, x| {
+        if !COLUMNS.contains(&x) {
+            128
+        } else if (i64::from(x) - 3 * i64::from(frame)).rem_euclid(20) < 7 {
+            20 + 5 * dip(frame) / 3
+        } else {
+            255
+        }
+    });
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_level_and_slanted_stripes() {
+    // Level stripes of 7 of 20 pixels move by 3 pixels a frame. Slanted ones have 7 of 16 samples
+    // along a diagonal, which are two pixels of `x + y` apart, and move by 3 samples.
+    let analyses = on_four_threads(&[false, true], |&slanted| {
+        drawn(960, 540, 45, |frame, x, y| {
+            let (at, period, light, slide) = if slanted {
+                (x + y, 32, 14, 6)
+            } else {
+                (y, 20, 7, 3)
+            };
+            if !(50..350).contains(&x) {
+                128
+            } else if (i64::from(at) - slide * i64::from(frame)).rem_euclid(period) < light {
+                255 - dip(frame)
+            } else {
+                20
+            }
+        })
+    });
+    for (found, stripes) in analyses.iter().zip(["level", "slanted"]) {
+        assert_eq!(found.verdicts, ALL_FAIL, "{stripes} stripes: {found:?}");
+    }
+}
+
+#[test]
+fn issue_1077_a_pulse_among_steady_stripes_is_lost() {
+    // A known limit: every other light stripe pulses. Those beside it keep their level, so the
+    // neighbours do not agree.
+    check_slide(15, 3, [10, 10], false, |frame, stripe| {
+        if stripe.rem_euclid(2) == 0 {
+            255 - dip(frame)
+        } else {
+            255
+        }
+    });
+}
+
+#[test]
+fn issue_1077_a_pan_over_narrow_stripes_of_steady_levels_is_not_a_pulse() {
+    for (slide, widths) in [(23, [7, 7]), (24, [7, 7]), (23, [10, 9]), (17, [10, 9])] {
+        check_slide(15, slide, widths, false, |_, stripe| {
+            255 - dip(u32::try_from(stripe.rem_euclid(10)).expect("a stripe in the cycle"))
+        });
+    }
+}
+
+#[test]
+fn issue_1077_small_differences_between_steady_stripes_do_not_add_up_to_a_pulse() {
+    // Neighbours differ by 5 code values, about 8 cd/m2, so each step of the path is within the
+    // tolerance. The stripe that had the earlier level is still in view.
+    for widths in [[10, 10], [7, 7]] {
+        check_slide(15, 23, widths, false, |_, stripe| {
+            let into = u16::try_from(stripe.rem_euclid(10)).expect("a stripe in the cycle");
+            255 - 5 * into.min(10 - into)
+        });
+    }
+}
+
+#[test]
+fn issue_1077_a_pan_by_parts_of_a_pixel_does_not_add_up_to_a_pulse() {
+    // The path moves by two pixels in some frames, which needs no neighbour, and by three in the
+    // others. At 60 frames a second a whole leg of the path can have moves of two pixels only.
+    // One longer move before it is enough to ask for the stripe with the earlier level.
+    let narrow = COLUMNS;
+    let wide = 100..1_000;
+    let pans = [
+        (15, 224, narrow.clone()),
+        (15, 225, narrow.clone()),
+        (15, 227, narrow.clone()),
+        (60, 422, narrow.clone()),
+        (60, 378, narrow.clone()),
+        (60, 624, narrow),
+        (60, 222, wide),
+    ];
+    for (fps, tenths, columns) in pans {
+        check_pan(fps, false, |frame, x| {
+            if !columns.contains(&x) {
+                return 128;
+            }
+            let position = i64::from(x) - (tenths * i64::from(frame)).div_euclid(10);
+            let into = u16::try_from(position.div_euclid(20).rem_euclid(10)).expect("a stripe");
+            if position.rem_euclid(20) < 10 {
+                255 - 5 * into.min(10 - into)
+            } else {
+                20
+            }
+        });
+    }
+}
+
+#[test]
+fn issue_1077_a_pan_over_stripes_of_a_fractional_period_does_not_add_up_to_a_pulse() {
+    // About a pixel more than a period a frame. The two ends of a stripe are rounded on their own,
+    // so in some frames one moves by two pixels and the other by one, and in most both move by
+    // one. That is not a stripe that stays in place. All lengths are in tenths of a pixel.
+    let round = |tenths: i64| (tenths + 5).div_euclid(10);
+    for (fps, pan, period, width) in [(60, 246, 235, 141), (50, 256, 245, 171)] {
+        check_pan(fps, false, |frame, x| {
+            if !(100..1_000).contains(&x) {
+                return 128;
+            }
+            let (at, moved) = (i64::from(x), pan * i64::from(frame));
+            let guess = (10 * at - moved).div_euclid(period);
+            for stripe in guess - 1..=guess + 1 {
+                let start = moved + stripe * period;
+                if (round(start)..round(start + width)).contains(&at) {
+                    let into = u16::try_from(stripe.rem_euclid(8)).expect("a stripe");
+                    return 240 - 5 * into.min(8 - into);
+                }
+            }
+            20
+        });
+    }
+}
+
+#[test]
+fn issue_1077_a_path_that_starts_beside_the_darkest_stripe_does_not_add_up_to_a_pulse() {
+    // The next stripes agree with the darkest one of the cycle alone, so the path of a pixel can
+    // start there in a frame whose stripes moved by one pixel at one end and two at the other.
+    // From there it moves by at most two a frame. Lengths are in tenths of a pixel.
+    let found = drawn_columns_at(
+        1_920,
+        1_080,
+        [1, 24],
+        &(0..40).collect::<Vec<_>>(),
+        |frame| frame,
+        |&frame, x| {
+            let at = 10 * i64::from(x) - 318 * i64::from(frame) + 1;
+            if !COLUMNS.contains(&x) {
+                128
+            } else if at.rem_euclid(339) < 161 {
+                let into = at.div_euclid(339).rem_euclid(8);
+                [255, 249, 243, 236, 230][usize::try_from(into.min(8 - into)).expect("a stripe")]
+            } else {
+                20
+            }
+        },
+    );
+    assert_eq!(found.verdicts, ALL_PASS);
 }
 
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
