@@ -3927,6 +3927,11 @@ fn canopus_video_fails_a_flash_between_its_fields_without_an_option() {
             "top_field_first",
         ),
         (
+            "canopus-hq-field-strobe-tff.mxf",
+            "mxf_edit_rate",
+            "top_field_first",
+        ),
+        (
             "canopus-hq-field-strobe-bff.mov",
             "mp4_sample_table",
             "bottom_field_first",
@@ -4247,6 +4252,15 @@ fn an_interlaced_prores_tff_mov_fails_a_flash_between_its_fields_without_an_opti
     );
 }
 
+/// FFmpeg gives no average frame rate for this file, and the descriptor of the track states 25.
+#[test]
+fn an_interlaced_prores_tff_mxf_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "prores-field-patch-tff.mxf",
+        "mxf_edit_rate",
+    );
+}
+
 #[test]
 fn an_interlaced_prores_bff_mov_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
@@ -4327,9 +4341,10 @@ fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
 fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
     let unread = "seizurecheck does not read the field timing of this file (it reads the field \
                   timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
-                  stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes \
-                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG, uncompressed \
-                  Avid video and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files)";
+                  stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes, \
+                  DNxHD and Canopus HQ, HQA and HQX video in MXF, MP4 and MOV files, of Canopus HQ, \
+                  HQA and HQX video in AVI, and of Motion JPEG and uncompressed Avid video in AVI, MP4 \
+                  and MOV files)";
     for (name, reason) in [
         ("mpeg4-field-patch-tff.mov", unread),
         // A raw stream of field pictures has no container timing.

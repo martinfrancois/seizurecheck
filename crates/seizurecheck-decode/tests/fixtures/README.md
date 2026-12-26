@@ -789,8 +789,8 @@ field-flash discriminator; the core's literal non-neutral chroma test checks sam
 row selection independently.
 
 The same field patch in the containers of broadcast deliveries: `mpeg2-field-patch-tff.mxf`,
-MPEG-2 4:2:2 with B pictures in MXF, timed by the edit rate of its track;
-`prores-field-patch-tff.mov` and `prores-field-patch-bff.mov`, ProRes 422 Proxy in MOV, and
+MPEG-2 4:2:2 with B pictures in MXF, timed by the edit rate of its track; `prores-field-patch-tff.mxf`, ProRes 422 Proxy in MXF, for which
+FFmpeg gives no average frame rate; `prores-field-patch-tff.mov` and `prores-field-patch-bff.mov`, ProRes 422 Proxy in MOV, and
 `h264-field-patch-tff.mp4`, interlaced H.264 in MP4, timed by sample tables that give every
 picture 512 ticks of 1/12800 s. FFmpeg's MOV writer states the opposite field order in the
 ProRes files' `fiel` atom; the decoder's order of each picture holds. The field model refuses
@@ -1251,9 +1251,10 @@ the `AVUI` file say which rows the first field fills. `avui-of-whole-pictures.mo
 that says that each picture is whole. The generator puts the box with the field order of the MOV files to where FFmpeg
 reads it.
 
-Eight files hold pictures that say in their own header whether they hold two fields, in codecs whose decoders do not
+Nine files hold pictures that say in their own header whether they hold two fields, in codecs whose decoders do not
 mark the frame. `canopus-hq-field-strobe-tff.avi` and `canopus-hq-field-strobe-bff.mov` have light top rows and dark
-bottom rows in 25 equal frames, and state either field as the first. `canopus-hq-of-whole-pictures.avi` has the same rows
+bottom rows in 25 equal frames, and state either field as the first. `canopus-hq-field-strobe-tff.mxf` holds the
+pictures of the first one, written over those of a ProRes file, because FFmpeg writes no Canopus HQ to MXF. `canopus-hq-of-whole-pictures.avi` has the same rows
 and states whole pictures. The two fields of `speedhq-two-fields.avi` and `magicyuv-two-fields.avi` are light and dark
 too, and their pictures state no order. `aic-two-fields.mov`, `aic-two-fields-with-an-order.mov`, whose track states the
 top field as the first, and `aic-of-whole-pictures.mov` are grey. FFmpeg has no encoder for Canopus HQ and

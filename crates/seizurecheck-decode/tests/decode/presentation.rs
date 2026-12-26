@@ -473,6 +473,14 @@ fn mxf_mov_and_mp4_field_presentation_takes_each_pictures_time_from_the_containe
             IntervalOrigin::MxfEditRate,
         ),
         (
+            "prores-field-patch-tff.mxf",
+            false,
+            1,
+            50,
+            ten_bit,
+            IntervalOrigin::MxfEditRate,
+        ),
+        (
             "prores-field-patch-tff.mov",
             false,
             256,
@@ -693,6 +701,11 @@ fn a_picture_that_says_it_holds_two_fields_is_interlaced() {
             false,
         ),
         (
+            "canopus-hq-field-strobe-tff.mxf",
+            Some(FieldOrder::TopFieldFirst),
+            false,
+        ),
+        (
             "canopus-hq-field-strobe-bff.mov",
             Some(FieldOrder::BottomFieldFirst),
             false,
@@ -743,11 +756,12 @@ fn ffmpeg_reads_two_fields_from_the_same_flag_of_a_magicyuv_picture() {
     assert_eq!(rows, [[235; 16], [16; 16]].repeat(8));
 }
 
-/// The top rows of both files are light, and the bottom rows dark.
+/// The top rows of all files are light, and the bottom rows dark.
 #[test]
 fn the_fields_of_canopus_video_are_shown_in_the_order_its_pictures_state() {
     let (light, dark) = ([208, 128, 128], [48, 128, 128]);
     assert_field_colours("canopus-hq-field-strobe-tff.avi", 50, [light, dark]);
+    assert_field_colours("canopus-hq-field-strobe-tff.mxf", 50, [light, dark]);
     assert_field_colours("canopus-hq-field-strobe-bff.mov", 50, [dark, light]);
 }
 
@@ -958,7 +972,7 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
             "mpeg4-field-patch-tff.mov",
             25,
             FieldCondition::ReadFormat,
-            "Motion JPEG, uncompressed Avid video and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files",
+            "ProRes, DNxHD and Canopus HQ, HQA and HQX video in MXF, MP4 and MOV files",
         ),
         (
             "prores-field-patch-two-durations.mov",
