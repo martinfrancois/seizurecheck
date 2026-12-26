@@ -101,7 +101,7 @@ differ, and picture parts that stand still. One passes every rule set and one fa
 `reversing_bars` in `crates/seizurecheck-testgen/src/workload.rs` draws the frames that reach every
 step of the scan. `the_shared_pattern_scan_counts_the_lines_it_leaves_out` in
 `crates/seizurecheck-core/src/analysis/batch_all6.rs` proves the counts on frames made for it.
-`the_counts_of_the_shared_pattern_scan_go_to_standard_error_alone` in
+`the_counts_for_the_checks_of_the_project_go_to_standard_error_alone` in
 `crates/seizurecheck-cli/tests/cli.rs` proves that the report stays the same.
 `only_a_run_that_knew_of_unchanged_lines_reached_the_shared_pattern_scan` in `xtask/src/footage.rs`
 and `a_manual_ci_run_can_check_the_real_footage_whole_on_every_platform` in `xtask/src/main.rs` hold

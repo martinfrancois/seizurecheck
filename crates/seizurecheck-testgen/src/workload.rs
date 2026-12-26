@@ -273,6 +273,110 @@ pub fn planes_420(pixels: &[[u16; 3]], width: usize, height: usize) -> [Vec<u16>
     [y, cb, cr]
 }
 
+/// The width and height of a picture of [`rested_stripes`].
+pub const RESTED_STRIPES_SIZE: (usize, usize) = (960, 90);
+
+/// How many frames [`rested_stripes`] has. They belong at 25 frames per second.
+pub const RESTED_STRIPES_FRAMES: usize = 873;
+
+/// The luma of a frame of a clip whose pattern can't be judged without what it did 18 seconds
+/// before, as narrow-range code values, row by row. Upright stripes on grey:
+///
+/// 1. flow over a small part of the picture and over much of it at the end. These frames need the
+///    detailed reading, and an analysis that keeps the latest frames has lost the first of them.
+/// 2. are gone for two seconds.
+/// 3. move for a second, over 22 percent of the width.
+/// 4. rest for 420 frames, longer than a detailed reading that starts late looks back.
+/// 5. move back if `back`, else on, while stripes beside them move to and fro.
+///
+/// With `back`, the stripes have changed direction, the lower area limit holds and every rule set
+/// with a pattern rule fails the clip. Light and dark change places once during the rest, so a
+/// reading that missed the first move sees nothing of it. Without `back` those rule sets pass the
+/// clip, and a reading that missed the first move takes the stripes for ones that change direction.
+///
+/// The grey changes by one code value from frame to frame, because a detailed reading starts late
+/// only at a frame that repeats nothing. The tests of `seizurecheck-cli` use it. Why:
+/// `docs/adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md`.
+#[must_use]
+pub fn rested_stripes(frame: usize, back: bool) -> Vec<u8> {
+    const BAR: usize = 16;
+    /// How far the stripes of the later parts have moved at least, so that they can move back.
+    const FAR: usize = 240 * BAR;
+    /// How many frames each part takes. The grey at the end takes the rest.
+    const FLOW: usize = 318;
+    const GONE: usize = 50;
+    const MOVE: usize = 30;
+    const REST: usize = 420;
+    const LAST: usize = 30;
+
+    let (width, height) = RESTED_STRIPES_SIZE;
+    let grey = if frame.is_multiple_of(2) { 60 } else { 61 };
+    let mut row = vec![grey; width];
+    let mut stripes = |percent: std::ops::Range<usize>, shift: usize| {
+        let (from, to) = (width * percent.start / 100, width * percent.end / 100);
+        for (column, luma) in row.iter_mut().enumerate().take(to).skip(from) {
+            let dark = ((column + shift) / BAR).is_multiple_of(2);
+            *luma = if dark { 40 } else { 120 };
+        }
+    };
+    let mut at = frame;
+    if at < FLOW {
+        stripes(0..if at < 300 { 18 } else { 60 }, at / 2 * 2);
+        return row.repeat(height);
+    }
+    at -= FLOW;
+    if at >= GONE {
+        at -= GONE;
+        if at < MOVE {
+            stripes(0..22, FAR + at / 2 * 2);
+        } else {
+            at -= MOVE;
+            let swapped = back && at >= REST - 61;
+            let rested = FAR + MOVE + if swapped { BAR } else { 0 };
+            if at < REST {
+                stripes(0..22, rested);
+            } else if at < REST + LAST {
+                let step = at - REST + 1;
+                let moved = step / 2 * 2;
+                stripes(0..22, if back { rested - moved } else { rested + moved });
+                if step > 1 {
+                    stripes(22..34, FAR + step / 4 % 2 * BAR);
+                }
+            }
+        }
+    }
+    row.repeat(height)
+}
+
+/// How many frames [`short_bursts`] has. They belong at 25 frames per second.
+pub const SHORT_BURSTS_FRAMES: usize = 460;
+
+/// The luma of a frame of a clip with three short patterns, as narrow-range code values, row by row,
+/// in the size of [`rested_stripes`]. Upright stripes over the whole picture move half their width
+/// to and fro, from frame to frame, for 45 frames, and a plain grey follows for longer.
+///
+/// Each pattern fails the rule sets with a pattern rule. It ends while all its frames are still among
+/// the latest ones, and the last one starts 100 frames before the end of the clip. So the detailed
+/// reading takes them from memory, however late the first reading of the patterns is.
+#[must_use]
+pub fn short_bursts(frame: usize) -> Vec<u8> {
+    const BAR: usize = 16;
+    let (width, height) = RESTED_STRIPES_SIZE;
+    let grey = if frame.is_multiple_of(2) { 60 } else { 61 };
+    let striped = (40..85).contains(&(frame % 160));
+    let row: Vec<u8> = (0..width)
+        .map(|column| {
+            let dark = ((column + frame % 2 * BAR / 2) / BAR).is_multiple_of(2);
+            match (striped, dark) {
+                (false, _) => grey,
+                (true, true) => 40,
+                (true, false) => 120,
+            }
+        })
+        .collect();
+    row.repeat(height)
+}
+
 /// The luma of a frame of a clip that takes the pattern search for two rule sets at once through
 /// all its steps, as narrow-range code values, row by row. On a light ground stand:
 ///

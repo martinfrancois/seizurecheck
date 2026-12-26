@@ -3,7 +3,9 @@
 
 mod support;
 
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::sync::OnceLock;
 
 use seizurecheck_testgen::workload;
@@ -1310,27 +1312,34 @@ fn the_number_of_threads_changes_no_result() {
     assert_eq!(report_on("3"), on_one_thread);
 }
 
-/// The release check reads this line for clips that must reach the scan. A report that held the
-/// counts would differ with the threads.
+/// The release check and a test below read these lines for clips that must get that far. A report
+/// that held the counts would differ with the threads.
 #[test]
-fn the_counts_of_the_shared_pattern_scan_go_to_standard_error_alone() {
+fn the_counts_for_the_checks_of_the_project_go_to_standard_error_alone() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
     let given = ["--threads", "1", "--json", "-", video];
-    let counting = [&["--count-shared-pattern-scans"][..], &given].concat();
-
     let plain = seizurecheck_as_given(given);
-    let counted = seizurecheck_as_given(counting);
-
-    assert_eq!(counted.status.code(), Some(1), "{}", stderr(&counted));
-    assert_eq!(stdout(&counted), stdout(&plain));
     assert_eq!(stderr(&plain), "");
-    assert_eq!(
-        stderr(&counted),
-        "shared pattern scan: part of the lines first 0, unchanged lines known 0, left out 0, \
-         lines of two rule sets compared 0\n"
-    );
     let help = stdout(&seizurecheck_as_given(["--help"]));
-    assert!(!help.contains("shared-pattern-scan"), "{help}");
+
+    for (option, line) in [
+        (
+            "--count-shared-pattern-scans",
+            "shared pattern scan: part of the lines first 0, unchanged lines known 0, \
+             left out 0, lines of two rule sets compared 0\n",
+        ),
+        (
+            "--count-frames-read-from-memory",
+            "frames read from memory: 0\n",
+        ),
+    ] {
+        let counted = seizurecheck_as_given([&[option][..], &given].concat());
+
+        assert_eq!(counted.status.code(), Some(1), "{}", stderr(&counted));
+        assert_eq!(stdout(&counted), stdout(&plain), "{option}");
+        assert_eq!(stderr(&counted), line);
+        assert!(!help.contains(option), "{help}");
+    }
 }
 
 /// No clip of the real footage is sure to take the last two steps of the scan, so this generated one
@@ -1376,6 +1385,136 @@ fn a_generated_clip_takes_the_shared_pattern_scan_through_all_its_steps() {
         .rsplit_once(" lines of two rule sets compared ")
         .and_then(|(_, count)| count.parse::<u64>().ok());
     assert!(compared.is_some_and(|count| count > 0), "{counts}");
+}
+
+/// The command on 12 threads keeps the latest frames in memory for the patterns and may start their
+/// detailed reading late. No runner has that many processors, so nothing else here gets there:
+/// `docs/adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md`.
+#[test]
+fn stripes_that_move_back_after_a_rest_get_the_same_report_on_twelve_threads() {
+    rested_stripes_get_the_same_report_on_twelve_threads(true);
+}
+
+/// The same for stripes that move on, which a reading that starts too late fails.
+#[test]
+fn stripes_that_move_on_after_a_rest_get_the_same_report_on_twelve_threads() {
+    rested_stripes_get_the_same_report_on_twelve_threads(false);
+}
+
+/// Under all six rule sets a video in colour takes another way through the analysis than a grey one. A
+/// thread beside it reads short patterns from memory while the video is still being decoded. The count
+/// does not say whether it did: the last reading at the end of the video counts too, and takes the
+/// patterns that this thread left. The tests of that thread in `analysis/batch.rs` of
+/// `seizurecheck-core` hold that it reads.
+#[test]
+fn short_patterns_in_colour_get_the_same_report_on_twelve_threads() {
+    let pictures =
+        (0..workload::SHORT_BURSTS_FRAMES).map(|frame| (workload::short_bursts(frame), 140));
+    let every_rule_set = IDENTIFIERS.join(",");
+    let checks = [(every_rule_set.as_str(), Some(1))];
+    let report = same_report_on_twelve_threads("short_patterns", pictures, &checks);
+
+    let report: serde_json::Value = serde_json::from_str(&report).expect("a JSON report");
+    for rule_set in report["rule_sets"].as_array().expect("the rule sets") {
+        let id = rule_set["id"].as_str().expect("an identifier");
+        let failures = rule_set["failures"].as_array().expect("the failures");
+        let fails_for_a_pattern = failures
+            .iter()
+            .any(|failure| failure["pattern"].is_object());
+        assert_eq!(
+            fails_for_a_pattern,
+            RULE_SETS_WITH_PATTERNS.contains(&id),
+            "{id}"
+        );
+    }
+}
+
+/// The rule sets with a pattern rule.
+const RULE_SETS_WITH_PATTERNS: [&str; 4] = ["iso-9241-391", "itu-r-bt1702", "ofcom", "nhk-jba"];
+
+/// Checks the clip of [`workload::rested_stripes`] under each rule set with a pattern rule alone and
+/// under all six.
+fn rested_stripes_get_the_same_report_on_twelve_threads(back: bool) {
+    let grey = 128;
+    let pictures = (0..workload::RESTED_STRIPES_FRAMES)
+        .map(|frame| (workload::rested_stripes(frame, back), grey));
+    let every_rule_set = IDENTIFIERS.join(",");
+    let checks: Vec<_> = RULE_SETS_WITH_PATTERNS
+        .into_iter()
+        .map(|rule_set| (rule_set, Some(i32::from(back))))
+        .chain([(every_rule_set.as_str(), None)])
+        .collect();
+    same_report_on_twelve_threads(&format!("rested_stripes_{back}"), pictures, &checks);
+}
+
+/// Compares the reports of 1 and 12 threads on a clip, for each list of rule sets with the exit code it
+/// must give, and returns the last report. A picture is its luma and the code value of all its chroma
+/// samples. The clip is removed again, as it is large.
+fn same_report_on_twelve_threads(
+    name: &str,
+    pictures: impl Iterator<Item = (Vec<u8>, u8)>,
+    checks: &[(&str, Option<i32>)],
+) -> String {
+    let directory = scratch(&format!("twelve_threads_{name}"));
+    let video = directory.join("clip.mkv");
+    let (width, height) = workload::RESTED_STRIPES_SIZE;
+    let pictures = pictures.map(|(mut picture, chroma)| {
+        picture.resize(width * height * 3 / 2, chroma);
+        picture
+    });
+    let size = [width, height].map(|side| u32::try_from(side).expect("a small picture"));
+    let (narrow, bt709) = (1, 1);
+    write_ycbcr(&video, size.into(), 25, (narrow, bt709), pictures);
+    // The memory is stated, as the command does without the latest frames when little is free.
+    let check = |threads, rule_sets: &str| {
+        seizurecheck_as_given([
+            "--memory",
+            "4GB",
+            "--count-frames-read-from-memory",
+            "--threads",
+            threads,
+            "--rule-set",
+            rule_sets,
+            "--json",
+            "-",
+            video.to_str().expect("a UTF-8 path"),
+        ])
+    };
+
+    let mut report = String::new();
+    for &(rule_sets, expected) in checks {
+        let reference = check("1", rule_sets);
+        let threaded = check("12", rule_sets);
+
+        if expected.is_some() {
+            let messages = stderr(&reference);
+            assert_eq!(reference.status.code(), expected, "{rule_sets}: {messages}");
+        }
+        assert_eq!(
+            threaded.status.code(),
+            reference.status.code(),
+            "{rule_sets}"
+        );
+        assert_eq!(stdout(&threaded), stdout(&reference), "{rule_sets}");
+        // Without this, a change of the memory estimate would turn the test into one of nothing.
+        assert_eq!(frames_read_from_memory(&reference), Some(0), "{rule_sets}");
+        assert!(
+            frames_read_from_memory(&threaded).is_some_and(|frames| frames > 0),
+            "{rule_sets}: {}",
+            stderr(&threaded)
+        );
+        report = stdout(&reference);
+    }
+    fs::remove_dir_all(directory).expect("the clip is removed");
+    report
+}
+
+/// What `--count-frames-read-from-memory` wrote to standard error.
+fn frames_read_from_memory(output: &Output) -> Option<u64> {
+    stderr(output)
+        .lines()
+        .find_map(|line| line.strip_prefix("frames read from memory: "))
+        .and_then(|frames| frames.parse().ok())
 }
 
 #[test]

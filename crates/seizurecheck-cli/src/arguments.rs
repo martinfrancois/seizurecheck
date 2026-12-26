@@ -73,6 +73,8 @@ pub struct Check {
     /// Whether standard error says how far the shared pattern scans got in reading fewer
     /// lines.
     pub count_shared_pattern_scans: bool,
+    /// Whether standard error says how many frames the detailed pattern reading took from memory.
+    pub count_frames_read_from_memory: bool,
 }
 
 /// Where the HTML report is written.
@@ -216,6 +218,13 @@ struct Arguments {
     #[arg(long, hide = true)]
     count_shared_pattern_scans: bool,
 
+    /// Say on standard error how many frames the detailed pattern reading took from the latest
+    /// frames in memory.
+    /// For the checks of the project, so the help leaves it out. Why:
+    /// docs/adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md.
+    #[arg(long, hide = true)]
+    count_frames_read_from_memory: bool,
+
     /// Print this help. Takes no other argument.
     #[arg(short = 'h', long, exclusive = true)]
     help: bool,
@@ -316,6 +325,7 @@ pub fn parse(arguments: &[OsString]) -> Request {
             clap::ColorChoice::Never => anstream::ColorChoice::Never,
         },
         count_shared_pattern_scans: parsed.count_shared_pattern_scans,
+        count_frames_read_from_memory: parsed.count_frames_read_from_memory,
     }))
 }
 

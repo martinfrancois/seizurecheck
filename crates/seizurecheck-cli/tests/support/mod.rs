@@ -698,14 +698,23 @@ pub fn write_ycbcr(
     ]
     .concat();
     let samples = usize::try_from(width * height / 2 * 3).expect("a small picture");
-    let mut cluster = ebml(&[0xE7], &[0]); // Timestamp
+    // A block states its time in 16 bits from the start of its cluster.
+    let mut clusters: Vec<(u64, Vec<u8>)> = Vec::new();
     for (index, picture) in pictures.enumerate() {
         assert_eq!(picture.len(), samples, "the three planes of a picture");
         let milliseconds =
             u64::try_from(index).expect("a countable frame") * 1000 / u64::from(frames_per_second);
+        if clusters
+            .last()
+            .is_none_or(|(start, _)| milliseconds - start > 30_000)
+        {
+            let timestamp = ebml(&[0xE7], &milliseconds.to_be_bytes());
+            clusters.push((milliseconds, timestamp));
+        }
+        let (start, cluster) = clusters.last_mut().expect("a cluster");
         let mut block = vec![0x81]; // track 1
         block.extend_from_slice(
-            &i16::try_from(milliseconds)
+            &i16::try_from(milliseconds - *start)
                 .expect("a time a cluster holds")
                 .to_be_bytes(),
         );
@@ -722,7 +731,10 @@ pub fn write_ycbcr(
     let segment = [
         ebml(&[0x15, 0x49, 0xA9, 0x66], &info), // Info
         ebml(&[0x16, 0x54, 0xAE, 0x6B], &ebml(&[0xAE], &track)), // Tracks, TrackEntry
-        ebml(&[0x1F, 0x43, 0xB6, 0x75], &cluster), // Cluster
+        clusters
+            .iter()
+            .flat_map(|(_, cluster)| ebml(&[0x1F, 0x43, 0xB6, 0x75], cluster)) // Cluster
+            .collect(),
     ]
     .concat();
     let header = [
