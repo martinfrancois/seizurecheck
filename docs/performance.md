@@ -2910,9 +2910,10 @@ future work does not repeat dead ends unless the listed assumptions change.
     for each tile). When tile 0 reached a frame that rebased the band's shared `epoch` forward, it
     subtracted the epoch delta from untouched tiles 1..7 that were still at `f = 0`, expiring valid
     in-window transitions for those tiles before their batch frames ran.
-  * *Revisit criteria:* Keep `epoch` per `BitSlicedBlock` (80 bytes per 64 pixels, 1.25 B/px,
-    `<= 2.6 MiB` per 1080p map), which keeps every block independent of tile iteration order and
-    avoids scanning quiet blocks during rebase.
+  * *Revisit criteria:* None. `BandRuns` is gone: the map keeps no runs of its own any more and reads
+    from the count which runs start
+    ([ADR 0608](adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)). Don't bring
+    a copy back, whatever its size.
 
 * **Trimming `PreScanScratch::raster` without clearing coupled `touched` (and unconditionally
   dropping `dot_rows`).**

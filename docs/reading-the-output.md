@@ -1152,8 +1152,9 @@ Under all six rule sets, at up to 60 frames per second, in a run that writes a r
 | 1920 by 1080 | 2.6 GB | 3.3 GB | Starts; no warning when 3.3 GB are available | Starts; no warning when 3.3 GB are available |
 | 3840 by 2160 | 9.6 GB | 12.5 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.6 GB are available; warns below 12.5 GB |
 
-[The flash maps](#the-flash-map) are up to 20 bytes per pixel of it, 0.05 GB at 1920 by 1080 and 0.2 GB
-at 3840 by 2160. A run with `--no-html` and without `--json` makes none.
+For [the flash maps](#the-flash-map), the estimates count up to 20 bytes per pixel, 0.05 GB at 1920 by
+1080 and 0.2 GB at 3840 by 2160. That is more than the maps take. A run with `--no-html` and without
+`--json` makes no maps, and the estimates leave them out.
 
 With `--screen` and `--distance`, WCAG 2.3.1 is measured in two 10 degree fields and the Trace
 proposal in three, for a range of distances from both ends, and the estimates count each

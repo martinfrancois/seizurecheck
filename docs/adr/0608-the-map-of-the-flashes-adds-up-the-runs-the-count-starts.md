@@ -48,7 +48,8 @@ A run starts at a frame exactly where the newest run of the pixel has that frame
 - A count that merges fast flashes dates the new run too and drops the earlier one. So the merged
   flashes stay on the map one by one, as ADR 0591 wants it.
 - A twin count has runs of its own only in the blocks that left its parent. The others are read from the
-  parent, also for a frame counted on its own. There the marks of the twin itself are out of date.
+  parent, also for a frame counted on its own. There the runs that the twin itself holds for those blocks can
+  be out of date.
 
 The rings do forget the oldest runs, but the map asks only for the newest, and right after the frame that
 started it. So the reason of ADR 0591 for a copy doesn't hold.
