@@ -1073,8 +1073,24 @@ impl SharedState {
     }
 }
 
+/// Which of the scans that have ended the analysis sees before it has to wait for one. That
+/// depends on the threads, so a test sets it.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ScansSeen {
+    /// Those that have ended by then.
+    #[default]
+    AsTheyEnd,
+    /// Every scan that has begun.
+    All,
+    /// None.
+    None,
+}
+
 /// Dynamic frame-parallel task scheduler + ordered sequencer for pattern bounds on shared [`Bands`].
 pub(super) struct AsyncPatternBounds {
+    #[cfg(test)]
+    seen: ScansSeen,
     bands: Arc<Bands>,
     shared: Arc<SharedState>,
     rx: mpsc::Receiver<PreScanOut>,
@@ -1132,6 +1148,8 @@ impl AsyncPatternBounds {
         let max_in_flight = (max_concurrent * 8).clamp(48, 80);
         let (done_tx, done_rx) = mpsc::channel::<PreScanOut>();
         Self {
+            #[cfg(test)]
+            seen: ScansSeen::default(),
             bands,
             shared: Arc::new(SharedState {
                 width,
@@ -1170,6 +1188,25 @@ impl AsyncPatternBounds {
             next_apply: 1,
             pending: BTreeMap::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn see(&mut self, seen: ScansSeen) {
+        self.seen = seen;
+    }
+
+    /// Waits for every scan that has begun if the test asks for that. Whether the analysis may
+    /// look at the scans that have ended.
+    #[cfg(test)]
+    fn may_look(&mut self) -> bool {
+        if self.seen == ScansSeen::All {
+            while self.pending.len() < self.in_flight {
+                let done = self.rx.recv_timeout(core::time::Duration::from_mins(1));
+                let done = done.expect("every scan ends");
+                self.pending.insert(done.number, done);
+            }
+        }
+        self.seen != ScansSeen::None
     }
 
     /// Lowers the backpressure cap, so that pattern results trail the committed frames by at
@@ -1284,6 +1321,10 @@ impl AsyncPatternBounds {
     /// [`TemporalPatternTracker`] receives clean/cached groups out-of-order with zero lag.
     /// `on_done` takes `done.clean_groups` so each frame's clean groups are recorded at most once.
     pub(super) fn drain_completed(&mut self, mut on_done: impl FnMut(&mut PreScanOut)) {
+        #[cfg(test)]
+        if !self.may_look() {
+            return;
+        }
         while let Ok(mut done) = self.rx.try_recv() {
             if !done.clean_groups.is_empty() {
                 on_done(&mut done);
@@ -1319,6 +1360,10 @@ impl AsyncPatternBounds {
 
     /// Non-blockingly drains completed worker results and pops the next in-order frame if ready.
     pub(super) fn try_take_ready(&mut self) -> Option<PreScanOut> {
+        #[cfg(test)]
+        if !self.may_look() {
+            return None;
+        }
         while let Ok(done) = self.rx.try_recv() {
             self.pending.insert(done.number, done);
         }

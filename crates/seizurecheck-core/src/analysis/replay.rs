@@ -478,8 +478,12 @@ pub(super) struct Ledger {
     recent: VecDeque<(u32, Arc<Restart>)>,
     /// Sampled frames awaiting the next unsampled checkpoint for `UncountedPattern` exactness.
     pub(super) sampled_pending: VecDeque<PendingSampled>,
-    /// Bitmask of stages whose previous frame was `was_sampled && UnderCovered`.
+    /// Bitmask of the stages whose detector may keep a bound of the previous frame that hides
+    /// dropped pixels over a limit.
     pub(super) last_unverified_mask: u8,
+    /// The dropped pixels of the previous frame, for each stage that had them counted exactly after
+    /// its detector set the bound.
+    pub(super) exact_dropped: [Option<Dropped>; 8],
     /// Exact consumption-side state: true after any `triggers_retro` frame until a clean
     /// (`!triggers_retro`) frame completes and closes the span.
     pub(super) in_dropped_span: bool,
@@ -847,6 +851,7 @@ impl Analyzer {
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
+            exact_dropped: [None; 8],
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
@@ -8679,6 +8684,7 @@ mod tests {
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
+            exact_dropped: [None; 8],
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),
@@ -10002,6 +10008,7 @@ mod tests {
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
+            exact_dropped: [None; 8],
             in_dropped_span: false,
             consecutive_retro: 0,
             bound_scratches: Vec::new(),

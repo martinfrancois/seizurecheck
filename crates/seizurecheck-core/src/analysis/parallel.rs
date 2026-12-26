@@ -636,6 +636,16 @@ impl ParallelAnalyzer {
         self.queue_capacity = capacity.clamp(1, QUEUE_LARGE);
     }
 
+    /// Sets which pattern scans the analysis sees early. The rule sets must share one analysis.
+    #[cfg(test)]
+    pub(super) fn see_scans(&mut self, seen: super::pattern_async::ScansSeen) {
+        let [analyzer] = &mut self.analyzers[..] else {
+            panic!("one analysis");
+        };
+        let pool = analyzer.async_pattern.as_mut();
+        pool.expect("pattern scans on other threads").see(seen);
+    }
+
     /// The analysis with flash maps, for tests that set it up with [`Self::new`].
     #[cfg(test)]
     #[must_use]
