@@ -1229,7 +1229,6 @@ impl FinePatternFilter {
     /// no solid block for the balance test.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "the source, admitted plane and pre-split counting rings"
     )]
     pub(crate) fn filter_words(

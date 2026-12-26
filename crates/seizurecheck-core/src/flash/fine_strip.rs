@@ -168,7 +168,7 @@ fn dropped_of(
                 let bit = left.trailing_zeros() as usize;
                 let from = bit - before;
                 if balance.is_balanced(in_box(&ups, from, side), in_box(&downs, from, side)) {
-                    found |= left & left.wrapping_neg();
+                    found |= left.isolate_lowest_one();
                 }
                 left &= left - 1;
             }
