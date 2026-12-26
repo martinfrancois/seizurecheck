@@ -214,7 +214,8 @@ impl PreScanScratch {
 /// Result of the stateless spatial pre-scan for one pattern detector on one frame.
 #[derive(Clone, Debug)]
 pub(crate) enum PreScanned {
-    /// Proven to have zero possible stripe edges or `covered == 0`.
+    /// Proven to have zero possible stripe edges, or `covered == 0` over every line, so that the
+    /// tile tests drop no more pixels than the area limit.
     Empty,
     /// Certified below every rule's area limit without `scan_map`, by the sum of the covered
     /// pixels over the directions or by the pixels any direction covers, and checked against
@@ -310,7 +311,18 @@ fn finish_prescan_from_covered(
 ) -> PreScanned {
     let (covered_bounds, sum_exceeded) = covered_bounds;
     if covered_bounds.covered == 0 && !covered_bounds.skipped_candidates {
-        return PreScanned::Empty;
+        if covered_bounds.unsampled_exact {
+            return PreScanned::Empty;
+        }
+        // A pattern also shows on neighbouring lines, so a part of the lines proves that no pixel
+        // has one. It says nothing about the pixels that the tile tests drop: stripes that no
+        // neighbour shares can be on the lines left out. Some scans of every line end here too,
+        // because they do not say that they read them all. That costs memory and an exact count at
+        // most.
+        return PreScanned::UnderCovered {
+            present: Some(false),
+            unsampled_exact: false,
+        };
     }
     let lum_len = luminance.len();
     let needs_cross_check = projection.is_some() || covered_bounds.any_row_plateau;
@@ -4713,6 +4725,72 @@ mod tests {
         };
         let _ = whole.shared_with(&after, criticals, Some(&skip), &mut scratch);
         assert_eq!(scratch.take_step(), scan::ScanStep::EveryLine);
+    }
+
+    /// Upright stripes in the upper two thirds, with a grey pixel at every other place of every other
+    /// row. Some rows have stripes, and the tile tests drop them. A scan of a part of the lines reads
+    /// no line with stripes.
+    fn stripes_with_grey_pixels(width: usize, height: usize) -> Vec<u32> {
+        let pixel = |row: usize, column: usize| {
+            let striped = row * 3 < height * 2 && (2..width - 6).contains(&column);
+            match (row % 2 + column % 2, (column + 2) / 4 % 2) {
+                _ if !striped => 14,
+                (0, _) => 11,
+                (_, 0) => 1,
+                (_, _) => 200,
+            }
+        };
+        (0..height)
+            .flat_map(|row| (0..width).map(move |column| pixel(row, column)))
+            .map(|cd| cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2)
+            .collect()
+    }
+
+    /// A scan of a part of the lines that looks for a proof that no pixel has a pattern.
+    #[test]
+    fn a_scan_that_leaves_out_lines_does_not_say_that_they_hold_nothing() {
+        let (width, height) = (128, 16);
+        let limit = |count| count > 128 * 16 / 4;
+        let viewing_condition = crate::viewing_condition::ViewingCondition::Default;
+        let band = crate::pattern::Band::new(viewing_condition, 128, 16);
+        let bands = crate::bands::Bands::new(width);
+        let picture = stripes_with_grey_pixels(width, height);
+        let (blocks, range) = block_ranges(&picture, width);
+        let luminance = crate::pattern::BoundPlane::Exact(Arc::new(picture));
+        for critical in itu_r_and_nhk_jba() {
+            let mut scratch = PreScanScratch::default();
+            let mut scan = |sampled| {
+                pre_scan_bound_single(
+                    &luminance,
+                    width,
+                    critical,
+                    &band,
+                    6,
+                    true,
+                    &blocks,
+                    range,
+                    true,
+                    sampled,
+                    false,
+                    None,
+                    &bands,
+                    &mut scratch,
+                    &limit,
+                )
+                .0
+            };
+            let (part, whole) = (scan(true), scan(false));
+            let PreScanned::MappedZero(dropped) = whole else {
+                panic!("{whole:?}");
+            };
+            assert!(limit(dropped.either), "{dropped:?}");
+            assert_eq!(part.known_mapped(), Some(false), "{part:?}");
+            let unknown = PreScanned::UnderCovered {
+                present: Some(false),
+                unsampled_exact: false,
+            };
+            assert_eq!(format!("{part:?}"), format!("{unknown:?}"));
+        }
     }
 
     #[test]

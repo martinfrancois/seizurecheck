@@ -65,6 +65,11 @@ map (`compact_planes`), dense frames execute a fused single-pass four-direction 
   keep `UncountedPattern` exact.
 * Good, because single-pass `AllWithFineMask` compaction avoids double edge scans and read-modify-write
   passes on dense frames.
+* Bad, because a sampled scan proves nothing about the stripes that the tile tests drop, even when it
+  finds none at all. So each such frame keeps its luminance until the next checkpoint, and is counted
+  exactly if that one is over a limit. Calm video takes more memory for that, up to 0.15 GB at 1920 by
+  1080 and 0.57 GB at 3840 by 2160 in the clips measured, with a peak still below that of detailed video
+  ([Calm video and the later count of stripes](../performance.md#calm-video-and-the-later-count-of-stripes)).
 * Bad, because `scan_q.rs` and `scan.rs` must keep quantized margin proofs aligned with exact 32-bit
   contrast and regularity formulas whenever pattern rules change.
 

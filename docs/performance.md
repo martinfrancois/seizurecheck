@@ -1551,6 +1551,74 @@ at 3840 by 2160 under all six peaked at 7,112 MiB in place of 4,597 MiB in `anal
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) collects what could take it
 back.
 
+### Calm video and the later count of stripes
+
+The search for patterns first reads a part of the lines of most frames that are analysed in groups. Stripes
+that the coherence and the checkerboard test drop can be on the lines left out, so a frame keeps its
+luminance until the next frame that is read in full, at most half a second later. If that one has too many
+dropped pixels, the frames before it are counted exactly. Frames on which the search found nothing were left
+out of that, and the warning for an uncounted pattern could start too late
+([issue 1110](https://github.com/martinfrancois/seizurecheck/issues/1110)). Since they are kept too, calm
+video holds more memory. Video with more detail kept its frames before and holds what it held.
+
+Figures of 2026-12-26 on GitHub's Linux runners with 4 processors and 16 GB, release builds without and with
+the change. The calm clips were drawn as H.264 without loss, in 8-bit 4:2:0 with BT.709 colours, 2.5 seconds
+each. *Shapes* are two rectangles and a disc, each in one grey, that move over a flat ground. *Wall* is light
+that moves slowly over a wall with one bright rectangle. The detailed clips are 2.5 seconds of Big Buck Bunny
+at the same size and rate, the fast cuts at 1920 by 1080 and the forest at 3840 by 2160.
+
+The command was `seizurecheck --threads 4 --memory <limit> --rule-set ofcom --no-html --json out.json
+clip.mp4`, also with 24 threads and without `--rule-set ofcom`. `<limit>` was a little more than the memory from
+which the full parallel pass starts. Medians of three peaks at 1920 by 1080, in GB:
+
+| Rule sets | Frames per second | Threads | Shapes, before | After | Wall, before | After | Detailed clip, after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ofcom | 25 | 4 | 0.50 | 0.54 | 0.50 | 0.55 | 0.67 |
+| Ofcom | 25 | 24 | 0.52 | 0.56 | 0.53 | 0.57 | 0.72 |
+| Ofcom | 30 | 4 | 0.63 | 0.72 | 0.65 | 0.70 | 0.95 |
+| Ofcom | 30 | 24 | 0.66 | 0.76 | 0.68 | 0.72 | 0.97 |
+| all six | 25 | 4 | 1.28 | 1.29 | 1.25 | 1.26 | 1.71 |
+| all six | 25 | 24 | 1.31 | 1.32 | 1.28 | 1.29 | 1.75 |
+| all six | 30 | 4 | 1.71 | 1.71 | 1.70 | 1.70 | 2.33 |
+| all six | 30 | 24 | 1.83 | 1.83 | 1.81 | 1.81 | 2.46 |
+
+Under all six rule sets the peak hardly moves here, probably because another part of the analysis sets it. At 30
+frames per second it seems to come after the first second: there frames are no longer grouped, and none is kept.
+
+The next table comes from a trial state for version 1.0.0. It has the longer groups of
+[issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019), the small parallel pass of
+[issue 1063](https://github.com/martinfrancois/seizurecheck/issues/1063) and other changes that wait for that
+version. With the longer groups, video at 30 frames per second is grouped throughout, not only in its first
+second. Of the two parallel passes the small one holds less, so the kept frames show more. `<limit>` was a little
+more than the memory from which that pass starts:
+
+| Rule sets | Picture and frames per second | Threads | Shapes, before | After | Wall, before | After | Detailed clip, after |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ofcom | 1920 by 1080, 25 | 4 | 0.39 | 0.46 | 0.39 | 0.46 | 0.69 |
+| Ofcom | 1920 by 1080, 25 | 24 | 0.42 | 0.49 | 0.42 | 0.49 | 0.74 |
+| Ofcom | 1920 by 1080, 30 | 4 | 0.38 | 0.47 | 0.38 | 0.46 | 0.68 |
+| Ofcom | 1920 by 1080, 30 | 24 | 0.41 | 0.50 | 0.41 | 0.49 | 0.75 |
+| Ofcom | 3840 by 2160, 30 | 4 | 2.32 | 2.31 | 1.42 | 1.76 | 2.70 |
+| Ofcom | 3840 by 2160, 30 | 24 | 2.41 | 2.41 | 1.52 | 1.83 | 2.95 |
+| all six | 1920 by 1080, 25 | 4 | 0.86 | 0.99 | 0.84 | 0.97 | 1.49 |
+| all six | 1920 by 1080, 25 | 24 | 0.87 | 1.02 | 0.85 | 0.99 | 1.56 |
+| all six | 1920 by 1080, 30 | 4 | 0.87 | 1.02 | 0.85 | 1.00 | 1.50 |
+| all six | 1920 by 1080, 30 | 24 | 0.88 | 1.03 | 0.85 | 1.00 | 1.56 |
+| all six | 3840 by 2160, 30 | 4 | 4.92 | 4.92 | 3.24 | 3.77 | 5.72 |
+| all six | 3840 by 2160, 30 | 24 | 5.00 | 5.00 | 3.20 | 3.77 | 6.09 |
+
+The growth was 0.15 GB at most at 1920 by 1080 and 0.57 GB at 3840 by 2160. The small pass starts from 1.51 GB
+under Ofcom and 4.04 GB under all six at 1920 by 1080, and from 5.55 and 15.67 GB at 3840 by 2160. The estimates
+for typical video are 0.87, 2.47, 2.98 and 9.41 GB, in the same order. In every run, in the full pass
+too, the calm clips stayed below these and below the detailed clip.
+
+At 60 frames per second nothing changes, because frames are not grouped at that rate and none is read in part.
+Calm clips at 1920 by 1080 held as much as before.
+
+The reports and exit codes were the same without and with the change. Instructions, counted with
+`valgrind --tool=cachegrind` on 4 threads, changed by at most 0.01% on ordinary, striped and calm video at 1920
+by 1080.
+
 ### The red check and the kept frames
 
 A clip with coloured flashing in nearly every frame took many times longer with much memory than
