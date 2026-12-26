@@ -2714,7 +2714,7 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 * **Keeping the places of the strong chains from the search for the drawing of the planes.**
   * *Counted, not built:* The search finds a chain with enough pairs, a strong one, and the drawing
-    then looks for it again. On three cuts of a feature film (two of them busy, 214 core-seconds of
+    then looks for it again. On three cuts of a feature film (two of them busy, 196 core-seconds of
     search) drawing the strong chains took 19.4 core-seconds:
 
     | What was drawn | Core-seconds |
