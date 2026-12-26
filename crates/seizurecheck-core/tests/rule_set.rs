@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use seizurecheck_core::colour::{Primaries, Range, Transfer};
-use seizurecheck_core::frame::BitDepth;
+use seizurecheck_core::frame::{BitDepth, TimeBase, Timestamp};
 use seizurecheck_core::photometry::{
     Chromaticity, ExactChromaticity, Photometer, PhotometricModel, SdrVideoDisplay,
 };
@@ -444,6 +444,22 @@ fn iso_merges_fast_flashes_at_65_per_second_and_the_trace_proposal_within_15_ms(
         TRACE_2024.luminance_flash.merge_interval,
         Some(Interval::milliseconds(15))
     );
+}
+
+#[test]
+fn a_span_reaches_a_later_time_as_far_away_as_it_is_long_and_no_farther() {
+    // 1/65 s is 200 of these ticks.
+    let at = |pts| Timestamp {
+        pts,
+        time_base: TimeBase::new(1, 13_000).expect("a time base"),
+    };
+    let span = Interval::fraction(1, 65);
+    assert!(span.reaches(at(-100), at(100)));
+    assert!(!span.reaches(at(-100), at(101)));
+    assert!(span.reaches(at(-100), at(-99)));
+    assert!(!span.reaches(at(-100), at(-100)));
+    assert!(!span.reaches(at(-100), at(-101)));
+    assert!(!span.reaches(at(i64::MIN), at(i64::MAX)));
 }
 
 #[test]

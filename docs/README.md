@@ -733,7 +733,7 @@ The program:
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
-  ADR 0522, ADR 0534, ADR 0574, ADR 0576, ADR 0591 and ADR 0603
+  ADR 0522, ADR 0534, ADR 0574, ADR 0576, ADR 0591, ADR 0603 and ADR 0652
 - [ADR 0534](adr/0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md): the
   estimate for flashing video has a frame-rate term of its own, and both estimates count what a
   failure's count past the limit keeps; narrows ADR 0316, ADR 0337, ADR 0380 and
@@ -752,7 +752,10 @@ The program:
 - [ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
   a memory estimate falls when a change removed the memory it was measured for, a peak is the highest
   from one to 24 threads, and every figure is measured again; narrows ADR 0534, ADR 0572, ADR 0574,
-  ADR 0575 and ADR 0591
+  ADR 0575 and ADR 0591, narrowed by ADR 0652
+- [ADR 0652](adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the command warns
+  while the analysis runs when two frames come so close together that ISO 9241-391 needs a count of its
+  own, and four rule sets alone get a higher second estimate; narrows ADR 0572, ADR 0576 and ADR 0603
 - [ADR 0421](adr/0421-read-the-memory-allowance-before-hashing-the-video.md) explains why the
   command reads available memory before hashing the input, narrowed by ADR 0521.
 
@@ -971,7 +974,7 @@ Platform, language and decoding:
 - [ADR 0603](adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md): ProRes
   decodes on several threads when the memory holds their pictures beside the estimate for flashing
   video, and on one thread otherwise; narrows ADR 0200, ADR 0395, ADR 0572
-  and ADR 0605
+  and ADR 0605, narrowed by ADR 0652
 - [ADR 0201](adr/0201-every-coded-video-sequence-carries-the-alternative-transfer-message-and-an-unspecified-one-counts.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function where every coded video sequence carries the same message, and a message of

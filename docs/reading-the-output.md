@@ -1171,12 +1171,20 @@ system has available, or with what a control group of the process allows:
   analysis starts, and standard error first warns that if memory runs short the system may end it
   with no verdict, no report and no message from seizurecheck.
 
+A video can also bring a warning while the analysis runs. When two of its frames are 1/65 second apart
+or less, ISO 9241-391 can need a count of its own from there on. Under all six rule sets that takes up to
+0.6 GB more at 1920 by 1080 and 2.2 GB more at 3840 by 2160 than the second estimate below. Video with even
+frame times has such frames from 65 frames per second on. Up to 80 the warning can then come with the first
+ones, and from 81 on the second estimate has that count in it.
+Other video can have a pair of them where it was cut or joined
+([ADR 0652](adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)).
+
 Under all six rule sets, at up to 60 frames per second, in a run that writes a report:
 
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |
 | --- | ---: | ---: | --- | --- |
 | 1920 by 1080 | 2.6 GB | 3.3 GB | Starts; no warning when 3.3 GB are available | Starts; no warning when 3.3 GB are available |
-| 3840 by 2160 | 9.6 GB | 12.5 GB | Exit code 3; one rule set alone needs at most 4.7 GB | Starts when 9.6 GB are available; warns below 12.5 GB |
+| 3840 by 2160 | 9.6 GB | 12.5 GB | Exit code 3; one rule set alone needs at most 5.4 GB | Starts when 9.6 GB are available; warns below 12.5 GB |
 
 For [the flash maps](#the-flash-map), the estimates count up to 20 bytes per pixel, 0.05 GB at 1920 by
 1080 and 0.2 GB at 3840 by 2160. That is more than the maps take. A run with `--no-html` and without
@@ -1190,7 +1198,7 @@ Each frame per second above 60 adds 4 bytes per pixel to the first estimate. To 
 for each rule set and at most 13. Under all six rule sets that is 0.5 and 1.7 GB more at 1920 by 1080
 and 120 frames per second, and 2.0 and 6.5 GB more at 3840 by 2160. Both are estimates: a file can
 need more than either. In the clips measured for them at 60 frames per second or fewer, ordinary video
-peaked at 2.1 to 2.3 GB at 1920 by 1080, and stripes that flash over the whole frame at 3.0 GB. At
+peaked at 2.1 to 2.3 GB at 1920 by 1080, and stripes that flash over the whole frame at 2.8 to 3.1 GB. At
 3840 by 2160 ordinary video peaked at 8.1 GB with the Linux program of version 0.7.0.
 [ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) has the
 figures and how they were measured.

@@ -2232,6 +2232,21 @@ impl Analyzer {
         }
     }
 
+    /// The longest merge interval of the stages that a stand-in counts for.
+    pub(super) fn shares_a_count_until(&self) -> Option<Interval> {
+        self.countings
+            .iter()
+            .filter(|stage| stage.stand_in.is_some())
+            .filter_map(|stage| stage.merge_interval)
+            .reduce(|one, other| {
+                if other.is_longer_than(one) {
+                    other
+                } else {
+                    one
+                }
+            })
+    }
+
     /// Lets every stage whose runs can merge from frame `number` on count on
     /// its own, from the runs its stand-in counted up to the frame before.
     /// A run of frame `number` can merge when an earlier frame is within the

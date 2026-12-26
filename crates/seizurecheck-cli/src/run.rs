@@ -17,7 +17,7 @@ use seizurecheck_core::analysis::{
 };
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, SharedPatternScans};
 use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
-use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
+use seizurecheck_core::rule_set::{Interval, RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_decode::{
@@ -434,7 +434,7 @@ fn measure(
     } else {
         1
     };
-    let mut warned_memory = false;
+    let mut warned_memory = MemoryWarnings::default();
     check_using(
         check,
         &input,
@@ -625,7 +625,7 @@ fn check_using(
     input: &InputFile,
     parallel: bool,
     decoding: Decoding,
-    warned_memory: &mut bool,
+    warned_memory: &mut MemoryWarnings,
     available: Option<u64>,
     progress: &dyn Progress,
 ) -> Result<(Checked, PendingUnchanged), NoVerdict> {
@@ -720,14 +720,11 @@ fn check_using(
     }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
-    let frames_fit = memory_fit_with(measured, &info, 1, available);
+    let mut frames_fit = memory_fit_with(measured, &info, 1, available);
     match &frames_fit {
         memory::Fit::Enough => {}
         memory::Fit::Perhaps(warning) => {
-            if !*warned_memory {
-                warn_of_memory(path, warning, progress);
-                *warned_memory = true;
-            }
+            warned_memory.give(info.shown_size(), path, warning, progress);
         }
         memory::Fit::Short(refusal) => {
             return Err(NoVerdict::unfinished(path, refusal.as_str()));
@@ -773,15 +770,36 @@ fn check_using(
     };
     progress.pass(stage, expected_frames(&info, limited), 65);
     let start = first.timestamp();
-    let read = match decode(
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames: (frames_fit == memory::Fit::Enough)
+            .then(|| {
+                let (width, height) = info.shown_size();
+                let in_decoding = pictures_in_decoding(measured.threads.get(), decode_threads);
+                let pictures = memory::decoder_pictures(&info.codec, width, height, in_decoding);
+                CloseFrames::of(measured, &analyzer, &info, 1, pictures, available)
+            })
+            .flatten()
+            .map(|close| CloseFrames {
+                told: warned_memory.has(info.shown_size()),
+                ..close
+            }),
+    };
+    let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
-    ) {
+    );
+    // The fields don't warn of it again, and neither does another attempt at pictures of this size.
+    if let Some(close) = listener.close_frames.filter(|close| close.found) {
+        frames_fit = memory::Fit::Perhaps(close.warning);
+        warned_memory.given_at = Some(info.shown_size());
+    }
+    let read = match read {
         Ok(read) => read,
         Err(_) if decode_threads > 1 => {
             drop(analyzer);
@@ -1831,15 +1849,19 @@ fn memory_fit_of(
     rate_factor: u64,
     available_memory: Option<u64>,
 ) -> memory::Fit {
-    let Some(allowed) = check
-        .memory
-        .map(memory::Allowed::Stated)
-        .or_else(|| available_memory.map(memory::Allowed::Available))
-    else {
+    let Some(allowed) = allowed_memory(check, available_memory) else {
         return memory::Fit::Enough;
     };
     let rate = frames_per_second(info, rate_factor);
     memory::fit(&planned(check, size, rate), allowed, check.names)
+}
+
+/// The memory the analysis may take, or `None` when the system does not say.
+fn allowed_memory(check: &Check, available_memory: Option<u64>) -> Option<memory::Allowed> {
+    check
+        .memory
+        .map(memory::Allowed::Stated)
+        .or_else(|| available_memory.map(memory::Allowed::Available))
 }
 
 /// The analysis of `check` whose memory is estimated.
@@ -1862,6 +1884,110 @@ fn planned(
 /// it starts that the system may end it.
 fn warn_of_memory(path: &Path, warning: &str, progress: &dyn Progress) {
     progress.warn(&format!("{}: {warning}.", path.display()));
+}
+
+/// The memory warnings of the attempts at one file. An attempt gives another warning only for pictures
+/// of another size, because only that changes what the analysis needs.
+#[derive(Default)]
+struct MemoryWarnings {
+    /// The size of the pictures that the last warning is about.
+    given_at: Option<(u32, u32)>,
+}
+
+impl MemoryWarnings {
+    /// Whether the user has a warning about pictures of `size`.
+    fn has(&self, size: (u32, u32)) -> bool {
+        self.given_at == Some(size)
+    }
+
+    fn give(&mut self, size: (u32, u32), path: &Path, warning: &str, progress: &dyn Progress) {
+        if !self.has(size) {
+            warn_of_memory(path, warning, progress);
+            self.given_at = Some(size);
+        }
+    }
+}
+
+/// Who hears of the file at `path` while its frames are read.
+struct Listener<'a> {
+    path: &'a Path,
+    progress: &'a dyn Progress,
+    /// What to look for in the frame times, when it matters for the memory.
+    close_frames: Option<CloseFrames>,
+}
+
+impl Listener<'_> {
+    /// The analysis read the frame at `time`, and the frame at `next` comes after it. The warning comes
+    /// before that one is read, because reading it takes the memory. It can come for nothing when the
+    /// analysis then ends before that frame.
+    fn analysed(&mut self, time: Timestamp, next: Option<Timestamp>) {
+        if let (Some(close), Some(next)) = (&mut self.close_frames, next)
+            && !close.found
+            && close.shared_until.reaches(time, next)
+        {
+            close.found = true;
+            if !close.told {
+                warn_of_memory(self.path, &close.warning, self.progress);
+            }
+        }
+    }
+}
+
+/// Two frames so close in time that a rule set stops reading the count of another one: from the first
+/// such pair on, the analysis can need more memory than there is. Why this is not known at the start:
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+struct CloseFrames {
+    /// How close that is.
+    shared_until: Interval,
+    warning: String,
+    /// Whether the user has the warning already.
+    told: bool,
+    /// Whether the file has such a pair.
+    found: bool,
+}
+
+impl CloseFrames {
+    /// `None` when no rule set reads the count of another one in `analyzer`, or when the memory is enough
+    /// anyway, with `beside` bytes that no estimate counts. `rate_factor` is that of [`memory_fit_with`].
+    fn of(
+        check: &Check,
+        analyzer: &ParallelAnalyzer,
+        info: &VideoInfo,
+        rate_factor: u64,
+        beside: u64,
+        available_memory: Option<u64>,
+    ) -> Option<Self> {
+        let shared_until = analyzer.shares_a_count_until()?;
+        let merging = check
+            .rule_sets
+            .iter()
+            .find(|rule_set| rule_set.luminance_flash.merge_interval == Some(shared_until))?;
+        let allowed = allowed_memory(check, available_memory)?;
+        let rate = frames_per_second(info, rate_factor);
+        let planned = planned(check, info.shown_size(), rate);
+        let warning = memory::close_frames_warning(
+            &planned,
+            merging.short_name,
+            beside,
+            allowed,
+            check.names,
+        )?;
+        Some(Self {
+            shared_until,
+            warning,
+            told: false,
+            found: false,
+        })
+    }
+
+    /// The same for the fields of a file whose frames had `frames`: one warning about close frames is
+    /// enough, also when the fields would give other figures.
+    fn after(self, frames: &memory::Fit) -> Self {
+        Self {
+            told: *frames != memory::Fit::Enough,
+            ..self
+        }
+    }
 }
 
 /// The warning that the analysis of the fields may not fit in memory, unless the frames gave the
@@ -2019,12 +2145,16 @@ fn measure_again(
             .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = check.limited();
     progress.pass(stage, expected_frames(info, limited), 90);
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames: None,
+    };
     let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
     )?;
@@ -2310,12 +2440,23 @@ fn measure_fields_on_display(
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
     let container_order = video.container_field_order();
+    let close_frames = match (&fields_fit, frames_fit) {
+        (memory::Fit::Enough, Some(frames_fit)) => {
+            CloseFrames::of(check, &analyzer, info, 2, 0, available_memory)
+                .map(|close| close.after(frames_fit))
+        }
+        _ => None,
+    };
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames,
+    };
     let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
     )?;
@@ -2643,11 +2784,11 @@ fn decode(
     mut video: PresentedVideo,
     first: Frame,
     analyzer: &mut ParallelAnalyzer,
-    progress: &dyn Progress,
-    path: &Path,
+    listener: &mut Listener<'_>,
     pictures: &mut stills::Pictures,
     frames_ahead: usize,
 ) -> Result<Read, NoVerdict> {
+    let path = listener.path;
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
     let map_frame_at = pictures.map_frame_at;
@@ -2669,7 +2810,7 @@ fn decode(
             }));
         let offered = analyzer
             .feed_with_arc_pictures(
-                |worker| offer(frames, worker, map_frame_at, progress, path),
+                |worker| offer(frames, worker, map_frame_at, listener),
                 |position, frame| pictures.capture_arc(position, frame),
             )
             .map_err(|error| NoVerdict::analysis(path, &error))
@@ -2793,9 +2934,9 @@ fn offer(
     frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
     worker: &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
     map_frame_at: Option<u64>,
-    progress: &dyn Progress,
-    path: &Path,
+    listener: &mut Listener<'_>,
 ) -> Result<Offers, NoVerdict> {
+    let (path, progress) = (listener.path, listener.progress);
     let mut map_frame = None;
     let mut first = None;
     let mut first_read = None;
@@ -2837,6 +2978,7 @@ fn offer(
         }
         map_frame = kept.or(map_frame);
         if offered == Offered::Analysed {
+            listener.analysed(timestamp, next);
             first_read.get_or_insert(timestamp);
             frames_analysed += 1;
         }
@@ -3268,18 +3410,18 @@ mod tests {
             super::decoder_threads(&check, info, true, 2, None)
         };
 
-        // 160 MB, and 50 shared bytes, 170 for the rule set, 5 for its map and 4 pictures of 8
+        // 160 MB, and 50 shared bytes, 190 for the rule set, 5 for its map and 4 pictures of 8
         // on each of 128 pixels.
         let prores = fixture_info("prores-4444-alpha.mov");
         assert_eq!((prores.format.width, prores.format.height), (16, 8));
-        assert_eq!(threads_with("trace", &prores, 160_032_896), 2);
-        assert_eq!(threads_with("trace", &prores, 160_032_895), 1);
-        // On a stated screen the Trace proposal measures two more fields, 170 bytes each.
+        assert_eq!(threads_with("trace", &prores, 160_035_456), 2);
+        assert_eq!(threads_with("trace", &prores, 160_035_455), 1);
+        // On a stated screen the Trace proposal measures two more fields, 190 bytes each.
         let mut check = whole_file(Some("trace"), 4);
         check.viewing_condition =
             ViewingCondition::stated(Screen::millimetres(509, 286), Length::millimetres(711))
                 .expect("a screen and a distance");
-        for (memory, threads) in [(160_076_416, 2), (160_076_415, 1)] {
+        for (memory, threads) in [(160_084_096, 2), (160_084_095, 1)] {
             check.memory = Some(memory);
             assert_eq!(
                 super::decoder_threads(&check, &prores, true, 2, None),
@@ -3306,7 +3448,7 @@ mod tests {
         progressive.format.field_order = super::FieldOrder::Progressive;
         let (width, height) = interlaced.shown_size();
         let pixels = u64::from(width) * u64::from(height);
-        let progressive_needs = 160_000_000 + (50 + 170 + 5 + 4 * 8) * pixels;
+        let progressive_needs = 160_000_000 + (50 + 190 + 5 + 4 * 8) * pixels;
         assert_eq!(threads_with("trace", &progressive, progressive_needs), 2);
         assert_eq!(
             threads_with("trace", &progressive, progressive_needs - 1),
@@ -3408,10 +3550,10 @@ mod tests {
         // twice that estimate plus 832 bytes per pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
-            ("wcag-2-3-1", 160_036_992, 320_180_480, false),
-            ("trace", 160_029_312, 320_165_120, false),
-            ("iso-9241-391", 160_069_632, 320_245_760, true),
-            ("itu-r-bt1702", 160_061_312, 320_229_120, true),
+            ("wcag-2-3-1", 160_040_832, 320_188_160, false),
+            ("trace", 160_031_872, 320_170_240, false),
+            ("iso-9241-391", 160_079_872, 320_266_240, true),
+            ("itu-r-bt1702", 160_065_152, 320_236_800, true),
             ("ofcom", 160_065_792, 320_238_080, true),
             ("nhk-jba", 160_070_272, 320_247_040, true),
         ];
@@ -3484,12 +3626,12 @@ mod tests {
         };
         // Twice 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for
         // the flash maps, plus 2,688 bytes per pixel for queued work. On a stated screen the
-        // estimate counts 230 bytes more for WCAG and twice 170 for the Trace proposal, and for a
-        // range of distances 3 times 230 and 5 times 170.
+        // estimate counts 260 bytes more for WCAG and twice 190 for the Trace proposal, and for a
+        // range of distances 3 times 260 and 5 times 190.
         for (viewing_condition, reserve) in [
             (ViewingCondition::Default, 320_722_944),
-            (seen_from(far.into()), 320_868_864),
-            (seen_from(range), 321_117_184),
+            (seen_from(far.into()), 320_886_784),
+            (seen_from(range), 321_165_824),
         ] {
             let mut check = whole_file(None, 4);
             check.viewing_condition = viewing_condition;
@@ -3676,8 +3818,11 @@ mod tests {
                     })
                 },
                 Some(wanted),
-                &super::Silent,
-                std::path::Path::new("video"),
+                &mut super::Listener {
+                    path: std::path::Path::new("video"),
+                    progress: &super::Silent,
+                    close_frames: None,
+                },
             )
             .expect("frames to offer");
             let map_frame = offers.map_frame.expect("a frame for the maps");
@@ -3687,6 +3832,150 @@ mod tests {
                 "frame {wanted} wanted from {start}"
             );
         }
+    }
+
+    /// Keeps the warnings it gets.
+    #[derive(Default)]
+    struct Warnings(std::sync::Mutex<Vec<String>>);
+
+    impl super::Progress for Warnings {
+        fn warn(&self, message: &str) {
+            self.0.lock().expect("no panic").push(message.to_owned());
+        }
+    }
+
+    #[test]
+    fn two_close_frames_warn_once_and_only_among_the_frames_analysed() {
+        use seizurecheck_core::analysis::Offered;
+        use seizurecheck_core::frame::{Frame, Pixels, TimeBase, Timestamp};
+        use seizurecheck_core::rule_set::Interval;
+
+        let (mut format, _) = fixture_1080p25_info();
+        format.width = 2;
+        format.height = 2;
+        format.colour.matrix = seizurecheck_core::colour::Matrix::Identity;
+        // Times in milliseconds, of which the analysis reads those from 100 on.
+        let warnings_of = |times: &[i64], told| {
+            let frames = times.iter().map(|&pts| {
+                let time_base = TimeBase::new(1, 1000).expect("a time base");
+                let at = Timestamp { pts, time_base };
+                Ok(Frame::new(format, at, Pixels::PackedRgb(vec![64; 12])).expect("a frame"))
+            });
+            let warnings = Warnings::default();
+            let mut listener = super::Listener {
+                path: std::path::Path::new("video"),
+                progress: &warnings,
+                close_frames: Some(super::CloseFrames {
+                    shared_until: Interval::fraction(1, 65),
+                    warning: "words".to_owned(),
+                    told,
+                    found: false,
+                }),
+            };
+            super::offer(
+                frames,
+                &mut |frame, _| {
+                    Ok(match frame.timestamp().pts {
+                        ..100 => Offered::Skipped,
+                        _ => Offered::Analysed,
+                    })
+                },
+                None,
+                &mut listener,
+            )
+            .expect("frames to offer");
+            let found = listener.close_frames.expect("still looked for").found;
+            (warnings.0.into_inner().expect("no panic"), found)
+        };
+        let words = vec!["video: words.".to_owned()];
+        assert_eq!(warnings_of(&[100, 116, 132], false), (vec![], false));
+        assert_eq!(warnings_of(&[100, 115, 132], false), (words.clone(), true));
+        assert_eq!(warnings_of(&[100, 115, 130, 145], false), (words, true));
+        // An attempt before this one gave the warning.
+        assert_eq!(warnings_of(&[100, 115, 132], true), (vec![], true));
+        // The frames before a time range are not analysed.
+        assert_eq!(warnings_of(&[70, 80, 100, 120], false), (vec![], false));
+    }
+
+    #[test]
+    fn a_memory_warning_comes_once_for_each_picture_size() {
+        let printed = Warnings::default();
+        let mut given = super::MemoryWarnings::default();
+        for (size, words) in [
+            ((640, 360), "small"),
+            ((640, 360), "small again"),
+            ((1280, 720), "large"),
+        ] {
+            given.give(size, std::path::Path::new("video"), words, &printed);
+            assert!(given.has(size));
+        }
+        assert_eq!(
+            printed.0.into_inner().expect("no panic"),
+            ["video: small.", "video: large."]
+        );
+    }
+
+    #[test]
+    fn the_warning_of_close_frames_counts_the_pictures_of_the_decoder_threads() {
+        let (format, info) = fixture_1080p25_info();
+        let close = |beside, memory| {
+            let mut check = whole_file(None, 1);
+            check.memory = Some(memory);
+            check.flash_maps = true;
+            let (analyzer, _) =
+                super::analyzer_for(&check, format, &info, false).expect("analyzer starts");
+            super::CloseFrames::of(&check, &analyzer, &info, 1, beside, None)
+        };
+        let (width, height) = info.shown_size();
+        let needed = 160_000_000 + 1_745 * u64::from(width) * u64::from(height);
+        assert!(close(0, needed).is_none());
+        assert!(close(0, needed - 1).is_some());
+        assert!(close(1_000, needed + 1_000).is_none());
+        let warned = close(1_000, needed + 999).expect("a byte short");
+        assert!(!warned.told);
+        // The fields come after the frames, and give the warning when those gave none.
+        let after = |frames| {
+            let close = close(0, needed - 1).expect("a byte short");
+            close.after(&frames).told
+        };
+        assert!(!after(Fit::Enough));
+        assert!(after(Fit::Perhaps("other figures".to_owned())));
+    }
+
+    #[test]
+    fn a_rule_set_reads_the_count_of_another_one_only_where_both_count_alike() {
+        let (format, info) = fixture_1080p25_info();
+        let until = |ids: &[&str]| {
+            let mut check = whole_file(None, 1);
+            check
+                .rule_sets
+                .retain(|rule_set| ids.contains(&rule_set.id.as_str()));
+            let (analyzer, _) =
+                super::analyzer_for(&check, format, &info, false).expect("analyzer starts");
+            analyzer.shares_a_count_until()
+        };
+        let all = [
+            "wcag-2-3-1",
+            "trace",
+            "iso-9241-391",
+            "itu-r-bt1702",
+            "ofcom",
+            "nhk-jba",
+        ];
+        let iso = Some(seizurecheck_core::rule_set::Interval::fraction(1, 65));
+        assert_eq!(until(&all), iso);
+        assert_eq!(until(&["iso-9241-391", "ofcom"]), iso);
+        assert_eq!(until(&["iso-9241-391"]), None);
+        // The Trace proposal counts on its own from the first frame, and on SDR video only Ofcom uses the
+        // display that ISO 9241-391 uses.
+        assert_eq!(
+            until(&["wcag-2-3-1", "trace", "itu-r-bt1702", "ofcom", "nhk-jba"]),
+            None
+        );
+        assert_eq!(
+            until(&["wcag-2-3-1", "iso-9241-391", "itu-r-bt1702", "nhk-jba"]),
+            None
+        );
     }
 
     #[test]

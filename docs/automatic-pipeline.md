@@ -55,7 +55,7 @@ import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 
 const RULE_SETS = ['wcag-2-3-1', 'trace']
-const OPTIONS = ['--rule-set', RULE_SETS.join(','), '--memory', '4GB']
+const OPTIONS = ['--rule-set', RULE_SETS.join(','), '--memory', '5GB']
 const TIME_LIMIT_MS = 60 * 60 * 1000
 // The number before the dot of the schema_version this program was written for.
 const REPORT_VERSION = '4'
@@ -210,10 +210,10 @@ current folder, with Podman or Docker:
 ```sh
 podman run --rm --network none --read-only --user 65534:65534 \
   --cap-drop all --security-opt no-new-privileges \
-  --memory 5g --memory-swap 5g --pids-limit 256 \
+  --memory 6g --memory-swap 6g --pids-limit 256 \
   --volume "$PWD/seizurecheck:/seizurecheck:ro" --volume "$PWD/video.mp4:/video:ro" \
   docker.io/library/debian:trixie-slim \
-  /seizurecheck --rule-set wcag-2-3-1,trace --memory 4GB --json - /video
+  /seizurecheck --rule-set wcag-2-3-1,trace --memory 5GB --json - /video
 ```
 
 The user in the container has to be allowed to read the video. If not, the run ends with exit code 3.

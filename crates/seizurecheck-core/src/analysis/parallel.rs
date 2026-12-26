@@ -16,7 +16,7 @@ use super::{
     SharedPatternScans,
 };
 use crate::frame::{Frame, FrameFormat, Pixels, Timestamp};
-use crate::rule_set::{RuleSet, RuleSetId};
+use crate::rule_set::{Interval, RuleSet, RuleSetId};
 use crate::time_range::{Margins, TimeRange};
 use crate::viewing_condition::ViewingCondition;
 
@@ -684,6 +684,24 @@ impl ParallelAnalyzer {
     #[must_use]
     pub fn uses_bounds_pass(&self) -> bool {
         self.analyzers.len() == 1 && self.analyzers[0].pass.uses_bounds()
+    }
+
+    /// How close two frames in a row have to be for a rule set to stop reading the count of another one
+    /// and to keep its own, which takes more memory. `None` when no rule set reads another's count. The
+    /// command asks before the first frame. Why:
+    /// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+    #[must_use]
+    pub fn shares_a_count_until(&self) -> Option<Interval> {
+        self.analyzers
+            .iter()
+            .filter_map(Analyzer::shares_a_count_until)
+            .reduce(|one, other| {
+                if other.is_longer_than(one) {
+                    other
+                } else {
+                    one
+                }
+            })
     }
 
     /// Whether every measured pattern bound was conclusive.

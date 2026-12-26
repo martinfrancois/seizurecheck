@@ -111,11 +111,11 @@ const MOST_PER_PIXEL: u64 = 1115;
 /// second in video that flashes over the whole frame, which sets every stage to work.
 const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
     match rule_set {
-        RuleSetId::ItuRBt1702 => 420,
-        RuleSetId::Iso9241_391 => 485,
+        RuleSetId::ItuRBt1702 => 450,
+        RuleSetId::Iso9241_391 => 565,
         RuleSetId::OfcomAnnex1 => 455,
-        RuleSetId::Wcag2_3_1 => 230,
-        RuleSetId::Trace2024 => 170,
+        RuleSetId::Wcag2_3_1 => 260,
+        RuleSetId::Trace2024 => 190,
         RuleSetId::NhkJba => 490,
         _ => MOST_PER_PIXEL_AT_MOST,
     }
@@ -124,6 +124,13 @@ const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
 /// The most bytes per pixel the estimate for video that flashes over the whole frame counts at up
 /// to 60 frames per second: all six rule sets on the synthetic clips measured.
 const MOST_PER_PIXEL_AT_MOST: u64 = 1460;
+
+/// The bytes per pixel that the second estimate counts above [`MOST_PER_PIXEL_AT_MOST`] once two frames
+/// are so close that a rule set can merge their flashes and stops reading the count of another one. The
+/// estimates of a few rule sets have room for that, because they add up the figures of each. The
+/// measurements are in
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+const OWN_COUNT_PER_PIXEL: u64 = 265;
 
 /// The bytes per pixel a rule set adds in a run that writes a report. They were measured while each
 /// flash map had 1.25 bytes for a pixel. A map has none now, but nearly every estimate would fall by less
@@ -179,19 +186,41 @@ pub fn needed(planned: &Planned<'_>) -> u64 {
 }
 
 /// The bytes the same analysis holds at most in the video measured: video that flashes over the
-/// whole frame.
+/// whole frame, with no two frames so close that a rule set can merge their flashes.
 pub fn needed_at_most(planned: &Planned<'_>) -> u64 {
+    estimate(planned, &figures_at_most(planned))
+}
+
+/// The same once a rule set stopped reading the count of another one, because of such a pair of frames.
+fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
+    let figures = figures_at_most(planned);
+    // The figures for more than 60 frames per second were measured on video whose frames are all that
+    // close, so they have the count in them.
+    let counted = figures
+        .per_frame_per_second_above_60
+        .saturating_mul(above_60(planned));
     estimate(
         planned,
         &Figures {
-            added: added_per_pixel_at_most,
-            most: MOST_PER_PIXEL_AT_MOST,
-            per_frame_per_second_above_60:
-                PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_IN_FLASHING_VIDEO
-                    .saturating_mul(planned.rule_sets.len() as u64)
-                    .min(PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST),
+            most: figures.most + OWN_COUNT_PER_PIXEL.saturating_sub(counted),
+            ..figures
         },
     )
+}
+
+fn figures_at_most(planned: &Planned<'_>) -> Figures {
+    Figures {
+        added: added_per_pixel_at_most,
+        most: MOST_PER_PIXEL_AT_MOST,
+        per_frame_per_second_above_60: PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_IN_FLASHING_VIDEO
+            .saturating_mul(planned.rule_sets.len() as u64)
+            .min(PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST),
+    }
+}
+
+/// The frames per second above 60, when the file states a frame rate.
+fn above_60(planned: &Planned<'_>) -> u64 {
+    planned.frames_per_second.unwrap_or(0).saturating_sub(60)
 }
 
 /// The bytes per pixel one of the two estimates counts with.
@@ -232,13 +261,7 @@ fn estimate(planned: &Planned<'_>, figures: &Figures) -> u64 {
         .min(figures.most)
         .saturating_add(other_fields)
         .saturating_add(maps)
-        .saturating_add(
-            planned
-                .frames_per_second
-                .unwrap_or(0)
-                .saturating_sub(60)
-                .saturating_mul(figures.per_frame_per_second_above_60),
-        );
+        .saturating_add(above_60(planned).saturating_mul(figures.per_frame_per_second_above_60));
     (u64::from(planned.width) * u64::from(planned.height))
         .saturating_mul(per_pixel)
         .saturating_add(FIXED)
@@ -269,6 +292,30 @@ impl Allowed {
     fn bytes(self) -> u64 {
         match self {
             Self::Stated(bytes) | Self::Available(bytes) => bytes,
+        }
+    }
+
+    /// How much memory there is, as a message says it.
+    fn words(self, names: SettingNames) -> String {
+        match self {
+            Self::Stated(bytes) => {
+                format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
+            }
+            Self::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
+        }
+    }
+
+    /// What a warning tells the user to do for an analysis that needs up to `at_most` bytes.
+    fn remedy(self, at_most: u64, names: SettingNames) -> String {
+        match self {
+            Self::Stated(_) => format!(
+                "raise the memory limit{}, such as {}",
+                names
+                    .memory
+                    .map_or_else(String::new, |name| format!(" and {name} with it")),
+                names.memory_limit_of(&enough(at_most))
+            ),
+            Self::Available(_) => "close other programs".to_owned(),
         }
     }
 }
@@ -345,12 +392,7 @@ pub enum Fit {
 /// Whether the analysis `planned` fits in the memory `allowed`.
 pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit {
     let Planned { width, height, .. } = *planned;
-    let has = match allowed {
-        Allowed::Stated(bytes) => {
-            format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
-        }
-        Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
-    };
+    let has = allowed.words(names);
     let fewer = names.fewer_rule_sets();
     let needed = needed(planned);
     let at_most = needed_at_most(planned);
@@ -375,16 +417,7 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
         ));
     }
     if at_most > allowed.bytes() {
-        let remedy = match allowed {
-            Allowed::Stated(_) => format!(
-                "raise the memory limit{}, such as {}",
-                names
-                    .memory
-                    .map_or_else(String::new, |name| format!(" and {name} with it")),
-                names.memory_limit_of(&enough(at_most))
-            ),
-            Allowed::Available(_) => "close other programs".to_owned(),
-        };
+        let remedy = allowed.remedy(at_most, names);
         return Fit::Perhaps(format!(
             "the analysis of pictures of {width} by {height} pixels needs about {} of memory \
              under the selected rule sets, about {} if the video flashes over much of the frame, \
@@ -396,6 +429,36 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
         ));
     }
     Fit::Enough
+}
+
+/// The warning to print when the file turns out to have two frames so close that the rule set called
+/// `merging` stops reading the count of another one, or `None` when the analysis `planned` fits in the
+/// memory `allowed` even then, with the `beside` bytes that no estimate counts. For an analysis that
+/// [`fit`] let start with no warning. Why the start doesn't warn of it:
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+pub fn close_frames_warning(
+    planned: &Planned<'_>,
+    merging: &str,
+    beside: u64,
+    allowed: Allowed,
+    names: SettingNames,
+) -> Option<String> {
+    let at_most = needed_with_close_frames(planned).saturating_add(beside);
+    (at_most > allowed.bytes()).then(|| {
+        format!(
+            "two frames of the video are so close in time that {merging} needs a count of its own, \
+             which takes more memory. The analysis of pictures of {} by {} pixels now needs about \
+             {} if the video flashes over much of the frame, and {}. The analysis goes on; if \
+             memory runs short, the system may end it with no verdict, no report and no message \
+             from seizurecheck. To make that less likely, {}, or {}",
+            planned.width,
+            planned.height,
+            gigabytes_up(at_most),
+            allowed.words(names),
+            allowed.remedy(at_most, names),
+            names.fewer_rule_sets()
+        )
+    })
 }
 
 /// A memory limit that allows `bytes`: whole gigabytes, as they are easy to type.
@@ -572,13 +635,52 @@ mod tests {
     }
 
     #[test]
+    fn a_count_of_its_own_adds_265_bytes_per_pixel_to_the_second_estimate_of_all_six() {
+        let per_pixel = |rate, rule_sets: &[RuleSet]| {
+            let planned = by_default(1000, 1000, rate, rule_sets, false);
+            (super::needed_with_close_frames(&planned) - 160_000_000) / 1_000_000
+        };
+        let all = offered_rule_sets();
+        assert_eq!(per_pixel(None, &all), 1725);
+        assert_eq!(per_pixel(Some(60), &all), 1725);
+        // The 13 bytes for each frame per second above 60 take their place.
+        assert_eq!(per_pixel(Some(61), &all), 1725);
+        assert_eq!(per_pixel(Some(80), &all), 1725);
+        assert_eq!(per_pixel(Some(81), &all), 1460 + 13 * 21);
+        assert_eq!(per_pixel(Some(120), &all), 1460 + 13 * 60);
+        // The figure of a rule set alone counts everything it holds.
+        let iso_and_ofcom = [only("iso-9241-391"), only("ofcom")].concat();
+        assert_eq!(per_pixel(Some(60), &iso_and_ofcom), 50 + 565 + 455);
+    }
+
+    #[test]
+    fn the_warning_of_close_frames_counts_what_the_estimates_leave_out() {
+        let all = offered_rule_sets();
+        let planned = by_default(1000, 1000, Some(60), &all, false);
+        let warns = |beside, bytes| {
+            super::close_frames_warning(
+                &planned,
+                "ISO 9241-391",
+                beside,
+                Allowed::Stated(bytes),
+                OPTIONS,
+            )
+            .is_some()
+        };
+        // 160 MB and 1,725 bytes on each of 1,000,000 pixels.
+        assert!(warns(0, 1_884_999_999));
+        assert!(!warns(0, 1_885_000_000));
+        assert!(warns(1, 1_885_000_000));
+    }
+
+    #[test]
     fn the_flash_maps_add_5_bytes_per_pixel_for_each_rule_set_up_to_20() {
-        // 502,144,000 and 740,608,000 bytes without a map, and 5 on each of 2,073,600 pixels.
+        // 502,144,000 and 802,816,000 bytes without a map, and 5 on each of 2,073,600 pixels.
         let wcag = only("wcag-2-3-1");
         assert_eq!(needed(1920, 1080, Some(30), &wcag, true), 512_512_000);
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag, true),
-            750_976_000
+            813_184_000
         );
         // 2,472,064,000 bytes without maps, and 20 on each pixel.
         assert_eq!(
@@ -589,15 +691,18 @@ mod tests {
 
     /// The highest peaks in typical video and in video that flashes over the whole frame, in bytes per
     /// pixel above the fixed part, with flash maps:
-    /// `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`.
+    /// `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`. Those of
+    /// ITU-R BT.1702-3, WCAG 2.3.1 and ISO 9241-391 in flashing video are later ones. Ofcom, NHK/JBA and
+    /// all six rule sets held up to 5% more later too, but their estimates stay. Why:
+    /// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
     #[test]
     fn each_estimate_is_a_tenth_above_the_highest_peak_measured() {
         let estimated = |peak: u64| (peak * 11).div_ceil(50) * 5;
         for (id, typical, flashing) in [
-            ("itu-r-bt1702", 288, 430),
+            ("itu-r-bt1702", 288, 458),
             ("ofcom", 312, 461),
-            ("wcag-2-3-1", 153, 256),
-            ("iso-9241-391", 343, 487),
+            ("wcag-2-3-1", 153, 282),
+            ("iso-9241-391", 343, 561),
             ("nhk-jba", 333, 495),
         ] {
             let rule_set = only(id);
@@ -640,7 +745,7 @@ mod tests {
         };
         // The highest peaks in typical video and in video that flashes over the whole frame.
         for (viewing_condition, typical, flashing) in [
-            (ViewingCondition::Default, 73, 201),
+            (ViewingCondition::Default, 73, 220),
             (on_a_stated_screen(), 142, 469),
             (on_a_screen_seen_from_a_range(), 287, 843),
         ] {
@@ -691,11 +796,11 @@ mod tests {
     fn the_estimate_for_video_that_flashes_over_the_whole_frame_has_its_own_figures() {
         // 160 MB, and 50 shared and the rule set's figure on each of 2,073,600 pixels.
         for (id, bytes) in [
-            ("itu-r-bt1702", 1_134_592_000),
+            ("itu-r-bt1702", 1_196_800_000),
             ("ofcom", 1_207_168_000),
-            ("wcag-2-3-1", 740_608_000),
-            ("iso-9241-391", 1_269_376_000),
-            ("trace", 616_192_000),
+            ("wcag-2-3-1", 802_816_000),
+            ("iso-9241-391", 1_435_264_000),
+            ("trace", 657_664_000),
             ("nhk-jba", 1_279_744_000),
         ] {
             assert_eq!(
@@ -704,11 +809,11 @@ mod tests {
                 "{id}"
             );
         }
-        // 50 + 230 + 170 = 450 bytes per pixel.
+        // 50 + 260 + 190 = 500 bytes per pixel.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
         assert_eq!(
             needed_at_most(1920, 1080, Some(30), &wcag_and_trace, false),
-            1_093_120_000
+            1_196_800_000
         );
         // All six are held to 1,460 bytes per pixel.
         assert_eq!(
@@ -760,19 +865,19 @@ mod tests {
         // figure once more. The broadcast rule sets measure the whole frame.
         let wcag_and_trace = [only("wcag-2-3-1"), only("trace")].concat();
         for (rule_sets, typical, at_most) in [
-            (only("itu-r-bt1702"), 50 + 265, 50 + 420),
-            (only("wcag-2-3-1"), 50 + 2 * 115, 50 + 2 * 230),
-            (only("trace"), 50 + 3 * 45, 50 + 3 * 170),
+            (only("itu-r-bt1702"), 50 + 265, 50 + 450),
+            (only("wcag-2-3-1"), 50 + 2 * 115, 50 + 2 * 260),
+            (only("trace"), 50 + 3 * 45, 50 + 3 * 190),
             (
                 wcag_and_trace,
                 50 + 2 * 115 + 3 * 45,
-                50 + 2 * 230 + 3 * 170,
+                50 + 2 * 260 + 3 * 190,
             ),
             // The other fields come on top of what all six are held to.
             (
                 offered_rule_sets(),
                 1115 + 115 + 2 * 45,
-                1460 + 230 + 2 * 170,
+                1460 + 260 + 2 * 190,
             ),
         ] {
             assert_per_pixel(&seen(&rule_sets, on_a_stated_screen()), typical, at_most);
@@ -783,13 +888,13 @@ mod tests {
     fn a_range_of_distances_counts_every_field_from_both_ends() {
         // WCAG measures two fields from each end and the Trace proposal three.
         for (rule_sets, typical, at_most) in [
-            (only("itu-r-bt1702"), 50 + 265, 50 + 420),
-            (only("wcag-2-3-1"), 50 + 4 * 115, 50 + 4 * 230),
-            (only("trace"), 50 + 6 * 45, 50 + 6 * 170),
+            (only("itu-r-bt1702"), 50 + 265, 50 + 450),
+            (only("wcag-2-3-1"), 50 + 4 * 115, 50 + 4 * 260),
+            (only("trace"), 50 + 6 * 45, 50 + 6 * 190),
             (
                 offered_rule_sets(),
                 1115 + 3 * 115 + 5 * 45,
-                1460 + 3 * 230 + 5 * 170,
+                1460 + 3 * 260 + 5 * 190,
             ),
         ] {
             let range = on_a_screen_seen_from_a_range();
@@ -807,7 +912,7 @@ mod tests {
         assert_per_pixel(
             &planned,
             1115 + 115 + 2 * 45 + 20,
-            1460 + 230 + 2 * 170 + 20,
+            1460 + 260 + 2 * 190 + 20,
         );
     }
 
@@ -821,15 +926,15 @@ mod tests {
     #[test]
     fn the_warning_and_the_refusal_count_the_fields_of_a_stated_screen() {
         // WCAG alone at 1920 by 1080 needs 740,608,000 bytes on a stated screen, and up to
-        // 1,217,536,000.
+        // 1,341,952,000.
         let rule_sets = only("wcag-2-3-1");
         let planned = seen(&rule_sets, on_a_stated_screen());
         let at = |bytes| super::fit(&planned, Allowed::Available(bytes), OPTIONS);
 
         assert!(matches!(at(740_607_999), Fit::Short(_)));
         assert!(matches!(at(740_608_000), Fit::Perhaps(_)));
-        assert!(matches!(at(1_217_535_999), Fit::Perhaps(_)));
-        assert_eq!(at(1_217_536_000), Fit::Enough);
+        assert!(matches!(at(1_341_951_999), Fit::Perhaps(_)));
+        assert_eq!(at(1_341_952_000), Fit::Enough);
     }
 
     #[test]
@@ -846,7 +951,7 @@ mod tests {
 
     #[test]
     fn an_analysis_starts_when_typical_video_fits_and_warns_when_flashing_video_may_not() {
-        // WCAG alone at 1920 by 1080 needs 502,144,000 bytes, and up to 740,608,000.
+        // WCAG alone at 1920 by 1080 needs 502,144,000 bytes, and up to 802,816,000.
         let rule_sets = only("wcag-2-3-1");
         let at = |bytes| {
             fit(
@@ -862,8 +967,8 @@ mod tests {
 
         assert!(matches!(at(502_143_999), Fit::Short(_)));
         assert!(matches!(at(502_144_000), Fit::Perhaps(_)));
-        assert!(matches!(at(740_607_999), Fit::Perhaps(_)));
-        assert_eq!(at(740_608_000), Fit::Enough);
+        assert!(matches!(at(802_815_999), Fit::Perhaps(_)));
+        assert_eq!(at(802_816_000), Fit::Enough);
     }
 
     #[test]
@@ -950,7 +1055,7 @@ mod tests {
             ),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.6 GB of memory \
-                 under the selected rule sets, about 0.8 GB if the video flashes over much of the \
+                 under the selected rule sets, about 0.9 GB if the video flashes over much of the \
                  frame, and --memory allows 0.6 GB. The analysis starts; if memory runs short, \
                  the system may end it with no verdict, no report and no message from \
                  seizurecheck. To make that less likely, raise the memory limit and --memory \
@@ -970,7 +1075,7 @@ mod tests {
             ),
             Fit::Perhaps(
                 "the analysis of pictures of 1920 by 1080 pixels needs about 0.6 GB of memory \
-                 under the selected rule sets, about 0.8 GB if the video flashes over much of the \
+                 under the selected rule sets, about 0.9 GB if the video flashes over much of the \
                  frame, and 0.6 GB are available. The analysis starts; if memory runs short, the \
                  system may end it with no verdict, no report and no message from seizurecheck. To \
                  make that less likely, close other programs, or select fewer rule sets with \

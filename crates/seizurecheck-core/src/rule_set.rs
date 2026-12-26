@@ -22,6 +22,7 @@ mod wcag_2_3_1;
 use core::fmt;
 
 use crate::colour::Transfer;
+use crate::frame::Timestamp;
 use crate::photometry::{
     ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
@@ -166,6 +167,18 @@ impl Interval {
     #[must_use]
     pub const fn denominator(self) -> u32 {
         self.denominator
+    }
+
+    /// Whether `later`, a time of the same video, comes after `earlier` by this span or less.
+    #[must_use]
+    pub fn reaches(self, earlier: Timestamp, later: Timestamp) -> bool {
+        // `(later - earlier) * time base <= span`, cross-multiplied. It fits 128 bits: the factors are
+        // below 2^64, 2^32 and 2^32.
+        later.pts > earlier.pts
+            && u128::from(later.pts.abs_diff(earlier.pts))
+                * u128::from(later.time_base.numerator())
+                * u128::from(self.denominator)
+                <= u128::from(self.numerator) * u128::from(later.time_base.denominator())
     }
 
     /// Whether this span is longer than `other`.
