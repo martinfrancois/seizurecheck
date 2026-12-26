@@ -62,6 +62,9 @@ image without colour tags is read as sRGB also where it stores Y'CbCr.
 Narrowed by [ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): where an MP4 or MOV
 video has an ICC profile, missing primaries and a missing transfer function come from the profile. The
 matrix and the range follow the rule of this record.
+[ADR 0611](0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md) does the same for an
+animated WebP or AVIF, and [ADR 0621](0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md) for a
+profile inside the pictures of a video.
 
 ## Context and Problem Statement
 
