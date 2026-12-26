@@ -24,7 +24,7 @@ fn pack(set: &[bool]) -> Vec<u64> {
     for (i, &b) in set.iter().enumerate() { if b { v[i / 64] |= 1 << (i % 64); } }
     v
 }
-struct Bound { total: u64, tile: Vec<u32>, known: Vec<u32> }
+struct Bound { total: u64, cap: u64, known_total: u64, tile: Vec<u32>, known: Vec<u32> }
 
 /// The most pixels that can stay on the map, given the stripes on the lines read. `today`: with the masks and the
 /// formula of the program as it is; otherwise with everything the lines read say.
@@ -101,7 +101,7 @@ fn bound(s: &[Bits; 4], read: &Read, width: usize, height: usize, today: bool) -
         }
         tile[t] = best as u32; total += best as u64;
     } }
-    Bound { total, tile, known }
+    Bound { total, cap: cap.iter().map(|&v| u64::from(v)).sum(), known_total: known.iter().map(|&v| u64::from(v)).sum(), tile, known }
 }
 fn un_diag(set: &[u64], from: usize, k: usize) -> u64 { let mut o = [0_u64]; window_at(set, from, k, &mut o); !o[0] }
 fn window_at(set: &[u64], from: usize, k: usize, out: &mut [u64; 1]) { window(set, from + 64 * k, out); }
@@ -163,6 +163,7 @@ pub(crate) fn run(what: &str, luminance: &BoundPlane, width: usize, critical: cr
             } }
             let _ = write!(o, " {} {}", found.0, found.1);
         }
+        let _ = write!(o, " | {} {}", b.known_total, b.cap);
         o.push('\n'); crate::pattern::count::line(&o);
     });
 }
