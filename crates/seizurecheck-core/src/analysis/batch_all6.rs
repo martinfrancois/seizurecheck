@@ -1289,10 +1289,13 @@ impl Analyzer {
             let stage = &self.countings[ci];
             let fp_place = fail_place[bpos];
             let active_now = stage.counter.hist_total_at(fp_place)?;
-            currently_exceeding[bpos] = stage
-                .area_checks
-                .iter()
-                .any(|&(limit, region)| limit.is_exceeded(active_now, region));
+            currently_exceeding[bpos] = stage.breaks_an_area_limit(active_now);
+            // Without the spill nothing can look back at an earlier frame of the batch, so Phase 1
+            // also takes a whole snapshot for the rectangle of a warning of a flash large in the
+            // view.
+            let needs_a_snapshot = |active| {
+                stage.breaks_an_area_limit(active) || (!spill_ok && stage.is_large_in_view(active))
+            };
             let mut first_risk_step = k_safe;
             for step in 1..k_safe {
                 if step > fp_place {
@@ -1301,11 +1304,7 @@ impl Analyzer {
                 }
                 let prior_place = fp_place - step;
                 let active = stage.counter.hist_total_at(prior_place)?;
-                if stage
-                    .area_checks
-                    .iter()
-                    .any(|&(limit, region)| limit.is_exceeded(active, region))
-                {
+                if needs_a_snapshot(active) {
                     first_risk_step = step;
                     break;
                 }
@@ -6944,11 +6943,8 @@ impl Analyzer {
                 let want_lazy_or_last = is_last_f || (plan.spill_ok && plan.lazy_over_bpos[bpos]);
                 if want_lazy_or_last {
                     let fp_place = plan.fail_place[bpos];
-                    let exceeds_any = self.countings[ci]
-                        .area_checks
-                        .iter()
-                        .any(|&(limit, region)| limit.is_exceeded(active_fail, region));
-                    if exceeds_any {
+                    let breaks_a_limit = self.countings[ci].breaks_an_area_limit(active_fail);
+                    if breaks_a_limit || self.countings[ci].is_large_in_view(active_fail) {
                         let ef = plan.edge_frames[bpos];
                         let wo_lb = active_fail.saturating_sub(paused_ub);
                         let wo_proven_exceeds = newest_pause < fp.window_from
@@ -6959,7 +6955,9 @@ impl Analyzer {
                                     .all(|&(limit, region)| limit.is_exceeded(wo_lb, region)));
                         if plan.spill_ok {
                             let need_bal_di = match batch_count_dets[bpos] {
-                                Detection::Luminance(di) if det_any_frame[di] => Some(di),
+                                Detection::Luminance(di) if breaks_a_limit && det_any_frame[di] => {
+                                    Some(di)
+                                }
                                 _ => None,
                             };
                             let reuse_ppos = need_bal_di.and_then(|_di| {
@@ -6969,7 +6967,13 @@ impl Analyzer {
                                         && bpos_all_attached[bpos]
                                 })
                             });
-                            if ef.is_none() && bpos_to_tier[bpos].is_none() && wo_proven_exceeds {
+                            // A warning of a flash that is only large in the view gives its pixels,
+                            // which the histogram has, and the rectangle around them.
+                            if !breaks_a_limit
+                                || (ef.is_none()
+                                    && bpos_to_tier[bpos].is_none()
+                                    && wo_proven_exceeds)
+                            {
                                 if let Some(rel_idx) =
                                     bounds_jobs[frame_bounds_start..].iter().position(|j| {
                                         j.ci == eff_ci
