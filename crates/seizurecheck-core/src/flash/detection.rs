@@ -1267,6 +1267,7 @@ const BIT16: [u16; 16] = [
     clippy::inline_always,
     reason = "4-op branchless density test inlined into hot 64-pixel block loops"
 )]
+#[allow(dead_code)]
 const fn has_at_least_5_bits_u16(m: u16) -> bool {
     let t1 = m & m.wrapping_sub(1);
     let t2 = t1 & t1.wrapping_sub(1);
