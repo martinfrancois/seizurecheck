@@ -966,10 +966,11 @@ impl RuleState {
     /// Exact equivalent of [`Self::take_counted`] for an intermediate frame of a
     /// band-persistent batch where `window.is_none()`, `small_bursts.is_none()`,
     /// and every stage's fail-place active count is proven `<= area limit`
-    /// (which also proves `tier.over == false` when `tier.is_some()`).
+    /// (which also proves `tier.over == false` when `tier.is_some()`). `view_area`
+    /// has the flash area where it can be large in the view.
     #[expect(
         clippy::too_many_arguments,
-        reason = "batch frame metadata, counting stage, precomputed near area, cohorts and gate"
+        reason = "batch frame metadata, counting stage, precomputed areas, cohorts and gate"
     )]
     pub(super) fn take_counted_batch_intermediate(
         &mut self,
@@ -979,6 +980,7 @@ impl RuleState {
         at: FrameTime,
         frame_pixels: u64,
         near_area: Option<FlashArea>,
+        view_area: Option<&BatchOverSnap>,
         red_cohorts: &[super::red_cohorts::Cohorts],
         gate: super::Gate,
     ) {
@@ -991,7 +993,7 @@ impl RuleState {
             0,
             frame_pixels,
             near_area,
-            None,
+            view_area,
             None,
             RedOverlap::None,
             red_cohorts,

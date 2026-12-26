@@ -2017,6 +2017,54 @@ Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames,
 A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
 more frames than these 30.
 
+### A flash that is only large in the view
+
+The frame-parallel path analyses up to 7 frames together. Only the last frame of such a batch measures
+the flash area for the verdict, so a batch ends before a frame that could go over an area limit. The
+warning of [ADR 0533](adr/0533-a-flash-within-the-area-limit-that-is-large-in-the-view-draws-a-warning.md)
+has a much smaller area, and in 0.6.0 and 0.7.0 that area ended batches too. The frames were then analysed
+one by one ([issue 1015](https://github.com/martinfrancois/seizurecheck/issues/1015)). Now each band
+measures the area for the warning inside the batch, and only an area limit ends it.
+
+152 frames of *Dominion* from 1,000 seconds on (1080p, H.264, 25 frames per second), Ofcom alone, 24
+threads, counted for each thread with Callgrind on 2026-12-25 and 2026-12-26, in million instructions:
+
+| | 6643b6bf | 0.7.0 | Now | Now against 0.7.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Batches | 39 | 12 | 39 | |
+| Frames analysed one by one | 3 | 102 | 3 | |
+| All threads | 69,969 | 66,882 | 54,917 | -17.9% |
+| Busiest thread | 9,342 | 5,760 | 2,412 | -58.1% |
+| Packing the red flags, on one thread | 525 | 1,444 | 80 | -94.5% |
+
+The excerpt was cut without encoding it again. It holds 224 frames, and the program analyses 152 of them:
+
+```text
+ffmpeg -ss 1000 -i <film> -t 6 -map 0:v:0 -c copy <clip>
+valgrind --tool=callgrind --separate-threads=yes \
+  seizurecheck --threads 24 --memory 20GB --rule-set ofcom --no-html <clip>
+```
+
+6643b6bf is the pinned baseline of the speed check. It has no `--no-html`, so its counts include the HTML
+report.
+
+The same excerpt and options, but `--threads 12 --memory 40000MB`, 16 runs of each on 2026-12-26 in the
+order 0.7.0, now, now, 0.7.0. The 12 processors were kept free of other work:
+
+| | 0.7.0 | Now | Now against 0.7.0 |
+| --- | ---: | ---: | ---: |
+| Processor time, median | 7.92 s | 6.79 s | -14.3% |
+| Processor time, lowest and highest | 7.72 to 8.16 s | 6.61 to 7.08 s | |
+| Time, median | 1.23 s | 1.01 s | -17.9% |
+
+After the last frame of a batch, and after each frame analysed alone, `Analyzer::admit_and_count` packs a
+flag of saturated red for each pixel into bits. It did so one flag at a time, and now has
+`pack_bools_into_bits` pack eight at a time. The row counts both functions.
+
+With all six rule sets, the warning's area ended batches only where 9 frames don't tell which leading edges
+count, as at 30 frames per second. It no longer does. In this passage, at 25 frames per second, it never did.
+What takes longer there is [issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030).
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
