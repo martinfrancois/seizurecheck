@@ -1,0 +1,59 @@
+# Throwaway: the JSON reports of several states of the 1.0.0 line on the public footage.
+name: Footage reports
+on:
+  push:
+    branches: [exp/join-footage]
+permissions:
+  contents: read
+jobs:
+  reports:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: main, commit: 8154e4945b643ba042bbf3af962b5b3af105349b }
+          - { name: decoder, commit: 4dda573c13a8c99feb62340d495ae84bc1dd7bc4 }
+          - { name: red-374, commit: 2a802456641059f2ebb667e517e2018e308ada3d }
+          - { name: speed, commit: 42992bacb77c03d58ea644e0d626069cf0cebaa4 }
+          - { name: join, commit: 4d4df7057e92afe1c89297b30d11065026400ea5 }
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check the footage and keep each report
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
+          COMMIT: ${{ matrix.commit }}
+        run: |
+          git checkout -q --detach "$COMMIT"
+          git log --oneline -1
+          mkdir -p "$SEIZURECHECK_FOOTAGE" reports && chmod 777 reports
+          cat > keep.sh <<'SH'
+          #!/usr/bin/env bash
+          name=$(basename "${!#}") previous=""
+          for argument in "$@"; do
+            case $previous in --from | --to | --screen | --distance) name+="_${previous#--}-${argument//[^a-zA-Z0-9]/-}" ;; esac
+            previous=$argument
+          done
+          "${CARGO_TARGET_DIR:-target}/release/seizurecheck" "$@" >"/work/reports/$name.json" 2>"/work/reports/$name.err"
+          code=$?
+          echo "exit $code" >>"/work/reports/$name.err"
+          cat "/work/reports/$name.json"
+          cat "/work/reports/$name.err" >&2
+          exit $code
+          SH
+          chmod 755 keep.sh
+          ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && cargo xtask real-footage --program /work/keep.sh' || echo "differs from the pins, or failed"
+          ls reports | wc -l
+          test "$(ls reports/*.json | wc -l)" -gt 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reports-${{ matrix.name }}
+          path: reports
+          retention-days: 7
