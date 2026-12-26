@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # What the flash stages still hold per pixel, and why
 
+Narrowed by [ADR 0680](0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md): where the
+width of the picture is a multiple of 64, a counting stage keeps bit slices above 26 frames per second and
+does not unpack its ring while frames are analysed in groups.
+
 ## Context and Problem Statement
 
 [Issue 54](https://github.com/martinfrancois/seizurecheck/issues/54) asks that the pattern tests
