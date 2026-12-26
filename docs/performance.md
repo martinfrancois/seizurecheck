@@ -1513,6 +1513,7 @@ same ([ADR 0123](adr/0123-rule-sets-share-a-counting-stage-while-their-runs-are-
 | Gradual red of WCAG and the four broadcast rule sets, single channel | a leg: origin (16 bits), two frames (32 bits each), the channel and one byte of flags | 12, 16 before |
 | Gradual red, red share | two colours (3 times 16 bits each), three frames (32 bits each) and the phase | 28, 22 for 8-bit video |
 | Gradual red, per reading, once it records a transition | the number of the pixel's list of transitions, in a table that pixels with the same list share ([ADR 0570](adr/0570-pixels-that-turned-together-share-one-red-history.md)) | 4 and the table, 56 before, 88 before under NHK/JBA |
+| Gradual red, red share, at a pixel that the unbroken reading follows ([ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md)) | the pixel number, a colour, two frames and a direction; the number of the list again, for every pixel, while the readings differ | 20 at the followed pixels, and 4 |
 | Counting, per stage, once it has seen a transition | 7 ring places and the last transition, 32 bits each, 11 places for NHK/JBA | 32, or 48, 8 more for Ofcom's leading edges, 4 more for ITU-R and Ofcom once a pixel is over the count |
 | Admission, per counting stage | admitted transitions | 1 |
 | Windows of WCAG and the Trace proposal | three integral images, shared | 12 |
