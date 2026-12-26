@@ -100,8 +100,9 @@ times and requires the same verdict each time. `a_theora_header_in_the_packets_i
 
 The four samples of issue 188 are FFmpeg's, not seizurecheck's, and no test runs them. The 60 runs
 under More Information are the record issue 188 allows instead: on one thread each of them gave
-one outcome, the same frame count and the same message. No test covers VVC either: the FFmpeg that
-generates the fixtures cannot encode it, so the measurement under More Information stands for it.
+one outcome, the same frame count and the same message. The VVC fixtures came later
+([ADR 0620](0620-the-pictures-of-a-vvc-stream-are-held-against-the-order-counts-ffmpeg-logs.md)). Their check
+needs the low delay flag, as FFmpeg then logs the order count of a picture in the call that returns it.
 
 ## Pros and Cons of the Options
 

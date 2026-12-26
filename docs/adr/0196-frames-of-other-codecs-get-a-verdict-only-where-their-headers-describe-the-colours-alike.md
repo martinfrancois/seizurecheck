@@ -114,10 +114,10 @@ frame it hands out (`update_context_from_thread` in `ff_thread_receive_frame`,
 frame's tags only through a decoder that keeps them, or through a frame the decoder itself hands
 out after a later header.
 
-Among the decoders seizurecheck has no fixture or footage of, VVC, Dirac, DPX, QOI, DDS and IMM5 can
-give a frame the tags of another picture in the same ways, and so can JPEG-LS, THP and SMV JPEG,
-which FFmpeg decodes with its Motion JPEG decoder and which read the comment alike. The FFmpeg
-that `generate.sh` uses has no encoder that writes such a stream, so they stay in
+Among the decoders seizurecheck has no fixture or footage with changing tags of, VVC, Dirac, DPX, QOI,
+DDS and IMM5 can give a frame the tags of another picture in the same ways, and so can JPEG-LS, THP and
+SMV JPEG, which FFmpeg decodes with its Motion JPEG decoder and which read the comment alike. No encoder
+that `generate.sh` uses writes such a stream, so they stay in
 [issue 178](https://github.com/martinfrancois/seizurecheck/issues/178), with a row on the page of
 what a pass does not cover.
 
