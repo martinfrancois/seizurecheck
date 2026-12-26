@@ -410,8 +410,10 @@ and verify byte-identical reports on a Linux machine:
 
 4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
    outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
-   all-six HTML report is 5.51 GB because it embeds still frames for every failure, and the
-   temporary raw-PNG spill file in the same directory uses roughly 4.1 GB while the command runs):
+   all-six HTML report embeds still frames for every failure and had 5.51 GB up to version 0.7.0,
+   beside a temporary raw-PNG spill file of roughly 4.1 GB in the same directory while the command
+   runs. Since [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md) both are
+   larger, by estimate 5.8 to 6.1 GB and 4.3 to 4.5 GB):
 
    ```sh
    out="$(mktemp -d)"

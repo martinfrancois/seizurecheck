@@ -98,7 +98,18 @@ from *Dominion* at 1080p. Every image was decoded again and had the same pixels.
 | Fast | 0.08 s, 10,345,390 bytes | 0.20 s, 28,583,219 bytes |
 | Fastest | 0.07 s, 12,266,850 bytes | 0.16 s, 35,471,868 bytes |
 
-Pictures of 960 by 540 pixels from *Big Buck Bunny* and *Tears of Steel* grew by 1 to 8%.
+Other pictures, each 960 pixels wide, at the fast level against the default one:
+
+| Picture | Default | Fast |
+| --- | ---: | ---: |
+| *Big Buck Bunny*, 4 frames | 460 to 838 kB | 1.01 to 1.08 times |
+| *Tears of Steel*, 3 frames | 512 to 526 kB | 1.06 to 1.07 times |
+| Even noise on grey | 874 kB | 1.16 times |
+| Test picture with flat areas, 3 frames | 51 to 52 kB | 1.26 to 1.28 times |
+| Mandelbrot set | 297 kB | 1.50 times |
+| A page of small text | 138 kB | 2.00 times |
+| Colour bars | 3 kB | 3.26 times |
+
 [Performance](../performance.md#pictures-of-the-html-report) has the effect on a whole check.
 
 Look at this again when the size of a report becomes a problem for its readers.
