@@ -178,6 +178,53 @@ pub fn pulsing(seed: u64) -> Clip {
     }
 }
 
+/// Stripes of 4 blocks that slide by 2 blocks a frame. The light ones pulse. At their brighter
+/// levels they lie above 160 cd/m² and differ from their neighbours by 15 to 19 cd/m². That is more
+/// than half the least change that is a step, but not a step, so NHK/JBA still follows ITU-R's
+/// detector. At the darker levels all are below 160 cd/m².
+pub fn uneven(seed: u64) -> Clip {
+    const BRIGHTER: [[u8; 2]; 5] = [[219, 226], [219, 228], [222, 230], [225, 234], [228, 235]];
+    const DARKER: [[u8; 2]; 4] = [[196, 200], [201, 204], [205, 205], [211, 211]];
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let rate = random.of(&[24, 25, 30]);
+    let (columns, rows) = random.of(&[(80, 32), (96, 54)]);
+    let grey = vec![[60, 128, 128]; columns * rows];
+    let mut picture = Picture {
+        columns,
+        blocks: grey.clone(),
+    };
+    let mut frames = Vec::new();
+    hold(&mut frames, &picture, rate, 2);
+    let levels = [random.of(&BRIGHTER), random.of(&DARKER)];
+    let pulse = 1 + random.below(5);
+    for index in 0..rate + random.below(rate / 2) {
+        let light = levels[index / pulse % 2];
+        for (at, block) in picture.blocks.iter_mut().enumerate() {
+            let luma = match (at % columns + 2 * index) / 4 % 4 {
+                0 => light[0],
+                2 => light[1],
+                _ => 40,
+            };
+            *block = [luma, 128, 128];
+        }
+        hold(&mut frames, &picture, rate, 1);
+    }
+    picture.blocks = grey;
+    hold(&mut frames, &picture, rate, 2);
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        name: format!(
+            "uneven stripes {seed}: {} by {}, {levels:?} for {pulse} frames each, {rate} fps",
+            2 * columns,
+            2 * rows
+        ),
+        frames,
+    }
+}
+
 /// Both are above 160 cd/m².
 const BRIGHT_STRIPES: [u8; 2] = [218, 235];
 
