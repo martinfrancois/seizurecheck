@@ -35,10 +35,19 @@ const STRETCHES_AT_ONCE: usize = 3;
 /// same time only wait for each other.
 const THREADS_OF_A_STRETCH: usize = 4;
 
-/// How many stretches to count at the same time on `threads` threads with `left` bytes of memory,
-/// when one needs `estimate` bytes at most: at least one, and no more than one when the memory is
-/// not known.
-pub(super) fn stretches_at_once(threads: NonZeroUsize, left: Option<u64>, estimate: u64) -> usize {
+/// How many stretches to count at the same time on `threads` threads each, on a machine with
+/// `processors`, with `left` bytes of memory, when one needs `estimate` bytes at most. At least
+/// one, and no more than one when the memory is not known or when the user keeps processors free
+/// with fewer threads.
+pub(super) fn stretches_at_once(
+    threads: NonZeroUsize,
+    processors: NonZeroUsize,
+    left: Option<u64>,
+    estimate: u64,
+) -> usize {
+    if threads < processors {
+        return 1;
+    }
     let fitting = left.map_or(1, |left| left / estimate.max(1));
     usize::try_from(fitting)
         .unwrap_or(usize::MAX)
@@ -504,13 +513,8 @@ mod tests {
 
     #[test]
     fn as_many_stretches_are_counted_at_once_as_the_memory_and_the_threads_allow() {
-        let at_once = |threads, left| {
-            stretches_at_once(
-                NonZeroUsize::new(threads).expect("some threads"),
-                left,
-                5_000,
-            )
-        };
+        let number = |number| NonZeroUsize::new(number).expect("above 0");
+        let at_once = |threads, left| stretches_at_once(number(threads), number(1), left, 5_000);
         assert_eq!(at_once(24, Some(9_999)), 1);
         assert_eq!(at_once(24, Some(10_000)), 2);
         assert_eq!(at_once(24, Some(u64::MAX)), 3);
@@ -520,6 +524,11 @@ mod tests {
         assert_eq!(at_once(11, Some(u64::MAX)), 2);
         assert_eq!(at_once(7, Some(u64::MAX)), 1);
         assert_eq!(at_once(1, Some(u64::MAX)), 1);
+        // Whoever asks for fewer threads than there are processors keeps the others free.
+        let on_24_processors =
+            |threads| stretches_at_once(number(threads), number(24), Some(u64::MAX), 5_000);
+        assert_eq!(on_24_processors(23), 1);
+        assert_eq!(on_24_processors(24), 3);
     }
 
     #[test]

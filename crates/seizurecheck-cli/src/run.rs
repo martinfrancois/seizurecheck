@@ -1528,7 +1528,9 @@ fn stretches_at_once(check: &Check, info: &VideoInfo, decode_threads: usize) -> 
     let needed = memory::needed_at_most(&planned(check, (width, height), rate)).saturating_add(
         memory::decoder_pictures(&info.codec, width, height, decode_threads),
     );
-    marks::stretches_at_once(check.threads, memory::left(check.most_memory), needed)
+    let processors = thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
+    let left = memory::left(check.most_memory);
+    marks::stretches_at_once(check.threads, processors, left, needed)
 }
 
 /// The threads that decode the main pass: the `offered` ones, or one when the memory is too small for
