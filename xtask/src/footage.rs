@@ -1417,7 +1417,7 @@ pub fn run_seizurecheck(
 ) -> Result<Ran, String> {
     let mut command = Command::new(seizurecheck);
     let threads = std::env::var("ZZ_THREADS").unwrap_or_else(|_| threads.to_string());
-    command.args(["--threads", &threads]);
+    command.args(["--threads", &threads, "--memory", "40000MB"]);
     if needs_the_shared_scan {
         command.arg(COUNT_SHARED_PATTERN_SCANS);
     }

@@ -1,5 +1,5 @@
 """Both programs with 12 threads and the four pattern rule sets, and Ofcom alone, over the public footage."""
-import json, os, subprocess, sys, time
+import json, os, resource, subprocess, sys, time
 folder = sys.argv[1]
 files = sorted((f for f in os.listdir(folder) if f.rsplit(".", 1)[-1] in ("mp4", "mov", "webm", "mkv", "ogv", "gif")),
                key=lambda f: os.path.getsize(os.path.join(folder, f)))
@@ -10,11 +10,11 @@ for name in files:
         got = []
         for program in ("v070", "repaired"):
             start = time.time()
-            run = subprocess.run([f"zz/{program}", "--threads", "12", "--rule-set", sets, "--no-html", "--json", "-",
+            run = subprocess.run([f"zz/{program}", "--threads", "12", "--memory", "40000MB", "--rule-set", sets, "--no-html", "--json", "-",
                                   os.path.join(folder, name)], capture_output=True, text=True)
             lines = sorted({l for l in run.stderr.splitlines() if l.startswith("ZZ")})
             got.append((run.returncode, run.stdout))
-            print(f"{name} {sets.count(',') + 1} {program}: exit {run.returncode}, {time.time() - start:.0f} s", *lines,
+            print(f"{name} {sets.count(',') + 1} {program}: exit {run.returncode}, {time.time() - start:.0f} s, highest peak so far {resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024} MB", *lines,
                   *( [run.stderr[-300:]] if run.returncode not in (0, 1) else []), sep="\n    ", flush=True)
         if got[0] != got[1]:
             different += 1

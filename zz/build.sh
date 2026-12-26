@@ -9,6 +9,7 @@ ci/run bash -c '
   cargo build --release --locked -p seizurecheck-cli
   cp "$CARGO_TARGET_DIR/release/seizurecheck" zz/repaired
   cd v070src
+  export CARGO_TARGET_DIR="$CARGO_TARGET_DIR/v070"
   cargo build --release --locked -p seizurecheck-cli
   cp "$CARGO_TARGET_DIR/release/seizurecheck" ../zz/v070'
 cmp -s zz/repaired zz/v070 && { echo "both programs are the same"; exit 1; }
