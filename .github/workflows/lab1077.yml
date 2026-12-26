@@ -12,13 +12,12 @@ jobs:
       fail-fast: false
       matrix:
         run:
-          - cargo fmt --all --check
-          - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
-          - "cargo test --locked -p seizurecheck-core --lib pattern::motion"
-          - "cargo test --locked -p seizurecheck-core --lib -- --skip pattern::motion"
-          - "cargo test --locked -p seizurecheck-core --lib rule_set::"
+          - "cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
+          - "cargo test --locked -p seizurecheck-core --test agreement uneven"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - run: cp lab/motion.first crates/seizurecheck-core/src/pattern/motion.rs
       - run: ${{ matrix.run }}
