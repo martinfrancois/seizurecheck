@@ -243,7 +243,7 @@ impl Rested {
                 (Rest::Sweep { cell, band, before }, false)
             }
         };
-        // After turns, the stripes beside are large enough to fail by themselves.
+        // After turns, the stripes beside grow large enough to fail by themselves.
         let least = if matches!(how, Rest::Turns(_)) { 27 } else { 9 };
         Self {
             size: (480, 45),
@@ -325,7 +325,8 @@ impl Rested {
                     if turn == away || turn == 2 * away + 1 {
                         parts.clear();
                     } else if turn < away {
-                        parts = vec![(own, beside, far)];
+                        // Small, so that only the end of the clip needs the detailed reading.
+                        parts = vec![(own, beside.min(12), far)];
                     }
                 }
                 Rest::Plain | Rest::Swap(_) | Rest::Turns(_) => {}
