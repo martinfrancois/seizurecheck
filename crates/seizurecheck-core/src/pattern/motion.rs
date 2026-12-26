@@ -3554,7 +3554,7 @@ mod tests {
     const ROWS: usize = Direction::Rows.index();
 
     #[test]
-    fn issue_299_a_larger_shift_must_leave_more_than_half_the_stripe() {
+    fn issue_299_a_larger_shift_needs_a_stripe_of_seven_samples() {
         for samples in [6_u8, 7] {
             let width = 8 * usize::from(samples);
             let row = |shift: u8| {

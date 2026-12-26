@@ -394,6 +394,18 @@ fn issue_1077_a_pan_over_narrow_stripes_of_steady_levels_is_not_a_pulse() {
     }
 }
 
+#[test]
+fn issue_1077_small_differences_between_steady_stripes_do_not_add_up_to_a_pulse() {
+    // Neighbours differ by 5 code values, about 8 cd/m2, so each step of the path is within the
+    // tolerance. The stripe that had the earlier level is still in view.
+    for widths in [[10, 10], [7, 7]] {
+        check_slide(15, 23, widths, false, |_, stripe| {
+            let into = u16::try_from(stripe.rem_euclid(10)).expect("a stripe in the cycle");
+            255 - 5 * into.min(10 - into)
+        });
+    }
+}
+
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
 /// and 20, over columns 50 to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128.
 /// The light stripes are at 195 while `dipped`, about 109 instead of 200 cd/m2.
