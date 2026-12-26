@@ -13,9 +13,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 [ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) shows the last frame of each failure
 in the HTML report. For a pattern failure it came from another reading of the file after the
 analysis. In a two-hour film in 1080p with all six rule sets on 24 threads, that reading took 8.5 s
-and 70 s of processor time
-([#1097](https://github.com/martinfrancois/seizurecheck/issues/1097)). By the JSON report, 18 frames
-only end a pattern failure there. How many frames were read again was not counted. The detailed replay
+and 70 s of processor time, as
+[the issue on this reading](https://github.com/martinfrancois/seizurecheck/issues/1097) records. By
+the JSON report, 18 frames only end a pattern failure there. How many frames were read again was not counted. The detailed replay
 of the patterns decodes and measures the same frames, and hands out the first frame of a pattern
 failure. It lost that one too when the failure was replayed from memory behind a stretch of more than
 128 frames. Where should the last frame come from?
@@ -88,6 +88,8 @@ Both readings after the analysis run at the same time.
 * Bad, because it decodes the same frames again, and more decoders hold more pictures.
 
 ### The second reading as it was
+
+The report fetches each last frame of a pattern failure from the file once the analysis is over.
 
 * Good, because nothing changes in the replay.
 * Bad, because each frame costs a seek and the decoding from the keyframe before it.
