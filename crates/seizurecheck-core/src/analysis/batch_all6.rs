@@ -21,6 +21,12 @@ use super::oldest_frame_compared;
 pub(super) const ALL6_MAX_BATCH_FRAMES: usize = 20;
 const _: () = assert!(ALL6_MAX_BATCH_FRAMES <= crate::flash::counting::LONGEST_SLICED_BATCH);
 
+/// The most frames from the start of the first counting window of a batch to its last frame that
+/// its counts can look back on, in bit slices or in packed runs with their spilled starts.
+const fn longest_span(in_bit_slices: bool) -> u32 {
+    if in_bit_slices { 48 } else { 38 }
+}
+
 /// Static per-video photometry and red-flash lookup tables built once and reused across batches.
 pub(super) struct All6StaticTables {
     classes_8: [[u8; 256]; 2],
@@ -213,7 +219,7 @@ use crate::flash::counting::{
     BandRecordPlan, BandRing, BatchOverSnap, Bounds, FlashArea, Recorded, RunReadings,
     SnapBlockCache, TwinBandBits, TwinDepScratch,
 };
-use crate::flash::counting::{Counter, WindowBandCheck};
+use crate::flash::counting::{Counter, LONGEST_PACKED_WINDOW, WindowBandCheck};
 use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
@@ -293,6 +299,8 @@ pub(super) struct All6BatchPlan {
     need_lazy_over: Vec<[bool; ALL6_MAX_BATCH_FRAMES]>,
     /// Whether every `batch_counts` counter has a valid 39-frame `spill` history for this batch.
     spill_ok: bool,
+    /// Whether the counts of the batch are kept in bit slices.
+    in_bit_slices: bool,
     /// Per `batch_counts` entry, whether intermediate-frame `over` snapshots are resolved lazily
     /// in Phase 2 via `spill` (zero Phase-1 `over_snapshot_tile`).
     lazy_over_bpos: Vec<bool>,
@@ -1147,11 +1155,12 @@ impl Analyzer {
         let all_spill_eligible = batch_counts
             .iter()
             .all(|&ci| self.countings[ci].counter.is_spill_eligible());
-        let max_spill_span = if self.frame.width.is_multiple_of(64) {
-            48
-        } else {
-            38
-        };
+        // Rows of whole blocks always count in bit slices. Others only do once a window is too long
+        // for the packed runs.
+        let mut in_bit_slices = self.frame.width.is_multiple_of(64)
+            || batch_counts
+                .iter()
+                .any(|&ci| self.countings[ci].counter.is_bitsliced());
 
         // Simulate the clock across `0..k_safe` to validate timestamps, lookbacks, and merge intervals.
         let longest_window = batch_counts
@@ -1183,13 +1192,15 @@ impl Analyzer {
                 ) => return None,
             };
             let window_from = sim_clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
+            let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+            let sliced = in_bit_slices || hist_span > LONGEST_PACKED_WINDOW;
             if all_spill_eligible
                 && idx >= 1
-                && number.saturating_sub(frame_plans[0].window_from) > max_spill_span
+                && number.saturating_sub(frame_plans[0].window_from) > longest_span(sliced)
             {
                 break;
             }
-            let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+            in_bit_slices = sliced;
             if !(1..=longest_window).contains(&hist_span) {
                 return None;
             }
@@ -1253,17 +1264,17 @@ impl Analyzer {
         if k_safe == 0 {
             return None;
         }
-        // Bit-sliced 64-slot ring (`width % 64 == 0`) has no `SPILL_BASE = 24` gap and handles
-        // up to `max_spill_span = 48` losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
+        // Bit-sliced 64-slot ring has no `SPILL_BASE = 24` gap and handles a span of up to 48
+        // losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
         let spill_ok = all_spill_eligible
-            && (self.frame.width.is_multiple_of(64)
+            && (in_bit_slices
                 || frame_plans
                     .iter()
                     .all(|fp| fp.window_from == 1 || fp.hist_span >= 24))
             && frame_plans[k_safe - 1]
                 .number
                 .saturating_sub(frame_plans[0].window_from)
-                <= max_spill_span;
+                <= longest_span(in_bit_slices);
         // Without the spill, a pixel's newest start keeps only the starts of its own window, so an
         // earlier frame of the batch cannot read its whole window any more. A tally reads it, so
         // the batch ends with the first frame that can need one. Where that is the next frame, the
@@ -1466,6 +1477,7 @@ impl Analyzer {
             need_over_area,
             need_lazy_over,
             spill_ok,
+            in_bit_slices,
             lazy_over_bpos,
             photo_burst_limit,
             red_is_gradual,
@@ -1488,7 +1500,10 @@ impl Analyzer {
         self.materialize_detection_stand_ins();
         for &ci in &plan.batch_counts {
             let was_bs = self.countings[ci].counter.is_bitsliced();
-            self.countings[ci].enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
+            if plan.in_bit_slices {
+                self.countings[ci]
+                    .enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
+            }
             self.countings[ci].counter.ensure_allocated(&self.bands);
             debug_assert!(
                 !self.countings[ci].counter.is_bitsliced()
@@ -3690,7 +3705,7 @@ fn run_all6_p1_parts(
                                                     &mut tmp_tr,
                                                 );
                                                 if d.any {
-                                                    pack_tr_into_bits(&tmp_tr, rr_slice, rf_slice);
+                                                    pack_directions(&tmp_tr, rr_slice, rf_slice);
                                                 }
                                                 d
                                             }
@@ -3779,7 +3794,7 @@ fn run_all6_p1_parts(
                                                     &mut tmp_tr,
                                                 );
                                                 if any {
-                                                    pack_tr_into_bits(&tmp_tr, rr_slice, rf_slice);
+                                                    pack_directions(&tmp_tr, rr_slice, rf_slice);
                                                 }
                                                 any
                                             }
@@ -7473,8 +7488,12 @@ impl Analyzer {
                 let static_tables = next_static_tables.expect("built for Some(next)");
                 for &ci in &next_plan.batch_counts {
                     let was_bs = self.countings[ci].counter.is_bitsliced();
-                    self.countings[ci]
-                        .enable_or_convert_bitsliced(&self.bands, next_plan.frames[0].window_from);
+                    if next_plan.in_bit_slices {
+                        self.countings[ci].enable_or_convert_bitsliced(
+                            &self.bands,
+                            next_plan.frames[0].window_from,
+                        );
+                    }
                     self.countings[ci].counter.ensure_allocated(&self.bands);
                     debug_assert!(
                         !self.countings[ci].counter.is_bitsliced()
@@ -12526,7 +12545,7 @@ fn unpack_bits_into_bools(src: &[u64], dst: &mut [bool]) {
 
 /// Packs an `Option<Direction>` slice into `(rise, fall)` 64-pixel bitmask words (fallback paths).
 #[inline(never)]
-fn pack_tr_into_bits(tr_slice: &[Option<Direction>], rise: &mut [u64], fall: &mut [u64]) {
+pub(super) fn pack_directions(tr_slice: &[Option<Direction>], rise: &mut [u64], fall: &mut [u64]) {
     for (blk_i, chunk) in tr_slice.chunks(64).enumerate() {
         let mut rw = 0_u64;
         let mut fw = 0_u64;
@@ -13428,6 +13447,48 @@ mod tests {
             }
         }
         assert!(longest > 1, "{longest} frames in the longest batch");
+    }
+
+    /// Flashes and stripes up to the right edge of pictures as wide as upright phone video. A block
+    /// of 64 pixels crosses from one row into the next there, and at two of the widths the last
+    /// block of a band is only half full.
+    #[test]
+    fn flashes_and_stripes_at_the_right_edge_count_the_same_in_batches_at_widths_of_phone_video() {
+        for (width, rate) in [
+            (1080, 30),
+            (720, 30),
+            (406, 30),
+            (1078, 30),
+            (406, 24),
+            (1078, 24),
+        ] {
+            let format = test_format(width, 48);
+            let time_base = TimeBase::new(1, rate).expect("a frame rate");
+            let frames: Vec<Frame> = (0..75)
+                .map(|index: i64| {
+                    let lit = index % 5 < 2;
+                    make_ycbcr_frame(format, index, time_base, |row, col| {
+                        let from_edge = width - 1 - col;
+                        match row {
+                            // More than a quarter of the picture, at first in grey.
+                            0..20 if from_edge < width * 3 / 4 && lit && index < 45 => {
+                                (200, 128, 128)
+                            }
+                            20..28 if from_edge < 90 && lit && index >= 20 => (63, 102, 240),
+                            32..48 if from_edge < width * 2 / 3 && index >= 30 => {
+                                (if col / 4 % 2 == 0 { 30 } else { 220 }, 128, 128)
+                            }
+                            _ => (60, 128, 128),
+                        }
+                    })
+                })
+                .collect();
+            let whole = 0..frames.len();
+            let clip = format!("width {width}, {rate} fps");
+            assert_together_as_alone(format, &frames, std::slice::from_ref(&whole), &clip);
+            let (_, batches) = run_in_ranges(format, &frames, std::slice::from_ref(&whole));
+            assert!(batches[0] > 1, "{clip}: no batch");
+        }
     }
 
     /// 25 frames 1 ms apart leave the window in one step, one second after they came. The frames of
@@ -16160,20 +16221,18 @@ mod tests {
     /// red one longer. The batches give the same areas and times as single frames.
     #[test]
     fn all6_batches_give_the_largest_flash_area_like_single_frames() {
-        // Where the width is no multiple of 64, no batch can hold a frame whose counting window is
-        // longer than 26 frames. So the flashing starts early at 30 frames a second there, and the
-        // first feed ends before such a frame. The flashing is large in the view from frame 16 on,
-        // within that feed.
-        for (width, height, rate, first, fed_first) in [
-            (128_usize, 64_usize, 25, 12_usize, 64_usize),
-            (100, 50, 25, 12, 64),
-            (640, 40, 25, 12, 64),
-            (128, 64, 30, 12, 64),
-            (640, 40, 30, 12, 64),
-            (100, 50, 30, 4, 26),
+        for (width, height, rate) in [
+            (128_usize, 64_usize, 25),
+            (100, 50, 25),
+            (640, 40, 25),
+            (128, 64, 30),
+            (640, 40, 30),
+            (100, 50, 30),
+            (122, 50, 30),
         ] {
             // Batches begin after the first frame with colour, which is that of the first flash.
-            let least = fed_first - first - 1;
+            let first = 12;
+            let least = 64 - first - 1;
             let format = test_format(width, height);
             let time_base = TimeBase::new(1, rate).expect("a frame rate");
             let frames: Vec<Frame> = (0..64_usize)
@@ -16232,21 +16291,19 @@ mod tests {
             )
             .expect("parallel analyzer");
             parallel.set_queue_capacity(64);
-            for part in [0..fed_first, fed_first..frames.len()] {
-                parallel
-                    .feed(|offer| {
-                        for index in part {
-                            let next = frames.get(index + 1).map(Frame::timestamp);
-                            offer(frames[index].clone(), next).expect("frame accepted");
-                        }
-                    })
-                    .expect("feed");
-                let batched = parallel.primary_mut().frames_in_batches;
-                assert!(
-                    batched >= least,
-                    "{batched} frames of {width}x{height} at {rate} in batches"
-                );
-            }
+            parallel
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            let batched = parallel.primary_mut().frames_in_batches;
+            assert!(
+                batched >= least,
+                "{batched} frames of {width}x{height} at {rate} in batches"
+            );
             // A batch of one frame has none before its last, so the count alone says too little.
             assert!(parallel.primary_mut().max_committed_all6_batch > 1);
             for (first, last) in parallel.replay_stretches(None) {
