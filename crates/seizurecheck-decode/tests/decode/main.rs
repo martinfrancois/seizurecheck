@@ -30,6 +30,7 @@ mod field_pictures;
 mod frame_slots;
 mod h264_field_pictures;
 mod h264_order;
+mod hevc_order;
 mod images;
 mod imf;
 mod jpeg2000_whole_chroma;

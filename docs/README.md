@@ -892,6 +892,8 @@ Platform, language and decoding:
 - [ADR 0610](adr/0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): FFmpeg holds
   back as many pictures of an H.264 stream as its level allows where the stream states no number, and a
   stream of which it still drops or misplaces a picture gets no verdict
+- [ADR 0616](adr/0616-an-hevc-stream-whose-pictures-ffmpeg-returns-out-of-order-gets-no-verdict.md): an
+  HEVC stream whose pictures FFmpeg returns in another order than they are shown in gets no verdict
 - [ADR 0484](adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md): where an
   HEVC stream goes on with a new sequence, as at a join of two recordings, the report names how many
   pictures FFmpeg dropped and when

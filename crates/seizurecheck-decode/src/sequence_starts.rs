@@ -174,9 +174,6 @@ impl SequenceStarts {
             if *pictures == 0 {
                 self.awaited.remove(&packet);
             }
-        } else {
-            // FFmpeg returns no frame this late. If it did, its picture was not dropped.
-            self.found(packet);
         }
     }
 
@@ -441,15 +438,5 @@ mod tests {
             starts.returned(packet);
         }
         assert_eq!(starts.dropped().pictures, 1);
-    }
-
-    #[test]
-    fn a_frame_that_comes_back_late_is_not_dropped() {
-        assert_eq!(dropped("SPSP", &[1, 3, 2, 4]), (NONE, NONE));
-        let one = Dropped {
-            pictures: 1,
-            places: 1,
-        };
-        assert_eq!(dropped("SPPSP", &[1, 4, 2, 5]), (one, one));
     }
 }

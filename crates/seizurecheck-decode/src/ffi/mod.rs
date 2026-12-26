@@ -2340,8 +2340,10 @@ impl Source {
                     if let Some(grey_b) = self.awaited_grey_b.take() {
                         self.check_grey_b(&frame, grey_b)?;
                     }
-                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
-                        descriptions.sequence_starts().returned(packet_of(&frame));
+                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule
+                        && let Err(misplaced) = descriptions.returned(packet_of(&frame))
+                    {
+                        return Err(self.not_read(misplaced.to_string()));
                     }
                     let mut picture = self.picture(frame)?;
                     if self.first_picture == FirstPicture::Awaited {
