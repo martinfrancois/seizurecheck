@@ -2048,6 +2048,36 @@ The time was measured earlier the same day on the idle machine, with a trial ver
 pool of its own. It is the median of three runs on the cut of 120 s: 29.0 s before and 28.3 s after
 under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed by 0.2% at most.
 
+### Fine patterns under WCAG at other sizes than 1080p
+
+[ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) leaves transitions in
+fine patterns out of the count. The sides of its block and of its balance box, in pixels, depend on
+the picture's size. The filter that tests 64 columns at a time knew only the 4 and 6 pixels of 1080
+lines. At other sizes one thread wrote the transitions of a frame out pixel by pixel and filtered
+them, one frame after the other. The filter now takes each block of up to 8 pixels and each box of 2
+to 16, so up to 4096 by 2160 pixels under the default viewing condition
+([issue 1020](https://github.com/martinfrancois/seizurecheck/issues/1020)).
+
+Two scenes with all six rule sets, counted with Callgrind for each of 24 threads on 2026-12-26, in
+thousand millions of instructions:
+
+| Scene and threads | 0.7.0 | Now |
+| --- | ---: | ---: |
+| `tears-of-steel-bridge-daylight.mov`, 1280 by 534, all threads | 75.3 to 76.8 | 66.7 to 66.8 |
+| of these, the filter and what counts and maps its result | 8.4 | 0.9 |
+| the most of these steps on one thread | 2.2 to 3.1 | 0.1 |
+| the busiest thread, whatever it did | 5.5 to 9.2 | 3.8 to 5.5 |
+| `big-buck-bunny-fast-cuts-1080p30.mp4`, 1920 by 1080, all threads | 808 | 802 |
+
+The first scene was counted three times with 0.7.0 and four times now, the second once each. The
+threads share out the work differently in each run, so the total of the busiest one varies. The
+difference at 1080p is mostly the search of idle threads for work.
+
+On 8 threads of 8 reserved processors, with the builds in turn and `--memory 20GB`, the median of seven
+runs on the first scene went from 1.35 s to 1.18 s, and its processor time from 8.0 s to 7.2 s. A clip
+of 1280 by 720 pixels, `bird-720p.webm`, took 2.6 s with both. With `--memory 2600MB`, both scenes and
+that clip took as long as before. The reports of both builds are the same.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -2158,6 +2188,15 @@ helper does the job, and before you join two of these, read why they are apart.
   loops with it.
 * **Windows of more than 64 frames in `update_since_block_with_slots`.** The table of ring slots has
   64 entries. Longer windows look each frame up.
+
+### Fine patterns under WCAG
+
+* **The filters on words beside the general filter.** `flash/fine_strip.rs` tests a strip of 48 or 56
+  columns at once. It holds blocks of up to 8 pixels and boxes of up to 16. A stated screen seen from
+  very near can need larger ones, and those go through the general filter, whose cost doesn't grow with
+  the box.
+* **A copy of the test for each common size.** `fine_strip::sized` compiles the same code again with
+  the block and the box as constants. Every other size runs it with the two as values.
 
 ### Red-share certification
 
