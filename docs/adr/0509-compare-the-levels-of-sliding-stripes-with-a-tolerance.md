@@ -182,5 +182,16 @@ The brackets hold what the same stripes give in place.
 Ofcom and ISO count a pulse only where the darker level is below 160 cd/m2, which 44 cd/m2 below
 200 only just reaches. So a slide costs a verdict only for the weakest pulse at CRF 23.
 
-On 31 frames of the street pan of *Tears of Steel*, 1280 by 534 pixels with all six rule sets and
-one thread, the change costs 0.21% more instructions.
+The change costs work only where stripes slide. Instructions of a release build with all six rule
+sets and one thread:
+
+| Clip | Before | With the change |
+| --- | ---: | ---: |
+| Street pan of *Tears of Steel*, 1280 by 534 pixels, 31 frames | 39.70 billion | +0.35% |
+| Recorded walk along a fence, 1920 by 1080 pixels, 60 frames | 184.30 billion | +0.06% |
+| Stripes that slide and pulse, lossless, fail before and after | 122.26 billion | +3.4% |
+| Steady stripes that slide, H.264, pass before and after | 123.74 billion | +14% |
+| Stripes that slide and pulse, H.264, passed before | 156.86 billion | +24% |
+
+The neighbours are compared once per stripe and line. Compared for each pixel, the last clip cost
+128% more.

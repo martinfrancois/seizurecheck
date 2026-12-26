@@ -9,6 +9,7 @@
 //! and stripes as narrow as their soft edges that drift by a fraction of a pixel.
 
 use seizurecheck_core::pattern::PatternKind;
+use seizurecheck_core::rule_set::NHK_JBA_2020;
 use seizurecheck_testgen::{FRAME_RATES, variable_frame_times};
 
 use crate::support::{
@@ -513,6 +514,39 @@ fn issue_1077_a_pan_over_stripes_of_a_fractional_period_does_not_add_up_to_a_pul
             }
             20
         });
+    }
+}
+
+#[test]
+fn issue_1077_a_path_that_starts_beside_the_darkest_stripe_does_not_add_up_to_a_pulse() {
+    // The next stripes agree with the darkest one of the cycle alone, so the path of a pixel can
+    // start there in a frame whose stripes moved by one pixel at one end and two at the other.
+    // From there it moves by at most two a frame. Lengths are in tenths of a pixel. NHK/JBA counts
+    // changes above 160 cd/m2 too and fails this pan with and without the neighbours.
+    let analysis = drawn_columns_analysis_at(
+        1_920,
+        1_080,
+        [1, 24],
+        &(0..40).collect::<Vec<_>>(),
+        |frame| frame,
+        |&frame, x| {
+            let at = 10 * i64::from(x) - 336 * i64::from(frame);
+            if !COLUMNS.contains(&x) {
+                128
+            } else if at.rem_euclid(322) < 189 {
+                let into = at.div_euclid(322).rem_euclid(8);
+                [255, 249, 243, 236, 230][usize::try_from(into.min(8 - into)).expect("a stripe")]
+            } else {
+                20
+            }
+        },
+        &WITH_A_PATTERN_RULE,
+    );
+    for result in &analysis.results {
+        let pattern = result.pattern.as_ref().expect("a pattern check");
+        if result.rule_set.id != NHK_JBA_2020.id {
+            assert_eq!(pattern.failures, [], "{:?}", result.rule_set.id);
+        }
     }
 }
 

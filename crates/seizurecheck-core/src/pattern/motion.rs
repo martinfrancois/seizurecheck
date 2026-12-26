@@ -400,7 +400,7 @@ impl Track {
     /// The track a pixel takes over from `source` in the frame before.
     fn taken(carried: &[Self], source: Source) -> Self {
         let mut track = carried[source.pixel];
-        if source.may_be_another && track.level != NO_LEVEL {
+        if source.may_be_another {
             track.mark_another();
         }
         track
@@ -804,7 +804,12 @@ fn follow(
         return false;
     }
     if track.level == NO_LEVEL || level == NO_LEVEL {
+        // A path that starts while the stripe moves past others starts with the note.
+        let may_be_another = level != NO_LEVEL && track.may_be_another();
         *track = Track::stepped(level, 0, false);
+        if may_be_another {
+            track.mark_another();
+        }
         return false;
     }
     let up = level > track.level;
@@ -3721,11 +3726,17 @@ mod tests {
         assert!(track.may_be_another() && track.step() == 5 && track.up());
         assert!(step_to(&mut track, cd(80), true, 7));
         assert!(!track.may_be_another() && track.step() == 7 && !track.up());
-        // A track without a level, or with an unknown step, takes no note.
+        // A path that starts with such a stripe has the note from its first level on, and one that
+        // gets no level has none.
+        let mut track = Track::taken(&[Track::default()], from(true));
+        assert!(!step_to(&mut track, cd(100), false, 3));
+        assert!(track.may_be_another() && track.level == cd(100) && track.step() == 0);
+        let mut track = Track::taken(&[Track::default()], from(true));
+        assert!(!step_to(&mut track, NO_LEVEL, false, 3));
+        assert_eq!(track, Track::default());
+        // A track with an unknown step takes no note.
         let unknown = Track::stepped(cd(100), super::UNKNOWN_STEP, false);
-        for track in [Track::default(), unknown] {
-            assert_eq!(Track::taken(&[track], from(true)), track);
-        }
+        assert_eq!(Track::taken(&[unknown], from(true)), unknown);
     }
 
     #[test]

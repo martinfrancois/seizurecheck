@@ -80,15 +80,15 @@ jobs:
       matrix:
         run:
           - cargo fmt --all --check
-          - "git checkout a4e6c674 -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
+          - "git checkout 988dd870 -- crates/seizurecheck-core/src && cargo test --locked -p seizurecheck-core --test pattern pulse::issue_1077"
           - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
           - "cargo test --locked -p seizurecheck-core --test pattern pulse::"
           - "cargo test --locked -p seizurecheck-core --lib pattern::motion"
           - "cargo test --locked -p seizurecheck-core --lib -- --skip pattern::motion"
           - cargo test --locked -p seizurecheck-core --test agreement
           - "cargo test --locked -p seizurecheck-core --lib rule_set::"
-          - SEIZURECHECK_SEEDS=791000..791700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_pulsing_stripes
-          - SEIZURECHECK_SEEDS=793000..793700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_stripes
+          - SEIZURECHECK_SEEDS=801000..801700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_pulsing_stripes
+          - SEIZURECHECK_SEEDS=803000..803700 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_stripes
           - "cargo test --locked -p seizurecheck-core --test pattern -- motion:: oscillation:: tile_edges:: other_content:: warnings::"
           - "cargo test --locked -p seizurecheck-core --test pattern -- synthetic:: textured:: lenient_readings:: rule_sets:: shape:: time:: frame_rates:: photometry::"
           - "cargo test --locked -p seizurecheck-core --test pattern -- coarse_stripes:: default_viewing:: diagonal:: distance_range:: fine_dots:: fine_gratings:: support::"
