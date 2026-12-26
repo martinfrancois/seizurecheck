@@ -2043,13 +2043,14 @@ thousand millions of instructions:
 | `big-buck-bunny-fast-cuts-1080p30.mp4`, 1920 by 1080, all threads | 808 | 802 |
 
 The first scene, 193 frames, was counted with `--memory 20GB`, three times with 0.7.0 and four times
-now. The second, 242 frames, was counted once each with `--memory 2600MB`, and its difference is no more
-than runs of one build differ by. The threads share out the work differently in each run, so the total
-of the busiest one varies.
+now. The second, 242 frames, was counted once each with `--memory 2600MB`, so its difference of 0.7% may
+be chance. The threads share out the work differently in each run, so the total of the busiest one
+varies.
 
 Both builds also ran in turn with 8 threads on 8 reserved processors. With `--memory 20GB` the first
 scene took 1.19 to 1.38 s before and 1.09 to 1.25 s now in seven runs each, with medians of 1.35 s and
-1.18 s. A clip of 1280 by 720 pixels, `bird-720p.webm`, took 2.5 to 2.7 s before and 2.4 to 2.8 s now.
+1.18 s. A clip of 1280 by 720 pixels, `bird-720p.webm`, took 2.46 to 2.73 s before and 2.42 to 2.81 s
+now, with medians of 2.56 s and 2.64 s, so it got no faster.
 With `--memory 2600MB` neither these two nor the second scene showed a clear difference. The reports of
 both builds are the same.
 
