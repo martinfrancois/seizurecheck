@@ -3,14 +3,16 @@
 mod support;
 
 use std::fs;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use seizurecheck::report::Failure;
+use seizurecheck::report::{Failure, Sha3Digest};
 use seizurecheck::{
     CheckOptions, Distance, Length, NoVerdict, Progress, RequestedRange, RuleSetId, Screen,
     Verdict, ViewingCondition, check, check_with,
 };
+use sha3::{Digest as _, Sha3_256};
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, fixture, scratch, seizurecheck_as_given, stderr,
     stdout, write_apng,
@@ -287,8 +289,7 @@ impl Progress for Meddler<'_> {
 }
 
 /// Checks a file that gets other bytes at the step `at`, which must blame the change alone.
-fn assert_changed(path: &Path, at: &'static str) {
-    let mut options = CheckOptions::default();
+fn assert_changed(path: &Path, at: &'static str, mut options: CheckOptions) {
     options.pictures = false;
     let meddler = Meddler {
         file: path,
@@ -310,7 +311,27 @@ fn assert_changed(path: &Path, at: &'static str) {
 fn a_file_that_changes_during_the_check_gets_no_verdict() {
     let path = flashing(&scratch("library-changed-file"));
 
-    assert_changed(&path, "finishing analysis");
+    assert_changed(&path, "finishing analysis", CheckOptions::default());
+}
+
+/// Zeros after the last chunk, which no reader of the picture looks at, make the file long enough for
+/// its blocks to be hashed first and its fingerprint to be taken beside the analysis.
+#[test]
+fn a_long_file_that_changes_during_the_check_gets_no_verdict() {
+    let path = flashing(&scratch("library-changed-long-file"));
+    let length = 17 << 20;
+    let file = fs::OpenOptions::new().write(true).open(&path);
+    file.and_then(|file| file.set_len(length)).expect("longer");
+    let mut options = CheckOptions::default();
+    options.threads = NonZeroUsize::new(4).expect("positive");
+    let checked = check(&path, &options).expect("a verdict");
+    let bytes = fs::read(&path).expect("read");
+    let digest = Sha3Digest(Sha3_256::digest(&bytes).into()).to_string();
+    let json = checked.report.to_json();
+    assert!(json.contains(&digest), "{digest} is not in {json}");
+    assert!(json.contains(&length.to_string()), "{json}");
+
+    assert_changed(&path, "finishing analysis", options);
 }
 
 #[test]
@@ -318,7 +339,11 @@ fn a_file_that_changes_before_it_is_refused_is_not_refused() {
     let path = scratch("library-changed-still").join("still.apng");
     write_apng(&path, 20, [Picture::filled(64, 36, GREY)].iter());
 
-    assert_changed(&path, "checking that the file did not change");
+    assert_changed(
+        &path,
+        "checking that the file did not change",
+        CheckOptions::default(),
+    );
 }
 
 #[test]
