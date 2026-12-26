@@ -570,6 +570,9 @@ impl Analyzer {
     pub(super) fn flush_async_pattern_bounds(&mut self) {
         let _ = self.join_async_window(None);
         self.drain_async_pattern_bounds(true);
+        if let Some(pool) = &self.async_pattern {
+            pool.free_large_buffers();
+        }
     }
 
     /// Drains ready asynchronous pattern-bound results (`blocking == false`), or blocks until all

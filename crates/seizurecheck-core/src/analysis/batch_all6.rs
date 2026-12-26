@@ -13037,7 +13037,8 @@ mod tests {
             for seed in 1..=15 {
                 let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
                 assert_together_as_alone(format, &frames, &ranges, &clip);
-                let (_, batches) = run_in_ranges(format, &frames, &[0..40, 40..100]);
+                let whole = [0..40, 40..frames.len()];
+                let (_, batches) = run_in_ranges(format, &frames, &whole);
                 longest = longest.max(batches[1]);
             }
         }

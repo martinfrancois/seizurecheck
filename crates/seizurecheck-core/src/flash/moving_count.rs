@@ -586,8 +586,7 @@ fn add_rows_of_cells(
         brighter.fill(0);
         darker.fill(0);
         for line in rows.chunks(width) {
-            for ((brighter, darker), &transition) in
-                brighter.iter_mut().zip(&mut darker).zip(line)
+            for ((brighter, darker), &transition) in brighter.iter_mut().zip(&mut darker).zip(line)
             {
                 *brighter += u8::from(transition == Some(Direction::Rising));
                 *darker += u8::from(transition == Some(Direction::Falling));
@@ -2190,8 +2189,14 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 33) % limit
         };
-        let sizes: [(usize, usize); 6] =
-            [(64, 32), (132, 52), (192, 64), (270, 90), (1080, 40), (7, 21)];
+        let sizes: [(usize, usize); 6] = [
+            (64, 32),
+            (132, 52),
+            (192, 64),
+            (270, 90),
+            (1080, 40),
+            (7, 21),
+        ];
         for (width, height) in sizes {
             let threads = std::num::NonZeroUsize::new(4).expect("4 threads");
             let alone = crate::bands::Bands::new(width);
