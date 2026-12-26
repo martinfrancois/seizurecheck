@@ -3,7 +3,7 @@
 ## Why
 
 A verdict can rest on an open reading of a standard's text, and step 4 of the
-[four-step procedure](../../../docs/adr/0015-four-step-procedure-for-interpretations.md) asks that
+[four-step procedure](../../../../docs/adr/0015-four-step-procedure-for-interpretations.md) asks that
 the report says where. ADR 0110 left every failure unmarked, because the core listed
 interpretations per rule set and not per failure. Issue 34 asks that each failure says which
 interpretations it rests on, and each rule set whether the video would pass under the lenient

@@ -837,7 +837,7 @@ Under the interpretation in ADR 0281 the pattern check SHALL count a mature pixe
 
 ### Requirement: Stationary full-frame stripes with internal texture
 
-Under ADR 0283 the detector SHALL count held full-frame upright or level stripes of equal width when adjacent luminance ranges alternate at critical contrast. The period, pair count and exposure from the first identical picture SHALL meet the detector's configured limits. The stationary observation SHALL preserve native motion and count overlapping areas only once.
+A held picture of upright or level stripes of equal width over the whole frame SHALL count as a stationary pattern when the luminance ranges of neighbouring stripes differ critically, light and dark in turn. The stripe period, the pairs and the time on screen from the first identical picture SHALL meet the rule set's limits. Changing and flowing patterns in the picture SHALL keep their motion, and an area SHALL count once. This is an interpretation, recorded in ADR 0283.
 
 #### Scenario: Single-pixel grain inside the stripes
 
@@ -848,13 +848,13 @@ Under ADR 0283 the detector SHALL count held full-frame upright or level stripes
 #### Scenario: Interior grain produces an extra critical step
 
 - **WHEN** two neighbouring columns inside a dark stripe are uniformly 0 and 100 and the whole stripe retains its original range
-- **THEN** the detector still measures the 32 ten-pixel stripe pairs
-- **AND** the scan-chains-alone reading removes the stationary failure if the native area stays below the limit
+- **THEN** the failure still has 32 stripe pairs of ten-pixel stripes
+- **AND** the failure disappears under the lenient reading, which counts only stripes whose edges the pattern check follows along scan lines, if their area stays below the limit
 
 #### Scenario: Native pattern pixels already on screen
 
-- **WHEN** a one-code change in a mature stationary pattern begins a new hold
-- **THEN** mature native pixels keep their exposure and do not count toward a short-pattern warning
+- **WHEN** a one-code change begins a new hold at frame 20 of a video at 30 frames per second whose stripes are on screen from its first frame
+- **THEN** the failure keeps its onset at the first frame and its start at frame 14, which ends 0.5 s after it, and the new hold draws no short-pattern warning
 
 #### Scenario: Overlap inside a stripe
 
@@ -871,7 +871,7 @@ Under ADR 0283 the detector SHALL count held full-frame upright or level stripes
 #### Scenario: Other patterns in the same video
 
 - **WHEN** a finer pattern reverses within the stripes or a drift repeats pictures between steps
-- **THEN** the detector retains the native changing and flowing observations
+- **THEN** the changing pattern still fails as changing and the drift still counts as flowing
 
 #### Scenario: Motion stops on a clipped stripe
 
@@ -882,7 +882,7 @@ Under ADR 0283 the detector SHALL count held full-frame upright or level stripes
 
 - **WHEN** a reported frame counts the held full-frame pattern at the stationary limit
 - **THEN** the rule set lists the interpretation and ADR 0283
-- **AND** the failure identifies whether it disappears under scan chains alone, individually and together with the other evaluated readings
+- **AND** the failure says whether it disappears under the lenient reading, alone and together with the other lenient readings seizurecheck evaluates
 
 #### Scenario: The caller changes the rule
 

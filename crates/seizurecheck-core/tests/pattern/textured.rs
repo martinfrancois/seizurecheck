@@ -331,6 +331,7 @@ fn the_stripe_period_must_lie_in_the_band_of_the_frame() {
             &WITH_A_PATTERN_RULE,
             Ending::Unstated,
         );
+        let whole_frame = u64::from(18 * stripe * height);
         for r in a.results {
             assert_eq!(
                 r.interpretations
@@ -338,6 +339,19 @@ fn the_stripe_period_must_lie_in_the_band_of_the_frame() {
                     .any(|i| i.id == "held-textured-stripes"),
                 expected,
                 "{stripe}"
+            );
+            // Out of the band, what fails at one pixel a stripe covers less than the frame.
+            let failures = &r.pattern.as_ref().unwrap().failures;
+            assert_eq!(
+                failures
+                    .iter()
+                    .any(|f| (f.area_pixels, f.pairs) == (whole_frame, 9)),
+                expected,
+                "{stripe}: {failures:?}"
+            );
+            assert!(
+                expected || failures.iter().all(|f| f.area_pixels < whole_frame),
+                "{stripe}: {failures:?}"
             );
         }
     }
@@ -409,6 +423,12 @@ fn a_hold_that_starts_inside_a_native_failure_keeps_the_mature_area() {
                 .all(|w| w.kind != PatternWarningKind::ShortPattern)
         );
         let f = &pattern.failures[0];
+        // On screen from frame 0, so for half a second at the end of frame 14. The hold that starts
+        // at frame 20 starts neither of them again.
+        assert_eq!(
+            (f.onset.frame, f.start.frame, f.end.frame, f.area_pixels),
+            (0, 14, 21, 180 * 360)
+        );
         assert_eq!(rule.rests_on(f.lenient).count(), 0);
         assert!(!f.lenient.removed_together);
     }
@@ -442,7 +462,14 @@ fn a_new_hold_keeps_native_exposure_at_the_lower_pair_threshold() {
     );
     let pattern = analysis.results[0].pattern.as_ref().unwrap();
     assert_eq!(pattern.failures.len(), 1);
-    assert_eq!(pattern.failures[0].pairs, 32);
+    let f = &pattern.failures[0];
+    assert_eq!(f.pairs, 32);
+    // On screen from frame 0, so for half a second at the end of frame 14, before the hold that
+    // starts at frame 20.
+    assert_eq!(
+        (f.onset.frame, f.start.frame, f.end.frame, f.area_pixels),
+        (0, 14, 21, 640 * 120)
+    );
     assert!(
         pattern
             .warnings

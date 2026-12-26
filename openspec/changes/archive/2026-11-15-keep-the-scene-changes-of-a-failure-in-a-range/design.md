@@ -7,7 +7,7 @@ scene change, asks whether the count is over the limit, and hands a failure for 
 rule set's spans. The failure's area was the frame's own scene change, or 0 for a frame without
 one, and a span keeps the largest area of its frames. A time range reads a margin before the range
 and passes only the range's frames through the gate
-([ADR 0157](../../../docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)),
+([ADR 0157](../../../../docs/adr/0157-a-pixels-last-direction-expires-after-the-counting-window.md)),
 so the margin's scene changes never reached the span.
 
 ## Goals and non-goals

@@ -4,7 +4,7 @@
 
 The HTML report shows a warning's area the way it shows a failure's: "100% of the frame (the
 limit is 25%; more than 25% fails)". Under a warning that reads as a failure, though a warning
-changes no verdict ([ADR 0007](../../../docs/adr/0007-definite-verdict-per-standard-and-version.md)).
+changes no verdict ([ADR 0007](../../../../docs/adr/0007-definite-verdict-per-standard-and-version.md)).
 For extended flashing it also misnames the area. A frame is near the limit when its pixels with
 four or more runs in the last second cover more than the area limit (`CONTEXT.md`), and the area
 shown is the share of the frame near the limit, not an area that broke a limit.

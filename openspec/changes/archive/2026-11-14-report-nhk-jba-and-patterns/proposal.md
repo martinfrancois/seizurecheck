@@ -5,7 +5,7 @@
 The analysis core judges six rule sets and regular patterns under four of them, and the command
 shows less. It does not offer the NHK/JBA guideline, because the report has no place for the
 limits of its relaxed tier, its scene changes or the warning for a pass through the tier
-([ADR 0088](../../../docs/adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md)).
+([ADR 0088](../../../../docs/adr/0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md)).
 And it ends a run with exit code 2 when the pattern check finds a failure or a warning, because
 the mapping does not fill the pattern kinds the report already has. Both are safe and of little
 use: a striped video gets no verdict, and nobody can check a file against the NHK/JBA guideline

@@ -55,7 +55,8 @@ interpretation, recorded in ADR 0432 and ADR 0436.
 The decoder SHALL yield the frames of the stream one at a time, in the order they are shown, as
 frames the analysis core accepts. Every frame SHALL have the frame format reported for the file.
 The code values of a picture of that size SHALL be the ones the decoder produced: no colour
-conversion, no scaling and no change of bit depth.
+conversion, no scaling and no change of bit depth. Only a picture with opacity gets other code
+values, by the requirement "Transparent pixels on a backdrop" (ADR 0076).
 
 #### Scenario: A lossless file
 
@@ -84,7 +85,8 @@ conversion, no scaling and no change of bit depth.
 
 - **WHEN** a ProRes stream tagged BT.709 goes on with pictures tagged BT.601
 - **THEN** three frames are yielded and then an error that says the colour tags change from
-  BT.709 to BT.601
+  "primaries bt709, transfer function bt709, matrix bt709, range narrow" to
+  "primaries smpte170m, transfer function smpte170m, matrix smpte170m, range narrow"
 
 ### Requirement: Pixel formats a frame can hold
 
@@ -605,11 +607,12 @@ the last symbol of each tile and ends the decoding with an error where they are 
 
 ### Requirement: A frame number an H.264 stream skips
 
-The decoder SHALL follow H.264 frame numbers with the decoding library's parameter sets. It
-SHALL reject a non-IDR picture whose number is neither that of the last frame others depend on
-nor its successor. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice
-without readable sets SHALL clear the count without reporting a gap. Active number-property
-changes SHALL restart the count under ADR 0265.
+The decoder SHALL follow H.264 frame numbers with parameter sets it reads itself. Damaged or
+odd sets can read otherwise than in the decoding library (ADRs 0085, 0258 and 0317). It SHALL
+reject a non-IDR picture whose number is neither that of the last frame others depend on nor the
+next. Numbers 0 and 1 and sequences permitting gaps SHALL NOT be reported. A slice without
+readable sets SHALL clear the count and report no gap. Changed active number properties SHALL
+restart the count (ADR 0265).
 
 #### Scenario: A frame missing from an MP4 file
 
