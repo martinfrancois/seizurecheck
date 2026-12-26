@@ -9,6 +9,8 @@ W=$1; case $W in
  lint) lint;;
  lint-map) lint; $T --lib -- flash::map; res map $?;;
  lib) $T --lib -- flash::; res lib $?;;
+ apart) $T --lib -- bands pattern_async; res apart $?;;
+ core-lib) $T --lib; res core-lib $?;;
  flash) $T --test flash; res flash $?;;
  agreement) $T --test agreement; res agreement $?;;
  fault-both-started) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true))/';;
