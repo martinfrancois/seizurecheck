@@ -631,6 +631,13 @@ impl PatternDetector {
     }
 
     pub(crate) fn history_settled_before(&self, deadline: u32) -> bool {
+        if let Some(trial) = self.trial.as_ref() {
+            eprintln!(
+                "ZZ SETTLED {} on {:?}",
+                trial.settled.is_some_and(|k| k < deadline),
+                std::thread::current().id()
+            );
+        }
         self.trial
             .as_ref()
             .is_none_or(|trial| trial.settled.is_some_and(|k| k < deadline))

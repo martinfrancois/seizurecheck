@@ -33,6 +33,8 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                     }
                     let clip = clip(seed);
                     let compared = ways::compare(&clip.frames, &clip.ranges);
+                    let kind = clip.name.split("how: ").nth(1).unwrap_or("").split(['(', ',', ' ']).next();
+                    println!("CLIP {seed} {kind:?} {:?} differences {}", compared.fails, compared.differences.len());
                     for (sum, &fail) in fails.lock().expect("fails").iter_mut().zip(&compared.fails)
                     {
                         *sum += u32::from(fail);

@@ -192,7 +192,9 @@ pub enum Rest {
         band: usize,
         before: usize,
     },
-    /// The stripes and others beside them take turns, each away for this many frames at a time.
+    /// The stripes and others beside them take turns of this many frames, with an empty frame
+    /// between the turns. That empties every part of the picture for long enough that a second
+    /// reading may start late.
     Turns(usize),
 }
 
@@ -241,6 +243,8 @@ impl Rested {
                 (Rest::Sweep { cell, band, before }, false)
             }
         };
+        // After turns, the stripes beside are large enough to fail by themselves.
+        let least = if matches!(how, Rest::Turns(_)) { 27 } else { 9 };
         Self {
             size: (480, 45),
             rate,
@@ -248,7 +252,7 @@ impl Rested {
             bar: 5 + random.below(5),
             slow: 1 + random.below(3),
             alone: 270 + random.below(40),
-            shares: [18 + random.below(7), 9 + random.below(8)],
+            shares: [18 + random.below(7), least + random.below(8)],
             moving: 20 + random.below(rate),
             rest: 400 + random.below(rate),
             how,
@@ -317,12 +321,11 @@ impl Rested {
                         .map(|first| (cell, height, first));
                 }
                 Rest::Turns(away) if left >= self.rate => {
-                    // Both show for 3 frames between the turns.
-                    let turn = left % (2 * (away + 3));
-                    if turn < away {
+                    let turn = left % (2 * (away + 1));
+                    if turn == away || turn == 2 * away + 1 {
+                        parts.clear();
+                    } else if turn < away {
                         parts = vec![(own, beside, far)];
-                    } else if !(away + 3..2 * away + 3).contains(&turn) {
-                        parts.push((own, beside, far));
                     }
                 }
                 Rest::Plain | Rest::Swap(_) | Rest::Turns(_) => {}
