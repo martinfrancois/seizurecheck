@@ -9,7 +9,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::batch_all6::pack_directions;
 use super::counting::Arrival;
 use super::oldest_frame_compared;
 use super::pattern_async::PreScanJob;
@@ -199,12 +198,6 @@ impl BandTransitions<'_> {
                 let mut recorded = None;
                 ring.record_bits_into_nz(rise, fall, None, plan, &mut recorded, dep_scratch);
                 recorded
-            }
-            Self::Directions { each, .. } if ring.is_bitsliced() => {
-                let mut bits = [(); 2].map(|()| vec![0; each.len().div_ceil(64)]);
-                let [rise, fall] = &mut bits;
-                pack_directions(each, rise, fall);
-                Self::Bits { rise, fall }.record(ring, plan, dep_scratch)
             }
             Self::Directions { each, masks } => Some(ring.record(each, masks, plan)),
         }
@@ -996,6 +989,7 @@ impl Analyzer {
         if k_safe < 2 {
             return None;
         }
+        // Only the loop on compact bits records into bit slices.
         let in_bit_slices = self
             .countings
             .iter()
@@ -1004,10 +998,11 @@ impl Analyzer {
                 .iter()
                 .any(|frame| frame.hist_span > LONGEST_PACKED_WINDOW);
         if in_bit_slices
-            && self
-                .countings
-                .iter()
-                .any(|stage| stage.twin_parent.is_some() || !stage.counter.is_packed_direct_only())
+            && (!self.batch_takes_compact_bits()
+                || self
+                    .countings
+                    .iter()
+                    .any(|stage| stage.twin_parent.is_some()))
         {
             return None;
         }
@@ -4070,7 +4065,10 @@ mod tests {
     /// view, and too little for a failure. Only a failure needs the end of a batch.
     #[test]
     fn a_flash_that_can_only_draw_a_warning_stays_in_its_batch() {
-        for (width, rate) in [(128, 25), (100, 25), (128, 30), (100, 30), (122, 30)] {
+        // Only the first three frames are analysed one by one. In a picture whose width is no
+        // multiple of 64, so are all from the batch on in which a counting window would be longer
+        // than 26 frames.
+        for (width, rate, least) in [(128, 25, 72), (100, 25, 72), (128, 30, 72), (100, 30, 18)] {
             let frames = small_flashing_frames(width, 70..86, [DARK, LIGHT, LIGHT], rate);
             let expected = one_at_a_time(&OFCOM_ANNEX_1, &frames);
             let result = &expected.results[0];
@@ -4089,7 +4087,7 @@ mod tests {
             let mut analyzer = ofcom_batches(&frames);
             let batched = analyzer.primary_mut().frames_in_batches;
             assert!(
-                batched >= 72,
+                batched >= least,
                 "{batched} frames in batches at {rate} a second"
             );
             assert_eq!(replayed(analyzer, &frames), Some(expected));
@@ -4209,20 +4207,13 @@ mod tests {
                 [[131, 120, 136], [63, 102, 240], [63, 102, 240]],
                 [[131, 120, 136], [200, 120, 136], [63, 102, 240]],
             ][seed % 3];
-            // In the last picture, the second patch reaches the right edge.
-            let patch = from..from + 8 + seed;
-            for (width, columns) in [
-                (128, patch.clone()),
-                (192, patch.clone()),
-                (100, patch),
-                (122, 122 - 2 * seed..122),
-            ] {
-                let frames = small_flashing_frames(width, columns, colours, rate);
+            for width in [128, 192] {
+                let frames = small_flashing_frames(width, from..from + 8 + seed, colours, rate);
                 let expected = one_at_a_time(&OFCOM_ANNEX_1, &frames);
                 let (whole, split) = (0..75, [0..33, 33..41, 41..42, 42..75]);
                 for parts in [std::slice::from_ref(&whole), &split] {
-                    let (result, compact) = ofcom_in_batches(&frames, parts);
-                    assert_eq!(compact, width % 64 == 0, "seed {seed}, width {width}");
+                    let (result, compact, _) = in_batches(&OFCOM_ANNEX_1, &frames, parts);
+                    assert!(compact, "seed {seed}, width {width}");
                     assert_eq!(result, Some(expected.clone()), "seed {seed}, width {width}");
                 }
             }

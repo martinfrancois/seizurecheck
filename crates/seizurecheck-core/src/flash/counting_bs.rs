@@ -1128,8 +1128,7 @@ struct RowPixels {
 struct BoxTally<'a> {
     rising: &'a [u64],
     falling: &'a [u64],
-    /// The bits from one row to the next in `rising` and `falling`.
-    row_stride: usize,
+    words_per_row: usize,
     first_row: usize,
     side: usize,
     columns: usize,
@@ -1144,7 +1143,6 @@ struct BoxTally<'a> {
 impl<'a> BoxTally<'a> {
     fn new(
         (boxes, rising, falling): (Boxes, &'a [u64], &'a [u64]),
-        row_stride: usize,
         width: usize,
         first_row: usize,
         rows: usize,
@@ -1154,7 +1152,7 @@ impl<'a> BoxTally<'a> {
         Self {
             rising,
             falling,
-            row_stride,
+            words_per_row: width.div_ceil(RING_BLOCK),
             first_row,
             side,
             columns: boxes.columns(),
@@ -1168,7 +1166,7 @@ impl<'a> BoxTally<'a> {
     /// Counts the transitions of the pixels `over`, whose first one stands at `col` of `row`.
     #[inline]
     fn add(&mut self, over: u64, col: usize, row: usize) {
-        let first = row * self.row_stride + col;
+        let first = row * self.words_per_row * RING_BLOCK + col;
         let transitions = [self.rising, self.falling].map(|bits| lanes_from(bits, first) & over);
         if transitions == [0, 0] {
             return;
@@ -1242,11 +1240,9 @@ struct OverSums<'a> {
 }
 
 impl<'a> OverSums<'a> {
-    /// `row_stride` is the number of bits from one row to the next in the transitions of `boxes`.
     /// `need_since` says for a tier whether the start of its flashes is wanted.
     fn new(
         boxes: Option<(Boxes, &'a [u64], &'a [u64])>,
-        row_stride: usize,
         width: usize,
         first_row: usize,
         rows: usize,
@@ -1254,7 +1250,7 @@ impl<'a> OverSums<'a> {
     ) -> Self {
         Self {
             first_row,
-            boxes: boxes.map(|boxes| BoxTally::new(boxes, row_stride, width, first_row, rows)),
+            boxes: boxes.map(|boxes| BoxTally::new(boxes, width, first_row, rows)),
             has_tier: need_since.is_some(),
             area: FlashArea::default(),
             fast: FlashArea::default(),
@@ -4214,9 +4210,7 @@ impl BitSlicedBand {
             BandAtFrame::new(band, parent_walker, need_slots, target_frame, target_wf)
         });
         let need_since = tier.map(|(_, _, need_since)| need_since);
-        // The transitions of each row begin with a word of their own.
-        let row_stride = width.next_multiple_of(RING_BLOCK);
-        let mut sums = OverSums::new(boxes_arg, row_stride, width, first_row, rows, need_since);
+        let mut sums = OverSums::new(boxes_arg, width, first_row, rows, need_since);
 
         let mut add_block = |from: &BandAtFrame<'_>, blk: usize, at: RowPixels| {
             let Some((cnt, over)) = from.over(blk, thresh) else {
@@ -4356,26 +4350,16 @@ impl BitSlicedBand {
         mut write_cache: Option<&mut [SnapBlockCache]>,
         read_cache: Option<(&[SnapBlockCache], Option<u32>)>,
     ) -> Option<BatchOverSnap> {
+        debug_assert!(width.is_multiple_of(RING_BLOCK));
+        let blocks_per_row = width / RING_BLOCK;
         let thresh = place + 1;
         let need_since = tier.map(|(_, _, _, need_since)| need_since);
-        // The transitions lie as the pixels of the tile do, one row right behind the other.
-        let mut sums = OverSums::new(boxes_arg, width, width, first_row, rows, need_since);
+        let mut sums = OverSums::new(boxes_arg, width, first_row, rows, need_since);
 
         for row in 0..rows {
-            // A block crosses into the next row when the width is no multiple of 64.
-            let mut next_col = 0;
-            while next_col < width {
-                let col = next_col;
-                let first = row * width + col;
-                let (t_blk, shift) = (first / RING_BLOCK, first % RING_BLOCK);
-                let span = (RING_BLOCK - shift).min(width - col);
-                next_col += span;
-                let at = RowPixels {
-                    pixels: (!0 >> (RING_BLOCK - span)) << shift,
-                    shift,
-                    col,
-                    row,
-                };
+            let row_tile_blk = row * blocks_per_row;
+            for bx in 0..blocks_per_row {
+                let t_blk = row_tile_blk + bx;
                 let blk = blk0 + t_blk;
                 let is_attached =
                     parent.is_some_and(|(_, det)| (det[blk >> 6] >> (blk & 63)) & 1 == 0);
@@ -4488,12 +4472,12 @@ impl BitSlicedBand {
                         }
                         (active, wo, e_ok, ewo_ok, Some(cnt), paused_opt)
                     };
-                // The cache holds whole blocks, the sums take the pixels of this row.
-                let [active, wo, e_ok, ewo_ok] =
-                    [active, wo, e_ok, ewo_ok].map(|lanes| lanes & at.pixels);
-                if active == 0 {
-                    continue;
-                }
+                let at = RowPixels {
+                    pixels: !0,
+                    shift: 0,
+                    col: bx * RING_BLOCK,
+                    row,
+                };
                 sums.add_over(at, active, wo, edge_frames.map(|_| (e_ok, ewo_ok)));
                 let Some((fast_place, strong, now_f, _)) = tier else {
                     continue;

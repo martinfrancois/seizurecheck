@@ -1573,12 +1573,12 @@ impl Counter {
             || (self.direct == 1
                 && self.hist_valid
                 && self.spill_valid
-                && (self.ring == 7 || self.ring == 11))
+                && (self.ring == 7 || self.ring == 11)
+                && usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK)))
     }
 
-    /// Enables bit-sliced 64-pixel `u64` storage (`BitSlicedBand`) in compact `direct == 1` mode,
-    /// converting an existing `direct == 1` `heads` allocation losslessly. The blocks follow the
-    /// pixels of a band from row to row, so only the last block of a band can be partly empty.
+    /// Enables bit-sliced 64-pixel `u64` storage (`BitSlicedBand`) in compact `direct == 1` mode
+    /// on 64-pixel-aligned frames, converting an existing `direct == 1` `heads` allocation losslessly.
     ///
     /// `window_from` is the window of the next frame this counter records. Runs before it leave
     /// the count first. A still stretch records nothing, so the histogram can hold runs that are
@@ -1597,6 +1597,7 @@ impl Counter {
             || !self.hist_valid
             || !self.spill_valid
             || (self.ring != 7 && self.ring != 11)
+            || !usize::try_from(self.width).is_ok_and(|w| w.is_multiple_of(RING_BLOCK))
         {
             return;
         }
