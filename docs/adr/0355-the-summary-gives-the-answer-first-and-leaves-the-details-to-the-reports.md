@@ -17,6 +17,9 @@ Narrowed by [ADR 0453](0453-the-verdict-names-the-stricter-side-every-failure-re
 fail whose every failure rests on the stricter side of a point the text is silent on names that
 reading on its row, the one finding of the lenient readings the summary gives.
 
+Narrowed by [ADR 0431](0431-the-default-pattern-band-reaches-from-3-to-9-picture-heights.md):
+patterns are seen from 3 to 9 picture heights by default, and the summary says so.
+
 ## Context and Problem Statement
 
 The summary on standard output had grown with each record that added a sentence to it. On the
@@ -122,7 +125,7 @@ set those values, so they explain a verdict but give the user nothing to change.
 
 ### Confirmation
 
-`the_summary_of_a_pass_starts_with_the_counts_and_fits_one_screen` and
+`the_summary_of_a_pass_starts_with_the_answer_and_fits_one_screen` and
 `the_summary_of_a_fail_names_each_failure_under_its_rule_set` in
 `crates/seizurecheck-cli/tests/reports.rs` pin the whole summary of a pass and of a fail, the line
 count and the rows at 110 columns.
@@ -130,7 +133,7 @@ count and the rows at 110 columns.
 count on the verdict line, the earliest failure, the line on the rest and that the JSON report
 keeps all four; `a_rule_set_that_fails_once_shows_that_failure_and_nothing_more` and
 `without_an_html_report_the_rest_of_the_failures_are_one_option_away` check the limit itself and
-the line without an HTML report. `the_first_line_counts_passes_and_fails_and_gives_the_exit_code`
+the line without an HTML report. `the_first_line_gives_the_answer_and_the_exit_code`
 pins the first line, and the tests in `findings.rs` check that the lenient readings and the
 interpretation words are in the reports and not in the summary.
 

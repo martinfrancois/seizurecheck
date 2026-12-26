@@ -84,7 +84,8 @@ flashes between the two fields as not checked.
 
 ### Confirmation
 
-* `an_interlaced_file_fails_a_flash_between_its_fields_without_an_option`,
+* `an_interlaced_ffv1_tff_avi_fails_a_flash_between_its_fields_without_an_option` and the tests beside
+  it for other formats and field orders,
   `each_failure_of_an_interlaced_file_names_the_measurement_that_found_it`,
   `a_progressive_file_is_measured_once_and_names_no_measurement`,
   `the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet`

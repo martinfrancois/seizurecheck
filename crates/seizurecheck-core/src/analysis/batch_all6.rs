@@ -12415,7 +12415,7 @@ mod tests {
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::{RULE_SETS, RuleSet, RuleSetId};
+    use crate::rule_set::{RULE_SETS, RuleSet, RuleSetId, WCAG_2_3_1};
     use crate::viewing_condition::ViewingCondition;
     use seizurecheck_testgen::workload;
     use std::num::NonZeroUsize;
@@ -13017,6 +13017,49 @@ mod tests {
                 );
             }
             assert_eq!(batched, direct, "{reds} reds");
+        }
+    }
+
+    #[test]
+    fn a_part_near_the_limit_at_some_frames_only_is_in_the_extended_flashing_warning() {
+        // At 15 fps the upper half changes at every third frame for 10 s. The lowest quarter
+        // changes four times within 15 frames and then not for two seconds, again and again, at
+        // the frames of the upper half or one or two frames after them.
+        let format = test_format(128, 64);
+        let time_base = TimeBase::new(1, 15).expect("15 fps");
+        for first in 1..=3 {
+            let frames: Vec<Frame> = (0..150)
+                .map(|n: i64| {
+                    let since = n - first;
+                    let in_round = (since.rem_euclid(42) / 3).min(3) + 1;
+                    let changes = [n / 3, since.div_euclid(42) * 4 + in_round];
+                    make_ycbcr_frame(format, n, time_base, |row, _| {
+                        let so_far = match row {
+                            0..32 => changes[0],
+                            48.. => changes[1],
+                            _ => 0,
+                        };
+                        (if so_far % 2 == 0 { 40 } else { 200 }, 128, 128)
+                    })
+                })
+                .collect();
+            let clip = format!("lowest quarter from frame {first}");
+            let analysis = assert_together_as_alone(format, &frames, &[0..2, 2..150], &clip);
+            let itu_r = analysis.result(RuleSetId::ItuRBt1702).expect("ITU-R");
+            let warnings: Vec<_> = itu_r
+                .warnings
+                .iter()
+                .filter(|warning| warning.kind == super::super::WarningKind::ExtendedFlashing)
+                .map(|warning| {
+                    (
+                        warning.area_pixels,
+                        warning.bounds.top,
+                        warning.bounds.bottom,
+                    )
+                })
+                .collect();
+            // Three quarters of the frame, down to its last row.
+            assert_eq!(warnings, [(128 * 48, 0, 64)], "{clip}");
         }
     }
 
@@ -14578,8 +14621,18 @@ mod tests {
     fn all6_wcag_counts_three_pixel_stripes_at_the_size_shown() {
         // The same scale as 1280 by 720 on the default display gives a three-pixel
         // block and a four-pixel balance box. Every stripe contains a full block.
-        let format = test_format(256, 176);
         let viewing = ViewingCondition::shown_at(384, 264).expect("size shown");
+        three_pixel_stripes_fail(test_format(256, 176), viewing, 252);
+    }
+
+    #[test]
+    fn all6_wcag_counts_three_pixel_stripes_at_720p_by_default() {
+        three_pixel_stripes_fail(test_format(1280, 720), ViewingCondition::Default, 1278);
+    }
+
+    /// Stripes three pixels wide over the first `columns` columns swap light and dark from frame
+    /// 3 on. WCAG must fail them, alike on one thread, on four and without the other rule sets.
+    fn three_pixel_stripes_fail(format: FrameFormat, viewing: ViewingCondition, columns: usize) {
         let time_base = TimeBase::new(1, 25).expect("25 fps");
         // The first clip fails for luminance alone. In the second the dark
         // stripes are saturated red, so both kinds of flash fail.
@@ -14588,14 +14641,14 @@ mod tests {
                 .map(|pts| {
                     make_ycbcr_frame(format, pts, time_base, |_, col| {
                         let swap = pts >= 3 && pts % 2 == 1;
-                        let bright = col < 252 && (col % 6 < 3) != swap;
+                        let bright = col < columns && (col % 6 < 3) != swap;
                         (if bright { high } else { low }, cb, cr)
                     })
                 })
                 .collect();
-            let analyse = |threads| {
+            let analyse = |rule_sets: &[RuleSet], threads| {
                 let mut analyzer = ParallelAnalyzer::new(
-                    &RULE_SETS,
+                    rule_sets,
                     viewing,
                     format,
                     NonZeroUsize::new(threads).expect("thread count"),
@@ -14612,7 +14665,7 @@ mod tests {
                         }
                     })
                     .expect("feed");
-                if threads == 4 {
+                if threads == 4 && rule_sets.len() > 1 {
                     assert!(analyzer.primary_mut().max_committed_all6_batch > 1);
                 }
                 analyzer.replay_recent(None, |_, _| {});
@@ -14623,8 +14676,9 @@ mod tests {
                 }
                 analyzer.finish(None).expect("finish").expect("resolved")
             };
-            let serial = analyse(1);
-            let parallel = analyse(4);
+            let serial = analyse(&RULE_SETS, 1);
+            let parallel = analyse(&RULE_SETS, 4);
+            let alone = analyse(&[WCAG_2_3_1], 4);
             let expected = serial.result(RuleSetId::Wcag2_3_1).expect("WCAG");
             let actual = parallel.result(RuleSetId::Wcag2_3_1).expect("WCAG");
             assert_eq!(expected.verdict, Verdict::Fail);
@@ -14632,6 +14686,7 @@ mod tests {
             assert_eq!(expected.transition_counts[0].start.pts, 3);
             assert_eq!(actual.verdict, expected.verdict);
             assert_eq!(actual, expected);
+            assert_eq!(alone.result(RuleSetId::Wcag2_3_1).expect("WCAG"), expected);
         }
     }
 

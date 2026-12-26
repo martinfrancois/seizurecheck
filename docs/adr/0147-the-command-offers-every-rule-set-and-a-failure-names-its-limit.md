@@ -11,6 +11,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0472](0472-extended-flashing-counts-small-areas-over-the-count-limit.md): the area
 of an extended-flashing warning can be within the area limit it is given against.
 
+Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): a
+run that can't analyse the file or write its report ends with code 3, unless the reason is what the
+file holds.
+
+Narrowed by [ADR 0523](0523-an-identifier-of-a-rule-set-names-the-document-and-the-rule.md): the
+option that selects rule sets is `--rule-set`.
+
 ## Context and Problem Statement
 
 [ADR 0088](0088-the-command-offers-a-rule-set-once-the-report-can-show-its-results.md) kept the

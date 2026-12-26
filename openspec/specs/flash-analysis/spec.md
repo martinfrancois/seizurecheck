@@ -125,6 +125,14 @@ thread counts.
 - **THEN** WCAG 2.3.1 reports a luminance flash failure with one thread and with four
 - **AND** the first count starts at frame 3 in both analyses
 
+#### Scenario: Three-pixel stripes at 720p and the default viewing condition
+
+- **WHEN** a 1280 by 720 video has such stripes over columns 0 through 1277, which swap from frame 3
+  on, and is analysed at the default viewing condition
+- **THEN** WCAG 2.3.1 reports a luminance flash failure with one thread, with four and when it is
+  analysed alone
+- **AND** the first count starts at frame 3 in all three analyses
+
 ### Requirement: Rule sets with equal limits share their work
 
 The core MUST share photometry by model and detection by model, threshold, transition reading
@@ -325,7 +333,7 @@ the preceding frame, so timing starts at the first changed frame (ADRs 0194 and 
 
 - **WHEN** a video at 10 frames per second changes between black and white seven times within
   one second
-- **THEN** every change is a transition and the three rule sets fail
+- **THEN** every change is a transition, and every rule set without a relaxed tier fails
 
 #### Scenario: A rise over two frames at 10 frames per second
 
@@ -338,7 +346,7 @@ the preceding frame, so timing starts at the first changed frame (ADRs 0194 and 
 - **WHEN** a video shows one picture for two seconds and then changes between black and white
   seven times, 100 ms apart
 - **THEN** the change that ends the still picture is the first of seven transitions within one
-  second, and the three rule sets fail
+  second, and every rule set without a relaxed tier fails
 
 #### Scenario: A small dip inside a rise
 
@@ -457,12 +465,19 @@ The analysis core SHALL refuse a format of 2^32 pixels or more for a rule set th
 windows. It SHALL refuse a frame whose format differs from the analysis's, whose time base
 differs from the first frame's, or whose timestamp is not after the one before. A refused frame
 SHALL change nothing, and its message SHALL count the frames from 1. A video without frames SHALL
-get no verdict. Every transfer function has a photometric model, so no content is refused for it.
+get no verdict. It SHALL refuse content in cinema-white P3 primaries with HLG (ADR 0278).
 
 #### Scenario: PQ content
 
-- **WHEN** an analysis is set up for content with the PQ or the HLG transfer function
+- **WHEN** an analysis is set up for content with the PQ transfer function, or with HLG in primaries
+  other than cinema-white P3
 - **THEN** it is set up, and every selected rule set gets a verdict
+
+#### Scenario: HLG content in cinema-white P3 primaries
+
+- **WHEN** an analysis is set up for content in cinema-white P3 primaries with the HLG transfer
+  function
+- **THEN** it is refused with an error that names the two, because no display model exists for them
 
 #### Scenario: A timestamp that does not rise
 
@@ -677,9 +692,13 @@ recorded in ADR 0048.
 
 #### Scenario: Transitions in one direction only
 
-- **WHEN** a pixel repeats (25, 134, 134), the red primary and (204, 78, 78), so that every
-  change into red is a red transition and no change out of red is one
-- **THEN** the transitions form one run and the rule sets pass
+- **WHEN** the frames of a video at 30 frames per second repeat (25, 134, 134), the red primary and two
+  frames of (204, 78, 78), so that (25, 134, 134) comes back 66.7 ms after the first frame that shows
+  a change from the red
+- **THEN** only the changes into red are transitions under the Trace Center 2024 proposal, they form
+  one run, and the proposal passes
+- **AND** ITU-R BT.1702-3, Ofcom, ISO 9241-391, NHK/JBA and WCAG 2.3.1 also count the changes out of
+  red, between turning points of the red share, and fail
 
 #### Scenario: A luminance area and a red area in step
 
@@ -849,8 +868,8 @@ correction. Incomplete analysis SHALL NOT count as a complete pass.
 
 Each rule set SHALL hold one critical difference for SDR content and one for PQ and HLG content.
 The analysis core SHALL detect the luminance transitions of PQ and HLG content with the second
-one, and of sRGB content, SDR video and content that states a display gamma of 2.2 or 2.8 with the
-first.
+one, and of sRGB content, SDR video, content that states a display gamma of 2.2 or 2.8 and a PNG
+that states a gamma with the first.
 
 #### Scenario: The same luminances as SDR and as HDR content
 

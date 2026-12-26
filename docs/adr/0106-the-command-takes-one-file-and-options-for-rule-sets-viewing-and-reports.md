@@ -82,7 +82,7 @@ core", because it is the only option that parses with a maintained library and s
 
 `crates/seizurecheck-cli/tests/cli.rs`: `help_with_a_file_checks_nothing`,
 `version_flag_with_a_file_checks_nothing`, `an_unknown_rule_set_lists_the_known_identifiers`,
-`a_viewing_condition_needs_both_options_with_whole_numbers_above_zero`, and in
+`a_screen_needs_a_distance_and_a_distance_a_screen`, and in
 `crates/seizurecheck-cli/tests/reports.rs` `every_rule_set_is_reported_in_seizurecheck_s_order_once`.
 
 ## Pros and Cons of the Options

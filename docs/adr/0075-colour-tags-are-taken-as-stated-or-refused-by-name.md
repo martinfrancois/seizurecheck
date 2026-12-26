@@ -43,7 +43,11 @@ television curves; the gamma 2.8 of code 5 stays among them.
 
 Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
 a PNG whose frames carry no transfer tag is not filled in as sRGB when its `gAMA` chunk states a
-gamma; it gets no verdict.
+gamma; it got no verdict until ADR 0441.
+
+Narrowed by [ADR 0441](0441-a-png-that-states-a-gamma-is-measured-with-that-exponent-and-on-the-srgb-curve.md):
+a PNG whose `gAMA` chunk states a gamma is measured with that power and on the sRGB curve,
+and also with FFmpeg's display gamma and on a television where FFmpeg's tag names one.
 
 Narrowed by [ADR 0440](0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
 a file whose container states another value for a colour property than the frames are measured

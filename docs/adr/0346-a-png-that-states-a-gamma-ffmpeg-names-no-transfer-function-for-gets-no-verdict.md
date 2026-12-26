@@ -175,18 +175,18 @@ file can flash between two greys that only the other group of viewers sees as a 
 
 ### Confirmation
 
-`a_png_that_states_a_gamma_ffmpeg_gives_no_transfer_tag_gets_no_verdict` in
+Since ADR 0441 the files of issue 511 are measured in place of refused, so their tests have other
+names: `a_png_that_states_a_gamma_ffmpeg_names_no_transfer_function_for_fails_at_that_exponent` in
 `crates/seizurecheck-cli/tests/reports.rs` runs the command on the file of issue 511, with and
 without a `cHRM` chunk and after a `PLTE` chunk, on a file with 50,994 and a `cHRM` chunk, and
 on the twins without the chunk and with 45,455.
-`a_gama_value_beside_the_ranges_ffmpeg_has_a_code_for_gets_no_verdict` holds the last value
-inside and the first outside each end of the four ranges. The tests beside them hold the value
+`a_gama_value_is_measured_unless_ffmpeg_names_an_unsupported_transfer_function_for_it` holds the last
+value inside and the first outside each end of the four ranges. The tests beside them hold the value
 0, the chunks that come before `gAMA`, a `cICP` chunk without a transfer function, two `gAMA`
 chunks and a chunk of another length. The unit tests of
 `crates/seizurecheck-decode/src/png.rs` hold where a chunk counts. In
 `crates/seizurecheck-decode/tests/decode/refusals.rs` the fixtures named
-`unproven-gama-of-1-over-1.8`, `unproven-two-gama-chunks` and
-`unproven-gama-chunk-of-five-bytes` are refused, and three `damaged-` fixtures hold that a
+`unproven-two-gama-chunks` and `unproven-gama-chunk-of-five-bytes` are refused, and three `damaged-` fixtures hold that a
 profile that is no zlib stream, and a wrong check value of an `iCCP` or a `gAMA` chunk, are
 damage. `unproven-colour-chunk-after-the-picture-data.mkv` is refused in `colour_descriptions.rs`
 beside it, and `apng-gama-of-zero.apng` has the pinned digest of the same file without the

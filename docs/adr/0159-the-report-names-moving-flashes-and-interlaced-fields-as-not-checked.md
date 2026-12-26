@@ -101,9 +101,10 @@ the decoder already says which files those are.
 `every_report_names_flashes_on_a_moving_object_as_not_checked` and
 `a_report_of_interlaced_frames_also_names_flashes_between_their_fields` in
 `crates/seizurecheck-core/tests/flash/analyzer.rs` pin the list.
-`the_patch_fails_where_it_stands_still` and
-`the_patch_passes_when_it_moves_its_width_in_ten_frames` in
-`crates/seizurecheck-core/tests/flash/moving_flashes.rs` hold the measured case.
+`a_patch_that_flashes_fails_where_it_stands_still` and
+`a_patch_that_flashes_fails_when_it_moves_its_width_in_ten_frames` in
+`crates/seizurecheck-core/tests/flash/moving_flashes.rs` hold the measured case. The second one passed
+until ADR 0465.
 `an_interlaced_file_names_flashes_between_its_fields_as_not_checked` in
 `crates/seizurecheck-cli/tests/reports.rs` runs the command on `mpeg2-interlaced-tff.ts`, and
 `a_file_has_interlaced_frames_when_a_frame_or_the_stream_s_parameters_say_so` in

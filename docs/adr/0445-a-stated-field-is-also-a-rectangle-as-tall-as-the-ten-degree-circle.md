@@ -89,8 +89,8 @@ windows next to the rule set's own.
 * Bad, because a stated run measures WCAG in two windows and the Trace proposal in three, so the
   window searches of those rule sets run two and three times. The fused batch path, which plans for
   one window a rule set, declines a stated run with extra windows. Measured with the release
-  program and `--standard wcag-2-3-1,trace-2024` on two 1920 by 1080 clips at 30 frames per
-  second, a stated run (`--screen 509x286mm --distance 711mm`) took 19% longer than a default run
+  program and `--standard wcag-2-3-1,trace-2024`, now `--rule-set wcag-2-3-1,trace`, on
+  two 1920 by 1080 clips at 30 frames per second, a stated run (`--screen 509x286mm --distance 711mm`) took 19% longer than a default run
   of the same revision on the 1423 frames of `Arm-Stroboscope_RaumZeitPiraten.mp4` (10.2 s against
   8.6 s), where before this change it took 3.5% longer (7.8 s against 7.5 s). Its peak memory
   grew from 0.98 GB to 1.28 GB, and on the 242 frames of `big-buck-bunny-fast-cuts-1080p30.mp4`

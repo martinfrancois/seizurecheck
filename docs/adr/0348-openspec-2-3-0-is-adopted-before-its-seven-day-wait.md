@@ -74,8 +74,9 @@ advisory makes them a security fix.
 
 ### Confirmation
 
-`mise.toml` pins `"npm:@fission-ai/openspec" = "2.3.0"`, `ci/run openspec --version` prints
-`2.3.0`, and `ci/check.sh` passes `openspec validate --all --strict --no-interactive`.
+When this was adopted, `mise.toml` pinned `"npm:@fission-ai/openspec" = "2.3.0"` and
+`ci/run openspec --version` printed `2.3.0`. Renovate has raised the pin since then,
+and `ci/check.sh` passes `openspec validate --all --strict --no-interactive`.
 
 ## Pros and Cons of the Options
 

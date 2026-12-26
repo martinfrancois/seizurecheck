@@ -44,7 +44,8 @@ and change rarely: 1.5 MB, and no commit since 2026-09-09 (checked 2026-11-13).
 The copy is `crates/seizurecheck-testgen/vendor/pse-test-media/`, with Trace's paths kept so the
 relative paths inside the definitions resolve unchanged. It holds `LICENSE`, `video_config.json`,
 every definition and list, and the masks and patterns the definitions name: 725 files, byte for
-byte the ones at commit `ef78542aad496827f25064f57aaf13d6a741ba75`.
+byte the ones at commit `ef78542aad496827f25064f57aaf13d6a741ba75`. The copy follows Trace's changes,
+and the README beside it names its commit of today.
 `crates/seizurecheck-testgen/vendor/update-pse-test-media.sh` makes the copy from a clone, and
 `crates/seizurecheck-testgen/vendor/README.md` says how to update it. `NOTICE` names the copy and its
 licence, and the crate's licence is `Apache-2.0 AND BSD-3-Clause`, so `deny.toml` allows
