@@ -278,6 +278,9 @@ pub(super) struct CountingStage {
     /// The buffers the admission rule works in, the stage's own so that the
     /// stages admit and count a frame at the same time.
     scratch: Scratch,
+    /// The frames whose fine patterns were looked for pixel by pixel.
+    #[cfg(test)]
+    pub(super) frames_filtered_by_pixel: usize,
     /// Adds up where the admitted transitions lie, on one stage of each
     /// detection and admission rule, when the analysis maps the flashes.
     pub(super) tally: Option<Tally>,
@@ -411,6 +414,10 @@ impl CountingStage {
                     *dropped |= dropped_any;
                     self.admitted_from_detection = !dropped_any;
                 } else if found.any {
+                    #[cfg(test)]
+                    {
+                        self.frames_filtered_by_pixel += 1;
+                    }
                     let (dropped_any, kept_same) = filter.admit_fast(
                         found.of_pixels,
                         found.band_any,
@@ -1467,6 +1474,8 @@ impl Analyzer {
             twin_detached: Vec::new(),
             twin_band_synced: Vec::new(),
             scratch: Scratch::default(),
+            #[cfg(test)]
+            frames_filtered_by_pixel: 0,
             tally: None,
         });
         self.refresh_countings_for_cache();
@@ -2518,6 +2527,10 @@ impl Analyzer {
                         } else {
                             unpack_into(packed, None, unpack_scratch);
                             let stage = &mut self.countings[ci];
+                            #[cfg(test)]
+                            {
+                                stage.frames_filtered_by_pixel += 1;
+                            }
                             let (dropped_any, kept_same) = filter.admit_fast(
                                 unpack_scratch,
                                 None,
@@ -2608,10 +2621,7 @@ impl Analyzer {
                                 arrival,
                                 has_transitions: true,
                             });
-                        } else if filter.supports_word_filter()
-                            && crate::bands::BAND_ROWS == 16
-                            && width.is_multiple_of(64)
-                        {
+                        } else if filter.supports_word_filter() && crate::bands::BAND_ROWS == 16 {
                             let num_bands = height.div_ceil(crate::bands::BAND_ROWS);
                             let band_pixels = width * crate::bands::BAND_ROWS;
                             let mut packed_red: Vec<Option<PackedBandBits>> = vec![None; num_bands];
@@ -2681,6 +2691,10 @@ impl Analyzer {
                                 unpack_scratch[px] = Some(dir);
                             }
                             let stage = &mut self.countings[ci];
+                            #[cfg(test)]
+                            {
+                                stage.frames_filtered_by_pixel += 1;
+                            }
                             let (dropped_any, kept_same) = filter.admit_fast(
                                 unpack_scratch,
                                 None,
