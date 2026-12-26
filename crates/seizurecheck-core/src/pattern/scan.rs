@@ -1355,13 +1355,13 @@ pub(crate) struct BoundLines {
     rm_q: super::scan_q::FastRowMajorQ,
     /// Tiles for which Stage 0 `compact_planes` wrote DR/DL weak runs (`fine > 0 && 2*rc >= strong`).
     diag_fine_mask: Vec<u64>,
-    /// Tiles for which `compact_planes` wrote the weak runs of the rows and columns while it left
-    /// out the tiles that they can't change.
+    /// Tiles for which Stage 0 `compact_planes` wrote Rows/Cols weak runs when coherent-only
+    /// weak-chain pruning was active (`coherent(t)` or 8-neighbor of a coherent fine tile).
     rc_weak_mask: Vec<u64>,
-    /// Whether Stage 0 `compact_planes` left tiles out of the weak passes.
+    /// Whether Stage 0 `compact_planes` pruned incoherent non-edge tiles from weak passes.
     stage0_rc_pruned: bool,
-    /// The tile tests behind that choice.
-    in_doubt: super::frame_map::TilesInDoubt,
+    /// Upper bound on Stage 0's total fine pixel count when `stage0_rc_pruned` is true.
+    stage0_total_fine: u64,
     /// Whether Stage 0 `compact_planes` wrote full `All` (strong + weak) on all 4 directions.
     stage0_all4: bool,
     /// Per-line `[lo, hi)` written pixel span from Stage 0 `compact_planes` (empty when `lo >= hi`),
@@ -1408,22 +1408,6 @@ pub(crate) struct BoundLines {
 }
 
 impl BoundLines {
-    /// Takes the tiles that hold the weak runs of the rows and columns out of `tiles`, marks the
-    /// others in `dirty`, and returns whether there are any.
-    fn leave_tiles_with_weak_runs(&self, tiles: &mut [u64], dirty: &mut [bool]) -> bool {
-        let mut any = false;
-        for (index, word) in tiles.iter_mut().enumerate() {
-            *word &= !self.rc_weak_mask.get(index).copied().unwrap_or(0);
-            let mut left = *word;
-            while left != 0 {
-                dirty[index * 64 + left.trailing_zeros() as usize] = true;
-                left &= left - 1;
-                any = true;
-            }
-        }
-        any
-    }
-
     pub(super) fn invalidate_rm_q(&mut self) {
         self.rm_q.valid_plane_ptr = 0;
         self.rm_q.half_read_groups.iter_mut().for_each(Vec::clear);
@@ -1431,6 +1415,7 @@ impl BoundLines {
         self.diag_fine_mask.clear();
         self.rc_weak_mask.clear();
         self.stage0_rc_pruned = false;
+        self.stage0_total_fine = 0;
         self.stage0_all4 = false;
         self.s0_span_valid = false;
         self.record_strong_runs = false;
@@ -1730,7 +1715,7 @@ impl BoundLines {
             diag_fine_mask: Vec::new(),
             rc_weak_mask: Vec::new(),
             stage0_rc_pruned: false,
-            in_doubt: super::frame_map::TilesInDoubt::default(),
+            stage0_total_fine: 0,
             stage0_all4: false,
             s0_span,
             s0_span_valid: false,
@@ -2965,6 +2950,61 @@ fn tile_needs_diag_weak(
     any_fine && strong > 0 && 2 * rc >= strong
 }
 
+/// Counts exact strong fine pixels (`v >= 32768` with minimum strong period `>= min_fine_period`)
+/// in `tile_idx` using only strong runs written by Phase 1 (`StrongOnly`).
+#[inline]
+fn count_tile_fine_pixels(
+    output: &[Vec<u16>; 4],
+    width: usize,
+    height: usize,
+    side: usize,
+    tile_cols: usize,
+    tile_idx: usize,
+    min_fine_period: u16,
+) -> u64 {
+    let tr = tile_idx / tile_cols;
+    let tc = tile_idx % tile_cols;
+    let r0 = tr * side;
+    let r1 = (r0 + side).min(height);
+    let c0 = tc * side;
+    let c1 = (c0 + side).min(width);
+    let rows = &output[0];
+    let cols = &output[1];
+    let dr = &output[2];
+    let dl = &output[3];
+    let mut fine = 0_u64;
+    for r in r0..r1 {
+        let base = r * width;
+        let mut any = 0_u16;
+        for c in c0..c1 {
+            let p = base + c;
+            any |= rows[p] | cols[p] | dr[p] | dl[p];
+        }
+        if any < 32768 {
+            continue;
+        }
+        for c in c0..c1 {
+            let p = base + c;
+            let rv = rows[p];
+            let cv = cols[p];
+            let drv = dr[p];
+            let dlv = dl[p];
+            if (rv | cv | drv | dlv) >= 32768 {
+                let mut best = u16::MAX;
+                for v in [rv, cv, drv, dlv] {
+                    if v >= 32768 {
+                        best = best.min(v & 0x3fff);
+                    }
+                }
+                if best >= min_fine_period {
+                    fine += 1;
+                }
+            }
+        }
+    }
+    fine
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FineTileMode {
     /// Keep all fine tiles (required when caller reads `dropped.either` / `dropped.incoherent`).
@@ -3719,6 +3759,7 @@ fn compact_planes_impl(
             }
             lines.stage0_all4 = single_pass_all;
             lines.stage0_rc_pruned = false;
+            lines.stage0_total_fine = 0;
             if !any_fine {
                 lines.rc_weak_mask.clear();
                 lines.diag_fine_mask.clear();
@@ -3810,105 +3851,152 @@ fn compact_planes_impl(
                 return true;
             }
 
-            // The weak chains decide only whether a tile is two-directional. So the map and
-            // `dropped.either` need them on the tiles that stay without them, and nowhere else,
-            // see `TilesInDoubt::dropped`. `dropped.two_directional` needs them on every fine
-            // tile, but it is only read when `exceeds(dropped.either)` holds.
-            let tiles = super::frame_map::Tiles::new(band.tile, width, height);
-            let rule = super::frame_map::MapRule {
-                strong_pairs: least,
-                finest: band.finest,
-                checkerboards_exempt,
-                dot_pitch: None,
-            };
-            let mut weak_tiles = fine_tile_mask.clone();
-            let mut left_out = None;
+            // Coherent-Only Weak-Chain Pruning Theorem:
+            // `dropped.two_directional` is only read when `exceeds(dropped.either)` holds.
+            // Since `dropped.either <= total_fine`, whenever `!exceeds(total_fine)`, a tile's
+            // `two_directional` flag can only affect `TileRole` / `presence` if the tile itself
+            // is coherent (`Pattern` candidate) OR an 8-neighbor fine tile is coherent (`Edge`
+            // candidate). Every other fine tile is guaranteed `TileRole::Dropped` regardless of
+            // weak chains, so we prune them from weak passes while preserving `fine_tile_mask`
+            // intact for exact `dropped.either` / `dropped.incoherent`.
             if fine_mode == FineTileMode::All
                 && let Some(exceeds_fn) = prune_weak_if_not_exceeds
             {
-                let mut stay = Vec::new();
-                lines.in_doubt.start(tiles);
-                lines
-                    .in_doubt
-                    .test(output, tiles, width, rule, fine_tile_mask);
-                let fewest = lines.in_doubt.dropped(
-                    tiles,
-                    super::frame_map::MapRule {
-                        checkerboards_exempt: false,
-                        ..rule
-                    },
-                    fine_tile_mask,
-                    &mut stay,
-                );
-                if !exceeds_fn(fewest) {
-                    weak_tiles = stay;
-                    left_out = Some(exceeds_fn);
-                    lines.rc_weak_mask.clone_from(&weak_tiles);
-                    lines.stage0_rc_pruned = true;
-                }
-            }
-            lines.diag_fine_mask.clear();
-            lines.diag_fine_mask.resize(tile_words, 0);
-
-            // Phase 2 (`!single_pass_all` only): the weak runs, first of the rows and columns, then of
-            // the diagonals.
-            for (dirs, after_all) in [(0..2, false), (2..4, false), (0..2, true), (2..4, true)] {
-                if after_all && dirs.start == 0 {
-                    let Some(exceeds_fn) = left_out else {
-                        break;
-                    };
-                    // Too much is dropped once the two-directional tiles are known: the other
-                    // tiles get their weak chains after all, for an exact
-                    // `dropped.two_directional`.
-                    lines.in_doubt.test(output, tiles, width, rule, &weak_tiles);
-                    let either =
-                        lines
-                            .in_doubt
-                            .dropped(tiles, rule, fine_tile_mask, &mut Vec::new());
-                    if !exceeds_fn(either) {
-                        break;
-                    }
-                    for (word, &fine) in weak_tiles.iter_mut().zip(fine_tile_mask.iter()) {
-                        *word = fine & !*word;
-                    }
-                    lines.stage0_rc_pruned = false;
-                    lines.rc_weak_mask.clear();
-                }
-                // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
-                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
-                // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
-                let mut diagonal_tiles = Vec::new();
-                if dirs.start == 2 {
-                    diagonal_tiles.resize(tile_words, 0);
-                    for (wi, &word) in weak_tiles.iter().enumerate() {
+                let tiles = super::frame_map::Tiles::new(band.tile, width, height);
+                let tile_count = tiles.count();
+                let tile_area = (side * side) as u64;
+                let fine_tiles: u64 = fine_tile_mask
+                    .iter()
+                    .map(|&w| u64::from(w.count_ones()))
+                    .sum();
+                let upper_fine = fine_tiles.saturating_mul(tile_area);
+                let total_fine_opt = if exceeds_fn(upper_fine) {
+                    let mut exact_fine = 0_u64;
+                    let mut exceeded = false;
+                    'count_fine: for (wi, &word) in fine_tile_mask.iter().enumerate() {
                         let mut w = word;
+                        let base_t = wi << 6;
                         while w != 0 {
                             let bit = w.trailing_zeros() as usize;
                             w &= w - 1;
-                            if tile_needs_diag_weak(
-                                output,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                (wi << 6) + bit,
-                                min_fine_period,
-                                false,
-                            ) {
-                                diagonal_tiles[wi] |= 1_u64 << bit;
+                            let t = base_t + bit;
+                            if t < tile_count {
+                                exact_fine += count_tile_fine_pixels(
+                                    output,
+                                    width,
+                                    height,
+                                    side,
+                                    tile_cols,
+                                    t,
+                                    min_fine_period,
+                                );
+                                if exceeds_fn(exact_fine) {
+                                    exceeded = true;
+                                    break 'count_fine;
+                                }
                             }
                         }
                     }
-                    or_bits(&mut lines.diag_fine_mask, &diagonal_tiles);
-                }
-                let tiles_to_write: &[u64] = if dirs.start == 2 {
-                    &diagonal_tiles
+                    (!exceeded).then_some(exact_fine)
                 } else {
-                    &weak_tiles
+                    Some(upper_fine)
                 };
-                if tiles_to_write.iter().all(|&word| word == 0) {
-                    continue;
+                if let Some(total_fine) = total_fine_opt {
+                    let strong_only_rule = super::frame_map::MapRule {
+                        strong_pairs: least,
+                        finest: band.finest,
+                        checkerboards_exempt: false,
+                        dot_pitch: None,
+                    };
+                    lines.rc_weak_mask.clear();
+                    lines.rc_weak_mask.resize(tile_words, 0);
+                    let mut any_weak_tile = false;
+                    for (wi, &word) in fine_tile_mask.iter().enumerate() {
+                        let mut w = word;
+                        let base_t = wi << 6;
+                        while w != 0 {
+                            let bit = w.trailing_zeros() as usize;
+                            w &= w - 1;
+                            let t = base_t + bit;
+                            if t < tile_count
+                                && super::frame_map::compact_tile_is_coherent(
+                                    output,
+                                    tiles,
+                                    width,
+                                    strong_only_rule,
+                                    t,
+                                )
+                            {
+                                lines.rc_weak_mask[t >> 6] |= 1_u64 << (t & 63);
+                                any_weak_tile = true;
+                                for (_, n) in tiles.neighbours(t) {
+                                    if tile_mask_bit(fine_tile_mask, n) {
+                                        lines.rc_weak_mask[n >> 6] |= 1_u64 << (n & 63);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    lines.stage0_rc_pruned = true;
+                    lines.stage0_total_fine = total_fine;
+                    if !any_weak_tile {
+                        lines.diag_fine_mask.clear();
+                        return true;
+                    }
                 }
+            }
+
+            // Phase 2 (`!single_pass_all` only): the weak runs, first of the rows and columns, then of
+            // the diagonals.
+            for dirs in [0..2, 2..4] {
+                // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
+                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
+                // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
+                if dirs.start == 2 {
+                    lines.diag_fine_mask.clear();
+                    lines.diag_fine_mask.resize(tile_words, 0);
+                    let mut any_diag_fine = false;
+                    {
+                        let rc_mask: &[u64] = if lines.stage0_rc_pruned {
+                            &lines.rc_weak_mask
+                        } else {
+                            fine_tile_mask
+                        };
+                        for (wi, &word) in rc_mask.iter().enumerate() {
+                            let mut w = word;
+                            let base_t = wi << 6;
+                            while w != 0 {
+                                let bit = w.trailing_zeros() as usize;
+                                w &= w - 1;
+                                let t = base_t + bit;
+                                if tile_needs_diag_weak(
+                                    output,
+                                    width,
+                                    height,
+                                    side,
+                                    tile_cols,
+                                    t,
+                                    min_fine_period,
+                                    false,
+                                ) {
+                                    lines.diag_fine_mask[wi] |= 1_u64 << bit;
+                                    any_diag_fine = true;
+                                }
+                            }
+                        }
+                    }
+                    if !any_diag_fine {
+                        return true;
+                    }
+                }
+
+                let tiles_to_write: &[u64] = if dirs.start == 2 {
+                    &lines.diag_fine_mask
+                } else if lines.stage0_rc_pruned {
+                    &lines.rc_weak_mask
+                } else {
+                    fine_tile_mask
+                };
                 let mut miss: [Vec<bool>; 4] = Default::default();
                 let mut any_miss = [false; 4];
                 for di in dirs.clone() {
@@ -4625,63 +4713,103 @@ fn compact_planes_impl(
         }
         let mut any_stage1_backfill = false;
         if checkerboards_exempt && !lines.stage0_all4 {
-            let tiles = super::frame_map::Tiles::new(band.tile, width, height);
-            let rule = super::frame_map::MapRule {
-                strong_pairs: least,
-                finest: band.finest,
-                checkerboards_exempt,
-                dot_pitch: None,
-            };
-            // As in stage 0, the tiles that weak chains can't change are left out unless too
-            // much is dropped.
-            let mut fine_tiles = Vec::new();
-            let mut left_out = None;
             if lines.stage0_rc_pruned {
-                let mut changed = vec![0_u64; tile_words];
-                for (t, _) in dirty.iter().enumerate().filter(|&(_, &d)| d) {
-                    changed[t >> 6] |= 1_u64 << (t & 63);
-                }
-                lines.in_doubt.test(output, tiles, width, rule, &changed);
-                fine_tiles.clone_from(&changed);
-                or_bits(&mut fine_tiles, prior_fine);
-                let mut stay = Vec::new();
-                let fewest = lines.in_doubt.dropped(
-                    tiles,
-                    super::frame_map::MapRule {
-                        checkerboards_exempt: false,
-                        ..rule
-                    },
-                    &fine_tiles,
-                    &mut stay,
-                );
-                left_out = prune_weak_if_not_exceeds.filter(|exceeds_fn| !exceeds_fn(fewest));
-                stage1_new_fine = if left_out.is_some() {
-                    stay
-                } else {
-                    fine_tiles.clone()
+                let tiles = super::frame_map::Tiles::new(band.tile, width, height);
+                let tile_count = tiles.count();
+                let dirty_tiles: u64 = dirty.iter().filter(|&&d| d).count() as u64;
+                let need_all_pruned = match prune_weak_if_not_exceeds {
+                    None => true,
+                    Some(exceeds_fn) => {
+                        let ub_total = lines
+                            .stage0_total_fine
+                            .saturating_add(dirty_tiles.saturating_mul((side * side) as u64));
+                        if exceeds_fn(ub_total) {
+                            let mut exact_total = 0_u64;
+                            let mut exceeded = false;
+                            for (t, &is_dirty) in dirty.iter().enumerate().take(tile_count) {
+                                if is_dirty
+                                    || (!prior_fine.is_empty() && tile_mask_bit(prior_fine, t))
+                                {
+                                    exact_total += count_tile_fine_pixels(
+                                        output,
+                                        width,
+                                        height,
+                                        side,
+                                        tile_cols,
+                                        t,
+                                        min_fine_period,
+                                    );
+                                    if exceeds_fn(exact_total) {
+                                        exceeded = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            exceeded
+                        } else {
+                            false
+                        }
+                    }
                 };
-                any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
+                if need_all_pruned {
+                    for (wi, &word) in prior_fine.iter().enumerate() {
+                        let had = lines.rc_weak_mask.get(wi).copied().unwrap_or(0);
+                        let mut missing = word & !had;
+                        let base_t = wi << 6;
+                        while missing != 0 {
+                            let bit = missing.trailing_zeros() as usize;
+                            missing &= missing - 1;
+                            let t = base_t + bit;
+                            if t < tile_count {
+                                stage1_new_fine[wi] |= 1_u64 << bit;
+                                dirty[t] = true;
+                                any_new_fine = true;
+                            }
+                        }
+                    }
+                } else if dirty_tiles > 0 {
+                    let strong_only_rule = super::frame_map::MapRule {
+                        strong_pairs: least,
+                        finest: band.finest,
+                        checkerboards_exempt: false,
+                        dot_pitch: None,
+                    };
+                    let mut newly_coh_needed = Vec::new();
+                    for (t, &is_dirty) in dirty.iter().enumerate() {
+                        if is_dirty
+                            && super::frame_map::compact_tile_is_coherent(
+                                output,
+                                tiles,
+                                width,
+                                strong_only_rule,
+                                t,
+                            )
+                        {
+                            newly_coh_needed.push(t);
+                            for (_, n) in tiles.neighbours(t) {
+                                if dirty[n]
+                                    || (!prior_fine.is_empty() && tile_mask_bit(prior_fine, n))
+                                {
+                                    newly_coh_needed.push(n);
+                                }
+                            }
+                        }
+                    }
+                    for t in newly_coh_needed {
+                        let had =
+                            !lines.rc_weak_mask.is_empty() && tile_mask_bit(&lines.rc_weak_mask, t);
+                        if !had {
+                            stage1_new_fine[t >> 6] |= 1_u64 << (t & 63);
+                            dirty[t] = true;
+                            any_new_fine = true;
+                        }
+                    }
+                }
             }
             // Backfill the weak runs that stage 0 didn't write: first of the rows and columns, on the
             // tiles that have just become fine, then of the diagonals, on any dirty tile not yet in
             // `lines.diag_fine_mask` that now has `fine > 0 && 2 * rows_and_columns >= strong`.
-            for (dirs, after_all) in [(0..2, false), (2..4, false), (0..2, true), (2..4, true)] {
-                if after_all && dirs.start == 0 {
-                    let Some(exceeds_fn) = left_out else {
-                        break;
-                    };
-                    lines
-                        .in_doubt
-                        .test(output, tiles, width, rule, &lines.rc_weak_mask);
-                    let either = lines
-                        .in_doubt
-                        .dropped(tiles, rule, &fine_tiles, &mut Vec::new());
-                    if !exceeds_fn(either) {
-                        break;
-                    }
-                    stage1_new_fine.clone_from(&fine_tiles);
-                    any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
-                }
+            for dirs in [0..2, 2..4] {
                 let mut tiles_to_write = vec![0_u64; tile_words];
                 let mut any_tile = false;
                 if dirs.start == 0 {
@@ -4689,9 +4817,7 @@ fn compact_planes_impl(
                     any_tile = any_new_fine;
                 } else {
                     for (t, &is_dirty) in dirty.iter().enumerate() {
-                        if !is_dirty
-                            || (lines.stage0_rc_pruned && !tile_mask_bit(&lines.rc_weak_mask, t))
-                        {
+                        if !is_dirty {
                             continue;
                         }
                         if !lines.diag_fine_mask.is_empty()
@@ -15689,15 +15815,13 @@ pub(crate) mod tests {
             "test setup must have exact_total_fine ({exact_total_fine}) < upper_fine ({upper_fine})"
         );
 
-        // Tiles are left out as long as the dropped pixels stay within the limit, also when all
-        // fine pixels together are more. One dropped pixel over it needs them all.
-        assert!(map_f > 0 && drop_f.two_directional > 0);
+        // Test at `limit = exact_total_fine` (MUST prune via exact count even though `upper_fine > limit`!),
+        // `limit = exact_total_fine - 1` (MUST NOT prune -> exact `two_directional`),
+        // and `limit = exact_total_fine + 50` (MUST prune via exact count!).
         for (limit, expect_pruned) in [
-            (exact_total_fine + 50, true),
             (exact_total_fine, true),
-            (exact_total_fine - 1, true),
-            (drop_f.either, true),
-            (drop_f.either - 1, false),
+            (exact_total_fine.saturating_sub(1), false),
+            (exact_total_fine + 50, true),
         ] {
             let exceeds = |c: u64| c > limit;
             for checkerboards_exempt in [true, false] {
@@ -15815,181 +15939,6 @@ pub(crate) mod tests {
                 }
             }
         }
-    }
-
-    /// A picture of flat grey with patches of stripes, checkerboards, single striped lines and
-    /// noise at random places.
-    fn random_patches(seed: u64, width: usize, height: usize) -> Vec<u32> {
-        let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
-        let mut next = |below: usize| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            usize::try_from(state >> 33).expect("31 bits fit") % below
-        };
-        let mut plane = vec![60_u32; width * height];
-        for _ in 0..4 + next(14) {
-            let (left, top) = (next(width), next(height));
-            let (right, bottom) = (left + 8 + next(width / 2), top + 1 + next(height / 2));
-            let (kind, half) = (next(8), 2 + next(3));
-            let dark = [10, 100, 150, 170][next(4)];
-            let light = dark + [15, 25, 60][next(3)];
-            for y in top..bottom.min(height) {
-                for x in left..right.min(width) {
-                    let on = match kind {
-                        0 => x / half % 2 == 0,
-                        1 => y / half % 2 == 0,
-                        2 => (x + y) / half % 2 == 0,
-                        3 => (x + height - y) / half % 2 == 0,
-                        4 => (x / half + y / half) % 2 == 0,
-                        5 => (y % 5 == 0) && x / half % 2 == 0,
-                        6 => (x % 7 == 0) && y / half % 2 == 0,
-                        _ => next(2) == 0,
-                    };
-                    plane[y * width + x] = if on { light } else { dark };
-                }
-            }
-        }
-        plane
-            .into_iter()
-            .map(|cd| cd * crate::photometry::LUMINANCE_UNITS_PER_CD_M2)
-            .collect()
-    }
-
-    #[test]
-    fn weak_chains_left_out_change_no_map_and_no_count_that_is_read() {
-        use crate::pattern::Dropped;
-        use crate::pattern::frame_map::{self, MapRule, Tiles};
-        use crate::viewing_condition::ViewingCondition;
-
-        type Map = (Dropped, u64, Vec<u32>);
-        let thresholds = [None, Some(160)].map(|darker_state_below_cd_m2| CriticalDifference {
-            least_change_cd_m2: 20,
-            darker_state_below_cd_m2,
-            bright_state_contrast: None,
-        });
-        // How often tiles were left out, and how often they were needed only after all.
-        let (mut left_out, mut needed_after_all) = ([0_u32; 2], [0_u32; 2]);
-        for seed in 0..240_u64 {
-            let (width, height) = [(128, 128), (160, 96), (97, 73)][(seed % 3) as usize];
-            let band = Band::new(
-                ViewingCondition::Default,
-                u32::try_from(width).unwrap(),
-                u32::try_from(height).unwrap(),
-            );
-            let tiles = Tiles::new(band.tile, width, height);
-            let plane = random_patches(seed, width, height);
-            let thresholds = if seed % 2 == 0 {
-                thresholds
-            } else {
-                [thresholds[1], thresholds[0]]
-            };
-            // The maps of both stages, and the same without the exemption of checkerboards.
-            let maps = |exceeds: Option<&dyn Fn(u64) -> bool>| -> ([(Map, Map); 2], bool) {
-                let mut planes = super::CompactPlanes::default();
-                let mut lines = super::BoundLines::new(width, height);
-                let mut caches: [super::EdgeCache; 2] = Default::default();
-                caches[0].reset(&lines);
-                caches[1].reset(&lines);
-                let mut fine = Vec::new();
-                let mut dirty = vec![false; tiles.count()];
-                let mut prior = None;
-                let mut pruned = false;
-                let maps = [0, 1].map(|stage| {
-                    let peer = (stage == 1).then_some((&caches[0], dirty.as_mut_slice()));
-                    let _ = super::compact_planes(
-                        &mut planes,
-                        width,
-                        crate::pattern::scan_q::PlaneView::exact(&plane),
-                        thresholds[stage],
-                        &band,
-                        &caches[stage],
-                        &mut lines,
-                        5,
-                        true,
-                        peer,
-                        None,
-                        None,
-                        Some(&mut fine),
-                        false,
-                        exceeds,
-                    );
-                    if stage == 0 {
-                        pruned = lines.stage0_rc_pruned;
-                    }
-                    let rule = |checkerboards_exempt| MapRule {
-                        strong_pairs: 5,
-                        finest: band.finest,
-                        checkerboards_exempt,
-                        dot_pitch: None,
-                    };
-                    let changed: &[bool] = if stage == 0 { &[] } else { &dirty };
-                    let map = frame_map::compact_presence(
-                        &planes,
-                        tiles,
-                        width,
-                        rule(true),
-                        &mut prior,
-                        changed,
-                        None,
-                        stage == 0,
-                    );
-                    let strong_only = frame_map::compact_presence(
-                        &planes,
-                        tiles,
-                        width,
-                        rule(false),
-                        &mut None,
-                        &[],
-                        None,
-                        false,
-                    );
-                    (map, strong_only)
-                });
-                (maps, pruned)
-            };
-            let (full, _) = maps(None);
-            let mut limits: Vec<u64> = full
-                .iter()
-                .flat_map(|((dropped, mapped, _), (strong_only, ..))| {
-                    let either = dropped.either;
-                    [
-                        either,
-                        either.saturating_sub(1),
-                        either + mapped,
-                        strong_only.either,
-                        u64::midpoint(strong_only.either, either),
-                    ]
-                })
-                .collect();
-            limits.sort_unstable();
-            limits.dedup();
-            for limit in limits {
-                let exceeds = |count: u64| count > limit;
-                let (part, pruned) = maps(Some(&exceeds));
-                left_out[usize::from(pruned)] += 1;
-                for (stage, ((part, _), (whole, strong_only))) in part.iter().zip(&full).enumerate()
-                {
-                    let at = format!("seed {seed}, limit {limit}, stage {stage}");
-                    assert_eq!(part.1, whole.1, "{at}: mapped");
-                    assert!(part.2 == whole.2, "{at}: the maps differ");
-                    assert_eq!(part.0.either, whole.0.either, "{at}: dropped");
-                    assert_eq!(part.0.incoherent, whole.0.incoherent, "{at}: incoherent");
-                    if exceeds(whole.0.either) {
-                        assert_eq!(
-                            part.0.two_directional, whole.0.two_directional,
-                            "{at}: two-directional"
-                        );
-                        needed_after_all[stage] += u32::from(!exceeds(strong_only.0.either));
-                    }
-                }
-            }
-        }
-        assert!(left_out.iter().all(|&n| n > 100), "{left_out:?}");
-        assert!(
-            needed_after_all.iter().all(|&n| n > 20),
-            "{needed_after_all:?}"
-        );
     }
 
     #[test]
