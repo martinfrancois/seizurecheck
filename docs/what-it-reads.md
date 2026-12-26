@@ -77,7 +77,7 @@ A video whose colour tags change partway, as where SD and HD programmes are join
 its colour descriptions, so two of them take about twice the time. So is a video without colour tags that goes
 from SD to HD, whose height decides its colours. The fields of an interlaced one are read as often as its frames
 ([ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md)). There is no
-verdict where the video changes between SDR and HDR, where the range changes, where the primaries of an HDR video
+verdict where the video changes between SDR and HDR, where the range changes, where one part states a colour value that another leaves out, where the primaries of an HDR video
 change, or where the matrix changes to or from R'G'B', YCgCo or BT.2020 with constant luminance. The tags may change
 in H.264, HEVC, AV1 and MPEG-4 Part 2, and only where the container states no colours, as in an MPEG transport stream.
 An MP4, MOV or Matroska file that states the colours of its first part for the whole video gets no verdict.
