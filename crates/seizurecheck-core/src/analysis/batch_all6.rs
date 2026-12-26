@@ -7323,6 +7323,13 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
+        #[cfg(test)]
+        {
+            let in_phase_1 = plan.need_over_area.iter().flatten();
+            let later = fused_tasks.iter().filter(|task| !task.balance_only);
+            self.whole_snapshots_asked_for +=
+                in_phase_1.filter(|&&asked| asked).count() + later.count();
+        }
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
@@ -16161,6 +16168,60 @@ mod tests {
                 .expect("parallel finish")
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
+
+    /// A flash that breaks no area limit and is only large in the view draws a warning with its
+    /// pixels and the rectangle around them. Nothing else of the frame is worked out for it.
+    #[test]
+    fn a_flash_only_large_in_the_view_takes_no_whole_snapshot() {
+        let (width, height) = (128_usize, 64_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("a time base");
+        // 15% and 40% of the frame.
+        for (tenths, fails) in [(3_usize, false), (8, true)] {
+            let frames: Vec<Frame> = (0..64_usize)
+                .map(|idx| {
+                    let lit = (12..50).contains(&idx) && (idx / 2) % 2 == 0;
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            if lit && row < height / 2 && col < width * tenths / 10 {
+                                (235, 128, 128)
+                            } else if row + 2 >= height && col < 4 {
+                                // Batches start once the video has shown a colour.
+                                (100, 90, 150)
+                            } else {
+                                (16, 128, 128)
+                            }
+                        },
+                    )
+                })
+                .collect();
+            let mut analyzer = ParallelAnalyzer::new(
+                &RULE_SETS,
+                ViewingCondition::Default,
+                format,
+                NonZeroUsize::new(4).expect("4 threads"),
+                true,
+                1 << 22,
+            )
+            .expect("parallel analyzer");
+            analyzer.set_queue_capacity(64);
+            analyzer
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        offer(frame.clone(), next).expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            let primary = analyzer.primary_mut();
+            assert!(primary.max_committed_all6_batch > 1);
+            let asked = primary.whole_snapshots_asked_for;
+            assert_eq!(asked > 0, fails, "{asked} at {tenths} tenths of the width");
         }
     }
 

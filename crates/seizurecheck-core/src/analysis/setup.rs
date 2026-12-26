@@ -267,6 +267,8 @@ impl Analyzer {
             #[cfg(test)]
             max_committed_all6_batch: 0,
             #[cfg(test)]
+            whole_snapshots_asked_for: 0,
+            #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
             frames_in_batches: 0,
@@ -279,14 +281,7 @@ impl Analyzer {
         let numbers = Numbers::of(format.colour.transfer);
         let mut held_to_sdr_numbers = Vec::new();
         for (selection, rule_set) in rule_sets.iter().enumerate() {
-            let level = match (numbers, rule_set.hdr_numbers_above_cd_m2) {
-                // A level above what 32 bits hold is above every luminance: saturating keeps
-                // it so.
-                (Numbers::Hdr, Some(level)) => {
-                    Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2))
-                }
-                _ => None,
-            };
+            let level = level_for_hdr_numbers(rule_set, numbers);
             analyzer.add_rule_set(rule_set, selection, numbers, level, band, pixels);
             if let Some(level) = level {
                 held_to_sdr_numbers.push((selection, rule_set, level));
@@ -383,6 +378,8 @@ impl Analyzer {
             #[cfg(test)]
             max_committed_all6_batch: 0,
             #[cfg(test)]
+            whole_snapshots_asked_for: 0,
+            #[cfg(test)]
             max_committed_band_batch: 0,
             #[cfg(test)]
             frames_in_batches: 0,
@@ -413,12 +410,7 @@ impl Analyzer {
                 }
             };
         for rule_set in rule_sets {
-            let level = match (numbers, rule_set.hdr_numbers_above_cd_m2) {
-                (Numbers::Hdr, Some(level)) => {
-                    Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2))
-                }
-                _ => None,
-            };
+            let level = level_for_hdr_numbers(rule_set, numbers);
             add_for(&mut analyzer, rule_set, numbers, level);
             if let Some(level) = level {
                 held_to_sdr_numbers.push((rule_set, level));
@@ -1117,6 +1109,16 @@ fn frame_size(format: &FrameFormat) -> Result<FrameSize, FrameError> {
 fn measures_windows(rule_set: &RuleSet) -> bool {
     let rule = &rule_set.luminance_flash;
     matches!(rule.area.region, Region::Window { .. }) || rule.admission != Admission::All
+}
+
+/// The luminance above which `rule_set` holds the content to its numbers for HDR, in units of
+/// 1/65,536 cd/m2, or `None` when it reads the content with one set of numbers.
+fn level_for_hdr_numbers(rule_set: &RuleSet, numbers: Numbers) -> Option<u32> {
+    match (numbers, rule_set.hdr_numbers_above_cd_m2) {
+        // A level above what 32 bits hold is above every luminance: saturating keeps it so.
+        (Numbers::Hdr, Some(level)) => Some(level.saturating_mul(LUMINANCE_UNITS_PER_CD_M2)),
+        _ => None,
+    }
 }
 
 /// The longest span of time any of the rule sets asks the clock about.
