@@ -1247,6 +1247,10 @@ mod tests {
         check(1..11, 4, |seed| varied::quick(seed, 100));
         check(1..41, 4, varied::around_a_limit);
         check(1..41, 4, |seed| varied::turning(seed, 150));
+        check(13..16, 3, |seed| {
+            let turns_at = usize::try_from(seed).expect("a small seed");
+            varied::gentle_over_a_turning_red(turns_at, 80)
+        });
     }
 
     /// The clip of `seed` in `scenes.rs`, shown so large or so small that the block and the box of

@@ -49,7 +49,9 @@ A row of more than six changes within a second now needs the tier. It fails unle
 3. **Duration.** From the first change of the first rows over the limit to the newest change of a row over it are
    at most 2 seconds, while some row stays over the limit without a break.
 4. **No vivid red.** No red transition within the second lies in a cell of a change that leads to the row. One
-   pixel is enough, and the transition can be sampled or gradual, under either red test.
+   pixel is enough, and the transition can be sampled or gradual, under either red test, also where only the
+   unbroken reading of the red share has it
+   ([ADR 0500](0500-red-transitions-are-counted-a-second-time-without-starting-again.md)).
 
 Strength and red are read where the flash is. That is each piece of touching cells of a change that lies on the change
 before or after it in a row, or in a cell beside it. The two are laid over each other as the row links them, and also
@@ -99,6 +101,9 @@ and step 1 by the text's silence on movement for holding a moving flash to them.
 40 cd/m2, of a quarter of the frame, of 2 seconds, of the second for red, and of the HDR limits.
 `a_moving_flash_uses_the_relaxed_tier_in_batches_as_in_single_frames` in
 `crates/seizurecheck-core/src/analysis/batch_all6.rs` holds that batches give the same.
+`a_red_that_turns_through_four_colours_refuses_a_moving_flash_the_relaxed_tier_in_every_way` in
+`crates/seizurecheck-core/tests/agreement.rs` holds it for a red that only the unbroken
+reading dates within the second, one frame at a time and in batches.
 
 ## Pros and Cons of the Options
 
