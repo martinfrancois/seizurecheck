@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md):
 the flash maps are smaller, and the memory estimates count 5 bytes per pixel for each rule set and at most 20.
 
+Narrowed by [ADR 0608](0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md): the map
+reads which runs start from the count and no longer keeps the last transitions of each block.
+
 ## Context and Problem Statement
 
 The HTML report shows when a video fails, and for each failure a still and a marked picture

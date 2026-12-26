@@ -16,7 +16,7 @@ use crate::flash::counting::{
     WithRuns,
 };
 use crate::flash::detection::Direction;
-use crate::flash::map::{MapFrame, Tally};
+use crate::flash::map::Tally;
 use crate::flash::window::CoarseTiles;
 use crate::frame::FrameFormat;
 use crate::rule_set::{
@@ -64,18 +64,6 @@ pub(super) struct Arrival {
     /// The oldest frame within the merge interval before this frame, when
     /// the stage merges fast flashes.
     pub(super) merge_from: Option<FrameNumber>,
-}
-
-impl Arrival {
-    /// The frame `number`, which arrived like this, as a map of the flashes
-    /// takes it.
-    fn on_the_map(&self, number: FrameNumber, gate: Gate) -> MapFrame {
-        MapFrame {
-            number,
-            window_from: self.window_from,
-            reported: gate.reports(self.at),
-        }
-    }
 }
 
 /// An admission rule in pixels of the frame. Two rule sets share a counting
@@ -275,6 +263,10 @@ pub(super) struct CountingStage {
     /// Last frame number for which each band's attached blocks were copied from
     /// `twin_parent` into `counter` for a pixel-level query.
     pub(super) twin_band_synced: Vec<FrameNumber>,
+    /// The frame a twin has counted but not yet put on its map, and whether it is reported.
+    /// The runs of the attached blocks are in the parent, which another thread may hold, so
+    /// [`Analyzer::map_the_twins`] does it when every stage has counted the frame.
+    twin_to_map: Option<(FrameNumber, bool)>,
     /// The buffers the admission rule works in, the stage's own so that the
     /// stages admit and count a frame at the same time.
     scratch: Scratch,
@@ -317,9 +309,6 @@ impl CountingStage {
         self.twin_band_synced = Vec::new();
         self.run_tally = RunTally::default();
         self.counter.release_pass1_buffers();
-        if let Some(tally) = &mut self.tally {
-            tally.release_runs();
-        }
     }
 
     /// Returns whether a `FinePattern` admitter has dropped any pixel so far.
@@ -509,10 +498,6 @@ impl CountingStage {
                 Admitter::FinePattern { .. } => (self.admitted.as_slice(), detected.band_any),
                 Admitter::SynchronyGate(_) => (self.admitted.as_slice(), None),
             };
-            if to_map && let Some(tally) = &mut self.tally {
-                let frame = arrival.on_the_map(number, gate);
-                tally.take_each(admitted, band_any, frame, bands);
-            }
             if to_record {
                 self.counter.record(
                     admitted,
@@ -522,6 +507,14 @@ impl CountingStage {
                     arrival.merge_from,
                     bands,
                 );
+            }
+            if to_map && let Some(tally) = &mut self.tally {
+                let reported = gate.reports(arrival.at);
+                if self.twin_parent.is_some() {
+                    self.twin_to_map = Some((number, reported));
+                } else {
+                    tally.take(&mut self.counter, number, reported, bands);
+                }
             }
         }
         self.counter
@@ -696,19 +689,6 @@ type PackedBalanceBands<'a> = (
     &'a [Option<PackedBandBits>],
     Option<&'a [Option<PackedBandBits>]>,
 );
-
-/// The transitions of each band an admission rule kept: those of `filtered`
-/// where it dropped some, and `packed` elsewhere.
-fn kept_bands<'a>(
-    packed: &'a [Option<PackedBandBits>],
-    filtered: &'a [Option<PackedBandBits>],
-) -> Vec<Option<&'a PackedBandBits>> {
-    packed
-        .iter()
-        .zip(filtered)
-        .map(|(packed, filtered)| filtered.as_ref().or(packed.as_ref()))
-        .collect()
-}
 
 /// Packed WCAG luminance transitions passed into `advance_phase2_admitted_stages`.
 pub(super) type PackedWcagInput<'a> = (
@@ -1466,6 +1446,7 @@ impl Analyzer {
             twin_parent: None,
             twin_detached: Vec::new(),
             twin_band_synced: Vec::new(),
+            twin_to_map: None,
             scratch: Scratch::default(),
             tally: None,
         });
@@ -2191,6 +2172,7 @@ impl Analyzer {
             bands.run_scratch(jobs, Scratch::default, run_job)
         };
         let first = first.split_off(cohorts);
+        self.map_the_twins();
         // Counting a frame changes nothing the bound reads, and the rule sets
         // read the bound.
         self.bound_concurrent_area(number, window_from);
@@ -2313,7 +2295,27 @@ impl Analyzer {
         let first = bands.run(self.countings.iter_mut().collect(), |stage| {
             stage.count_next(ended, frame, detections, red_detections, gate, bands)
         });
+        self.map_the_twins();
         self.take_counted(first, ended);
+    }
+
+    /// Adds the runs that start at the frame the stages have just counted to the map of each twin.
+    /// The parent has counted the frame too, because both count each frame as it arrives.
+    fn map_the_twins(&mut self) {
+        for index in 0..self.countings.len() {
+            let stage = &mut self.countings[index];
+            let Some((number, reported)) = stage.twin_to_map.take() else {
+                continue;
+            };
+            let parent = stage.twin_parent.expect("only a twin waits for its parent");
+            let [twin, parent] = self
+                .countings
+                .get_disjoint_mut([index, parent])
+                .expect("a twin is not its own parent");
+            let tally = twin.tally.as_mut().expect("a stage with a map");
+            let shared = (&mut parent.counter, twin.twin_detached.as_slice());
+            tally.take_twin(&mut twin.counter, shared, number, reported, &self.bands);
+        }
     }
 }
 
@@ -2500,9 +2502,8 @@ impl Analyzer {
                                 *dropped |= out.dropped_any;
                             }
                             if let Some(tally) = &mut stage.tally {
-                                let kept = kept_bands(packed, &out.filtered_bands);
-                                let frame = arrival.on_the_map(number, self.gate);
-                                tally.take_packed(&[(frame, kept)], &self.bands);
+                                let reported = self.gate.reports(at);
+                                tally.take(&mut stage.counter, number, reported, &self.bands);
                             }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
@@ -2598,7 +2599,8 @@ impl Analyzer {
                             );
                             stage.fused_recorded_frame = Some(number);
                             if let Some(tally) = &mut stage.tally {
-                                tally.take_sparse(events, arrival.on_the_map(number, self.gate));
+                                let reported = self.gate.reports(at);
+                                tally.take(&mut stage.counter, number, reported, &self.bands);
                             }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
@@ -2662,9 +2664,8 @@ impl Analyzer {
                                 *dropped |= out.dropped_any;
                             }
                             if let Some(tally) = &mut stage.tally {
-                                let kept = kept_bands(&packed_red, &out.filtered_bands);
-                                let frame = arrival.on_the_map(number, self.gate);
-                                tally.take_packed(&[(frame, kept)], &self.bands);
+                                let reported = self.gate.reports(at);
+                                tally.take(&mut stage.counter, number, reported, &self.bands);
                             }
                             stage.offered_transitions = true;
                             stage.admitted_from_detection = false;
