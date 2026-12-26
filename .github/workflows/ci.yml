@@ -15,7 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: replay, what: program, ref: 56b556f0b267dd3e248dca9f9f1b51b5661be86c}
+          - {issue: 1071, what: program-times, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
+          - {issue: 1071, what: program-cg, ref: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -41,10 +42,15 @@ jobs:
           case "$WHAT" in count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
           ci/run bash target/zz/do.sh "$WHAT"
+      - name: Measure
+        if: startsWith(matrix.what, 'program-')
+        run: bash tools/zz/flicker.sh ${WHAT#program-} work/target/zz/out/seizurecheck
       - name: Keep the program
-        if: matrix.what == 'program'
+        if: startsWith(matrix.what, 'program')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: program-${{ matrix.issue }}
-          path: work/target/zz/out/seizurecheck
+          name: ${{ matrix.what }}-${{ matrix.issue }}
+          path: |
+            work/target/zz/out/seizurecheck
+            work/target/zz/out/keep
           retention-days: 2

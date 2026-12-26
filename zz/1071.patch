@@ -1,0 +1,467 @@
+diff --git a/crates/seizurecheck-cli/src/main.rs b/crates/seizurecheck-cli/src/main.rs
+index 13a2876c..4f50516b 100644
+--- a/crates/seizurecheck-cli/src/main.rs
++++ b/crates/seizurecheck-cli/src/main.rs
+@@ -22,7 +22,9 @@ use seizurecheck::EXIT_UNFINISHED;
+ 
+ fn main() -> ExitCode {
+     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+-    guarded(|| command::main(&arguments))
++    let code = guarded(|| command::main(&arguments));
++    seizurecheck_core::zz::end();
++    code
+ }
+ 
+ /// Runs `command` and gives its exit code. A panic is a mistake in seizurecheck, and it ends the
+diff --git a/crates/seizurecheck-cli/src/run.rs b/crates/seizurecheck-cli/src/run.rs
+index b04f8a6c..bb10f630 100644
+--- a/crates/seizurecheck-cli/src/run.rs
++++ b/crates/seizurecheck-cli/src/run.rs
+@@ -885,14 +885,14 @@ fn check_using(
+     {
+         return Err(NoVerdict::unfinished(path, reason));
+     }
+-    progress.step("checking recent frames", 65);
++    seizurecheck_core::zz::mark("first pass ended"); progress.step("checking recent frames", 65);
+     if analyzer.release_pass1_flash_buffers() {
+         memory::reclaim_heap();
+     }
+     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
+         pictures.capture_arc(position, frame);
+     });
+-    let frames_read_from_memory = analyzer.frames_read_from_memory();
++    let frames_read_from_memory = analyzer.frames_read_from_memory(); seizurecheck_core::zz::mark("recent frames ended"); seizurecheck_core::zz::add("frames read from memory", frames_read_from_memory, 0.0, 0.0);
+     analyzer.allow_retry();
+     let replay_handled_parallel = if let Some(workers) = replay_worker_count(check.threads.get()) {
+         type StretchReq = (
+@@ -1088,7 +1088,7 @@ fn check_using(
+                     return;
+                 }
+                 for (pos, frame) in frame_rx {
+-                    progress.frame();
++                    seizurecheck_core::zz::add("frames read from the file", 1, 0.0, 0.0); progress.frame();
+                     if !emit(pos, frame) {
+                         break;
+                     }
+@@ -1150,6 +1150,7 @@ fn check_using(
+             }
+         }
+     }
++    seizurecheck_core::zz::mark("replay ended");
+     progress.step("finishing analysis", 85);
+     let Some(mut analysis) = file_read
+         .finish(analyzer)
+diff --git a/crates/seizurecheck-core/src/analysis/batch.rs b/crates/seizurecheck-core/src/analysis/batch.rs
+index 04efff6f..e1d7e2dd 100644
+--- a/crates/seizurecheck-core/src/analysis/batch.rs
++++ b/crates/seizurecheck-core/src/analysis/batch.rs
+@@ -498,7 +498,7 @@ impl Analyzer {
+         let res: Result<(), AnalysisError> = (|| {
+             loop {
+                 if let Some((raw, cur_frames)) = pending.take() {
+-                    let mut prep = self.prepare_all6_p1b(raw);
++                    let zz = crate::zz::span("group rest (p1b, p2)", cur_frames.len() as u64); let mut prep = self.prepare_all6_p1b(raw);
+                     let next_overlap = if prep.can_overlap_next {
+                         if queue.len() < max_step {
+                             let min_launch = 4.min(max_step);
+@@ -610,7 +610,7 @@ impl Analyzer {
+                 let slice = queue.make_contiguous();
+                 let take_max = slice.len().min(max_step);
+                 if let Some(plan) = self.plan_band_batch(&slice[..take_max]) {
+-                    if self.has_async_window_in_flight() {
++                    if self.has_async_window_in_flight() { let zz = crate::zz::span("join window", 1);
+                         self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                         for (frame_idx, pic) in self.take_replay_captures() {
+                             on_event(
+@@ -640,10 +640,10 @@ impl Analyzer {
+                 } else if let Some(plan) = self.plan_all6_batch(&slice[..take_max]) {
+                     let count = plan.frames.len();
+                     let cur_frames: Vec<_> = queue.drain(..count).collect();
+-                    let raw = self.run_all6_p1(&cur_frames, plan);
++                    let zz = crate::zz::span("group start (p1)", count as u64); let raw = self.run_all6_p1(&cur_frames, plan); drop(zz);
+                     pending = Some((raw, cur_frames));
+                 } else {
+-                    if self.has_async_window_in_flight() {
++                    if self.has_async_window_in_flight() { let zz = crate::zz::span("join window", 1);
+                         self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                         for (frame_idx, pic) in self.take_replay_captures() {
+                             on_event(
+@@ -654,7 +654,8 @@ impl Analyzer {
+                         }
+                     }
+                     let (frame, next) = queue.pop_front().expect("queue non-empty");
+-                    if self.offer(&frame, next)? == Offered::Ended {
++                    let zz = crate::zz::span("one frame", 1); let zz_o = self.offer(&frame, next)?; drop(zz);
++                    if zz_o == Offered::Ended {
+                         break;
+                     }
+                     on_event(
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 7aa41edb..5cca075e 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -765,7 +765,7 @@ impl Analyzer {
+         frames: u64,
+         offered_end: Option<Timestamp>,
+     ) -> Option<All6BatchPlan> {
+-        if batch.is_empty()
++        if crate::zz::no_groups() || batch.is_empty()
+             // Each batch job updates a single red history for its band.
+             || self.tier_red.len() > 1
+             // The plan knows one field for each rule set.
+@@ -781,14 +781,14 @@ impl Analyzer {
+             || self.detections.len() != 7
+             || !self.supports_fused_pass(&batch[0].0)
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 784"), 1, 0.0, 0.0); return None; }
+         }
+         if self
+             .photometries
+             .iter()
+             .any(|p| p.saturated_red_in_bt709.is_some())
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 791"), 1, 0.0, 0.0); return None; }
+         }
+         // Pre-quantized `i16` (`lum >> 8`) band outputs require SDR luminance `< 255 << 16`.
+         if self
+@@ -796,14 +796,14 @@ impl Analyzer {
+             .iter()
+             .any(|p| p.photometer.table().iter().any(|&v| v >= (255_u32 << 16)))
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 799"), 1, 0.0, 0.0); return None; }
+         }
+         if self
+             .patterns
+             .iter()
+             .any(|p| p.stand_in.is_none() && p.detector.is_none())
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 806"), 1, 0.0, 0.0); return None; }
+         }
+ 
+         // Discover the three luminance detection groups dynamically.
+@@ -831,7 +831,7 @@ impl Analyzer {
+             if d.luminance_transition != LuminanceTransition::AdjacentExtrema
+                 || d.critical_difference != crit_all
+             {
+-                return None;
++                { crate::zz::add(&format!("no group: line 834"), 1, 0.0, 0.0); return None; }
+             }
+             let peer = d.peer?;
+             let cut = peer.index;
+@@ -849,7 +849,7 @@ impl Analyzer {
+                 || d.luminance_transition != LuminanceTransition::WithinLookback
+                 || d.critical_difference != crit_trace
+             {
+-                return None;
++                { crate::zz::add(&format!("no group: line 852"), 1, 0.0, 0.0); return None; }
+             }
+             let cut = self.detections.iter().position(|o| {
+                 o.photometry == photo_turns
+@@ -888,19 +888,19 @@ impl Analyzer {
+             turns[0], turns[1], joint[0], joint[1], joint[2], plain[0], plain[1],
+         ] {
+             if covered[di] {
+-                return None;
++                { crate::zz::add(&format!("no group: line 891"), 1, 0.0, 0.0); return None; }
+             }
+             covered[di] = true;
+         }
+         if !covered.iter().all(|&c| c) {
+-            return None;
++            { crate::zz::add(&format!("no group: line 896"), 1, 0.0, 0.0); return None; }
+         }
+         if self.detections[turns[0]].extrema.is_empty()
+             || (self.detections[turns[1]].extrema.is_empty()
+                 && self.detections[turns[1]].stand_in.is_none())
+             || self.detections[plain[0]].extrema.is_empty()
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 903"), 1, 0.0, 0.0); return None; }
+         }
+ 
+         let mut deferred_red_mask = 0_u8;
+@@ -921,11 +921,11 @@ impl Analyzer {
+         }
+         // Validate red detections and discover share pairs.
+         if self.red_detections.len() > 8 {
+-            return None;
++            { crate::zz::add(&format!("no group: line 924"), 1, 0.0, 0.0); return None; }
+         }
+         for (ri, r) in self.red_detections.iter().enumerate() {
+             if r.test != RedTest::Own {
+-                return None;
++                { crate::zz::add(&format!("no group: line 928"), 1, 0.0, 0.0); return None; }
+             }
+             if (deferred_red_mask & (1_u8 << ri)) != 0 {
+                 continue;
+@@ -934,7 +934,7 @@ impl Analyzer {
+                 None => {}
+                 Some(GradualRed::SingleChannel(legs)) => {
+                     if legs.is_empty() || r.single_channel_active.is_empty() {
+-                        return None;
++                        { crate::zz::add(&format!("no group: line 937"), 1, 0.0, 0.0); return None; }
+                     }
+                 }
+                 Some(GradualRed::RedShare {
+@@ -942,7 +942,7 @@ impl Analyzer {
+                     ..
+                 }) => {
+                     if hot.is_empty() {
+-                        return None;
++                        { crate::zz::add(&format!("no group: line 945"), 1, 0.0, 0.0); return None; }
+                     }
+                 }
+                 Some(GradualRed::RedShare { .. }) => return None,
+@@ -999,7 +999,7 @@ impl Analyzer {
+                     || stage.needs_any_nonzero_bounds
+                     || !stage.counter.is_packed_batch_ready()
+                 {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1002"), 1, 0.0, 0.0); return None; }
+                 }
+                 // Whole-frame `AdmitAll` counters must not belong to windowed or burst-gated rules.
+                 if self.rules.iter().any(|r| {
+@@ -1008,7 +1008,7 @@ impl Analyzer {
+                         || r.rule_set.luminance_flash.area_test() != AreaTest::FlashArea)
+                         && r.kinds.iter().any(|k| counting_for[k.counting] == ci)
+                 }) {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1011"), 1, 0.0, 0.0); return None; }
+                 }
+                 ci_to_batch[ci] = Some(batch_counts.len());
+                 batch_counts.push(ci);
+@@ -1016,12 +1016,12 @@ impl Analyzer {
+                 match stage.detection {
+                     Detection::Luminance(di) => {
+                         if di != turns[0] && di != joint[0] {
+-                            return None;
++                            { crate::zz::add(&format!("no group: line 1019"), 1, 0.0, 0.0); return None; }
+                         }
+                     }
+                     Detection::Red(ri) => {
+                         if self.red_detections[ri].gradual.is_some() {
+-                            return None;
++                            { crate::zz::add(&format!("no group: line 1024"), 1, 0.0, 0.0); return None; }
+                         }
+                         red_needs_sparse_dirs[ri] = true;
+                         red_needs_count[ri] = true;
+@@ -1032,7 +1032,7 @@ impl Analyzer {
+         if self.photometries.iter().any(|p| p.cutoffs.len() > 4)
+             || self.rules.iter().filter(|r| r.scene.is_some()).count() > 4
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1035"), 1, 0.0, 0.0); return None; }
+         }
+         // The batch finds the strong turns of slow inversions with those of the relaxed tier.
+         let strong_turns = self
+@@ -1051,10 +1051,10 @@ impl Analyzer {
+                 })
+             })
+         {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1054"), 1, 0.0, 0.0); return None; }
+         }
+         if batch_counts.is_empty() || batch_counts.len() > 12 {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1057"), 1, 0.0, 0.0); return None; }
+         }
+         for cohort in &self.red_cohorts {
+             if (deferred_red_mask & (1_u8 << cohort.settings.detection)) == 0 {
+@@ -1083,7 +1083,7 @@ impl Analyzer {
+                     || !parent.is_packed_direct_only()
+                     || counter.can_enable_bitsliced() != parent.can_enable_bitsliced()
+                 {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1086"), 1, 0.0, 0.0); return None; }
+                 }
+                 twin_parent_pos[bpos] = Some(ci_to_batch[pi]?);
+             }
+@@ -1091,11 +1091,11 @@ impl Analyzer {
+ 
+         // Verify pre-batch history planes exist.
+         let CodeValueHistory::Eight(code_hist) = &self.code_values else {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1094"), 1, 0.0, 0.0); return None; }
+         };
+         let prev_num = u32::try_from(frames).ok()?;
+         if prev_num < 1 {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1098"), 1, 0.0, 0.0); return None; }
+         }
+         code_hist.frame_slice(prev_num)?;
+         for p in &self.photometries {
+@@ -1134,14 +1134,14 @@ impl Analyzer {
+                 let ci = counting_for[rule.kinds[0].counting];
+                 let bpos = ci_to_batch[ci]?;
+                 if tier_seen[bpos] {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1137"), 1, 0.0, 0.0); return None; }
+                 }
+                 tier_seen[bpos] = true;
+             }
+         }
+         let mut k_safe = batch.len().min(ALL6_MAX_BATCH_FRAMES);
+         if k_safe == 0 {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1144"), 1, 0.0, 0.0); return None; }
+         }
+         let all_spill_eligible = batch_counts
+             .iter()
+@@ -1162,11 +1162,11 @@ impl Analyzer {
+         let plain_lookback = self.detections[plain[1]].lookback;
+         for (idx, (frame, next)) in batch[..k_safe].iter().enumerate() {
+             if *frame.format() != self.format {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1165"), 1, 0.0, 0.0); return None; }
+             }
+             let ts = frame.timestamp();
+             if expected_ts.is_some_and(|exp| exp != ts) {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1169"), 1, 0.0, 0.0); return None; }
+             }
+             expected_ts = *next;
+             let number = match sim_clock.advance(ts) {
+@@ -1186,13 +1186,13 @@ impl Analyzer {
+             }
+             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+             if !(1..=26).contains(&hist_span) {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1189"), 1, 0.0, 0.0); return None; }
+             }
+             for &ci in &batch_counts {
+                 if let Some(ef) = self.countings[ci].counter.leading_edge_frames()
+                     && window_from > number.saturating_sub(ef).saturating_add(1)
+                 {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1195"), 1, 0.0, 0.0); return None; }
+                 }
+             }
+             nine_frames_pace &= self.nine_frames_pace(&sim_clock, window_from);
+@@ -1202,7 +1202,7 @@ impl Analyzer {
+                     && let Some(interval) = stage.merge_interval()
+                     && sim_clock.oldest_within(interval, Edge::Inside) != number
+                 {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1205"), 1, 0.0, 0.0); return None; }
+                 }
+             }
+             let joint_from = oldest_frame_compared(&sim_clock, joint_lookback);
+@@ -1210,23 +1210,23 @@ impl Analyzer {
+             if !(1..=2).contains(&number.checked_sub(joint_from)?)
+                 || !(1..=2).contains(&number.checked_sub(plain_from)?)
+             {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1213"), 1, 0.0, 0.0); return None; }
+             }
+             let mut keep_from = joint_from.min(plain_from);
+             let mut red_froms = Vec::with_capacity(self.red_detections.len());
+             for r in &self.red_detections {
+                 let rfrom = oldest_frame_compared(&sim_clock, r.lookback);
+                 if !(1..=2).contains(&number.checked_sub(rfrom)?) {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1220"), 1, 0.0, 0.0); return None; }
+                 }
+                 keep_from = keep_from.min(rfrom);
+                 red_froms.push(rfrom);
+             }
+             if number.checked_sub(keep_from)? > 2 {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1226"), 1, 0.0, 0.0); return None; }
+             }
+             if idx == 0 && !has_pre_older && number - keep_from > 1 {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1229"), 1, 0.0, 0.0); return None; }
+             }
+             frame_plans.push(All6FramePlan {
+                 number,
+@@ -1246,7 +1246,7 @@ impl Analyzer {
+         }
+         k_safe = frame_plans.len();
+         if k_safe == 0 {
+-            return None;
++            { crate::zz::add(&format!("no group: line 1249"), 1, 0.0, 0.0); return None; }
+         }
+         // Bit-sliced 64-slot ring (`width % 64 == 0`) has no `SPILL_BASE = 24` gap and handles
+         // up to `max_spill_span = 48` losslessly; legacy `heads+spill` keeps `hist_span >= 24` & `<= 38`.
+@@ -1277,7 +1277,7 @@ impl Analyzer {
+                 }
+             }
+             if k_safe <= 1 {
+-                return None;
++                { crate::zz::add(&format!("no group: line 1280"), 1, 0.0, 0.0); return None; }
+             }
+             frame_plans.truncate(k_safe);
+         }
+@@ -1350,7 +1350,7 @@ impl Analyzer {
+                 let cand = (rule.rule_set.luminance_flash.area, region_pixels);
+                 if let Some(prev) = photo_burst_limit[p] {
+                     if prev != cand {
+-                        return None;
++                        { crate::zz::add(&format!("no group: line 1353"), 1, 0.0, 0.0); return None; }
+                     }
+                 } else {
+                     photo_burst_limit[p] = Some(cand);
+@@ -1373,7 +1373,7 @@ impl Analyzer {
+                 if let Some(prev) = near_place[bpos]
+                     && prev != place
+                 {
+-                    return None;
++                    { crate::zz::add(&format!("no group: line 1376"), 1, 0.0, 0.0); return None; }
+                 }
+                 near_place[bpos] = Some(place);
+             }
+diff --git a/crates/seizurecheck-core/src/analysis/replay.rs b/crates/seizurecheck-core/src/analysis/replay.rs
+index aabf8185..50a82c95 100644
+--- a/crates/seizurecheck-core/src/analysis/replay.rs
++++ b/crates/seizurecheck-core/src/analysis/replay.rs
+@@ -1164,6 +1164,8 @@ impl Analyzer {
+         end: WindowEnd,
+         capture: &mut dyn FnMut(u64, &Frame),
+     ) {
++        if crate::zz::no_window() && !matches!(end, WindowEnd::Finished(_)) { return; }
++        let zz = crate::zz::span(if matches!(end, WindowEnd::Finished(_)) { "window at the end" } else { "window while reading" }, 1);
+         let mut last_captured: Option<u64> = None;
+         let mut emit = |frame_idx: u64, frame: &Frame| {
+             if last_captured != Some(frame_idx) {
+diff --git a/crates/seizurecheck-core/src/lib.rs b/crates/seizurecheck-core/src/lib.rs
+index 3253742a..ff004c43 100644
+--- a/crates/seizurecheck-core/src/lib.rs
++++ b/crates/seizurecheck-core/src/lib.rs
+@@ -60,3 +60,5 @@ pub mod presentation;
+ pub mod rule_set;
+ pub mod time_range;
+ pub mod viewing_condition;
++#[doc(hidden)]
++pub mod zz;
+diff --git a/crates/seizurecheck-core/src/zz.rs b/crates/seizurecheck-core/src/zz.rs
+new file mode 100644
+index 00000000..10ad917a
+--- /dev/null
++++ b/crates/seizurecheck-core/src/zz.rs
+@@ -0,0 +1,22 @@
++//! Throwaway probe for one measurement. Never merge.
++#![allow(warnings, clippy::all, clippy::pedantic, missing_docs)]
++use std::collections::BTreeMap;
++use std::sync::{Mutex, OnceLock};
++use std::time::Instant;
++static T: Mutex<BTreeMap<String, (u64, f64, f64)>> = Mutex::new(BTreeMap::new());
++static T0: OnceLock<Instant> = OnceLock::new();
++pub fn on() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ").is_some()) }
++pub fn no_groups() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ_NOGROUPS").is_some()) }
++pub fn no_window() -> bool { static V: OnceLock<bool> = OnceLock::new(); *V.get_or_init(|| std::env::var_os("ZZ_NOWINDOW").is_some()) }
++/// Processor seconds of the whole process.
++pub fn cpu() -> f64 {
++    let s = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
++    let v: Vec<&str> = s.rsplit(')').next().unwrap_or("").split_whitespace().collect();
++    v.get(11).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) / 100.0 + v.get(12).and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) / 100.0
++}
++pub fn add(name: &str, n: u64, cpu: f64, wall: f64) { if on() { let mut t = T.lock().unwrap(); let e = t.entry(name.into()).or_default(); e.0 += n; e.1 += cpu; e.2 += wall; } }
++pub struct Span(&'static str, u64, f64, Instant);
++pub fn span(name: &'static str, n: u64) -> Option<Span> { on().then(|| Span(name, n, cpu(), Instant::now())) }
++impl Drop for Span { fn drop(&mut self) { add(self.0, self.1, cpu() - self.2, self.3.elapsed().as_secs_f64()); } }
++pub fn mark(name: &str) { if on() { let w = T0.get_or_init(Instant::now).elapsed().as_secs_f64(); eprintln!("ZZ mark {name:28} cpu {:8.2} wall {w:8.2}", cpu()); } }
++pub fn end() { if on() { mark("end"); for (k, v) in T.lock().unwrap().iter() { eprintln!("ZZ span {k:28} n {:6} cpu {:8.2} wall {:8.2}", v.0, v.1, v.2); } } }
