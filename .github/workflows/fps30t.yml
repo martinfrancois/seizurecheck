@@ -1,0 +1,25 @@
+# Experiment: tests of a change for video at 30 frames per second. Never merged.
+name: Frames 30 tests
+on:
+  push:
+    branches: [tmp/fps30-jointests]
+permissions:
+  contents: read
+concurrency:
+  group: fps30-jointests
+  cancel-in-progress: true
+jobs:
+  test:
+    name: ${{ matrix.w }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        w: [lint, without, lib-batch, lib-all6, lib-analysis, lib-flash, lib-rest, agreement, flash]
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {fetch-depth: 0, persist-credentials: false}
+      - run: ci/run bash zz/t.sh ${{ matrix.w }}
