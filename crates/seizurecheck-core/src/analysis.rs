@@ -1161,6 +1161,8 @@ fn verify_and_update_sampled_dropped_with_bands(
     pixels: u64,
 ) -> Vec<(usize, crate::pattern::BoundPlane)> {
     const SUBMISSION_HYSTERESIS_FRAMES: u32 = 3;
+    crate::pattern::count::line(&format!("A {number} {} {} {}\n", u8::from(was_sampled), u8::from(ledger.in_dropped_span), result.as_ref().map_or_else(|| "none".to_owned(), |b| b.iter().map(|(d, y, m)| format!("{}:{y}:{m}", d.either)).collect::<Vec<_>>().join(" "))));
+    if number == 1 { for (i, p) in patterns.iter().enumerate() { crate::pattern::count::line(&format!("K {i} {:?} stand_in {} peer {:?}\n", p.key, p.stand_in.is_some(), p.peer.map(|x| x.index))); } }
 
     let exceeds = |count: u64| limits.iter().any(|area| area.is_exceeded(count, pixels));
     let width = local_bands.width();

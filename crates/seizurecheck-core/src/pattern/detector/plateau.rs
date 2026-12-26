@@ -914,6 +914,7 @@ pub(super) fn possible_cross_active_view(
     active_cols: &[u64],
     block_ranges: Option<&[(u32, u32)]>,
 ) -> bool {
+    let _within = crate::pattern::count::within(15);
     let Some(pq) = view.plane_q else {
         if let super::super::scan_q::ExactLuminance::Plane(plane) = view.oracle {
             return possible_cross_active(

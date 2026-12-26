@@ -736,6 +736,26 @@ pub(crate) fn exact_dropped_for_stage(
     scratch: &mut PreScanScratch,
     exceeds: &(impl Fn(u64) -> bool + Sync),
 ) -> Dropped {
+    crate::pattern::count::begin();
+    let d = exact_dropped_inner(luminance, width, critical, band, least_pairs, checkerboards_exempt, block_ranges, range, bands, scratch, exceeds);
+    crate::pattern::count::end("X", &format!("{} {} {}", critical.least_change_cd_m2, least_pairs, exceeds(d.either)));
+    d
+}
+
+#[allow(clippy::all)]
+fn exact_dropped_inner(
+    luminance: &BoundPlane,
+    width: usize,
+    critical: crate::rule_set::CriticalDifference,
+    band: &crate::pattern::Band,
+    least_pairs: u8,
+    checkerboards_exempt: bool,
+    block_ranges: &[(u32, u32)],
+    range: (u32, u32),
+    bands: &Bands,
+    scratch: &mut PreScanScratch,
+    exceeds: &(impl Fn(u64) -> bool + Sync),
+) -> Dropped {
     if !critical.has_possible_edge(range.0, range.1) {
         return Dropped::default();
     }
@@ -2591,6 +2611,7 @@ impl PatternDetector {
                 let scan_one = |scratch: &mut PreScanScratch,
                                 (id, plane, block_ranges): PendingScan|
                  -> ScannedPresence {
+                    crate::pattern::count::begin();
                     let view = plane.as_view();
                     let blocks = block_ranges
                         .as_deref()
@@ -2622,6 +2643,7 @@ impl PatternDetector {
                         Some(&mut scratch.fine_mask),
                     );
                     if !any_fine {
+                        crate::pattern::count::end("M", &format!("{number} {critical:?}").replace(' ', "").replacen("Crit", " Crit", 1));
                         return (id, Some(Arc::new(Vec::new())));
                     }
                     let mut prior = None;
@@ -2640,6 +2662,7 @@ impl PatternDetector {
                     } else {
                         Some(Arc::new(presence))
                     };
+                    crate::pattern::count::end("M", &format!("{number} {critical:?}").replace(' ', "").replacen("Crit", " Crit", 1));
                     (id, bits)
                 };
                 let run_bands = compact_bands

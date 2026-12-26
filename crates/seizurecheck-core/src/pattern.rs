@@ -11,6 +11,7 @@
 #![deny(clippy::float_arithmetic)]
 
 mod area;
+pub(crate) mod count;
 mod band;
 mod detector;
 mod dot_rows;

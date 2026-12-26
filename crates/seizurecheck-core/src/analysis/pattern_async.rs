@@ -1549,6 +1549,16 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         )
     };
     let mut needs_empty_proof = job.needs_empty_proof;
+    let head = format!("{} {} {} {} {}", job.number, u8::from(allow_sampled), u8::from(job.prefer_direct_compact), u8::from(is_detailed), u8::from(shortcut));
+    let kind = |r: &PreScanned| match r {
+        PreScanned::Empty => "empty".to_owned(),
+        PreScanned::UnderCovered { present, unsampled_exact } => format!("covered:{present:?}:{unsampled_exact}"),
+        PreScanned::MappedZero(d) => format!("zero:{}", d.either),
+        PreScanned::UnderMapped { dropped, .. } => format!("under:{}", dropped.either),
+        PreScanned::LargePresence { dropped, mapped, .. } => format!("large:{}:{mapped}", dropped.either),
+        PreScanned::OverMapped { dropped, mapped, .. } => format!("over:{}:{mapped}", dropped.either),
+        PreScanned::Unresolved(m) => format!("unresolved:{m:?}"),
+    };
     for plan in job.plans {
         match plan {
             StagePreScanPlan::Single {
@@ -1559,6 +1569,8 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                 checkerboards_exempt,
                 skip,
             } => {
+                crate::pattern::count::begin();
+                let asked = needs_empty_proof;
                 let snap = &job.snapshots[stage_idx];
                 let materialized_skip = skip.as_ref().map(|compact| {
                     compact.materialize_into(skip_scratch);
@@ -1581,6 +1593,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     scratch,
                     &exceeds,
                 );
+                crate::pattern::count::end("P", &format!("{head} {} {stage_idx} - {} -", u8::from(asked), kind(&res)));
                 clean_groups[stage_idx] = clean;
                 if res.known_mapped() != Some(false) {
                     needs_empty_proof = false;
@@ -1611,6 +1624,8 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                 checkerboards_exempt_b,
                 skip,
             } => {
+                crate::pattern::count::begin();
+                let asked = needs_empty_proof;
                 let snap = &job.snapshots[first_idx];
                 let materialized_skip = skip.as_ref().map(|compact| {
                     compact.materialize_into(skip_scratch);
@@ -1638,6 +1653,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     shortcut,
                     &exceeds,
                 );
+                crate::pattern::count::end("P", &format!("{head} {} {first_idx} {second_idx} {} {}", u8::from(asked), kind(&res_a), kind(&res_b)));
                 let step = scratch.take_step();
                 for (count, least) in [
                     (&shared.part_of_the_lines_first, ScanStep::PartFirst),

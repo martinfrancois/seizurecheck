@@ -2780,6 +2780,7 @@ pub(super) fn pre_scan_rm_q_pair(
     block_ranges: &[(u32, u32)],
     lines: &mut BoundLines,
 ) -> bool {
+    let _within = crate::pattern::count::within(17);
     let plane_len = view.len();
     let height = plane_len / width;
     if width < BAND_ROWS || height < BAND_ROWS || usize::from(least) < LEAST_PAIRS {
@@ -3325,6 +3326,7 @@ fn compact_planes_impl(
     fine_mode: FineTileMode,
     prune_weak_if_not_exceeds: Option<&dyn Fn(u64) -> bool>,
 ) -> bool {
+    let _within = crate::pattern::count::within(13);
     let CompactPlanes {
         planes: output,
         dirty_bands,
@@ -3548,7 +3550,8 @@ fn compact_planes_impl(
             }
             if any_miss.iter().any(|&v| v) {
                 let preserve = reuse_mode != RmReuse::None;
-                super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                let _w = crate::pattern::count::within(16);
+ super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                     scan_with_peer,
                     view,
                     width,
@@ -4025,7 +4028,8 @@ fn compact_planes_impl(
                     miss[di] = m;
                 }
                 if any_miss != [false; 4] {
-                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                    let _w = crate::pattern::count::within(16);
+ super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                         scan_with_peer,
                         view,
                         width,
@@ -4236,7 +4240,8 @@ fn compact_planes_impl(
         }
         let scanned_any_s1 = any_miss_s1.iter().any(|&v| v);
         if scanned_any_s1 {
-            super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+            let _w = crate::pattern::count::within(16);
+ super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                 scan_with_peer,
                 view,
                 width,
@@ -4896,7 +4901,8 @@ fn compact_planes_impl(
                 }
                 if any_miss != [false; 4] {
                     any_stage1_backfill = true;
-                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                    let _w = crate::pattern::count::within(16);
+ super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
                         false,
                         view,
                         width,
@@ -8132,6 +8138,7 @@ pub(super) fn covered_union<const N: usize>(
     edge_cache: &mut [EdgeCache; 2],
     exceeds: &impl Fn(u64) -> bool,
 ) -> ([(CoveredBounds, bool); N], [Option<StageCleanGroups>; N]) {
+    let _within = crate::pattern::count::within(12);
     let plane_len = view.len();
     let height = plane_len / width;
     let record_clean = block_ranges.is_some();
@@ -8281,6 +8288,7 @@ pub(super) fn covered_union<const N: usize>(
     if let Some(ranges) = block_ranges
         && usize::from(least) >= 4
     {
+        crate::pattern::count::mark(1);
         let skip_full = skip.map(|s| &s.full);
         let order: [usize; N] = if N == 2
             && critical_is_subset(rules[0], rules[1])
@@ -8333,6 +8341,12 @@ pub(super) fn covered_union<const N: usize>(
                     exceeds(px)
                 }
             };
+            if needs_empty_proof && crate::pattern::count::on() {
+                crate::pattern::count::mark(19);
+                let (px, ..) = regularity_span_block_union(ranges, width, height, rules[j], band, least, cached_all, cached_spans, skip_full, None, &|px: u64| exceeds(px));
+                if px != u64::MAX && !exceeds(px) { crate::pattern::count::add(60 + j, 1); }
+                crate::pattern::count::mark(1);
+            }
             let (union_px, union_mask, ub_rows_val, any_active_col_plat) =
                 regularity_span_block_union(
                     ranges,
@@ -8429,6 +8443,7 @@ pub(super) fn covered_union<const N: usize>(
         && sdr_all4_eligible
         && let Some(ql) = q_limits_opt
     {
+        crate::pattern::count::mark(2);
         let (a, b) = lane_params.unwrap();
         let wide = usize::from(b.1 > a.1);
         let most_edges = most_edges_of_groups(
@@ -8519,9 +8534,12 @@ pub(super) fn covered_union<const N: usize>(
         let cols = apply_full_skip(Direction::Columns, &ub_cols);
         let dr = apply_full_skip(Direction::DownRight, &ub_dr);
         let dl = apply_full_skip(Direction::DownLeft, &ub_dl);
+        crate::pattern::count::many(32, [&ub_rows, &ub_cols, &ub_dr, &ub_dl]);
+        crate::pattern::count::many(40, [&rows_s, &cols_s, &dr_s, &dl_s]);
         let init_all_busted = (0..N)
             .all(|j| finished[j] || exceeds(34_u64.saturating_mul(init_strong_w[j]).div_ceil(7)));
         if init_all_busted {
+            crate::pattern::count::add(56, 1);
             do_full_all4 = true;
         } else {
             *step = match skip {
@@ -8538,6 +8556,7 @@ pub(super) fn covered_union<const N: usize>(
             let scan_left = dl.iter().any(|&v| v);
             let need_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
             if scan_rows_s || scan_cols_s || scan_right_s || scan_left_s {
+                crate::pattern::count::mark(3);
                 super::scan_q::scan_all4_q::<super::scan_q::SampledPass>(
                     need_peer,
                     view,
@@ -8558,6 +8577,7 @@ pub(super) fn covered_union<const N: usize>(
                     rm_q,
                 );
             }
+            crate::pattern::count::mark(4);
             let mut cand_w = [0_u64; N];
             let mut buckets: [Vec<SampledBucketCand>; 7] = Default::default();
             let dir_limits: [ChainLimits; 4] =
@@ -8859,6 +8879,7 @@ pub(super) fn covered_union<const N: usize>(
                     sampled_busted[j] = true;
                 }
             }
+            crate::pattern::count::mark(5);
             // Pre-probe Tile-Capped Coherence Bound (`#3B`): when the scalar `34/7 * cand_w` bound
             // exceeded due to 4-direction overlap on localized regions, deposit each candidate
             // sampled line's exact `[lo_at, hi_at)` span into `tile_a_ub` before probing.
@@ -8919,6 +8940,8 @@ pub(super) fn covered_union<const N: usize>(
                     }
                 }
             }
+            crate::pattern::count::mark(6);
+            crate::pattern::count::add(57, u64::from(!finished.iter().all(|&v| v)));
             let mut sampled_lb_dir = [0_u64; N];
             let mut sampled_lb_sum = [0_u64; N];
             if !finished.iter().all(|&v| v) {
@@ -9048,6 +9071,7 @@ pub(super) fn covered_union<const N: usize>(
                             }
 
                             line_runs_scratch.clear();
+                            let t0 = std::time::Instant::now();
                             let (has_run, spx, exact_idx) = if ambig {
                                 let eidx = rm_q.alloc_exact();
                                 let exact_buf = &mut rm_q.exact_pool[eidx as usize];
@@ -9094,6 +9118,7 @@ pub(super) fn covered_union<const N: usize>(
                                 (hr, px, u32::MAX)
                             };
                             let lane = rm_q.lane_mut(odir, slot_idx);
+                            { let b = if has_run { 8 } else { 0 }; crate::pattern::count::add(b + di, 1); crate::pattern::count::add(b + 4 + di, t0.elapsed().as_nanos() as u64); }
                             let probed = if has_run { 2 } else { 1 };
                             if peer {
                                 lane.set_peer_probed(probed);
@@ -9329,6 +9354,9 @@ pub(super) fn covered_union<const N: usize>(
                 }
             }
             if !finished.iter().all(|&v| v) {
+                crate::pattern::count::mark(7);
+                crate::pattern::count::add(58, 1);
+                crate::pattern::count::add(59, u64::from(any_nonzero_cd_skipped));
                 if !any_nonzero_cd_skipped {
                     let comp_peer = ql.raw.peer < ql.raw.dark && !finished[1 - wide];
                     let rows_comp: Vec<bool> = rows_s
@@ -9336,6 +9364,7 @@ pub(super) fn covered_union<const N: usize>(
                         .enumerate()
                         .map(|(gi, &s)| s && !skip.is_some_and(|sk| sk.full[0][gi]))
                         .collect();
+                    crate::pattern::count::many(52, [&rows_comp, &cols, &dr, &dl]);
                     let scan_rows_comp = rows_comp.iter().any(|&v| v);
                     if scan_rows_comp || scan_cols || scan_right || scan_left {
                         super::scan_q::scan_all4_q::<super::scan_q::ComplementPass>(
@@ -9394,6 +9423,7 @@ pub(super) fn covered_union<const N: usize>(
                     dr_sampled_groups = dr_s_clean;
                     dl_active_groups = dl;
                     dl_sampled_groups = dl_s_clean;
+                    crate::pattern::count::mark(8);
                     // Busted-sampled fast handoff: if exact fine sampled runs along a single direction
                     // OR their 4-direction exact pixel union ALREADY exceed the area limit, skip `'scans`
                     // completely while keeping the fully-populated `rm_q` warm for `compact_planes`.
@@ -9459,6 +9489,8 @@ pub(super) fn covered_union<const N: usize>(
             }
         }
     }
+    crate::pattern::count::mark(12);
+    crate::pattern::count::note(&format!("S{}{}", u8::from(finished[0]), u8::from(finished[N - 1])));
     let pre_full_finished = finished;
     if do_full_all4
         && sdr_all4_eligible
@@ -9466,6 +9498,7 @@ pub(super) fn covered_union<const N: usize>(
     {
         // Single-pass fused full all-4 SDR scan: reads & quantizes `plane` ONCE
         // for Rows + Cols + DR + DL, populating `rm_q` for BOTH `covered_union` and `compact_planes`.
+        crate::pattern::count::mark(2);
         let (a, b) = lane_params.unwrap();
         let wide = usize::from(b.1 > a.1);
         let most_edges = most_edges_of_groups(
@@ -9502,6 +9535,9 @@ pub(super) fn covered_union<const N: usize>(
         let cols = apply_full_skip(Direction::Columns, &ub_cols);
         let dr = apply_full_skip(Direction::DownRight, &ub_dr);
         let dl = apply_full_skip(Direction::DownLeft, &ub_dl);
+        crate::pattern::count::many(36, [&ub_rows, &ub_cols, &ub_dr, &ub_dl]);
+        crate::pattern::count::many(44, [&rows, &cols, &dr, &dl]);
+        crate::pattern::count::mark(9);
         let scan_rows = rows.iter().any(|&v| v);
         let scan_cols = cols.iter().any(|&v| v);
         let scan_right = dr.iter().any(|&v| v);
@@ -9554,6 +9590,7 @@ pub(super) fn covered_union<const N: usize>(
         dl_active_groups = dl;
     }
 
+    crate::pattern::count::mark(10);
     let all4_q_ready = !finished.iter().all(|&v| v)
         && rm_used_q
         && rows_full_scanned
@@ -9926,6 +9963,7 @@ pub(super) fn covered_union<const N: usize>(
         }
 
         let mut probed_since_check = 0_usize;
+        crate::pattern::count::mark(11);
         'bucket_all4: for (b_idx, bucket) in buckets.iter().enumerate() {
             if finished.iter().all(|&v| v) {
                 break 'bucket_all4;
@@ -10100,6 +10138,7 @@ pub(super) fn covered_union<const N: usize>(
                 if need_wide || need_peer_fallback {
                     probed_since_check += 1;
                 }
+                let t0 = std::time::Instant::now();
                 for j in 0..N {
                     if !finished[j] {
                         runs[j].clear();
@@ -10347,6 +10386,7 @@ pub(super) fn covered_union<const N: usize>(
                 } else {
                     0
                 };
+                if need_wide || need_peer_fallback { let b = if wide_src == 0 && peer_src == 0 { 16 } else { 24 }; crate::pattern::count::add(b + di, 1); crate::pattern::count::add(b + 4 + di, t0.elapsed().as_nanos() as u64); }
                 if wide_src == 0 && peer_src == 0 {
                     if want_edge_cache && usize::from(least) == LEAST_PAIRS {
                         if need_wide {

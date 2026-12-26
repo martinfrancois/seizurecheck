@@ -1760,6 +1760,7 @@ pub(super) fn compact_presence(
     fine_mask: Option<&[u64]>,
     retain: bool,
 ) -> (Dropped, u64, Vec<u32>) {
+    let _within = crate::pattern::count::within(14);
     let [rows, ..] = planes;
     let n = rows.len();
     let (mut tests, mut presence) = prior.take().unwrap_or_else(|| {
