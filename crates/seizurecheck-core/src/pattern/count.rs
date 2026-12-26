@@ -6,8 +6,8 @@ use std::io::Write as _;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-pub(crate) const PHASES: usize = 20;
-pub(crate) const COUNTS: usize = 64;
+pub(crate) const PHASES: usize = 30;
+pub(crate) const COUNTS: usize = 100;
 struct Watch {
     on: bool,
     last: Instant,
@@ -65,3 +65,15 @@ pub(crate) fn many(at: usize, groups: [&[bool]; 4]) { for (i, g) in groups.iter(
 /// Whether the last search on this thread read more than half of the lines, or drew planes.
 pub(crate) fn went_on() -> bool { W.with_borrow(|w| w.n[58] > 0 || w.n[56] > 0 || w.ns[13] > 0) }
 pub(crate) fn wanted() -> bool { out().is_some() }
+
+/// Counts one run of stripes while planes are drawn; every 32nd is timed.
+pub(crate) struct Run(Option<(usize, Option<Instant>)>);
+pub(crate) fn run_begins(pixels: usize, strong: bool) -> Run {
+    W.with_borrow_mut(|w| {
+        if !w.on || !(20..29).contains(&w.at) || w.at == 24 || strong != (w.at < 24) { return Run(None); }
+        let base = if w.at < 24 { 64 + w.at - 20 } else { 80 + w.at - 25 };
+        w.n[base] += 1; w.n[base + 4] += pixels as u64;
+        Run(Some((base + 8, w.n[base].is_multiple_of(32).then(Instant::now))))
+    })
+}
+impl Drop for Run { fn drop(&mut self) { if let Some((at, Some(since))) = self.0 { let ns = since.elapsed().as_nanos() as u64; W.with_borrow_mut(|w| w.n[at] += 32 * ns); } } }

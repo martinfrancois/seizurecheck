@@ -4257,6 +4257,7 @@ fn emit_compact_run_q(
     } else {
         start
     };
+    let _run = crate::pattern::count::run_begins(edges[end].at().saturating_sub(edges[draw_start].at()), pairs >= least);
     state.previous_end = end;
     state.previous_pairs = pairs;
     if pairs >= least

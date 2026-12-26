@@ -3584,9 +3584,10 @@ fn compact_planes_impl(
                     reuse_mode = RmReuse::Wide;
                 }
             }
+            if single_pass_all { crate::pattern::count::add(48, 1); }
             let trust_probed = lines.rm_q.valid_least == least;
             for (dir, out) in DIRECTIONS.into_iter().zip(output.iter_mut()) {
-                let di = dir.index();
+                let di = dir.index(); crate::pattern::count::mark(20 + di);
                 let dir_all = single_pass_all;
                 let dir_u8 = u8::try_from(di).expect("direction index fits u8");
                 let stride = dir.stride(width);
@@ -3754,6 +3755,7 @@ fn compact_planes_impl(
                     }
                 }
             }
+            crate::pattern::count::mark(24);
             if record_s0_runs {
                 lines.strong_runs_valid = true;
                 lines.strong_runs_least = least;
@@ -3949,12 +3951,14 @@ fn compact_planes_impl(
                 }
             }
 
+            crate::pattern::count::add(49, u64::from(lines.stage0_rc_pruned)); crate::pattern::count::add(50, fine_tile_mask.iter().map(|w| u64::from(w.count_ones())).sum()); if lines.stage0_rc_pruned { crate::pattern::count::add(51, lines.rc_weak_mask.iter().map(|w| u64::from(w.count_ones())).sum()); }
             // Phase 2 (`!single_pass_all` only): the weak runs, first of the rows and columns, then of
             // the diagonals.
             for dirs in [0..2, 2..4] {
                 // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
                 // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
                 // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
+                crate::pattern::count::mark(24);
                 if dirs.start == 2 {
                     lines.diag_fine_mask.clear();
                     lines.diag_fine_mask.resize(tile_words, 0);
@@ -3993,6 +3997,7 @@ fn compact_planes_impl(
                     }
                 }
 
+                crate::pattern::count::mark(24);
                 let tiles_to_write: &[u64] = if dirs.start == 2 {
                     &lines.diag_fine_mask
                 } else if lines.stage0_rc_pruned {
@@ -4059,7 +4064,7 @@ fn compact_planes_impl(
                     }
                 }
                 for di in dirs.clone() {
-                    let dir = DIRECTIONS[di];
+                    let dir = DIRECTIONS[di]; crate::pattern::count::mark(25 + di);
                     let out = &mut output[di];
                     let stride = dir.stride(width);
                     let limits = ChainLimits::new(dir, band);
@@ -4156,6 +4161,7 @@ fn compact_planes_impl(
         }
 
         // Stage 1 (`earlier.is_some()`): Full-Line Peer Reuse + diff against Stage 0.
+        crate::pattern::count::mark(29);
         let prev_cache = earlier.unwrap();
         let prior_fine: &[u64] = fine_mask_buf.as_deref().map_or(&[], Vec::as_slice);
         let rc_mask_s1: Option<&[u64]> = if lines.stage0_rc_pruned {

@@ -119,6 +119,10 @@ pub(crate) fn run(what: &str, luminance: &BoundPlane, width: usize, critical: cr
         let tiles = Tiles::new(band.tile, width, height);
         let rule = MapRule { strong_pairs: least, finest: band.finest, checkerboards_exempt: exempt, dot_pitch: None };
         let (dropped, mapped, _) = frame_map::compact_presence(&scratch.compact, tiles, width, rule, &mut None, &[], Some(scratch.fine_mask.as_slice()), false);
+        let loose = MapRule { checkerboards_exempt: false, ..rule };
+        let (d2, m2, _) = frame_map::compact_presence(&scratch.compact, tiles, width, loose, &mut None, &[], Some(scratch.fine_mask.as_slice()), false);
+        crate::pattern::count::line(&format!("F {what} {limit} | {mapped} {} {} {} | {m2} {}\n", dropped.either, dropped.incoherent, dropped.two_directional, d2.either));
+        if std::env::var_os("SC_FULL_TRIAL").is_none() { return; }
         let planes: &[Vec<u16>; 4] = &scratch.compact;
         let words = width.div_ceil(64);
         let min_fine = frame_map::compact_min_period(band.finest);
