@@ -1,30 +1,66 @@
-# Experiment: builds the Linux program plain and with a profile. Never merged.
+# Experiment: builds the Linux program with a profile. Never merged.
 name: PGO experiment
 on:
   push:
     branches: [exp/film-100-pgo]
 permissions:
   contents: read
+  actions: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
 jobs:
-  pgo:
+  instrumented:
     runs-on: ubuntu-26.04
-    timeout-minutes: 240
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Clips
-        run: |
-          sudo apt-get update -q && sudo apt-get install -qy ffmpeg
-          bash pgo/clips.sh
-      - name: Instrumented program
-        run: ci/run bash pgo/build.sh generate
-      - name: Train
-        run: bash pgo/train.sh
-      - name: Program with the profile
-        run: ci/run bash pgo/build.sh use
+      - run: sudo apt-get update -q && sudo apt-get install -qy ffmpeg && bash pgo/clips.sh
+      - run: ci/run bash pgo/build.sh generate
+      - run: mkdir up && cp pgo/generate/seizurecheck pgo/clips/*.mp4 up/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: instrumented
+          path: up
+          retention-days: 7
+  train:
+    needs: instrumented
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        run:
+          - film.mp4 --threads 4 --memory 24GB
+          - flashing.mp4 --threads 4 --memory 24GB
+          - hdr10.mp4 --threads 4 --memory 24GB
+          - stripes.mp4 --threads 4 --memory 24GB
+          - stripes.mp4 --threads 1
+          - flashing.mp4 --threads 4 --memory 6GB
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh run download "$GITHUB_RUN_ID" -n instrumented -D up && bash pgo/train.sh ${{ matrix.run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: raw-${{ strategy.job-index }}
+          path: raw
+          retention-days: 7
+  use:
+    needs: train
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: mkdir -p pgo/raw && gh run download "$GITHUB_RUN_ID" -p 'raw-*' -D got && find got -name '*.profraw' | while read -r f; do cp "$f" "pgo/raw/$(echo "$f" | tr / _)"; done; ls -la pgo/raw
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: ci/run bash pgo/build.sh use
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pgo
