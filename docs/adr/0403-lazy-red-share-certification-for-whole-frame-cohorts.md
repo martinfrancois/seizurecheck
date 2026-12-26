@@ -11,6 +11,9 @@ informed: [Future maintainers and coding agents working on this repository]
 Narrowed by [ADR 0650](0650-the-red-check-looks-back-a-limited-way.md): a frame close behind one
 that Level 2 has to do goes to Level 2 too, and the walk back through the kept frames has a limit.
 
+Narrowed by [ADR 0609](0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md): the quick
+proof of Level 1 is left out where it reads at least a quarter as many frames as Level 2 would.
+
 ## Context and Problem Statement
 
 [ADR 0291](0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md) and
