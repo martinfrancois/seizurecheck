@@ -1,0 +1,32 @@
+# Experiment: builds the Linux program plain and with a profile. Never merged.
+name: PGO experiment
+on:
+  push:
+    branches: [exp/film-100-pgo]
+permissions:
+  contents: read
+jobs:
+  pgo:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 240
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Clips
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy ffmpeg
+          bash pgo/clips.sh
+      - name: Instrumented program
+        run: ci/run bash pgo/build.sh generate
+      - name: Train
+        run: bash pgo/train.sh
+      - name: Program with the profile
+        run: ci/run bash pgo/build.sh use
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pgo
+          path: pgo/out
+          retention-days: 7
