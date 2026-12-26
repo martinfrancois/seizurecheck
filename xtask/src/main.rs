@@ -475,6 +475,12 @@ fn real_footage(arguments: Vec<String>) -> ExitCode {
 /// The clip that the whole command is measured on, downloaded where it is missing.
 fn benchmark_clip() -> Result<PathBuf, String> {
     let cache = footage_cache()?;
+    // Throwaway: the 1080p scene, cut by the workflow.
+    let trial = cache.join("bridge-1080.mov");
+    if trial.exists() {
+        println!("trial clip {}", trial.display());
+        return Ok(trial);
+    }
     let present =
         |clip: &footage::Clip| match footage::ensure(clip, &cache, false, ffmpeg::download)? {
             footage::Present::At(path) => Ok(path),
