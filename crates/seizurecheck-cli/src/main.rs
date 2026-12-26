@@ -7,6 +7,8 @@
 //! are martinfrancois's decisions in `docs/adr/0027-command-defaults-exit-codes-and-report.md` and
 //! `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
 
+#[cfg(target_env = "musl")]
+mod allocator;
 mod arguments;
 mod command;
 mod progress;
@@ -20,6 +22,8 @@ use std::process::ExitCode;
 use seizurecheck::EXIT_UNFINISHED;
 
 fn main() -> ExitCode {
+    #[cfg(target_env = "musl")]
+    allocator::configure();
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     guarded(|| command::main(&arguments))
 }

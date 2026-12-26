@@ -102,6 +102,7 @@ The checks, in the order `ci/check.sh` runs them:
 | CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone, releases that change only the version and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
 | FFmpeg libraries in place | `cargo xtask fetch-ffmpeg`, which downloads once and then does nothing |
 | Lints | `cargo clippy --locked --workspace --all-targets`, warnings are errors |
+| Lints of the musl program, whose allocator the image's C compiler builds | `cargo clippy --locked --package seizurecheck-cli --target <machine>-unknown-linux-musl` |
 | Real footage, only where `SEIZURECHECK_FOOTAGE` is set, beside the tests and the smoke test where `cargo xtask footage-beside` prints `beside` | `cargo xtask real-footage --offline --require-all check` |
 | Tests | `cargo test --locked --workspace`, under the memory limit `cargo xtask test-memory` prints when `SEIZURECHECK_TEST_MEMORY_MB` is unset |
 | The program's report | `cargo xtask smoke-test`: the program's JSON report on a generated video has the digest pinned in `xtask/src/smoke.rs` |

@@ -1088,7 +1088,8 @@ Releases, with the steps in [Releasing](releasing.md):
   built by `cargo xtask dist`, not by dist
 - [ADR 0136](adr/0136-five-release-archives-with-musl-linux-and-a-static-windows-runtime.md): five
   archives, musl for Linux and the static C runtime for Windows, and what each holds, narrowed by
-  ADR 0294 and ADR 0379
+  ADR 0294, ADR 0379 and ADR 0661
+- [ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md): the musl programs allocate with mimalloc, which gives freed memory back after 100 ms and uses no huge pages
 - [ADR 0379](adr/0379-the-windows-release-also-ships-a-zip.md) adds a ZIP of the Windows release
   for Windows Package Manager.
 - [ADR 0294](adr/0294-the-macos-and-windows-programs-ship-unsigned.md): the macOS and Windows

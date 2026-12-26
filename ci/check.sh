@@ -294,6 +294,12 @@ platform_checks() {
   # them once and does nothing on a later run.
   step cargo xtask fetch-ffmpeg
   step cargo clippy --locked --workspace --all-targets
+  # Only a release builds the musl program. This compiles its allocator with the image's C compiler and
+  # checks the code that only that program has, see docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md.
+  # Nothing is linked, so the FFmpeg libraries of this machine are enough.
+  if [[ "$platform" != macos-15 && "$platform" != windows-2025 ]]; then
+    step cargo clippy --locked --package seizurecheck-cli --target "$(uname -m)-unknown-linux-musl"
+  fi
   test_memory_limit
   local footage_when=
   if [ -n "${SEIZURECHECK_FOOTAGE:-}" ]; then

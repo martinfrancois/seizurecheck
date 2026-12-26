@@ -58,6 +58,17 @@ part() {
   done
 }
 
+@test "only the Linux checks lint the program of the Linux releases" {
+  local musl
+  musl="clippy --locked --package seizurecheck-cli --target $(uname -m)-unknown-linux-musl"
+  part 0 ubuntu-24.04
+  grep -Fxq "$musl" "$CARGO_CALLS"
+  for platform in macos-15 windows-2025; do
+    part 0 "$platform"
+    run -1 grep -Fxq "$musl" "$CARGO_CALLS"
+  done
+}
+
 @test "the unpartitioned check and the other platforms keep the generator in the workspace tests" {
   for platform in macos-15 ubuntu-24.04; do
     part 0 "$platform"
