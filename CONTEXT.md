@@ -59,7 +59,8 @@ _Avoid_: Failed run, which reads like a fail; crash
 **Flash that moves**:
 Flashing on an object that moves across the picture, so that no single pixel need see enough of it to fail. seizurecheck
 counts it over the whole frame: each change must overlap the one before by more than half, in place or where the object has
-moved to (ADR 0465). A failure for it says that it breaks the limit of flashes that move.
+moved to (ADR 0465). Changes of luminance and changes to and from a saturated red are counted apart (ADR 0601). A failure
+for it says that it breaks the limit of flashes that move.
 _Avoid_: Motion, which counts as flashing in the count per pixel; moving picture
 
 **Not checked**:
@@ -202,7 +203,9 @@ The limits of rule 1 (3) of the NHK/JBA guideline for luminance flashes. Where m
 quarter of the frame has more than 3 flashes within one second, the tier applies unless a
 pixel in the luminance flash area has a red transition in that second. In that case the
 three-flash limit applies and that use of the tier draws no warning. A red transition outside
-the area leaves the tier unchanged.
+the area leaves the tier unchanged. A flash that moves is refused the tier by a red transition in
+that second in a cell where the flash is, of 8 by 8 pixels or fewer in a small frame. That can be a red
+pixel just beside it (ADR 0600).
 The tier allows up to 5 flashes within one second, changes of 40 cd/m2 or less and a duration
 of 2 seconds or less. For HDR content with a darker state of 160 cd/m2 or more, a quarter of
 the darker state takes the place of the 40 cd/m2.
@@ -284,7 +287,8 @@ _Avoid_: Moving pattern, dynamic pattern
 **Pulse**:
 A step of the level of a stripe of a regular pattern, the mean luminance across it, by the
 critical difference one way and back within half a second, while the stripe stays in place or
-drifts. A pulse on screen counts even when a pan over stripes of different levels produces it.
+drifts. A pulse on screen counts even when a pan over stripes of different levels produces it. Where
+stripes slide by more than two pixels a frame, it is often lost (ADR 0455).
 A tile whose pulses within half a second, with the pixels that return, reach half of its pattern
 pixels is changing.
 _Avoid_: Throb, breathing
