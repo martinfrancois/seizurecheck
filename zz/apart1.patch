@@ -217,7 +217,7 @@ index ebcfa070..734aa965 100644
  
 diff --git a/crates/seizurecheck-core/src/bands/apart.rs b/crates/seizurecheck-core/src/bands/apart.rs
 new file mode 100644
-index 00000000..15c825df
+index 00000000..bda626ea
 --- /dev/null
 +++ b/crates/seizurecheck-core/src/bands/apart.rs
 @@ -0,0 +1,324 @@
@@ -236,7 +236,7 @@ index 00000000..15c825df
 +use std::sync::{Arc, Mutex, PoisonError};
 +
 +use rayon::ThreadPool;
-+use rayon::iter::plumbing::{Consumer, ProducerCallback, Reducer, UnindexedConsumer, bridge};
++use rayon::iter::plumbing::{Consumer, ProducerCallback, Reducer, UnindexedConsumer};
 +use rayon::iter::{IndexedParallelIterator, ParallelIterator};
 +
 +thread_local! {
