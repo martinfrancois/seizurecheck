@@ -22,7 +22,7 @@ jobs:
           T() { echo "$V | $* | $(SC_REV=${V%:*} SC_CONT=${V#*:} ./analysis_speed "all six" "$@" --threads 1 --frames 60 2>&1 | grep -v '^$' | tail -2 | tr '\n' ' ')"; }
           for r in 1 2 3 4 5 6; do
             VS="3:5 17:5 3:17 17:17"; [ $((r % 2)) = 0 ] && VS="17:17 3:17 17:5 3:5"
-            for c in "sRGB|flashing" "PQ 10 bit|flashing red" "SDR video|pan" "sRGB|still"; do
+            for c in "sRGB|noise" "sRGB|flashing" "PQ 10 bit|flashing red" "SDR video|pan" "sRGB|still"; do
               for V in $VS; do T --content "${c%|*}" --picture "${c#*|}"; done
             done
           done
