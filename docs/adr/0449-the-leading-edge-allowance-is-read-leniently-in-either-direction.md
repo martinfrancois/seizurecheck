@@ -111,10 +111,12 @@ only when both edges are paced, and the table of ADR 0165.
   counts one at a time. The memory estimates of
   [ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) were
   measured with it.
-* Bad, because a video of fewer than 24 frames per second, or with variable frame times and at most
-  26 frames a second, can lose its batches at a failure or near one. With all six rule sets and a
-  width that is a multiple of 64 it does not get them back, so the rest of the video is counted one
-  frame at a time. How much slower that is has not been measured.
+* Bad, because a video of fewer than 24 frames per second, or with variable frame times and few enough
+  frames a second for batches, can lose them at a failure or near one. That was at most 26 frames a
+  second, and is 44 at a width that is a multiple of 64 since
+  [ADR 0680](0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md). With all six
+  rule sets and such a width it does not get them back, so the rest of the video is counted one frame
+  at a time. How much slower that is has not been measured.
 
 ### Confirmation
 

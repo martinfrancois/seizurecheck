@@ -1032,9 +1032,10 @@ impl CountedFrame<'_> {
         );
         let runs = runs_over(self.stage.transition_limit);
         let window_from = self.counted.arrival.window_from;
-        // Where 9 frames last as long as the time between leading edges, a
-        // counting window of at most 26 frames holds no 4 runs of a direction
-        // that far apart, so weighing them in frames changes no count.
+        // Where 9 frames last as long as the time between leading edges, 4 runs
+        // of a direction that far apart take 3 times 334 ms or more. The
+        // counting window is shorter, so weighing them in frames changes no
+        // count.
         let area = if self.stage.counter.is_packed()
             && self.clock.frames_last(window_from, PACING_FRAMES, apart)
         {
@@ -1307,13 +1308,23 @@ impl Analyzer {
     }
 
     /// How many of the next `most` frames can be counted before a stage read
-    /// for its leading edges can go over an area limit: a pixel starts at
-    /// most one run in a frame. `None` when a stage no longer knows its
-    /// counts.
+    /// for its leading edges can go over an area limit, as
+    /// [`Self::frames_before_a_failure`] says.
     pub(super) fn frames_before_a_paced_failure(&self, most: usize) -> Option<usize> {
+        self.frames_before_a_failure(most, |stage| stage.leading_edges.is_some())
+    }
+
+    /// How many of the next `most` frames can be counted before one of the stages that `counts`
+    /// names can go over an area limit: a pixel starts at most one run in a frame. `None` when a
+    /// stage no longer knows its counts.
+    pub(super) fn frames_before_a_failure(
+        &self,
+        most: usize,
+        counts: impl Fn(&CountingStage) -> bool,
+    ) -> Option<usize> {
         let mut frames = most;
         for stage in &self.countings {
-            if stage.leading_edges.is_none() || stage.stand_in.is_some() {
+            if !counts(stage) || stage.stand_in.is_some() {
                 continue;
             }
             let limit = usize::try_from(stage.transition_limit).ok()?;

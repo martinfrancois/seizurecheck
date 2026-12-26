@@ -729,7 +729,7 @@ pub fn turning(seed: u64, longest: usize) -> Clip {
 /// reading of the red share, its newest red transition starts at the last yellow, in frame
 /// `turns_at + 23`. The other readings have none after frame `turns_at + 16`, as the share turns back
 /// before it gets there. The object moves over column 80 and never reaches column 304. The clip has 25
-/// frames a second, because six rule sets are analysed in batches only up to 26.
+/// frames a second, so that six rule sets are analysed in batches.
 pub fn gentle_over_a_turning_red(turns_at: usize, column: usize) -> Clip {
     const COLOURS: [[u8; 3]; 8] = [
         [143, 143, 0],
