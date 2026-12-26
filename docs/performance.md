@@ -2540,6 +2540,23 @@ future work does not repeat dead ends unless the listed assumptions change.
     `ITU-R`/`NHK`-only runs without `WCAG`). Only revisit WCAG deferral if exact local settlement
     guarantees `max_uncert == 0` with zero disk replay.
 
+* **One check of the red share for a batch of frames (bounded, not built).**
+  * *Idea:* Keep the least red and the most green and blue of each pixel over the frames of a batch,
+    and check the red share once for all of them where no frame shows a saturated red. Exact, without
+    a second reading of the file.
+  * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 360
+    frames each, every 24th row). Over 4, 8 and 20 frames the check settles 90%, 84% and 73% of the
+    pixels in the first passage, and 62%, 43% and 22% in the second. Of the blocks of 64 pixels it
+    settles 37% and 7% over 20 frames.
+  * *Why not:* Red, green and blue reach their extremes in different frames, so the combined colour
+    is less red than any that was shown. The passage where red costs most gains least.
+  * *Look again:* With a cheap bound of the share itself for each frame, not of its three parts.
+
+* **Merging the red work of rule sets that share a formula (looked for, none found).**
+  * *Finding:* On frames of all six rule sets only WCAG's red share is followed on every frame. The
+    others are put off, and the check of single channels already reads both luminance models at once.
+  * *Look again:* When another rule set has to be followed on every frame.
+
 ### Pattern scanning, probing and compaction
 
 #### Mathematically unsound approaches and theoretical dead ends (not shipped)
@@ -2584,6 +2601,26 @@ future work does not repeat dead ends unless the listed assumptions change.
     tracking over `prev_q` would add `+720 GB` of frame reads across the 2-hour film while a single
     moving block invalidates an entire 1,920-px row group.
   * *Revisit criteria:* Only for synthetic/screen-capture content with large stationary regions.
+
+* **One scan that clears line groups for both luminance models, or for several frames (bounded, not
+  built).**
+  * *Idea:* Count edges only, which is sound where the relaxed probing above is not. A group of 16
+    lines without enough edges at 11.15 cd/m2 has none at 20 cd/m2 under either model. A group
+    without enough edges in the extremes of several frames has none in any of them.
+  * *Bound:* A count on the luma of two calm passages of a feature film (104 frames each, 1080p).
+    Range over rows, columns and the two diagonals, in % of the groups:
+
+    | Scan | Passage 1 | Passage 2 |
+    | --- | ---: | ---: |
+    | One frame, one model | 15 to 53 | 56 to 78 |
+    | One frame, both models | 5 to 46 | 22 to 58 |
+    | 4 frames together | 7 to 47 | 36 to 64 |
+    | 8 frames together | 5 to 43 | 20 to 49 |
+
+  * *Why not:* The scan for both models comes on top of the two exact ones and clears at most
+    58% of their groups in any direction. The scan of several frames stays under 2% of a calm frame
+    by this estimate, because the groups it clears have few edges and are the cheap ones.
+  * *Look again:* If scanning a group without edges ever costs as much as one with many.
 
 #### Scanning, tile layout and `EdgeQ` representation
 
@@ -3028,6 +3065,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
+  * *Such a redesign of the pattern scan alone (estimated, not built):* about 1.4% of a calm frame on
+    the Core Ultra 9 285. Its 16 E-cores split each 256-bit operation into two of 128 bits, so only
+    the 8 P-cores would gain.
 
 * **Breaking branchless `u16` SIMD max-finding and fused mask-packing consolidation on baseline SSE2.**
   * *Tried:* Replaced a `u16` representation that lowered to branchless SSE2 maximum-finding, and

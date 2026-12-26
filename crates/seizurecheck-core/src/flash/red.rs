@@ -4630,33 +4630,72 @@ fn try_red_jitter_fast(
     (false, false, false)
 }
 
-const Q_BUCKETS: [u16; 16] = [
-    1, 4, 16, 64, 128, 256, 512, 768, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 16383,
-];
+/// How many steps [`share_step`] rounds the highest of a block's lowest red shares to.
+const SHARE_STEPS: usize = 89;
 
+/// The step that `share` rounds up to: eight steps for each doubling, and one for all shares up
+/// to 8. A coarser step makes the quick check of a block leave more pixels to the slower one.
 #[inline(always)]
 #[expect(
     clippy::inline_always,
-    reason = "4-step branchless bucket lookup once per 64-pixel block"
+    reason = "a few shifts, once for each block of 64 pixels"
 )]
-fn q_bucket(max_q: u16) -> usize {
-    let mut lo = 0_usize;
-    if max_q > Q_BUCKETS[lo + 8] {
-        lo += 8;
+fn share_step(share: u16) -> usize {
+    if share <= 8 {
+        return 0;
     }
-    if max_q > Q_BUCKETS[lo + 4] {
-        lo += 4;
+    let below = usize::from(share - 1);
+    let shift = below.ilog2() as usize - 3;
+    8 * shift + (below >> shift) - 7
+}
+
+/// The highest share that rounds up to `step`.
+const fn share_step_limit(step: usize) -> u64 {
+    if step == 0 {
+        8
+    } else {
+        (9 + (step as u64 - 1) % 8) << ((step - 1) / 8)
     }
-    if max_q > Q_BUCKETS[lo + 2] {
-        lo += 2;
+}
+
+/// For each step of [`share_step`], the colours whose red share surely lies above it.
+struct SafeShares {
+    /// The least red code value that can.
+    min_r: [u8; SHARE_STEPS],
+    /// For each red code value, the highest green and blue ones that still do.
+    safe_gb: Vec<[u8; 256]>,
+}
+
+impl SafeShares {
+    /// For the transfer tables of one detector, or of two that share a check. `from` is the first
+    /// red code value with light in all of them.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "both code values stay below 256"
+    )]
+    fn new(tables: &[&[u32; 256]], from: usize) -> Self {
+        let mut min_r = [u8::MAX; SHARE_STEPS];
+        let mut safe_gb = vec![[0; 256]; SHARE_STEPS];
+        for (step, (min_r, safe_gb)) in min_r.iter_mut().zip(&mut safe_gb).enumerate() {
+            let limit = 2 * share_step_limit(step);
+            let is_safe = |r: usize, gb: usize| {
+                tables
+                    .iter()
+                    .all(|t| u64::from(t[r]) * SHARE_RATIO_SCALE > limit * u64::from(t[gb]))
+            };
+            let mut gb = 0;
+            for r in from..256 {
+                if is_safe(r, 0) {
+                    *min_r = (*min_r).min(r as u8);
+                    while gb + 1 < 256 && is_safe(r, gb + 1) {
+                        gb += 1;
+                    }
+                    safe_gb[r] = gb as u8;
+                }
+            }
+        }
+        Self { min_r, safe_gb }
     }
-    if max_q > Q_BUCKETS[lo] {
-        lo += 1;
-    }
-    if max_q > Q_BUCKETS[lo] {
-        lo += 1;
-    }
-    lo.min(15)
 }
 
 /// Compact 1 KiB per-tier scaled 16-bit light LUT for 8-wide baseline-SSE2 `pmulhuw` UV/q5 filtering.
@@ -4705,12 +4744,9 @@ pub(crate) struct SharePairTables {
     clamped_red_uv_b: [u16; 256],
     q_far_excl_a: [u16; 256],
     q_far_excl_b: [u16; 256],
-    min_r_both: [u8; 16],
-    safe_gb_both: [[u8; 256]; 16],
-    min_r_a_only: [u8; 16],
-    safe_gb_a_only: [[u8; 256]; 16],
-    min_r_b_only: [u8; 16],
-    safe_gb_b_only: [[u8; 256]; 16],
+    safe_both: SafeShares,
+    safe_a_only: SafeShares,
+    safe_b_only: SafeShares,
     uvd_bt709_a: [[u64; 256]; 3],
     uvd_bt709_b: [[u64; 256]; 3],
     safe_uv_gb_a: [u8; 256],
@@ -4896,67 +4932,11 @@ impl SharePairTables {
         let min_ok = min_a < 256 && min_b < 256;
         let min_a_u8 = u8::try_from(min_a).unwrap_or(255);
         let min_b_u8 = u8::try_from(min_b).unwrap_or(255);
-        let mut min_r_both = [255_u8; 16];
-        let mut safe_gb_both = [[0_u8; 256]; 16];
-        let mut min_r_a_only = [255_u8; 16];
-        let mut safe_gb_a_only = [[0_u8; 256]; 16];
-        let mut min_r_b_only = [255_u8; 16];
-        let mut safe_gb_b_only = [[0_u8; 256]; 16];
-        if fast_16 && min_ok {
-            let min_ab = min_a.max(min_b);
-            for (bi, &q) in Q_BUCKETS.iter().enumerate() {
-                let q2 = 2 * u64::from(q);
-                let mut first_both = 256_usize;
-                let mut m_both = 0_usize;
-                for r in min_ab..256 {
-                    let ra = u64::from(table_a[r]) * 4096;
-                    let rb = u64::from(table_b[r]) * 4096;
-                    if ra > q2 * u64::from(table_a[0]) && rb > q2 * u64::from(table_b[0]) {
-                        if first_both == 256 {
-                            first_both = r;
-                        }
-                        while m_both + 1 < 256
-                            && ra > q2 * u64::from(table_a[m_both + 1])
-                            && rb > q2 * u64::from(table_b[m_both + 1])
-                        {
-                            m_both += 1;
-                        }
-                        safe_gb_both[bi][r] = m_both as u8;
-                    }
-                }
-                let mut first_a = 256_usize;
-                let mut m_a = 0_usize;
-                for r in min_a..256 {
-                    let ra = u64::from(table_a[r]) * 4096;
-                    if ra > q2 * u64::from(table_a[0]) {
-                        if first_a == 256 {
-                            first_a = r;
-                        }
-                        while m_a + 1 < 256 && ra > q2 * u64::from(table_a[m_a + 1]) {
-                            m_a += 1;
-                        }
-                        safe_gb_a_only[bi][r] = m_a as u8;
-                    }
-                }
-                let mut first_b = 256_usize;
-                let mut m_b = 0_usize;
-                for r in min_b..256 {
-                    let rb = u64::from(table_b[r]) * 4096;
-                    if rb > q2 * u64::from(table_b[0]) {
-                        if first_b == 256 {
-                            first_b = r;
-                        }
-                        while m_b + 1 < 256 && rb > q2 * u64::from(table_b[m_b + 1]) {
-                            m_b += 1;
-                        }
-                        safe_gb_b_only[bi][r] = m_b as u8;
-                    }
-                }
-                min_r_both[bi] = u8::try_from(first_both).unwrap_or(255);
-                min_r_a_only[bi] = u8::try_from(first_a).unwrap_or(255);
-                min_r_b_only[bi] = u8::try_from(first_b).unwrap_or(255);
-            }
-        }
+        // Without the fast path nobody reads the limits.
+        let first = |min: usize| if fast_16 && min_ok { min } else { 256 };
+        let safe_both = SafeShares::new(&[table_a, table_b], first(min_a.max(min_b)));
+        let safe_a_only = SafeShares::new(&[table_a], first(min_a));
+        let safe_b_only = SafeShares::new(&[table_b], first(min_b));
         let build_uvd_bt709 = |t: &[u32; 256]| -> [[u64; 256]; 3] {
             if !fast_16 {
                 return [[0_u64; 256]; 3];
@@ -5126,12 +5106,9 @@ impl SharePairTables {
             clamped_red_uv_b,
             q_far_excl_a,
             q_far_excl_b,
-            min_r_both,
-            safe_gb_both,
-            min_r_a_only,
-            safe_gb_a_only,
-            min_r_b_only,
-            safe_gb_b_only,
+            safe_both,
+            safe_a_only,
+            safe_b_only,
             uvd_bt709_a,
             uvd_bt709_b,
             safe_uv_gb_a,
@@ -8288,31 +8265,31 @@ pub(crate) fn share_pair_with_tables_soa(
                     }
                 } else {
                     let fail_mask = if bmr_qa == 0 {
-                        let bi = q_bucket(bmr_qb);
+                        let bi = share_step(bmr_qb);
                         eval_safe_dispatch(
                             lit_union,
                             bmr_qb,
-                            tables.min_r_b_only[bi].max(min_a_u8),
-                            &tables.safe_gb_b_only[bi],
+                            tables.safe_b_only.min_r[bi].max(min_a_u8),
+                            &tables.safe_b_only.safe_gb[bi],
                             strict_b.max(min_a_u8).max(min_b_u8),
                         )
                     } else if bmr_qb == 0 {
-                        let bi = q_bucket(bmr_qa);
+                        let bi = share_step(bmr_qa);
                         eval_safe_dispatch(
                             lit_union,
                             bmr_qa,
-                            tables.min_r_a_only[bi].max(min_b_u8),
-                            &tables.safe_gb_a_only[bi],
+                            tables.safe_a_only.min_r[bi].max(min_b_u8),
+                            &tables.safe_a_only.safe_gb[bi],
                             strict_a.max(min_a_u8).max(min_b_u8),
                         )
                     } else {
                         let bmr_max = bmr_qa.max(bmr_qb);
-                        let bi = q_bucket(bmr_max);
+                        let bi = share_step(bmr_max);
                         eval_safe_dispatch(
                             lit_union,
                             bmr_max,
-                            tables.min_r_both[bi],
-                            &tables.safe_gb_both[bi],
+                            tables.safe_both.min_r[bi],
+                            &tables.safe_both.safe_gb[bi],
                             strict_a.max(strict_b).max(min_a_u8).max(min_b_u8),
                         )
                     };
@@ -8339,12 +8316,12 @@ pub(crate) fn share_pair_with_tables_soa(
                         wake_a |= fail;
                         0
                     } else {
-                        let bi = q_bucket(bmr_qa);
+                        let bi = share_step(bmr_qa);
                         let fail = eval_safe_dispatch(
                             lit_a,
                             bmr_qa,
-                            tables.min_r_a_only[bi],
-                            &tables.safe_gb_a_only[bi],
+                            tables.safe_a_only.min_r[bi],
+                            &tables.safe_a_only.safe_gb[bi],
                             strict_a.max(min_a_u8),
                         );
                         let pass = lit_a & !fail;
@@ -8368,12 +8345,12 @@ pub(crate) fn share_pair_with_tables_soa(
                         wake_b |= fail;
                         0
                     } else {
-                        let bi = q_bucket(bmr_qb);
+                        let bi = share_step(bmr_qb);
                         let fail = eval_safe_dispatch(
                             lit_b,
                             bmr_qb,
-                            tables.min_r_b_only[bi],
-                            &tables.safe_gb_b_only[bi],
+                            tables.safe_b_only.min_r[bi],
+                            &tables.safe_b_only.safe_gb[bi],
                             strict_b.max(min_b_u8),
                         );
                         let pass = lit_b & !fail;
@@ -8814,7 +8791,7 @@ pub(crate) fn share_single_with_tables_soa(
                     wake |= fail;
                     0
                 } else {
-                    let bi = q_bucket(bmr_q);
+                    let bi = share_step(bmr_q);
                     let fail = if bmr_q == 2048 {
                         eval_gt_gb_strict_soa(r64, g64, b64, lit, strict.max(min_u8))
                     } else {
@@ -8823,8 +8800,8 @@ pub(crate) fn share_single_with_tables_soa(
                             g64,
                             b64,
                             lit,
-                            tables.min_r_a_only[bi],
-                            &tables.safe_gb_a_only[bi],
+                            tables.safe_a_only.min_r[bi],
+                            &tables.safe_a_only.safe_gb[bi],
                         )
                     };
                     let pass = lit & !fail;
@@ -9435,6 +9412,22 @@ mod tests {
             frames.push(frame);
         }
         frames
+    }
+
+    /// The quick check of a block clears the more pixels the closer its limit is to the block's.
+    #[test]
+    fn a_red_share_rounds_up_to_a_limit_at_most_an_eighth_above_it() {
+        for share in 1..SHARE_EXTREME_UV_BIT {
+            let step = share_step(share);
+            assert!(step < SHARE_STEPS, "{share}");
+            let (limit, share) = (share_step_limit(step), u64::from(share));
+            assert!(limit >= share, "{share} rounds down to {limit}");
+            assert!(
+                limit <= 8 || 8 * (limit - share) < share,
+                "{share} rounds up to {limit}"
+            );
+        }
+        assert_eq!(share_step(SHARE_EXTREME_UV_BIT - 1), SHARE_STEPS - 1);
     }
 
     #[test]
