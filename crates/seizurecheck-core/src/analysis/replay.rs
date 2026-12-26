@@ -1648,6 +1648,18 @@ impl Analyzer {
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
     pub(super) fn replay(&mut self, number: u32, frame: &Frame) {
+        let _ = self.replay_capturing(number, frame, None);
+    }
+
+    /// [`Self::replay`] and, for a replay from memory, [`Self::drain_ledger_capturing`] with its
+    /// `window`.
+    fn replay_capturing(
+        &mut self,
+        number: u32,
+        frame: &Frame,
+        window: Option<(&VecDeque<Arc<Frame>>, u32)>,
+    ) -> Vec<(u64, Arc<Frame>)> {
+        let mut captured = Vec::new();
         self.join_async_window();
         if let Some(mut ledger) = self.ledger.take() {
             let ledger_wants = !ledger.failed
