@@ -9,7 +9,7 @@ S += sorted(set(os.listdir("bin")) - set(S))
 os.makedirs("out", exist_ok=True)
 CLIPS = [clip]
 def args(s, clip, threads, html):
-    o = ["--memory-mb", "13000"] if s == "base" else ["--memory", "13GB"]
+    o = ["--memory-mb", "40000"] if s == "base" else ["--memory", "40GB"]
     if rules == "ofcom": o += ["--standard", "ofcom-annex-1"] if s == "base" else ["--rule-set", "ofcom"]
     # The baseline has no --no-html.
     o += ["--html", f"out/{s}.html"] if html or s == "base" else ["--no-html"]
@@ -81,7 +81,7 @@ if what.startswith("count"):
         sys.stdout.flush()
 else:
     for clip in CLIPS:
-        for threads in (4, 1) if rules == "ofcom" else (4,):
+        for threads in (4, 24, 1) if rules == "ofcom" else (4, 24):
             R = {s: [] for s in S}; H = {}
             def run(s):
                 t = time.monotonic(); code, u, err = child(args(s, clip, threads, True)); w = time.monotonic() - t

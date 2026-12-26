@@ -2,12 +2,12 @@
 name: Frames 30 measured per repair
 on:
   push:
-    branches: [tmp/fps30-measure4]
+    branches: [tmp/fps30-measure5]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: fps30-measure4
+  group: fps30-measure5
   cancel-in-progress: true
 jobs:
   measure:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; rm -f bin/xwin bin/xkeep bin/xbound bin/xnomap bin/main bin/xcells; ls -l bin
+      - run: mkdir bin; read a b < zz/run; gh run download $a -R martinfrancois/seizurecheck -n program-base -n program-c6f -D dl; gh run download $b -R martinfrancois/seizurecheck -n program-xfinal -D dl/program-xfinal; find dl -type f -exec mv {} bin/ \;; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null
