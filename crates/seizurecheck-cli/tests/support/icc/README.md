@@ -1,4 +1,4 @@
-# ICC profiles for PNG tests
+# ICC profiles for the tests of animated images
 
 The three `.iccp` files hold PNG chunk data. Each starts with the name `sRGB`, a zero
 byte and compression method 0. The rest is a zlib stream containing an unmodified
@@ -16,6 +16,7 @@ identify the sRGB and Display P3 curves as parametric. Their red, green and blue
 curve tags all hold the same values. The scRGB profile has a linear curve.
 The shared name checks that the decoder uses the contents to choose the primaries
 and curve. The tests write the still pictures and animations with the PNG encoder.
+For WebP and AVIF they put the profile inside the zlib stream into copies of fixtures.
 
 To reproduce the three files, put the originals in this directory and run this
 command. Only the reproduction step needs Python.

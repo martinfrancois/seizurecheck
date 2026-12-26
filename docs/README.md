@@ -281,7 +281,11 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   display gamma and on a television where FFmpeg's tag names one; a rule set fails when any fails
 - [ADR 0424](adr/0424-png-icc-profiles-are-recognised-by-their-contents.md):
   recognise the embedded sRGB and Display P3 profiles of Compact ICC Profiles v4 by their
-  contents and refuse other profiles by name when they determine the colours
+  contents and refuse other profiles by name when they determine the colours; ADR 0611 does the same
+  for an animated WebP and an AVIF
+- [ADR 0611](adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md):
+  an animated WebP or AVIF with an ICC profile is measured with the colours of the profile, and gets no
+  verdict where seizurecheck does not recognise it
 - [ADR 0435](adr/0435-a-screen-recording-states-the-srgb-curve-through-its-transfer-tag.md):
   a screen recording of a web page gets the sRGB curve by changing its transfer tag, as the
   recording guide shows, not through an option or a summary pointer
