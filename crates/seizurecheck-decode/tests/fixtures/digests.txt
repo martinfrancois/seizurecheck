@@ -79,6 +79,7 @@ d152ab925287971228920917c4b68c5d0eadc8238e32a4403589ebc7a6882c9d  avrn-field-col
 d2c1d8cd7dcb9e0c5b6396ad1379b6023628c8b4c26b067287e0a332e4f15795  avui-of-whole-pictures.mov
 d5a1110c9e7ffecc1930c636ee5dddcab28a120d1bff1c77fd33a57fad8e7771  canopus-hq-field-strobe-bff.mov
 c52ed6a76dcfdd6f324ab16d3862faf47bc277303728a45e51a6b5befd8fc1c4  canopus-hq-field-strobe-tff.avi
+c52ed6a76dcfdd6f324ab16d3862faf47bc277303728a45e51a6b5befd8fc1c4  canopus-hq-field-strobe-tff.mxf
 8670a9b2a1a4dfe723463b5cdc5626f129dab697036cd4ca56b7bd6df1f4d93e  canopus-hq-of-whole-pictures.avi
 d0dfc05324aaf47a1ccb68cc69cc96289453b693d4c1c78fd2d111f330aa0ac9  chroma-yuv410p-odd.nut
 fc2748cef5a91cdf870796dadbe0e710009d2a28439abd1107962886ef07495e  chroma-yuv411p-odd.nut
@@ -761,6 +762,7 @@ d7e929bc7939b4926c345cd553145b519ed3f38baaab6501138dd2a43e5d3178  prores-bursts-
 be09e4c1bc6a43c46afd19226d78577c3e403611bec00c3133b6495aec92bc7d  prores-bursts-at-120000-over-1001.mov
 f8d8d771ceeaee11b3bb521c45e8ed6eac0ffa6bd98da857e8ca17003639dcd1  prores-field-patch-bff.mov
 7c35e5afc24358684a8f4df789aa2d6ec6e6404d59e3a1058037ee822afad53c  prores-field-patch-tff.mov
+a49d976bceca9c5282873e3ffbc62d31c3b3941c62f742ef55bab16e9fcbc0bf  prores-field-patch-tff.mxf
 0e47b553f5858912ef389aeed9ebe26e694008340214b66ed3b332229c8cc080  prores-field-patch-two-durations.mov
 refused  qtrle-icc-beside-another-in-the-track.mov
 refused  qtrle-icc-beside-other-tags.mkv

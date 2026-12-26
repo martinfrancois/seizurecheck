@@ -289,6 +289,9 @@ for order in tff bff; do
   field_patch "prores-field-patch-$order.mov" yuv422p10le "$order" -c:v prores_ks \
     -profile:v proxy -flags:v +ildct+bitexact
 done
+# FFmpeg opens an MXF file with ProRes after one packet, so it gives no average frame rate for it.
+field_patch prores-field-patch-tff.mxf yuv422p10le tff -c:v prores_ks -profile:v proxy \
+  -flags:v +ildct+bitexact
 field_patch h264-field-patch-tff.mp4 yuv420p tff -c:v libx264 -preset medium -qp 10 \
   -flags:v +ilme+ildct+bitexact -x264-params tff=1
 # Each woven frame is identical. The two fields alternate between the two greys at 5 Hz.
@@ -5335,6 +5338,22 @@ video_of_fields aic-1-%d.raw aic 25 16x16 aic-of-whole-pictures.mov
 video_of_fields canopus-0-%d.raw hq_hqa 25 160x120 canopus-hq-field-strobe-tff.avi
 video_of_fields canopus-1-%d.raw hq_hqa 25 160x120 canopus-hq-field-strobe-bff.mov
 video_of_fields canopus-2-%d.raw hq_hqa 25 160x120 canopus-hq-of-whole-pictures.avi
+# FFmpeg writes no Canopus HQ to MXF. So its pictures are written over those of a ProRes file, which are larger,
+# and its label over the one for ProRes. The label of the coding says ProRes too, and its last 8 bytes become 0.
+name=canopus-hq-field-strobe-tff.mxf
+log "$name"
+ff -f lavfi -i "testsrc2=s=160x120:r=25,format=yuv422p10le,setfield=tff" -frames:v 25 -an -threads 1 \
+  -c:v prores_ks -profile:v proxy -bits_per_mb 1000 -flags:v +ildct+bitexact -map_metadata -1 -fflags +bitexact \
+  "$media/$name"
+labels=$(offsets_of "$media/$name" "06 0e 2b 34 04 01 01 0d 0d 01 03 01 02 1c")
+for at in $labels; do written_over "$name" "$((at + 7))" '\x0a\x0e\x0f\x03\x01\x02\x20\x01\x01'; done
+label=$(offsets_of "$media/$name" "06 0e 2b 34 04 01 01 0d 04 01 02 02 03 06")
+written_over "$name" "$((label + 8))" "$(copies '\0' 8)"
+# A picture follows its key of 16 bytes and a length of 4 bytes.
+pictures=$(offsets_of "$media/$name" "06 0e 2b 34 01 02 01 01 0d 01 03 01 15")
+for at in $pictures; do
+  dd if="$scratch/canopus-0" of="$media/$name" bs=1 seek="$((at + 20))" conv=notrunc status=none
+done
 # FFmpeg's MagicYUV encoder writes whole pictures. The second bit of byte 12 says that a picture holds two fields.
 # A row is coded as the difference from the row above, and in a picture of two fields from the one two rows above.
 # So the encoder gets 235 in the first row and 235 + 16 in all others, and the decoder makes of it 235 and 16 in

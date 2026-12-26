@@ -3933,6 +3933,11 @@ fn canopus_video_fails_a_flash_between_its_fields_without_an_option() {
             "top_field_first",
         ),
         (
+            "canopus-hq-field-strobe-tff.mxf",
+            "mxf_edit_rate",
+            "top_field_first",
+        ),
+        (
             "canopus-hq-field-strobe-bff.mov",
             "mp4_sample_table",
             "bottom_field_first",
@@ -4253,6 +4258,62 @@ fn an_interlaced_prores_tff_mov_fails_a_flash_between_its_fields_without_an_opti
     );
 }
 
+/// FFmpeg gives no average frame rate for this file, and the descriptor of the track states 25.
+#[test]
+fn an_interlaced_prores_tff_mxf_fails_a_flash_between_its_fields_without_an_option() {
+    assert_interlaced_file_fails_a_flash_between_its_fields(
+        "prores-field-patch-tff.mxf",
+        "mxf_edit_rate",
+    );
+}
+
+#[test]
+fn an_mxf_file_without_a_frame_rate_for_whole_pictures_says_why_its_fields_are_not_measured() {
+    // The start of a partition pack: key bytes 1 to 14, then its status, 3 for open and complete.
+    const PARTITION: &[u8] = b"\x06\x0e\x2b\x34\x02\x05\x01\x01\x0d\x01\x02\x01\x01\x02";
+    const SAMPLE_RATE: &[u8] = b"\x30\x01\x00\x08";
+    let directory = scratch("mxf_frame_rate");
+    let cases: [(&str, &[u8], &[u8], &str); 2] = [
+        (
+            "open.mxf",
+            PARTITION,
+            &[3],
+            "the header of the MXF file gives no single, final frame rate for its video",
+        ),
+        (
+            "50.mxf",
+            SAMPLE_RATE,
+            &[0, 0, 0, 50],
+            "the MXF track has 50/1 pictures a second and edit units of 1/25 s, not one picture \
+             per edit unit",
+        ),
+    ];
+    for (name, marker, value, reason) in cases {
+        let path = with_bytes_after(
+            "prores-field-patch-tff.mxf",
+            &[(marker, value)],
+            &directory.join(name),
+        );
+        let output = seizurecheck([
+            path.as_os_str(),
+            "--rule-set".as_ref(),
+            "wcag-2-3-1".as_ref(),
+        ]);
+        assert_eq!(output.status.code(), Some(0), "{name}: {}", stderr(&output));
+        let summary = stdout(&output)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            summary.contains(&format!(
+                "The fields were not measured: the field model cannot prove the exact time of each \
+                 picture ({reason})."
+            )),
+            "{name}: {summary}"
+        );
+    }
+}
+
 #[test]
 fn an_interlaced_prores_bff_mov_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
@@ -4333,9 +4394,10 @@ fn a_strobe_near_the_frame_rate_in_a_1080i25_mov_file_fails_in_its_fields() {
 fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() {
     let unread = "seizurecheck does not read the field timing of this file (it reads the field \
                   timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
-                  stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes \
-                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG, uncompressed \
-                  Avid video and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files)";
+                  stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes, \
+                  DNxHD and Canopus HQ, HQA and HQX video in MXF, MP4 and MOV files, of Canopus HQ, \
+                  HQA and HQX video in AVI, and of Motion JPEG and uncompressed Avid video in AVI, MP4 \
+                  and MOV files)";
     for (name, reason) in [
         ("mpeg4-field-patch-tff.mov", unread),
         // A raw stream of field pictures has no container timing.
