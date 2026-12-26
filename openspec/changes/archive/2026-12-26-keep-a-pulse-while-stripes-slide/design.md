@@ -1,0 +1,29 @@
+# Design
+
+## Context
+
+The motion stage follows the level of each pixel's stripe from frame to frame. Up to a shift of
+two samples it needs no neighbour. Above that, a pan over steady stripes of different levels can
+show the same path as a pulse, so the neighbours decide.
+
+## Goals / Non-Goals
+
+Keep the pulse of stripes with unequal widths and of encoded stripes. Keep the pass of steady
+stripes that pan, also when their levels differ little. Leave the area, the window and the matches
+up to two samples as they are.
+
+## Decisions
+
+- `shifted_from` looks in the frame before at the middle of the current stripe and at the two
+  stripes that touch the one found there. The nearest of the same polarity, below half a period
+  and with a width within one sample, is the stripe followed.
+- `next_alike` steps from edge to edge to the next stripe of the same polarity on each side.
+- `compared_level` is the mean of up to eight samples inside a stripe, so the work for a pixel
+  doesn't grow with the width.
+- `earlier_level_in_view` runs only when a step back would count and a neighbour's level is not
+  exactly equal. It looks at up to 15 stripes on each side.
+
+## Risks / Trade-offs
+
+Stripes below seven samples, neighbours that pulse in opposite phase and stripes at the side of a
+pattern still lose the pulse above a shift of two samples.

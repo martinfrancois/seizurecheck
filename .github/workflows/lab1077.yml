@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [0, 1, 2, 3, 4, 5]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -50,7 +50,7 @@ jobs:
       - run: |
           command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; } >/dev/null
           cp got/base/base got/new/new lab/; chmod +x lab/base lab/new
-          bash lab/cases.sh | awk 'NR % 6 == ${{ matrix.part }}' | xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
+          { bash lab/cases.sh; python3 lab/pans.py; } | awk 'NR % 12 == ${{ matrix.part }}' | FRAMES=40 xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
   program:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -85,6 +85,7 @@ jobs:
           - "cargo test --locked -p seizurecheck-core --lib pattern::motion"
           - "cargo test --locked -p seizurecheck-core --lib -- --skip pattern::motion"
           - cargo test --locked -p seizurecheck-core --test agreement
+          - "cargo test --locked -p seizurecheck-core --lib rule_set::"
           - SEIZURECHECK_SEEDS=771000..772500 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_pulsing_stripes
           - SEIZURECHECK_SEEDS=773000..774500 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_stripes
           - "cargo test --locked -p seizurecheck-core --test pattern -- motion:: oscillation:: tile_edges:: other_content:: warnings::"

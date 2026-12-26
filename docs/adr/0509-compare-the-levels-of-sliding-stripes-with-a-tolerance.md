@@ -1,0 +1,162 @@
+---
+status: accepted
+date: 2026-12-26
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers]
+---
+
+# Compare the levels of sliding stripes with a tolerance
+
+## Context and Problem Statement
+
+[ADR 0455](0455-count-a-displayed-pulse-during-a-pan.md) counts the pulse of stripes that slide by
+more than two samples a frame when the neighbouring stripes have the same level. It looked for them
+two stripe widths away, which is one light and dark pair only where both are equally wide, and it
+asked for exactly equal luminance. [Issue 1077](https://github.com/martinfrancois/seizurecheck/issues/1077)
+shows the result: pulsing stripes on 30.6% of the frame fail in place and pass all rule sets when
+they slide three pixels a frame, if they are 7 of 20 pixels wide, if widths of 10 and 9 pixels take
+turns, or if the video is H.264 at CRF 18.
+
+Which stripes are neighbours, and how much may their levels differ?
+
+## Decision Drivers
+
+* The same pulse must give the same verdict in place and while it slides, also in encoded video.
+* A pan over steady stripes of different levels must pass. At 23 pixels a frame over a period of 20
+  it shows the same path as a slide of three, on which the level goes up and down.
+* A tolerance needs a reason that does not come from the clips it is meant to catch.
+* The work for a pixel must not grow with the width of its stripe.
+
+## Considered Options
+
+* Half the critical difference, and no stripe in view with the earlier level
+* Half the critical difference alone
+* A tolerance per frame that a steady pan can't add up to a pulse
+* A fixed number of code values
+
+## Decision Outcome
+
+Chosen option: "Half the critical difference, and no stripe in view with the earlier level",
+because it keeps the pulse in every encoded clip tried and passes every pan tried.
+
+The neighbours are found by the edges the scan has measured: from the end of the stripe across the
+next one to the next of the same polarity. The stripe in the frame before is the nearest one of the
+same polarity, less than half a period away, whose width differs by at most one sample.
+Compression moves an edge by that much. Each level is the mean of up to eight samples inside the
+stripe. Single samples do not work: at CRF 23 the samples inside one stripe differ by up to
+37 cd/m2.
+
+Two levels agree when they differ by less than half the critical difference, so by less than
+10 cd/m2 where the darker one is below 160 cd/m2. The rules count a change from a whole critical
+difference on. If each of two stripes is within half of it, neither can be on the far side of a
+step.
+
+The tolerance alone lets small differences add up. Where steady stripes differ by 8 cd/m2 from one
+to the next, a pan shows a path that climbs by 20 cd/m2 in three frames and falls again. The
+picture tells the two apart. In a pan the stripe that had the earlier level is still in view a few
+stripes away. In a pulse all stripes have left that level. So a step back does not count while one
+of the 15 nearest stripes on a side differs from the current one by the critical difference toward
+the earlier level. Fifteen stripes are half of the 30 frames that 0.5 s has at 60 frames a second,
+for a pan of about one period a frame. The test is left out where both neighbours have exactly the
+same level, because a steady pan can't give a change there.
+
+A pan rarely moves by whole samples. At 22.4 pixels a frame the path moves by two samples in most
+frames and by three in the others. So a track remembers a larger shift until its next step, and one
+is enough for the test. The mark takes a bit of the frame number that no video reaches, so a track
+still costs 8 bytes a pixel.
+
+### Consequences
+
+* Good, because narrow stripes, stripes of two widths and encoded stripes keep their pulse.
+* Good, because a stripe can slide by up to half a period. Before, more than half of it had to
+  stay in place.
+* Bad, because a pulse beside steady stripes of the earlier level can be missed within 15 stripes
+  of them. Before, encoded stripes were missed everywhere.
+* Bad, because stripes below seven samples are still followed only up to a shift of two. The level
+  of a narrow stripe changes with where its soft edges fall between the samples.
+* Bad, because neighbours that pulse in opposite phase still do not agree.
+* Neutral, because a steady pan faster than a period and a half a frame can put the earlier level
+  out of the 15 stripes. ADR 0455 counts such a picture as a displayed pulse.
+
+### Confirmation
+
+Run `cargo test --locked -p seizurecheck-core --test pattern pulse::`. The `issue_1077_` tests hold
+the pulses that must fail and the pans that must pass.
+
+## Pros and Cons of the Options
+
+### Half the critical difference, and no stripe in view with the earlier level
+
+The tolerance decides which stripe is followed, and the second test decides whether its step back
+counts.
+
+* Good, because the two mistakes are kept apart: noise is a small difference between neighbours, a
+  pan is a whole step between stripes that are in view together.
+* Bad, because a step back needs a look at up to 30 stripes. It runs only for stripes that slide
+  by more than two samples and step back.
+
+### Half the critical difference alone
+
+Follow the stripe when both neighbours agree, and count every step back.
+
+* Good, because it is shorter.
+* Bad, because steady stripes of ten levels, 5 code values apart, fail at 23 pixels a frame and 15
+  frames a second. They pass without the change.
+
+### A tolerance per frame that a steady pan can't add up to a pulse
+
+A path that goes up and down by the critical difference within the window has a frame in which it
+changes by at least twice that over the frames of the window. Below this value no steady pan can
+give a pulse.
+
+* Good, because it can be proven for a pan of one period a frame.
+* Bad, because it is 5.7 cd/m2 at 15 frames a second, 3.3 at 25 and 1.3 at 60. One code value near
+  white is 1.9 cd/m2, so an encoded pulse would be lost.
+
+### A fixed number of code values
+
+Allow as many code values as encoders were seen to add.
+
+* Good, because it follows the measurement directly.
+* Bad, because the number holds for the clips measured, and one code value is a different step in
+  each colour description.
+
+## More Information
+
+The spread of the levels was measured on the light stripes of the issue's pulsing clip, 1920 by 272
+pixels, 42 frames, 10 of 20 and 7 of 20 pixels wide, encoded with x264 by FFmpeg 8 as 8-bit 4:2:0.
+The values are differences in cd/m2 between the means of neighbouring light stripes. "Pan" is the
+control of ADR 0455 at 23 pixels a frame, whose stripes differ on purpose.
+
+| CRF | Pulse, half | Pulse, 99% | Pulse, largest | Pan, half |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 0.0 and 0.3 | 1.5 and 2.4 | 3.2 and 3.9 | 20.7 |
+| 18 | 0.7 and 0.8 | 4.5 and 5.6 | 6.4 and 9.7 | 20.5 |
+| 23 | 1.0 and 1.6 | 6.3 and 9.9 | 11.3 and 17.6 | 19.4 |
+
+The rule was tried on 293 generated clips of 30 frames, at 15, 25 and 30 frames a second, without
+loss and in H.264 (CRF 8, 18 and 23), HEVC (CRF 23) and MPEG-2. In 99 of them stripes on 30.6% of
+the frame pulse while they slide by two to seven pixels a frame. 19 of these failed before the
+change. All 99 fail with it, two of them only under ITU-R and NHK/JBA.
+
+The other 194 show pans over steady stripes of equal, stepped and random levels, soft edges, sine
+waves, a single step, a pulse on half of the patch or neighbours in opposite phase. None of them
+changes its verdict. Six of those fail with and without the change, because stripes that drift by
+4.5 pixels a frame count as changing by themselves.
+
+How strong the pulse must be depends on the encoder. The table gives the pulse as the light level's
+way down from 200 cd/m2, for stripes that slide three pixels a frame, and the rule sets that fail.
+The brackets hold what the same stripes give in place.
+
+| Pulse | CRF 8 | CRF 18 | CRF 23 |
+| ---: | --- | --- | --- |
+| 44 cd/m2 | ITU-R, NHK/JBA (the same) | ITU-R, NHK/JBA (the same) | none (ITU-R, NHK/JBA) |
+| 52 cd/m2 | all four (the same) | all four (the same) | ITU-R, NHK/JBA (the same) |
+| 67 cd/m2 | all four (the same) | all four (the same) | all four (the same) |
+
+Ofcom and ISO count a pulse only where the darker level is below 160 cd/m2, which 44 cd/m2 below
+200 only just reaches. So a slide costs a verdict only for the weakest pulse at CRF 23.
+
+On 31 frames of the street pan of *Tears of Steel*, 1280 by 534 pixels with all six rule sets and
+one thread, the change costs 0.21% more instructions.

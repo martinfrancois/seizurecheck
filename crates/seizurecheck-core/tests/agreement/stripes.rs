@@ -178,6 +178,55 @@ pub fn pulsing(seed: u64) -> Clip {
     }
 }
 
+/// Stripes of 4 blocks that slide by 2 blocks a frame. The light ones pulse, and every other one
+/// is lighter than its neighbours. Many of those levels lie above 160 cd/m² and differ by about
+/// half the least change that is a step, so ITU-R and NHK/JBA have to find the same neighbours
+/// before the video has a change that only NHK/JBA counts.
+pub fn uneven(seed: u64) -> Clip {
+    const LIGHT: [u8; 6] = [201, 212, 216, 219, 222, 228];
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let rate = random.of(&[24, 25, 30, 50, 60]);
+    let (columns, rows) = (160, 90);
+    let grey = vec![[60, 128, 128]; columns * rows];
+    let mut picture = Picture {
+        columns,
+        blocks: grey.clone(),
+    };
+    let mut frames = Vec::new();
+    hold(&mut frames, &picture, rate, rate / 2);
+    let light = random.of(&LIGHT);
+    let lower = light - 6 - u8::try_from(random.below(24)).expect("below 24");
+    let above = [light, lower].map(|luma| luma + u8::try_from(random.below(8)).expect("below 8"));
+    let (upright, pulse) = (random.one_in(2), 1 + random.below(6));
+    for index in 0..rate + random.below(rate) {
+        let low = index / pulse % 2;
+        let levels = [[light, lower][low], above[low]];
+        for (at, block) in picture.blocks.iter_mut().enumerate() {
+            let along = if upright { at % columns } else { at / columns } + 2 * index;
+            let luma = match along / 4 % 4 {
+                0 => levels[0],
+                2 => levels[1],
+                _ => 40,
+            };
+            *block = [luma, 128, 128];
+        }
+        hold(&mut frames, &picture, rate, 1);
+    }
+    picture.blocks = grey;
+    hold(&mut frames, &picture, rate, rate / 2);
+    Clip {
+        ranges: iter::once(0..frames.len()).collect(),
+        name: format!(
+            "uneven stripes {seed}: {light} and {lower}, others {above:?}, {rate} fps, {} frames",
+            frames.len()
+        ),
+        frames,
+    }
+}
+
 /// Both are above 160 cd/m².
 const BRIGHT_STRIPES: [u8; 2] = [218, 235];
 

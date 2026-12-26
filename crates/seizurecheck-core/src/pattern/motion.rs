@@ -370,8 +370,9 @@ impl Default for SpareTracks {
 ///
 /// The way is the top bit of the step's frame, so that a track costs 8 bytes per pixel, not 12:
 /// the analysis ends before frame 2^30 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
-/// The next bit says that another stripe may have given the level since that step. Alone, without
-/// a frame, it is [`UNKNOWN_STEP`].
+/// The next bit says that another stripe may have given the level, see [`Track::may_be_another`].
+/// Alone, without a frame, that bit is [`UNKNOWN_STEP`], so a track without a step says it with
+/// the bit of the way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     level: u32,
@@ -386,22 +387,36 @@ impl Track {
     /// The bit of [`Self::step_and_way`] that is set when the step went up.
     const UP: u32 = 1 << 31;
 
-    /// The bit of [`Self::step_and_way`] that is set when a [`Source`] that may be another stripe
-    /// gave the track since its last step.
+    /// The bit of [`Self::step_and_way`] of a track with a step that [`Self::may_be_another`].
     const FROM_ANOTHER: u32 = UNKNOWN_STEP;
 
     /// The track a pixel takes over from `source` in the frame before.
     fn taken(carried: &[Self], source: Source) -> Self {
         let mut track = carried[source.pixel];
-        if source.may_be_another && !matches!(track.step(), 0 | UNKNOWN_STEP) {
-            track.step_and_way |= Self::FROM_ANOTHER;
+        if source.may_be_another && track.level != NO_LEVEL {
+            track.mark_another();
         }
         track
     }
 
-    /// Whether another stripe may have given the level since the last step.
+    /// Notes that another stripe may have given the level. An unknown track needs no note.
+    fn mark_another(&mut self) {
+        match self.step() {
+            UNKNOWN_STEP => {}
+            0 => self.step_and_way = Self::UP,
+            _ => self.step_and_way |= Self::FROM_ANOTHER,
+        }
+    }
+
+    /// Whether a [`Source`] that may be another stripe gave the track. A step keeps this, unless
+    /// the stripe stayed in place in that frame: the levels before and after a step back can both
+    /// come from stripes that move past, whichever way the last frames before it moved.
     fn may_be_another(self) -> bool {
-        self.step() != UNKNOWN_STEP && self.step_and_way & Self::FROM_ANOTHER != 0
+        match self.step() {
+            UNKNOWN_STEP => false,
+            0 => self.up(),
+            _ => self.step_and_way & Self::FROM_ANOTHER != 0,
+        }
     }
 
     fn stepped(level: u32, step: u32, up: bool) -> Self {
@@ -536,8 +551,9 @@ fn shifted_from(
     };
     let shift = start - from;
     let distance = u64::try_from(shift.unsigned_abs()).expect("a distance along a line");
-    (shift.abs() >= isize::from(PULSE_SHIFT)
-        && (shift - (end - to)).abs() <= 1
+    let end_shift = end - to;
+    (shift.abs().max(end_shift.abs()) >= isize::from(PULSE_SHIFT)
+        && (shift - end_shift).abs() <= 1
         && 2 * distance * DIRECTIONS[map.primary()].step() < period)
         .then(|| (from - start).min(to))
 }
@@ -562,12 +578,9 @@ fn compared_level(
     Some(u32::try_from(sum / samples).expect("a mean of u32 values"))
 }
 
-/// Whether two levels differ by less than half a step: twice their difference would not reach
-/// the critical difference.
+/// Whether two levels differ by less than half a step.
 fn level_with(critical: CriticalDifference, one: u32, other: u32) -> bool {
-    let darker = one.min(other);
-    let brighter = one.max(other);
-    !critical.is_reached(darker, brighter.saturating_add(brighter - darker))
+    2 * u64::from(one.abs_diff(other)) < critical.step_from(one.min(other))
 }
 
 /// Carry a pulse two samples as in `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
@@ -576,13 +589,7 @@ fn level_with(critical: CriticalDifference, one: u32, other: u32) -> bool {
 /// See `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md` and
 /// `docs/adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md`.
 #[inline]
-fn carried_from(
-    planes: Planes<'_>,
-    map: MapPixel,
-    place: (usize, usize),
-    peer_watch: Option<(u32, CriticalDifference)>,
-    any_peer_diverge: &mut bool,
-) -> Option<Source> {
+fn carried_from(planes: Planes<'_>, map: MapPixel, place: (usize, usize)) -> Option<Source> {
     let before = planes.before?;
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
@@ -618,14 +625,7 @@ fn carried_from(
     for after in [false, true] {
         let next = next_alike(planes.now, map, at, own, after)?;
         let level = compared_level(planes.luminance, at, next)?;
-        let agrees = level_with(planes.critical, here, level);
-        if let Some((cutoff, peer)) = peer_watch
-            && here.min(level) >= cutoff
-            && level_with(peer, here, level) != agrees
-        {
-            *any_peer_diverge = true;
-        }
-        if !agrees {
+        if !level_with(planes.critical, here, level) {
             return None;
         }
         may_be_another |= level != here;
@@ -669,16 +669,14 @@ fn next_alike(
 }
 
 /// Whether a stripe near the pixel's own still has the level that the pixel's track had before:
-/// one of the same polarity that differs from the pixel's stripe by the critical difference, to
-/// the side of `earlier`. The levels of steady stripes that move past stay in view like that. When
+/// one of the same polarity that differs from the pixel's stripe by a whole step, to the side of
+/// `earlier`. The levels of steady stripes that move past stay in view like that. When
 /// the stripes pulse, they all left the earlier level.
 fn earlier_level_in_view(
     planes: Planes<'_>,
     map: MapPixel,
     place: (usize, usize),
     (earlier, level): (u32, u32),
-    peer_watch: Option<(u32, CriticalDifference)>,
-    any_peer_diverge: &mut bool,
 ) -> bool {
     let at = |shift| along_line(planes, map, place, shift);
     let Some(own) = ends(map, 0) else {
@@ -697,18 +695,8 @@ fn earlier_level_in_view(
             let Some(other) = compared_level(planes.luminance, at, next) else {
                 break;
             };
-            if (other > here) != (earlier > level) {
-                continue;
-            }
-            let (darker, brighter) = (here.min(other), here.max(other));
-            let reached = planes.critical.is_reached(darker, brighter);
-            if let Some((cutoff, peer)) = peer_watch
-                && darker >= cutoff
-                && peer.is_reached(darker, brighter) != reached
-            {
-                *any_peer_diverge = true;
-            }
-            if reached {
+            let step = planes.critical.step_from(here.min(other));
+            if (other > here) == (earlier > level) && u64::from(other.abs_diff(here)) >= step {
                 return true;
             }
         }
@@ -740,14 +728,15 @@ pub(crate) enum MotionPeerDiverge {
     SettleRepeat(Vec<usize>),
 }
 
+/// `in_place` says that the pixel's stripe stayed where it was since the frame before.
 fn follow(
     track: &mut Track,
     level: Option<u32>,
+    in_place: bool,
     critical: CriticalDifference,
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
-    number: u32,
-    oldest: u32,
+    (number, oldest): (u32, u32),
 ) -> bool {
     let Some(level) = level else {
         if *track != Track::default() {
@@ -779,12 +768,16 @@ fn follow(
         return false;
     }
     let back = track.step() >= oldest.max(1) && track.up() != up;
+    let may_be_another = track.may_be_another() && !in_place;
     *track = Track::stepped(level, number, up);
+    if may_be_another {
+        track.mark_another();
+    }
     back
 }
 
-/// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level since
-/// the last step, a step back counts only when no stripe in view keeps the earlier level.
+/// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level, a
+/// step back counts only when no stripe in view keeps the earlier level.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of follow and the pixel they belong to"
@@ -796,29 +789,22 @@ fn follow_from(
     place: (usize, usize),
     track: &mut Track,
     level: Option<u32>,
+    in_place: bool,
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
-    (number, oldest): (u32, u32),
+    frames: (u32, u32),
 ) -> bool {
     let earlier = track.level;
     let may_be_another = track.may_be_another();
     follow(
         track,
         level,
+        in_place,
         planes.critical,
         peer_watch,
         any_peer_diverge,
-        number,
-        oldest,
-    ) && !(may_be_another
-        && earlier_level_in_view(
-            planes,
-            map,
-            place,
-            (earlier, track.level),
-            peer_watch,
-            any_peer_diverge,
-        ))
+        frames,
+    ) && !(may_be_another && earlier_level_in_view(planes, map, place, (earlier, track.level)))
 }
 
 /// A single-sample pulse represents half its repeated pair, so a narrow line contributes
@@ -1000,16 +986,11 @@ fn count_band(
                             levels.skip_in_row(column);
                             continue;
                         }
-                        let source = carried_from(
-                            planes,
-                            map,
-                            (column, row),
-                            peer_watch,
-                            &mut follow_diverged,
-                        );
+                        let source = carried_from(planes, map, (column, row));
                         if let Some(source) = source {
                             *track = Track::taken(carried, source);
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
+                            let in_place = source.pixel == pixel;
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
                             let pulsed = unknown_step
@@ -1019,6 +1000,7 @@ fn count_band(
                                     (column, row),
                                     track,
                                     level,
+                                    in_place,
                                     peer_watch,
                                     &mut follow_diverged,
                                     (number, oldest),
@@ -1079,13 +1061,7 @@ fn count_band(
                         let source = if held {
                             Some(Source::own(pixel))
                         } else {
-                            carried_from(
-                                planes,
-                                map,
-                                (column, row),
-                                peer_watch,
-                                &mut follow_diverged,
-                            )
+                            carried_from(planes, map, (column, row))
                         };
                         let level = if let Some(source) = source {
                             *track = Track::taken(carried, source);
@@ -1094,17 +1070,18 @@ fn count_band(
                             levels.skip_in_row(column);
                             None
                         };
+                        let in_place = source.is_some_and(|source| source.pixel == pixel);
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         if !unknown_step {
                             let _ = follow(
                                 track,
                                 level,
+                                in_place,
                                 critical,
                                 peer_watch,
                                 &mut follow_diverged,
-                                number,
-                                oldest,
+                                (number, oldest),
                             );
                         }
                         any_unsettled |= track.level == NO_LEVEL;
@@ -1165,7 +1142,7 @@ fn count_band(
                     let source = if held {
                         Some(Source::own(pixel))
                     } else {
-                        carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
+                        carried_from(planes, map, (column, row))
                     };
                     let level = if let Some(source) = source {
                         *track = Track::taken(carried, source);
@@ -1174,6 +1151,7 @@ fn count_band(
                         levels.skip_in_row(column);
                         None
                     };
+                    let in_place = source.is_some_and(|source| source.pixel == pixel);
                     let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                     has_unknown |= unknown_step;
                     let pulsed = unknown_step
@@ -1183,6 +1161,7 @@ fn count_band(
                             (column, row),
                             track,
                             level,
+                            in_place,
                             peer_watch,
                             &mut follow_diverged,
                             (number, oldest),
@@ -1310,7 +1289,7 @@ fn count_band(
             let source = if held {
                 Some(Source::own(pixel))
             } else {
-                carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
+                carried_from(planes, map, (column, row))
             };
             let level = if let Some(source) = source {
                 *track = Track::taken(carried, source);
@@ -1321,6 +1300,7 @@ fn count_band(
             };
             // A missing correspondence resets the level. Until then, an
             // unknown track can pulse on every observation.
+            let in_place = source.is_some_and(|source| source.pixel == pixel);
             let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
             has_unknown |= unknown_step;
             let pulsed = unknown_step
@@ -1330,6 +1310,7 @@ fn count_band(
                     (column, row),
                     track,
                     level,
+                    in_place,
                     peer_watch,
                     &mut follow_diverged,
                     (number, oldest),
@@ -2604,7 +2585,7 @@ impl MotionWindow {
                         let source = if held {
                             Some(Source::own(pixel))
                         } else {
-                            carried_from(planes, map, (column, row), None, &mut dummy_div)
+                            carried_from(planes, map, (column, row))
                         };
                         let level = if let Some(source) = source {
                             *track = Track::taken(carried, source);
@@ -2613,6 +2594,7 @@ impl MotionWindow {
                             levels.skip(column, row);
                             None
                         };
+                        let in_place = source.is_some_and(|source| source.pixel == pixel);
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         let pulsed = unknown_step
@@ -2622,6 +2604,7 @@ impl MotionWindow {
                                 (column, row),
                                 track,
                                 level,
+                                in_place,
                                 None,
                                 &mut dummy_div,
                                 (number, oldest),
@@ -3617,12 +3600,102 @@ mod tests {
                         None
                     };
                     assert_eq!(
-                        super::carried_from(planes, map, (x, 0), None, &mut false)
-                            .map(|source| source.pixel),
+                        super::carried_from(planes, map, (x, 0)).map(|source| source.pixel),
                         expected
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_track_remembers_that_another_stripe_may_have_given_it() {
+        let cd = |level: u32| level * LUMINANCE_UNITS_PER_CD_M2;
+        let from = |may_be_another| super::Source {
+            pixel: 0,
+            may_be_another,
+        };
+        let step_to = |track: &mut Track, level, in_place, number| {
+            follow(
+                track,
+                Some(level),
+                in_place,
+                CRITICAL,
+                None,
+                &mut false,
+                (number, 1),
+            )
+        };
+        // The note has its place before the first step too, and does not change the step.
+        for (step, up) in [(0, false), (1, true), (7, false), ((1 << 30) - 1, true)] {
+            let track = Track::stepped(cd(100), step, up);
+            assert!(!track.may_be_another());
+            assert_eq!(Track::taken(&[track], from(false)), track);
+            let noted = Track::taken(&[track], from(true));
+            assert!(noted.may_be_another(), "step {step}");
+            assert_eq!((noted.step(), noted.level), (step, cd(100)));
+            assert!(step == 0 || noted.up() == up);
+            assert_eq!(Track::taken(&[noted], from(false)), noted);
+        }
+        // Steps of a stripe that moves keep it, and a step in place ends it.
+        let mut track = Track::taken(&[Track::stepped(cd(100), 0, false)], from(true));
+        assert!(!step_to(&mut track, cd(80), false, 3));
+        assert!(track.may_be_another() && track.step() == 3 && !track.up());
+        assert!(step_to(&mut track, cd(100), false, 5));
+        assert!(track.may_be_another() && track.step() == 5 && track.up());
+        assert!(step_to(&mut track, cd(80), true, 7));
+        assert!(!track.may_be_another() && track.step() == 7 && !track.up());
+        // A track without a level, or with an unknown step, takes no note.
+        let unknown = Track::stepped(cd(100), super::UNKNOWN_STEP, false);
+        for track in [Track::default(), unknown] {
+            assert_eq!(Track::taken(&[track], from(true)), track);
+        }
+    }
+
+    #[test]
+    fn a_larger_shift_stays_below_half_a_period_and_a_sample_of_width() {
+        // Light stripes start every 20 samples and are `light` wide in the frame looked at. The
+        // frame before has them `shift` samples to the left and `then` wide.
+        let row = |light: usize, shift: usize| {
+            (0..120_usize)
+                .map(|x| {
+                    let at = (x + shift) % 20;
+                    let (lit, into, samples) = if at < light {
+                        (true, at, light)
+                    } else {
+                        (false, at - light, 20 - light)
+                    };
+                    let short = |steps: usize| u8::try_from(steps).expect("a short stripe");
+                    MapPixel::on_stripe(lit, short(into), short(samples - into - 1))
+                        .with_period(20 * 16)
+                })
+                .collect::<Vec<_>>()
+        };
+        let now = row(8, 0);
+        let luminance = vec![0; now.len()];
+        for (then, shift, expected) in [
+            (8, 9, true),
+            (8, 10, false),
+            (9, 3, true),
+            (7, 3, true),
+            (10, 3, false),
+            (6, 3, false),
+        ] {
+            let before = row(then, shift);
+            let planes = Planes {
+                before: Some(&before),
+                now: &now,
+                last_and_gap: None,
+                luminance: &luminance,
+                width: now.len(),
+                critical: CRITICAL,
+            };
+            let source = super::carried_from(planes, now[63], (63, 0));
+            assert_eq!(
+                source.map(|source| source.pixel),
+                expected.then_some(63 - shift),
+                "{then} samples wide, moved by {shift}"
+            );
         }
     }
 
@@ -3641,11 +3714,11 @@ mod tests {
                     follow(
                         &mut track,
                         held.then_some(level),
+                        true,
                         CRITICAL,
                         None,
                         &mut dummy,
-                        number,
-                        oldest,
+                        (number, oldest),
                     )
                 })
                 .collect::<Vec<_>>()

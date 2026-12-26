@@ -248,6 +248,21 @@ impl CriticalDifference {
         }
     }
 
+    /// The change from `darker` that is a step between two levels of a pattern, in units of
+    /// 1/65,536 cd/m2. Where the text has no rule for a bright darker state, the least change holds
+    /// there too. So rule sets with the same numbers but another darker-state level get the same
+    /// step, and stripes are neighbours or not whichever of them asks.
+    pub(crate) fn step_from(self, darker: u32) -> u64 {
+        let units = u64::from(LUMINANCE_UNITS_PER_CD_M2);
+        match (self.darker_state_below_cd_m2, self.bright_state_contrast) {
+            (Some(level), Some(contrast)) if u64::from(darker) >= u64::from(level) * units => {
+                let numerator = 2 * u64::from(darker) * u64::from(contrast.numerator);
+                numerator.div_ceil(u64::from(contrast.denominator - contrast.numerator))
+            }
+            _ => u64::from(self.least_change_cd_m2) * units,
+        }
+    }
+
     /// The lower of the two darker-state cutoffs in units of 1/65,536 cd/m2,
     /// when `self` and `other` have the same `least_change_cd_m2` and differ
     /// only at or above some darker-state level. Returns `None` when they are
@@ -1391,8 +1406,30 @@ impl RuleSet {
 
 #[cfg(test)]
 mod critical_difference_tests {
-    use super::{Comparison, CriticalDifference, MichelsonContrast};
+    use super::{
+        Comparison, CriticalDifference, ITU_R_BT1702_3, LUMINANCE_UNITS_PER_CD_M2,
+        MichelsonContrast, NHK_JBA_2020, Numbers,
+    };
     use crate::flash::detection::FastCritical;
+
+    #[test]
+    fn itu_r_and_nhk_jba_have_the_same_step_between_levels() {
+        let units = LUMINANCE_UNITS_PER_CD_M2;
+        for numbers in [Numbers::Sdr, Numbers::Hdr] {
+            let [itu, nhk] = [ITU_R_BT1702_3, NHK_JBA_2020]
+                .map(|rule_set| rule_set.critical_difference_for(numbers));
+            for darker in [0, 1, 159, 160, 161, 199, 1_000, 9_000] {
+                let step = itu.step_from(darker * units);
+                assert_eq!(step, nhk.step_from(darker * units), "{numbers:?} {darker}");
+                // The contrast of 1/17 is a change by an eighth of the darker state.
+                let expected = match numbers {
+                    Numbers::Hdr if darker >= 160 => darker * units / 8,
+                    _ => 20 * units,
+                };
+                assert_eq!(step, u64::from(expected), "{numbers:?} {darker}");
+            }
+        }
+    }
 
     #[test]
     fn scan_thresholds_match_the_critical_difference_on_both_sides_of_the_cutoff() {
