@@ -4905,6 +4905,23 @@ fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: b
     out
 }
 
+/// Packs a `bool` slice into 64-pixel bitmask words.
+#[inline(never)]
+pub(crate) fn pack_bools_into_bits(src: &[bool], dst: &mut [u64]) {
+    for (blk_i, chunk) in src.chunks(64).enumerate() {
+        if let Ok(arr) = <&[bool; 64]>::try_from(chunk) {
+            let flags = arr.map(u8::from);
+            dst[blk_i] = pack_flags_64(&flags, 64);
+        } else {
+            let mut flags = [0_u8; 64];
+            for (k, &b) in chunk.iter().enumerate() {
+                flags[k] = u8::from(b);
+            }
+            dst[blk_i] = pack_flags_64(&flags, chunk.len());
+        }
+    }
+}
+
 /// Packs the first `len` of 64 flags, each 0 or 1, into the low bits of a mask.
 #[inline]
 pub(crate) fn pack_flags_64(flags: &[u8; 64], len: usize) -> u64 {
