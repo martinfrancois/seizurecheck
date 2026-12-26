@@ -423,6 +423,31 @@ const SHIFTED_SAMPLES: isize = 7;
 /// for a pixel does not grow with the width of its stripe.
 const COMPARED_SAMPLES: isize = 8;
 
+/// How many stripes of a pixel's polarity are looked at on each side for the level it had before.
+/// A steady pattern that moves about a period a frame shows a pixel's path another stripe in every
+/// frame, so a level that goes one way and back within 0.5 s at 60 frames a second has its two
+/// steps at most 15 stripes apart.
+const STRIPES_IN_VIEW: usize = 15;
+
+/// The pixel of the frame before whose track a pixel takes over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Source {
+    pixel: usize,
+    /// The stripe moved by more than [`PULSE_SHIFT`] and its neighbours do not have its exact
+    /// level, so stripes of steady levels that move past could have given the levels followed.
+    may_be_another: bool,
+}
+
+impl Source {
+    /// A source whose stripe is known to be the pixel's own.
+    const fn own(pixel: usize) -> Self {
+        Self {
+            pixel,
+            may_be_another: false,
+        }
+    }
+}
+
 /// The first and the last sample of a stripe, in samples along the line from the pixel followed.
 type Ends = (isize, isize);
 
@@ -531,56 +556,44 @@ fn level_with(critical: CriticalDifference, one: u32, other: u32) -> bool {
 fn carried_from(
     planes: Planes<'_>,
     map: MapPixel,
-    (column, row): (usize, usize),
+    place: (usize, usize),
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
-) -> Option<usize> {
+) -> Option<Source> {
     let before = planes.before?;
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
     }
-    let primary = map.primary();
-    let direction = DIRECTIONS[primary];
     let period = u64::from(map.period()) * (PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS));
-    if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * direction.step() {
+    if period <= 2 * u64::from(PULSE_SHIFT.unsigned_abs()) * DIRECTIONS[map.primary()].step() {
         return None;
     }
-    let width = planes.width;
-    let height = before.len() / width;
-    let at = |shift| {
-        if primary == super::scan::Direction::Rows.index() {
-            let x = column.checked_add_signed(shift).filter(|&x| x < width)?;
-            return Some(row * width + x);
-        }
-        let (x, y) = step(column, row, direction.along(), shift, width, height)?;
-        Some(y * width + x)
+    let at = |shift| along_line(planes, map, place, shift);
+    let matches = |shift| {
+        at(shift).filter(|&source| {
+            let other = before[source];
+            other.to_start == map.to_start
+                && other.to_end == map.to_end
+                && other.light() == map.light()
+                && comparable(other, map)
+        })
     };
-    let same_place = |other: MapPixel| {
-        other.to_start == map.to_start
-            && other.to_end == map.to_end
-            && other.light() == map.light()
-            && comparable(other, map)
-    };
-    let matches = |shift| at(shift).filter(|&source| same_place(before[source]));
     let short = isize::from(PULSE_SHIFT);
     match (matches(-short), matches(short)) {
-        (Some(source), None) | (None, Some(source)) => return Some(source),
+        (Some(source), None) | (None, Some(source)) => return Some(Source::own(source)),
         (Some(_), Some(_)) => return None,
         (None, None) => {}
     }
 
     let own = ends(map, 0)?;
-    let source = at(shifted_from(before, map, at, own, period)?)?;
-    if !comparable(before[source], map) || before[source].light() != map.light() {
+    let pixel = at(shifted_from(before, map, at, own, period)?)?;
+    if !comparable(before[pixel], map) || before[pixel].light() != map.light() {
         return None;
     }
     let here = compared_level(planes.luminance, at, own)?;
+    let mut may_be_another = false;
     for after in [false, true] {
-        let (between, light) = beside(planes.now, map, at, own, after)?;
-        let (next, next_light) = beside(planes.now, map, at, between, after)?;
-        if light == map.light() || next_light != map.light() {
-            return None;
-        }
+        let next = next_alike(planes.now, map, at, own, after)?;
         let level = compared_level(planes.luminance, at, next)?;
         let agrees = level_with(planes.critical, here, level);
         if let Some((cutoff, peer)) = peer_watch
@@ -592,8 +605,92 @@ fn carried_from(
         if !agrees {
             return None;
         }
+        may_be_another |= level != here;
     }
-    Some(source)
+    Some(Source {
+        pixel,
+        may_be_another,
+    })
+}
+
+/// The pixel `shift` samples along the line of `map`, whose pixel is at `place`.
+#[inline]
+fn along_line(
+    planes: Planes<'_>,
+    map: MapPixel,
+    (column, row): (usize, usize),
+    shift: isize,
+) -> Option<usize> {
+    let width = planes.width;
+    if map.primary() == super::scan::Direction::Rows.index() {
+        let x = column.checked_add_signed(shift).filter(|&x| x < width)?;
+        return Some(row * width + x);
+    }
+    let height = planes.now.len() / width;
+    let along = DIRECTIONS[map.primary()].along();
+    let (x, y) = step(column, row, along, shift, width, height)?;
+    Some(y * width + x)
+}
+
+/// The ends of the nearest stripe of the polarity of `map` after the stripe `own`, or before it.
+fn next_alike(
+    plane: &[MapPixel],
+    map: MapPixel,
+    at: impl Fn(isize) -> Option<usize> + Copy,
+    own: Ends,
+    after: bool,
+) -> Option<Ends> {
+    let (between, light) = beside(plane, map, at, own, after)?;
+    let (next, next_light) = beside(plane, map, at, between, after)?;
+    (light != map.light() && next_light == map.light()).then_some(next)
+}
+
+/// Whether a stripe near the pixel's own still has the level that the pixel's track had before:
+/// one of the same polarity that differs from the pixel's stripe by the critical difference, to
+/// the side of `earlier`. The levels of steady stripes that move past stay in view like that. When
+/// the stripes pulse, they all left the earlier level.
+fn earlier_level_in_view(
+    planes: Planes<'_>,
+    map: MapPixel,
+    place: (usize, usize),
+    (earlier, level): (u32, u32),
+    peer_watch: Option<(u32, CriticalDifference)>,
+    any_peer_diverge: &mut bool,
+) -> bool {
+    let at = |shift| along_line(planes, map, place, shift);
+    let Some(own) = ends(map, 0) else {
+        return false;
+    };
+    let Some(here) = compared_level(planes.luminance, at, own) else {
+        return false;
+    };
+    for after in [false, true] {
+        let mut from = own;
+        for _ in 0..STRIPES_IN_VIEW {
+            let Some(next) = next_alike(planes.now, map, at, from, after) else {
+                break;
+            };
+            from = next;
+            let Some(other) = compared_level(planes.luminance, at, next) else {
+                break;
+            };
+            if (other > here) != (earlier > level) {
+                continue;
+            }
+            let (darker, brighter) = (here.min(other), here.max(other));
+            let reached = planes.critical.is_reached(darker, brighter);
+            if let Some((cutoff, peer)) = peer_watch
+                && darker >= cutoff
+                && peer.is_reached(darker, brighter) != reached
+            {
+                *any_peer_diverge = true;
+            }
+            if reached {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Follows the level of a pixel's stripe to `level` at frame `number`, whose window starts at
@@ -661,6 +758,44 @@ fn follow(
     let back = track.step() >= oldest.max(1) && track.up() != up;
     *track = Track::stepped(level, number, up);
     back
+}
+
+/// [`follow`] for the pixel `map` at `place`, whose track came from `source`: a step back counts
+/// only when no stripe in view keeps the earlier level where another stripe may have given it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the arguments of follow and the pixel they belong to"
+)]
+#[inline]
+fn follow_from(
+    planes: Planes<'_>,
+    map: MapPixel,
+    place: (usize, usize),
+    source: Option<Source>,
+    track: &mut Track,
+    level: Option<u32>,
+    peer_watch: Option<(u32, CriticalDifference)>,
+    any_peer_diverge: &mut bool,
+    (number, oldest): (u32, u32),
+) -> bool {
+    let earlier = track.level;
+    follow(
+        track,
+        level,
+        planes.critical,
+        peer_watch,
+        any_peer_diverge,
+        number,
+        oldest,
+    ) && !(source.is_some_and(|source| source.may_be_another)
+        && earlier_level_in_view(
+            planes,
+            map,
+            place,
+            (earlier, track.level),
+            peer_watch,
+            any_peer_diverge,
+        ))
 }
 
 /// A single-sample pulse represents half its repeated pair, so a narrow line contributes
@@ -849,20 +984,22 @@ fn count_band(
                             peer_watch,
                             &mut follow_diverged,
                         );
-                        if let Some(source) = source {
-                            *track = carried[source];
+                        if let Some(from) = source {
+                            *track = carried[from.pixel];
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
                             let pulsed = unknown_step
-                                || follow(
+                                || follow_from(
+                                    planes,
+                                    map,
+                                    (column, row),
+                                    source,
                                     track,
                                     level,
-                                    critical,
                                     peer_watch,
                                     &mut follow_diverged,
-                                    number,
-                                    oldest,
+                                    (number, oldest),
                                 );
                             any_unsettled |= track.level == NO_LEVEL;
                             if !skip_window_counters && pulsed {
@@ -918,7 +1055,7 @@ fn count_band(
                                 && b.to_end.abs_diff(map.to_end) <= 1
                         });
                         let source = if held {
-                            Some(pixel)
+                            Some(Source::own(pixel))
                         } else {
                             carried_from(
                                 planes,
@@ -929,7 +1066,7 @@ fn count_band(
                             )
                         };
                         let level = if let Some(source) = source {
-                            *track = carried[source];
+                            *track = carried[source.pixel];
                             Some(levels.of_in_row(luminance, now, map, column, row))
                         } else {
                             levels.skip_in_row(column);
@@ -1004,12 +1141,12 @@ fn count_band(
                             && before.to_end.abs_diff(map.to_end) <= 1
                     });
                     let source = if held {
-                        Some(pixel)
+                        Some(Source::own(pixel))
                     } else {
                         carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
                     };
                     let level = if let Some(source) = source {
-                        *track = carried[source];
+                        *track = carried[source.pixel];
                         Some(levels.of_in_row(luminance, now, map, column, row))
                     } else {
                         levels.skip_in_row(column);
@@ -1018,14 +1155,16 @@ fn count_band(
                     let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                     has_unknown |= unknown_step;
                     let pulsed = unknown_step
-                        || follow(
+                        || follow_from(
+                            planes,
+                            map,
+                            (column, row),
+                            source,
                             track,
                             level,
-                            critical,
                             peer_watch,
                             &mut follow_diverged,
-                            number,
-                            oldest,
+                            (number, oldest),
                         );
                     any_unsettled |= track.level == NO_LEVEL;
                     local_present += 1;
@@ -1148,12 +1287,12 @@ fn count_band(
                     && before.to_end.abs_diff(map.to_end) <= 1
             });
             let source = if held {
-                Some(pixel)
+                Some(Source::own(pixel))
             } else {
                 carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
             };
             let level = if let Some(source) = source {
-                *track = carried[source];
+                *track = carried[source.pixel];
                 Some(levels.of(luminance, now, map, column, row))
             } else {
                 levels.skip(column, row);
@@ -1164,14 +1303,16 @@ fn count_band(
             let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
             has_unknown |= unknown_step;
             let pulsed = unknown_step
-                || follow(
+                || follow_from(
+                    planes,
+                    map,
+                    (column, row),
+                    source,
                     track,
                     level,
-                    critical,
                     peer_watch,
                     &mut follow_diverged,
-                    number,
-                    oldest,
+                    (number, oldest),
                 );
             any_unsettled |= track.level == NO_LEVEL;
             let own = row_tile + tile_of.column[column];
@@ -2441,12 +2582,12 @@ impl MotionWindow {
                                 && b.to_end.abs_diff(map.to_end) <= 1
                         });
                         let source = if held {
-                            Some(pixel)
+                            Some(Source::own(pixel))
                         } else {
                             carried_from(planes, map, (column, row), None, &mut dummy_div)
                         };
                         let level = if let Some(source) = source {
-                            *track = carried[source];
+                            *track = carried[source.pixel];
                             Some(levels.of(planes.luminance, planes.now, map, column, row))
                         } else {
                             levels.skip(column, row);
@@ -2455,14 +2596,16 @@ impl MotionWindow {
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         let pulsed = unknown_step
-                            || follow(
+                            || follow_from(
+                                planes,
+                                map,
+                                (column, row),
+                                source,
                                 track,
                                 level,
-                                planes.critical,
                                 None,
                                 &mut dummy_div,
-                                number,
-                                oldest,
+                                (number, oldest),
                             );
                         any_unsettled |= track.level == NO_LEVEL;
                         if pulsed {
@@ -3455,7 +3598,8 @@ mod tests {
                         None
                     };
                     assert_eq!(
-                        super::carried_from(planes, map, (x, 0), None, &mut false),
+                        super::carried_from(planes, map, (x, 0), None, &mut false)
+                            .map(|source| source.pixel),
                         expected
                     );
                 }

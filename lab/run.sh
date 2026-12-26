@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # run.sh <encoding|none> <want> <kind> <params...>
-cd "$(dirname "$0")"; enc=$1 want=$2; shift 2; name=$(echo "$enc $*" | tr ' /' '__'); H=1080 N=${FRAMES:-30} FPS=${FPS:-15}
+cd "$(dirname "$0")"; enc=$1 want=$2; shift 2; name=$(echo "$enc $*" | tr ' /' '__'); H=1080 N=${FRAMES:-30} FPS=15; case $enc in *@*) FPS=${enc#*@}; enc=${enc%@*};; esac
 raw=(ffmpeg -v error -y -f rawvideo -pix_fmt rgb24 -s 1920x$H -r $FPS -i -)
 out=()
 if [ "$enc" = none ]; then
