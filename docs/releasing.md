@@ -41,9 +41,10 @@ A tag `v<version>` on `main` and a GitHub release with these files:
 | `seizurecheck-<version>-x86_64-pc-windows-msvc.zip` | Same Windows executable, licence files and directory layout, packaged for Windows Package Manager |
 | `install.sh` | the install script for Linux and macOS, with this version filled in |
 | `install.ps1` | the install script for Windows, with this version filled in |
-| `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next |
+| `checksums.txt` | a SHA-256 and a SHA3-256 line for each of the files above and the next two |
 | `reference-results.json` | per-video reference-set results and expectations, with the analysis versions, Trace digests and changes since the release before |
-| `provenance.sigstore.json` | the build provenance attestation of the archives, the install scripts and both files |
+| `report.schema.json` | the schema of the JSON report that this version writes, a copy of `crates/seizurecheck-report/schema/report.schema.json` ([ADR 0662](adr/0662-each-release-has-the-schema-of-its-json-report.md)) |
+| `provenance.sigstore.json` | the build provenance attestation of all files above |
 
 Each archive holds the program, `README.txt` (from `release/README.txt`), `LICENSE`, `NOTICE` (with
 the licence text of the Trace Center's clips in the self-test), `THIRD-PARTY.txt` (from
@@ -170,9 +171,9 @@ numbers, which a release never changes.
    ([ADR 0416](adr/0416-an-agent-merges-only-when-martinfrancois-says-so.md)).
    The push to `main` runs release-please, which creates a draft release with its tag and calls
    `.github/workflows/release.yml`. That
-   workflow builds and checks the five tar archives and the Windows ZIP, writes the reference-set results and the
-   checksums, attests the provenance, uploads everything and publishes the draft as the latest
-   release.
+   workflow builds and checks the five tar archives and the Windows ZIP, adds the reference-set
+   results, the schema of the JSON report and the checksums, attests the provenance, uploads
+   everything and publishes the draft as the latest release.
 
 Nothing needs a secret. The workflow's own token does every step. Build provenance attestations
 need a public repository (or GitHub Enterprise Cloud). Opening the release pull request needs
@@ -211,9 +212,9 @@ records the verdicts and report digests behind the README's Status section.
 gh workflow run release.yml --ref <branch>
 ```
 
-It builds and checks every archive, writes `reference-results.json` and `checksums.txt`, and
-keeps them as the artifact `release` of the run, for 7 days. It publishes nothing and attests
-nothing.
+It builds and checks every archive, adds `reference-results.json`, `report.schema.json` and
+`checksums.txt`, and keeps them as the artifact `release` of the run, for 7 days. It publishes
+nothing and attests nothing.
 
 ## Build an archive yourself
 
@@ -264,6 +265,7 @@ The other release files:
 ```sh
 ci/run cargo xtask installers dist
 ci/run cargo xtask reference-results [--previous old/reference-results.json] dist/reference-results.json
+cp crates/seizurecheck-report/schema/report.schema.json dist/
 ci/run cargo xtask checksums dist
 ```
 

@@ -1,8 +1,8 @@
 name: Release
 
 # Builds the release archives, checks each on the platform it is for, and publishes them with
-# the install scripts, the checksum file, the reference-set results and a build provenance
-# attestation.
+# the install scripts, the checksum file, the reference-set results, the schema of the JSON report
+# and a build provenance attestation.
 #
 # - release-please.yml calls this workflow with the tag of the draft release it has just created.
 #   The run fills that release and publishes it.
@@ -153,7 +153,9 @@ jobs:
 
       # install.sh and install.ps1 download the archive of the user's machine from this release
       # and check it against checksums.txt, so they are written first and listed in it too.
-      - name: Write the install scripts, the reference-set results and the checksum file
+      # Without the copy of the schema, a stored report can't be checked against the release that
+      # wrote it: docs/adr/0662-each-release-has-the-schema-of-its-json-report.md
+      - name: Write the install scripts, the reference-set results, the schema and the checksum file
         shell: bash
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
@@ -164,6 +166,7 @@ jobs:
           fi
           ci/run cargo xtask installers dist
           ci/run cargo xtask reference-results ${previous[@]+"${previous[@]}"} dist/reference-results.json
+          cp crates/seizurecheck-report/schema/report.schema.json dist/
           ci/run cargo xtask checksums dist
 
       # Outside dist/, so that it is neither a release file nor in checksums.txt.
@@ -227,6 +230,7 @@ jobs:
             dist/install.ps1
             dist/checksums.txt
             dist/reference-results.json
+            dist/report.schema.json
 
       # The tag exists already: release-please creates it with the draft and writes its notes
       # from the changelog. The paragraph about FFmpeg goes after them.
