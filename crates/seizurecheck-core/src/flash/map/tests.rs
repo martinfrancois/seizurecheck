@@ -215,9 +215,9 @@ fn the_map_goes_on_where_frames_leave_a_batch_and_come_back() {
     }
 }
 
-/// Counts the one band of a count and of its twin as one tile, and gives the first map of the
-/// twin what each frame starts as a batch does, from the two rings, and the second map as for a
-/// frame on its own, from the two counts.
+/// Counts the one band of a count and of its twin, which has 48 blocks, and gives the first map of
+/// the twin what each frame starts as a batch does, from two tiles of each ring, and the second map
+/// as for a frame on its own, from the two counts.
 fn count_twins(
     [of_parents, of_twins]: [&mut Counter; 2],
     detached: &mut [Vec<u64>],
@@ -259,10 +259,19 @@ fn count_twins(
             &[1],
             &mut scratch,
         );
+        // A batch reads a band tile by tile.
         let mut started = Started::of_maps(1);
-        twin.for_each_started_of_twin((&*parent, &detached[0], 0), number, |block, pixels| {
-            started.add(grid, [0, 0, block], pixels);
-        });
+        for blocks in [0..24, 24..48] {
+            let [start, end] = [blocks.start, blocks.end];
+            let mut newest = [vec![0; 11 * 24], vec![0; 11 * 24]];
+            let [of_parent, of_twin] = &mut newest;
+            let parent = parent.slice_tile(start * BLOCK, end * BLOCK, start, end, of_parent);
+            let twin = twin.slice_tile(start * BLOCK, end * BLOCK, start, end, of_twin);
+            let shared = (&parent, detached[0].as_slice(), start);
+            twin.for_each_started_of_twin(shared, number, |block, pixels| {
+                started.add(grid, [0, 0, start + block], pixels);
+            });
+        }
         parent.finish_batch_frames(number, from);
         twin.finish_batch_frames(number, from);
         maps[0].add(&started, 0);
