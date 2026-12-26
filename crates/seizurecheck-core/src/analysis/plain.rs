@@ -340,7 +340,7 @@ fn in_solid_blocks(transitions: &Transitions, width: usize, side: usize) -> Vec<
 }
 
 /// The transitions left without those of a fine, balanced pattern.
-fn without_fine_patterns(
+pub(crate) fn without_fine_patterns(
     transitions: &Transitions,
     width: usize,
     filter: FinePatternFilter,
@@ -1010,14 +1010,14 @@ mod tests {
 
     /// What the analysis of `clip`, one frame at a time and in batches, and the plain one first
     /// disagree on. It takes the frames of the longest batch into `longest`.
-    fn difference(clip: &Clip, longest: &AtomicUsize) -> Option<String> {
+    fn difference(clip: &Clip, viewing: ViewingCondition, longest: &AtomicUsize) -> Option<String> {
         let format = *clip.frames[0].format();
-        let mut analyzer = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
-            .expect("content the rule sets measure");
+        let mut analyzer =
+            Analyzer::new(&RULE_SETS, viewing, format).expect("content the rule sets measure");
         let mut plain = Plain::default();
         let mut batches = ParallelAnalyzer::new(
             &RULE_SETS,
-            ViewingCondition::Default,
+            viewing,
             format,
             // One thread doesn't make batches.
             NonZeroUsize::new(4).expect("four threads"),
@@ -1054,6 +1054,17 @@ mod tests {
 
     /// Holds the analysis of the clips `clip` gives for `seeds` against the plain one.
     fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip + Sync) {
+        check_shown(seeds, workers, |seed| {
+            (clip(seed), ViewingCondition::Default)
+        });
+    }
+
+    /// The same for clips that are each seen in their own way.
+    fn check_shown(
+        seeds: std::ops::Range<u64>,
+        workers: usize,
+        clip: impl Fn(u64) -> (Clip, ViewingCondition) + Sync,
+    ) {
         let next = AtomicU64::new(seeds.start);
         let batch = AtomicUsize::new(0);
         let wrong = Mutex::new(Vec::new());
@@ -1065,8 +1076,9 @@ mod tests {
                         if seed >= seeds.end {
                             break;
                         }
-                        let clip = clip(seed);
-                        let found = catch_unwind(AssertUnwindSafe(|| difference(&clip, &batch)));
+                        let (clip, viewing) = clip(seed);
+                        let found =
+                            catch_unwind(AssertUnwindSafe(|| difference(&clip, viewing, &batch)));
                         let found = found.unwrap_or_else(|_| Some("panicked".to_owned()));
                         if let Some(difference) = found {
                             println!("DIFFERS {}\n    {difference}", clip.name);
@@ -1093,6 +1105,32 @@ mod tests {
         check(1..5, 4, |seed| varied::moving(seed, 60));
         check(1..11, 4, |seed| varied::quick(seed, 100));
         check(1..41, 4, varied::around_a_limit);
+    }
+
+    /// The clip of `seed` in `scenes.rs`, shown so large or so small that the block and the box of
+    /// WCAG's fine patterns have the sizes of a common picture. At its own size a clip this small
+    /// has blocks of one pixel, and no pattern is fine.
+    fn shown_at_other_sizes(seed: u64, longest: usize) -> (Clip, ViewingCondition) {
+        // The width shown for 20 pixels, for 1080, 720, 576, 360, 900, 1440 and 2160 lines.
+        const SHOWN: [u32; 7] = [20, 30, 40, 60, 24, 15, 10];
+        let clip = scenes::clip(seed, longest);
+        let format = clip.frames[0].format();
+        let shown = SHOWN[usize::try_from(seed).expect("64 bits") % SHOWN.len()];
+        let [width, height] = [format.width, format.height].map(|side| side * shown / 20);
+        let viewing = ViewingCondition::shown_at(width, height).expect("a size");
+        (clip, viewing)
+    }
+
+    #[test]
+    fn the_analysis_agrees_with_a_plain_one_on_scenes_shown_at_other_sizes() {
+        check_shown(1..29, 4, |seed| shown_at_other_sizes(seed, 100));
+    }
+
+    /// Reads `SEIZURECHECK_SEEDS` too.
+    #[test]
+    #[ignore = "scenes shown at other sizes on many more clips, for a change to fine patterns"]
+    fn the_analysis_agrees_with_a_plain_one_on_many_scenes_shown_at_other_sizes() {
+        check_shown(many_seeds(), 6, |seed| shown_at_other_sizes(seed, 300));
     }
 
     /// Reads `SEIZURECHECK_SEEDS`, such as `5000..6000`.
