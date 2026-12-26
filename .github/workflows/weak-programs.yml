@@ -1,0 +1,29 @@
+# Experiment: programs for timed runs. Never merged.
+name: Weak programs
+on:
+  push:
+    branches: [exp/weak-programs]
+permissions:
+  contents: read
+jobs:
+  program:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        include:
+          - {name: before, ref: 8154e4945b643ba042bbf3af962b5b3af105349b}
+          - {name: step1, ref: a651da09395ae6b62acbcc30b85a71ee70037eed}
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.ref }}
+      - run: ci/run bash -c 'export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p /work/target/out && cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/target/out/'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.name }}
+          path: target/out/seizurecheck
+          retention-days: 7
