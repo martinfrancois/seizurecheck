@@ -1,0 +1,38 @@
+# Experiment: narrow checks and a program for timing. Never merged.
+name: Faults on purpose
+on:
+  push:
+    branches: [exp/weak-faults]
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [one, two, three, four, five]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: |
+          python3 - ${{ matrix.fault }} <<'P'
+          import sys
+          p='crates/seizurecheck-core/src/pattern/scan.rs'; s=open(p).read()
+          def r(a,b,at=0):
+              global s
+              i=s.index(a) if at==0 else s.index(a,s.index(a)+1); s=s[:i]+b+s[i+len(a):]
+          f=sys.argv[1]
+          if f=='one': r('weak_tiles = stay;','weak_tiles = stay; if let Some(w) = weak_tiles.iter_mut().find(|w| **w != 0) { *w &= *w - 1; }')
+          if f=='two': r('if !exceeds_fn(either) {','if !exceeds_fn(either) || true {')
+          if f=='three': r('if !exceeds_fn(either) {','if !exceeds_fn(either) || true {',1)
+          if f=='four': r('any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);','any_new_fine = false; stage1_new_fine.fill(0);')
+          if f=='five': r('left_out = exceeds_fn(all).then_some(exceeds_fn);','left_out = (!exceeds_fn(all)).then_some(exceeds_fn);')
+          open(p,'w').write(s)
+          P
+      - run: ci/run cargo test --locked -p seizurecheck-core --lib weak_chains_left_out
