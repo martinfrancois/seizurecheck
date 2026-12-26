@@ -535,9 +535,13 @@ const STARTS: u32 = (1 << 26) - 1;
 const CONTINUED: u32 = 31 << 26;
 /// The frames whose starts [`STARTS`] holds.
 pub(crate) const LONGEST_PACKED_WINDOW: usize = 26;
-/// The frames from the first of the window of a batch's first frame to its last frame that bit
-/// slices count.
-pub(crate) const LONGEST_SLICED_WINDOW: usize = 48;
+/// The most frames of a batch that bit slices count.
+pub(crate) const LONGEST_SLICED_BATCH: usize = 20;
+/// The longest counting window that bit slices count in a batch. The frames of a batch take their
+/// places in the ring before the runs that have left the window are taken off, so the ring has to
+/// hold the window of the frame before the batch and the whole batch.
+pub(crate) const LONGEST_SLICED_WINDOW: usize =
+    super::counting_bs::BS_RING_W - LONGEST_SLICED_BATCH;
 const SPILL_BASE: u32 = 24;
 const SPILL_LIMIT: u32 = SPILL_BASE + 15;
 const SPILL_LOW_MASK: u32 = (1 << SPILL_BASE) - 1;
@@ -2839,8 +2843,8 @@ impl Counter {
     }
 
     /// How many frames a counting window may have for a batch to count it. The packed runs hold the
-    /// starts of 26 frames. Bit slices hold those of 64, of which the frames of the batch after its
-    /// first one take some.
+    /// starts of 26 frames. Bit slices hold those of 64, of which the frames of the batch take
+    /// some.
     pub(crate) fn longest_window_of_a_batch(&self) -> usize {
         if self.can_enable_bitsliced() {
             LONGEST_SLICED_WINDOW

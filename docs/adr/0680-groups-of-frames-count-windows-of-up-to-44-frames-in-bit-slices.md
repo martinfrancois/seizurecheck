@@ -6,7 +6,7 @@ consulted: []
 informed: [martinfrancois, Future maintainers and coding agents working on this repository]
 ---
 
-# Groups of frames count windows of up to 48 frames in bit slices
+# Groups of frames count windows of up to 44 frames in bit slices
 
 Narrows [ADR 0571](0571-what-the-flash-stages-still-hold-per-pixel.md): a counting stage no longer
 unpacks its ring above 26 frames per second where the width of the picture is a multiple of 64.
@@ -46,22 +46,23 @@ The answer to the question of the issue, per pixel and counting stage:
 | How the runs are held | Longest window | Bytes per pixel |
 | --- | ---: | ---: |
 | Packed, one word of starts and the spilled ones | 26 frames | 10 |
-| Bit slices | 48 frames in a group | 10 |
+| Bit slices | 44 frames in a group | 10 |
 | Unpacked, 7 or 11 places, as at 30 frames per second before | any | 34 or 50 |
 
 The rules that follow:
 
-- A group takes a window of up to 48 frames where its stages can use bit slices. The other 16 of the
-  64 places are for the frames of the group after its first one. A group ends before a frame that
-  would need more.
+- A group takes a window of up to 44 frames where its stages can use bit slices. The other 20 of the
+  64 places are for the frames of the group, up to 20 with all six rule sets. They take their places
+  before the first of them takes the runs off that have left the window, so the ring has to hold the
+  window of the frame before the group and the whole group at once. A build fails when the two
+  numbers no longer fit.
 - Groups of all six rule sets used bit slices at every frame rate before, and go on to do so.
 - Groups of the Ofcom rule set alone keep the packed runs up to 26 frames and change to bit slices
   with the first longer window. So nothing changes for them at 24 and 25 frames per second.
 - Bit slices need a width that is a multiple of 64. Other widths, such as the 1,080 of upright phone
   video, keep the limit of 26 frames.
-- Groups of the Ofcom rule set alone look back at most 2 frames for the 66 ms of a transition. Above
-  about 30 frames per second they are not formed, for a reason that has nothing to do with the
-  window.
+- Groups look back at most 2 frames for the 66 ms of a transition. Above about 30 frames per second
+  they are not formed, for a reason that has nothing to do with the window.
 
 ### Consequences
 
@@ -69,7 +70,8 @@ The rules that follow:
   sets and 28% less with the Ofcom rule set alone, on 4 threads. Both are less than before the loss
   that the issue reports.
 * Good, because the counting stages of such a video hold 10 bytes per pixel in place of 34 or 50.
-* Bad, because a video whose width is no multiple of 64 gains nothing at 30 frames per second.
+* Bad, because a video whose width is no multiple of 64 gains nothing at 30 frames per second
+  ([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)).
 * Neutral, because groups are only formed with several threads. With `--threads 1` the Ofcom rule set
   takes as many instructions as before.
 * Bad, because the groups of the Ofcom rule set alone now have two ways to hold the runs, and tests
@@ -80,7 +82,9 @@ The rules that follow:
 `small_flashes_at_random_give_the_result_of_single_frames_at_each_length_of_the_window` and
 `each_rule_set_gets_its_own_result_on_random_clips_with_a_window_over_26_frames` compare the results
 of groups and of single frames on random clips. They do not notice when long windows are no longer
-counted in groups. Two other tests do, at 30 frames per second:
+counted in groups.
+`runs_of_a_burst_of_frames_leave_the_count_when_a_batch_starts_a_second_later` has a window of 48
+frames that ends in one step. Two other tests notice when groups are missing at 30 frames per second:
 `a_flash_that_can_only_draw_a_warning_stays_in_its_batch` for the Ofcom rule set and
 `all6_batches_give_the_largest_flash_area_like_single_frames` for all six.
 
@@ -88,7 +92,7 @@ counted in groups. Two other tests do, at 30 frames per second:
 
 ### Count long windows in the bit slices that exist
 
-The planner of a group asks each counting stage for the longest window it can count, and allows 48
+The planner of a group asks each counting stage for the longest window it can count, and allows 44
 frames where the stage can use bit slices.
 
 * Good, because the counting itself does not change.
@@ -133,4 +137,6 @@ The clips are those of the
 reports are the same byte for byte in every line. On one thread the instructions of the Ofcom rule
 set for the first 3 seconds of the first clip stay at 83.87 billion.
 
-Look at the limit for other widths again when upright phone video has to get faster.
+With all six rule sets the peak memory of the first clip fell from 2,565 to 1,903 MiB in the same kind of
+run. [Issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100) keeps the limit for other
+widths.

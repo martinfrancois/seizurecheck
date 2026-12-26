@@ -2089,15 +2089,16 @@ second, so together with the cells they are about 85% of the added work.
 
 What changed:
 
-- Groups count windows of up to 48 frames in the bit slices that exist
-  ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-48-frames-in-bit-slices.md)). The width of
+- Groups count windows of up to 44 frames in the bit slices that exist
+  ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-44-frames-in-bit-slices.md)). The width of
   the picture must be a multiple of 64.
 - The changes of a cell are counted 8 pixels at a time, read as one word. The compiler compared the pixels
   one by one before, also where nothing changed.
 
 TODO-TABLE
 
-What stays: on a picture whose width is no multiple of 64, and with `--threads 1`, frames are still analysed
+What stays: on a picture whose width is no multiple of 64
+([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)), and with `--threads 1`, frames are still analysed
 alone. There the map of the flashes is the largest part of the difference
 ([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)).
 

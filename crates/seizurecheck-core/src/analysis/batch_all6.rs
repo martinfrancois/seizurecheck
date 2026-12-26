@@ -19,6 +19,7 @@ use super::oldest_frame_compared;
 /// Keeping `k <= 20` keeps per-band `lum_q_outs` (`2.46 MiB` of `i16`) + `lum_ring` (`0.18 MiB`)
 /// + `lum_tail_outs` (`0.49 MiB`) comfortably inside the 4 MiB E-core shared L2.
 pub(super) const ALL6_MAX_BATCH_FRAMES: usize = 20;
+const _: () = assert!(ALL6_MAX_BATCH_FRAMES <= crate::flash::counting::LONGEST_SLICED_BATCH);
 
 /// Static per-video photometry and red-flash lookup tables built once and reused across batches.
 pub(super) struct All6StaticTables {
@@ -13029,11 +13030,11 @@ mod tests {
         }
     }
 
-    /// The counting window has 31 to 48 frames, which only bit slices hold.
+    /// The counting window has 31 to 41 frames, which only bit slices hold.
     #[test]
     fn each_rule_set_gets_its_own_result_on_random_clips_with_a_window_over_26_frames() {
         let mut longest = 0;
-        for rate in [30, 33, 40, 47] {
+        for rate in [30, 33, 40] {
             for seed in 1..=15 {
                 let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
                 assert_together_as_alone(format, &frames, &ranges, &clip);

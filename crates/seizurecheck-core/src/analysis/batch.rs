@@ -952,7 +952,7 @@ impl Analyzer {
                 }
             };
             let window_from = sim_clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
-            // The bit slices hold the window of the first frame and every frame after it.
+            // The bit slices hold the window of the first frame and the frames after it.
             if frame_plans
                 .first()
                 .is_some_and(|first| (number - first.window_from) as usize >= LONGEST_SLICED_WINDOW)
