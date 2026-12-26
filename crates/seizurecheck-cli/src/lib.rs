@@ -63,6 +63,11 @@ pub mod terminal;
 #[doc(hidden)]
 pub mod time_range;
 mod timecode;
+mod times;
+#[doc(hidden)]
+pub fn times_at(what: &str) {
+    times::at(what);
+}
 mod waiting;
 
 #[doc(hidden)]
