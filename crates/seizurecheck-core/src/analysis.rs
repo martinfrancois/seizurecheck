@@ -431,6 +431,11 @@ pub struct Analyzer {
     /// Largest All-6 batch committed through production `commit_all6_p2` (test observation only).
     #[cfg(test)]
     pub(crate) max_committed_all6_batch: usize,
+    /// Whole snapshots of a flash area that a batch of all rule sets asked for: one for each
+    /// counter and frame, with edges, tier and boxes. Leaves out those of the last frame of a batch
+    /// without the spill (test observation only).
+    #[cfg(test)]
+    pub(crate) whole_snapshots_asked_for: usize,
     /// Largest single-standard band batch committed through production `run_band_batch`
     /// (test observation only).
     #[cfg(test)]
