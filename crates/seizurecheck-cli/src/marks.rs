@@ -137,10 +137,7 @@ impl Plan {
             .ok()
             .and_then(|most| most.parse().ok())
             .unwrap_or(STRETCHES_AT_ONCE);
-        let at_once = stretches
-            .len()
-            .min(most)
-            .min(source.threads.get());
+        let at_once = stretches.len().min(most).min(source.threads.get());
         let threads = source.threads.get().div_ceil(at_once);
         let next = Mutex::new(stretches.iter());
         let pictures = thread::scope(|scope| {
@@ -149,16 +146,13 @@ impl Plan {
                     scope.spawn(|| {
                         let mut pictures = Vec::new();
                         loop {
-                            let stretch = next
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .next();
+                            let stretch =
+                                next.lock().unwrap_or_else(PoisonError::into_inner).next();
                             let Some(stretch) = stretch else {
                                 return pictures;
                             };
-                            pictures.extend(count_again(
-                                source, analysis, stretch, threads, progress,
-                            ));
+                            pictures
+                                .extend(count_again(source, analysis, stretch, threads, progress));
                         }
                     })
                 })
@@ -270,8 +264,17 @@ fn count_again(
     let Some(frames) = frames_from(source, stretch) else {
         return Vec::new();
     };
-    let rule_sets = by_rule_set(&stretch.wanted);
-    let threads = NonZeroUsize::new(threads.div_ceil(rule_sets.len())).unwrap_or(source.threads);
+    let is_set = |name: &str| std::env::var_os(name).is_some_and(|value| value == "1");
+    let rule_sets = if is_set("SC_TOGETHER") {
+        vec![stretch.wanted.clone()]
+    } else {
+        by_rule_set(&stretch.wanted)
+    };
+    let threads = if is_set("SC_SHARE") {
+        NonZeroUsize::new(threads.div_ceil(rule_sets.len())).unwrap_or(source.threads)
+    } else {
+        source.threads
+    };
     thread::scope(|scope| {
         let (frames_to, workers): (Vec<_>, Vec<_>) = rule_sets
             .into_iter()
@@ -337,6 +340,13 @@ fn mark(
             }
         }
     }
+    crate::times::at(&format!(
+        "counted {:?}",
+        wanted
+            .iter()
+            .map(|w| (w.failure.rule_set.short_name, w.failure.failure.start.frame))
+            .collect::<Vec<_>>()
+    ));
     let frame_pixels = u64::from(analysis.format.width) * u64::from(analysis.format.height);
     let mut png_scratch = Vec::new();
     wanted
