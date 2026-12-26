@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md),
 which gives a video whose shape and colours change a verdict.
 
+Narrowed by [ADR 0622](0622-the-fields-of-a-picture-of-another-size-are-enlarged-each-on-its-own.md),
+which gives interlaced video a verdict.
+
 ## Context and Problem Statement
 
 A browser that records a window writes another picture size when the window is resized, and a phone does when it

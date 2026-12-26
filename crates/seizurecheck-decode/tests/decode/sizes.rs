@@ -25,15 +25,15 @@ fn at_size(name: &str, size: PictureSize) -> Result<VideoFile, DecodeError> {
     VideoFile::open_with(fixture(name), &options)
 }
 
-/// Asserts that each frame has 96 by 72 pixels of one grey, up to the noise of VP8, and that the
+/// Asserts that each frame has `size` pixels of one grey, up to the noise of VP8, and that the
 /// frames are black and grey in turn.
-fn assert_flashes(frames: &[Frame]) {
+fn assert_flashes(frames: &[Frame], size: PictureSize) {
     for (at, frame) in frames.iter().enumerate() {
-        assert_eq!((frame.format().width, frame.format().height), (96, 72));
+        let format = frame.format();
+        assert_eq!((format.width, format.height), (size.width, size.height));
         let Pixels::PlanarYCbCr8 { y, cb, cr, .. } = frame.pixels() else {
-            panic!("VP8 has 8-bit Y'CbCr samples");
+            panic!("these videos have 8-bit Y'CbCr samples");
         };
-        assert_eq!(y.len(), 96 * 72);
         assert!(cb.iter().chain(cr).all(|chroma| chroma.abs_diff(128) <= 1));
         let coded: u8 = if at % 2 == 0 { 16 } else { 180 };
         assert!(y.iter().all(|luma| luma.abs_diff(coded) <= 1), "frame {at}");
@@ -44,7 +44,7 @@ fn assert_flashes(frames: &[Frame]) {
 fn a_smaller_picture_is_enlarged_to_the_first() {
     let (frames, notes) = decoded(SHRINKS);
     assert_eq!(frames.len(), 8);
-    assert_flashes(&frames);
+    assert_flashes(&frames, size(96, 72));
     assert_eq!(
         notes.enlarged_frames,
         Some(EnlargedFrames {
@@ -95,19 +95,23 @@ fn an_enlarged_picture_repeats_columns_and_mixes_none() {
 fn a_larger_picture_asks_for_another_reading() {
     let (before, error) = error_of(GROWS);
     assert_eq!(before, 4);
-    let DecodeError::LargerPicture { position, size } = error else {
+    let DecodeError::LargerPicture {
+        position,
+        size: larger,
+    } = error
+    else {
         panic!("the larger picture gives {error:?}");
     };
     assert_eq!(position.frame, 4);
-    assert_eq!((size.width, size.height), (96, 72));
+    assert_eq!(larger, size(96, 72));
 
-    let mut video = at_size(GROWS, size).expect("the file opens");
+    let mut video = at_size(GROWS, larger).expect("the file opens");
     let frames: Vec<_> = video
         .by_ref()
         .collect::<Result<_, _>>()
         .expect("every frame has the size of the larger pictures");
     assert_eq!(frames.len(), 8);
-    assert_flashes(&frames);
+    assert_flashes(&frames, size(96, 72));
     assert_eq!(
         video.notes().enlarged_frames,
         Some(EnlargedFrames {
@@ -195,20 +199,24 @@ fn assert_refused(name: &str, later: PictureSize, message: &str) {
 }
 
 #[test]
-fn a_size_that_changes_in_interlaced_video_ends_the_decoding() {
-    assert_refused(
-        "h264-interlaced-picture-grows-partway.h264",
-        size(96, 96),
-        "the picture size of interlaced video changes within the video: it is 64 by 64 in one picture \
-         and 96 by 96 at frame 5",
-    );
-    // The pictures are not marked as interlaced here, only the track is.
-    assert_refused(
-        "vp8-interlaced-track-picture-grows-partway.mkv",
-        size(96, 72),
-        "the picture size of interlaced video changes within the video: it is 64 by 48 in one picture \
-         and 96 by 72 at frame 5",
-    );
+fn the_frames_of_interlaced_video_are_enlarged_like_any_others() {
+    for (name, large) in [
+        ("h264-interlaced-picture-grows-partway.h264", size(96, 96)),
+        // The pictures are not marked as interlaced here, only the track is.
+        (
+            "vp8-interlaced-track-picture-grows-partway.mkv",
+            size(96, 72),
+        ),
+        // Progressive, interlaced and progressive pictures.
+        (
+            "h264-interlaced-pictures-before-smaller-ones.h264",
+            size(96, 96),
+        ),
+    ] {
+        let video = at_size(name, large).expect("the file opens");
+        let frames: Vec<Frame> = video.collect::<Result<_, _>>().expect("the file decodes");
+        assert_flashes(&frames, large);
+    }
 }
 
 #[test]
@@ -367,20 +375,10 @@ fn a_reason_to_refuse_a_size_that_changes_counts_before_the_change_too() {
              with a pixel shape of 4:3 at frame 9",
         ),
         (
-            "h264-interlaced-pictures-before-smaller-ones.h264",
-            "the picture size of interlaced video changes within the video: it is 96 by 96 in one \
-             picture and 64 by 64 at frame 9",
-        ),
-        (
             "mjpeg-pixel-shape-before-smaller-pictures.mkv",
             "seizurecheck does not read the layout of the video at frame 9",
         ),
         // The shape changes at the ninth picture too, which alone could be read in other frames.
-        (
-            "h264-interlaced-pictures-before-another-shape.h264",
-            "the picture size of interlaced video changes within the video: it is 96 by 96 in one \
-             picture and 64 by 48 at frame 9",
-        ),
         (
             "mjpeg-pixel-shape-before-another-shape.mkv",
             "seizurecheck does not read the layout of the video at frame 9",

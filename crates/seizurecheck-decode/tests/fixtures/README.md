@@ -1346,7 +1346,8 @@ The other files flash in the same way and are refused, most of them at their fif
 - `vp8-picture-widens-twice.webm` goes from 200 to 202 and 204 by 100 pixels, less than 1 part in 100 at a
   time. It is refused at the size of its last pictures, at its first frame.
 - `h264-interlaced-picture-grows-partway.h264` is interlaced. In
-  `vp8-interlaced-track-picture-grows-partway.mkv` only the track says so.
+  `vp8-interlaced-track-picture-grows-partway.mkv` only the track says so. Both are refused at the new size and
+  read at it.
 - `h264-untagged-picture-grows-to-hd.h264` states no colours and goes from 480 to 720 lines. It is refused at the
   new size and read at 720 lines, in the colours of either part.
   `h264-icc-display-p3-grows-to-hd.mov` holds the same pictures and an ICC profile of Display P3, so the two parts
@@ -1355,13 +1356,16 @@ The other files flash in the same way and are refused, most of them at their fif
   shape and the colours.
 - `mjpeg-larger-pictures-with-a-pixel-shape.mkv` states in the headers of its larger pictures that their
   pixels are twice as wide as high.
-- Four files start with eight large pictures and are refused at the ninth, which is smaller. The fifth to the
+- Three files start with eight large pictures and are refused at the ninth, which is smaller. The fifth to the
   eighth are not like the first four: in `h264-pixel-shape-changes-before-smaller-pictures.h264` and
   `h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264` their pixels are 4:3, which the smaller pictures
-  of the second file keep, in `h264-interlaced-pictures-before-smaller-ones.h264` they are interlaced, and in
+  of the second file keep, and in
   `mjpeg-pixel-shape-before-smaller-pictures.mkv` their headers state pixels twice as wide as high.
-- `h264-interlaced-pictures-before-another-shape.h264` and `mjpeg-pixel-shape-before-another-shape.mkv` are like
-  the last two of those, and their last four pictures have another shape.
+- `mjpeg-pixel-shape-before-another-shape.mkv` is like the last of those, and its last four pictures have another
+  shape.
+
+`h264-interlaced-pictures-before-smaller-ones.h264` flashes too. It holds four progressive pictures, four
+interlaced ones and four smaller progressive ones, and is read.
 
 A seek to the last part of two more files passes over a header, because its key frame does not repeat it. Both are
 read:
@@ -1370,3 +1374,26 @@ read:
   large with square ones, and flashes from the start.
 - `h264-crop-in-a-header-that-is-not-repeated.flv` holds four pictures of 128 by 96 pixels and 58 that a header
   crops to 64 by 48. The part inside the crop flashes from the 40th picture on, and the part around it stays grey.
+
+Fifteen transport streams hold interlaced H.264, all but two at 25 frames per second, whose fields change 50 times
+a second:
+
+- In the three `h264-interlaced-field-colours-` files the upper field of each of the four pictures has one colour and
+  the lower one another. The last two pictures are larger, smaller, or larger and in BT.709 after BT.601.
+  `h264-interlaced-field-order-changes.ts` holds such pictures of one size, and the lower field comes first in the
+  last two. `h264-interlaced-colours-change-at-29.97.ts` goes from BT.601 to BT.709 at 29.97 frames per second.
+  `h264-interlaced-gap-before-larger-pictures-at-29.97.ts` does so with six pictures before and six larger ones after,
+  and has no picture for one period between them.
+- `h264-interlaced-flash-at-the-end-of-64-lines.ts` in BT.601 ends with four fields that are grey and black in turn
+  on three quarters of the picture, and `h264-interlaced-flash-at-the-start-of-96-lines.ts` in BT.709 starts with
+  four. Neither fails a rule set.
+  `h264-interlaced-flash-across-larger-pictures.ts` joins the two.
+- `h264-interlaced-red-fields.ts` is a second of BT.601 whose fields go between a red and another colour of the
+  same luminance. In the files whose names start with it a second of black pictures comes before or after it:
+  larger ones in BT.709, ones of 16:9 where the red ones are 4:3, and larger progressive ones.
+- `h264-interlaced-bt709-red-fields-before-larger-pictures.ts` does so in BT.709, with a red that only the
+  primaries of 525 lines count as saturated. A second and a half of black pictures in BT.709 comes after it, and
+  then larger black ones in BT.601.
+
+`mpeg2-interlaced-before-progressive-pictures.ts` is three interlaced pictures and three progressive ones of one size,
+in one interlaced sequence.
