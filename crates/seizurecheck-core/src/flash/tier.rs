@@ -60,12 +60,86 @@ pub(crate) struct BitSlicedStrengthBlock {
 /// Rare historical strong-run block overwrite log entry (pushed only when `need_undo` is true
 /// and a write overwrites an existing strong run or a weak continuation writes `run <= target`).
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct StrengthBlockUndo {
-    pub(crate) blk: u16,
-    pub(crate) write_frame: FrameNumber,
-    pub(crate) old_epoch: FrameNumber,
-    pub(crate) old_off: [u64; 6],
-    pub(crate) old_after_pause: u64,
+struct StrengthBlockUndo {
+    write_frame: FrameNumber,
+    old_epoch: FrameNumber,
+    old_off: [u64; 6],
+    old_after_pause: u64,
+    /// The place of this block's next entry, or [`NO_ENTRY`].
+    next: u32,
+}
+
+const NO_ENTRY: u32 = u32::MAX;
+
+/// What the blocks of a band held before the writes of the active batch. The entries of one block
+/// are chained in the order of their frames, so that a look back reads no other block's.
+#[derive(Clone, Debug)]
+pub(crate) struct StrengthUndo {
+    entries: Vec<StrengthBlockUndo>,
+    newest_write: FrameNumber,
+    /// The places of each block's first and last entry, or [`NO_ENTRY`].
+    ends: Vec<(u32, u32)>,
+}
+
+impl StrengthUndo {
+    fn new(num_blocks: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            newest_write: 0,
+            ends: vec![(NO_ENTRY, NO_ENTRY); num_blocks],
+        }
+    }
+
+    fn clear(&mut self) {
+        if !self.entries.is_empty() {
+            self.entries.clear();
+            self.newest_write = 0;
+            self.ends.fill((NO_ENTRY, NO_ENTRY));
+        }
+    }
+
+    /// Keeps `old`, which was counted from `old_epoch`, before a write to `blk` at `write_frame`.
+    #[cold]
+    #[inline(never)]
+    fn push(
+        &mut self,
+        blk: usize,
+        write_frame: FrameNumber,
+        old_epoch: FrameNumber,
+        old: &BitSlicedStrengthBlock,
+    ) {
+        let place = u32::try_from(self.entries.len()).expect("a batch has few entries");
+        self.entries.push(StrengthBlockUndo {
+            write_frame,
+            old_epoch,
+            old_off: old.off,
+            old_after_pause: old.after_pause,
+            next: NO_ENTRY,
+        });
+        let (first, last) = &mut self.ends[blk];
+        if *last == NO_ENTRY {
+            *first = place;
+        } else {
+            self.entries[*last as usize].next = place;
+        }
+        *last = place;
+        self.newest_write = self.newest_write.max(write_frame);
+    }
+
+    /// The entries of `blk`, oldest first.
+    fn of_block(&self, blk: usize) -> impl Iterator<Item = &StrengthBlockUndo> {
+        let entry = |place: u32| self.entries.get(place as usize);
+        core::iter::successors(entry(self.ends[blk].0), move |undo| entry(undo.next))
+    }
+
+    /// What `blk` held at `frame`, if a later frame of the batch wrote to it.
+    #[inline]
+    fn at(&self, blk: usize, frame: FrameNumber) -> Option<&StrengthBlockUndo> {
+        if frame >= self.newest_write {
+            return None;
+        }
+        self.of_block(blk).find(|undo| undo.write_frame > frame)
+    }
 }
 
 /// Per-band bit-sliced NHK tier strength state (`num_blocks * 64` bytes, ~30 KiB at 1080p).
@@ -77,10 +151,7 @@ pub(crate) struct BitSlicedStrengthBand {
     /// Newest strong-run frame recorded anywhere in this band (`0` = none).
     pub(crate) band_newest_strong: FrameNumber,
     /// Rare historical block overwrites during the active batch.
-    pub(crate) undo: Vec<StrengthBlockUndo>,
-    pub(crate) undo_max_frame: FrameNumber,
-    pub(crate) undo_blk_bmp: [u64; 8],
-    pub(crate) undo_blk_overflow: bool,
+    pub(crate) undo: StrengthUndo,
     /// 1 bit per 64-pixel block: set iff `blocks[blk].run_strong != 0`.
     /// Lets `SAME_ORIGIN_RUN` skip an entire tile in 1 branch when `!any_strong_turns`.
     pub(crate) run_strong_nz: Vec<u64>,
@@ -92,10 +163,7 @@ impl BitSlicedStrengthBand {
             blocks: vec![BitSlicedStrengthBlock::default(); num_blocks],
             band_epoch: 0,
             band_newest_strong: 0,
-            undo: Vec::new(),
-            undo_max_frame: 0,
-            undo_blk_bmp: [0; 8],
-            undo_blk_overflow: false,
+            undo: StrengthUndo::new(num_blocks),
             run_strong_nz: vec![0_u64; num_blocks.div_ceil(64)],
         }
     }
@@ -164,12 +232,7 @@ impl BitSlicedStrengthBand {
         } else if last_frame.saturating_sub(self.band_epoch) >= 63 {
             self.rebase_band_epoch(first_wf);
         }
-        if !self.undo.is_empty() {
-            self.undo.clear();
-            self.undo_max_frame = 0;
-            self.undo_blk_bmp = [0; 8];
-            self.undo_blk_overflow = false;
-        }
+        self.undo.clear();
     }
 
     #[inline]
@@ -189,40 +252,6 @@ impl BitSlicedStrengthBand {
             if (now_off & 16) != 0 { !0_u64 } else { 0 },
             if (now_off & 32) != 0 { !0_u64 } else { 0 },
         ]
-    }
-
-    #[cold]
-    #[inline(never)]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "disjoint field borrow helper for cold historical strength undo push"
-    )]
-    fn push_undo_raw(
-        undo: &mut Vec<StrengthBlockUndo>,
-        undo_max_frame: &mut FrameNumber,
-        undo_blk_bmp: &mut [u64; 8],
-        undo_blk_overflow: &mut bool,
-        blk: usize,
-        write_frame: FrameNumber,
-        old_epoch: FrameNumber,
-        old_off: [u64; 6],
-        old_after_pause: u64,
-    ) {
-        undo.push(StrengthBlockUndo {
-            blk: u16::try_from(blk).expect("band block index fits u16"),
-            write_frame,
-            old_epoch,
-            old_off,
-            old_after_pause,
-        });
-        if blk < 512 {
-            undo_blk_bmp[blk >> 6] |= 1_u64 << (blk & 63);
-        } else {
-            *undo_blk_overflow = true;
-        }
-        if write_frame > *undo_max_frame {
-            *undo_max_frame = write_frame;
-        }
     }
 
     /// Returns `(strong_m, strong_wo_m)` for live tile queries (`target_frame >= band_newest_strong`).
@@ -265,25 +294,8 @@ impl BitSlicedStrengthBand {
         if self.band_newest_strong < target_wf || self.band_epoch == 0 {
             return (0, 0);
         }
-        let (off, after_pause, epoch) = if target_frame < self.undo_max_frame
-            && (self.undo_blk_overflow
-                || (blk < 512 && ((self.undo_blk_bmp[blk >> 6] >> (blk & 63)) & 1) != 0))
-        {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "band block index fits in u16 (bounded by band width)"
-            )]
-            let blk_u16 = blk as u16;
-            if let Some(u) = self
-                .undo
-                .iter()
-                .find(|u| u.blk == blk_u16 && u.write_frame > target_frame)
-            {
-                (u.old_off, u.old_after_pause, u.old_epoch)
-            } else {
-                let b = &self.blocks[blk];
-                (b.off, b.after_pause, self.band_epoch)
-            }
+        let (off, after_pause, epoch) = if let Some(undo) = self.undo.at(blk, target_frame) {
+            (undo.old_off, undo.old_after_pause, undo.old_epoch)
         } else {
             let b = &self.blocks[blk];
             (b.off, b.after_pause, self.band_epoch)
@@ -479,10 +491,7 @@ fn record_newly_strong_block<const HAS_UNDO: bool>(
     ep: FrameNumber,
     mut undo_pushed: bool,
     newest_strong: &mut FrameNumber,
-    undo_vec: &mut Vec<StrengthBlockUndo>,
-    undo_max_frame: &mut FrameNumber,
-    undo_blk_bmp: &mut [u64; 8],
-    undo_blk_overflow: &mut bool,
+    undo: &mut StrengthUndo,
     bs_counter: &BitSlicedBand,
     parent_counter: Option<(&BitSlicedBand, &[u64])>,
 ) {
@@ -500,17 +509,7 @@ fn record_newly_strong_block<const HAS_UNDO: bool>(
             let cur_off = extract_u6(&sblk.off, off);
             if cur_off != run_off {
                 if HAS_UNDO && !undo_pushed {
-                    BitSlicedStrengthBand::push_undo_raw(
-                        undo_vec,
-                        undo_max_frame,
-                        undo_blk_bmp,
-                        undo_blk_overflow,
-                        g_blk,
-                        now,
-                        ep,
-                        sblk.off,
-                        sblk.after_pause,
-                    );
+                    undo.push(g_blk, now, ep, sblk);
                 }
                 set_const_u6(&mut sblk.off, newly_strong, run_off);
                 if after_pause {
@@ -530,17 +529,7 @@ fn record_newly_strong_block<const HAS_UNDO: bool>(
             let need_write = hit & !eq_u6(&sblk.off, run_off);
             if need_write != 0 {
                 if HAS_UNDO && !undo_pushed {
-                    BitSlicedStrengthBand::push_undo_raw(
-                        undo_vec,
-                        undo_max_frame,
-                        undo_blk_bmp,
-                        undo_blk_overflow,
-                        g_blk,
-                        now,
-                        ep,
-                        sblk.off,
-                        sblk.after_pause,
-                    );
+                    undo.push(g_blk, now, ep, sblk);
                     undo_pushed = true;
                 }
                 set_const_u6(&mut sblk.off, need_write, run_off);
@@ -662,9 +651,6 @@ impl RunStrengths {
                 band.band_epoch = first_wf;
                 band.band_newest_strong = 0;
                 band.undo.clear();
-                band.undo_max_frame = 0;
-                band.undo_blk_bmp = [0; 8];
-                band.undo_blk_overflow = false;
                 band.run_strong_nz.fill(0);
                 for (blk_idx, sblk) in band.blocks.iter_mut().enumerate() {
                     let g_blk = blk_base + blk_idx;
@@ -814,10 +800,7 @@ impl RunStrengths {
         let s_blocks = &mut bs_band.blocks[t_blk0..t_blk0 + n_blocks];
         let run_strong_nz = &mut bs_band.run_strong_nz;
         let mut newest_strong = bs_band.band_newest_strong;
-        let undo_vec = &mut bs_band.undo;
-        let undo_max_frame = &mut bs_band.undo_max_frame;
-        let undo_blk_bmp = &mut bs_band.undo_blk_bmp;
-        let undo_blk_overflow = &mut bs_band.undo_blk_overflow;
+        let undo = &mut bs_band.undo;
         let ns_words = &new_start_words[..n_blocks];
         let pn_words = &paused_new_words[..n_blocks];
         let strong_words = strong_bits.map(|sb| &sb[..n_blocks]);
@@ -885,17 +868,7 @@ impl RunStrengths {
                                     | sblk.off[4]
                                     | sblk.off[5];
                                 if (strong_new & old_any) != 0 {
-                                    BitSlicedStrengthBand::push_undo_raw(
-                                        undo_vec,
-                                        undo_max_frame,
-                                        undo_blk_bmp,
-                                        undo_blk_overflow,
-                                        g_blk,
-                                        now,
-                                        ep,
-                                        sblk.off,
-                                        sblk.after_pause,
-                                    );
+                                    undo.push(g_blk, now, ep, sblk);
                                     undo_pushed = true;
                                 }
                             }
@@ -928,10 +901,7 @@ impl RunStrengths {
                             ep,
                             undo_pushed,
                             &mut newest_strong,
-                            undo_vec,
-                            undo_max_frame,
-                            undo_blk_bmp,
-                            undo_blk_overflow,
+                            undo,
                             bs_counter,
                             parent_counter,
                         );
@@ -1004,17 +974,7 @@ impl RunStrengths {
                                 | sblk.off[4]
                                 | sblk.off[5];
                             if (strong_new & old_any) != 0 {
-                                BitSlicedStrengthBand::push_undo_raw(
-                                    undo_vec,
-                                    undo_max_frame,
-                                    undo_blk_bmp,
-                                    undo_blk_overflow,
-                                    g_blk,
-                                    now,
-                                    ep,
-                                    sblk.off,
-                                    sblk.after_pause,
-                                );
+                                undo.push(g_blk, now, ep, sblk);
                                 undo_pushed = true;
                             }
                         }
@@ -1061,10 +1021,7 @@ impl RunStrengths {
                             ep,
                             undo_pushed,
                             &mut newest_strong,
-                            undo_vec,
-                            undo_max_frame,
-                            undo_blk_bmp,
-                            undo_blk_overflow,
+                            undo,
                             bs_counter,
                             parent_counter,
                         );
@@ -1966,6 +1923,48 @@ mod tests {
     use super::*;
     use crate::flash::counting::{DirectionWords, Run};
     use crate::rule_set::{Comparison, ShareOfTheDarkerState, StrengthLimit};
+
+    #[test]
+    fn a_look_back_reads_only_the_entries_of_its_own_block() {
+        let mut undo = StrengthUndo::new(600);
+        // Two rows of a band are written frame by frame, then the next two.
+        for blocks in [0..60_usize, 540..600] {
+            for frame in 10..30 {
+                for blk in blocks.clone().filter(|blk| blk % 3 == frame as usize % 3) {
+                    let old = BitSlicedStrengthBlock {
+                        run_strong: 7,
+                        after_pause: u64::from(frame),
+                        off: [blk as u64; 6],
+                    };
+                    undo.push(blk, frame, 5, &old);
+                }
+            }
+        }
+        for blk in (0..60).chain(540..600) {
+            let frames: Vec<FrameNumber> =
+                undo.of_block(blk).map(|entry| entry.write_frame).collect();
+            let written: Vec<FrameNumber> = (10..30)
+                .filter(|frame| *frame as usize % 3 == blk % 3)
+                .collect();
+            assert_eq!(frames, written, "block {blk}");
+            for frame in 5..32 {
+                let found = undo.at(blk, frame).map(|entry| {
+                    assert_eq!((entry.old_epoch, entry.old_off), (5, [blk as u64; 6]));
+                    (entry.write_frame, entry.old_after_pause)
+                });
+                let next = written.iter().copied().find(|write| *write > frame);
+                assert_eq!(
+                    found,
+                    next.map(|write| (write, u64::from(write))),
+                    "{blk} at {frame}"
+                );
+            }
+        }
+        assert_eq!(undo.of_block(100).count(), 0);
+        undo.clear();
+        assert_eq!(undo.of_block(0).count(), 0);
+        assert!(undo.at(599, 5).is_none());
+    }
 
     /// A name for each way of `record_band_bits`, whether it is told the strong changes, and its
     /// empty history.

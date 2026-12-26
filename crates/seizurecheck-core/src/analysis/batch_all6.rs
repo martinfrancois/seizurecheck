@@ -4989,8 +4989,9 @@ fn run_all6_p1_parts(
                                 if fail_newest[bpos] >= fp.window_from
                                     && fo.red_overlap[bpos] != RedOverlap::InBoth
                                 {
-                                    let overlap = job.tier_red.overlap(fp.window_from, t_px0..t_px1, |pixel| {
-                                        let block = t_blk0 + pixel / 64;
+                                    let place = plan_ref.fail_place[bpos];
+                                    let counter_of = |tile_block: usize| {
+                                        let block = t_blk0 + tile_block;
                                         let source = match tmeta.twin_parent_pos {
                                             Some(parent) if job.twin_detached[bpos]
                                                 .as_deref().expect("twin detached")[block / 64]
@@ -4998,8 +4999,16 @@ fn run_all6_p1_parts(
                                             _ => bpos,
                                         };
                                         tile_counts[source].as_ref().expect("tile counter")
-                                            .tier_pixel(pixel, plan_ref.fail_place[bpos], number, fp.window_from)
-                                    });
+                                    };
+                                    let overlap = job.tier_red.overlap(
+                                        fp.window_from,
+                                        t_px0..t_px1,
+                                        |block| counter_of(block).tier_block(block, place),
+                                        |pixel| {
+                                            counter_of(pixel / 64)
+                                                .tier_pixel(pixel, place, number, fp.window_from)
+                                        },
+                                    );
                                     fo.red_overlap[bpos] = fo.red_overlap[bpos].max(overlap);
                                 }
                                 let had_over = if ft_idx < tier_band_had_over.len() {

@@ -8895,6 +8895,14 @@ impl BandRing<'_> {
         }
     }
 
+    /// Whether [`Self::tier_pixel`] can find a run at any pixel of `block`.
+    #[inline]
+    pub(crate) fn tier_block(&self, block: usize, place: usize) -> bool {
+        self.bs
+            .as_deref()
+            .is_none_or(|bs| bs.reaches(self.bs_blk0 + block, place + 1))
+    }
+
     /// Read the current tile while the runs still describe this frame. Later
     /// changes in the same batch can displace runs in the packed history.
     pub(crate) fn tier_pixel(
