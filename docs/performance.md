@@ -2344,6 +2344,13 @@ analysis is the second count for the marks. A film has the same number of marks 
 by the time for one image, the 4,717 of the film report above take an estimated 430 to 630 s at the
 old level and about 20 s at the new one. No feature film was measured.
 
+In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
+pictures takes about 6 s and 50 s of processor time. It stays after the replay: beside it, another
+decoder and another analysis would raise the most memory held, and after it nothing is left that could
+run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, the
+last frame of that failure needs no reading of its own
+([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)).
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same

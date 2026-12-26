@@ -825,7 +825,7 @@ impl Ledger {
 /// The last frame so far of a pattern failure that is still open, for the still frame of its end.
 /// Only a later frame tells whether the failure ended with it. Holds one frame at a time.
 #[derive(Debug, Default)]
-pub(super) struct LastPatternFrame(Option<(u32, Arc<Frame>)>);
+struct LastPatternFrame(Option<(u32, Arc<Frame>)>);
 
 impl LastPatternFrame {
     /// Keeps `frame`, number `number`, when a failure that is still open reaches it.
@@ -860,6 +860,74 @@ impl LastPatternFrame {
         self.0.take().filter(|&(number, _)| {
             patterns.any(|pattern| pattern.ended_at(number) || pattern.may_end_at(number))
         })
+    }
+}
+
+/// Finds the pattern failures in the detailed results of a stretch, for the still frames of their
+/// first and last frames. It reads the results as they arrive, with rules of its own: the rule sets
+/// may take them only once an earlier stretch is measured, and the frames have left the memory by
+/// then.
+#[derive(Debug)]
+pub(super) struct PatternStills {
+    rules: Vec<PatternRuleState>,
+    last_tracked: Option<u32>,
+    last_frame: LastPatternFrame,
+}
+
+impl PatternStills {
+    /// `rules` have not seen a frame yet.
+    fn new(rules: Vec<PatternRuleState>) -> Self {
+        Self {
+            rules,
+            last_tracked: None,
+            last_frame: LastPatternFrame::default(),
+        }
+    }
+
+    /// Takes the `item` of frame `measured`, and hands out `frame` when a failure starts with it
+    /// and an earlier frame when a failure ended with that.
+    fn observe(
+        &mut self,
+        measured: u32,
+        item: &Replayed,
+        reported: bool,
+        frame_pixels: u64,
+        frame: Option<&Arc<Frame>>,
+        hand_out: &mut dyn FnMut(u32, Arc<Frame>),
+    ) {
+        if let Some(prev) = self.last_tracked
+            && measured > prev + 1
+        {
+            for state in &mut self.rules {
+                state.track_below_limits(prev + 1, Dropped::default(), 0, 0, frame_pixels, false);
+            }
+        }
+        for (index, m) in &item.measured {
+            let m = m.as_measured();
+            for state in &mut self.rules {
+                if item.mapping[state.detector] == *index {
+                    state.track(&m, frame_pixels, reported);
+                }
+            }
+        }
+        self.last_tracked = Some(measured);
+        if let Some((number, frame)) = self.last_frame.ended(self.rules.iter()) {
+            hand_out(number, frame);
+        }
+        if let Some(frame) = frame {
+            self.last_frame.hold(self.rules.iter(), measured, frame);
+            let mut starts = self.rules.iter().flat_map(PatternRuleState::recent_starts);
+            if starts.any(|start| start == measured) {
+                hand_out(measured, Arc::clone(frame));
+            }
+        }
+    }
+
+    /// No result follows. A failure that is still open ends with its last frame.
+    fn finish(mut self, hand_out: &mut dyn FnMut(u32, Arc<Frame>)) {
+        if let Some((number, frame)) = self.last_frame.finish(self.rules.iter()) {
+            hand_out(number, frame);
+        }
     }
 }
 
@@ -1212,7 +1280,7 @@ impl Analyzer {
                 capture(frame_idx, frame);
             }
         };
-        self.join_async_window(Some(pictures));
+        self.join_async_window();
         if matches!(end, WindowEnd::Finished(_))
             && let Some(ledger) = self.ledger.as_mut()
         {
@@ -1237,8 +1305,7 @@ impl Analyzer {
             && let Ok(buffered) = u32::try_from(pictures.len())
             && let Some(earlier) = committed.min(timeline.frames()).checked_sub(buffered)
         {
-            let frames = committed.min(timeline.frames());
-            for (frame_idx, pic) in self.drain_ledger_capturing(pictures, earlier + 1, frames) {
+            for (frame_idx, pic) in self.drain_ledger_capturing(pictures, earlier + 1) {
                 emit(frame_idx, &pic);
             }
         }
@@ -1246,9 +1313,9 @@ impl Analyzer {
             ledger.exact = exact;
         }
         if matches!(end, WindowEnd::Finished(_)) {
-            let patterns = self.rules.iter().filter_map(|r| r.pattern.as_ref());
-            if let Some((number, frame)) = self.last_pattern_frame.finish(patterns) {
-                emit(u64::from(number - 1), &frame);
+            if let Some(stills) = self.window_stills.take() {
+                let gate = self.gate;
+                stills.finish(&mut |number, frame| emit(gate.position(number), &frame));
             }
             if let Some(mut lazy) = self.lazy_red_share.take() {
                 lazy.try_resolve_from_window(
@@ -1276,73 +1343,61 @@ impl Analyzer {
     }
 
     pub(super) fn release_window(&mut self) {
-        self.join_async_window(None);
+        self.join_async_window();
         if let Some(ledger) = &mut self.ledger {
             ledger.phase = None;
             ledger.run = None;
         }
     }
 
-    /// Drains settled ledger entries after an overlapped `use_window_parts` pass, returning
-    /// `(frame_index, frame)` pairs for any newly observed pattern failure starts inside `pictures`.
+    /// Hands the results of a replay from memory to the rule sets, and returns the first and the last
+    /// frame of each pattern failure in them that `pictures` holds, by zero-based position. Frame
+    /// `oldest` is the first of `pictures`.
     pub(super) fn drain_ledger_capturing(
         &mut self,
         pictures: &VecDeque<Arc<Frame>>,
         oldest: u32,
-        frames: u32,
     ) -> Vec<(u64, Arc<Frame>)> {
-        let mut captured = Vec::new();
-        let Some(ledger) = self.ledger.as_deref_mut() else {
+        let captured = self.stills_of_window(|number| {
+            let index = usize::try_from(number.checked_sub(oldest)?).ok()?;
+            pictures.get(index)
+        });
+        self.drain_ledger();
+        captured
+    }
+
+    /// The first and the last frame of each pattern failure in the results that a replay from
+    /// memory gave since the last call. Call it before the rule sets take these results.
+    fn stills_of_window<'p>(
+        &mut self,
+        picture: impl Fn(u32) -> Option<&'p Arc<Frame>>,
+    ) -> Vec<(u64, Arc<Frame>)> {
+        let mut captured: Vec<(u64, Arc<Frame>)> = Vec::new();
+        let (Some(ledger), Some(timeline)) = (self.ledger.as_deref(), self.timeline.as_ref())
+        else {
             return captured;
         };
-        let pixels = frame_pixels(self.frame);
-        while let Some(entry) = ledger.backlog.front() {
-            if ledger
-                .sampled_pending
-                .front()
-                .is_some_and(|pending| entry.number >= pending.number)
-            {
-                break;
-            }
-            let num = entry.number;
-            let was_replayed = entry.bounds.is_none();
-            if let Some(bounds) = &entry.bounds {
-                track_bounds(&mut self.rules, num, entry.reported, pixels, bounds);
-            } else {
-                let Some(replayed) = ledger.replayed.remove(&num) else {
-                    break;
-                };
-                replayed.track(&mut self.rules, pixels, entry.reported);
-            }
-            ledger.backlog.pop_front();
-            let patterns = self.rules.iter().filter_map(|r| r.pattern.as_ref());
-            if let Some((number, frame)) = self.last_pattern_frame.ended(patterns.clone()) {
-                captured.push((u64::from(number - 1), frame));
-            }
-            if was_replayed {
-                if let Some(pic) = num
-                    .checked_sub(oldest)
-                    .and_then(|index| pictures.get(index as usize))
-                {
-                    self.last_pattern_frame.hold(patterns, num, pic);
-                }
-                for k in [num.saturating_sub(1), num] {
-                    if k >= oldest
-                        && k <= frames
-                        && self
-                            .rules
-                            .iter()
-                            .filter_map(|r| r.pattern.as_ref())
-                            .any(|p| p.recent_starts().any(|v| v == k))
-                        && let Some(pic) = pictures.get((k - oldest) as usize)
-                    {
-                        let pos = u64::from(k - 1);
-                        if captured.last().is_none_or(|&(prev, _)| prev != pos) {
-                            captured.push((pos, Arc::clone(pic)));
-                        }
-                    }
-                }
-            }
+        let rules = &self.rules;
+        let stills = self.window_stills.get_or_insert_with(|| {
+            let patterns = rules.iter().filter_map(|rule| rule.pattern.as_ref());
+            PatternStills::new(patterns.map(PatternRuleState::afresh).collect())
+        });
+        let gate = self.gate;
+        let frame_pixels = frame_pixels(self.frame);
+        let next = stills.last_tracked.map_or(0, |last| last + 1);
+        for (&number, item) in ledger.replayed.range(next..) {
+            let reported = gate.reports(FrameTime {
+                frame: gate.position(number),
+                timestamp: timeline.timestamp(number),
+            });
+            stills.observe(
+                number,
+                item,
+                reported,
+                frame_pixels,
+                picture(number),
+                &mut |number, frame| captured.push((gate.position(number), frame)),
+            );
         }
         captured
     }
@@ -1473,9 +1528,7 @@ impl Analyzer {
                         if let Some(ledger) = self.ledger.as_mut() {
                             ledger.read_from_memory += u64::from(consumed);
                         }
-                        for (frame_idx, pic) in
-                            self.drain_ledger_capturing(pictures, oldest, frames)
-                        {
+                        for (frame_idx, pic) in self.drain_ledger_capturing(pictures, oldest) {
                             capture(frame_idx, &pic);
                         }
                         n += consumed;
@@ -1485,34 +1538,16 @@ impl Analyzer {
                     }
                     Some(_) => {
                         let offset = (n - oldest) as usize;
-                        self.replay(n, &pictures[offset]);
+                        let window = Some((pictures, oldest));
+                        for (frame_idx, pic) in self.replay_capturing(n, &pictures[offset], window)
+                        {
+                            capture(frame_idx, &pic);
+                        }
                         if let Some(ledger) = self.ledger.as_mut() {
                             ledger.read_from_memory += 1;
                         }
                         if self.ledger.as_ref().is_some_and(|l| l.failed || l.retry) {
                             break;
-                        }
-                        let patterns = self.rules.iter().filter_map(|r| r.pattern.as_ref());
-                        if let Some((number, frame)) =
-                            self.last_pattern_frame.ended(patterns.clone())
-                        {
-                            capture(u64::from(number - 1), &frame);
-                        }
-                        for k in (n - 1).max(oldest)..=n {
-                            let pic = &pictures[(k - oldest) as usize];
-                            self.last_pattern_frame.hold(patterns.clone(), k, pic);
-                        }
-                        for k in [n - 1, n] {
-                            if k >= oldest
-                                && (k < n || (closed && k == frames))
-                                && self
-                                    .rules
-                                    .iter()
-                                    .filter_map(|r| r.pattern.as_ref())
-                                    .any(|p| p.recent_starts().any(|v| v == k))
-                            {
-                                capture(u64::from(k - 1), &pictures[(k - oldest) as usize]);
-                            }
                         }
                         n += 1;
                     }
@@ -1613,7 +1648,7 @@ impl Analyzer {
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
     pub(super) fn replay(&mut self, number: u32, frame: &Frame) {
-        self.join_async_window(None);
+        self.join_async_window();
         if let Some(mut ledger) = self.ledger.take() {
             let ledger_wants = !ledger.failed
                 && !ledger.retry
@@ -1628,7 +1663,11 @@ impl Analyzer {
             }
             self.ledger = Some(ledger);
             if ledger_wants {
-                self.drain_ledger();
+                if let Some((pictures, oldest)) = window {
+                    captured = self.drain_ledger_capturing(pictures, oldest);
+                } else {
+                    self.drain_ledger();
+                }
             }
         }
         if let Some(mut lazy) = self.lazy_red_share.take() {
@@ -1653,6 +1692,7 @@ impl Analyzer {
             );
             self.lazy_red_share_extra = Some(extra);
         }
+        captured
     }
 
     fn replay_into(&self, ledger: &mut Ledger, number: u32, frame: &Frame) -> Option<()> {
@@ -3093,7 +3133,6 @@ struct WindowJob {
     photometers: Vec<Arc<crate::photometry::Photometer>>,
     pictures: Vec<Arc<Frame>>,
     snap_oldest: u32,
-    snap_frames: u32,
     near_eviction: bool,
     roll_from: u32,
     roll_trial_cap: u32,
@@ -3117,7 +3156,6 @@ struct WindowOut {
     run: Option<Run>,
     pictures: Vec<Arc<Frame>>,
     snap_oldest: u32,
-    snap_frames: u32,
     presence_updates: Vec<(u32, usize, bool)>,
     replayed: Vec<(u32, Replayed)>,
     /// How many frames the job read for [`Ledger::read_from_memory`].
@@ -3563,7 +3601,6 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
         run: job.run,
         pictures: job.pictures,
         snap_oldest: job.snap_oldest,
-        snap_frames: job.snap_frames,
         presence_updates: job.presence.updates,
         replayed: replayed_out,
         read_from_memory,
@@ -3591,97 +3628,12 @@ impl Analyzer {
         core::mem::take(&mut self.pending_replay_captures)
     }
 
-    fn drain_ledger_capturing_async(
-        &mut self,
-        snap_pictures: &[Arc<Frame>],
-        snap_oldest: u32,
-        snap_frames: u32,
-        live_pictures: Option<&VecDeque<Arc<Frame>>>,
-    ) {
-        let live_range = live_pictures.and_then(|pics| {
-            let timeline_frames = self.timeline.as_ref()?.frames();
-            let committed = u32::try_from(self.frames).ok()?;
-            let frames = committed.min(timeline_frames);
-            let buffered = u32::try_from(pics.len()).ok()?;
-            let earlier = frames.checked_sub(buffered)?;
-            Some((pics, earlier + 1, frames))
-        });
-        let Some(ledger) = self.ledger.as_deref_mut() else {
-            return;
-        };
-        let pixels = frame_pixels(self.frame);
-        while let Some(entry) = ledger.backlog.front() {
-            if ledger
-                .sampled_pending
-                .front()
-                .is_some_and(|pending| entry.number >= pending.number)
-            {
-                break;
-            }
-            let num = entry.number;
-            let was_replayed = entry.bounds.is_none();
-            if let Some(bounds) = &entry.bounds {
-                track_bounds(&mut self.rules, num, entry.reported, pixels, bounds);
-            } else {
-                let Some(replayed) = ledger.replayed.remove(&num) else {
-                    break;
-                };
-                replayed.track(&mut self.rules, pixels, entry.reported);
-            }
-            ledger.backlog.pop_front();
-            let patterns = self.rules.iter().filter_map(|r| r.pattern.as_ref());
-            if let Some((number, frame)) = self.last_pattern_frame.ended(patterns.clone()) {
-                self.pending_replay_captures
-                    .push((u64::from(number - 1), frame));
-            }
-            if was_replayed {
-                let picture_of = |k: u32| {
-                    if k >= snap_oldest && k <= snap_frames {
-                        snap_pictures.get((k - snap_oldest) as usize)
-                    } else {
-                        None
-                    }
-                    .or_else(|| {
-                        live_range.and_then(|(pics, oldest, frames)| {
-                            (k >= oldest && k <= frames)
-                                .then(|| pics.get((k - oldest) as usize))
-                                .flatten()
-                        })
-                    })
-                };
-                if let Some(pic) = picture_of(num) {
-                    self.last_pattern_frame.hold(patterns, num, pic);
-                }
-                for k in [num.saturating_sub(1), num] {
-                    if k == 0 {
-                        continue;
-                    }
-                    if self
-                        .rules
-                        .iter()
-                        .filter_map(|r| r.pattern.as_ref())
-                        .any(|p| p.recent_starts().any(|v| v == k))
-                        && let Some(pic) = picture_of(k)
-                    {
-                        self.pending_replay_captures
-                            .push((u64::from(k - 1), Arc::clone(pic)));
-                    }
-                }
-            }
-        }
-    }
-
-    fn merge_async_window_out(
-        &mut self,
-        out: WindowOut,
-        live_pictures: Option<&VecDeque<Arc<Frame>>>,
-    ) {
+    fn merge_async_window_out(&mut self, out: WindowOut) {
         let WindowOut {
             phase,
             run,
             pictures,
             snap_oldest,
-            snap_frames,
             presence_updates,
             replayed,
             read_from_memory,
@@ -3739,7 +3691,12 @@ impl Analyzer {
                 }
             }
         }
-        self.drain_ledger_capturing_async(&pictures, snap_oldest, snap_frames, live_pictures);
+        let captured = self.stills_of_window(|number| {
+            let index = usize::try_from(number.checked_sub(snap_oldest)?).ok()?;
+            pictures.get(index)
+        });
+        self.pending_replay_captures.extend(captured);
+        self.drain_ledger();
         if let (Some(ledger), Some(timeline)) = (self.ledger.as_deref_mut(), self.timeline.as_ref())
             && let Ok(committed) = u32::try_from(self.frames)
         {
@@ -3753,13 +3710,13 @@ impl Analyzer {
     }
 
     /// Synchronously joins any in-flight async window replay job and merges its output.
-    pub(super) fn join_async_window(&mut self, live_pictures: Option<&VecDeque<Arc<Frame>>>) {
+    pub(super) fn join_async_window(&mut self) {
         let out = self
             .async_window
             .as_mut()
             .and_then(AsyncWindowReplay::recv_blocking);
         if let Some(out) = out {
-            self.merge_async_window_out(out, live_pictures);
+            self.merge_async_window_out(out);
         }
     }
 
@@ -3774,7 +3731,6 @@ impl Analyzer {
             return;
         }
         let active_window = window.filter(|w| w.budget > 0 && !w.pictures.is_empty());
-        let live_pictures = active_window.map(|w| &w.pictures);
 
         // 1. Non-blocking poll for any completed background window job.
         if let Some(out) = self
@@ -3782,7 +3738,7 @@ impl Analyzer {
             .as_mut()
             .and_then(AsyncWindowReplay::try_recv)
         {
-            self.merge_async_window_out(out, live_pictures);
+            self.merge_async_window_out(out);
         }
 
         let Some(w) = active_window else {
@@ -3812,7 +3768,7 @@ impl Analyzer {
             .and_then(AsyncWindowReplay::eviction_guard_oldest)
         {
             if near_eviction && oldest >= guard_oldest {
-                self.join_async_window(live_pictures);
+                self.join_async_window();
             } else {
                 return;
             }
@@ -4002,7 +3958,6 @@ impl Analyzer {
                 .collect(),
             pictures: w.pictures.iter().map(Arc::clone).collect(),
             snap_oldest: oldest,
-            snap_frames: frames,
             near_eviction: needs_roll,
             roll_from,
             roll_trial_cap,
@@ -4022,12 +3977,12 @@ impl Analyzer {
             if let Err(job) = worker.submit(job, meta) {
                 let no_cancel = AtomicBool::new(false);
                 let out = run_window_job(*job, &no_cancel);
-                self.merge_async_window_out(out, live_pictures);
+                self.merge_async_window_out(out);
             }
         } else {
             let no_cancel = AtomicBool::new(false);
             let out = run_window_job(*job, &no_cancel);
-            self.merge_async_window_out(out, live_pictures);
+            self.merge_async_window_out(out);
         }
     }
 }
@@ -5755,10 +5710,8 @@ impl Analyzer {
         }
 
         struct ReplayStillTracker<'a> {
-            rules: Vec<PatternRuleState>,
-            last_tracked: Option<u32>,
+            stills: PatternStills,
             recent_frames: VecDeque<(u32, Arc<Frame>)>,
-            last_pattern_frame: LastPatternFrame,
             gate: super::Gate,
             timeline: &'a Timeline,
             frame_pixels: u64,
@@ -5773,16 +5726,12 @@ impl Analyzer {
                 frame_pixels: u64,
                 capture: &'a (dyn Fn(u64, Arc<Frame>) + Sync),
             ) -> Self {
+                let rules = specs.iter().map(|(rule, detector, evaluated)| {
+                    PatternRuleState::new(*rule, *detector, evaluated.clone())
+                });
                 Self {
-                    rules: specs
-                        .iter()
-                        .map(|(rule, detector, evaluated)| {
-                            PatternRuleState::new(*rule, *detector, evaluated.clone())
-                        })
-                        .collect(),
-                    last_tracked: None,
+                    stills: PatternStills::new(rules.collect()),
                     recent_frames: VecDeque::new(),
-                    last_pattern_frame: LastPatternFrame::default(),
                     gate,
                     timeline,
                     frame_pixels,
@@ -5795,65 +5744,35 @@ impl Analyzer {
             }
 
             fn observe(&mut self, measured: u32, item: &Replayed) {
-                if let Some(prev) = self.last_tracked
-                    && measured > prev + 1
-                {
-                    for state in &mut self.rules {
-                        state.track_below_limits(
-                            prev + 1,
-                            Dropped::default(),
-                            0,
-                            0,
-                            self.frame_pixels,
-                            false,
-                        );
-                    }
-                }
-                let pos = self.gate.position(measured);
                 let reported = self.gate.reports(FrameTime {
-                    frame: pos,
+                    frame: self.gate.position(measured),
                     timestamp: self.timeline.timestamp(measured),
                 });
-                for (index, m) in &item.measured {
-                    let m = m.as_measured();
-                    for state in &mut self.rules {
-                        if item.mapping[state.detector] == *index {
-                            state.track(&m, self.frame_pixels, reported);
-                        }
-                    }
-                }
-                if let Some((number, frame)) = self.last_pattern_frame.ended(self.rules.iter()) {
-                    (self.capture)(self.gate.position(number), frame);
-                }
-                let started = self
-                    .rules
-                    .iter()
-                    .any(|state| state.recent_starts().any(|start| start == measured));
-                while let Some(&(num, _)) = self.recent_frames.front() {
-                    if num < measured {
-                        self.recent_frames.pop_front();
-                    } else {
-                        break;
-                    }
-                }
-                if let Some(&(num, _)) = self.recent_frames.front()
-                    && num == measured
+                while self
+                    .recent_frames
+                    .front()
+                    .is_some_and(|&(number, _)| number < measured)
                 {
-                    let (_, frame) = self.recent_frames.pop_front().expect("checked front");
-                    self.last_pattern_frame
-                        .hold(self.rules.iter(), measured, &frame);
-                    if started {
-                        (self.capture)(pos, frame);
-                    }
+                    self.recent_frames.pop_front();
                 }
-                self.last_tracked = Some(measured);
+                let frame = self
+                    .recent_frames
+                    .pop_front_if(|&mut (number, _)| number == measured);
+                self.stills.observe(
+                    measured,
+                    item,
+                    reported,
+                    self.frame_pixels,
+                    frame.as_ref().map(|(_, frame)| frame),
+                    &mut |number, frame| (self.capture)(self.gate.position(number), frame),
+                );
             }
 
             /// The stretch is measured. A failure still open ends with its last frame.
-            fn finish(mut self) {
-                if let Some((number, frame)) = self.last_pattern_frame.finish(self.rules.iter()) {
-                    (self.capture)(self.gate.position(number), frame);
-                }
+            fn finish(self) {
+                let (gate, capture) = (self.gate, self.capture);
+                self.stills
+                    .finish(&mut |number, frame| capture(gate.position(number), frame));
             }
         }
 
@@ -8915,7 +8834,7 @@ mod tests {
         // Step and join the async window worker: Stretch #0 MUST be marked `window_skipped`
         // (and retained for post-Pass-1 replay), while Stretch #1 MUST be replayed and removed!
         analyzer.step_async_window(Some(&window));
-        analyzer.join_async_window(Some(&window.pictures));
+        analyzer.join_async_window();
 
         let ledger = analyzer.ledger.as_deref().expect("ledger active");
         assert!(!ledger.failed);

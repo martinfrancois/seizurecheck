@@ -194,6 +194,11 @@ impl PatternRuleState {
         }
     }
 
+    /// The same rule before its first frame.
+    pub(crate) fn afresh(&self) -> Self {
+        Self::new(self.rule, self.detector, self.evaluated.clone())
+    }
+
     /// The reading of most of the frame that the rule set evaluates, with the area a pattern must
     /// be over under it.
     fn over_most(&self) -> Option<(LenientReading, AreaLimit)> {

@@ -485,24 +485,24 @@ fn the_last_frame_of_a_pattern_needs_no_second_reading() {
     options.threads = 8.try_into().expect("not 0");
     let passes = Passes::default();
 
-    let (frames, html) = check_with(&path, &options, &passes, |checked| {
+    let (times, html) = check_with(&path, &options, &passes, |checked| {
         let rule_sets = checked.report.rule_sets();
-        let frames: Vec<_> = rule_sets
+        let times: Vec<_> = rule_sets
             .iter()
             .flat_map(|rule_set| &rule_set.failures)
-            .map(|failure| (failure.start.frame(), failure.end.frame()))
+            .map(|failure| (failure.start.seconds(), failure.end.seconds()))
             .collect();
         let mut html = Vec::new();
         checked.html().expect("a report")(&mut html).expect("it is written");
-        (frames, String::from_utf8(html).expect("text"))
+        (times, String::from_utf8(html).expect("text"))
     })
     .expect("a verdict");
 
     assert!(
-        frames
+        times
             .iter()
-            .any(|&(start, end)| start < end && end == Some(39)),
-        "the pattern fails up to its last frame: {frames:?}"
+            .any(|&(start, end)| start < end && (1.9..=2.0).contains(&end)),
+        "the pattern fails until the stripes leave after 2 seconds: {times:?}"
     );
     assert!(html.contains("Last frame at"));
     let passes = passes.0.into_inner().expect("no panic while it was held");

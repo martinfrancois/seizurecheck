@@ -38,13 +38,20 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
   failure that is still open, and hands it out when the failure ends or no frame follows.
 * It keeps one decoded frame for each stretch that is replayed at the time, and one for the frames
   replayed from memory during the first pass.
-* The second reading stays for a frame that is still missing. That happens in a check on fewer than
-  8 threads when the frames had already left the memory, and when the kept pictures take more room than they may.
+* It looks for the failures in the results as they arrive, with rules of its own. The rule sets take
+  the results of a stretch only once every earlier stretch is measured. A long stretch waits for the
+  end of the first pass, and by then the frames of the later stretches have left the memory.
+* The second reading stays for a frame that is still missing:
+  * on fewer than 8 threads, where the replay hands out only the first frame of a failure;
+  * where no replay runs: in HDR and interlaced video, in a time range, and in a check with too
+    little memory for the first pass over bounds;
+  * for a failure found only in the fields of an interlaced video;
+  * when the kept pictures take more room than they may.
 
 ### Consequences
 
-* Good, because a check whose replay reaches every pattern failure doesn't read the file again for
-  still frames.
+* Good, because a check on 8 threads or more whose pattern failures all come from the replay doesn't
+  read the file again for their still frames.
 * Good, because the final look at whether the file changed can start earlier when nothing else reads
   the file.
 * Bad, because a stretch that is replayed in parts can hand out a frame that no failure ends with.
@@ -52,10 +59,12 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
 
 ### Confirmation
 
-`a_parallel_replay_hands_out_the_first_and_the_last_frame_of_each_pattern_failure` in
-`crates/seizurecheck-core/src/analysis/parallel.rs` and the two tests in
-`crates/seizurecheck-core/src/analysis/batch.rs` whose names start with `async_window_replay` check
-which frames are handed out. `the_last_frame_of_a_pattern_needs_no_second_reading` in
+`a_parallel_replay_hands_out_the_first_and_the_last_frame_of_each_pattern_failure` and
+`a_replay_from_memory_hands_out_the_first_and_the_last_frame_of_each_pattern_failure` in
+`crates/seizurecheck-core/src/analysis/parallel.rs` check which frames are handed out.
+`a_failure_behind_a_long_stretch_hands_out_its_first_and_its_last_frame` and the two tests whose
+names start with `async_window_replay` in `crates/seizurecheck-core/src/analysis/batch.rs` do so with
+all six rule sets. `the_last_frame_of_a_pattern_needs_no_second_reading` in
 `crates/seizurecheck-cli/tests/library.rs` checks that the whole check reads no frame again for a
 still.
 
