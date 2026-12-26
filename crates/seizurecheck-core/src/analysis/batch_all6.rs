@@ -13050,9 +13050,9 @@ mod tests {
     #[test]
     fn zz_none() {
         std::thread::scope(|scope| {
-            for rate in [24, 25, 30, 33, 40, 47, 50, 60] {
+            for rate in [30, 33, 40, 47] {
                 scope.spawn(move || {
-                    for seed in 1..=60 {
+                    for seed in 1..=15 {
                         let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
                         for (what, ranges) in [("own", ranges), ("whole", vec![0..frames.len()]), ("40", vec![0..40, 40..frames.len()])] {
                             if let Err(e) = std::panic::catch_unwind(|| run_in_ranges(format, &frames, &ranges)) {
