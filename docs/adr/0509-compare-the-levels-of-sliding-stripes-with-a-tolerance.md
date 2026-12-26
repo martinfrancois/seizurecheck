@@ -63,10 +63,11 @@ picture tells the two apart. In a pan the stripe that had the earlier level is s
 stripes away. In a pulse all stripes have left that level. So a step back does not count while one
 of the 15 nearest stripes on a side differs from the current one by the critical difference toward
 the earlier level. Fifteen stripes are half of the 30 frames that 0.5 s has at 60 frames a second,
-for a pan of about one period a frame. The test is left out for a step in the frame of a larger
-move whose two neighbours have exactly the level of the stripe, as ADR 0455 counts such a pulse. In
-a pan of about a period a frame the path has no step in such a frame, because the stripe it came
-from is one of the neighbours.
+for a pan of about one period a frame. The test is left out for one step that ADR 0455 counted
+already: the step comes in the frame of a larger move, both neighbours have exactly the level of
+the stripe, and the stripes are as wide as their gaps. For stripes of other widths leaving it out
+was tried too. It failed 27 of 430 pans over steady stripes in groups of equal ones that pass
+without the change, all from about two periods a frame on.
 
 A pan rarely moves by whole samples. At 22.2 pixels a frame the path moves by two samples in most
 frames and by three in the others, so a whole way up or down can have moves of two only. One larger
@@ -89,9 +90,9 @@ pixel.
   of a narrow stripe changes with where its soft edges fall between the samples.
 * Bad, because neighbours that pulse in opposite phase still do not agree.
 * Neutral, because a pan over steady stripes in groups of equal ones can still show a pulse from
-  about two periods a frame on. The next stripes have the same level there, and the path skips from
-  group to group. ADR 0455 counts such a picture as a displayed pulse. Stripes narrower than
-  their gaps now count in it too.
+  about two periods a frame on, where the stripes are as wide as their gaps. The next stripes have
+  the same level there, and the path skips from group to group. ADR 0455 counts such a picture as a
+  displayed pulse, and this stays as it was.
 
 ### Confirmation
 

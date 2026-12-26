@@ -27,9 +27,9 @@ up to two samples as they are.
   frame in which both ends stay where they were ends it.
 - What `moved_from` and `earlier_level_in_view` find is the same for each pixel of a stripe.
   `StripeMemo` keeps it for the last stripe of each line, so it is found once per line.
-- `earlier_level_in_view` runs only when a step back on a marked track would count, and not where
-  both neighbours have exactly the level of the stripe in the frame of a larger shift. It looks at
-  up to 15 stripes on each side.
+- `earlier_level_in_view` runs only when a step back on a marked track would count. It looks at up
+  to 15 stripes on each side. It is left out for the step ADR 0455 counted already: in the frame of
+  a larger shift, with neighbours of exactly the same level and stripes as wide as their gaps.
 
 ## Risks / Trade-offs
 

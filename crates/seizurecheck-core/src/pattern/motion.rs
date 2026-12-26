@@ -482,8 +482,8 @@ struct Source {
     /// The stripe is a [`Moved`] one, so stripes of steady levels that move past could have given
     /// the levels followed.
     may_be_another: bool,
-    /// See [`Moved::neighbours_equal`].
-    neighbours_equal: bool,
+    /// See [`Moved::equal_and_even`].
+    equal_and_even: bool,
 }
 
 impl Source {
@@ -492,7 +492,7 @@ impl Source {
         Self {
             pixel,
             may_be_another: false,
-            neighbours_equal: false,
+            equal_and_even: false,
         }
     }
 }
@@ -504,10 +504,12 @@ pub(super) struct Moved {
     /// How far the first and the last sample lay before or after those of now, in samples.
     first: isize,
     last: isize,
-    /// The next stripe on each side has exactly the level of this one. A step in this very frame
-    /// is then one of them all, which `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`
-    /// counts.
-    neighbours_equal: bool,
+    /// The next stripe on each side has exactly the level of this one, and all of them are as wide
+    /// as the gaps between them and as in the frame before. A step in this very frame then counts,
+    /// as in `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`. With other widths it would
+    /// fail steady pans that pass, see
+    /// `docs/adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md`.
+    equal_and_even: bool,
 }
 
 /// The first and the last sample of a stripe, in samples along the line from the pixel followed.
@@ -644,7 +646,7 @@ fn carried_from(
     let Moved {
         first,
         last,
-        neighbours_equal,
+        equal_and_even,
     } = moved.of(key, place, || moved_from(planes, before, map, at, own))?;
     let distance = u64::try_from(first.unsigned_abs()).expect("a distance along a line");
     if 2 * distance * DIRECTIONS[map.primary()].step() >= period {
@@ -655,7 +657,7 @@ fn carried_from(
     (comparable(before[pixel], map) && before[pixel].light() == map.light()).then_some(Source {
         pixel,
         may_be_another: true,
-        neighbours_equal,
+        equal_and_even,
     })
 }
 
@@ -684,19 +686,20 @@ fn moved_from(
 ) -> Option<Moved> {
     let then = shifted_from(before, map, at, own)?;
     let here = compared_level(planes.luminance, at, own)?;
-    let mut neighbours_equal = true;
+    let width = own.1 - own.0 + 1;
+    let mut equal_and_even = then.1 - then.0 + 1 == width;
     for after in [false, true] {
         let next = next_alike(planes.now, map, at, own, after)?;
         let level = compared_level(planes.luminance, at, next)?;
         if !level_with(planes.critical, here, level) {
             return None;
         }
-        neighbours_equal &= level == here;
+        equal_and_even &= level == here && (next.0 - own.0).abs() == 2 * width;
     }
     Some(Moved {
         first: then.0 - own.0,
         last: then.1 - own.1,
-        neighbours_equal,
+        equal_and_even,
     })
 }
 
@@ -844,8 +847,8 @@ fn follow(
 }
 
 /// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level, a
-/// step back counts only when no stripe in view keeps the earlier level, or when the stripe and
-/// its neighbours moved to the same level in this frame, see [`Moved::neighbours_equal`].
+/// step back counts only when no stripe in view keeps the earlier level, or for the case of
+/// [`Moved::equal_and_even`].
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of follow and the pixel they belong to"
@@ -875,7 +878,7 @@ fn follow_from(
         any_peer_diverge,
         frames,
     );
-    if !back || !may_be_another || source.is_some_and(|source| source.neighbours_equal) {
+    if !back || !may_be_another || source.is_some_and(|source| source.equal_and_even) {
         return back;
     }
     let at = |shift| along_line(planes, map, place, shift);
@@ -3707,7 +3710,7 @@ mod tests {
         let from = |may_be_another| super::Source {
             pixel: 0,
             may_be_another,
-            neighbours_equal: false,
+            equal_and_even: false,
         };
         let step_to = |track: &mut Track, level, in_place, number| {
             follow(

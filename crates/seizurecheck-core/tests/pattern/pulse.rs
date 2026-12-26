@@ -519,8 +519,15 @@ fn issue_1077_a_pan_over_stripes_of_a_fractional_period_does_not_add_up_to_a_pul
 #[test]
 fn issue_1077_a_pan_over_groups_of_equal_stripes_does_not_add_up_to_a_pulse() {
     // In the frame of a longer move both neighbours have the level of the stripe. The path still
-    // comes from another stripe, and its next moves of two pixels lead over the edge of a group.
-    for (fps, tenths, light, group) in [(60, 222, 14, 10), (60, 178, 12, 15), (50, 222, 14, 10)] {
+    // comes from another stripe. Near one period a frame its next moves of two pixels lead over
+    // the edge of a group, and near two periods the longer move itself does.
+    for (fps, tenths, light, group) in [
+        (60, 222, 14, 10),
+        (60, 178, 12, 15),
+        (50, 222, 14, 10),
+        (60, 424, 14, 10),
+        (25, 424, 14, 3),
+    ] {
         check_pan(fps, false, |frame, x| {
             if !(100..1_200).contains(&x) {
                 return 128;

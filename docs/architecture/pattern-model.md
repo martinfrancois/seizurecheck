@@ -936,7 +936,8 @@ nothing.
   track a step back does not count while the earlier level is still in view: one of the 15 nearest
   stripes of the same polarity on a side differs from the current one by the critical difference
   toward that level. Steady stripes that move past look like that. The test is left out for a step
-  in the frame of such a match whose neighbours have exactly the level of the stripe.
+  in the frame of such a match when the neighbours have exactly the level of the stripe and all are
+  as wide as their gaps.
   [ADR 0509](../adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md)
 - A tile whose pulses within the window reach half of its pattern pixels marks a turn, so the pixels whose stripes end
   there read it: a tile inside a stripe wider than a tile is changing with its stripe. It sets `pulsing` at
