@@ -599,8 +599,7 @@ impl Analyzer {
                 let take_max = slice.len().min(max_step);
                 if let Some(plan) = self.plan_band_batch(&slice[..take_max]) {
                     if self.has_async_window_in_flight() {
-                        let recycled_win =
-                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        let recycled_win = self.join_async_window();
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
@@ -639,8 +638,7 @@ impl Analyzer {
                     pending = Some((raw, cur_frames));
                 } else {
                     if self.has_async_window_in_flight() {
-                        let recycled_win =
-                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        let recycled_win = self.join_async_window();
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
@@ -672,7 +670,7 @@ impl Analyzer {
             }
             Ok(())
         })();
-        let recycled_win = self.join_async_window(window.as_deref().map(|w| &w.pictures));
+        let recycled_win = self.join_async_window();
         for (frame_idx, pic) in self.take_replay_captures() {
             on_event(
                 StreamEvent::ReplayCapture(frame_idx, pic),
@@ -3305,12 +3303,14 @@ mod tests {
         .expect("valid 8-bit 4:2:0 frame")
     }
 
-    fn expected_pattern_starts(analysis: &crate::analysis::Analysis) -> BTreeSet<u64> {
+    /// The first and the last frame of each pattern failure.
+    fn expected_pattern_edges(analysis: &crate::analysis::Analysis) -> BTreeSet<u64> {
         analysis
             .results
             .iter()
             .filter_map(|r| r.pattern.as_ref())
-            .flat_map(|p| p.failures.iter().map(|f| f.start.frame))
+            .flat_map(|p| p.failures.iter())
+            .flat_map(|f| [f.start.frame, f.end.frame])
             .collect()
     }
 
@@ -3391,10 +3391,10 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let expected_starts = expected_pattern_starts(&expected);
+        let expected_edges = expected_pattern_edges(&expected);
         assert!(
-            expected_starts.len() >= 2,
-            "test fixture must trigger pattern failures in both stretches: {expected_starts:?}"
+            expected_edges.len() >= 4,
+            "test fixture must trigger pattern failures in both stretches: {expected_edges:?}"
         );
 
         let (async_got, async_caps, async_ext, spawned) = run_all6_window_case(&frames, 4, 1 << 24);
@@ -3412,8 +3412,8 @@ mod tests {
             "4-thread async window must match single-frame direct analysis"
         );
         assert!(
-            expected_starts.is_subset(&async_caps),
-            "async replay captures {async_caps:?} must cover all pattern failure starts {expected_starts:?}"
+            expected_edges.is_subset(&async_caps),
+            "async replay captures {async_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
     }
 
@@ -3438,10 +3438,10 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let expected_starts = expected_pattern_starts(&expected);
+        let expected_edges = expected_pattern_edges(&expected);
         assert!(
-            expected_starts.len() >= 3,
-            "eviction fixture must trigger pattern failures across all 3 bursts: {expected_starts:?}"
+            expected_edges.len() >= 6,
+            "eviction fixture must trigger pattern failures across all 3 bursts: {expected_edges:?}"
         );
 
         // 1. 256-frame window cap eviction (> 224 frames triggers near_eviction + roll_phase).
@@ -3453,8 +3453,8 @@ mod tests {
             "in-memory replay window should settle all stretches in memory"
         );
         assert!(
-            expected_starts.is_subset(&async_caps),
-            "eviction captures {async_caps:?} must cover all pattern starts {expected_starts:?}"
+            expected_edges.is_subset(&async_caps),
+            "eviction captures {async_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
 
         // 2. Tight byte budget forcing frequent eviction backpressure during async replay.
@@ -3475,8 +3475,8 @@ mod tests {
             "tight-budget window should settle all stretches in memory"
         );
         assert!(
-            expected_starts.is_subset(&tight_caps),
-            "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
+            expected_edges.is_subset(&tight_caps),
+            "tight-budget captures {tight_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
 
         // 3. Replay starts one frame before a stretch, so a window of one frame never holds its
@@ -3490,6 +3490,38 @@ mod tests {
         assert_eq!(
             evicted_got, expected,
             "external replay after eviction must match direct exact analysis"
+        );
+    }
+
+    #[test]
+    fn a_failure_behind_a_long_stretch_hands_out_its_first_and_its_last_frame() {
+        // The replay from memory leaves a stretch of more than 128 frames for later and goes on
+        // with the next one. Its results then wait until the long stretch is measured, when its
+        // frames have left the memory. This run replays the long stretch without pictures.
+        let frames: Vec<Frame> = (0..360_i64)
+            .map(|pts| {
+                let striped = (8..200).contains(&pts) || (260..304).contains(&pts);
+                let offset = u8::try_from((pts % 5) * 8).expect("small offset");
+                make_pattern_yuv8_frame(128, 64, pts, 24, striped, offset)
+            })
+            .collect();
+        let format = *frames[0].format();
+        let mut direct =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("direct analyzer");
+        for frame in &frames {
+            direct.push(frame).expect("direct push");
+        }
+        let expected = direct.finish().expect("direct finish");
+        let later = expected_pattern_edges(&expected).split_off(&250);
+        assert!(later.len() >= 2, "the second stretch must fail: {later:?}");
+
+        let (got, handed_out, external, _) = run_all6_window_case(&frames, 4, 1 << 24);
+
+        assert_eq!(got, expected);
+        assert!(external, "the long stretch must be left for later");
+        assert!(
+            later.is_subset(&handed_out),
+            "failures at {later:?}, frames handed out {handed_out:?}"
         );
     }
 

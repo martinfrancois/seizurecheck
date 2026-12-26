@@ -420,6 +420,8 @@ pub struct Analyzer {
     async_window: Option<replay::AsyncWindowReplay>,
     /// Pattern failure frame captures produced during async window merges, awaiting sink delivery.
     pending_replay_captures: Vec<(u64, Arc<Frame>)>,
+    /// The pattern failures found by the replay from memory, for their still frames.
+    window_stills: Option<replay::PatternStills>,
     /// Cached static All-6 photometry/red tables built once per video.
     all6_static: Option<Arc<batch_all6::All6StaticTables>>,
     /// Last frame processed by an All-6 batch (`(frame_number, frame)`), enabling `YCbCr420`
@@ -565,7 +567,7 @@ impl Analyzer {
 
     /// Waits for all in-flight asynchronous pattern-bound pre-scans and applies them in order.
     pub(super) fn flush_async_pattern_bounds(&mut self) {
-        let _ = self.join_async_window(None);
+        let _ = self.join_async_window();
         self.drain_async_pattern_bounds(true);
     }
 
