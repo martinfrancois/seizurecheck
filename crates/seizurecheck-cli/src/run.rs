@@ -1593,7 +1593,13 @@ fn plan_parallel_schedule(
     let extra_queue_bytes = pixels.saturating_mul(6).saturating_mul(extra_queue_frames);
     let (frames_ahead, queue_capacity) = if parallel && threads >= 4 && spare >= extra_queue_bytes {
         spare = spare.saturating_sub(extra_queue_bytes);
-        (FRAMES_AHEAD_LARGE, PARALLEL_QUEUE_LARGE)
+        let of = |name: &str, or| {
+            std::env::var(name)
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(or)
+        };
+        (of("SC_AHEAD", FRAMES_AHEAD_LARGE), of("SC_QUEUE", PARALLEL_QUEUE_LARGE))
     } else {
         (default_frames_ahead(pixels), PARALLEL_QUEUE_DEFAULT)
     };
