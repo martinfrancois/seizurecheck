@@ -3852,215 +3852,215 @@ fn compact_planes_impl(
 
             // Phase 2 (`!single_pass_all` only): the weak runs, first of the rows and columns, then of
             // the diagonals.
-            loop {
-                for dirs in [0..2, 2..4] {
-                    // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
-                    // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
-                    // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
-                    let mut diagonal_tiles = Vec::new();
-                    if dirs.start == 2 {
-                        diagonal_tiles.resize(tile_words, 0);
-                        for (wi, &word) in weak_tiles.iter().enumerate() {
-                            let mut w = word;
-                            while w != 0 {
-                                let bit = w.trailing_zeros() as usize;
-                                w &= w - 1;
-                                if tile_needs_diag_weak(
-                                    output,
-                                    width,
-                                    height,
-                                    side,
-                                    tile_cols,
-                                    (wi << 6) + bit,
-                                    min_fine_period,
-                                    false,
-                                ) {
-                                    diagonal_tiles[wi] |= 1_u64 << bit;
-                                }
-                            }
-                        }
-                        or_bits(&mut lines.diag_fine_mask, &diagonal_tiles);
-                    }
-                    let tiles_to_write: &[u64] = if dirs.start == 2 {
-                        &diagonal_tiles
-                    } else {
-                        &weak_tiles
+            for (dirs, after_all) in [(0..2, false), (2..4, false), (0..2, true), (2..4, true)] {
+                if after_all && dirs.start == 0 {
+                    let Some(exceeds_fn) = left_out else {
+                        break;
                     };
-                    if tiles_to_write.iter().all(|&word| word == 0) {
+                    // Too much is dropped once the two-directional tiles are known: the other
+                    // tiles get their weak chains after all, for an exact
+                    // `dropped.two_directional`.
+                    lines.in_doubt.test(output, tiles, width, rule, &weak_tiles);
+                    let either =
+                        lines
+                            .in_doubt
+                            .dropped(tiles, rule, fine_tile_mask, &mut Vec::new());
+                    if !exceeds_fn(either) {
                         break;
                     }
-                    let mut miss: [Vec<bool>; 4] = Default::default();
-                    let mut any_miss = [false; 4];
-                    for di in dirs.clone() {
-                        let dir = DIRECTIONS[di];
-                        let mut m = Vec::with_capacity(group_ub[di].len());
-                        for (gi, &ub) in group_ub[di].iter().enumerate() {
-                            let gs = gi * BAND_ROWS;
-                            let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                            let need = !lines.rm_q.valid_groups[di][gi]
-                                && ub >= min_weak_interior
-                                && cache.spans[di][gs..ge].iter().any(Option::is_none)
-                                && group_hits_fine_mask(
-                                    dir,
-                                    &lines.all[di][gs..ge],
-                                    width,
-                                    height,
-                                    side,
-                                    tile_cols,
-                                    tiles_to_write,
-                                );
-                            if need {
-                                any_miss[di] = true;
-                            }
-                            m.push(need);
-                        }
-                        miss[di] = m;
+                    for (word, &fine) in weak_tiles.iter_mut().zip(fine_tile_mask.iter()) {
+                        *word = fine & !*word;
                     }
-                    if any_miss != [false; 4] {
-                        super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
-                            scan_with_peer,
-                            view,
-                            width,
-                            height,
-                            scan_ql,
-                            block_ranges,
-                            block_cols,
-                            any_miss[0],
-                            any_miss[1],
-                            any_miss[2],
-                            any_miss[3],
-                            &miss[0],
-                            &miss[1],
-                            &miss[2],
-                            &miss[3],
-                            true,
-                            &mut lines.rm_q,
-                        );
-                        for di in dirs.clone() {
-                            if any_miss[di] {
-                                for (gi, &scanned) in miss[di].iter().enumerate() {
-                                    if scanned {
-                                        lines.rm_q.valid_groups[di][gi] = true;
-                                    }
+                    lines.stage0_rc_pruned = false;
+                    lines.rc_weak_mask.clear();
+                }
+                // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
+                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
+                // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
+                let mut diagonal_tiles = Vec::new();
+                if dirs.start == 2 {
+                    diagonal_tiles.resize(tile_words, 0);
+                    for (wi, &word) in weak_tiles.iter().enumerate() {
+                        let mut w = word;
+                        while w != 0 {
+                            let bit = w.trailing_zeros() as usize;
+                            w &= w - 1;
+                            if tile_needs_diag_weak(
+                                output,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                (wi << 6) + bit,
+                                min_fine_period,
+                                false,
+                            ) {
+                                diagonal_tiles[wi] |= 1_u64 << bit;
+                            }
+                        }
+                    }
+                    or_bits(&mut lines.diag_fine_mask, &diagonal_tiles);
+                }
+                let tiles_to_write: &[u64] = if dirs.start == 2 {
+                    &diagonal_tiles
+                } else {
+                    &weak_tiles
+                };
+                if tiles_to_write.iter().all(|&word| word == 0) {
+                    continue;
+                }
+                let mut miss: [Vec<bool>; 4] = Default::default();
+                let mut any_miss = [false; 4];
+                for di in dirs.clone() {
+                    let dir = DIRECTIONS[di];
+                    let mut m = Vec::with_capacity(group_ub[di].len());
+                    for (gi, &ub) in group_ub[di].iter().enumerate() {
+                        let gs = gi * BAND_ROWS;
+                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
+                        let need = !lines.rm_q.valid_groups[di][gi]
+                            && ub >= min_weak_interior
+                            && cache.spans[di][gs..ge].iter().any(Option::is_none)
+                            && group_hits_fine_mask(
+                                dir,
+                                &lines.all[di][gs..ge],
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tiles_to_write,
+                            );
+                        if need {
+                            any_miss[di] = true;
+                        }
+                        m.push(need);
+                    }
+                    miss[di] = m;
+                }
+                if any_miss != [false; 4] {
+                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                        scan_with_peer,
+                        view,
+                        width,
+                        height,
+                        scan_ql,
+                        block_ranges,
+                        block_cols,
+                        any_miss[0],
+                        any_miss[1],
+                        any_miss[2],
+                        any_miss[3],
+                        &miss[0],
+                        &miss[1],
+                        &miss[2],
+                        &miss[3],
+                        true,
+                        &mut lines.rm_q,
+                    );
+                    for di in dirs.clone() {
+                        if any_miss[di] {
+                            for (gi, &scanned) in miss[di].iter().enumerate() {
+                                if scanned {
+                                    lines.rm_q.valid_groups[di][gi] = true;
                                 }
                             }
                         }
                     }
-                    for di in dirs.clone() {
-                        let dir = DIRECTIONS[di];
-                        let out = &mut output[di];
-                        let stride = dir.stride(width);
-                        let limits = ChainLimits::new(dir, band);
-                        for (gi, &ub) in group_ub[di].iter().enumerate() {
-                            if ub < min_weak_interior {
+                }
+                for di in dirs.clone() {
+                    let dir = DIRECTIONS[di];
+                    let out = &mut output[di];
+                    let stride = dir.stride(width);
+                    let limits = ChainLimits::new(dir, band);
+                    for (gi, &ub) in group_ub[di].iter().enumerate() {
+                        if ub < min_weak_interior {
+                            continue;
+                        }
+                        let gs = gi * BAND_ROWS;
+                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
+                        for line_index in gs..ge {
+                            if cache.spans[di][line_index].is_some() {
                                 continue;
                             }
-                            let gs = gi * BAND_ROWS;
-                            let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                            for line_index in gs..ge {
-                                if cache.spans[di][line_index].is_some() {
+                            let line = lines.all[di][line_index];
+                            let (seg_mask, seg_all) = line_seg_mask(
+                                dir,
+                                line,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                tiles_to_write,
+                            );
+                            if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
+                                continue;
+                            }
+                            let (active_lo, active_hi) =
+                                seg_mask_pixel_range(seg_mask, seg_all, line.length);
+                            let first = line.pixel(dir, width, 0);
+                            let slot = dir.slot(line_index, width, height);
+                            let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
+                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
+                                let (wl, wh, pl, ph) =
+                                    lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
+                                (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
+                            };
+                            let use_peer_edges =
+                                reuse_mode == RmReuse::Peer && peer_idx != u32::MAX;
+                            let (edges_q, b_q) = if use_peer_edges {
+                                (
+                                    &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
+                                    (p_lo, p_hi),
+                                )
+                            } else {
+                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
+                                (e, (w_lo, w_hi))
+                            };
+                            if !ambig {
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
+                                if raw_len + 1 < min_edges {
                                     continue;
                                 }
-                                let line = lines.all[di][line_index];
-                                let (seg_mask, seg_all) = line_seg_mask(
+                            }
+                            if let Some((w_lo, w_hi)) =
+                                super::scan_q::probe_q_and_write_compact_chains(
+                                    edges_q,
+                                    ambig,
+                                    b_q,
+                                    view,
+                                    first,
+                                    stride,
+                                    line.length,
+                                    change_i,
+                                    dark_i,
+                                    limits,
+                                    weak_least,
+                                    least,
+                                    CompactWriteMode::WeakMasked {
+                                        active_lo,
+                                        active_hi,
+                                        seg_mask: (!seg_all).then_some(seg_mask),
+                                    },
+                                    &mut exact_fast_scratch,
+                                    out.as_mut_slice(),
+                                    first,
+                                    stride,
+                                    None,
+                                )
+                            {
+                                record_s0_span(&mut lines.s0_span[di][line_index], w_lo, w_hi);
+                                mark_line_dirty_bands(
+                                    &mut dirty_bands[di],
                                     dir,
-                                    line,
-                                    width,
-                                    height,
-                                    side,
-                                    tile_cols,
-                                    tiles_to_write,
+                                    line.row,
+                                    w_lo,
+                                    w_hi,
                                 );
-                                if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
-                                    continue;
-                                }
-                                let (active_lo, active_hi) =
-                                    seg_mask_pixel_range(seg_mask, seg_all, line.length);
-                                let first = line.pixel(dir, width, 0);
-                                let slot = dir.slot(line_index, width, height);
-                                let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                    let (lane_q, l_lo, l_hi) =
-                                        lines.rm_q.lane_and_bounds(dir, slot);
-                                    let (wl, wh, pl, ph) =
-                                        lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
-                                    (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
-                                };
-                                let use_peer_edges =
-                                    reuse_mode == RmReuse::Peer && peer_idx != u32::MAX;
-                                let (edges_q, b_q) = if use_peer_edges {
-                                    (
-                                        &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
-                                        (p_lo, p_hi),
-                                    )
-                                } else {
-                                    let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
-                                    (e, (w_lo, w_hi))
-                                };
-                                if !ambig {
-                                    let raw_len = super::scan_q::edges_inside(edges_q, line.length);
-                                    if raw_len + 1 < min_edges {
-                                        continue;
-                                    }
-                                }
-                                if let Some((w_lo, w_hi)) =
-                                    super::scan_q::probe_q_and_write_compact_chains(
-                                        edges_q,
-                                        ambig,
-                                        b_q,
-                                        view,
-                                        first,
-                                        stride,
-                                        line.length,
-                                        change_i,
-                                        dark_i,
-                                        limits,
-                                        weak_least,
-                                        least,
-                                        CompactWriteMode::WeakMasked {
-                                            active_lo,
-                                            active_hi,
-                                            seg_mask: (!seg_all).then_some(seg_mask),
-                                        },
-                                        &mut exact_fast_scratch,
-                                        out.as_mut_slice(),
-                                        first,
-                                        stride,
-                                        None,
-                                    )
-                                {
-                                    record_s0_span(&mut lines.s0_span[di][line_index], w_lo, w_hi);
-                                    mark_line_dirty_bands(
-                                        &mut dirty_bands[di],
-                                        dir,
-                                        line.row,
-                                        w_lo,
-                                        w_hi,
-                                    );
-                                }
                             }
                         }
                     }
                 }
-                let Some(exceeds_fn) = left_out.take() else {
-                    return true;
-                };
-                // Too much is dropped once the two-directional tiles are known: the other tiles get
-                // their weak chains after all, for an exact `dropped.two_directional`.
-                let mut stay = Vec::new();
-                lines.in_doubt.test(output, tiles, width, rule, &weak_tiles);
-                if !exceeds_fn(
-                    lines
-                        .in_doubt
-                        .dropped(tiles, rule, fine_tile_mask, &mut stay),
-                ) {
-                    return true;
-                }
-                for (tile_word, &fine) in weak_tiles.iter_mut().zip(fine_tile_mask.iter()) {
-                    *tile_word = fine & !*tile_word;
-                }
-                lines.stage0_rc_pruned = false;
-                lines.rc_weak_mask.clear();
             }
+            return true;
         }
 
         // Stage 1 (`earlier.is_some()`): Full-Line Peer Reuse + diff against Stage 0.
@@ -4662,128 +4662,86 @@ fn compact_planes_impl(
                 };
                 any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
             }
-            loop {
-                // Backfill the weak runs that stage 0 didn't write: first of the rows and columns, on the
-                // tiles that have just become fine, then of the diagonals, on any dirty tile not yet in
-                // `lines.diag_fine_mask` that now has `fine > 0 && 2 * rows_and_columns >= strong`.
-                for dirs in [0..2, 2..4] {
-                    let mut tiles_to_write = vec![0_u64; tile_words];
-                    let mut any_tile = false;
-                    if dirs.start == 0 {
-                        tiles_to_write.copy_from_slice(&stage1_new_fine);
-                        any_tile = any_new_fine;
-                    } else {
-                        for (t, &is_dirty) in dirty.iter().enumerate() {
-                            if !is_dirty
-                                || (lines.stage0_rc_pruned
-                                    && !tile_mask_bit(&lines.rc_weak_mask, t))
-                            {
-                                continue;
-                            }
-                            if !lines.diag_fine_mask.is_empty()
-                                && tile_mask_bit(&lines.diag_fine_mask, t)
-                            {
-                                continue;
-                            }
-                            if tile_needs_diag_weak(
-                                output,
-                                width,
-                                height,
-                                side,
-                                tile_cols,
-                                t,
-                                min_fine_period,
-                                true,
-                            ) {
-                                tiles_to_write[t >> 6] |= 1_u64 << (t & 63);
-                                any_tile = true;
-                            }
-                        }
-                    }
-                    if !any_tile {
-                        continue;
-                    }
-                    let written = if dirs.start == 2 {
-                        Some(&mut lines.diag_fine_mask)
-                    } else if lines.stage0_rc_pruned {
-                        Some(&mut lines.rc_weak_mask)
-                    } else {
-                        None
+            // Backfill the weak runs that stage 0 didn't write: first of the rows and columns, on the
+            // tiles that have just become fine, then of the diagonals, on any dirty tile not yet in
+            // `lines.diag_fine_mask` that now has `fine > 0 && 2 * rows_and_columns >= strong`.
+            for (dirs, after_all) in [(0..2, false), (2..4, false), (0..2, true), (2..4, true)] {
+                if after_all && dirs.start == 0 {
+                    let Some(exceeds_fn) = left_out else {
+                        break;
                     };
-                    if let Some(written) = written {
-                        if written.len() < tile_words {
-                            written.resize(tile_words, 0);
-                        }
-                        or_bits(written, &tiles_to_write);
+                    lines
+                        .in_doubt
+                        .test(output, tiles, width, rule, &lines.rc_weak_mask);
+                    let either = lines
+                        .in_doubt
+                        .dropped(tiles, rule, &fine_tiles, &mut Vec::new());
+                    if !exceeds_fn(either) {
+                        break;
                     }
-                    let mut miss: [Vec<bool>; 4] = Default::default();
-                    let mut any_miss = [false; 4];
-                    for di in dirs.clone() {
-                        let dir = DIRECTIONS[di];
-                        let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
-                        let mut m = Vec::with_capacity(gcount);
-                        for (gi, &s1_missed) in miss_s1[di].iter().enumerate().take(gcount) {
-                            let gs = gi * BAND_ROWS;
-                            let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                            let need = !lines.rm_q.valid_groups[di][gi]
-                                && !s1_missed
-                                && group_edge_ub(
-                                    dir,
-                                    gi,
-                                    &lines.spans[di],
-                                    block_ranges,
-                                    width,
-                                    height,
-                                    block_cols,
-                                    block_rows,
-                                    critical,
-                                ) >= min_weak_interior
-                                && group_hits_fine_mask(
-                                    dir,
-                                    &lines.all[di][gs..ge],
-                                    width,
-                                    height,
-                                    side,
-                                    tile_cols,
-                                    &tiles_to_write,
-                                );
-                            if need {
-                                any_miss[di] = true;
-                            }
-                            m.push(need);
+                    stage1_new_fine.clone_from(&fine_tiles);
+                    any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
+                }
+                let mut tiles_to_write = vec![0_u64; tile_words];
+                let mut any_tile = false;
+                if dirs.start == 0 {
+                    tiles_to_write.copy_from_slice(&stage1_new_fine);
+                    any_tile = any_new_fine;
+                } else {
+                    for (t, &is_dirty) in dirty.iter().enumerate() {
+                        if !is_dirty
+                            || (lines.stage0_rc_pruned && !tile_mask_bit(&lines.rc_weak_mask, t))
+                        {
+                            continue;
                         }
-                        miss[di] = m;
-                    }
-                    if any_miss != [false; 4] {
-                        any_stage1_backfill = true;
-                        super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
-                            false,
-                            view,
+                        if !lines.diag_fine_mask.is_empty()
+                            && tile_mask_bit(&lines.diag_fine_mask, t)
+                        {
+                            continue;
+                        }
+                        if tile_needs_diag_weak(
+                            output,
                             width,
                             height,
-                            ql,
-                            block_ranges,
-                            block_cols,
-                            any_miss[0],
-                            any_miss[1],
-                            any_miss[2],
-                            any_miss[3],
-                            &miss[0],
-                            &miss[1],
-                            &miss[2],
-                            &miss[3],
+                            side,
+                            tile_cols,
+                            t,
+                            min_fine_period,
                             true,
-                            &mut lines.rm_q,
-                        );
+                        ) {
+                            tiles_to_write[t >> 6] |= 1_u64 << (t & 63);
+                            any_tile = true;
+                        }
                     }
-                    for di in dirs.clone() {
-                        let dir = DIRECTIONS[di];
-                        let out = &mut output[di];
-                        let stride = dir.stride(width);
-                        let limits = ChainLimits::new(dir, band);
-                        let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
-                        for gi in 0..gcount {
-                            if group_edge_ub(
+                }
+                if !any_tile {
+                    continue;
+                }
+                let written = if dirs.start == 2 {
+                    Some(&mut lines.diag_fine_mask)
+                } else if lines.stage0_rc_pruned {
+                    Some(&mut lines.rc_weak_mask)
+                } else {
+                    None
+                };
+                if let Some(written) = written {
+                    if written.len() < tile_words {
+                        written.resize(tile_words, 0);
+                    }
+                    or_bits(written, &tiles_to_write);
+                }
+                let mut miss: [Vec<bool>; 4] = Default::default();
+                let mut any_miss = [false; 4];
+                for di in dirs.clone() {
+                    let dir = DIRECTIONS[di];
+                    let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
+                    let mut m = Vec::with_capacity(gcount);
+                    for (gi, &s1_missed) in miss_s1[di].iter().enumerate().take(gcount) {
+                        let gs = gi * BAND_ROWS;
+                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
+                        let need = !lines.rm_q.valid_groups[di][gi]
+                            && !s1_missed
+                            && group_edge_ub(
                                 dir,
                                 gi,
                                 &lines.spans[di],
@@ -4793,178 +4751,219 @@ fn compact_planes_impl(
                                 block_cols,
                                 block_rows,
                                 critical,
-                            ) < min_weak_interior
-                            {
+                            ) >= min_weak_interior
+                            && group_hits_fine_mask(
+                                dir,
+                                &lines.all[di][gs..ge],
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                &tiles_to_write,
+                            );
+                        if need {
+                            any_miss[di] = true;
+                        }
+                        m.push(need);
+                    }
+                    miss[di] = m;
+                }
+                if any_miss != [false; 4] {
+                    any_stage1_backfill = true;
+                    super::scan_q::scan_all4_q::<super::scan_q::FullPass>(
+                        false,
+                        view,
+                        width,
+                        height,
+                        ql,
+                        block_ranges,
+                        block_cols,
+                        any_miss[0],
+                        any_miss[1],
+                        any_miss[2],
+                        any_miss[3],
+                        &miss[0],
+                        &miss[1],
+                        &miss[2],
+                        &miss[3],
+                        true,
+                        &mut lines.rm_q,
+                    );
+                }
+                for di in dirs.clone() {
+                    let dir = DIRECTIONS[di];
+                    let out = &mut output[di];
+                    let stride = dir.stride(width);
+                    let limits = ChainLimits::new(dir, band);
+                    let gcount = lines.all[di].len().div_ceil(BAND_ROWS);
+                    for gi in 0..gcount {
+                        if group_edge_ub(
+                            dir,
+                            gi,
+                            &lines.spans[di],
+                            block_ranges,
+                            width,
+                            height,
+                            block_cols,
+                            block_rows,
+                            critical,
+                        ) < min_weak_interior
+                        {
+                            continue;
+                        }
+                        let gs = gi * BAND_ROWS;
+                        let ge = (gs + BAND_ROWS).min(lines.all[di].len());
+                        let in_pair_rm = reuse_mode != RmReuse::None
+                            && lines.rm_q.valid_has_peer
+                            && lines.rm_q.valid_groups[di][gi];
+                        for line_index in gs..ge {
+                            if cache.spans[di][line_index].is_some() {
                                 continue;
                             }
-                            let gs = gi * BAND_ROWS;
-                            let ge = (gs + BAND_ROWS).min(lines.all[di].len());
-                            let in_pair_rm = reuse_mode != RmReuse::None
-                                && lines.rm_q.valid_has_peer
-                                && lines.rm_q.valid_groups[di][gi];
-                            for line_index in gs..ge {
-                                if cache.spans[di][line_index].is_some() {
-                                    continue;
-                                }
-                                let line = lines.all[di][line_index];
-                                let (seg_mask, seg_all) = line_seg_mask(
-                                    dir,
-                                    line,
-                                    width,
-                                    height,
-                                    side,
-                                    tile_cols,
-                                    &tiles_to_write,
-                                );
-                                if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
-                                    continue;
-                                }
-                                let (active_lo, active_hi) =
-                                    seg_mask_pixel_range(seg_mask, seg_all, line.length);
-                                let first = line.pixel(dir, width, 0);
-                                let slot = dir.slot(line_index, width, height);
-                                let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
-                                    let (lane_q, l_lo, l_hi) =
-                                        lines.rm_q.lane_and_bounds(dir, slot);
-                                    let (wl, wh, pl, ph) =
-                                        lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
-                                    (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
-                                };
-                                let (edges_q, b_q) = if in_pair_rm
-                                    && reuse_mode == RmReuse::Peer
-                                    && !ambig
-                                    && peer_idx != u32::MAX
-                                {
-                                    (
-                                        &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
-                                        (p_lo, p_hi),
+                            let line = lines.all[di][line_index];
+                            let (seg_mask, seg_all) = line_seg_mask(
+                                dir,
+                                line,
+                                width,
+                                height,
+                                side,
+                                tile_cols,
+                                &tiles_to_write,
+                            );
+                            if !seg_all && (seg_mask[0] | seg_mask[1]) == 0 {
+                                continue;
+                            }
+                            let (active_lo, active_hi) =
+                                seg_mask_pixel_range(seg_mask, seg_all, line.length);
+                            let first = line.pixel(dir, width, 0);
+                            let slot = dir.slot(line_index, width, height);
+                            let (ambig, peer_idx, w_lo, w_hi, p_lo, p_hi) = {
+                                let (lane_q, l_lo, l_hi) = lines.rm_q.lane_and_bounds(dir, slot);
+                                let (wl, wh, pl, ph) =
+                                    lane_q.final_bounds(l_lo, l_hi, &lines.rm_q.peer_pool);
+                                (lane_q.ambig, lane_q.peer_idx, wl, wh, pl, ph)
+                            };
+                            let (edges_q, b_q) = if in_pair_rm
+                                && reuse_mode == RmReuse::Peer
+                                && !ambig
+                                && peer_idx != u32::MAX
+                            {
+                                (
+                                    &mut lines.rm_q.peer_pool[peer_idx as usize].edges,
+                                    (p_lo, p_hi),
+                                )
+                            } else {
+                                let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
+                                (e, (w_lo, w_hi))
+                            };
+                            if ambig {
+                                if let Some((w_lo, w_hi)) =
+                                    super::scan_q::probe_q_and_write_compact_chains(
+                                        edges_q,
+                                        true,
+                                        b_q,
+                                        view,
+                                        first,
+                                        stride,
+                                        line.length,
+                                        change_i,
+                                        dark_i,
+                                        limits,
+                                        weak_least,
+                                        least,
+                                        CompactWriteMode::All,
+                                        &mut exact_fast_scratch,
+                                        &mut updated[..line.length],
+                                        0,
+                                        1,
+                                        None,
                                     )
-                                } else {
-                                    let e = &mut lines.rm_q.lane_mut(dir, slot).edges;
-                                    (e, (w_lo, w_hi))
-                                };
-                                if ambig {
-                                    if let Some((w_lo, w_hi)) =
-                                        super::scan_q::probe_q_and_write_compact_chains(
-                                            edges_q,
-                                            true,
-                                            b_q,
-                                            view,
-                                            first,
-                                            stride,
-                                            line.length,
-                                            change_i,
-                                            dark_i,
-                                            limits,
-                                            weak_least,
-                                            least,
-                                            CompactWriteMode::All,
-                                            &mut exact_fast_scratch,
-                                            &mut updated[..line.length],
-                                            0,
-                                            1,
-                                            None,
-                                        )
-                                    {
-                                        let c_lo = active_lo.max(w_lo);
-                                        let c_hi = active_hi.min(w_hi);
-                                        let mut p = first + c_lo * stride;
-                                        let mut wrote_any = false;
-                                        for (pos, &value) in (c_lo..c_hi).zip(&updated[c_lo..c_hi])
+                                {
+                                    let c_lo = active_lo.max(w_lo);
+                                    let c_hi = active_hi.min(w_hi);
+                                    let mut p = first + c_lo * stride;
+                                    let mut wrote_any = false;
+                                    for (pos, &value) in (c_lo..c_hi).zip(&updated[c_lo..c_hi]) {
+                                        let c = pos >> 4;
+                                        if (seg_all
+                                            || c >= 128
+                                            || ((seg_mask[c >> 6] >> (c & 63)) & 1) != 0)
+                                            && out[p] < 32768
+                                            && out[p] != value
                                         {
-                                            let c = pos >> 4;
-                                            if (seg_all
-                                                || c >= 128
-                                                || ((seg_mask[c >> 6] >> (c & 63)) & 1) != 0)
-                                                && out[p] < 32768
-                                                && out[p] != value
-                                            {
-                                                out[p] = value;
-                                                wrote_any = true;
-                                            }
-                                            p += stride;
+                                            out[p] = value;
+                                            wrote_any = true;
                                         }
-                                        if wrote_any {
-                                            if s0_spans_ok {
-                                                record_s0_span(
-                                                    &mut lines.s0_span[di][line_index],
-                                                    c_lo,
-                                                    c_hi,
-                                                );
-                                            }
-                                            mark_line_dirty_bands(
-                                                &mut dirty_bands[di],
-                                                dir,
-                                                line.row,
-                                                c_lo,
-                                                c_hi,
-                                            );
-                                        }
-                                        updated[w_lo..w_hi].fill(0);
+                                        p += stride;
                                     }
-                                } else {
-                                    let raw_len = super::scan_q::edges_inside(edges_q, line.length);
-                                    if raw_len + 1 < min_edges {
-                                        continue;
-                                    }
-                                    if let Some((w_lo, w_hi)) =
-                                        super::scan_q::probe_q_and_write_compact_chains(
-                                            edges_q,
-                                            false,
-                                            b_q,
-                                            view,
-                                            first,
-                                            stride,
-                                            line.length,
-                                            change_i,
-                                            dark_i,
-                                            limits,
-                                            weak_least,
-                                            least,
-                                            CompactWriteMode::WeakMasked {
-                                                active_lo,
-                                                active_hi,
-                                                seg_mask: (!seg_all).then_some(seg_mask),
-                                            },
-                                            &mut exact_fast_scratch,
-                                            out.as_mut_slice(),
-                                            first,
-                                            stride,
-                                            None,
-                                        )
-                                    {
+                                    if wrote_any {
                                         if s0_spans_ok {
                                             record_s0_span(
                                                 &mut lines.s0_span[di][line_index],
-                                                w_lo,
-                                                w_hi,
+                                                c_lo,
+                                                c_hi,
                                             );
                                         }
                                         mark_line_dirty_bands(
                                             &mut dirty_bands[di],
                                             dir,
                                             line.row,
+                                            c_lo,
+                                            c_hi,
+                                        );
+                                    }
+                                    updated[w_lo..w_hi].fill(0);
+                                }
+                            } else {
+                                let raw_len = super::scan_q::edges_inside(edges_q, line.length);
+                                if raw_len + 1 < min_edges {
+                                    continue;
+                                }
+                                if let Some((w_lo, w_hi)) =
+                                    super::scan_q::probe_q_and_write_compact_chains(
+                                        edges_q,
+                                        false,
+                                        b_q,
+                                        view,
+                                        first,
+                                        stride,
+                                        line.length,
+                                        change_i,
+                                        dark_i,
+                                        limits,
+                                        weak_least,
+                                        least,
+                                        CompactWriteMode::WeakMasked {
+                                            active_lo,
+                                            active_hi,
+                                            seg_mask: (!seg_all).then_some(seg_mask),
+                                        },
+                                        &mut exact_fast_scratch,
+                                        out.as_mut_slice(),
+                                        first,
+                                        stride,
+                                        None,
+                                    )
+                                {
+                                    if s0_spans_ok {
+                                        record_s0_span(
+                                            &mut lines.s0_span[di][line_index],
                                             w_lo,
                                             w_hi,
                                         );
                                     }
+                                    mark_line_dirty_bands(
+                                        &mut dirty_bands[di],
+                                        dir,
+                                        line.row,
+                                        w_lo,
+                                        w_hi,
+                                    );
                                 }
                             }
                         }
                     }
                 }
-                let Some(exceeds_fn) = left_out.take() else {
-                    break;
-                };
-                let mut stay = Vec::new();
-                let weak_tiles = std::mem::take(&mut lines.rc_weak_mask);
-                lines.in_doubt.test(output, tiles, width, rule, &weak_tiles);
-                lines.rc_weak_mask = weak_tiles;
-                if !exceeds_fn(lines.in_doubt.dropped(tiles, rule, &fine_tiles, &mut stay)) {
-                    break;
-                }
-                stage1_new_fine.clone_from(&fine_tiles);
-                any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
             }
         }
         if scanned_any_s1 || any_stage1_backfill {
