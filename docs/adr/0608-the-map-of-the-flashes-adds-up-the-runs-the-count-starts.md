@@ -85,16 +85,22 @@ again.
 
 ### The map reads which runs started from the count after each frame
 
+One reader for each form of the runs names the pixels that started one, right after the count took the frame.
+
 * Good, because the kernels that record transitions stay as they are.
 * Bad, because a block with a new run is read once more.
 
 ### Each kernel that records transitions returns the runs it started
+
+The code that writes the runs of a block hands back a mask of the pixels that started one.
 
 * Good, because nothing is read again.
 * Bad, because there are about ten such kernels, and each would write a mask that only a run with a report
   needs.
 
 ### The map keeps its own runs
+
+The map remembers the last transition of each pixel, as before.
 
 * Good, because the map doesn't depend on how the count stores its runs.
 * Bad, because every changed pixel is worked out twice.
