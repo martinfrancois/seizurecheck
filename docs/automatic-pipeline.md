@@ -38,7 +38,9 @@ report, and there is no file from an earlier run to pick up by mistake.
 | `not_covered` | Everything in this file that a pass says nothing about, such as a start that was left out or frames that may be missing. Each entry has an `id` and a `text` for people. Every report has at least one entry today, so decide once which ids your service accepts, and look at a pass with any other. A later release can add an id |
 | `video` | The numbers behind some entries, such as `video.dropped_pictures.count`. [The ids](what-a-pass-does-not-cover.md#what-the-report-says-about-your-file) say which field has them |
 
-[The schema](../crates/seizurecheck-report/schema/report.schema.json) describes every field, and
+[The schema](../crates/seizurecheck-report/schema/report.schema.json) describes every field. To
+check a stored report, take the schema of the release that wrote it, from 1.0.0 on at
+`https://github.com/martinfrancois/seizurecheck/releases/download/v<tool_version>/report.schema.json`.
 [What a pass does not cover](what-a-pass-does-not-cover.md) lists the known cases a pass can miss.
 
 ## A worked example

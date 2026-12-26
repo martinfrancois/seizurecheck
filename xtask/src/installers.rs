@@ -159,29 +159,10 @@ mod tests {
 
     #[test]
     fn the_release_workflow_lists_and_attests_the_scripts() {
-        let workflow =
-            fs::read_to_string(crate::repository().join(".github/workflows/release.yml"))
-                .expect("the release workflow");
-        let lines: Vec<&str> = workflow.lines().map(str::trim).collect();
-        let at = |line: &str| {
-            lines
-                .iter()
-                .position(|written| *written == line)
-                .unwrap_or_else(|| panic!("release.yml has no line {line}"))
-        };
-        assert!(
-            at("ci/run cargo xtask installers dist") < at("ci/run cargo xtask checksums dist"),
-            "the scripts are listed in checksums.txt"
+        crate::release::assert_listed_and_attested(
+            "ci/run cargo xtask installers dist",
+            &["dist/install.sh", "dist/install.ps1"],
         );
-        // The lines below `subject-path: |` up to the next empty line are the attested files.
-        let subjects: Vec<&str> = lines[at("subject-path: |") + 1..]
-            .iter()
-            .take_while(|line| !line.is_empty())
-            .copied()
-            .collect();
-        for script in ["dist/install.sh", "dist/install.ps1"] {
-            assert!(subjects.contains(&script), "{script} in {subjects:?}");
-        }
     }
 
     /// A fresh directory for one test.

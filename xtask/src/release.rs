@@ -258,12 +258,55 @@ fn release_note(ffmpeg_sources: &str) -> String {
     )
 }
 
+/// Checks that the release workflow runs `writes` before it writes `checksums.txt`, and attests
+/// `files`.
+#[cfg(test)]
+pub(crate) fn assert_listed_and_attested(writes: &str, files: &[&str]) {
+    let workflow =
+        std::fs::read_to_string(crate::repository().join(".github/workflows/release.yml"))
+            .expect("the release workflow");
+    let lines: Vec<&str> = workflow.lines().map(str::trim).collect();
+    let at = |line: &str| {
+        lines
+            .iter()
+            .position(|written| *written == line)
+            .unwrap_or_else(|| panic!("release.yml has no line {line}"))
+    };
+    assert!(
+        at(writes) < at("ci/run cargo xtask checksums dist"),
+        "what `{writes}` writes is listed in checksums.txt"
+    );
+    // The lines below `subject-path: |` up to the next empty line are the attested files.
+    let subjects: Vec<&str> = lines[at("subject-path: |") + 1..]
+        .iter()
+        .take_while(|line| !line.is_empty())
+        .copied()
+        .collect();
+    for file in files {
+        assert!(subjects.contains(file), "{file} in {subjects:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn arguments(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_release_workflow_publishes_the_schema_of_the_json_report() {
+        const SCHEMA: &str = "crates/seizurecheck-report/schema/report.schema.json";
+        assert_listed_and_attested(&format!("cp {SCHEMA} dist/"), &["dist/report.schema.json"]);
+        assert!(crate::repository().join(SCHEMA).is_file());
+        for page in ["docs/reading-the-output.md", "docs/automatic-pipeline.md"] {
+            let text = std::fs::read_to_string(crate::repository().join(page)).expect(page);
+            assert!(
+                text.contains("releases/download/v<tool_version>/report.schema.json"),
+                "{page} gives the address of the schema"
+            );
+        }
     }
 
     #[test]
