@@ -217,10 +217,10 @@ index ebcfa070..734aa965 100644
  
 diff --git a/crates/seizurecheck-core/src/bands/apart.rs b/crates/seizurecheck-core/src/bands/apart.rs
 new file mode 100644
-index 00000000..bda626ea
+index 00000000..b76ca83c
 --- /dev/null
 +++ b/crates/seizurecheck-core/src/bands/apart.rs
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,341 @@
 +//! Long work that starts only on a thread without an unfinished share.
 +//!
 +//! A thread of the pool that waits for another share of its dispatch takes any work it finds in
@@ -272,7 +272,7 @@ index 00000000..bda626ea
 +    /// Must run on a thread of the pool.
 +    fn run_or_put_aside(self: Arc<Self>, work: Work) {
 +        if INSIDE.get() == 0 {
-+            work();
++            self.run(work);
 +            return;
 +        }
 +        {
@@ -286,9 +286,25 @@ index 00000000..bda626ea
 +            if INSIDE.get() == 0
 +                && let Some(work) = self.take()
 +            {
-+                work();
++                self.run(work);
 +            }
 +        });
++    }
++
++    /// Runs `work` on this thread, which is in no share, and then sees to the next piece put
++    /// aside. More pieces can wait than threads leave a share, and without this the last ones
++    /// would stay.
++    fn run(self: &Arc<Self>, work: Work) {
++        work();
++        self.pass_on();
++    }
++
++    /// Gives the oldest piece put aside to the pool again. Must run on a thread of the pool.
++    fn pass_on(self: &Arc<Self>) {
++        if let Some(work) = self.take() {
++            let apart = Arc::clone(self);
++            rayon::spawn(move || apart.run_or_put_aside(work));
++        }
 +    }
 +
 +    fn take(&self) -> Option<Work> {
@@ -301,7 +317,7 @@ index 00000000..bda626ea
 +        work
 +    }
 +
-+    /// The thread is in a share until the result is dropped.
++    /// The calling thread of the pool is in a share until the result is dropped.
 +    pub(super) fn enter(self: &Arc<Self>) -> Inside<'_> {
 +        INSIDE.set(INSIDE.get() + 1);
 +        Inside {
@@ -322,12 +338,8 @@ index 00000000..bda626ea
 +        let left = INSIDE.get() - 1;
 +        INSIDE.set(left);
 +        // Not run here: whoever waits for this share learns that it ended only after this.
-+        if left == 0
-+            && rayon::current_thread_index().is_some()
-+            && let Some(work) = self.apart.take()
-+        {
-+            let apart = Arc::clone(self.apart);
-+            rayon::spawn(move || apart.run_or_put_aside(work));
++        if left == 0 {
++            self.apart.pass_on();
 +        }
 +    }
 +}
@@ -511,10 +523,10 @@ index 00000000..bda626ea
 +
 +    #[test]
 +    fn work_from_nested_shares_all_runs_once_on_any_number_of_threads() {
-+        for threads in [1, 2, 3, 8, 24] {
++        for (threads, rounds) in [(1, 1), (2, 400), (3, 400), (8, 100), (24, 50)] {
 +            let bands = bands(threads);
 +            let ran = Arc::new(AtomicUsize::new(0));
-+            for _ in 0..50 {
++            for round in 1..=rounds {
 +                bands.install(|| {
 +                    bands.run((0..20).collect(), |_: u32| {
 +                        bands.run_fine((0..5).collect(), |_: u32| {
@@ -525,8 +537,13 @@ index 00000000..bda626ea
 +                        });
 +                    });
 +                });
++                // Nothing starts another round before all work of this one ran, so a piece that
++                // no thread looks for any more is not found by a later share.
++                assert!(
++                    within(LONG, || ran.load(Ordering::SeqCst) == round * 100),
++                    "{threads} threads, round {round}"
++                );
 +            }
-+            assert!(within(LONG, || ran.load(Ordering::SeqCst) == 50 * 100));
 +        }
 +    }
 +
