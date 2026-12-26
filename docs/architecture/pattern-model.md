@@ -925,16 +925,17 @@ nothing.
   shift must be less than half the stripe period. The matched pixel supplies the earlier track.
   [ADR 0239](../adr/0239-follow-pulsing-stripes-two-samples.md)
 - If neither position matches and the stripe has at least seven samples, take the nearest stripe
-  of the same polarity in the previous frame. It must lie less than half a period away and its
-  width may differ by one sample. The next stripe of the same polarity on each side must agree in
+  of the same polarity in the previous frame. One of its ends must have moved by two samples or
+  more, it must lie less than half a period away and its width may differ by one sample. The next stripe of the same polarity on each side must agree in
   level: the means of up to eight samples inside each stripe differ by less than half the critical
-  difference, whatever the level of the darker one. This lets a pulse count even when a pan could explain the change and return.
+  difference, whatever the level of the darker one. This lets a pulse count even when a pan could
+  explain the change and return.
   [ADR 0455](../adr/0455-count-a-displayed-pulse-during-a-pan.md)
 - Such a match marks the track, unless both neighbours have exactly the same level. The mark stays
-  until the track starts again or steps while the stripe stays in place. On a marked track a step
-  back does not count while the earlier level is still in view: one of the 15 nearest stripes of the same polarity on a side differs from
-  the current one by the critical difference toward that level. Steady stripes that move past look
-  like that.
+  until the track starts again or steps in a frame in which both ends of the stripe stay where they
+  were. On a marked track a step back does not count while the earlier level is still in view: one
+  of the 15 nearest stripes of the same polarity on a side differs from the current one by the
+  critical difference toward that level. Steady stripes that move past look like that.
   [ADR 0509](../adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md)
 - A tile whose pulses within the window reach half of its pattern pixels marks a turn, so the pixels whose stripes end
   there read it: a tile inside a stripe wider than a tile is changing with its stripe. It sets `pulsing` at

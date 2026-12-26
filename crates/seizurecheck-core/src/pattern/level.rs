@@ -130,7 +130,7 @@ pub(crate) struct Levels {
     peer_cutoff: u32,
     peer_critical: Option<CriticalDifference>,
     any_peer_diverge: bool,
-    /// Where the stripes that moved by more than two samples came from.
+    /// Where the stripes came from that moved too far for a match at two samples.
     pub(super) moved: StripeMemo<Option<Moved>>,
     /// Whether a stripe near one of the band keeps a darker level, or a brighter one.
     pub(super) kept: [StripeMemo<bool>; 2],

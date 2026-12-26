@@ -38,7 +38,8 @@ Which stripes are neighbours, and how much may their levels differ?
 ## Decision Outcome
 
 Chosen option: "Half the critical difference, and no stripe in view with the earlier level",
-because it keeps the pulse in every encoded clip tried and passes every pan tried.
+because it keeps the pulse in every encoded clip tried except the weakest, and passes nearly
+every pan tried.
 
 The neighbours are found by the edges the scan has measured: from the end of the stripe across the
 next one to the next of the same polarity. The stripe in the frame before is the nearest one of the
@@ -68,10 +69,11 @@ no change to show, because the next stripe has the same level.
 
 A pan rarely moves by whole samples. At 22.2 pixels a frame the path moves by two samples in most
 frames and by three in the others, so a whole way up or down can have moves of two only. One larger
-move marks the track, and the mark stays until the track starts again or its level steps while the
-stripe stays in place. A first version dropped the mark at every step, and pans at 60 frames a
-second failed. The mark takes a bit of the frame number that no video reaches, so a track still
-costs 8 bytes a pixel.
+move marks the track. The mark stays until the track starts again, or until its level steps in a
+frame in which both ends of the stripe stay where they were. It has to be both ends to the sample.
+A first version dropped the mark at every step and a second one where the ends moved by up to one
+sample, and each failed some pans at 50 or 60 frames a second. The mark takes a bit of the frame
+number that no video reaches, so a track still costs 8 bytes a pixel.
 
 ### Consequences
 
