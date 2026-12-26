@@ -8,6 +8,10 @@ informed: [martinfrancois]
 
 # H.264 counts follow the active sequence
 
+Narrowed by
+[ADR 0619](0619-the-frame-numbers-0-and-1-of-an-h264-stream-can-show-a-missing-frame.md): the numbers 0 and 1
+show a missing frame like any other.
+
 ## Context and Problem Statement
 
 The frame-number reader clears its count whenever a parameter-set map entry changes, including
