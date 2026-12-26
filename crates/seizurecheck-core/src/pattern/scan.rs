@@ -3716,6 +3716,7 @@ fn compact_planes_impl(
                             base_len: base_runs,
                             overflow: false,
                         };
+                        let known = if use_peer_edges { peer_probed } else { wide_probed }; let since = std::time::Instant::now();
                         let wrote = super::scan_q::probe_q_and_write_compact_chains(
                             edges_q,
                             ambig,
@@ -3736,6 +3737,7 @@ fn compact_planes_impl(
                             stride,
                             record_s0_runs.then_some(&mut rec),
                         );
+                        { let b = if ambig { 96 } else if known == 2 && trust_probed { 92 } else { 94 }; crate::pattern::count::add(b, 1); crate::pattern::count::add(b + 1, since.elapsed().as_nanos() as u64); }
                         if record_s0_runs {
                             let rec_overflow = rec.overflow;
                             let new_runs = lines.strong_runs[di].len();
