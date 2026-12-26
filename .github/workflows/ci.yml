@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: map1p, what: program, ref: 804d4e37734a463a40693d0061be64cfae6ee5cc}
-          - {issue: map2p, what: program, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
+          - {issue: apart0, what: program, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
+          - {issue: apart1, what: program, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

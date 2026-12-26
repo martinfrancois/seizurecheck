@@ -1,0 +1,546 @@
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 4d6edba5..45b963c7 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1227,10 +1227,10 @@ impl AsyncPatternBounds {
+             let bands = Arc::clone(&self.bands);
+             if is_burst {
+                 self.bands
+-                    .spawn(move || drain_burst_worker(&shared, &bands, scratch));
++                    .spawn_apart(move || drain_burst_worker(&shared, &bands, scratch));
+             } else {
+                 self.bands
+-                    .spawn(move || drain_worker(&shared, &bands, scratch));
++                    .spawn_apart(move || drain_worker(&shared, &bands, scratch));
+             }
+         }
+     }
+@@ -1270,13 +1270,13 @@ impl AsyncPatternBounds {
+             let shared = Arc::clone(&self.shared);
+             let bands = Arc::clone(&self.bands);
+             self.bands
+-                .spawn(move || drain_worker(&shared, &bands, scratch));
++                .spawn_apart(move || drain_worker(&shared, &bands, scratch));
+         }
+         for scratch in burst_scratches {
+             let shared = Arc::clone(&self.shared);
+             let bands = Arc::clone(&self.bands);
+             self.bands
+-                .spawn(move || drain_burst_worker(&shared, &bands, scratch));
++                .spawn_apart(move || drain_burst_worker(&shared, &bands, scratch));
+         }
+     }
+ 
+@@ -1385,7 +1385,7 @@ impl AsyncPatternBounds {
+                 let shared = Arc::clone(&self.shared);
+                 let bands = Arc::clone(&self.bands);
+                 self.bands
+-                    .spawn(move || drain_burst_worker(&shared, &bands, scratch));
++                    .spawn_apart(move || drain_burst_worker(&shared, &bands, scratch));
+             }
+             if let Some(job) = queued {
+                 pre_scan_job(&self.shared, job, &mut self.caller_scratch);
+@@ -1435,7 +1435,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
+     if more {
+         let shared_next = Arc::clone(shared);
+         let bands_next = Arc::clone(bands);
+-        bands.spawn(move || drain_worker(&shared_next, &bands_next, scratch));
++        bands.spawn_apart(move || drain_worker(&shared_next, &bands_next, scratch));
+     }
+ }
+ 
+@@ -1483,7 +1483,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+     if more {
+         let shared_next = Arc::clone(shared);
+         let bands_next = Arc::clone(bands);
+-        bands.spawn(move || drain_burst_worker(&shared_next, &bands_next, scratch));
++        bands.spawn_apart(move || drain_burst_worker(&shared_next, &bands_next, scratch));
+     }
+ }
+ 
+diff --git a/crates/seizurecheck-core/src/bands.rs b/crates/seizurecheck-core/src/bands.rs
+index ebcfa070..734aa965 100644
+--- a/crates/seizurecheck-core/src/bands.rs
++++ b/crates/seizurecheck-core/src/bands.rs
+@@ -17,6 +17,10 @@ use std::sync::{Arc, Mutex};
+ use rayon::prelude::*;
+ use rayon::{ThreadPool, ThreadPoolBuildError, ThreadPoolBuilder};
+ 
++mod apart;
++
++use apart::{Apart, Shares};
++
+ /// Whether two slices are equal, like `==` but 64 elements at a time: `==` on slices calls
+ /// `memcmp`, which is a byte loop in musl.
+ #[inline]
+@@ -150,6 +154,8 @@ pub(crate) struct Bands {
+     pool: Option<ThreadPool>,
+     /// Reusable worker scratch buffers kept across [`Self::run_scratch`] calls.
+     scratch: Arc<ScratchPool>,
++    /// Long work that waits for a thread without an unfinished share.
++    apart: Arc<Apart>,
+ }
+ 
+ impl Bands {
+@@ -161,6 +167,7 @@ impl Bands {
+             pixels: width * BAND_ROWS,
+             pool: None,
+             scratch: Arc::new(ScratchPool::default()),
++            apart: Arc::default(),
+         }
+     }
+ 
+@@ -189,6 +196,7 @@ impl Bands {
+             pixels: width * BAND_ROWS,
+             pool,
+             scratch,
++            apart: Arc::default(),
+         })
+     }
+ 
+@@ -256,7 +264,10 @@ impl Bands {
+         }
+         match &self.pool {
+             None => jobs.into_iter().map(work).collect(),
+-            Some(pool) => pool.install(|| jobs.into_par_iter().map(&work).collect()),
++            Some(pool) => self.shares(
++                pool,
++                jobs.into_par_iter().map(|job| self.share(|| work(job))),
++            ),
+         }
+     }
+ 
+@@ -273,7 +284,8 @@ impl Bands {
+         match &self.pool {
+             None => jobs.into_iter().map(work).collect(),
+             Some(pool) => {
+-                pool.install(|| jobs.into_par_iter().with_max_len(1).map(&work).collect())
++                let one = jobs.into_par_iter().with_max_len(1);
++                self.shares(pool, one.map(|job| self.share(|| work(job))))
+             }
+         }
+     }
+@@ -299,7 +311,11 @@ impl Bands {
+                 let mut state = init();
+                 jobs.into_iter().map(|job| work(&mut state, job)).collect()
+             }
+-            Some(pool) => pool.install(|| jobs.into_par_iter().map_init(init, &work).collect()),
++            Some(pool) => self.shares(
++                pool,
++                jobs.into_par_iter()
++                    .map_init(init, |state, job| self.share(|| work(state, job))),
++            ),
+         }
+     }
+ 
+@@ -330,15 +346,15 @@ impl Bands {
+                     .map(|job| work(state.value.as_deref_mut().expect("checked out"), job))
+                     .collect()
+             }
+-            Some(pool) => pool.install(|| {
+-                jobs.into_par_iter()
+-                    .with_max_len(1)
+-                    .map_init(
+-                        || self.scratch.checkout(&allocate),
+-                        |state, job| work(state.value.as_deref_mut().expect("checked out"), job),
+-                    )
+-                    .collect()
+-            }),
++            Some(pool) => self.shares(
++                pool,
++                jobs.into_par_iter().with_max_len(1).map_init(
++                    || self.scratch.checkout(&allocate),
++                    |state, job| {
++                        self.share(|| work(state.value.as_deref_mut().expect("checked out"), job))
++                    },
++                ),
++            ),
+         }
+     }
+ 
+@@ -369,11 +385,12 @@ impl Bands {
+     pub(crate) fn install<R: Send>(&self, work: impl FnOnce() -> R + Send) -> R {
+         match &self.pool {
+             None => work(),
+-            Some(pool) => pool.install(work),
++            Some(pool) => pool.install(|| self.share(work)),
+         }
+     }
+ 
+     /// Spawns a fire-and-forget task onto the thread pool, or runs it inline when single-threaded.
++    /// A thread that waits for a share may run it, so long work belongs in [`Self::spawn_apart`].
+     pub(crate) fn spawn(&self, work: impl FnOnce() + Send + 'static) {
+         match &self.pool {
+             None => work(),
+@@ -381,6 +398,32 @@ impl Bands {
+         }
+     }
+ 
++    /// Runs `work` later on a thread of the pool that has no unfinished share, or at once on the
++    /// calling thread if there is no pool. A thread that waits for a share never starts it, so no
++    /// dispatch waits for `work`.
++    pub(crate) fn spawn_apart(&self, work: impl FnOnce() + Send + 'static) {
++        match &self.pool {
++            None => work(),
++            Some(pool) => self.apart.spawn(pool, Box::new(work)),
++        }
++    }
++
++    /// Does a part of a dispatch.
++    fn share<R>(&self, work: impl FnOnce() -> R) -> R {
++        let _inside = self.apart.enter();
++        work()
++    }
++
++    /// Collects `shares` in their order, worked on by the threads of `pool`.
++    fn shares<R: Send>(
++        &self,
++        pool: &ThreadPool,
++        shares: impl IndexedParallelIterator<Item = R>,
++    ) -> Vec<R> {
++        let apart = &self.apart;
++        pool.install(|| Shares { of: shares, apart }.collect())
++    }
++
+     /// Runs `left` and `right` concurrently on the pool when multi-threaded,
+     /// or sequentially on the calling thread when single-threaded.
+     pub(crate) fn join<A, B, RA, RB>(&self, left: A, right: B) -> (RA, RB)
+@@ -392,7 +435,8 @@ impl Bands {
+     {
+         match &self.pool {
+             None => (left(), right()),
+-            Some(pool) => pool.join(left, right),
++            Some(pool) => pool
++                .install(|| self.share(|| rayon::join(|| self.share(left), || self.share(right)))),
+         }
+     }
+ 
+diff --git a/crates/seizurecheck-core/src/bands/apart.rs b/crates/seizurecheck-core/src/bands/apart.rs
+new file mode 100644
+index 00000000..6eee9f45
+--- /dev/null
++++ b/crates/seizurecheck-core/src/bands/apart.rs
+@@ -0,0 +1,323 @@
++//! Long work that starts only on a thread without an unfinished share.
++//!
++//! A thread of the pool that waits for another share of its dispatch takes any work it finds in
++//! the meantime. If that work is long, its own share and the whole dispatch wait for it. So each
++//! thread counts the dispatches and shares it is in, and work given to [`Apart`] that a thread
++//! comes across inside one is put aside for a thread that is in none.
++//! `docs/adr/0609-a-search-never-starts-inside-an-unfinished-share.md` says why.
++
++use core::cell::Cell;
++use core::marker::PhantomData;
++use std::collections::VecDeque;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::{Arc, Mutex, PoisonError};
++
++use rayon::ThreadPool;
++use rayon::iter::plumbing::{Consumer, ProducerCallback, Reducer, UnindexedConsumer, bridge};
++use rayon::iter::{IndexedParallelIterator, ParallelIterator};
++
++thread_local! {
++    /// The dispatches and shares the thread is in.
++    static INSIDE: Cell<usize> = const { Cell::new(0) };
++}
++
++type Work = Box<dyn FnOnce() + Send>;
++
++/// The work put aside in one pool, oldest first.
++#[derive(Default)]
++pub(super) struct Apart {
++    work: Mutex<VecDeque<Work>>,
++    /// The length of `work`, so that the end of a share need not take the lock.
++    waiting: AtomicUsize,
++}
++
++impl core::fmt::Debug for Apart {
++    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
++        f.debug_struct("Apart")
++            .field("waiting", &self.waiting)
++            .finish_non_exhaustive()
++    }
++}
++
++impl Apart {
++    /// Runs `work` on a thread of `pool` that is in no share.
++    pub(super) fn spawn(self: &Arc<Self>, pool: &ThreadPool, work: Work) {
++        let apart = Arc::clone(self);
++        pool.spawn(move || apart.run_or_put_aside(work));
++    }
++
++    /// Must run on a thread of the pool.
++    fn run_or_put_aside(self: Arc<Self>, work: Work) {
++        if INSIDE.get() == 0 {
++            work();
++            return;
++        }
++        {
++            let mut waiting = self.work.lock().unwrap_or_else(PoisonError::into_inner);
++            waiting.push_back(work);
++            self.waiting.store(waiting.len(), Ordering::SeqCst);
++        }
++        // Each thread looks once: one in no share takes the work, asleep or not. One inside a
++        // share leaves it and looks again when it leaves its outermost share.
++        rayon::spawn_broadcast(move |_| {
++            if INSIDE.get() == 0
++                && let Some(work) = self.take()
++            {
++                work();
++            }
++        });
++    }
++
++    fn take(&self) -> Option<Work> {
++        if self.waiting.load(Ordering::SeqCst) == 0 {
++            return None;
++        }
++        let mut waiting = self.work.lock().unwrap_or_else(PoisonError::into_inner);
++        let work = waiting.pop_front();
++        self.waiting.store(waiting.len(), Ordering::SeqCst);
++        work
++    }
++
++    /// The thread is in a share until the result is dropped.
++    pub(super) fn enter(self: &Arc<Self>) -> Inside<'_> {
++        INSIDE.set(INSIDE.get() + 1);
++        Inside {
++            apart: self,
++            on_this_thread: PhantomData,
++        }
++    }
++}
++
++/// Counts a share of the thread that made it.
++pub(super) struct Inside<'a> {
++    apart: &'a Arc<Apart>,
++    on_this_thread: PhantomData<*const ()>,
++}
++
++impl Drop for Inside<'_> {
++    fn drop(&mut self) {
++        let left = INSIDE.get() - 1;
++        INSIDE.set(left);
++        // Not run here: whoever waits for this share learns that it ended only after this.
++        if left == 0
++            && rayon::current_thread_index().is_some()
++            && let Some(work) = self.apart.take()
++        {
++            let apart = Arc::clone(self.apart);
++            rayon::spawn(move || apart.run_or_put_aside(work));
++        }
++    }
++}
++
++/// A parallel iterator whose threads are in a share wherever they can wait for one another.
++///
++/// Rayon splits a consumer before it hands out the two halves and reduces their results after
++/// both ended, on one thread. So the reducer holds the count for exactly that time.
++pub(super) struct Shares<'a, I> {
++    pub(super) of: I,
++    pub(super) apart: &'a Arc<Apart>,
++}
++
++impl<I: IndexedParallelIterator> ParallelIterator for Shares<'_, I> {
++    type Item = I::Item;
++
++    fn drive_unindexed<C: UnindexedConsumer<Self::Item>>(self, consumer: C) -> C::Result {
++        bridge(self, consumer)
++    }
++
++    fn opt_len(&self) -> Option<usize> {
++        Some(self.of.len())
++    }
++}
++
++impl<I: IndexedParallelIterator> IndexedParallelIterator for Shares<'_, I> {
++    fn len(&self) -> usize {
++        self.of.len()
++    }
++
++    fn drive<C: Consumer<Self::Item>>(self, consumer: C) -> C::Result {
++        self.of.drive(ShareConsumer {
++            of: consumer,
++            apart: self.apart,
++        })
++    }
++
++    fn with_producer<CB: ProducerCallback<Self::Item>>(self, callback: CB) -> CB::Output {
++        self.of.with_producer(callback)
++    }
++}
++
++struct ShareConsumer<'a, C> {
++    of: C,
++    apart: &'a Arc<Apart>,
++}
++
++impl<'a, T, C: Consumer<T>> Consumer<T> for ShareConsumer<'a, C> {
++    type Folder = C::Folder;
++    type Reducer = ShareReducer<'a, C::Reducer>;
++    type Result = C::Result;
++
++    fn split_at(self, index: usize) -> (Self, Self, Self::Reducer) {
++        let (left, right, reducer) = self.of.split_at(index);
++        let apart = self.apart;
++        (
++            Self { of: left, apart },
++            Self { of: right, apart },
++            ShareReducer {
++                of: reducer,
++                _inside: apart.enter(),
++            },
++        )
++    }
++
++    fn into_folder(self) -> Self::Folder {
++        self.of.into_folder()
++    }
++
++    fn full(&self) -> bool {
++        self.of.full()
++    }
++}
++
++struct ShareReducer<'a, R> {
++    of: R,
++    _inside: Inside<'a>,
++}
++
++impl<T, R: Reducer<T>> Reducer<T> for ShareReducer<'_, R> {
++    fn reduce(self, left: T, right: T) -> T {
++        self.of.reduce(left, right)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use core::num::NonZeroUsize;
++    use std::sync::Arc;
++    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
++    use std::time::{Duration, Instant};
++
++    use crate::bands::Bands;
++
++    fn bands(threads: usize) -> Bands {
++        Bands::with_threads(16, NonZeroUsize::new(threads).expect("a thread")).expect("threads")
++    }
++
++    /// Whether `done` holds before `limit` is over.
++    fn within(limit: Duration, done: impl Fn() -> bool) -> bool {
++        let start = Instant::now();
++        while !done() {
++            if start.elapsed() > limit {
++                return false;
++            }
++            std::thread::yield_now();
++        }
++        true
++    }
++
++    const LONG: Duration = Duration::from_secs(20);
++
++    /// Two shares on two threads. The first gives work to `Apart`, ends and waits for the
++    /// second. Returns whether the work started while the second went on for at most `limit`.
++    fn starts_during_the_second_share(bands: &Bands, limit: Duration) -> bool {
++        let second_runs = AtomicBool::new(false);
++        let given = AtomicBool::new(false);
++        let started = Arc::new(AtomicBool::new(false));
++        let seen = bands.run(vec![0, 1], |share| {
++            if share == 0 {
++                assert!(within(LONG, || second_runs.load(Ordering::SeqCst)));
++                let mark = Arc::clone(&started);
++                bands.spawn_apart(move || mark.store(true, Ordering::SeqCst));
++                given.store(true, Ordering::SeqCst);
++                return false;
++            }
++            second_runs.store(true, Ordering::SeqCst);
++            assert!(within(LONG, || given.load(Ordering::SeqCst)));
++            within(limit, || started.load(Ordering::SeqCst))
++        });
++        assert!(within(LONG, || started.load(Ordering::SeqCst)));
++        seen[1]
++    }
++
++    #[test]
++    fn a_thread_that_waits_for_a_share_leaves_the_work_until_the_shares_end() {
++        let bands = bands(2);
++        for _ in 0..20 {
++            assert!(!starts_during_the_second_share(
++                &bands,
++                Duration::from_millis(10)
++            ));
++        }
++    }
++
++    #[test]
++    fn a_thread_without_a_share_takes_the_work_that_another_put_aside() {
++        for threads in [3, 8] {
++            let bands = bands(threads);
++            for _ in 0..200 {
++                assert!(starts_during_the_second_share(&bands, LONG));
++            }
++        }
++    }
++
++    #[test]
++    fn each_side_of_a_join_counts_as_a_share() {
++        let bands = bands(2);
++        let right_runs = AtomicBool::new(false);
++        let given = AtomicBool::new(false);
++        let started = Arc::new(AtomicBool::new(false));
++        let ((), early) = bands.join(
++            || {
++                assert!(within(LONG, || right_runs.load(Ordering::SeqCst)));
++                let mark = Arc::clone(&started);
++                bands.spawn_apart(move || mark.store(true, Ordering::SeqCst));
++                given.store(true, Ordering::SeqCst);
++            },
++            || {
++                right_runs.store(true, Ordering::SeqCst);
++                assert!(within(LONG, || given.load(Ordering::SeqCst)));
++                within(Duration::from_millis(100), || {
++                    started.load(Ordering::SeqCst)
++                })
++            },
++        );
++        assert!(!early);
++        assert!(within(LONG, || started.load(Ordering::SeqCst)));
++    }
++
++    #[test]
++    fn work_from_nested_shares_all_runs_once_on_any_number_of_threads() {
++        for threads in [1, 2, 3, 8, 24] {
++            let bands = bands(threads);
++            let ran = Arc::new(AtomicUsize::new(0));
++            for _ in 0..50 {
++                bands.install(|| {
++                    bands.run((0..20).collect(), |_: u32| {
++                        bands.run_fine((0..5).collect(), |_: u32| {
++                            let ran = Arc::clone(&ran);
++                            bands.spawn_apart(move || {
++                                ran.fetch_add(1, Ordering::SeqCst);
++                            });
++                        });
++                    });
++                });
++            }
++            assert!(within(LONG, || ran.load(Ordering::SeqCst) == 50 * 100));
++        }
++    }
++
++    #[test]
++    fn a_share_that_panics_is_no_longer_counted() {
++        let bands = bands(2);
++        let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            bands.run((0..40).collect(), |share: u32| assert!(share != 17));
++        }));
++        assert!(failed.is_err());
++        assert!((0..20).all(|_| {
++            let started = Arc::new(AtomicBool::new(false));
++            let mark = Arc::clone(&started);
++            bands.spawn_apart(move || mark.store(true, Ordering::SeqCst));
++            within(LONG, || started.load(Ordering::SeqCst))
++        }));
++    }
++}
