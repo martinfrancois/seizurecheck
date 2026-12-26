@@ -12,6 +12,9 @@ Narrowed by [ADR 0605](0605-the-pictures-of-the-report-leave-a-full-disk.md): wh
 room for the pictures and the reports, the pictures go into memory, and all of them wait in one
 file.
 
+Narrowed by [ADR 0608](0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md): the flash
+maps read which runs start from the count and hold nothing for a pixel.
+
 ## Context and Problem Statement
 
 After the version 0.6.0 report and flash-map additions, checking the full two-hour 1080p *Dominion*

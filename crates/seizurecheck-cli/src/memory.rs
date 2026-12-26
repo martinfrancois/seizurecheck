@@ -125,14 +125,14 @@ const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
 /// to 60 frames per second: all six rule sets on the synthetic clips measured.
 const MOST_PER_PIXEL_AT_MOST: u64 = 1460;
 
-/// The bytes per pixel a rule set adds for its flash map, in a run that writes a report: mostly up to
-/// four counts of 1.25 bytes. Above 254 frames per second a count takes 4 bytes, which the figures for
-/// each frame per second above 60 cover many times over. The measurements are in
-/// `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`.
+/// The bytes per pixel a rule set adds in a run that writes a report. They were measured while each
+/// flash map had 1.25 bytes for a pixel. A map has none now, but nearly every estimate would fall by less
+/// than the 5% that
+/// `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`
+/// asks for, see `docs/adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md`.
 const MAP_PER_PIXEL: u64 = 5;
 
-/// The most bytes per pixel the estimate counts for the flash maps: rule sets that share a stage
-/// share its map.
+/// The most bytes per pixel the estimate counts for the reports of all rule sets, measured likewise.
 const MOST_MAPS_PER_PIXEL: u64 = 20;
 
 /// The bytes per pixel an analysis of typical video holds more for each frame per second above 60.

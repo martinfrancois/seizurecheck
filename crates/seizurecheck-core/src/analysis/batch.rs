@@ -25,7 +25,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
     pack_bools_into_bits, pack_flags_64,
 };
-use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
+use crate::flash::map::{Grid, Started};
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -128,7 +128,7 @@ struct BatchBandFrameOut {
     sample_lum: Vec<u32>,
     sparse_red: Vec<Vec<SparseRedEvent>>,
     /// The runs that start, for each stage with a map of the flashes.
-    started: Vec<Started>,
+    started: Started,
 }
 
 /// The transitions of one detector in one band at one frame, as the loop over the pixels wrote
@@ -180,16 +180,6 @@ impl BandTransitions<'_> {
                     }
                 }
             }
-        }
-    }
-
-    /// Takes the transitions into the runs of a map of the flashes.
-    fn start_runs(self, runs: &mut BandRuns, grid: Grid, band: usize, frame: MapFrame) -> Started {
-        match self {
-            // The rows start at a word each, because the loop that writes bits only takes widths
-            // of whole words.
-            Self::Bits { rise, fall } => runs.take_rows(grid, band, [rise, fall], frame),
-            Self::Directions { each, .. } => runs.take_each(grid, band, each, frame),
         }
     }
 
@@ -254,7 +244,6 @@ struct BandFrameTransitions<'a> {
 struct BandFrameState<'a, 'b> {
     reds: &'a [(&'b mut [Option<Direction>], BatchRedSlice<'b>)],
     counts: &'a mut [BandRing<'b>],
-    map_runs: &'a mut [&'b mut BandRuns],
     near_newest: &'a mut [FrameNumber],
     dep_scratch: &'a mut TwinDepScratch,
 }
@@ -342,7 +331,6 @@ impl BandFrameEnd<'_> {
         let BandFrameState {
             reds,
             counts,
-            map_runs,
             near_newest,
             dep_scratch,
         } = state;
@@ -354,7 +342,7 @@ impl BandFrameEnd<'_> {
         let mut count_recorded = Vec::with_capacity(num_counts);
         let mut near_areas = vec![None; num_counts];
         let mut view_areas = vec![None; num_counts];
-        let mut started = vec![Started::default(); self.map_stages.len()];
+        let mut started = Started::of_maps(self.map_stages.len());
         for (ci, ring) in counts.iter_mut().enumerate() {
             let found = match self.count_detections[ci] {
                 Detection::Luminance(di) if di == self.plan.long_det => transitions.long,
@@ -362,17 +350,14 @@ impl BandFrameEnd<'_> {
                 Detection::Red(ri) => transitions.reds[ri],
                 Detection::Luminance(_) => unreachable!(),
             };
-            if let Some(found) = found
-                && let Some(slot) = self.map_stages.iter().position(|&stage| stage == ci)
-            {
-                let frame = MapFrame {
-                    number: fp.number,
-                    window_from: fp.window_from,
-                    reported: true,
-                };
-                started[slot] = found.start_runs(map_runs[slot], self.map_grid, band, frame);
-            }
             let recorded = found.and_then(|found| found.record(ring, rec_plan, dep_scratch));
+            if found.is_some()
+                && let Some(map) = self.map_stages.iter().position(|&stage| stage == ci)
+            {
+                ring.for_each_started(fp.number, |block, pixels| {
+                    started.add(self.map_grid, [map, band, block], pixels);
+                });
+            }
             if let Some(recorded) = &recorded
                 && let Some(near) = self.plan.near_place
                 && self.near_count_flags[ci]
@@ -464,8 +449,6 @@ struct BatchBandJob<'a> {
     final_short_tr: &'a mut [Option<Direction>],
     reds: Vec<(&'a mut [Option<Direction>], BatchRedSlice<'a>)>,
     counts: Vec<BandRing<'a>>,
-    /// The runs of each stage with a map of the flashes.
-    map_runs: Vec<&'a mut BandRuns>,
     init_near_newest: Vec<FrameNumber>,
 }
 
@@ -1353,12 +1336,8 @@ impl Analyzer {
             .collect();
         let map_grid = Grid::of(width, height);
         let mut count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = Vec::new();
-        let mut map_iters = Vec::with_capacity(map_stages.len());
         for stage in &mut self.countings {
             count_iters.push(stage.counter.band_rings_raw(&self.bands).into_iter());
-            if let Some(tally) = &mut stage.tally {
-                map_iters.push(tally.runs_mut().iter_mut());
-            }
         }
 
         let mut jobs = Vec::with_capacity(num_bands);
@@ -1430,10 +1409,6 @@ impl Analyzer {
                 final_short_tr,
                 reds,
                 counts,
-                map_runs: map_iters
-                    .iter_mut()
-                    .map(|it| it.next().expect("band exists"))
-                    .collect(),
                 init_near_newest,
             });
         }
@@ -2040,7 +2015,6 @@ impl Analyzer {
                             BandFrameState {
                                 reds: &job.reds,
                                 counts: &mut job.counts,
-                                map_runs: &mut job.map_runs,
                                 near_newest: &mut near_newest,
                                 dep_scratch: &mut scratch.dep_scratch,
                             },
@@ -2591,7 +2565,6 @@ impl Analyzer {
                         BandFrameState {
                             reds: &job.reds,
                             counts: &mut job.counts,
-                            map_runs: &mut job.map_runs,
                             near_newest: &mut near_newest,
                             dep_scratch: &mut scratch.dep_scratch,
                         },
@@ -2711,11 +2684,11 @@ impl Analyzer {
                 Vec::new()
             };
             let reported = self.gate.reports(at);
-            for (slot, &ci) in map_stages.iter().enumerate() {
+            for (map, &ci) in map_stages.iter().enumerate() {
                 if let Some(tally) = &mut self.countings[ci].tally {
                     if reported {
                         for out in &bands_out {
-                            tally.add(&out.started[slot]);
+                            tally.add(&out.started, map);
                         }
                     }
                     tally.took(number);
