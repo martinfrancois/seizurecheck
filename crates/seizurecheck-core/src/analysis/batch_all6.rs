@@ -14788,6 +14788,8 @@ mod tests {
 
     #[test]
     fn no_common_picture_size_filters_fine_patterns_pixel_by_pixel() {
+        use super::super::counting::CountingStage;
+
         // The left third is fine grain in grey, which changes at every frame, and the middle third
         // fine stripes between red and dark that swap. In both, rising and falling transitions lie
         // beside each other. 854 columns are no multiple of 64.
@@ -14839,7 +14841,7 @@ mod tests {
                     );
                 }
                 assert!(
-                    stages.iter().any(|stage| stage.fine_pattern_dropped()),
+                    stages.iter().any(CountingStage::fine_pattern_dropped),
                     "{width} by {height}, {threads} threads"
                 );
             }
