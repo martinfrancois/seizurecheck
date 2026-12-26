@@ -141,6 +141,25 @@ impl Band {
     }
 }
 
+/// Whether the band holds every stripe that a frame of `width` x `height` has room for in a pattern of
+/// `pairs` pairs, so that stretching a picture to the frame moves no pattern past the coarse end. Between
+/// the first and the last edge of such a pattern lie at least `pairs - 1` periods, along a line that is
+/// at most as long as a row, a column or a diagonal of the square in the frame.
+#[must_use]
+pub fn holds_every_coarse_stripe(
+    viewing_condition: ViewingCondition,
+    (width, height): (u32, u32),
+    pairs: u8,
+) -> bool {
+    let coarsest = u128::from(Band::new(viewing_condition, width, height).coarsest);
+    let longest = coarsest.saturating_mul(u128::from(pairs.saturating_sub(1)));
+    let squared = |side: u32| (u128::from(side) * u128::from(PERIOD_UNITS)).pow(2);
+    let line = squared(width)
+        .max(squared(height))
+        .max(2 * squared(width.min(height)));
+    longest.saturating_pow(2) >= line
+}
+
 /// The pixels per degree of a frame with `near` pixels per CSS pixel seen from the nearest
 /// default distance and `far` pixels per CSS pixel seen from the farthest, both distances in
 /// CSS pixels of a 1920 x 1080 display.
@@ -203,7 +222,7 @@ fn tile_side(width: u32, height: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::Band;
+    use super::{Band, holds_every_coarse_stripe};
     use crate::viewing_condition::{Distance, Length, LengthUnit, Screen, ViewingCondition};
 
     /// The rows of the band table of `docs/architecture/pattern-model.md`, whose values were
@@ -336,6 +355,36 @@ mod tests {
                 "{viewing_condition:?}"
             );
         }
+    }
+
+    /// Five periods of 413.77 pixels, the coarse end at one pixel for each CSS pixel, are 2,068.8 pixels.
+    #[test]
+    fn a_frame_with_room_for_five_periods_past_the_coarse_end_holds_stripes_that_do_not_count() {
+        let shown_at = |(width, height), pairs| {
+            let condition = ViewingCondition::shown_at(width, height).expect("a size above 0");
+            holds_every_coarse_stripe(condition, (width, height), pairs)
+        };
+        for (size, expected) in [
+            ((2068, 1000), true),
+            ((2069, 1000), false),
+            ((1000, 2068), true),
+            ((1000, 2069), false),
+            // The diagonal of 1,462 by 1,462 pixels is 2,067.6 long, and that of 1,463 is 2,069.0.
+            ((2000, 1462), true),
+            ((2000, 1463), false),
+        ] {
+            assert_eq!(shown_at(size, 6), expected, "{size:?}");
+        }
+        assert!(shown_at((2069, 1000), 7));
+        let default = |size| holds_every_coarse_stripe(ViewingCondition::Default, size, 6);
+        assert!(default((1137, 640)) && default((640, 1137)));
+        // The limit of 1 / 0.41 degrees is 25.6 mm at 600 mm, and 128 mm at 3 m.
+        let screen = |distance| {
+            let size = Screen::millimetres(480, 270);
+            let condition = ViewingCondition::stated(size, Length::millimetres(distance));
+            holds_every_coarse_stripe(condition.expect("a screen"), (1707, 960), 6)
+        };
+        assert!(!screen(600) && screen(3000));
     }
 
     /// A diagonal of a micrometre, which the command reads, gives a 16:9 screen whose short

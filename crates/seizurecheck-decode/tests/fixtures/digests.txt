@@ -391,6 +391,7 @@ refused  h264-columns-of-360x270-before-480x360.h264
 refused  h264-columns-of-480x270-before-640x540.h264
 d4f12aa06245b33ea41d32704df99e079ce97990cae98e996b9035d48024f0e4  h264-columns-shrink-partway.h264
 a77b974f9864dc824f8f880cc75bb89db35f21bb26446f01c508ecd0b3f823b2  h264-crop-full.h264
+5dcb2ef8269dfb7ee3436e41bb063cfd3b08093b2e5fd14cf0e91dc77fa8bd51  h264-crop-in-a-header-that-is-not-repeated.flv
 refused  h264-crop-old.h264
 refused  h264-crop-resent.h264
 refused  h264-field-and-frame-pictures-before-pictures-further-out-of-order-later-without-a-limit.h264
@@ -427,7 +428,9 @@ b0959353d4dc1ffe35cef04a28ca0cff432b48a376ba4e395a5671a70e76809d  h264-hlg-messa
 007041216ca79e57fd286fe1f736c2560eeacca48c43ec2d0e6bfcdd24a89286  h264-in-mxf-960-wide.mxf
 9487ec44abb28e3385fc0d14742c17936763bad9eaefe3730bf5fe23aabf5036  h264-interlaced-open-groups-cut-inside.ts
 refused  h264-interlaced-picture-grows-partway.h264
+refused  h264-interlaced-pictures-before-another-shape.h264
 refused  h264-interlaced-pictures-before-smaller-ones.h264
+71f977835fc252896babd31f7dd3bf2b977f17c39ff3bb5e831fe73b233b1dbd  h264-landscape-black.h264
 69a7e68af8e193e2ed99ede1e73ea55ad339b6c801b82d263eae2c60d8905c87  h264-long-gop-copied-from-mxf.mp4
 b82ddb5eeae72b6b5e6cc77df4afc12669f69d4060979f9a431194877ac12de1  h264-long-gop.mxf
 f20a112338b3c55df3546d1e52d5b0acfbcf6fb977bd29eb9cace28553a36d6f  h264-missing-frame.mkv
@@ -458,6 +461,12 @@ refused  h264-picture-16-places-late.h264
 refused  h264-pictures-further-out-of-order-than-stated.h264
 refused  h264-pixel-shape-changes-and-stays-in-smaller-pictures.h264
 refused  h264-pixel-shape-changes-before-smaller-pictures.h264
+6a89f830e4bd196fafce60168312e48ff1913076288f20010272b0835c42ffcf  h264-pixel-shape-in-a-header-that-is-not-repeated.flv
+e44a2675e340e53faf812879ab6bdc612d1ee80e06c20fda564657b7c7075bbd  h264-portrait-with-a-flash-in-its-block-of-7663-pixels.h264
+de70dccaba6a8e77673c7715452443864f750baaceca4d880dca851cb4533c12  h264-portrait-with-a-flash-in-its-block-of-7665-pixels.h264
+4031c7ea82095bbf1a769f5bc036b413097c10ce62de72ead5249a524925820c  h264-portrait-with-a-flash-in-its-block.h264
+6432235648a9a91a474511669e24e736295df629396f35969e1219a1824a2ee3  h264-portrait-with-a-flash-in-its-small-block.h264
+7aa2df61b7fef637f92e6bab696271fbe71fac87c807be091f777c5af124806c  h264-portrait-with-a-flash-in-its-top-part.h264
 5cbdbf5ec5fb837871e7f09ddbdf9f1988b0eaf58e5f92ff2f34b53e483065c9  h264-rotated-90-sar-4-3.mp4
 refused  h264-slanted-stripes-before-larger-pictures.h264
 6a16d123351532d46487b6ad42e8c7f6543cf1e25755bf569d4ba47dae769422  h264-starts-without-idr.h264
@@ -469,6 +478,7 @@ e5bb7fa6c1a69fc3f5e4d4aab84419a2023b6d6739d7e6b4047da2f474658cb0  h264-strobe-mi
 011cac41558f28b5863c5b05d36e9017ae46910c4737bc8461ace1e2d341679a  h264-strobe-pts-wrap.ts
 e5bb7fa6c1a69fc3f5e4d4aab84419a2023b6d6739d7e6b4047da2f474658cb0  h264-strobe-vui-30.ts
 2f136a2f50f1ac247414ee4ede53cc6da863ec895d98d24057a1cd33e30d5969  h264-transfer-message-twice.h264
+refused  h264-untagged-picture-changes-shape-from-hd.h264
 refused  h264-untagged-picture-grows-to-hd.h264
 bbda0f1ca0197e85328bfa1bfb7c51996a7a55ec00c1a6b356cdab33edc7fd6e  h264-unused-pps.h264
 9838882d7f8aaafe9f92f7a7a05188f6f2963c2e33ab915a21d8f552ae80ea19  h264-vfr.mkv
@@ -566,6 +576,7 @@ refused  mjpeg-icc-linear.avi
 refused  mjpeg-icc-part-missing-beside-one-in-the-track.mov
 refused  mjpeg-icc-part-missing.avi
 refused  mjpeg-larger-pictures-with-a-pixel-shape.mkv
+refused  mjpeg-pixel-shape-before-another-shape.mkv
 refused  mjpeg-pixel-shape-before-smaller-pictures.mkv
 refused  mjpeg-second-picture-not-shown.avi
 432d48f16f3926cbd5499355c3bf6b16dab1d153d8009478fb688675ab1fb366  mpeg1-at-24000-over-1001.m1v

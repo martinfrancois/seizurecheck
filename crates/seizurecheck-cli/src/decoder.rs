@@ -4,7 +4,7 @@
 
 use seizurecheck_core::frame::{FieldOrder, Timestamp};
 use seizurecheck_decode::{
-    DisplayMatrix, LeadingPictures, Notes, Options, PlayCount, VideoInfo, pixel_shape,
+    DisplayMatrix, LeadingPictures, Notes, Options, OtherShapes, PlayCount, VideoInfo, pixel_shape,
 };
 use seizurecheck_report::{Interpretation, LenientReading, NotCovered, NotCoveredId, Time};
 
@@ -67,7 +67,11 @@ pub fn interpretations(
     found.extend(left_out_before_the_first_random_access_picture(notes));
     found.extend(leading_pictures_left_out(info, notes));
     found.extend(dropped_pictures(info, notes));
-    found.extend(enlarged_frames(info, notes, clock));
+    found.extend(match options.other_shapes {
+        OtherShapes::Refused => enlarged_frames(info, notes, clock),
+        OtherShapes::Fitted => Some(fitted_shapes(info)),
+        OtherShapes::Stretched => Some(stretched_shapes(info)),
+    });
     if notes.transparent_frames > 0 {
         found.push(interpretation(
             "transparent-pixels-on-a-white-backdrop",
@@ -628,6 +632,43 @@ fn enlarged_frames(info: &VideoInfo, notes: &Notes, clock: Clock) -> Option<Inte
         ),
         "docs/adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md",
     ))
+}
+
+/// The record of the frames for a video whose shape changes.
+const SHAPES_RECORD: &str =
+    "docs/adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md";
+
+/// Pictures of several shapes for a rule set that looks at a window on the screen.
+fn fitted_shapes(info: &VideoInfo) -> Interpretation {
+    let (width, height) = info.shown_size();
+    interpretation(
+        "pictures-of-several-shapes-fitted-into-the-screen",
+        "pictures of several shapes fitted into the screen",
+        format!(
+            "The shape of the picture changes. By repeating whole columns and rows, each picture was \
+             made as large as a frame of {width} by {height} square pixels holds. The rest of the \
+             frame is black, as when a player fills the screen. The windows, sizes and places in this \
+             report are those in that frame."
+        ),
+        SHAPES_RECORD,
+    )
+}
+
+/// Pictures of several shapes for a rule set that limits a share of the picture, or on a web page that
+/// draws each at one size.
+fn stretched_shapes(info: &VideoInfo) -> Interpretation {
+    let (width, height) = info.shown_size();
+    interpretation(
+        "pictures-of-several-shapes-stretched",
+        "pictures of several shapes stretched to one frame",
+        format!(
+            "The shape of the picture changes. By repeating whole columns and rows, each picture was \
+             stretched to fill a frame of {width} by {height} square pixels, so that everything covers \
+             the same share of the frame as of its picture. The sizes, stripes and places in this report \
+             are those in that frame."
+        ),
+        SHAPES_RECORD,
+    )
 }
 
 /// An interpretation of the decoder, with the reading it applies in the few words that the
