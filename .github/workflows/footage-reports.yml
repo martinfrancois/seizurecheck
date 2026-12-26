@@ -1,4 +1,4 @@
-# Throwaway: the JSON reports of several states of the 1.0.0 line on the public footage.
+# Throwaway: the JSON reports of one commit and its parent on the three clips whose pixels are not square.
 name: Footage reports
 on:
   push:
@@ -6,83 +6,48 @@ on:
 permissions:
   contents: read
 jobs:
-  reports:
-    name: ${{ matrix.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: round-6, commit: f1575ac0f7a28f4d75e4cb31d57759de535edf8e }
+  pair:
     runs-on: ubuntu-26.04
-    timeout-minutes: 350
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check the footage and keep each report
+      - name: Check three clips with both states
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
-          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
-          COMMIT: ${{ matrix.commit }}
+          before: 3f66dbf91ed36b3c4973dab55f8fadb400b00f04^
+          after: 3f66dbf91ed36b3c4973dab55f8fadb400b00f04
         run: |
-          git checkout -q --detach "$COMMIT"
-          git log --oneline -1
-          mkdir -p "$SEIZURECHECK_FOOTAGE" reports && chmod 777 reports
-          cat > keep.sh <<'SH'
-          #!/usr/bin/env bash
-          name=$(basename "${!#}") previous=""
-          for argument in "$@"; do
-            case $previous in --from | --to | --screen | --distance) name+="_${previous#--}-${argument//[^a-zA-Z0-9]/-}" ;; esac
-            previous=$argument
-          done
-          "${CARGO_TARGET_DIR:-target}/release/seizurecheck" "$@" >"/work/reports/$name.json" 2>"/work/reports/$name.err"
-          code=$?
-          echo "exit $code" >>"/work/reports/$name.err"
-          cat "/work/reports/$name.json"
-          cat "/work/reports/$name.err" >&2
-          exit $code
-          SH
-          chmod 755 keep.sh
-          ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && cargo xtask real-footage --program /work/keep.sh' || echo "differs from the pins, or failed"
-          ls reports | wc -l
-          test "$(ls reports/*.json | wc -l)" -gt 20
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: reports-${{ matrix.name }}
-          path: reports
-          retention-days: 7
-  videos:
-    name: test videos
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Compare the reports of two states on every test video
-        env:
-          SEIZURECHECK_CONTAINER_ENGINE: docker
-          OLD: 4d4df7057e92afe1c89297b30d11065026400ea5
-          NEW: f1575ac0f7a28f4d75e4cb31d57759de535edf8e
-        run: |
-          mkdir -p programs && chmod 777 programs
-          for state in OLD NEW; do
+          mkdir -p clips programs out/reports-before out/reports-after
+          media=https://raw.githubusercontent.com/martinfrancois/pse-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips
+          curl -fsSL --retry 5 -o clips/dog-cart-1947-4x3.mpg "$media/dog-cart-1947-4x3.mpg"
+          curl -fsSL --retry 5 -o clips/iss-lab-interlaced-sd.mpg "$media/iss-lab-interlaced-sd.mpg"
+          curl -fsSL --retry 5 -o clips/DOD_100849516-720x406-800k.mp4 https://d34w7g4gy10iej.cloudfront.net/video/1306/DOD_100849516/DOD_100849516-720x406-800k.mp4
+          python3 - <<'PY'
+          import hashlib
+          for name, digest in {
+              "dog-cart-1947-4x3.mpg": "a1a503e5c662f346c6e0e42f9b7a8e63be6d1a55cff9760c010482f65e38e520",
+              "iss-lab-interlaced-sd.mpg": "9da202701f84b16f640c37f2a2627e5e743fe35823a8018d4e899fed58872ce6",
+              "DOD_100849516-720x406-800k.mp4": "bb68e6849d0d96dd8f83751450d7a8d763560a8727abf277460b3f7b8cd10659",
+          }.items():
+              assert hashlib.sha3_256(open(f"clips/{name}", "rb").read()).hexdigest() == digest, name
+          PY
+          chmod -R 777 programs out
+          for state in before after; do
             git checkout -q --detach "${!state}"
             git log --oneline -1
             ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/programs/'$state
+            for clip in clips/*; do
+              name=$(basename "$clip")
+              ci/run bash -c "/work/programs/$state /work/$clip --json - --no-html >/work/out/reports-$state/$name.json 2>/work/out/reports-$state/$name.err; echo exit \$?"
+            done
           done
-          cat > compare.sh <<'SH'
-          #!/usr/bin/env bash
-          name=$(basename "$1").$2
-          for state in OLD NEW; do
-            /work/programs/$state "$1" --json - --no-html --threads "$2" --memory 2GB >"/tmp/$name.$state" 2>&1
-            echo "exit $?" >>"/tmp/$name.$state"
-          done
-          if cmp -s "/tmp/$name.OLD" "/tmp/$name.NEW"; then echo "same $(tail -1 "/tmp/$name.NEW")"; else echo "DIFFERS $name"; diff "/tmp/$name.OLD" "/tmp/$name.NEW" | cut -c1-600 | head -6; fi
-          rm -f "/tmp/$name."*
-          SH
-          chmod 755 compare.sh
-          ci/run bash -c 'for threads in 1 4; do echo "== $threads threads"; find crates/seizurecheck-decode/tests/fixtures/media -type f | sort | xargs -P 4 -I{} /work/compare.sh {} $threads | sort | uniq -c; done'
+          ls -l out/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pair-930
+          path: out
+          retention-days: 7
