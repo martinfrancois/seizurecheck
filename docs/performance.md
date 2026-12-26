@@ -3021,6 +3021,50 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `strong_line_ub` O(1) zero-load ALU and keep `#3B` strictly pre-probe
     at `<= 600` candidate lines.
 
+* **Another quarter of the lines before the last one, and all lines at once where the half has many
+  candidates.**
+  * *Counted, not built:* On ten passages of a feature film (15,174 frames, all six rule sets, 631
+    core-seconds of stripe search) half of the lines wasn't enough in 5,292 of 26,097 searches. (a)
+    A tighter bound after another quarter of the lines settles 1,886 of these. (b) Whether to read
+    all lines at once was decided by the number of candidates in the half, before they are probed.
+  * *Outcome:* (a) saves at most 13.2 core-seconds (2.1%), before the cost of a third pass. 112 of
+    its 1,886 searches need no further line, only the tighter bound. (b) saves at most 5.6 (0.9%):
+    the best threshold catches 37% of the searches that need all lines, and 544 that don't.
+  * *Root cause:* (a) The searches it settles are the cheap ones, which need no map. (b) Busy frames
+    have many candidates whether they hold patterns or not.
+  * *Revisit criteria:* Only with a sign that tells the two kinds of frame apart before the half is
+    probed.
+
+* **The missing lines only through the tiles that are still open.**
+  * *Counted, not built:* Where half of the lines isn't enough, the search would read the others
+    only beside the tiles that can still change the result, and stop once a bound shows that the
+    area stays under the limit. Counted on the same ten passages. In 5,292 searches the other lines
+    and the map after them take 203 core-seconds. The bound was timed in a separate program at 1.7
+    ms for a 1080p frame, without drawing the bit planes it needs, so a real one costs more.
+  * *Outcome:* Without any cost, at most 43 core-seconds can be saved with whole lines, and 69 with
+    only the parts inside the tiles. The other searches need the exact area for the report, or don't
+    settle. The table shows what is left with the cost of the bound, by the width over which the
+    lines are read. A rule chooses how many tiles to open. It was fitted on nine passages and
+    applied to the tenth. The lower figure of a range reads parts of lines again where the rule
+    fails, the higher one doesn't. The count takes for granted that the bound can prove every area
+    that stays under the limit, so the figures are rather too high.
+
+    | Width | Bound | Core-seconds saved |
+    | --- | ---: | ---: |
+    | Only the tiles | 1.7 ms | 20 to 28 |
+    | Only the tiles | 2.2 ms | 13 to 21 |
+    | Twice the tiles | 1.7 ms | 9 to 12 |
+    | Twice the tiles | 2.2 ms | 6 to 7 |
+    | Three times the tiles | 1.7 ms | 2 at most, or a loss |
+    | Whole lines | 1.5 ms | 7 |
+    | Whole lines | 2 ms | 0 |
+
+  * *Root cause:* A chain usually can't be recognised inside one tile of 16 pixels, so the lines
+    have to be read beside it too, and the bound uses up much of what is saved. The width that is
+    needed was not measured. At twice the tiles less than 2% of the search is saved.
+  * *Revisit criteria:* If the bound takes well under 1 ms at 1080p, or if a measurement shows that
+    hardly more than the tiles themselves has to be read.
+
 * **Reordering `'bucket_probe_q` / `'bucket_all4` away from descending-edge-count-first.**
   * *Tried:* Replaced descending-edge-count buckets with 4 spatial-order buckets, cheap-first order,
     or 16-line band-averaged buckets.
@@ -3050,6 +3094,47 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 #### Compaction and detailed frame-map construction
 
+* **Keeping the places of the strong chains from the search for the drawing of the planes.**
+  * *Counted, not built:* The search finds a chain with enough pairs, a strong one, and the drawing
+    then looks for it again. On three cuts of a feature film (two of them busy, 196 core-seconds of
+    search) drawing the strong chains took 19.4 core-seconds:
+
+    | What was drawn | Core-seconds |
+    | --- | ---: |
+    | Lines whose strong chains the search had found | 2.2 |
+    | Lines that the search never read, because it stops once the area is over the limit | 5.1 |
+    | Lines of very full frames, where strong and weak chains are drawn in one pass | 10.4 |
+    | Everything else | 1.7 |
+
+  * *Outcome:* At most 2.2 core-seconds (1%) could be saved, before the cost of keeping the places.
+  * *Root cause:* Drawing costs most where the search stopped early or never ran.
+  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+
+* **Drawing the weak chains only in the tiles that stay.**
+  * *Tried:* The weak chains, those with too few pairs to be a pattern, only show whether a tile is
+    a checkerboard. They are drawn in every tile with stripes once all stripes together are over the
+    area limit. The trial (#1086) ran the tests of each tile on the strong chains first, and drew
+    the weak ones only where the tile stayed.
+  * *Outcome:* Reports the same on nine clips, and no gain shown. Two sampling profiles of each
+    program on passages of one minute of a feature film, 1080p with 6 threads: on a busy passage the
+    pattern search took 351 and 363 core-seconds before, 357 and 347 in the trial, on a calm one 46
+    and 39 before, 44 and 40 in the trial. Two profiles of the same program differ by more than the
+    means of the two programs do. In both pairs the tests of the tiles took about 7.5 core-seconds
+    more on the busy passage, and counting the fine pixels, which the program does today outside the
+    frames drawn in one pass, 3.9 less.
+  * *Root cause:* The trial tests a tile up to three times: before the weak chains, after them and
+    for the map. That uses up about what the drawing and the counting save.
+  * *Revisit criteria:* If the map can take over the first tests of a tile.
+
+* **The exact area only for the frames of a run that can be its largest.**
+  * *Counted, not built:* In a run of frames whose uncounted patterns are over the limit, the report
+    needs the largest area alone. On ten passages of a feature film (631 core-seconds of search) a
+    bound for the other frames could save at most 28.9 core-seconds.
+  * *Outcome:* About 15 (2.4%) are left after the lines that the search doesn't read today (9), the
+    frames that still need the exact area (4) and the bound itself (1 to 2).
+  * *Root cause:* Such a run needs all lines for its bound, and the search stops before that today.
+  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+
 * **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
   4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
   and `rm_q_covers_crit_for_clone`.**
@@ -3068,8 +3153,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     intersect ~70% of diagonals; splitting pays two edge passes, turns write-only weak fills into
     read-modify-write loops (`if target[p] < 32768`), and re-enables Stage-1 diagonal backfill.
   * *Revisit criteria:* Keep 1-pass `AllWithFineMask` fused across all 4 directions when
-    `single_pass_all == true`, keep `prune_weak_if_not_exceeds` strictly to O(1) `!exceeds(upper_fine)`,
-    and keep `probe_and_write_compact_chains_q <= 3 KiB`.
+    `single_pass_all == true`, and keep `probe_and_write_compact_chains_q <= 3 KiB`. Outside of these
+    frames the program does count with `count_tile_fine_pixels` before it draws the weak chains.
 
 * **Dirty-span/dirty-tile scatter-clearing, per-sample `cur_col / tile_side` tracking, and `w_len = 1`
   Boyer-Moore probing in `Chains::detailed`.**
