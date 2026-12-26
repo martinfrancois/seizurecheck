@@ -10,7 +10,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0560](0560-an-h264-field-picture-without-the-other-field-of-its-frame-is-refused.md): a
 field without the other field of its frame is refused wherever it stands, so no message about a missing
-reference waits for a second field.
+reference waits for a second field. Narrowed by
+[ADR 0610](0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): a stream that FFmpeg
+puts in another order where the order count starts again gets no verdict.
 
 ## Context and Problem Statement
 
@@ -248,15 +250,11 @@ Each thing left out is an interpretation of the verdict, with a count:
   picture that marks every earlier picture as unused starts the order count of H.264 again, so
   seizurecheck looks for that operation in the header of each slice that starts a reference picture
   while it counts. Pictures after such a first frame are shown after it, and a later picture with the
-  operation ends the count. FFmpeg can leave pictures out all the same. It does not expect the
-  operation when it puts the picture that has it in order, so it can drop one that states a lower
-  count than a picture before. It also counts on from the old count until the next reference picture,
-  and can then put the pictures in another order than the stream. In both cases seizurecheck states no
-  number, and also where the second field of a frame has the operation or the header cannot be read
-  that far. It cannot count them either where it does not read when a picture is shown, or where one
-  comes after a picture shown later than the start, which FFmpeg may leave out or show. In all these
-  cases the interpretation says that seizurecheck cannot tell how many pictures FFmpeg left out, if any,
-  and names both reasons for which FFmpeg does so.
+  operation ends the count. A stream that FFmpeg puts in another order there gets no verdict
+  ([ADR 0610](0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md)). seizurecheck
+  cannot count them where it does not read when a picture is shown, or where one comes after a picture
+  shown later than the start, which FFmpeg may leave out or show. In both cases the interpretation says
+  that seizurecheck cannot tell how many pictures FFmpeg left out, if any.
 
 Each says that a player may show pictures from what was left out.
 `docs/what-a-pass-does-not-cover.md` has a row.
@@ -345,8 +343,7 @@ picture from before the start, at a field without its other field and at a gap i
 a message about a first field whose second field does not come or is an IDR picture, also where the
 field left alone carries an operation that marks every picture unused, and other errors, which stay. `crates/seizurecheck-decode/src/h264.rs` tests that a picture shown before the
 first one after a later one is not counted, that two fields count as one picture, and what is said where
-the order count starts again at the first or a later frame, with a higher or a lower count than the
-pictures before, or in a field, and where FFmpeg counts on in another way.
+the order count starts again at the first or a later frame, or in a field.
 It finds the operation behind each field a slice header can have. The two fixtures
 `h264-order-count-starts-again-at-the-*-picture.h264` are not said to have pictures left out.
 `crates/seizurecheck-decode/src/ffi/log.rs` tests that the sink keeps the traces in order with the

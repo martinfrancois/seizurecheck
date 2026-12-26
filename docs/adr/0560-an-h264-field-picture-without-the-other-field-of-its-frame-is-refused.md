@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An H.264 field picture without the other field of its frame is refused
 
+Narrowed by [ADR 0610](0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): a field with the
+frame number 0 completes one with another number only where that one marks every earlier picture as unused,
+which seizurecheck now reads.
+
 ## Context and Problem Statement
 
 H.264 can code a frame as two field pictures. When one of them is lost, FFmpeg's decoder leaves the
@@ -44,7 +48,7 @@ number. Two more rules come from the standard:
 
 * It also completes that field when its own frame number is 0 and other pictures can depend on the first
   field. Such a first field can mark every earlier picture as unused and then counts as number 0 (ITU-T
-  H.264 7.4.3), and that mark lies deeper in the slice header than seizurecheck reads.
+  H.264 7.4.3), and that mark lies deeper in the slice header than seizurecheck read until ADR 0610.
 * An IDR field completes only another IDR field. The standard does not let an IDR picture be the second
   field at all. FFmpeg joins two IDR fields into a frame, so seizurecheck accepts them.
 
@@ -79,8 +83,8 @@ because a field left alone is refused before FFmpeg gets the picture after it.
     frame does that ADR 0085 lists.
   * The second field of a frame that others can depend on and the first field of a frame with the number 0,
     such as an IDR frame, leave two fields that look like a frame whose first field marks every earlier
-    picture as unused. FFmpeg sees two frames there and leaves both out. Refusing such pairs would refuse
-    whole streams that use the mark.
+    picture as unused. FFmpeg sees two frames there and leaves both out. Without reading the mark, refusing
+    such pairs would refuse whole streams that use it. ADR 0610 reads it and refuses the others.
 
 ### Confirmation
 

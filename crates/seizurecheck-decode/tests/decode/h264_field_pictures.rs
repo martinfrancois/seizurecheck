@@ -47,20 +47,67 @@ fn a_whole_stream_of_field_and_frame_pictures_decodes_to_its_levels() {
 }
 
 #[test]
+fn a_frame_whose_first_field_starts_the_order_count_again_decodes_to_its_levels() {
+    let name = "h264-order-count-starts-again-in-a-first-field";
+    let levels = stream(name).levels();
+    assert_eq!(levels.len(), 8);
+    assert_levels(name, &decoded(&format!("{name}.h264")).0, &levels);
+}
+
+#[test]
 fn a_field_without_the_other_field_of_its_frame_ends_the_decoding() {
     // Frame 4 has the number 3, the frames that no other depends on have the number of the next
     // frame, and frame 9 has the number 7. In the streams that lost a first field, the second one
-    // is left alone. The second field of frame 6 and the picture of frame 7 have one number.
+    // is left alone. The second field of frame 6 and the picture of frame 7 have one number. In the last
+    // two, FFmpeg leaves out a frame because the numbers of two fields that look like a pair differ.
     for (name, parity, number) in [
-        ("without-a-second-field.h264", "top", 3),
-        ("without-a-second-field.ts", "top", 3),
-        ("without-a-second-field.mp4", "top", 3),
-        ("without-a-first-field.h264", "bottom", 3),
-        ("without-a-second-field-nothing-depends-on.h264", "top", 5),
-        ("without-a-first-field-nothing-depends-on.h264", "bottom", 5),
-        ("without-the-last-field.h264", "top", 7),
+        (
+            "field-and-frame-pictures-without-a-second-field.h264",
+            "top",
+            3,
+        ),
+        (
+            "field-and-frame-pictures-without-a-second-field.ts",
+            "top",
+            3,
+        ),
+        (
+            "field-and-frame-pictures-without-a-second-field.mp4",
+            "top",
+            3,
+        ),
+        (
+            "field-and-frame-pictures-without-a-first-field.h264",
+            "bottom",
+            3,
+        ),
+        (
+            "field-and-frame-pictures-without-a-second-field-nothing-depends-on.h264",
+            "top",
+            5,
+        ),
+        (
+            "field-and-frame-pictures-without-a-first-field-nothing-depends-on.h264",
+            "bottom",
+            5,
+        ),
+        (
+            "field-and-frame-pictures-without-the-last-field.h264",
+            "top",
+            7,
+        ),
+        (
+            "field-pictures-two-fields-lost-around-number-0.h264",
+            "top",
+            15,
+        ),
+        (
+            "order-count-starts-again-in-a-first-field-and-the-second-keeps-its-number.h264",
+            "top",
+            2,
+        ),
     ] {
-        let (_, error) = error_of(&format!("damaged-h264-field-and-frame-pictures-{name}"));
+        let (_, error) = error_of(&format!("damaged-h264-{name}"));
         let DecodeError::Damaged { message, .. } = error else {
             panic!("{name} gives {error:?}");
         };

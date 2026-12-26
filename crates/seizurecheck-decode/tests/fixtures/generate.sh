@@ -2909,7 +2909,8 @@ ff "${start_inside_source[@]}" -frames:v 48 "${x264_groups[@]}" \
   -x264-params "$x264_groups_params:open-gop=1" -f mpegts "$media/h264-four-open-groups.ts"
 start_inside "$media/h264-four-open-groups.ts" 33 h264-four-open-groups-cut-at-frame-36.ts
 # Streams coded as field pictures that start at a recovery point with a low frame number too,
-# streams of field and frame pictures that start at an IDR picture, and copies that lost one field.
+# streams of field and frame pictures that start at an IDR picture, and copies that lost one field or two.
+# Also streams of whole frames whose order counts x264 does not write.
 # x264 writes no field pictures, so examples/fixture_sources.rs writes them bit by bit:
 # tests/support/h264_field_pictures.rs. Two of the streams of both kinds of picture go into
 # containers too, with a packet for each picture.
@@ -2917,6 +2918,13 @@ while read -r name; do
   log "$name.h264"
   cp "$sources/field-pictures/$name.h264" "$media/"
 done <"$sources/field-pictures/h264-names.txt"
+# Two sequences, of which only the second has pictures out of order.
+for second in later later-without-a-limit; do
+  name="h264-field-and-frame-pictures-before-pictures-further-out-of-order-$second"
+  log "$name.h264"
+  cat "$media/h264-field-and-frame-pictures.h264" \
+    "$media/h264-pictures-further-out-of-order-$second.h264" >"$media/$name.h264"
+done
 for name in h264-field-and-frame-pictures \
   damaged-h264-field-and-frame-pictures-without-a-second-field; do
   for container in ts mp4; do
