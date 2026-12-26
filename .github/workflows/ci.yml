@@ -8,18 +8,22 @@ permissions:
 
 jobs:
   clips:
-    name: Clips ${{ matrix.seeds }}
+    name: Clips ${{ matrix.seeds }} turns ${{ matrix.turns }}
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        seeds: ["1..41", "1000..1040", "1040..1080", "1080..1120", "1120..1160", "1160..1200"]
+        seeds: ["1..41", "1000..1050", "1050..1100", "1100..1150", "1150..1200"]
+        turns: ["yes"]
+        include:
+          - {seeds: "1..41", turns: "no"}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       SEIZURECHECK_CONTAINER_TARGET: core-checks
       SEIZURECHECK_SEEDS: ${{ matrix.seeds }}
       SEIZURECHECK_TEST_MEMORY_MB: "3600"
+      ZZ_TURNS: ${{ matrix.turns }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,5 +33,6 @@ jobs:
           ci/run cargo test --release -p seizurecheck-core --test agreement -- --ignored --nocapture --test-threads 1 many_rested > out.txt 2>&1
           code=$?
           grep -o "ZZ SETTLED [a-z]*" out.txt | sort | uniq -c
+          awk '/ZZ SETTLED true/{t++} /ZZ SETTLED false/{f++} /^CLIP/{print $2, $3, "accepted " t+0 " refused " f+0, $0; t=0; f=0}' out.txt
           grep "^CLIP\|DIFFERS\|clips fail\|test result\|^error" out.txt
           exit $code

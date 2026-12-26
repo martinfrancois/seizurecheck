@@ -32,6 +32,9 @@ fn check(seeds: std::ops::Range<u64>, workers: usize, clip: impl Fn(u64) -> Clip
                         break;
                     }
                     let clip = clip(seed);
+                    if std::env::var("ZZ_TURNS").is_ok_and(|turns| (turns == "yes") != clip.name.contains("Turns")) {
+                        continue;
+                    }
                     let compared = ways::compare(&clip.frames, &clip.ranges);
                     let kind = clip.name.split("how: ").nth(1).unwrap_or("").split(['(', ',', ' ']).next();
                     println!("CLIP {seed} {kind:?} {:?} differences {}", compared.fails, compared.differences.len());
@@ -223,7 +226,7 @@ fn every_way_gives_the_same_results_on_many_stripes() {
 #[test]
 #[ignore = "the rested stripes on many more clips, for a change to where patterns are read again"]
 fn every_way_gives_the_same_results_on_many_rested_stripes() {
-    check(many_seeds(), 6, stripes::rested);
+    check(many_seeds(), if std::env::var("ZZ_TURNS").is_ok_and(|turns| turns == "yes") { 1 } else { 6 }, stripes::rested);
 }
 
 fn many_seeds() -> std::ops::Range<u64> {

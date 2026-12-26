@@ -243,8 +243,6 @@ impl Rested {
                 (Rest::Sweep { cell, band, before }, false)
             }
         };
-        // After turns, the stripes beside grow large enough to fail by themselves.
-        let least = if matches!(how, Rest::Turns(_)) { 27 } else { 9 };
         Self {
             size: (480, 45),
             rate,
@@ -252,7 +250,7 @@ impl Rested {
             bar: 5 + random.below(5),
             slow: 1 + random.below(3),
             alone: 270 + random.below(40),
-            shares: [18 + random.below(7), least + random.below(8)],
+            shares: [18 + random.below(7), 9 + random.below(8)],
             moving: 20 + random.below(rate),
             rest: 400 + random.below(rate),
             how,
@@ -325,8 +323,7 @@ impl Rested {
                     if turn == away || turn == 2 * away + 1 {
                         parts.clear();
                     } else if turn < away {
-                        // Small, so that only the end of the clip needs the detailed reading.
-                        parts = vec![(own, beside.min(12), far)];
+                        parts = vec![(own, beside, far)];
                     }
                 }
                 Rest::Plain | Rest::Swap(_) | Rest::Turns(_) => {}
@@ -334,7 +331,11 @@ impl Rested {
             show(&parts, band);
         }
         for index in 1..=self.last {
-            let moved = index / self.slow;
+            // After turns, no earlier move counts, so the stripes move there and back.
+            let moved = match self.how {
+                Rest::Turns(_) => index.min(self.last - index) / self.slow,
+                _ => index / self.slow,
+            };
             let shift = if self.returns { at - moved } else { at + moved };
             let mut parts = vec![(0, own, shift)];
             if index > self.later {

@@ -101,6 +101,7 @@ exec "$engine" run --rm ${terminal[@]+"${terminal[@]}"} ${broadcasts[@]+"${broad
   --volume seizurecheck-ci-cargo:/var/cache/seizurecheck/cargo \
   --volume "$target_volume:/var/cache/seizurecheck/target" \
   --env CARGO_BUILD_JOBS \
+  --env ZZ_TURNS \
   --env SOURCE_DATE_EPOCH \
   --env SEIZURECHECK_TEST_MEMORY_MB \
   --env SEIZURECHECK_SEEDS \
