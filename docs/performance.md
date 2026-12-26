@@ -2432,14 +2432,16 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
     keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
     core-seconds.
-  * *Measured outcome:* On four other passages, the rules on the whole frame need the cells on 0.2% to 1%
-    of the frames of the two calm ones, and on up to 15% of the frames of the others. Two counts are read
-    by rules that measure in a window. One needs the cells on 81% to 100% of the frames of all four, the
-    other on 2% and 5% of the calm frames and on over 90% of the others. The saving was estimated, not
-    measured, at under 0.5% of the processor time.
-  * *Root cause:* Only the exact total of the changed pixels shows that a frame does not need the cells,
-    and that total is most of the work. A limit that costs almost nothing, 64 pixels for each word with a
-    change, still lets 54% to 100% of the frames through for the count where it helps least.
+  * *Measured outcome:* On four other, shorter passages (502 to 818 frames), the rules on the whole frame
+    need the cells on 0.2% to 1% of the frames of the two calm ones, and on up to 15% of the frames of the
+    others. Two counts are read by rules that measure in a window. One needs the cells on 81% to 100% of
+    the frames of all four, the other on 2% and 5% of the calm frames and on over 90% of the others. The
+    saving was estimated, not measured, at under 0.5% of the processor time.
+  * *Root cause:* Only the exact total of the changed pixels shows that a frame does not need the cells.
+    Getting that total is most of the work of the function that fills the cells from the changed words
+    (about 9.4 of the 27.7 core-seconds). A limit that costs almost nothing, 64 pixels for each word with
+    a change, still lets 54% to 100% of the frames through for one of the counts of the whole frame. It
+    was not counted fully for all of them.
   * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
     rules ask for on most frames.
 
