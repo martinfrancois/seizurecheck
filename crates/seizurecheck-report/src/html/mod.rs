@@ -199,7 +199,7 @@ impl StillImage {
         let mut encoder = png::Encoder::new(&mut *png, self.width.get(), self.height.get());
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
-        // Camera pictures hardly get smaller at a slower level, see
+        // Without this a camera picture takes 25 times as long, see
         // `docs/adr/0670-the-still-frames-are-compressed-at-the-fast-level.md`.
         encoder.set_compression(png::Compression::Fast);
         // A plain PNG has one frame; the encoder writes an animation only when asked to.
@@ -1605,7 +1605,7 @@ mod tests {
     /// as long on a camera picture. The header of the compressed data names the kind of
     /// compression, 0 for the fastest (RFC 1950, section 2.2, FLEVEL).
     #[test]
-    fn a_still_frame_is_compressed_the_fastest_way_and_keeps_every_pixel() {
+    fn a_still_frame_is_compressed_at_the_fast_level_and_keeps_every_pixel() {
         let (width, height) = (320_u32, 180_u32);
         let rgb: Vec<u8> = (0..height)
             .flat_map(|y| (0..width).map(move |x| (x, y)))
@@ -1629,6 +1629,15 @@ mod tests {
             .expect("a PNG file has image data")
             + 4;
         assert_eq!(file[data + 1] >> 6, 0, "the kind of compression");
+        // The fastest level says the same of itself, and makes larger files.
+        let mut fastest = Vec::new();
+        let mut encoder = png::Encoder::new(&mut fastest, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_compression(png::Compression::Fastest);
+        let mut writer = encoder.write_header().expect("a header");
+        writer.write_image_data(&image.rgb).expect("the picture");
+        drop(writer);
+        assert!(file.len() < fastest.len(), "smaller than the fastest level");
 
         let mut reader = png::Decoder::new(std::io::Cursor::new(&file))
             .read_info()

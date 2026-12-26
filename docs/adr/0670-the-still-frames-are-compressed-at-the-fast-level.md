@@ -12,9 +12,10 @@ informed: [martinfrancois]
 
 The HTML report holds the first and the last frame of each failure as PNG images
 ([ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md)). A film can have thousands of
-failures: the report of *Dominion* with all six rule sets has 5.51 GB, about 4.1 GB of it before
-Base64. The images were written at the default level of the `png` crate, which takes about a tenth
-of a second for one picture of a 1080p video. How much time should the size of the images cost?
+failures: the 5.51 GB report of *Dominion* with all six rule sets shows 4,717 different pictures,
+2.9 GB as PNG files, and many of them under several rule sets. The images were written at the default
+level of the `png` crate, which takes about a tenth of a second for one picture of a 1080p video. How
+much time should the size of the images cost?
 ([Encoding the still frames takes 25 times longer than it needs](https://github.com/martinfrancois/seizurecheck/issues/1056))
 
 ## Decision Drivers
@@ -34,12 +35,14 @@ of a second for one picture of a 1080p video. How much time should the size of t
 ## Decision Outcome
 
 Chosen option: "The fast level", because it takes about a twenty-fifth of the time on camera
-pictures and makes the images of two passages of a film 5 and 11% larger. The two together weigh far more
-for the time of a check than for the size of its report.
+pictures and makes the images of two passages of a film 5 and 11% larger. The time saved matters
+more than the larger report.
 
 ### Consequences
 
-* Good, because encoding is no longer a noticeable part of a check.
+* Good, because the film above needs an estimated 400 to 600 s less processor time, out of 22,289 s
+  for a check with all six rule sets. The film was not measured, and threads beside the analysis do
+  this work, so the check does not become shorter by as much.
 * Bad, because the report of a film grows by some hundred megabytes, and so does the file in which
   its pictures wait.
 * Bad, because flat pictures grow more: a page of small text to twice the size, colour bars to more
@@ -49,9 +52,9 @@ for the time of a check than for the size of its report.
 
 ### Confirmation
 
-`a_still_frame_is_compressed_the_fastest_way_and_keeps_every_pixel` in
-`crates/seizurecheck-report/src/html/mod.rs` reads the kind of compression from the PNG file and
-compares the pixels.
+`a_still_frame_is_compressed_at_the_fast_level_and_keeps_every_pixel` in
+`crates/seizurecheck-report/src/html/mod.rs` reads the kind of compression from the PNG file,
+compares its size with the fastest level and its pixels with the picture.
 
 ## Pros and Cons of the Options
 
@@ -75,7 +78,7 @@ that looks for runs of zeros only. The `png` crate already depends on it.
 
 `png::Compression::Fastest`: `fdeflate` as well, with one fixed filter.
 
-* Good, because it saves another millisecond for each picture.
+* Good, because it saves up to another millisecond for each picture.
 * Bad, because the same images become 30 and 31% larger than at the default level.
 
 ### Levels 1 to 3 of the default method
