@@ -2402,6 +2402,35 @@ future work does not repeat dead ends unless the listed assumptions change.
     `78.1%` for ITU-R/NHK, and `95.2%` for WCAG, leaving no sparse regime to defer.
   * *Revisit criteria:* Only if a non-default mode ever omits non-failing `transition_counts`.
 
+* **One shared table of places for the flash maps, and one shared read of the starts.**
+  * *Tried:* On top of [#1079](https://github.com/martinfrancois/seizurecheck/pull/1079), looked up the
+    place of a block on the map in a table, and read the starts once for all maps that share a counter
+    ([#1082](https://github.com/martinfrancois/seizurecheck/issues/1082)).
+  * *Measured outcome:* The same processor time on two passages of a feature film in HD, 818 and 542
+    frames with all six rule sets: 99.9% and 100.5%, medians of six pairs on 8 reserved processors.
+    Single pairs lay between 88.6% and 112.1%. Callgrind counted 0.30 thousand million instructions for
+    the maps, against 0.29 before.
+  * *Root cause:* The estimate came from timing that step alone. In the whole program the step is too
+    small for the difference to show.
+  * *Revisit criteria:* Only if the maps come to more than 1% of the instructions of a whole run.
+
+* **A function of its own for the loop that joins three colour planes into pixels.**
+  * *Tried:* Moved the loop `dst[i] = [now_r[i], now_g[i], now_b[i]]`, which keeps the last frames of a
+    batch, out of the large closure around it.
+  * *Measured outcome:* 100.4% and 100.3% of the processor time on the same two passages.
+  * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
+
+* **Skipping the cells of moving flashes on frames that cannot need them.**
+  * *Examined, not built:* The search for flashes that move keeps counts per cell. On ten one-minute
+    passages of a feature film in HD it took 27.7 of 1,758.6 core-seconds. The rules on the whole frame
+    read the cells on 0.2% to 1% of the frames of calm passages and on up to 15% of the frames of others.
+  * *Why not:* Deciding that a frame does not need them takes the exact total of the changed pixels,
+    which is most of the work. A limit that costs nothing, 64 pixels for each word with a change, lets
+    54% to 100% of the frames through at the most frequent stage. The estimated saving was under 0.5% of
+    the processor time.
+  * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
+    rules ask for on most frames.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
@@ -2864,6 +2893,26 @@ future work does not repeat dead ends unless the listed assumptions change.
     `bands.join` / fine-grained tasks degrades critical-path wall time.
   * *Revisit criteria:* Keep `wf || tg` parallel inside `p1b`, keep `RED_P1B_PAR_THRESHOLD = 65_536`
     with coarse `run`/`run_scratch`, and do not add extra nested `bands.join` layers inside `p1b`.
+
+* **Keeping a pattern search out of an unfinished share of a batch.**
+  * *Tried:* A thread that waits for the rest of a batch can pick up a pattern search of about 43 ms, and
+    the batch then waits for that thread. In the trial each thread counted the shares it was in. It put
+    a search aside that it came across inside a share, and the first thread outside any share took it
+    ([#1088](https://github.com/martinfrancois/seizurecheck/issues/1088)).
+  * *Measured outcome:* 35.31 s against 35.64 s (-0.9%) for the first pass of three one-minute passages
+    of a feature film in HD, all six rule sets, both reports, 24 threads, in a glibc build (the released
+    Linux program uses musl). The three rounds of each program overlap: 35.27, 35.96 and 35.71 s before,
+    35.74, 35.13 and 35.06 s after. Processor time rose from 690 to 694 s. The idle time of all
+    threads fell from 165.2 to 153.5 s, and the two causes aimed at from 31.8 to 26.9 s. That is 15% of
+    what they could have brought at most. The limit for going on was a third.
+  * *Root cause:* The estimate rested on the calls found on the stack below a search. Such entries can be
+    left over from earlier calls, and the changed program shows them as often as before. Under a power
+    limit a thread that gets busy is also worth less than its share of the threads, because the clock of
+    the others can fall. It is still worth something. See the paragraph on the clock in
+    [Reproducing the full Dominion measurements](#reproducing-the-full-dominion-measurements).
+  * *Revisit criteria:* A count inside the program, not from the stack, that shows how long a batch waits
+    for a search. Compare the elapsed time and the instructions. Core-seconds also rise when the clock
+    falls.
 
 ### Batching, memory and cache architecture
 
