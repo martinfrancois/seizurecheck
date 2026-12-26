@@ -507,7 +507,9 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
   took about 40 s together here, 0.47 GB/s. By calculation, a file of 55.4 GB adds about 100 s
   before the analysis, and up to 100 s more at the end, where the second one runs beside the writing of the
   reports. The hour under Ofcom would then take about 17 to 18 minutes with version 0.7.0.
-  [Issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009) is about this time.
+  Since then most files wait less
+  ([the fingerprint beside the analysis](#the-fingerprint-beside-the-analysis)), but not one of this size on
+  a machine with less than 110 GB of free memory.
 * From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
   read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
 
@@ -515,6 +517,27 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 the fast paths of the analysis
 ([#984](https://github.com/martinfrancois/seizurecheck/issues/984),
 [#985](https://github.com/martinfrancois/seizurecheck/issues/985)).
+
+### The fingerprint beside the analysis
+
+Since [issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009) the program hashes the
+blocks of the file on several threads before the analysis, takes the fingerprint of the whole file beside
+it, and hashes the blocks again at the end
+([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
+
+@TABLE@
+
+**The first reading alone** on the runners of GitHub, for a file of 1.5 GB, in seconds. The order of before is
+one fingerprint of the whole file. "From disk" means after the system had dropped its copy of the file:
+
+| Runner | Before, in memory | Blocks, in memory | Before, from disk | Blocks, from disk |
+| --- | ---: | ---: | ---: | ---: |
+| Linux ARM64, 4 threads | 3.19 | 0.82 | 3.90 | 3.53 |
+| macOS ARM64, 3 threads | 2.81 to 3.24 | 1.02 to 1.28 | 3.89 and 4.43 | 2.08 and 2.21 |
+| Windows x86-64, 4 threads | 2.77 | 1.14 to 1.29 | not measured | not measured |
+
+The reading beside the analysis hashes everything twice, the whole file and its blocks, on two threads. It
+took 1 to 15% longer than one fingerprint.
 
 ### Checks on the packed implementation
 
@@ -2158,7 +2181,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     re-engineered only where startup contract allows).
   * *Root cause:* Violated ADR 0107's guarantee that the input digest is verified synchronously
     before decoding begins.
-  * *Revisit criteria:* Only via an ADR updating the startup digest contract.
+  * *Revisit criteria:* Done since #1009 in another way: the blocks of the file are still hashed before
+    decoding begins, and only the fingerprint of the whole file is taken beside it
+    ([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
 
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto

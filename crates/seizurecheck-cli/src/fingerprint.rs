@@ -1,8 +1,8 @@
 //! The fingerprint of the input file, and the proof that the analysis read the bytes it names.
 //!
 //! Every byte is hashed before the analysis starts and once more after the last reading. Where the
-//! file fits into the memory, the first hashing takes each block on its own, on several threads, and
-//! the fingerprint of the whole file is taken beside the analysis. Why:
+//! file fits into the memory, the first hashing takes each block on its own, on several threads,
+//! and the fingerprint of the whole file is taken beside the analysis. Why:
 //! `docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md`.
 
 use std::fs::File;
@@ -40,7 +40,8 @@ struct Blocks {
 #[derive(Debug, Clone)]
 enum Before {
     Whole(u64, Sha3Digest),
-    Blocks(Arc<Blocks>),
+    /// The fingerprint of the whole file follows beside the analysis.
+    Blocks(Arc<Blocks>, Arc<Beside>),
 }
 
 /// The fingerprint of the whole file, taken beside the analysis.
@@ -109,8 +110,6 @@ impl Drop for Beside {
 pub(super) struct Input {
     name: String,
     before: Before,
-    /// `None` where [`Before::Whole`] has the fingerprint.
-    beside: Option<Beside>,
     threads: NonZeroUsize,
 }
 
@@ -126,18 +125,17 @@ impl Input {
         let size = file.metadata().map_or(0, |metadata| metadata.len());
         let never = AtomicBool::new(false);
         let failed = |reason: String| NoVerdict::unfinished(path, reason);
-        let (before, beside) = if in_blocks(size, threads, available) {
+        let before = if in_blocks(size, threads, available) {
             let blocks = Arc::new(blocks(&file, threads, &never, |_| ()).map_err(failed)?);
             let beside = Beside::start(file, &blocks);
-            (Before::Blocks(blocks), Some(beside))
+            Before::Blocks(blocks, Arc::new(beside))
         } else {
             let (size, digest) = whole(&file, &never).map_err(failed)?;
-            (Before::Whole(size, digest), None)
+            Before::Whole(size, digest)
         };
         Ok(Self {
             name,
             before,
-            beside,
             threads,
         })
     }
@@ -145,8 +143,9 @@ impl Input {
     /// The name, the size and the fingerprint for the report. Waits for the fingerprint, and gives
     /// no verdict when it was taken of other bytes than the ones hashed before the analysis.
     pub(super) fn reported(&self, path: &Path) -> Result<InputFile, NoVerdict> {
-        let (size_bytes, sha3_256) = match (&self.before, &self.beside) {
-            (Before::Blocks(blocks), Some(beside)) => {
+        let (size_bytes, sha3_256) = match &self.before {
+            Before::Whole(size, digest) => (*size, *digest),
+            Before::Blocks(blocks, beside) => {
                 let taken = beside
                     .taken
                     .get_or_init(|| beside.join().unwrap_or_else(|| Err(CHANGED.to_owned())));
@@ -155,8 +154,6 @@ impl Input {
                     .map_err(|reason| NoVerdict::unfinished(path, reason))?;
                 (blocks.size, digest)
             }
-            (Before::Whole(size, digest), _) => (*size, *digest),
-            (Before::Blocks(_), None) => unreachable!("blocks have a fingerprint beside them"),
         };
         Ok(InputFile {
             name: self.name.clone(),
@@ -185,7 +182,7 @@ fn look_again(
     let (_, file) = open_input_file(path)?;
     let same = match before {
         Before::Whole(size, digest) => whole(&file, cancel).map(|again| again == (*size, *digest)),
-        Before::Blocks(before) => {
+        Before::Blocks(before, _) => {
             blocks(&file, threads, cancel, |_| ()).map(|again| again == **before)
         }
     };
@@ -439,11 +436,11 @@ mod tests {
 
     /// The input at `path` whose blocks were `before`, with its fingerprint taken now.
     fn input(path: &Path, before: Blocks) -> Input {
-        let blocks = Arc::new(before);
+        let before = Arc::new(before);
+        let beside = Arc::new(Beside::start(open(path), &before));
         Input {
             name: "video".to_owned(),
-            beside: Some(Beside::start(open(path), &blocks)),
-            before: Before::Blocks(blocks),
+            before: Before::Blocks(before, beside),
             threads: THREADS,
         }
     }
@@ -496,7 +493,8 @@ mod tests {
         let path = written("the_fingerprint_is_that_of_the_whole_file", &bytes);
         for available in [None, Some(u64::MAX)] {
             let input = Input::read(&path, THREADS, available).expect("read");
-            assert_eq!(input.beside.is_some(), available.is_some());
+            let in_blocks = matches!(input.before, Before::Blocks(..));
+            assert_eq!(in_blocks, available.is_some());
             let expected = InputFile {
                 name: "video".to_owned(),
                 size_bytes: bytes.len() as u64,
