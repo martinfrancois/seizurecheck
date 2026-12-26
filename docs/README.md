@@ -403,7 +403,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   the report names flashes on an object that moves across the picture, and on interlaced files
   flashes between the two fields, as not checked, narrowed by ADR 0362, ADR 0364, ADR 0463,
   ADR 0465 and ADR 0630
-- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425, ADR 0426, ADR 0622, ADR 0623 and ADR 0624
+- [ADR 0264](adr/0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md): explicit spatial-bob-repeat retains source field identity and exact timing, narrowed by ADR 0364, ADR 0368, ADR 0414, ADR 0425, ADR 0426, ADR 0622, ADR 0623, ADR 0624 and ADR 0626
 - [ADR 0426](adr/0426-mpeg-program-streams-time-pictures-in-display-order.md): the MPEG-2 sequence and packet
   times give the fields of a program stream their times in display order
 - [ADR 0364](adr/0364-an-interlaced-file-is-measured-as-frames-and-as-fields.md): an interlaced
@@ -412,12 +412,15 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
   and a file it refuses names the condition it does not meet, narrowed by ADR 0428, ADR 0414,
-  ADR 0623, ADR 0624 and ADR 0630
+  ADR 0623, ADR 0624, ADR 0626 and ADR 0630
 - [ADR 0623](adr/0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): Motion JPEG that codes
   each field as a picture is interlaced, and the field coded first is the first in time
 - [ADR 0624](adr/0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md):
   uncompressed Avid video that stores one field after the other is interlaced, and the field stored first is the
   first in time
+- [ADR 0626](adr/0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md): a picture that says
+  that it holds two fields is interlaced where FFmpeg does not mark it, and only Canopus HQ, HQA and HQX, which
+  state the order, have their fields measured
 - [ADR 0428](adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): when a MOV, MP4 or MXF
   track states the other field order than the one measured, the report names flashes shown in
   that order as not checked, narrowed by ADR 0630

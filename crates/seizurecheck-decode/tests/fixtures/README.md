@@ -1248,6 +1248,15 @@ the `AVUI` file say which rows the first field fills. `avui-of-whole-pictures.mo
 that says that each picture is whole. The generator puts the box with the field order of the MOV files to where FFmpeg
 reads it.
 
+Eight files hold pictures that say in their own header whether they hold two fields, in codecs whose decoders do not
+mark the frame. `canopus-hq-field-strobe-tff.avi` and `canopus-hq-field-strobe-bff.mov` have light top rows and dark
+bottom rows in 25 equal frames, and state either field as the first. `canopus-hq-of-whole-pictures.avi` has the same rows
+and states whole pictures. The two fields of `speedhq-two-fields.avi` and `magicyuv-two-fields.avi` are light and dark
+too, and their pictures state no order. `aic-two-fields.mov`, `aic-two-fields-with-an-order.mov`, whose track states the
+top field as the first, and `aic-of-whole-pictures.mov` are grey. FFmpeg has no encoder for Canopus HQ and
+Apple Intermediate Codec, so the generator writes these pictures bit by bit. The other two come from FFmpeg's encoders
+of whole pictures and get their fields from the generator.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to

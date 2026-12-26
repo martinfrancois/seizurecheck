@@ -1223,6 +1223,7 @@ impl VideoFile {
         self.notes.transparent_frames += u64::from(transparent);
         self.notes.frames_with_other_field_order +=
             u64::from(field_order(facts) != self.info.format.field_order);
+        self.notes.field_order_unstated |= facts.field_order_unstated;
         self.pass_frames += 1;
         let decoder_time_base = self
             .source
