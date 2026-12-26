@@ -32,6 +32,12 @@
 //!   `1..=max_uncertified` running ONLY `OfcomTable` `RedShare8` (`share_single_with_tables_soa`)
 //!   and `Cohorts::advance_sparse_bands` and merges exact `(count, area, merged)` into affected
 //!   rule states.
+//!
+//! The levels hold for both readings of the red share that
+//! `docs/adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md` counts. Levels 0
+//! to 1 bound every sequence of red transitions that alternate. Theorem 1 of Level 1.5 keeps every
+//! colour that can be the highest or lowest share since a transition, so it has the origins of both.
+//! The exact steps of Level 1.5 and Level 2 follow both.
 
 use std::collections::VecDeque;
 use std::sync::{
@@ -40,7 +46,7 @@ use std::sync::{
 };
 
 use super::counting::Arrival;
-use super::red_cohorts::{self, Cohorts, SparseRedEvent};
+use super::red_cohorts::{self, Cohorts, Part, SparseRedEvent, add_differences, pixel_number};
 use super::result::{CountKind, Failure, FrameTime, LenientOutcome, Limit};
 use super::rule_state::{RuleState, frame_pixels};
 use super::spans::{Counts, Found, Gate, OverTheLimit, Spans};
@@ -55,7 +61,10 @@ use crate::flash::admission::{FrameSize, Scratch as AdmissionScratch, solid_bloc
 use crate::flash::clock::FrameNumber;
 use crate::flash::counting::tally::CountFound;
 use crate::flash::detection::Direction;
-use crate::flash::red::{self, BeyondCache, Excursion, ShareExtrema, SharePairTables, ShareStates};
+use crate::flash::red::{
+    self, BeyondCache, BothReadings, Broken, Difference, RedChange, RedShares, Sample8,
+    ShareExtrema, SharePairTables, ShareStates, UnbrokenFrame,
+};
 use crate::flash::window::{COARSE_TILE, CoarseTiles, Integral};
 use crate::frame::{Frame, Pixels, Timestamp};
 use crate::photometry::{Photometer, PhotometricModel, RedTest};
@@ -5239,6 +5248,8 @@ struct L15ChunkOut {
     /// Exact `SparseRedEvent`s per `d_off in 1..=span` (populated when `any_uncertain == false`),
     /// sorted by ascending `pixel`.
     exact_events: Vec<Vec<SparseRedEvent>>,
+    /// Where the unbroken reading of the red share differs from `exact_events`.
+    exact_differences: Vec<Vec<Difference>>,
     /// `true` iff any simulated pixel had an uncertain (`state_known == false`) transition/event
     /// on `(w_from..=T]`, disqualifying Stage 1.5B exact local settlement.
     any_uncertain: bool,
@@ -5501,6 +5512,7 @@ fn run_level15_check_with(
             } else {
                 Vec::new()
             };
+            let mut exact_differences = vec![Vec::new(); exact_events.len()];
             let mut any_uncertain = false;
             let mut deep_reads = 0_u64;
             #[cfg(test)]
@@ -5657,6 +5669,9 @@ fn run_level15_check_with(
 
                     // Theorem 1: Sound monotone-stack superset over `[w_from..=T]`, switching
                     // immediately to exact `ShareExtrema` if zero-light is hit in `[w_from..=T]`.
+                    // It covers the unbroken reading as well: that one also measures from the highest
+                    // or lowest share since the last transition alone, and an origin that the first
+                    // colour far enough from it did not use was not that extreme and never is.
                     // Pushes `prev_rgb` only when the colour changes, so every changed frame is decoded
                     // once (zero lookahead reads). Like `ShareExtrema`, it dates an origin by the last
                     // frame that showed the colour. Areas that turn together can have held their
@@ -5765,54 +5780,94 @@ fn run_level15_check_with(
                         }
                     }
 
-                    // From an exact state on every change is walked as `ShareExtrema` dates it.
-                    if let Some((start_idx, mut st)) = exact_start {
+                    // From an exact state on every change is walked under both readings of the red
+                    // share, which start alike there: each theorem gives the colour of highest or
+                    // lowest share since the last transition, and that is all the unbroken one
+                    // keeps. A chain through the transitions of both is as long as the longer of
+                    // the two at least.
+                    if let Some((start_idx, state)) = exact_start {
+                        let mut both = BothReadings::from(state);
                         let mut prev_rgb = sources_ref[start_idx].rgb8(i, row, col);
                         for idx in (start_idx + 1)..=t_off {
                             if sources_ref[idx].raw_eq(sources_ref[idx - 1], i, row, col) {
                                 continue;
                             }
                             let cur_rgb = sources_ref[idx].rgb8(i, row, col);
-                            if cur_rgb != prev_rgb {
-                                let cur_num = oldest_num + idx as u32;
-                                let now_red = if idx >= w_off {
-                                    ring_win_red_ref[idx - w_off]
-                                        .is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0)
-                                } else {
-                                    is_sat_red_rgb8(cur_rgb, table_256)
+                            if cur_rgb == prev_rgb {
+                                continue;
+                            }
+                            let now_red = if idx >= w_off {
+                                ring_win_red_ref[idx - w_off]
+                                    .is_some_and(|b| ((b[w_idx] >> bit) & 1) != 0)
+                            } else {
+                                is_sat_red_rgb8(cur_rgb, table_256)
+                            };
+                            let changes = both.advance(
+                                Sample8 {
+                                    before: prev_rgb,
+                                    now: cur_rgb,
+                                    now_red,
+                                    number: oldest_num + idx as u32,
+                                    window_from: w_from,
+                                    photometer,
+                                    table: table_256,
+                                    distance,
+                                },
+                                &mut cache,
+                            );
+                            prev_rgb = cur_rgb;
+                            if idx <= w_off {
+                                continue;
+                            }
+                            let d_off = idx - w_off;
+                            let [broken, unbroken] = changes;
+                            // What came before the window no longer breaks a sequence.
+                            let counted = |change: Option<RedChange>| {
+                                change.map(|of| {
+                                    let from = of.continuous_from.max(w_from);
+                                    (of.direction, of.origin_frame, from)
+                                })
+                            };
+                            let same = counted(broken) == counted(unbroken);
+                            if collect_exact && !any_uncertain {
+                                let event = |change: RedChange, part| SparseRedEvent {
+                                    pixel: pixel_number(i),
+                                    direction: change.direction,
+                                    origin_frame: change.origin_frame,
+                                    continuous_from: change.continuous_from,
+                                    part,
                                 };
-                                if let Some(dir) = st.advance_own8_cached(
-                                    prev_rgb, cur_rgb, now_red, cur_num, photometer, table_256,
-                                    distance, &mut cache,
-                                ) && idx > w_off
-                                {
-                                    let d_off = idx - w_off;
-                                    let dir_u = usize::from(dir == Direction::Falling);
-                                    if do_adm {
-                                        adm_px[dir_u][d_off].push(i as u32);
-                                    }
-                                    let orig = st.origin_frame();
-                                    if collect_exact && !any_uncertain {
-                                        exact_events[d_off].push(SparseRedEvent {
-                                            pixel: i,
-                                            direction: dir,
-                                            origin_frame: orig,
-                                            continuous_from: st.continuous_from(),
-                                        });
-                                    }
-                                    if in_chg && orig >= w_from {
-                                        let o_off = (orig - w_from) as usize;
-                                        if pair_id_ref[d_off * stride + o_off] != u16::MAX {
-                                            cand_events.push((
-                                                i as u32,
-                                                d_off as u8,
-                                                o_off as u8,
-                                                dir_u as u8,
-                                            ));
-                                        }
+                                exact_events[d_off]
+                                    .extend(broken.map(|change| event(change, Part::Broken)));
+                                if !same {
+                                    exact_differences[d_off].push(Difference {
+                                        pixel: i as u32,
+                                        unbroken,
+                                    });
+                                }
+                            }
+                            // A pixel is a candidate once for a direction and an origin, wherever
+                            // its sequence breaks.
+                            let of_pair = |of: RedChange| (of.direction, of.origin_frame);
+                            let other =
+                                unbroken.filter(|&of| broken.map(of_pair) != Some(of_pair(of)));
+                            for change in [broken, other].into_iter().flatten() {
+                                let dir_u = usize::from(change.direction == Direction::Falling);
+                                if do_adm {
+                                    adm_px[dir_u][d_off].push(i as u32);
+                                }
+                                let orig = change.origin_frame;
+                                if in_chg && orig >= w_from {
+                                    let o_off = (orig - w_from) as usize;
+                                    if pair_id_ref[d_off * stride + o_off] != u16::MAX {
+                                        cand_events.push((
+                                            i as u32,
+                                            d_off as u8,
+                                            o_off as u8,
+                                            dir_u as u8,
+                                        ));
                                     }
                                 }
-                                prev_rgb = cur_rgb;
                             }
                         }
                     }
@@ -5822,6 +5877,7 @@ fn run_level15_check_with(
                 adm_px,
                 cand_events,
                 exact_events,
+                exact_differences,
                 any_uncertain,
                 deep_reads,
                 #[cfg(test)]
@@ -6042,6 +6098,9 @@ fn run_level15_check_with(
                 day_events.clear();
                 for ch in &chunks {
                     day_events.extend_from_slice(&ch.exact_events[d_off]);
+                }
+                for ch in &chunks {
+                    add_differences(&mut day_events, 0, &ch.exact_differences[d_off]);
                 }
                 let d = w_from + d_off as u32;
                 let t_idx = (d - meta_base) as usize;
@@ -11365,6 +11424,7 @@ struct Level2BandState {
     fall_bits: Vec<u64>,
     dirty: bool,
     states: ShareStates,
+    unbroken: red::Unbroken,
     cache: BeyondCache,
 }
 
@@ -11438,6 +11498,7 @@ impl Level2Runner {
                 fall_bits: vec![0_u64; blocks],
                 dirty: false,
                 states,
+                unbroken: red::Unbroken::default(),
                 cache: BeyondCache::new(),
             });
         }
@@ -11588,6 +11649,7 @@ impl Level2Runner {
                         transitions: &mut [],
                         rise: Some(&mut bs.rise_bits),
                         fall: Some(&mut bs.fall_bits),
+                        restarts: bs.unbroken.restarts_from(0),
                     };
                     let any = red::share_single_with_tables_soa(
                         number,
@@ -11622,14 +11684,44 @@ impl Level2Runner {
                                     Direction::Falling
                                 };
                                 events.push(SparseRedEvent {
-                                    pixel: bs.first_px + i,
+                                    pixel: pixel_number(bs.first_px + i),
                                     direction,
                                     origin_frame: origins[i],
                                     continuous_from: cold[i].continuous_from,
+                                    part: Part::Broken,
                                 });
                             }
                         }
                     }
+                    let is_in = |bits: &[u64], i: usize| (bits[i >> 6] >> (i & 63)) & 1 != 0;
+                    let differences = bs.unbroken.advance(
+                        UnbrokenFrame {
+                            number,
+                            window_from,
+                            shares: RedShares {
+                                photometer,
+                                test: RedTest::Own,
+                            },
+                            distance,
+                        },
+                        0..hot.len(),
+                        |i| {
+                            (
+                                [bs.prev_r[i], bs.prev_g[i], bs.prev_b[i]].map(u16::from),
+                                [bs.now_r[i], bs.now_g[i], bs.now_b[i]].map(u16::from),
+                                now_any_red && is_in(&bs.now_red_bits, i),
+                            )
+                        },
+                        |i| Broken::of_8(hot[i], origins[i], cold[i]),
+                        |i| {
+                            if is_in(&bs.rise_bits, i) {
+                                Some(Direction::Rising)
+                            } else {
+                                is_in(&bs.fall_bits, i).then_some(Direction::Falling)
+                            }
+                        },
+                    );
+                    add_differences(&mut events, bs.first_px, differences);
                     core::mem::swap(&mut bs.prev_r, &mut bs.now_r);
                     core::mem::swap(&mut bs.prev_g, &mut bs.now_g);
                     core::mem::swap(&mut bs.prev_b, &mut bs.now_b);
@@ -15470,7 +15562,7 @@ mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "randomized differential proof of Level-1.5 Theorem 1 monotone stack and Theorem 2 zero-light/coupling reset against exact ShareExtrema"
+        reason = "randomized differential proof of Level-1.5 Theorem 1 monotone stack and Theorem 2 zero-light/coupling reset against both exact readings"
     )]
     fn wave214_level15_theorem1_monotone_stack_and_theorem2_coupling_randomized_soundness() {
         use super::{
@@ -15479,7 +15571,9 @@ mod tests {
         };
         use crate::colour::{Primaries, Range};
         use crate::flash::detection::Direction;
-        use crate::flash::red::{BeyondCache, Excursion, ShareExtrema, is_far_pair_8};
+        use crate::flash::red::{
+            BeyondCache, BothReadings, Excursion, RedChange, Sample8, ShareExtrema, is_far_pair_8,
+        };
         use crate::frame::BitDepth;
         use crate::photometry::{Photometer, PhotometricModel};
         use crate::rule_set::{ChromaticityDistance, Comparison};
@@ -15511,6 +15605,8 @@ mod tests {
             [255, 255, 255], // white
             [150, 60, 40],   // dull brown
         ];
+        // The cycle of issue 374, at which the reading with breaks starts again and again.
+        let cycle: [[u8; 3]; 4] = [[255, 0, 90], [255, 0, 248], [255, 93, 0], [143, 143, 0]];
 
         let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
         let mut next_usize = |bound: usize| -> usize {
@@ -15524,10 +15620,13 @@ mod tests {
         let mut checked_t2_dark = 0_usize;
         let mut checked_t2_coupled = 0_usize;
         let mut checked_t1_unknown = 0_usize;
+        let mut readings_differ = 0_usize;
 
         for trial in 0..600_usize {
             let allow_reset = trial % 3 != 0;
             let force_coupling = trial % 3 == 1;
+            let is_cycle = trial % 4 == 3;
+            let mut turn = next_usize(cycle.len());
             let total_len = 40_usize;
             let oldest_num = 10_u32;
             let w_from = 20_u32;
@@ -15536,6 +15635,9 @@ mod tests {
             for t in 0..total_len {
                 let mut rgb = if t > 0 && next_usize(4) == 0 {
                     seq[t - 1]
+                } else if is_cycle && next_usize(12) > 0 {
+                    turn = (turn + 1) % cycle.len();
+                    cycle[turn]
                 } else {
                     let lo = if !allow_reset && (9..=22).contains(&t) {
                         4 // avoid dark & pure s==1/s==0 in [oldest..w_from] to stress Theorem 1
@@ -15583,6 +15685,58 @@ mod tests {
                             truth_events.push((num, dir, orig));
                         }
                     }
+                }
+            }
+
+            // Both readings from frame `start + 1` on, as the certifier walks them.
+            let mut walk_cache = BeyondCache::new();
+            let mut walk = |seq: &[[u8; 3]], start: usize, state: ShareExtrema| {
+                let mut both = BothReadings::from(state);
+                let mut events: [Vec<(u32, RedChange)>; 2] = Default::default();
+                for t in (start + 1)..total_len {
+                    if seq[t] == seq[t - 1] {
+                        continue;
+                    }
+                    let number = u32::try_from(t + 1).expect("fits");
+                    let of = Sample8 {
+                        before: seq[t - 1],
+                        now: seq[t],
+                        now_red: is_sat_red_rgb8(seq[t], &table_256),
+                        number,
+                        window_from: w_from,
+                        photometer: &photo,
+                        table: &table_256,
+                        distance: dist,
+                    };
+                    let changes = both.advance(of, &mut walk_cache);
+                    for (events, change) in events.iter_mut().zip(changes) {
+                        if let Some(change) = change
+                            && number > w_from
+                        {
+                            let continuous_from = change.continuous_from.max(w_from);
+                            events.push((
+                                number,
+                                RedChange {
+                                    continuous_from,
+                                    ..change
+                                },
+                            ));
+                        }
+                    }
+                }
+                events
+            };
+            let truth_both = walk(&seq, 0, ShareExtrema::default());
+            let of_broken: Vec<_> = truth_both[0]
+                .iter()
+                .map(|(num, of)| (*num, of.direction, of.origin_frame, of.continuous_from))
+                .collect();
+            assert_eq!(of_broken, truth_all_in_win, "trial={trial}");
+            readings_differ += usize::from(truth_both[0] != truth_both[1]);
+            for (num, of) in &truth_both[1] {
+                let event = (*num, of.direction, of.origin_frame);
+                if of.origin_frame >= w_from && !truth_events.contains(&event) {
+                    truth_events.push(event);
                 }
             }
 
@@ -15658,7 +15812,8 @@ mod tests {
                 }
             }
 
-            if let Some((start_idx, mut st, is_coupled)) = exact_start {
+            if let Some((start_idx, start_state, is_coupled)) = exact_start {
+                let mut st = start_state;
                 if is_coupled {
                     checked_t2_coupled += 1;
                 } else {
@@ -15686,11 +15841,18 @@ mod tests {
                     got_all, truth_all_in_win,
                     "Theorem 2 exact replay diverged on trial={trial} is_coupled={is_coupled}"
                 );
+                assert_eq!(
+                    walk(&seq, start_idx, start_state),
+                    truth_both,
+                    "Theorem 2 replay of both readings diverged on trial={trial} \
+                     is_coupled={is_coupled}"
+                );
             } else {
                 checked_t1_unknown += 1;
                 let mut peak_stack: Vec<(u32, [u8; 3])> = Vec::new();
                 let mut valley_stack: Vec<(u32, [u8; 3])> = Vec::new();
                 let mut exact_mid: Option<ShareExtrema> = None;
+                let mut mid_start = None;
                 let mut superset: Vec<(u32, Direction, u32)> = Vec::new();
                 let w_idx = (w_from - 1) as usize;
                 let mut prev_rgb = seq[w_idx];
@@ -15712,7 +15874,9 @@ mod tests {
                         continue;
                     }
                     if is_zero_light_rgb8(cur_rgb, &table_256) {
-                        exact_mid = Some(ShareExtrema::with_continuous_from(cur_num));
+                        let state = ShareExtrema::with_continuous_from(cur_num);
+                        exact_mid = Some(state);
+                        mid_start = Some((t, state));
                         peak_stack.clear();
                         valley_stack.clear();
                         prev_rgb = cur_rgb;
@@ -15793,6 +15957,14 @@ mod tests {
                     }
                     prev_rgb = cur_rgb;
                 }
+                if let Some((start, state)) = mid_start {
+                    let [_, unbroken] = walk(&seq, start, state);
+                    superset.extend(
+                        unbroken
+                            .iter()
+                            .map(|(num, of)| (*num, of.direction, of.origin_frame)),
+                    );
+                }
                 for ev in &truth_events {
                     assert!(
                         superset.contains(ev),
@@ -15806,6 +15978,10 @@ mod tests {
         assert!(
             checked_t1_unknown > 100,
             "must exercise unknown pre-history"
+        );
+        assert!(
+            readings_differ > 50,
+            "must exercise the unbroken reading, did {readings_differ} times"
         );
     }
 

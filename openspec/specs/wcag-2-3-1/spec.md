@@ -355,11 +355,11 @@ A WCAG analysis limited to a time range MUST analyse frames from the beginning o
 
 ### Requirement: Results disclose the retained red trajectory restrictions
 
-Under ADRs 0252, 0280 and 0291, every WCAG result MUST explain the borrowed 66 ms limit on
+Under ADRs 0252, 0280, 0291 and 0500, every WCAG result MUST explain the borrowed 66 ms limit on
 sampled red comparisons, the separate synchronized single-channel reading and the separate
-reading between turning points of the red share. It MUST disclose the requirement for exactly
-one saturated-red endpoint, direction by entering or leaving red, and that a colour passed on
-the way to a turning point of the share is not compared.
+reading between turning points of the red share with its two counts. It MUST disclose the
+requirement for exactly one saturated-red endpoint, direction by entering or leaving red, and
+that a colour passed on the way to a turning point of the share is not compared.
 
 #### Scenario: A passing video
 
@@ -449,10 +449,11 @@ its counting second. See ADR 0282.
 ### Requirement: Red transitions run between turning points of the red share
 
 WCAG 2.2 SC 2.3.1 MUST also count red transitions between turning points of each pixel's red
-share R/(R + G + B) in linear light, with no limit of time. A change MUST count when the colour
-at a turning point and a later colour lie on opposite sides of the saturated-red test and more
-than 0.2 apart in the CIE 1976 UCS diagram. This is an interpretation, recorded in ADR 0291, of
-Notes 2 and 3 of the definition of general flash and red flash thresholds.
+share R/(R + G + B) in linear light, with no limit of time. A change counts when the two colours
+lie on opposite sides of the saturated-red test and more than 0.2 apart in the CIE 1976 UCS
+diagram. A reversal that is no red transition starts the sequence again in one count and changes
+nothing in a second one. This interprets Notes 2 and 3 of the threshold definition (ADRs 0291,
+0500).
 
 #### Scenario: A gradual flash that changes two components at once
 
@@ -541,8 +542,16 @@ Notes 2 and 3 of the definition of general flash and red flash thresholds.
 - **WHEN** the full field cycles at 120 fps in legs of 8 frames from sRGB (255,0,90) to
   (255,0,248), 0.1876 away, to (255,93,0), of a lower red share than the first colour and
   0.2060 from the second, to (143,143,0), 0.1650 away, and back to the first colour, 0.2287
-  from the fourth
-- **THEN** WCAG passes, a limit that the page of what a pass does not cover lists
+  from the fourth, or through the same colours the other way round
+- **THEN** WCAG fails for red flashing, because the unbroken reading keeps the first colour as
+  the peak through the smaller reversals
+
+#### Scenario: Thirteen legs of that cycle inside a second
+
+- **WHEN** the same cycle has legs of 1 frame at 23.976, 24 and 25 fps, of 2 at 29.97 and 30,
+  of 3 at 50, of 4 at 59.94 and 60, or of 9 at 120
+- **THEN** WCAG fails for red flashing
+- **AND** with legs one frame longer, WCAG passes
 
 ### Requirement: The count between turning points measures a common area
 

@@ -522,6 +522,7 @@ fn wcag_red_results_disclose_the_retained_trajectory_limits() {
             "successive extrema of one linear-light RGB component",
             "successive turning points of the red share R/(R+G+B)",
             "Colours passed on the way to that turning point are not compared",
+            "In the other, it changes nothing. The larger count decides.",
         ] {
             assert!(
                 note.summary.contains(disclosure),

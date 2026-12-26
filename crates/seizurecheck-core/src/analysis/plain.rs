@@ -6,18 +6,19 @@
 //! exits. What it takes from the analysis is the settings of its stages, the conversion to R'G'B',
 //! the light of a code value and the comparisons a rule set states, such as a critical difference
 //! or an area limit. The turning points of the red share come from [`red::detect_share_extrema`],
-//! which follows a pixel by itself too.
+//! which follows a pixel by itself too. The unbroken reading of the red share is written out here a
+//! second time, as [`Stretch`], because the analysis follows only the pixels where it differs.
 
 use std::collections::{HashMap, VecDeque};
 
 use super::Analyzer;
 use super::counting::AdmissionRule;
-use super::red_cohorts::CohortAdmission;
+use super::red_cohorts::{CohortAdmission, Settings};
 use super::stages::{CodeValueHistory, Detection, GradualRed, detection_for};
 use crate::flash::admission::FinePatternFilter;
 use crate::flash::clock::FrameNumber;
 use crate::flash::detection::Direction::{self, Falling, Rising};
-use crate::flash::red::{self, ExcursionSource, RedPlanes, RedShares, ShareExtrema};
+use crate::flash::red::{self, ExcursionSource, RedPlanes, RedShares, Restarts, ShareExtrema};
 use crate::frame::Timestamp;
 use crate::photometry::{Photometer, RedTest, component_changed};
 use crate::rule_set::{
@@ -161,6 +162,70 @@ impl Leg {
     }
 }
 
+/// Every colour one pixel showed since its last red transition under the unbroken reading of the
+/// red share, where a reversal that is no red transition changes nothing.
+#[derive(Clone, Default)]
+struct Stretch {
+    /// Each colour with light since then, that of the transition included, and the last frame that
+    /// showed it. Of two equal shares the later frame counts, so the earlier ones can go.
+    shown: Vec<(FrameNumber, Rgb, bool)>,
+    last: Option<Direction>,
+    from_frame: FrameNumber,
+    continuous_from: FrameNumber,
+}
+
+impl Stretch {
+    /// Takes every frame, also one that shows the colour of the frame before.
+    fn next(
+        &mut self,
+        (now, is_red): (Rgb, bool),
+        number: FrameNumber,
+        shares: RedShares<'_>,
+        distance: ChromaticityDistance,
+    ) -> Option<Direction> {
+        let light = |code| {
+            shares
+                .photometer
+                .share_light(shares.test, code)
+                .map(i128::from)
+        };
+        if light(now) == [0; 3] {
+            *self = Self {
+                continuous_from: number,
+                ..Self::default()
+            };
+            return None;
+        }
+        let turn = if is_red { Rising } else { Falling };
+        let share = |&(at, code, _): &(FrameNumber, Rgb, bool)| (light(code), at);
+        // Of two equal shares the later frame is the farther one, see `shown`.
+        let farther = |one: &_, other: &_| {
+            let ((one, first), (other, second)) = (share(one), share(other));
+            let order =
+                (one[0] * other.iter().sum::<i128>()).cmp(&(other[0] * one.iter().sum::<i128>()));
+            let order = if is_red { order.reverse() } else { order };
+            order.then(first.cmp(&second))
+        };
+        let from = self
+            .shown
+            .iter()
+            .copied()
+            .max_by(farther)
+            .filter(|&(_, code, was_red)| {
+                let ends = [code, now].map(|code| shares.photometer.chromaticity(code));
+                self.last != Some(turn) && was_red != is_red && distance.separates(ends[0], ends[1])
+            });
+        if let Some((frame, ..)) = from {
+            self.shown.clear();
+            self.last = Some(turn);
+            self.from_frame = frame;
+        }
+        self.shown.retain(|&(_, code, _)| code != now);
+        self.shown.push((number, now, is_red));
+        from.map(|_| turn)
+    }
+}
+
 /// How a red reading follows gradual changes.
 enum Gradual {
     Legs(Vec<Leg>),
@@ -247,6 +312,71 @@ struct Together {
     of_pixels: Vec<Crossings>,
     /// How many crossings an area shared, and when the change of the oldest started.
     found: Vec<(u32, FrameNumber)>,
+}
+
+impl Together {
+    /// Takes the transitions `found` at frame `number`. `start_of` gives the frame a pixel's
+    /// change starts at, and since when its changes follow one another.
+    fn take(
+        &mut self,
+        settings: &Settings,
+        (number, from, merge_from): (FrameNumber, FrameNumber, Option<FrameNumber>),
+        width: usize,
+        found: &Transitions,
+        start_of: impl Fn(usize) -> (FrameNumber, FrameNumber),
+    ) {
+        let window = (settings.limit.region != crate::rule_set::Region::WholeFrame)
+            .then_some(settings.window);
+        let admitted: Vec<bool> = match settings.admission {
+            CohortAdmission::EveryPixel => found.iter().map(Option::is_some).collect(),
+            CohortAdmission::CoarseBlocks(filter) => {
+                in_solid_blocks(found, width, filter.block as usize)
+            }
+        };
+        self.of_pixels.resize(found.len(), Vec::new());
+        let enough = settings.exceeds(admitted.iter().filter(|&&pixel| pixel).count());
+        for pixel in (0..found.len()).filter(|&pixel| found[pixel].is_some()) {
+            let (start, since) = start_of(pixel);
+            let crossings = &mut self.of_pixels[pixel];
+            if !enough || !admitted[pixel] || start < from {
+                crossings.clear();
+                continue;
+            }
+            match crossings[..] {
+                [(newest, _), ..] if newest < since.max(from) => crossings.clear(),
+                [_, (second, _), ..] if merge_from.is_some_and(|from| second >= from) => {
+                    crossings.truncate(1);
+                }
+                _ => {}
+            }
+            crossings.insert(0, (number, start));
+            crossings.truncate(settings.cap);
+        }
+        if enough {
+            for size in 1..=settings.cap {
+                let mut areas: HashMap<&[(u32, u32)], Vec<bool>> = HashMap::new();
+                for (pixel, crossings) in self.of_pixels.iter().enumerate() {
+                    if found[pixel].is_some() && crossings.len() >= size {
+                        areas
+                            .entry(&crossings[..size])
+                            .or_insert_with(|| vec![false; found.len()])[pixel] = true;
+                    }
+                }
+                for (crossings, area) in areas {
+                    let oldest = crossings[size - 1].1;
+                    if oldest >= from && is_exceeded(&area, width, settings.limit, window) {
+                        let size = u32::try_from(size).expect("a small count");
+                        self.found.push((size, oldest));
+                    }
+                }
+            }
+        }
+        self.found.retain(|&(_, oldest)| oldest >= from);
+    }
+
+    fn most(&self) -> u32 {
+        self.found.iter().map(|&(size, _)| size).max().unwrap_or(0)
+    }
 }
 
 /// Sums over the rectangles of a picture.
@@ -414,6 +544,10 @@ pub(super) struct Plain {
     last_gradual: Vec<Vec<FrameNumber>>,
     runs: Vec<Runs>,
     together: Vec<Together>,
+    /// What each pixel showed since its last transition under the unbroken reading, for each red
+    /// detection that follows the red share.
+    stretches: Vec<Vec<Stretch>>,
+    together_unbroken: Vec<Together>,
     /// What each rule set counts at each frame since the last batch.
     counts: Vec<Counted>,
 }
@@ -489,7 +623,8 @@ impl Plain {
         // The longest lookback decides which pictures stay.
         self.pictures.truncate(40);
         self.count(analyzer, &luminance, &red);
-        self.synchronize(analyzer, &red);
+        let unbroken = self.unbroken(analyzer);
+        self.synchronize(analyzer, &red, &unbroken);
         let before = self.counts.len();
         self.count_for_rule_sets(analyzer);
         self.difference_since(analyzer, before)
@@ -673,6 +808,10 @@ impl Plain {
                         shares,
                         stage.distance,
                         &mut found,
+                        Restarts {
+                            first: 0,
+                            found: &mut Vec::new(),
+                        },
                     );
                 }
                 (None, Some(_)) => {
@@ -827,69 +966,70 @@ impl Plain {
         None
     }
 
+    /// Follows the newest frame of every pixel under the unbroken reading of each red share.
+    fn unbroken(&mut self, analyzer: &Analyzer) -> Vec<Transitions> {
+        let picture = &self.pictures[0];
+        let mut all = Vec::new();
+        for (index, stage) in analyzer.red_detections.iter().enumerate() {
+            if self.stretches.len() <= index {
+                self.stretches.push(Vec::new());
+            }
+            if !matches!(self.gradual[index], Some(Gradual::Shares(_))) {
+                all.push(Vec::new());
+                continue;
+            }
+            let shares = RedShares {
+                photometer: &analyzer.photometries[stage.photometry].photometer,
+                test: stage.test,
+            };
+            let stretches = &mut self.stretches[index];
+            stretches.resize(picture.codes.len(), Stretch::default());
+            let red = &picture.light[stage.photometry].1;
+            let of_pixels = stretches.iter_mut().zip(picture.codes.iter().zip(red));
+            all.push(
+                of_pixels
+                    .map(|(stretch, (&code, &is_red))| {
+                        stretch.next((code, is_red), picture.number, shares, stage.distance)
+                    })
+                    .collect(),
+            );
+        }
+        all
+    }
+
     /// Takes the newest frame into every synchronized count of gradual red changes.
-    fn synchronize(&mut self, analyzer: &Analyzer, red: &[Transitions]) {
+    fn synchronize(&mut self, analyzer: &Analyzer, red: &[Transitions], unbroken: &[Transitions]) {
         let number = self.pictures[0].number;
         let width = analyzer.frame.width;
         let from = self.oldest_within(COUNTING_WINDOW, false);
         for (index, count) in analyzer.red_cohorts.iter().enumerate() {
-            let settings = count.settings;
+            let settings = &count.settings;
             let merge_from = settings
                 .merge_interval
                 .map(|span| self.oldest_within(span, true));
-            let found = &red[settings.detection];
+            let dates = (number, from, merge_from);
+            let of = settings.detection;
             if self.together.len() <= index {
                 self.together.push(Together::default());
+                self.together_unbroken.push(Together::default());
             }
-            let window = (settings.limit.region != crate::rule_set::Region::WholeFrame)
-                .then_some(settings.window);
-            let admitted: Vec<bool> = match settings.admission {
-                CohortAdmission::EveryPixel => found.iter().map(Option::is_some).collect(),
-                CohortAdmission::CoarseBlocks(filter) => {
-                    in_solid_blocks(found, width, filter.block as usize)
-                }
-            };
-            let legs = self.gradual[settings.detection].as_ref().expect("gradual");
-            let together = &mut self.together[index];
-            together.of_pixels.resize(found.len(), Vec::new());
-            let enough = settings.exceeds(admitted.iter().filter(|&&pixel| pixel).count());
-            for pixel in (0..found.len()).filter(|&pixel| found[pixel].is_some()) {
-                let (start, since) = start_of(legs, pixel);
-                let crossings = &mut together.of_pixels[pixel];
-                if !enough || !admitted[pixel] || start < from {
-                    crossings.clear();
-                    continue;
-                }
-                match crossings[..] {
-                    [(newest, _), ..] if newest < since.max(from) => crossings.clear(),
-                    [_, (second, _), ..] if merge_from.is_some_and(|from| second >= from) => {
-                        crossings.truncate(1);
-                    }
-                    _ => {}
-                }
-                crossings.insert(0, (number, start));
-                crossings.truncate(settings.cap);
+            let gradual = self.gradual[of].as_ref().expect("gradual");
+            self.together[index].take(settings, dates, width, &red[of], |pixel| {
+                start_of(gradual, pixel)
+            });
+            if let Gradual::Shares(_) = gradual {
+                let stretches = &self.stretches[of];
+                self.together_unbroken[index].take(
+                    settings,
+                    dates,
+                    width,
+                    &unbroken[of],
+                    |pixel| {
+                        let stretch = &stretches[pixel];
+                        (stretch.from_frame, stretch.continuous_from)
+                    },
+                );
             }
-            if enough {
-                for size in 1..=settings.cap {
-                    let mut areas: HashMap<&[(u32, u32)], Vec<bool>> = HashMap::new();
-                    for (pixel, crossings) in together.of_pixels.iter().enumerate() {
-                        if found[pixel].is_some() && crossings.len() >= size {
-                            areas
-                                .entry(&crossings[..size])
-                                .or_insert_with(|| vec![false; found.len()])[pixel] = true;
-                        }
-                    }
-                    for (crossings, area) in areas {
-                        let oldest = crossings[size - 1].1;
-                        if oldest >= from && is_exceeded(&area, width, settings.limit, window) {
-                            let size = u32::try_from(size).expect("a small count");
-                            together.found.push((size, oldest));
-                        }
-                    }
-                }
-            }
-            together.found.retain(|&(_, oldest)| oldest >= from);
         }
     }
 
@@ -905,9 +1045,10 @@ impl Plain {
         (!same).then(|| format!("synchronized {index}: {} for {most}", count.count))
     }
 
+    /// The two readings of the red share count apart, and the larger count decides.
     fn most_together(&self, index: usize) -> u32 {
-        let found = self.together[index].found.iter();
-        found.map(|&(size, _)| size).max().unwrap_or(0)
+        let unbroken = self.together_unbroken[index].most();
+        self.together[index].most().max(unbroken)
     }
 
     /// Notes the count of each rule set at the newest frame that its counting stage decided.
@@ -1093,6 +1234,7 @@ mod tests {
         check(1..5, 4, |seed| varied::moving(seed, 60));
         check(1..11, 4, |seed| varied::quick(seed, 100));
         check(1..41, 4, varied::around_a_limit);
+        check(1..41, 4, |seed| varied::turning(seed, 150));
     }
 
     /// Reads `SEIZURECHECK_SEEDS`, such as `5000..6000`.
@@ -1114,6 +1256,14 @@ mod tests {
     #[ignore = "flashes around a limit on many more clips, for a change to how a limit is compared"]
     fn the_analysis_agrees_with_a_plain_one_on_many_flashes_around_a_limit() {
         check(many_seeds(), 6, varied::around_a_limit);
+    }
+
+    /// Reads `SEIZURECHECK_SEEDS` too.
+    #[test]
+    #[ignore = "cycles of colours around the edge of red on many more clips, for a change to how \
+                the turning points of the red share are followed"]
+    fn the_analysis_agrees_with_a_plain_one_on_many_cycles_of_colours() {
+        check(many_seeds(), 6, |seed| varied::turning(seed, 360));
     }
 
     fn many_seeds() -> std::ops::Range<u64> {

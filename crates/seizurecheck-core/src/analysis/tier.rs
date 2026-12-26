@@ -139,14 +139,26 @@ impl RedHistory {
         let size = width * crate::bands::BAND_ROWS;
         for &index in &self.detections {
             let stage = &detections[index];
-            if !stage.any_transition {
+            if !stage.any_transition && !stage.differs_at(number) {
                 continue;
             }
             let bands = match stage.test {
                 crate::photometry::RedTest::Own => &mut self.bands,
                 crate::photometry::RedTest::Bt709 => &mut self.bt709,
             };
-            bands.resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
+            let pixels = stage.transitions.len();
+            bands.resize_with(pixels.div_ceil(size), RedBand::default);
+            for (band, differences) in stage.differences(number).enumerate() {
+                for of in differences {
+                    if let Some(change) = of.unbroken {
+                        let len = size.min(pixels - band * size);
+                        bands[band].record(of.pixel as usize, change.origin_frame, len);
+                    }
+                }
+            }
+            if !stage.any_transition {
+                continue;
+            }
             let any = stage.band_any_slice();
             let events = &stage.transitions;
             // Each arm is a loop of its own, so that no pixel asks where its date comes from.

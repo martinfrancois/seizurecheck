@@ -16,6 +16,12 @@ use crate::photometry::{
 };
 use crate::rule_set::ChromaticityDistance;
 
+mod unbroken;
+
+pub(crate) use unbroken::{
+    BothReadings, Broken, Difference, RedChange, Restarts, Sample8, Unbroken, UnbrokenFrame,
+};
+
 /// What the red test reads of one frame under one photometric model.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RedPlanes<'a, C> {
@@ -2285,48 +2291,7 @@ impl ShareExtrema {
             test: RedTest::Own,
             distance,
         };
-        self.advance(&sample)
-    }
-
-    /// Advances this exact `ShareExtrema` state by one changed 8-bit `RedTest::Own` pixel sample,
-    /// accelerating chromaticity checks via [`is_far_pair_8`] and `cache` (100% bit-exact with
-    /// [`Self::advance`]).
-    #[inline]
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::cast_possible_truncation,
-        reason = "hot cached 8-bit RedTest::Own ShareExtrema step for Level-1.5"
-    )]
-    pub(crate) fn advance_own8_cached(
-        &mut self,
-        before: [u8; 3],
-        now: [u8; 3],
-        now_red: bool,
-        number: FrameNumber,
-        photometer: &Photometer,
-        table: &[u32; 256],
-        distance: ChromaticityDistance,
-        cache: &mut BeyondCache,
-    ) -> Option<Direction> {
-        let sample = Sample {
-            before: before.map(u16::from),
-            now: now.map(u16::from),
-            now_red,
-            number,
-            photometer,
-            test: RedTest::Own,
-            distance,
-        };
-        self.advance_with_far(&sample, |state| {
-            is_far_pair_8(
-                photometer,
-                table,
-                distance,
-                [state[0] as u8, state[1] as u8, state[2] as u8],
-                now,
-                cache,
-            )
-        })
+        self.advance(&sample, |_| {})
     }
 
     #[inline(always)]
@@ -2338,6 +2303,7 @@ impl ShareExtrema {
         &mut self,
         sample: &Sample<'_>,
         mut is_far: impl FnMut([u16; 3]) -> bool,
+        starts_again: impl FnMut(&Self),
     ) -> Option<Direction> {
         let Sample {
             before,
@@ -2406,12 +2372,19 @@ impl ShareExtrema {
                 if countered && before == self.turning {
                     self.origin_frame = number - 1;
                 }
-                self.next_transition_with_far(sample, seen, direction, countered, &mut is_far)
+                self.next_transition_with_far(
+                    sample,
+                    seen,
+                    (direction, countered),
+                    &mut is_far,
+                    starts_again,
+                )
             }
         }
     }
 
-    /// Takes a sample and gives the transition it completes.
+    /// Takes a sample and gives the transition it completes. `starts_again` gets the state just
+    /// before the sequence of transitions starts again.
     #[expect(
         clippy::inline_always,
         reason = "with two widths of code values the loop over the pixels calls this from two \
@@ -2419,8 +2392,12 @@ impl ShareExtrema {
                   instructions on red frames of 10-bit video"
     )]
     #[inline(always)]
-    fn advance(&mut self, sample: &Sample<'_>) -> Option<Direction> {
-        self.advance_with_far(sample, |state| sample.is_far_from(state))
+    fn advance(
+        &mut self,
+        sample: &Sample<'_>,
+        starts_again: impl FnMut(&Self),
+    ) -> Option<Direction> {
+        self.advance_with_far(sample, |state| sample.is_far_from(state), starts_again)
     }
 
     /// The first colour with light is the lowest and the highest share so
@@ -2478,9 +2455,9 @@ impl ShareExtrema {
         &mut self,
         sample: &Sample<'_>,
         seen: [i64; 3],
-        direction: Direction,
-        countered: bool,
+        (direction, countered): (Direction, bool),
         is_far: &mut impl FnMut([u16; 3]) -> bool,
+        mut starts_again: impl FnMut(&Self),
     ) -> Option<Direction> {
         let Sample {
             now,
@@ -2505,6 +2482,7 @@ impl ShareExtrema {
         if countered {
             let farthest_back = sample.light(self.turning);
             if entered && is_saturated_red(farthest_back) != now_red && is_far(self.turning) {
+                starts_again(self);
                 self.continuous_from = self.origin_frame;
                 self.extreme = now;
                 self.extreme_frame = number;
@@ -3238,6 +3216,7 @@ pub(crate) struct ShareBand<'a> {
     pub(crate) transitions: &'a mut [Option<Direction>],
     pub(crate) rise: Option<&'a mut [u64]>,
     pub(crate) fall: Option<&'a mut [u64]>,
+    pub(crate) restarts: Restarts<'a>,
 }
 
 /// Fast baseline-x86-64 density heuristic (no POPCNT): clears up to 4 bits in parallel from
@@ -3517,6 +3496,8 @@ impl ShareBand<'_> {
             )
         {
             if !first {
+                self.restarts
+                    .note_8(i, Direction::Rising, *cold, shown, number);
                 cold.continuous_from = self.origins[i];
             }
             cold.extreme = seen;
@@ -3753,15 +3734,17 @@ impl ShareBand<'_> {
         if countered {
             let turn = light_8(self.table, hot.turning);
             if rising == red && saturated(turn) != red && far(hot.turning) {
+                let direction = if rising {
+                    Direction::Rising
+                } else {
+                    Direction::Falling
+                };
+                self.restarts.note_8(i, direction, *cold, shown, number);
                 cold.continuous_from = *origin;
                 cold.extreme = seen;
                 cold.extreme_frame = number;
                 hot.phase = base & !1;
-                return Some(if red {
-                    Direction::Rising
-                } else {
-                    Direction::Falling
-                });
+                return Some(direction);
             }
             if compare_shares_8(light, turn) == back.reverse() {
                 return None;
@@ -3937,7 +3920,7 @@ impl ShareBand<'_> {
             cold[i].continuous_from = number - 1;
         }
         let mut state = ShareExtrema::from_8(*h, origins[i], cold[i]);
-        let found = state.advance(&Sample {
+        let sample = Sample {
             before: shown.map(u16::from),
             now: seen.map(u16::from),
             now_red,
@@ -3945,7 +3928,9 @@ impl ShareBand<'_> {
             photometer: self.photometer,
             test: RedTest::Own,
             distance: self.distance,
-        });
+        };
+        // A pixel that was dark has no sequence that could start again.
+        let found = state.advance(&sample, |_| {});
         (*h, origins[i], cold[i]) = state.to_8(table);
 
         if let Some(direction) = found {
@@ -4166,6 +4151,8 @@ fn try_red_jitter_fast(
     q_far_excl: &[u16; 256],
     fifth: bool,
     bt709: bool,
+    restarts: &mut Restarts<'_>,
+    place: usize,
 ) -> (bool, bool, bool) {
     let h = *hot;
     let is_clamped = current[1] < flat_low && current[2] < flat_low;
@@ -4557,6 +4544,7 @@ fn try_red_jitter_fast(
             }
             if far {
                 if !first {
+                    restarts.note_8(place, Direction::Rising, *cold, prior, number);
                     cold.continuous_from = *origin;
                 }
                 cold.extreme = current;
@@ -7156,6 +7144,8 @@ fn share_pair_todo_uv_soa(
     fifth: bool,
     bt709: bool,
     meta: &mut BlockMeta,
+    restarts: &mut Restarts<'_>,
+    base: usize,
 ) -> (u64, u64) {
     let mut fall_w = 0_u64;
     let mut slow_mask = 0_u64;
@@ -7332,6 +7322,13 @@ fn share_pair_todo_uv_soa(
                                 hot_blk[offset].phase = PHASE_AFTER_FALLING;
                                 mr_blk[offset] = SHARE_RATIO_SENTINEL;
                             } else {
+                                restarts.note_8(
+                                    base + offset,
+                                    Direction::Falling,
+                                    *cold,
+                                    prior,
+                                    number,
+                                );
                                 cold.continuous_from = orig_blk[offset];
                                 cold.extreme = current;
                                 cold.extreme_frame = number;
@@ -7511,6 +7508,8 @@ fn share_pair_todo_nonred_slow_soa(
                         band.origins[i] = number - 1;
                     }
                     if fell {
+                        band.restarts
+                            .note_8(i, Direction::Falling, band.cold[i], prior, number);
                         band.cold[i].continuous_from = band.origins[i];
                         band.cold[i].extreme = current;
                         band.cold[i].extreme_frame = number;
@@ -7724,6 +7723,8 @@ fn share_pair_todo_nonred_soa(
                 fifth,
                 bt709,
                 meta,
+                &mut band.restarts,
+                base,
             );
             fall_w |= fw;
             slow_mask |= sm;
@@ -7836,6 +7837,8 @@ fn share_pair_red_one_soa(
                 q_far_excl,
                 fifth,
                 bt709,
+                &mut band.restarts,
+                base + offset,
             );
             if handled {
                 let new_ra = mr_blk[offset];
@@ -8947,6 +8950,7 @@ pub(crate) fn detect_share_extrema_8_own(
     distance: ChromaticityDistance,
     changed_mask: Option<&[u64]>,
     transitions: &mut [Option<Direction>],
+    restarts: Restarts<'_>,
 ) -> bool {
     let mut band = ShareBand {
         hot,
@@ -8968,6 +8972,7 @@ pub(crate) fn detect_share_extrema_8_own(
         transitions,
         rise: None,
         fall: None,
+        restarts,
     };
     let min_nonzero = table.iter().position(|&v| v > 0).unwrap_or(256);
     let strict_inc = strict_increasing_from_8(table);
@@ -9093,6 +9098,8 @@ pub(crate) fn detect_share_extrema_8_own(
                     &NO_FAR,
                     false,
                     false,
+                    &mut band.restarts,
+                    i,
                 );
                 if handled {
                     if em {
@@ -9161,7 +9168,12 @@ pub(crate) fn detect_share_extrema_8_own(
 /// share. A transition is dated at the first frame that is on the other
 /// side of the saturated-red test from the turning point and far enough
 /// from it. `shares` names the red test the planes hold, which the shares
-/// follow.
+/// follow. `restarts` takes the pixels whose sequence of transitions starts
+/// again.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the states, two frames, the red test, and two outputs"
+)]
 pub(crate) fn detect_share_extrema<C: CodeValues>(
     number: FrameNumber,
     states: &mut [ShareExtrema],
@@ -9170,10 +9182,11 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
     shares: RedShares<'_>,
     distance: ChromaticityDistance,
     transitions: &mut [Option<Direction>],
+    mut restarts: Restarts<'_>,
 ) -> bool {
     let mut added = false;
     changed_pixels(before.code_values, now.code_values, |i, shown, seen| {
-        let found = states[i].advance(&Sample {
+        let sample = Sample {
             before: shown,
             now: seen,
             now_red: now.saturated_red[i],
@@ -9181,7 +9194,8 @@ pub(crate) fn detect_share_extrema<C: CodeValues>(
             photometer: shares.photometer,
             test: shares.test,
             distance,
-        });
+        };
+        let found = states[i].advance(&sample, |before| restarts.note_state(i, before));
         if found.is_some() {
             transitions[i] = found;
             added = true;
@@ -9221,11 +9235,27 @@ pub(crate) fn record_grey_darkness<C: CodeValues>(
 
 #[cfg(test)]
 mod tests {
+    use super::unbroken::Restart;
     use super::*;
     use crate::colour::{Primaries, Range};
     use crate::frame::BitDepth;
     use crate::photometry::PhotometricModel;
     use crate::rule_set::ITU_R_BT1702_3;
+
+    /// Notes from the first pixel on.
+    fn into(found: &mut Vec<Restart>) -> Restarts<'_> {
+        Restarts { first: 0, found }
+    }
+
+    /// The notes by pixel, without the break before, which the detectors for 8 bits date later
+    /// where that parts nothing.
+    fn by_pixel(mut found: Vec<Restart>) -> Vec<Restart> {
+        for restart in &mut found {
+            restart.continuous_from = 0;
+        }
+        found.sort_unstable_by_key(|restart| restart.pixel);
+        found
+    }
 
     /// Compares eager `detect_share_extrema` from frame 1 against lazy
     /// `record_grey_darkness` + materialization on the first non-grey frame.
@@ -9261,6 +9291,7 @@ mod tests {
                 code_values: frame,
             };
 
+            let [mut eager_again, mut lazy_again] = [Vec::new(), Vec::new()];
             let mut eager_tr = vec![None; pixels];
             let eager_any = detect_share_extrema(
                 number,
@@ -9270,6 +9301,7 @@ mod tests {
                 shares,
                 distance,
                 &mut eager_tr,
+                into(&mut eager_again),
             );
 
             let mut lazy_tr = vec![None; pixels];
@@ -9292,6 +9324,7 @@ mod tests {
                     shares,
                     distance,
                     &mut lazy_tr,
+                    into(&mut lazy_again),
                 )
             } else {
                 if any_changed_to_dark(prev, frame, photometer.table()) {
@@ -9305,6 +9338,7 @@ mod tests {
 
             assert_eq!(lazy_any, eager_any, "any mismatch at frame {number}");
             assert_eq!(lazy_tr, eager_tr, "transitions mismatch at frame {number}");
+            assert_eq!(lazy_again, eager_again, "restarts at frame {number}");
             if ever_non_grey {
                 for i in 0..pixels {
                     if eager_tr[i].is_some() {
@@ -9668,6 +9702,7 @@ mod tests {
                     code_values: curr,
                 };
                 let mut expected_tr = vec![None; pixels];
+                let mut expected_again = Vec::new();
                 let expected_any = detect_share_extrema(
                     number,
                     &mut expected_states,
@@ -9676,8 +9711,10 @@ mod tests {
                     shares,
                     distance,
                     &mut expected_tr,
+                    into(&mut expected_again),
                 );
                 let no_red_now = !curr_red.contains(&true);
+                let mut actual_again = Vec::new();
                 let mut actual_tr = vec![None; pixels];
                 let actual_any = detect_share_extrema_8_own(
                     number,
@@ -9693,9 +9730,11 @@ mod tests {
                     distance,
                     None,
                     &mut actual_tr,
+                    into(&mut actual_again),
                 );
                 assert_eq!(actual_any, expected_any);
                 assert_eq!(actual_tr, expected_tr);
+                assert_eq!(by_pixel(actual_again), by_pixel(expected_again));
                 for i in 0..pixels {
                     if expected_tr[i].is_some() {
                         assert_eq!(origins[i], expected_states[i].origin_frame());
@@ -9826,6 +9865,11 @@ mod tests {
         ) {
             assert_eq!(transitions, expected, "{of} frame={number}");
             for (i, state) in states.iter().enumerate() {
+                assert_eq!(
+                    Broken::of_8(self.hot[i], self.origins[i], self.cold[i]).stands,
+                    Broken::of(state).stands,
+                    "{of} px={i} frame={number}"
+                );
                 if expected[i].is_none() {
                     continue;
                 }
@@ -9909,6 +9953,7 @@ mod tests {
             let curr = &frames[idx];
             let flags = flags_of(curr);
             let expected = [0, 1].map(|k| {
+                let mut again = Vec::new();
                 let mut transitions = vec![None; pixels];
                 let any = detect_share_extrema(
                     number,
@@ -9927,8 +9972,9 @@ mod tests {
                     },
                     distance,
                     &mut transitions,
+                    into(&mut again),
                 );
-                (any, transitions)
+                (any, transitions, by_pixel(again))
             });
 
             let changed = packed(
@@ -9939,11 +9985,12 @@ mod tests {
                     .collect::<Vec<_>>(),
             );
             let mut transitions = [0, 1].map(|_| vec![None; pixels]);
+            let mut restarts = [Vec::new(), Vec::new()];
             let [mut first, mut second]: [ShareBand<'_>; 2] = of_frames
                 .iter_mut()
-                .zip(transitions.iter_mut())
+                .zip(transitions.iter_mut().zip(&mut restarts))
                 .enumerate()
-                .map(|(k, (of, tr))| ShareBand {
+                .map(|(k, (of, (tr, again)))| ShareBand {
                     hot: &mut of.hot,
                     origins: &mut of.origins,
                     cold: &mut of.cold,
@@ -9963,6 +10010,7 @@ mod tests {
                     transitions: tr,
                     rise: None,
                     fall: None,
+                    restarts: into(again),
                 })
                 .collect::<Vec<_>>()
                 .try_into()
@@ -9980,16 +10028,22 @@ mod tests {
                     &format!("frame det={k}"),
                 );
             }
+            assert_eq!(
+                restarts.map(by_pixel),
+                [0, 1].map(|k| expected[k].2.clone()),
+                "frame={number}"
+            );
 
             let bits = flags.each_ref().map(|flags| packed(flags));
             let prev_bits = prev_flags.each_ref().map(|flags| packed(flags));
             let mut rises = [0, 1].map(|_| vec![0_u64; changed.len()]);
             let mut falls = [0, 1].map(|_| vec![0_u64; changed.len()]);
+            let mut restarts = [Vec::new(), Vec::new()];
             let [mut first, mut second]: [ShareBand<'_>; 2] = of_batches
                 .iter_mut()
-                .zip(rises.iter_mut().zip(falls.iter_mut()))
+                .zip(rises.iter_mut().zip(falls.iter_mut()).zip(&mut restarts))
                 .enumerate()
-                .map(|(k, (of, (rise, fall)))| ShareBand {
+                .map(|(k, (of, ((rise, fall), again)))| ShareBand {
                     hot: &mut of.hot,
                     origins: &mut of.origins,
                     cold: &mut of.cold,
@@ -10009,6 +10063,7 @@ mod tests {
                     transitions: &mut [],
                     rise: Some(rise),
                     fall: Some(fall),
+                    restarts: into(again),
                 })
                 .collect::<Vec<_>>()
                 .try_into()
@@ -10055,6 +10110,11 @@ mod tests {
                     &format!("batch det={k}"),
                 );
             }
+            assert_eq!(
+                restarts.map(by_pixel),
+                [0, 1].map(|k| expected[k].2.clone()),
+                "batch={number}"
+            );
             prev_flags = flags;
         }
     }
@@ -10265,6 +10325,7 @@ mod tests {
                         }
                         let now_red = red_flags(curr);
 
+                        let [mut ref_again, mut soa_again] = [Vec::new(), Vec::new()];
                         let mut ref_tr = vec![None; pixels];
                         let ref_any = detect_share_extrema_8_own(
                             number,
@@ -10286,6 +10347,7 @@ mod tests {
                             distance,
                             Some(&changed),
                             &mut ref_tr,
+                            into(&mut ref_again),
                         );
 
                         let prev_r: Vec<u8> = prev.iter().map(|c| c[0]).collect();
@@ -10316,6 +10378,7 @@ mod tests {
                             transitions: &mut [],
                             rise: Some(&mut soa_rise),
                             fall: Some(&mut soa_fall),
+                            restarts: into(&mut soa_again),
                         };
                         let soa_any = share_single_with_tables_soa(
                             number,
@@ -10334,6 +10397,11 @@ mod tests {
                         assert_eq!(
                             soa_any, ref_any,
                             "any mismatch model={model:?} dist={distance:?} frame={number} px={pixels} meta={use_meta}"
+                        );
+                        assert_eq!(
+                            by_pixel(soa_again),
+                            by_pixel(ref_again),
+                            "restarts model={model:?} dist={distance:?} frame={number} px={pixels} meta={use_meta}"
                         );
                         for (i, &tr) in ref_tr.iter().enumerate() {
                             let bit = 1_u64 << (i & 63);
@@ -10548,6 +10616,8 @@ mod tests {
             let now_red_a = red_flags(&photo_a, curr);
             let now_red_b = red_flags(&photo_b, curr);
 
+            let [mut exp_again_a, mut exp_again_b] = [Vec::new(), Vec::new()];
+            let [mut s_again, mut pa_again, mut pb_again] = [Vec::new(), Vec::new(), Vec::new()];
             let mut exp_tr_a = vec![None; pixels];
             let exp_any_a = detect_share_extrema(
                 number,
@@ -10566,6 +10636,7 @@ mod tests {
                 },
                 dist,
                 &mut exp_tr_a,
+                into(&mut exp_again_a),
             );
             let mut exp_tr_b = vec![None; pixels];
             let exp_any_b = detect_share_extrema(
@@ -10585,6 +10656,7 @@ mod tests {
                 },
                 dist,
                 &mut exp_tr_b,
+                into(&mut exp_again_b),
             );
 
             let prev_r: Vec<u8> = prev.iter().map(|c| c[0]).collect();
@@ -10620,6 +10692,7 @@ mod tests {
                 transitions: &mut [],
                 rise: Some(&mut s_rise),
                 fall: Some(&mut s_fall),
+                restarts: into(&mut s_again),
             };
             let s_any = share_single_with_tables_soa(
                 number,
@@ -10672,6 +10745,7 @@ mod tests {
                     transitions: &mut [],
                     rise: Some(&mut pa_rise),
                     fall: Some(&mut pa_fall),
+                    restarts: into(&mut pa_again),
                 };
                 let mut bb = ShareBand {
                     hot: &mut pb_hot,
@@ -10693,6 +10767,7 @@ mod tests {
                     transitions: &mut [],
                     rise: Some(&mut pb_rise),
                     fall: Some(&mut pb_fall),
+                    restarts: into(&mut pb_again),
                 };
                 share_pair_with_tables_soa(
                     number,
@@ -10714,6 +10789,22 @@ mod tests {
             assert_eq!(s_any, exp_any_a, "single any mismatch frame={number}");
             assert_eq!(p_any_a, exp_any_a, "pair_a any mismatch frame={number}");
             assert_eq!(p_any_b, exp_any_b, "pair_b any mismatch frame={number}");
+            let expected = by_pixel(exp_again_a);
+            assert_eq!(
+                by_pixel(s_again),
+                expected,
+                "single restarts frame={number}"
+            );
+            assert_eq!(
+                by_pixel(pa_again),
+                expected,
+                "pair_a restarts frame={number}"
+            );
+            assert_eq!(
+                by_pixel(pb_again),
+                by_pixel(exp_again_b),
+                "pair_b restarts frame={number}"
+            );
 
             let policies = [
                 (1_u32, None),

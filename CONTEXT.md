@@ -95,6 +95,11 @@ Ofcom, ISO and NHK/JBA count luminance transitions within 66 ms as well, apart, 
 when either count breaks the limit.
 _Avoid_: Flash (for a single change), flicker
 
+**Reading with breaks** and **unbroken reading**:
+The two ways the red changes between turning points of the red share are counted, each apart. A
+reversal of the share that is no red transition can start a pixel's sequence of transitions again in
+the reading with breaks. In the unbroken reading it changes nothing.
+
 **Critical difference**:
 The least change between a darker and a brighter state that a rule set counts as a transition, for
 example 20 cd/m2 with the darker state below 160 cd/m2. A rule set has one in its numbers for SDR

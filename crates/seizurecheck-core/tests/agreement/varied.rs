@@ -1,8 +1,8 @@
 //! The clips of `scenes.rs` with what fast code for whole blocks and rows has to tell apart:
 //! frames shown again, grey frames between coloured ones, codes below black and above white,
 //! dark parts, flat rows beside mixed ones, very wide pictures, full range and R'G'B' input. Then
-//! three kinds of clips of their own: flashes that cross the picture, quick ones, and ones just
-//! around a limit.
+//! four kinds of clips of their own: flashes that cross the picture, quick ones, ones just around
+//! a limit, and ones whose colour turns more than twice a cycle.
 
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range as Levels, Transfer};
 use seizurecheck_core::frame::{
@@ -584,5 +584,142 @@ pub fn around_a_limit(seed: u64) -> Clip {
             "around a limit {seed}: {limit}, {width} by {height}, {rate} fps, {area} of {blocks} \
              blocks, {changes} changes of {colours:?}"
         ),
+    }
+}
+
+/// The narrow-range Y'CbCr colour of 8-bit R'G'B', by the BT.709 matrix.
+fn ycbcr_of(rgb: [u8; 3]) -> [f64; 3] {
+    let [r, g, b] = rgb.map(|code| f64::from(code) / 255.0);
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    [
+        16.0 + 219.0 * y,
+        128.0 + 224.0 * (b - y) / 1.8556,
+        128.0 + 224.0 * (r - y) / 1.5748,
+    ]
+}
+
+/// Three to six colours on both sides of the edge of the saturated reds, half the time close to the
+/// four of issue 374.
+fn cycle_of_colours(random: &mut Random) -> Vec<[u8; 3]> {
+    // The red, magenta, red and yellow of issue 374, two pairs of which are 0.2 apart.
+    const FOUR: [[u8; 3]; 4] = [[255, 0, 90], [255, 0, 248], [255, 93, 0], [143, 143, 0]];
+    let code = |random: &mut Random, from: usize, to: usize| {
+        u8::try_from(from + random.below(to - from + 1)).expect("8 bits")
+    };
+    let mut colours: Vec<[u8; 3]> = if random.one_in(2) {
+        FOUR.map(|colour| colour.map(|of| of.saturating_sub(code(random, 0, 6))))
+            .into()
+    } else {
+        (0..3 + random.below(4))
+            .map(|_| match random.below(4) {
+                0 | 1 => [
+                    code(random, 90, 255),
+                    code(random, 0, 95),
+                    code(random, 0, 110),
+                ],
+                2 => [
+                    code(random, 90, 255),
+                    code(random, 0, 60),
+                    code(random, 130, 255),
+                ],
+                _ => [
+                    code(random, 60, 180),
+                    code(random, 60, 180),
+                    code(random, 0, 90),
+                ],
+            })
+            .collect()
+    };
+    if random.one_in(2) {
+        colours.reverse();
+    }
+    colours
+}
+
+/// Rectangles whose colour goes round a cycle of three to six colours on both sides of the edge of
+/// the saturated reds, some of them less than 0.2 apart in u'v' and some more, with an occasional
+/// black frame. Their red share turns more than twice a cycle, so the two readings of its turning
+/// points part, in every way they can.
+pub fn turning(seed: u64, longest: usize) -> Clip {
+    struct Rectangle {
+        area: Area,
+        colours: Vec<[u8; 3]>,
+        leg: usize,
+        delay: usize,
+    }
+    let mut random = Random(seed.wrapping_mul(0xC2B2_AE3D_27D4_EB4F) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let width = random.of(&[64, 64, 128, 192, 200]);
+    let height = random.of(&[16, 24, 32, 48]);
+    let rate = random.of(&[24, 25, 30, 50, 60, 60, 120]);
+    let (columns, rows) = (width / 2, height / 2);
+    let rectangles: Vec<Rectangle> = (0..=random.below(3))
+        .map(|_| Rectangle {
+            colours: cycle_of_colours(&mut random),
+            area: Area::random(&mut random, columns, rows),
+            leg: 1 + random.below(rate / 13 + 1),
+            delay: random.below(12),
+        })
+        .collect();
+    let black = random.of(&[0, 0, 0, 30, 90]);
+    let specks = random.one_in(3);
+    let format = format([width, height], random.of(&[8, 8, 8, 10]));
+    let time_base = TimeBase::new(1, u32::try_from(rate).expect("a rate")).expect("a rate");
+    let length = longest.min(rate * 2 + random.below(rate));
+    let frames: Vec<Frame> = (0..length)
+        .map(|place| {
+            let ground = [100, 120, 136];
+            let mut picture = Picture {
+                columns,
+                blocks: vec![ground; columns * rows],
+            };
+            for of in &rectangles {
+                let at = place.saturating_sub(of.delay);
+                let step = u32::try_from(at % of.leg).expect("a short leg");
+                let part = f64::from(step) / f64::from(u32::try_from(of.leg).expect("a leg"));
+                let turn = at / of.leg % of.colours.len();
+                let ends = [turn, (turn + 1) % of.colours.len()].map(|at| ycbcr_of(of.colours[at]));
+                let colour: Colour = std::array::from_fn(|i| {
+                    let sample = ends[0][i] + part * (ends[1][i] - ends[0][i]);
+                    #[expect(
+                        clippy::cast_possible_truncation,
+                        clippy::cast_sign_loss,
+                        reason = "a sample of the narrow range"
+                    )]
+                    let sample = libm::round(sample) as u8;
+                    sample
+                });
+                picture.change(of.area, |block| *block = colour);
+            }
+            for (at, block) in picture.blocks.iter_mut().enumerate() {
+                if specks && noise(place, at) < 20 {
+                    block[2] = block[2].saturating_sub(12);
+                }
+            }
+            if black > 0 && noise(place, 0).is_multiple_of(black) {
+                picture.blocks.fill([16, 128, 128]);
+            }
+            let pts = i64::try_from(place).expect("a short clip");
+            picture.frame(format, Timestamp { pts, time_base })
+        })
+        .collect();
+    let from = random.below(length);
+    let name = format!(
+        "turning {seed}: {width} by {height}, {rate} fps, {length} frames, black {black}, specks \
+         {specks}, {:?}",
+        rectangles
+            .iter()
+            .map(|of| (&of.colours, of.leg, of.delay))
+            .collect::<Vec<_>>()
+    );
+    Clip {
+        frames,
+        ranges: [0..from, from..length]
+            .into_iter()
+            .filter(|range| !range.is_empty())
+            .collect(),
+        name,
     }
 }

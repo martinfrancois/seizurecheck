@@ -771,10 +771,13 @@ far(j, k), with du = u[k] - u[j] and dv = v[k] - v[j]:
   last red transition and the colour farthest back from that extreme since. A later colour on
   the other side of the saturated-red test and more than 0.2 from the extreme is a red
   transition, with no limit of time, and makes the extreme the turning point it is measured
-  from. The sampled count and these two counts remain independent, and a frame reports the
-  largest.
+  from. A colour that is a red transition from the colour farthest back and not from the
+  extreme starts the pixel's sequence again. This is the reading with breaks. A second count, the
+  unbroken reading, has no such restart and measures from the extreme alone. The sampled count
+  and these three counts remain independent, and a frame reports the largest.
   [ADR 0280](../adr/0280-count-synchronized-single-channel-red-excursions.md),
-  [ADR 0291](../adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md)
+  [ADR 0291](../adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md),
+  [ADR 0500](../adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md)
 - A red transition is dated at the frames in which the pixel's code values change, as a
   luminance transition is dated at the frames in which the luminance changes
   ([ADR 0071](../adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md)).

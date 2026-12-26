@@ -18,20 +18,120 @@ use crate::flash::admission::{FinePatternFilter, FrameSize, Scratch, solid_block
 use crate::flash::clock::FrameNumber;
 use crate::flash::counting::{Bounds, FlashArea};
 use crate::flash::detection::Direction;
-use crate::flash::red::ExcursionSource;
+use crate::flash::red::{Difference, ExcursionSource};
 use crate::pattern::mark_bit_range;
 use crate::rule_set::{AreaLimit, ISO_9241_391, ISO_UNCOUNTED_RUNS, Interval, Region};
 use crate::viewing_condition::Window;
+use std::borrow::Cow;
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
 /// One gradual red transition captured sparsely during multi-frame batched execution.
+///
+/// A list of them starts with the transitions of the reading with breaks, in the order of the
+/// pixels. Where the unbroken reading of the red share differs, [`add_differences`] puts entries
+/// behind them, so the last entry of a list says whether there are any.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SparseRedEvent {
-    pub(super) pixel: usize,
+    /// See [`pixel_number`]. A list can hold several of these for every pixel.
+    pub(super) pixel: u32,
     pub(super) direction: Direction,
     pub(super) origin_frame: FrameNumber,
     pub(super) continuous_from: FrameNumber,
+    pub(super) part: Part,
+}
+
+const _: () = assert!(size_of::<SparseRedEvent>() == 16);
+
+impl SparseRedEvent {
+    #[inline]
+    pub(super) fn pixel(&self) -> usize {
+        self.pixel as usize
+    }
+}
+
+/// A pixel's place in the frame as an event holds it.
+///
+/// The rule sets that measure windows refuse a frame of more than 2^32 pixels. For the others such a
+/// frame needs hundreds of gigabytes of state before the first event.
+#[inline]
+pub(super) fn pixel_number(place: usize) -> u32 {
+    u32::try_from(place).expect("a pixel number fits in 32 bits")
+}
+
+/// Which count of the red share an entry is for, see ADR 0500.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Part {
+    /// The count with breaks, and the unbroken one unless a later entry has the pixel too.
+    Broken,
+    /// The unbroken count alone.
+    Unbroken,
+    /// Neither: the unbroken count has no transition at the pixel.
+    Gone,
+}
+
+/// Puts what the unbroken reading changes in a band behind the transitions in `events`.
+/// `first` is the first pixel of the band.
+pub(super) fn add_differences(
+    events: &mut Vec<SparseRedEvent>,
+    first: usize,
+    differences: &[Difference],
+) {
+    events.extend(differences.iter().map(|difference| {
+        let of = difference.unbroken;
+        SparseRedEvent {
+            pixel: pixel_number(first + difference.pixel as usize),
+            direction: of.map_or(Direction::Rising, |of| of.direction),
+            origin_frame: of.map_or(0, |of| of.origin_frame),
+            continuous_from: of.map_or(0, |of| of.continuous_from),
+            part: if of.is_some() {
+                Part::Unbroken
+            } else {
+                Part::Gone
+            },
+        }
+    }));
+}
+
+/// Keeps the entries of [`add_differences`] behind the transitions, after more transitions were
+/// added from place `added` on.
+pub(super) fn put_differences_last(events: &mut [SparseRedEvent], added: usize) {
+    if added > 0 && events[added - 1].part != Part::Broken {
+        events.sort_by_key(|event| event.part != Part::Broken);
+    }
+}
+
+/// The transitions of the reading with breaks in `events`, and the entries of the other one.
+fn parted(events: &[SparseRedEvent]) -> (&[SparseRedEvent], &[SparseRedEvent]) {
+    debug_assert!(
+        events.is_sorted_by_key(|event| (event.part != Part::Broken, event.pixel())),
+        "the entries that differ come after all transitions, each kind in the order of the pixels"
+    );
+    if events.last().is_none_or(|last| last.part == Part::Broken) {
+        return (events, &[]);
+    }
+    events.split_at(events.partition_point(|event| event.part == Part::Broken))
+}
+
+/// The transitions of the unbroken reading.
+pub(super) fn unbroken(events: &[SparseRedEvent]) -> Cow<'_, [SparseRedEvent]> {
+    let (broken, others) = parted(events);
+    if others.is_empty() {
+        return Cow::Borrowed(broken);
+    }
+    let mut merged = Vec::with_capacity(events.len());
+    let mut broken = broken.iter().peekable();
+    for other in others {
+        while let Some(event) = broken.next_if(|event| event.pixel() < other.pixel()) {
+            merged.push(*event);
+        }
+        broken.next_if(|event| event.pixel() == other.pixel());
+        if other.part == Part::Unbroken {
+            merged.push(*other);
+        }
+    }
+    merged.extend(broken);
+    Cow::Owned(merged)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +145,7 @@ struct Certificate {
 /// the upper bound even when the last seven legs have common origins.
 /// Keep one bit per pixel and crossing date rather than 130 pairs of dates.
 /// See ADR 0456.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Iso {
     crossings: VecDeque<(FrameNumber, Vec<u64>)>,
     counts: Vec<u32>,
@@ -97,7 +197,7 @@ impl Iso {
 /// A group keeps its own membership until the first origin expires. A pixel
 /// temporarily over the upper bound can qualify again on a held frame.
 /// Identical groups share the latest expiry for each length of history.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct PlainGroup {
     members: Vec<u64>,
     origins: Vec<FrameNumber>,
@@ -254,6 +354,31 @@ pub(super) struct Cohorts {
     pub(super) merged: bool,
     pub(super) count: u32,
     pub(super) area: Option<OverTheLimit>,
+    /// The count of the unbroken reading of the red share, while it can differ from this one. See
+    /// ADR 0500.
+    unbroken: Option<Box<Cohorts>>,
+    /// The last frame at which the transitions of the two differed.
+    last_difference: FrameNumber,
+}
+
+/// What a count has counted, without its buffers.
+impl Clone for Cohorts {
+    fn clone(&self) -> Self {
+        Self {
+            histories: self.histories.clone(),
+            ids: self.ids.clone(),
+            newest: self.newest,
+            live: self.live.clone(),
+            iso: self.iso.clone(),
+            plain_groups: self.plain_groups.clone(),
+            merged: self.merged,
+            count: self.count,
+            area: self.area,
+            unbroken: self.unbroken.clone(),
+            last_difference: self.last_difference,
+            ..Self::new(self.settings)
+        }
+    }
 }
 
 impl Cohorts {
@@ -278,6 +403,52 @@ impl Cohorts {
             merged: false,
             count: 0,
             area: None,
+            unbroken: None,
+            last_difference: 0,
+        }
+    }
+
+    /// Whether the count also keeps the crossings without merging them.
+    fn keeps_every_crossing(&self) -> bool {
+        self.settings.merge_interval == ISO_9241_391.luminance_flash.merge_interval
+            && self.settings.admission == CohortAdmission::EveryPixel
+            && self.settings.limit.region == Region::WholeFrame
+    }
+
+    /// The count of the unbroken reading, if it has to take the newest frame. It parts from this
+    /// one at the first frame where the transitions `differ`, before this one takes the frame.
+    /// `totals` are the transitions of the two readings there.
+    fn unbroken_count(
+        &mut self,
+        differ: bool,
+        totals: [usize; 2],
+        number: FrameNumber,
+        window_from: FrameNumber,
+    ) -> Option<Box<Self>> {
+        if differ && self.unbroken.is_none() {
+            // Where no pixel has a history and too few pixels turn to give them one, both counts
+            // stay as empty as they are.
+            let stays_empty = !self.is_active_at(window_from)
+                && !self.keeps_every_crossing()
+                && !totals.iter().any(|&total| self.settings.exceeds(total));
+            if !stays_empty {
+                self.unbroken = Some(Box::new(self.clone()));
+            }
+        }
+        if differ && self.unbroken.is_some() {
+            self.last_difference = number;
+        }
+        self.unbroken.take()
+    }
+
+    /// The larger count decides. The two are the same again once the last frame at which their
+    /// transitions differed has left the window.
+    fn take_larger(&mut self, unbroken: Box<Self>, window_from: FrameNumber) {
+        self.count = self.count.max(unbroken.count);
+        self.area = self.area.or(unbroken.area);
+        self.merged |= unbroken.merged;
+        if self.last_difference >= window_from {
+            self.unbroken = Some(unbroken);
         }
     }
 
@@ -292,10 +463,7 @@ impl Cohorts {
         total: usize,
         changes: impl Iterator<Item = usize>,
     ) -> Option<&mut Self> {
-        if self.settings.merge_interval != ISO_9241_391.luminance_flash.merge_interval
-            || self.settings.admission != CohortAdmission::EveryPixel
-            || self.settings.limit.region != Region::WholeFrame
-        {
+        if !self.keeps_every_crossing() {
             return None;
         }
         let iso = self.iso.get_or_insert_with(Box::default);
@@ -390,11 +558,12 @@ impl Cohorts {
         self.plain_groups = None;
         self.scratch = Scratch::default();
         self.scratch1 = Scratch::default();
+        self.unbroken = None;
     }
 
     /// Whether no pixel cohort history is live at `window_from`.
     pub(super) fn is_inactive_at(&self, window_from: FrameNumber) -> bool {
-        self.newest == 0 || self.newest < window_from
+        self.unbroken.is_none() && (self.newest == 0 || self.newest < window_from)
     }
 
     /// Whether pixel cohort history or live certificates may still be active at `window_from`.
@@ -454,10 +623,51 @@ impl Cohorts {
 
     #[expect(
         clippy::too_many_arguments,
+        reason = "mirrors advance_sparse inputs without flattening per-band event slices"
+    )]
+    fn advance_sparse_slices<S: AsRef<[SparseRedEvent]>>(
+        &mut self,
+        slices: &[S],
+        total_events: usize,
+        pixels: usize,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        bands: &Bands,
+    ) {
+        let differ = slices
+            .iter()
+            .any(|slice| !parted(slice.as_ref()).1.is_empty());
+        if !differ && self.unbroken.is_none() {
+            self.count_sparse_slices(slices, total_events, pixels, number, arrival, frame, bands);
+            return;
+        }
+        let events = |slices: &[&[SparseRedEvent]]| slices.iter().map(|slice| slice.len()).sum();
+        let broken: Vec<_> = slices
+            .iter()
+            .map(|slice| parted(slice.as_ref()).0)
+            .collect();
+        let others: Vec<_> = slices
+            .iter()
+            .map(|slice| unbroken(slice.as_ref()))
+            .collect();
+        let others: Vec<_> = others.iter().map(AsRef::as_ref).collect();
+        let totals: [usize; 2] = [events(&broken), events(&others)];
+        let from = arrival.window_from;
+        let count = self.unbroken_count(differ, totals, number, from);
+        self.count_sparse_slices(&broken, totals[0], pixels, number, arrival, frame, bands);
+        if let Some(mut count) = count {
+            count.count_sparse_slices(&others, totals[1], pixels, number, arrival, frame, bands);
+            self.take_larger(count, from);
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
         clippy::too_many_lines,
         reason = "handles both EveryPixel and CoarseBlocks admission on sparse red events identically to dense advance"
     )]
-    fn advance_sparse_slices<S: AsRef<[SparseRedEvent]>>(
+    fn count_sparse_slices<S: AsRef<[SparseRedEvent]>>(
         &mut self,
         slices: &[S],
         total_events: usize,
@@ -474,9 +684,9 @@ impl Cohorts {
             total_events,
             slices
                 .iter()
-                .flat_map(|slice| slice.as_ref().iter().map(|ev| ev.pixel)),
+                .flat_map(|slice| slice.as_ref().iter().map(SparseRedEvent::pixel)),
         ) {
-            plain.advance_sparse_slices(
+            plain.count_sparse_slices(
                 slices,
                 total_events,
                 pixels,
@@ -552,8 +762,8 @@ impl Cohorts {
                             for slice in slices {
                                 for ev in slice.as_ref() {
                                     let d = usize::from(ev.direction == Direction::Falling);
-                                    let row = ev.pixel / frame.width;
-                                    let col = ev.pixel - row * frame.width;
+                                    let row = ev.pixel() / frame.width;
+                                    let col = ev.pixel() - row * frame.width;
                                     self.sparse_bits[d][row * words + (col >> 6)] |=
                                         1_u64 << (col & 63);
                                     dir_count[d] += 1;
@@ -621,8 +831,8 @@ impl Cohorts {
                                     for ev in slice.as_ref() {
                                         let d = usize::from(ev.direction == Direction::Falling);
                                         if cover_has[d] {
-                                            let row = ev.pixel / frame.width;
-                                            let col = ev.pixel - row * frame.width;
+                                            let row = ev.pixel() / frame.width;
+                                            let col = ev.pixel() - row * frame.width;
                                             if (self.cover_bits[d][row * words + (col >> 6)]
                                                 >> (col & 63))
                                                 & 1
@@ -658,8 +868,8 @@ impl Cohorts {
                                     for ev in slice.as_ref() {
                                         let d = usize::from(ev.direction == Direction::Falling);
                                         if cover_has[d] {
-                                            let row = ev.pixel / frame.width;
-                                            let col = ev.pixel - row * frame.width;
+                                            let row = ev.pixel() / frame.width;
+                                            let col = ev.pixel() - row * frame.width;
                                             if (self.cover_bits[d][row * words + (col >> 6)]
                                                 >> (col & 63))
                                                 & 1
@@ -692,8 +902,8 @@ impl Cohorts {
                         origin_ok
                             && (!check_admitted
                                 || cover_has[d] && {
-                                    let row = ev.pixel / frame.width;
-                                    let col = ev.pixel - row * frame.width;
+                                    let row = ev.pixel() / frame.width;
+                                    let col = ev.pixel() - row * frame.width;
                                     (cover_bits[d][row * words + (col >> 6)] >> (col & 63)) & 1 != 0
                                 })
                     };
@@ -702,7 +912,7 @@ impl Cohorts {
                         .iter()
                         .filter_map(|slice| {
                             let events = slice.as_ref();
-                            let range = events.first()?.pixel..events.last()?.pixel + 1;
+                            let range = events.first()?.pixel()..events.last()?.pixel() + 1;
                             Some((range, events))
                         })
                         .collect();
@@ -710,7 +920,7 @@ impl Cohorts {
                         &parts,
                         |events| {
                             events.iter().map(move |ev| Arriving {
-                                pixel: ev.pixel,
+                                pixel: ev.pixel(),
                                 origin: ev.origin_frame,
                                 continuous_from: ev.continuous_from,
                                 counts: counts(ev),
@@ -741,6 +951,36 @@ impl Cohorts {
         frame: FrameSize,
         bands: &Bands,
     ) {
+        let differ = stage.differs_at(number);
+        if !differ && self.unbroken.is_none() {
+            self.count_stage(stage, number, arrival, frame, bands);
+            return;
+        }
+        let others = stage.unbroken_events(number, frame.width);
+        let total = others.iter().map(Vec::len).sum();
+        let from = arrival.window_from;
+        let broken = if stage.any_transition {
+            stage.transition_count
+        } else {
+            0
+        };
+        let count = self.unbroken_count(differ, [broken, total], number, from);
+        self.count_stage(stage, number, arrival, frame, bands);
+        if let Some(mut count) = count {
+            let pixels = frame.width * frame.height;
+            count.count_sparse_slices(&others, total, pixels, number, arrival, frame, bands);
+            self.take_larger(count, from);
+        }
+    }
+
+    fn count_stage(
+        &mut self,
+        stage: &RedDetectionStage,
+        number: FrameNumber,
+        arrival: Arrival,
+        frame: FrameSize,
+        bands: &Bands,
+    ) {
         let changes = stage
             .transitions
             .iter()
@@ -758,7 +998,7 @@ impl Cohorts {
             total,
             changes.take(total),
         ) {
-            plain.advance(
+            plain.count_stage(
                 stage,
                 number,
                 Arrival {
@@ -848,7 +1088,7 @@ impl Cohorts {
     /// The pixels of `slices` begin afresh with their next transition.
     fn forget<S: AsRef<[SparseRedEvent]>>(&mut self, slices: &[S]) {
         for event in slices.iter().flat_map(AsRef::as_ref) {
-            self.ids[event.pixel] = NO_HISTORY;
+            self.ids[event.pixel()] = NO_HISTORY;
         }
     }
 
@@ -1329,7 +1569,7 @@ mod tests {
                 let count = if number >= 125 { participating } else { 4 };
                 let events: Vec<_> = (0..count)
                     .map(|pixel| SparseRedEvent {
-                        pixel,
+                        pixel: pixel_number(pixel),
                         direction: if number.is_multiple_of(2) {
                             Direction::Rising
                         } else {
@@ -1337,6 +1577,7 @@ mod tests {
                         },
                         origin_frame: number - 1,
                         continuous_from: 1,
+                        part: Part::Broken,
                     })
                     .collect();
                 let arrival =
@@ -1402,7 +1643,7 @@ mod tests {
             let cap = self.settings.cap;
             let mut raw = vec![None; frame.width * frame.height];
             for event in events {
-                raw[event.pixel] = Some(event.direction);
+                raw[event.pixel()] = Some(event.direction);
             }
             let mut admitted = Vec::new();
             let coarse = self.settings.admission.admit(
@@ -1413,8 +1654,8 @@ mod tests {
                 &Bands::new(frame.width),
             ) && self.settings.exceeds(admitted.iter().flatten().count());
             for event in events {
-                let history = &mut self.histories[event.pixel];
-                if !coarse || admitted[event.pixel].is_none() || event.origin_frame < from {
+                let history = &mut self.histories[event.pixel()];
+                if !coarse || admitted[event.pixel()].is_none() || event.origin_frame < from {
                     history.clear();
                     continue;
                 }
@@ -1443,8 +1684,8 @@ mod tests {
             for count in 1..=cap {
                 let mut cohorts = BTreeMap::<&[Event], Vec<Range<usize>>>::new();
                 for event in events {
-                    if let Some(newest) = self.histories[event.pixel].get(..count) {
-                        let pixels = event.pixel..event.pixel + 1;
+                    if let Some(newest) = self.histories[event.pixel()].get(..count) {
+                        let pixels = event.pixel()..event.pixel() + 1;
                         cohorts.entry(newest).or_default().push(pixels);
                     }
                 }
@@ -1612,10 +1853,11 @@ mod tests {
             .into_iter()
             .map(
                 |(pixel, (direction, origin, continuous_from))| SparseRedEvent {
-                    pixel,
+                    pixel: pixel_number(pixel),
                     direction,
                     origin_frame: origin.max(std::mem::replace(&mut crossed[pixel], number)),
                     continuous_from,
+                    part: Part::Broken,
                 },
             )
             .collect()
@@ -1683,9 +1925,9 @@ mod tests {
                     let mut raw = vec![None; pixels];
                     let mut legs = TestExcursions(vec![(0, 0); pixels]);
                     for event in &events {
-                        in_bands[event.pixel / frame.width / 16].push(*event);
-                        raw[event.pixel] = Some(event.direction);
-                        legs.0[event.pixel] = (event.origin_frame, event.continuous_from);
+                        in_bands[event.pixel() / frame.width / 16].push(*event);
+                        raw[event.pixel()] = Some(event.direction);
+                        legs.0[event.pixel()] = (event.origin_frame, event.continuous_from);
                     }
                     let total = events.len();
                     let [first, second, third] = &mut shared;
@@ -1708,10 +1950,135 @@ mod tests {
         }
     }
 
-    /// The same on frames with 65,536 transitions and more, whose parts are
-    /// recorded side by side. Each pixel of the random frames becomes a square
-    /// of `SIDE` by `SIDE` pixels, so the lists of the small frame still give
-    /// the expected count, and its area once scaled.
+    /// For docs/adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md: with the
+    /// entries of the unbroken reading behind the transitions, a count gives the larger
+    /// result of two that each take one reading from the start.
+    #[test]
+    fn a_count_of_both_readings_is_the_larger_of_two_counts() {
+        let frame = RANDOM_FRAME;
+        let pixels = frame.width * frame.height;
+        let bands = Bands::new(frame.width);
+        for (kind, settings) in kinds_of_settings() {
+            let mut unbroken_decides = 0;
+            for seed in 1..=24_u64 {
+                let mut random = Random(seed.wrapping_mul(0xd1b5_4a32_d192_ed03));
+                let mut both = Cohorts::new(settings);
+                let mut apart = [(); 2].map(|()| Cohorts::new(settings));
+                let patches = random_patches(&mut random);
+                let mut crossed = vec![0; pixels];
+                let window = 6 + random.below(20);
+                let mut merge_from = 1;
+                for number in 2..=160 {
+                    let events = random_events(&mut random, &patches, &mut crossed, number);
+                    let from = number.saturating_sub(window).max(1);
+                    merge_from = number
+                        .saturating_sub(random.below(3))
+                        .max(from)
+                        .max(merge_from);
+                    let merge_from = settings.merge_interval.map(|_| merge_from);
+                    let arrival = make_arrival(u64::from(number), from, merge_from);
+                    // Stretches with differences and without take turns, so that the second count
+                    // starts and ends.
+                    let differs = number / 30 % 2 == 1 && !random.one_in(3);
+                    let (top, left) = (random.below(30) as usize, random.below(60) as usize);
+                    let is_other = |pixel: usize| {
+                        differs
+                            && (top..top + 18).contains(&(pixel / frame.width))
+                            && (left..left + 36).contains(&(pixel % frame.width))
+                    };
+                    // In the rectangle the reading with breaks loses its transitions, or starts
+                    // its sequence again at them.
+                    let lost = random.one_in(2);
+                    let of_broken: Vec<_> = events
+                        .iter()
+                        .filter(|event| !(lost && is_other(event.pixel())))
+                        .map(|event| SparseRedEvent {
+                            continuous_from: if is_other(event.pixel()) {
+                                number - 1
+                            } else {
+                                event.continuous_from
+                            },
+                            ..*event
+                        })
+                        .collect();
+                    let mut listed = of_broken.clone();
+                    listed.extend(events.iter().filter(|event| is_other(event.pixel())).map(
+                        |event| SparseRedEvent {
+                            part: Part::Unbroken,
+                            ..*event
+                        },
+                    ));
+                    both.advance_sparse(&listed, pixels, number, arrival, frame, &bands);
+                    for (count, events) in apart.iter_mut().zip([&of_broken, &events]) {
+                        count.advance_sparse(events, pixels, number, arrival, frame, &bands);
+                    }
+                    let [broken, unbroken] = &apart;
+                    assert_eq!(
+                        both.count,
+                        broken.count.max(unbroken.count),
+                        "{kind}, seed {seed}, frame {number}"
+                    );
+                    assert_eq!(
+                        (both.area, both.merged),
+                        (
+                            broken.area.or(unbroken.area),
+                            broken.merged || unbroken.merged
+                        ),
+                        "{kind}, seed {seed}, frame {number}"
+                    );
+                    unbroken_decides += u32::from(unbroken.count > broken.count);
+                }
+            }
+            assert!(unbroken_decides > 0, "{kind}");
+        }
+    }
+
+    /// A merge mark stays, and random transitions set it for both readings within a few frames.
+    /// Here the reading with breaks has no transition.
+    #[test]
+    fn a_merge_under_the_unbroken_reading_alone_is_marked() {
+        let frame = RANDOM_FRAME;
+        let pixels = frame.width * frame.height;
+        let bands = Bands::new(frame.width);
+        for (kind, settings) in kinds_of_settings() {
+            let merges = settings.merge_interval.is_some();
+            let mut both = Cohorts::new(settings);
+            let mut unbroken = Cohorts::new(settings);
+            for number in 2..=9 {
+                let events = |part| -> Vec<_> {
+                    (0..pixels)
+                        .map(|pixel| SparseRedEvent {
+                            pixel: pixel_number(pixel),
+                            direction: if number % 2 == 0 {
+                                Direction::Falling
+                            } else {
+                                Direction::Rising
+                            },
+                            origin_frame: number - 1,
+                            continuous_from: 0,
+                            part,
+                        })
+                        .collect()
+                };
+                let merge_from = merges.then_some((number - 2).max(1));
+                let arrival = make_arrival(u64::from(number), 1, merge_from);
+                for (count, part) in [(&mut both, Part::Unbroken), (&mut unbroken, Part::Broken)] {
+                    count.advance_sparse(&events(part), pixels, number, arrival, frame, &bands);
+                }
+                assert_eq!(
+                    (both.count, both.area, both.merged),
+                    (unbroken.count, unbroken.area, unbroken.merged),
+                    "{kind}, frame {number}"
+                );
+            }
+            assert_eq!(both.merged, merges, "{kind}");
+        }
+    }
+
+    /// [`shared_histories_count_like_a_list_for_each_pixel`] on frames with 65,536 transitions and
+    /// more, whose parts are recorded side by side. Each pixel of the random frames becomes a square
+    /// of `SIDE` by `SIDE` pixels, so the lists of the small frame still give the expected count, and
+    /// its area once scaled.
     #[test]
     fn shared_histories_gathered_on_four_threads_count_like_lists() {
         const SIDE: usize = 5;
@@ -1754,11 +2121,17 @@ mod tests {
                     for (row, band) in (0..large.height).map(|row| (row, row / 16)) {
                         let first = row / SIDE * small.width;
                         let on_row = first..first + small.width;
-                        for event in events.iter().filter(|event| on_row.contains(&event.pixel)) {
-                            let left = row * large.width + (event.pixel - first) * SIDE;
-                            in_bands[band].extend(
-                                (left..left + SIDE).map(|pixel| SparseRedEvent { pixel, ..*event }),
-                            );
+                        for event in events
+                            .iter()
+                            .filter(|event| on_row.contains(&event.pixel()))
+                        {
+                            let left = row * large.width + (event.pixel() - first) * SIDE;
+                            in_bands[band].extend((left..left + SIDE).map(|pixel| {
+                                SparseRedEvent {
+                                    pixel: pixel_number(pixel),
+                                    ..*event
+                                }
+                            }));
                         }
                     }
                     let total = events.len() * SIDE * SIDE;
@@ -1828,23 +2201,24 @@ mod tests {
             for step in 0..400 {
                 number += if step == 330 { window + 2 } else { 1 };
                 let mut events = random_events(&mut random, &patches[..1], &mut crossed, number);
-                events.retain(|event| event.pixel % 96 >= 40);
+                events.retain(|event| event.pixel() % 96 >= 40);
                 if step < 250 {
                     events.extend((0..pixels).filter(|pixel| pixel % 96 < 40).map(|pixel| {
                         SparseRedEvent {
-                            pixel,
+                            pixel: pixel_number(pixel),
                             direction: Direction::Rising,
                             origin_frame: number - 1,
                             continuous_from: 1,
+                            part: Part::Broken,
                         }
                     }));
-                    events.sort_unstable_by_key(|event| event.pixel);
+                    events.sort_unstable_by_key(SparseRedEvent::pixel);
                 }
                 let from = number.saturating_sub(window - 1).max(1);
                 let merge_from = Some(number.saturating_sub(2).max(1));
                 let arrival = make_arrival(u64::from(number), from, merge_from);
                 for event in &events {
-                    crossings[event.pixel].push_back(number);
+                    crossings[event.pixel()].push_back(number);
                 }
                 for dates in &mut crossings {
                     while dates.front().is_some_and(|&date| date < from) {
@@ -1905,10 +2279,11 @@ mod tests {
                 .map(|band| {
                     (band * 4096..(band + 1) * 4096)
                         .map(|pixel| SparseRedEvent {
-                            pixel,
+                            pixel: pixel_number(pixel),
                             direction: Direction::Rising,
                             origin_frame: number - 1,
                             continuous_from: 1,
+                            part: Part::Broken,
                         })
                         .collect()
                 })
@@ -1935,11 +2310,12 @@ mod tests {
         for number in 100..160 {
             let events: Vec<_> = (0..pixels)
                 .map(|pixel| SparseRedEvent {
-                    pixel,
+                    pixel: pixel_number(pixel),
                     direction: Direction::Rising,
                     // Fewer than one pixel in 16 has any one of these.
                     origin_frame: number - u32::try_from(pixel % 29).unwrap(),
                     continuous_from: 1,
+                    part: Part::Broken,
                 })
                 .collect();
             let arrival = make_arrival(u64::from(number), number - 29, None);

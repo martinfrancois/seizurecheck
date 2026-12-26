@@ -10,6 +10,8 @@ informed: [martinfrancois, Future maintainers]
 
 Narrowed by [ADR 0334](0334-a-saturated-red-is-one-in-the-contents-own-primaries-or-in-bt709-primaries.md): content in 625-line, P3 and BT.2020 primaries has a second red test, the share in BT.709 primaries, and the turning points are followed once under each test with the share of that test. Two saturated reds of the second test can be more than 0.2 apart in BT.2020 primaries, and ADR 0334 says what counts then.
 
+Narrowed by [ADR 0500](0500-red-transitions-are-counted-a-second-time-without-starting-again.md): the transitions are counted a second time without starting the sequence again, and the larger count decides. The cycle whose share turns four times now fails.
+
 ## Context and Problem Statement
 
 [ADR 0280](0280-count-synchronized-single-channel-red-excursions.md) made WCAG count a gradual
@@ -184,8 +186,7 @@ Run `cargo test -p seizurecheck-core --test flash -- red`. The tests named
 `one_gradual_red_fade_and_six_gradual_red_changes_pass` hold the reading through the public
 Analyzer. `a_flash_along_one_component_counts_after_a_red_of_higher_share` holds the failure
 that the share alone loses. `a_gradual_red_flash_whose_farthest_red_is_not_its_share_peak_passes`
-and `a_gradual_red_flash_whose_share_turns_four_times_a_cycle_passes` pin the two limits that
-stay. `result_digest` holds the results on Trace's media.
+pins the limit that stays. `result_digest` holds the results on Trace's media.
 
 ## Pros and Cons of the Options
 

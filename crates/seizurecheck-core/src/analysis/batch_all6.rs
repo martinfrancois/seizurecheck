@@ -195,7 +195,9 @@ impl All6StaticTables {
     }
 }
 use super::pattern_async::PreScanJob;
-use super::red_cohorts::SparseRedEvent;
+use super::red_cohorts::{
+    Part as CountedBy, SparseRedEvent, add_differences, pixel_number, put_differences_last,
+};
 use super::rule_state::{runs_at, runs_over};
 use super::spans::OverTheLimit;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
@@ -218,7 +220,7 @@ use crate::flash::detection::{
 use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
-use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
+use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
 use crate::flash::scene::{BandTurns, SceneChanges, StrongTurns};
 use crate::flash::tier::{All6TierBand, BitSlicedStrengthBand, RunStrengths, TierStrongRef};
 use crate::frame::{Frame, Timestamp};
@@ -467,6 +469,16 @@ struct All6BandOut {
     fused_snap_out: Option<All6BandFusedOut>,
 }
 
+/// The transitions of red detection `index` in the lists of a frame.
+fn events_of(lists: &mut Vec<(u8, Vec<SparseRedEvent>)>, index: u8) -> &mut Vec<SparseRedEvent> {
+    let at = lists.iter().position(|&(of, _)| of == index);
+    let at = at.unwrap_or_else(|| {
+        lists.push((index, Vec::new()));
+        lists.len() - 1
+    });
+    &mut lists[at].1
+}
+
 enum All6RedIter<'a> {
     Sampled,
     SingleChannel {
@@ -478,6 +490,7 @@ enum All6RedIter<'a> {
         origins: core::slice::ChunksMut<'a, FrameNumber>,
         cold: core::slice::ChunksMut<'a, red::ColdShare8>,
         min_ratio: core::slice::ChunksMut<'a, u16>,
+        unbroken: core::slice::IterMut<'a, red::Unbroken>,
         block_max_ratio: Option<core::slice::ChunksMut<'a, u16>>,
         block_dark_mask: Option<core::slice::ChunksMut<'a, u64>>,
         block_uv_mask: Option<core::slice::ChunksMut<'a, u64>>,
@@ -496,6 +509,7 @@ enum All6RedSlice<'a> {
         origins: &'a mut [FrameNumber],
         cold: &'a mut [red::ColdShare8],
         min_ratio: &'a mut [u16],
+        unbroken: &'a mut red::Unbroken,
         block_max_ratio: Option<&'a mut [u16]>,
         block_dark_mask: Option<&'a mut [u64]>,
         block_uv_mask: Option<&'a mut [u64]>,
@@ -1947,11 +1961,16 @@ fn run_all6_p1_parts(
     let mut red_state_iters = Vec::with_capacity(num_reds);
     for (ri, r) in red_detections.iter_mut().enumerate() {
         let iter = if (plan.deferred_red_mask & (1_u8 << ri)) != 0 {
-            if let Some(GradualRed::RedShare { states, last_dark }) = &mut r.gradual
+            if let Some(GradualRed::RedShare {
+                states,
+                last_dark,
+                unbroken,
+            }) = &mut r.gradual
                 && !states.is_empty()
             {
                 *states = red::ShareStates::Empty;
                 *last_dark = Vec::new();
+                *unbroken = Vec::new();
             }
             All6RedIter::Deferred
         } else {
@@ -1961,7 +1980,9 @@ fn run_all6_p1_parts(
                     legs: bands.of_mut(legs),
                     active: r.single_channel_active.iter_mut(),
                 },
-                Some(GradualRed::RedShare { states, .. }) => match states {
+                Some(GradualRed::RedShare {
+                    states, unbroken, ..
+                }) => match states {
                     red::ShareStates::EightOwn {
                         hot,
                         origins,
@@ -1970,21 +1991,25 @@ fn run_all6_p1_parts(
                         block_max_ratio,
                         block_dark_mask,
                         block_uv_mask,
-                    } => All6RedIter::RedShare8 {
-                        hot: bands.of_mut(hot),
-                        origins: bands.of_mut(origins),
-                        cold: bands.of_mut(cold),
-                        min_ratio: bands.of_mut(min_ratio),
-                        block_max_ratio: width
-                            .is_multiple_of(64)
-                            .then(|| block_max_ratio.chunks_mut(band_pixels / 64)),
-                        block_dark_mask: width
-                            .is_multiple_of(64)
-                            .then(|| block_dark_mask.chunks_mut(band_pixels / 64)),
-                        block_uv_mask: width
-                            .is_multiple_of(64)
-                            .then(|| block_uv_mask.chunks_mut(band_pixels / 64)),
-                    },
+                    } => {
+                        unbroken.resize_with(num_bands, red::Unbroken::default);
+                        All6RedIter::RedShare8 {
+                            hot: bands.of_mut(hot),
+                            origins: bands.of_mut(origins),
+                            cold: bands.of_mut(cold),
+                            min_ratio: bands.of_mut(min_ratio),
+                            unbroken: unbroken.iter_mut(),
+                            block_max_ratio: width
+                                .is_multiple_of(64)
+                                .then(|| block_max_ratio.chunks_mut(band_pixels / 64)),
+                            block_dark_mask: width
+                                .is_multiple_of(64)
+                                .then(|| block_dark_mask.chunks_mut(band_pixels / 64)),
+                            block_uv_mask: width
+                                .is_multiple_of(64)
+                                .then(|| block_uv_mask.chunks_mut(band_pixels / 64)),
+                        }
+                    }
                     _ => unreachable!("checked EightOwn in plan"),
                 },
             }
@@ -2063,10 +2088,12 @@ fn run_all6_p1_parts(
                     origins,
                     cold,
                     min_ratio,
+                    unbroken,
                     block_max_ratio,
                     block_dark_mask,
                     block_uv_mask,
                 } => All6RedSlice::RedShare8 {
+                    unbroken: unbroken.next().expect("band"),
                     hot: hot.next().expect("band"),
                     origins: origins.next().expect("band"),
                     cold: cold.next().expect("band"),
@@ -3195,6 +3222,7 @@ fn run_all6_p1_parts(
                                         origins: o_lo,
                                         cold: c_lo,
                                         min_ratio: m_lo,
+                                        unbroken: u_lo,
                                         block_max_ratio: bmr_lo,
                                         block_dark_mask: bdm_lo,
                                         block_uv_mask: bum_lo,
@@ -3207,6 +3235,7 @@ fn run_all6_p1_parts(
                                         origins: o_hi,
                                         cold: c_hi,
                                         min_ratio: m_hi,
+                                        unbroken: u_hi,
                                         block_max_ratio: bmr_hi,
                                         block_dark_mask: bdm_hi,
                                         block_uv_mask: bum_hi,
@@ -3264,6 +3293,7 @@ fn run_all6_p1_parts(
                                         transitions: &mut [],
                                         rise: Some(rr_lo),
                                         fall: Some(rf_lo),
+                                        restarts: u_lo.restarts_from(t_px0),
                                     };
                                     let mut second_band = red::ShareBand {
                                         hot: &mut h_hi[t_px0..t_px1],
@@ -3291,6 +3321,7 @@ fn run_all6_p1_parts(
                                         transitions: &mut [],
                                         rise: Some(rr_hi),
                                         fall: Some(rf_hi),
+                                        restarts: u_hi.restarts_from(t_px0),
                                     };
                                     let [ca, cb] = scratch
                                         .beyond_caches
@@ -3746,6 +3777,7 @@ fn run_all6_p1_parts(
                                         origins,
                                         cold,
                                         min_ratio,
+                                        unbroken,
                                         block_max_ratio,
                                         block_dark_mask,
                                         block_uv_mask,
@@ -3781,6 +3813,7 @@ fn run_all6_p1_parts(
                                             transitions: &mut [],
                                             rise: Some(rr_slice),
                                             fall: Some(rf_slice),
+                                            restarts: unbroken.restarts_from(t_px0),
                                         };
                                         let single_tables = share_single_tables_ref[ri]
                                             .as_ref()
@@ -3811,6 +3844,73 @@ fn run_all6_p1_parts(
                             for ri in 0..num_reds {
                                 let found = red_detected[ri];
                                 fo.red_detected[ri].include(found);
+                                let differences = match &mut job.reds[ri] {
+                                    All6RedSlice::RedShare8 {
+                                        hot,
+                                        origins,
+                                        cold,
+                                        unbroken,
+                                        ..
+                                    } if !same_code && !unbroken.is_idle() => {
+                                        let pi = red_photos_ref[ri];
+                                        let [rises, falls] =
+                                            [&scratch.red_rise[ri], &scratch.red_fall[ri]];
+                                        let is_in = |bits: &[u64], place: usize| {
+                                            (bits[place >> 6] >> (place & 63)) & 1 != 0
+                                        };
+                                        unbroken.advance(
+                                            UnbrokenFrame {
+                                                number,
+                                                window_from: fp.window_from,
+                                                shares: RedShares {
+                                                    photometer: photometers[pi],
+                                                    test: RedTest::Own,
+                                                },
+                                                distance: red_distances_ref[ri],
+                                            },
+                                            t_px0..t_px1,
+                                            |i| {
+                                                let i = i - t_px0;
+                                                let code = |r: &[u8], g: &[u8], b: &[u8]| {
+                                                    [r[i], g[i], b[i]].map(u16::from)
+                                                };
+                                                (
+                                                    code(prev_r, prev_g, prev_b),
+                                                    code(now_r, now_g, now_b),
+                                                    any_red[pi] && is_in(now_reds[pi], i),
+                                                )
+                                            },
+                                            |i| Broken::of_8(hot[i], origins[i], cold[i]),
+                                            |i| {
+                                                let i = i - t_px0;
+                                                if !found.any {
+                                                    None
+                                                } else if is_in(rises, i) {
+                                                    Some(Direction::Rising)
+                                                } else {
+                                                    is_in(falls, i).then_some(Direction::Falling)
+                                                }
+                                            },
+                                        )
+                                    }
+                                    _ => &[],
+                                };
+                                if !differences.is_empty() {
+                                    let ri_u8 = u8::try_from(ri).expect("ri fits u8");
+                                    let events = events_of(&mut fo.sparse_red_cohorts, ri_u8);
+                                    add_differences(events, first, differences);
+                                    if red_for_tier[ri] {
+                                        for of in differences {
+                                            if let Some(change) = of.unbroken {
+                                                job.tier_red.record(
+                                                    of.pixel as usize,
+                                                    change.origin_frame,
+                                                    len,
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
                                 if found.any {
                                     let rr_slice = &scratch.red_rise[ri][..t_blocks];
                                     let rf_slice = &scratch.red_fall[ri][..t_blocks];
@@ -3826,16 +3926,8 @@ fn run_all6_p1_parts(
                                     }
                                     if plan_ref.red_is_gradual[ri] {
                                         let ri_u8 = u8::try_from(ri).expect("ri fits u8");
-                                        let events = if let Some((_, evs)) = fo
-                                            .sparse_red_cohorts
-                                            .iter_mut()
-                                            .find(|(k_id, _)| *k_id == ri_u8)
-                                        {
-                                            evs
-                                        } else {
-                                            fo.sparse_red_cohorts.push((ri_u8, Vec::new()));
-                                            &mut fo.sparse_red_cohorts.last_mut().expect("pushed").1
-                                        };
+                                        let events =
+                                            events_of(&mut fo.sparse_red_cohorts, ri_u8);
                                         let first_event = events.len();
                                         let src_ri = if let Some(peer_ri) = red_sc_stand_in_ref[ri]
                                             && !sc_detached[ri]
@@ -3865,11 +3957,12 @@ fn run_all6_p1_parts(
                                                             Direction::Falling
                                                         };
                                                         events.push(SparseRedEvent {
-                                                            pixel: t_first + i,
+                                                            pixel: pixel_number(t_first + i),
                                                             direction,
                                                             origin_frame: legs_t[i].origin_frame(),
                                                             continuous_from: legs_t[i]
                                                                 .continuous_from(),
+                                                            part: CountedBy::Broken,
                                                         });
                                                     }
                                                 }
@@ -3895,11 +3988,12 @@ fn run_all6_p1_parts(
                                                             Direction::Falling
                                                         };
                                                         events.push(SparseRedEvent {
-                                                            pixel: t_first + i,
+                                                            pixel: pixel_number(t_first + i),
                                                             direction,
                                                             origin_frame: org_t[i],
                                                             continuous_from: cold_t[i]
                                                                 .continuous_from,
+                                                            part: CountedBy::Broken,
                                                         });
                                                     }
                                                 }
@@ -3908,9 +4002,10 @@ fn run_all6_p1_parts(
                                         }
                                         if red_for_tier[ri] {
                                             for event in &events[first_event..] {
-                                                job.tier_red.record(event.pixel - first, event.origin_frame, len);
+                                                job.tier_red.record(event.pixel() - first, event.origin_frame, len);
                                             }
                                         }
+                                        put_differences_last(events, first_event);
                                     } else if red_for_tier[ri] {
                                         for (block, (&rise, &fall)) in rr_slice.iter().zip(rf_slice).enumerate() {
                                             let mut changed = rise | fall;
@@ -14120,7 +14215,7 @@ mod tests {
                                     vec![(
                                         0_u8,
                                         vec![SparseRedEvent {
-                                            pixel: b * 128 + f,
+                                            pixel: pixel_number(b * 128 + f),
                                             direction: if f.is_multiple_of(2) {
                                                 Direction::Rising
                                             } else {
@@ -14128,6 +14223,7 @@ mod tests {
                                             },
                                             origin_frame: f_u32 + 1,
                                             continuous_from: f_u32 + 2,
+                                            part: CountedBy::Broken,
                                         }],
                                     )]
                                 } else {
