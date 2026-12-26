@@ -616,21 +616,27 @@ impl CellCounts {
     }
 }
 
-/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None`
-/// 8-pixel runs via a single-word check.
+/// Adds how many of 8 consecutive `pixels` brighten and darken. It reads them as one word of 8
+/// bytes. Where nothing changes, one comparison is all it takes.
 #[inline]
 fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
-    if pixels == [None; CELL] {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    // The compiler keeps an `Option<Direction>` as these bytes, so that turning 8 of them into a
+    // word takes one load. With other numbers it would go through them one by one.
+    let word = u64::from_le_bytes(pixels.map(|transition| match transition {
+        Some(Direction::Rising) => 0,
+        Some(Direction::Falling) => 1,
+        None => 2,
+    }));
+    if word == 2 * ONES {
         return;
     }
-    let mut r = 0_u8;
-    let mut f = 0_u8;
-    for transition in pixels {
-        r += u8::from(transition == Some(Direction::Rising));
-        f += u8::from(transition == Some(Direction::Falling));
-    }
-    *rising += r;
-    *falling += f;
+    // The highest byte of the product is the sum of the 8 bytes, each 0 or 1.
+    let sum = |bytes: u64| bytes.wrapping_mul(ONES).to_be_bytes()[0];
+    let darker = sum(word & ONES);
+    let same = sum((word >> 1) & ONES);
+    *rising += 8 - darker - same;
+    *falling += darker;
 }
 
 impl CellCounts {
@@ -2539,6 +2545,68 @@ mod tests {
             assert_eq!(from_mixed.falling, direct.falling);
             assert_eq!(from_changed.rising, direct.rising);
             assert_eq!(from_changed.falling, direct.falling);
+        }
+    }
+
+    /// Random transitions, dense and sparse, counted pixel by pixel. The frames end within a cell
+    /// in some sizes, and the rows are also added from the middle of a cell on.
+    #[test]
+    fn each_cell_counts_the_changes_of_its_own_pixels() {
+        let mut seed = 0x1019_u64;
+        let mut below = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        let sizes: [(usize, usize); 6] = [
+            (64, 32),
+            (132, 52),
+            (192, 64),
+            (270, 90),
+            (1080, 40),
+            (7, 21),
+        ];
+        for (width, height) in sizes {
+            let threads = std::num::NonZeroUsize::new(4).expect("4 threads");
+            let alone = crate::bands::Bands::new(width);
+            let shared = crate::bands::Bands::with_threads(width, threads).expect("4 threads");
+            let bands_with_any = vec![true; height.div_ceil(crate::bands::BAND_ROWS)];
+            for none in [0, 1, 20] {
+                let changes: Vec<_> = (0..width * height)
+                    .map(|_| match below(2 + none) {
+                        0 => Some(Direction::Rising),
+                        1 => Some(Direction::Falling),
+                        _ => None,
+                    })
+                    .collect();
+                let side = cell_side(width, height);
+                for first_row in [0, side, 3] {
+                    let mut expected = CellCounts::empty(width, first_row + height, side);
+                    for (pixel, change) in changes.iter().enumerate() {
+                        let cell = (first_row + pixel / width) / side * expected.columns
+                            + pixel % width / side;
+                        match change {
+                            Some(Direction::Rising) => expected.rising[cell] += 1,
+                            Some(Direction::Falling) => expected.falling[cell] += 1,
+                            None => {}
+                        }
+                    }
+                    let mut added = CellCounts::empty(width, first_row + height, side);
+                    added.add(width, first_row, &changes);
+                    assert_eq!(added, expected, "{width} by {height} from row {first_row}");
+                    if first_row == 0 {
+                        for bands in [&alone, &shared] {
+                            let whole = CellCounts::from_transitions(
+                                width,
+                                height,
+                                &changes,
+                                &bands_with_any,
+                                bands,
+                            );
+                            assert_eq!(whole, expected, "{width} by {height}");
+                        }
+                    }
+                }
+            }
         }
     }
 
