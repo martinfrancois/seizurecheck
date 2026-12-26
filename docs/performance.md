@@ -2186,7 +2186,7 @@ dates. Two steps of the count worked such blocks out pixel by pixel, and now tak
 - The relaxed tier decides its two counts and its start once for a block that shares its runs.
 
 Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames, counted with Valgrind
-on 2026-12-26, in thousand millions:
+on 2026-12-26 against `8154e494`, in thousand millions:
 
 | Content | Picture | Before | After | |
 | --- | --- | ---: | ---: | ---: |
