@@ -15,4 +15,4 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ci/run bash -c 'set -o pipefail; cargo xtask fetch-ffmpeg 2>&1 | tail -1; S=0; cargo fmt --check || S=1; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings || S=1; cargo test --locked -p seizurecheck-core --lib --no-fail-fast flash:: 2>&1 | grep -v " ok$" | tail -60 || S=1; exit $S'
+      - run: ci/run bash -c 'set -o pipefail; cargo xtask fetch-ffmpeg 2>&1 | tail -1; S=0; cargo fmt --check || S=1; cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings || S=1; cargo test --locked -p seizurecheck-core --lib --no-fail-fast flash 2>&1 | grep -v " ok$" | tail -60 || S=1; exit $S'
