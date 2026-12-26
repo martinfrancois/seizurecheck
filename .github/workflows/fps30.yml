@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [count, time]
+        what: [count, count1, time]
         rules: [ofcom, all]
         clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4, tears-of-steel-bridge-daylight.mov]
     steps:

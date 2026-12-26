@@ -1,6 +1,8 @@
 """run.py count|time ofcom|all: every program of bin/ on the public clips, in turn, on this one runner."""
 import collections, glob, hashlib, json, os, re, resource, statistics as st, subprocess, sys, time
 what, rules, clip = sys.argv[1:]
+# One thread groups the frames the same way each time. With several, a total varies by some 3%.
+count_threads = 1 if what == "count1" else 24
 S = [s for s in "base main c6f xkeep xbound xnomap xwin".split() if os.path.exists("bin/" + s)]
 S += sorted(set(os.listdir("bin")) - set(S))
 os.makedirs("out", exist_ok=True)
@@ -12,7 +14,7 @@ def args(s, clip, threads, html):
     o += ["--html", f"out/{s}.html"] if html or s == "base" else ["--no-html"]
     return ["bin/" + s, "--threads", str(threads), *o, "--json", f"out/{s}.json", clip]
 def normal(b): return re.sub(rb'"tool_version": *"[^"]*"', b"", b)
-if what == "count":
+if what.startswith("count"):
     for clip in CLIPS:
         short = "cut-" + clip
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-t", "3", "-map", "0:v:0", "-c", "copy", short], check=True)
@@ -22,7 +24,7 @@ if what == "count":
             for g in glob.glob(f"out/cg-{s}*"): os.remove(g)
         def go(s):
             log = f"out/{s}.log"
-            return subprocess.Popen(["valgrind", "--tool=callgrind", "--separate-threads=yes", f"--callgrind-out-file=out/cg-{s}", *args(s, short, 24, False)], env={**os.environ, "LD_PRELOAD": "./nomallopt.so"}, stdout=subprocess.DEVNULL, stderr=open(log, "w"))
+            return subprocess.Popen(["valgrind", "--tool=callgrind", "--separate-threads=yes", f"--callgrind-out-file=out/cg-{s}", *args(s, short, count_threads, False)], env={**os.environ, "LD_PRELOAD": "./nomallopt.so"}, stdout=subprocess.DEVNULL, stderr=open(log, "w"))
         todo = list(S); live = {}
         width = 2 if rules == "all" else 3
         while todo or live:
@@ -51,7 +53,7 @@ if what == "count":
                 per[g] = n
                 os.remove(g)
             T[s] = (sum(per.values()), max(per.values(), default=0))
-        print(f"== {clip}, first 3 s, {rules}, 24 threads: M instructions, all threads and the busiest")
+        print(f"== {clip}, first 3 s, {rules}, {count_threads} threads: M instructions, all threads and the busiest")
         for s in S: print(f"{s:8} {T[s][0]/1e6:10.0f} {T[s][1]/1e6:9.0f}")
         ks = set().union(*(F[s] for s in S)); 
         def spread(k): v = [F[s].get(k, 0) for s in S]; return max(v) - min(v)
