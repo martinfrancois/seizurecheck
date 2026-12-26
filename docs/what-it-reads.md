@@ -75,7 +75,7 @@ analysis that does not fit
 Three levels of evidence, from the broadest to the narrowest.
 
 **In the build.** The pinned FFmpeg build has all of FFmpeg's own decoders, and AV1 through dav1d,
-as the [build's list of what it holds](https://github.com/martinfrancois/ffmpeg-decode-static/tree/v9.0.3-3#what-is-in-the-build)
+as the [build's list of what it holds](https://github.com/martinfrancois/ffmpeg-decode-static/tree/v9.0.3-4#what-is-in-the-build)
 says. A codec FFmpeg decodes is read in any container on the list, as long as its pictures are in
 a form seizurecheck measures (see [Refused on purpose](#refused-on-purpose)).
 
@@ -107,10 +107,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 The DNxHD and DNxHR files cover DNxHD at 1280 by 720 with 8 bits and at 1920 by 1080 with 8 and 10
 bits, and DNxHR LB, SQ and HQX with 8 or 10 bits, in BT.709 and one in BT.2020 PQ.
 `crates/seizurecheck-cli/tests/dnxhr.rs` checks two of them from the file to the verdict. DNxHR of
-12 bits has no test file, because FFmpeg's encoder writes none. On ARM64, Apple silicon included, a
-few pixels of DNxHD with 10 bits can come out black where they should be white, at sharp edges near
-the top of the code range
-([issue 954](https://github.com/martinfrancois/seizurecheck/issues/954)).
+12 bits has no test file, because FFmpeg's encoder writes none.
 
 The JPEG 2000 files hold Y'CbCr 4:2:2 of 10 bits, and Y'CbCr 4:4:4 and R'G'B' of 12 bits, up to 3840
 by 2160 and in BT.2020 PQ. The MXF track says whether the pictures are Y'CbCr or R'G'B'
