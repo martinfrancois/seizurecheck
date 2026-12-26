@@ -2053,6 +2053,13 @@ seizurecheck --threads 8 --json report.json --html report.html long-bursts.mp4
 
 The file flashes. Check it without playing it.
 
+In a two-hour film in 1080p with all six rule sets on 24 threads, the second count for the marked
+pictures takes about 6 s and 50 s of processor time. It stays after the replay: beside it, another
+decoder and another analysis would raise the most memory held, and after it nothing is left that could
+run at the same time. Where the detailed replay finds a pattern failure on 8 threads or more, the
+last frame of that failure needs no reading of its own
+([ADR 0671](adr/0671-the-replay-hands-out-the-last-frame-of-a-pattern-failure.md)).
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same

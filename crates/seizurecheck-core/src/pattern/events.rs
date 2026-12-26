@@ -160,6 +160,23 @@ impl PatternRuleState {
             .filter_map(|span| span.reported.map(|shown| shown.start))
     }
 
+    /// Whether frame `number` is the last frame so far of a failure that is still open.
+    pub(crate) fn may_end_at(&self, number: u32) -> bool {
+        self.failures_end_at(number, |spans| spans.open.as_ref())
+    }
+
+    /// Whether frame `number` is the last frame of a failure that closed last.
+    pub(crate) fn ended_at(&self, number: u32) -> bool {
+        self.failures_end_at(number, |spans| spans.closed.last())
+    }
+
+    fn failures_end_at(&self, number: u32, span: fn(&Spans) -> Option<&Span>) -> bool {
+        [&self.stationary, &self.changing]
+            .into_iter()
+            .filter_map(span)
+            .any(|span| span.reported.is_some_and(|shown| shown.end == number))
+    }
+
     pub(crate) fn new(rule: PatternRule, detector: usize, evaluated: Vec<LenientReading>) -> Self {
         Self {
             rule,
@@ -175,6 +192,11 @@ impl PatternRuleState {
             uncounted: Spans::default(),
             short: Spans::default(),
         }
+    }
+
+    /// The same rule before its first frame.
+    pub(crate) fn afresh(&self) -> Self {
+        Self::new(self.rule, self.detector, self.evaluated.clone())
     }
 
     /// The reading of most of the frame that the rule set evaluates, with the area a pattern must

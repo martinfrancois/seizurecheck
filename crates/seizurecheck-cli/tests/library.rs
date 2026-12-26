@@ -4,6 +4,7 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use seizurecheck::report::Failure;
@@ -329,4 +330,60 @@ fn a_missing_file_is_not_refused() {
 
     let error = unfinished(&error);
     assert!(error.contains("the file does not exist"), "{error}");
+}
+
+/// Notes the name of each pass over the frames.
+#[derive(Default)]
+struct Passes(Mutex<Vec<String>>);
+
+impl Progress for Passes {
+    fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
+        let mut passes = self.0.lock().expect("no panic while it is held");
+        passes.push(stage.to_owned());
+    }
+}
+
+#[test]
+fn the_last_frame_of_a_pattern_needs_no_second_reading() {
+    let path = scratch("the_last_frame_of_a_pattern_needs_no_second_reading")
+        .join("stripes-then-grey.apng");
+    let mut stripes = Picture::filled(128, 64, BLACK);
+    for (at, pixel) in stripes.rgb.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        if at / 4 % 2 == 0 {
+            *pixel = WHITE;
+        }
+    }
+    let grey = Picture::filled(128, 64, GREY);
+    let pictures = (0..80).map(|n| if n < 40 { &stripes } else { &grey });
+    write_apng(&path, 20, pictures.collect::<Vec<_>>().into_iter());
+    let mut options = CheckOptions::default();
+    options.rule_sets = vec![RuleSetId::OfcomAnnex1];
+    options.threads = 8.try_into().expect("not 0");
+    let passes = Passes::default();
+
+    let (times, html) = check_with(&path, &options, &passes, |checked| {
+        let rule_sets = checked.report.rule_sets();
+        let times: Vec<_> = rule_sets
+            .iter()
+            .flat_map(|rule_set| &rule_set.failures)
+            .map(|failure| (failure.start.seconds(), failure.end.seconds()))
+            .collect();
+        let mut html = Vec::new();
+        checked.html().expect("a report")(&mut html).expect("it is written");
+        (times, String::from_utf8(html).expect("text"))
+    })
+    .expect("a verdict");
+
+    assert!(
+        times
+            .iter()
+            .any(|&(start, end)| start < end && (1.9..=2.0).contains(&end)),
+        "the pattern fails until the stripes leave after 2 seconds: {times:?}"
+    );
+    assert!(html.contains("Last frame at"));
+    let passes = passes.0.into_inner().expect("no panic while it was held");
+    assert!(
+        !passes.iter().any(|pass| pass.contains("stills")),
+        "no frame is read again for a still: {passes:?}"
+    );
 }

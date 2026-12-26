@@ -1112,8 +1112,9 @@ impl ParallelAnalyzer {
         self.replay_parallel_inner(end, workers, make_reader, read_stretch, None)
     }
 
-    /// Like [`Self::replay_parallel`], also invoking `capture(position, frame)` whenever a
-    /// replayed stretch opens a new pattern failure span at zero-based `position`.
+    /// Like [`Self::replay_parallel`], also invoking `capture(position, frame)` for the first and
+    /// the last frame of each pattern failure in a replayed stretch, at zero-based `position`. A
+    /// failure that spans two stretches gives a frame more.
     pub fn replay_parallel_with_pictures<R, MakeReader, ReadStretch, Capture>(
         &mut self,
         end: Option<Timestamp>,
@@ -2034,9 +2035,9 @@ mod tests {
                         |_, _| {},
                     )
                     .unwrap();
-                let mut starts = Vec::new();
-                parallel.replay_recent(None, |position, _| starts.push(position));
-                assert_eq!(starts, [0, 3]);
+                let mut edges = Vec::new();
+                parallel.replay_recent(None, |position, _| edges.push(position));
+                assert_eq!(edges, [0, 1, 3, 4]);
             }
             let actual = parallel.finish(None).unwrap().unwrap();
             assert_eq!(spans(&actual), spans(&expected));
@@ -2463,11 +2464,155 @@ mod tests {
         );
         let actual = par.finish(None).unwrap().expect("par settled");
         assert_eq!(actual, expected);
-        assert_eq!(
-            par_captured.into_inner().unwrap(),
-            seq_captured,
-            "parallel replay must capture the exact same pattern failure start frames"
+        let par_captured = par_captured.into_inner().unwrap();
+        assert!(
+            seq_captured.is_subset(&par_captured),
+            "the parallel replay hands out every start: {seq_captured:?}, {par_captured:?}"
         );
+    }
+
+    /// `count` frames at 24 per second and `bit_depth`, with stripes where `striped` says so and
+    /// grey elsewhere.
+    fn striped_where(count: u32, bit_depth: u8, striped: impl Fn(u32) -> bool) -> Vec<Frame> {
+        let template = pictures(true).remove(0);
+        let format = FrameFormat {
+            bit_depth: BitDepth::new(bit_depth).unwrap(),
+            ..*template.format()
+        };
+        let white = u16::try_from((1_u32 << bit_depth) - 1).unwrap();
+        let time_base = TimeBase::new(1, 24).unwrap();
+        (0..count)
+            .map(|n| {
+                let rgb = (0..128 * 64)
+                    .flat_map(|i| match (striped(n), (i % 128 / 4) % 2 == 0) {
+                        (true, true) => [white; 3],
+                        (true, false) => [0; 3],
+                        (false, _) => [white / 2; 3],
+                    })
+                    .collect();
+                let at = Timestamp {
+                    pts: i64::from(n),
+                    time_base,
+                };
+                Frame::new(format, at, Pixels::PackedRgb(rgb)).unwrap()
+            })
+            .collect()
+    }
+
+    /// The first and the last frame of each pattern failure of the one rule set in `found`.
+    fn pattern_edges(found: &Analysis) -> BTreeSet<u64> {
+        let failures = &found.results[0].pattern.as_ref().unwrap().failures;
+        failures
+            .iter()
+            .flat_map(|failure| [failure.start.frame, failure.end.frame])
+            .collect()
+    }
+
+    #[test]
+    fn a_replay_from_memory_hands_out_the_first_and_the_last_frame_of_each_pattern_failure() {
+        // Eight bits are replayed in batches, and a frame that no batch takes on its own. Ten bits
+        // are replayed one frame at a time.
+        for (bit_depth, last) in [(8, 62), (8, 63), (8, 64), (10, 63)] {
+            let frames = striped_where(120, bit_depth, |n| (1..=last).contains(&n));
+            let mut analysis = ParallelAnalyzer::new(
+                &[OFCOM_ANNEX_1],
+                ViewingCondition::Default,
+                *frames[0].format(),
+                NonZeroUsize::new(8).unwrap(),
+                true,
+                0,
+            )
+            .unwrap();
+            analysis.keep_recent(1 << 26);
+            let mut handed_out = BTreeSet::new();
+            let mut hand_out = |position: u64, frame: &Frame| {
+                assert_eq!(*frame, frames[usize::try_from(position).unwrap()]);
+                handed_out.insert(position);
+            };
+            analysis
+                .feed_with_pictures(
+                    |offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                        }
+                    },
+                    &mut hand_out,
+                )
+                .unwrap();
+            analysis.replay_recent(None, &mut hand_out);
+            assert!(
+                analysis.replay_stretches(None).is_empty(),
+                "every stretch is replayed from memory"
+            );
+            let edges = pattern_edges(&analysis.finish(None).unwrap().expect("a settled analysis"));
+            assert!(edges.len() >= 2, "a failure of several frames: {edges:?}");
+            assert!(
+                handed_out.is_superset(&edges),
+                "{bit_depth} bits, stripes to {last}: failures at {edges:?}, frames handed out \
+                 {handed_out:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_parallel_replay_hands_out_the_first_and_the_last_frame_of_each_pattern_failure() {
+        // A failure that lasts to the end of the video, one that ends before it, and two that one
+        // stretch holds.
+        for frames in [
+            pictures(true),
+            striped_where(60, 8, |n| n < 30),
+            striped_where(90, 8, |n| n < 30 || (40..70).contains(&n)),
+        ] {
+            let mut analysis = ParallelAnalyzer::new(
+                &[OFCOM_ANNEX_1],
+                ViewingCondition::Default,
+                *frames[0].format(),
+                NonZeroUsize::new(8).unwrap(),
+                true,
+                0,
+            )
+            .unwrap();
+            analysis
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                })
+                .unwrap();
+            let handed_out = std::sync::Mutex::new(BTreeSet::new());
+            let handled = analysis.replay_parallel_with_pictures(
+                None,
+                2,
+                || (),
+                |(), first, last, _, need_frame, emit| {
+                    for position in first..=last {
+                        let frame = &frames[usize::try_from(position).unwrap()];
+                        if !emit(position, need_frame(position).then(|| frame.clone())) {
+                            break;
+                        }
+                    }
+                },
+                |position, frame| {
+                    assert_eq!(*frame, frames[usize::try_from(position).unwrap()]);
+                    handed_out.lock().unwrap().insert(position);
+                },
+            );
+            assert!(handled, "the parallel replay reads every stretch");
+            let found = analysis.finish(None).unwrap().expect("a settled analysis");
+            let edges = pattern_edges(&found);
+            assert!(edges.len() >= 2, "a failure of several frames: {edges:?}");
+            let handed_out = handed_out.into_inner().unwrap();
+            assert!(
+                handed_out.is_superset(&edges),
+                "failures at {edges:?}, frames handed out {handed_out:?}"
+            );
+            assert!(
+                handed_out.len() <= edges.len() + 2,
+                "few other frames are handed out: {handed_out:?}, failures at {edges:?}"
+            );
+        }
     }
 
     #[test]
