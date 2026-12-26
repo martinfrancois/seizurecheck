@@ -12,11 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: main, commit: 8154e4945b643ba042bbf3af962b5b3af105349b }
-          - { name: decoder, commit: 4dda573c13a8c99feb62340d495ae84bc1dd7bc4 }
-          - { name: red-374, commit: 2a802456641059f2ebb667e517e2018e308ada3d }
-          - { name: speed, commit: 42992bacb77c03d58ea644e0d626069cf0cebaa4 }
-          - { name: join, commit: 4d4df7057e92afe1c89297b30d11065026400ea5 }
+          - { name: round-6, commit: f1575ac0f7a28f4d75e4cb31d57759de535edf8e }
     runs-on: ubuntu-26.04
     timeout-minutes: 350
     steps:
@@ -57,3 +53,36 @@ jobs:
           name: reports-${{ matrix.name }}
           path: reports
           retention-days: 7
+  videos:
+    name: test videos
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare the reports of two states on every test video
+        env:
+          SEIZURECHECK_CONTAINER_ENGINE: docker
+          OLD: 4d4df7057e92afe1c89297b30d11065026400ea5
+          NEW: f1575ac0f7a28f4d75e4cb31d57759de535edf8e
+        run: |
+          mkdir -p programs && chmod 777 programs
+          for state in OLD NEW; do
+            git checkout -q --detach "${!state}"
+            git log --oneline -1
+            ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo build --locked --release -p seizurecheck-cli && cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/programs/'$state
+          done
+          cat > compare.sh <<'SH'
+          #!/usr/bin/env bash
+          name=$(basename "$1").$2
+          for state in OLD NEW; do
+            /work/programs/$state "$1" --json - --no-html --threads "$2" --memory 2GB >"/tmp/$name.$state" 2>&1
+            echo "exit $?" >>"/tmp/$name.$state"
+          done
+          if cmp -s "/tmp/$name.OLD" "/tmp/$name.NEW"; then echo "same $(tail -1 "/tmp/$name.NEW")"; else echo "DIFFERS $name"; diff "/tmp/$name.OLD" "/tmp/$name.NEW" | cut -c1-600 | head -6; fi
+          rm -f "/tmp/$name."*
+          SH
+          chmod 755 compare.sh
+          ci/run bash -c 'for threads in 1 4; do echo "== $threads threads"; find crates/seizurecheck-decode/tests/fixtures/media -type f | sort | xargs -P 4 -I{} /work/compare.sh {} $threads | sort | uniq -c; done'
