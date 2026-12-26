@@ -491,6 +491,31 @@ fn issue_1077_a_pan_by_parts_of_a_pixel_does_not_add_up_to_a_pulse() {
     }
 }
 
+#[test]
+fn issue_1077_a_pan_over_stripes_of_a_fractional_period_does_not_add_up_to_a_pulse() {
+    // About a pixel more than a period a frame. The two ends of a stripe are rounded on their own,
+    // so in some frames one moves by two pixels and the other by one, and in most both move by
+    // one. That is not a stripe that stays in place. All lengths are in tenths of a pixel.
+    let round = |tenths: i64| (tenths + 5).div_euclid(10);
+    for (fps, pan, period, width) in [(60, 246, 235, 141), (50, 256, 245, 171)] {
+        check_pan(fps, false, |frame, x| {
+            if !(100..1_000).contains(&x) {
+                return 128;
+            }
+            let (at, moved) = (i64::from(x), pan * i64::from(frame));
+            let guess = (10 * at - moved).div_euclid(period);
+            for stripe in guess - 1..=guess + 1 {
+                let start = moved + stripe * period;
+                if (round(start)..round(start + width)).contains(&at) {
+                    let into = u16::try_from(stripe.rem_euclid(8)).expect("a stripe");
+                    return 240 - 5 * into.min(8 - into);
+                }
+            }
+            20
+        });
+    }
+}
+
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
 /// and 20, over columns 50 to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128.
 /// The light stripes are at 195 while `dipped`, about 109 instead of 200 cd/m2.

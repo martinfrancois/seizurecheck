@@ -261,6 +261,13 @@ fn comparable(before: MapPixel, now: MapPixel) -> bool {
     before.pairs > 0 && now.pairs > 0 && before.primary() == now.primary()
 }
 
+/// Whether both ends of a pixel's stripe are at the sample where they were. A stripe that slides by
+/// about one sample a frame has frames in which each end moves by one, so an end that moved by one
+/// does not show that the stripe stays.
+fn ends_stay(before: MapPixel, now: MapPixel) -> bool {
+    before.to_start == now.to_start && before.to_end == now.to_end
+}
+
 /// Whether a pixel that an edge left was a pattern pixel found along `direction` in the frame
 /// before and is one found at right angles to it now: one that turned from the line's stripes to
 /// those that parts moving opposite ways leave between their edges, and counts no move. See
@@ -409,8 +416,9 @@ impl Track {
     }
 
     /// Whether a [`Source`] that may be another stripe gave the track. A step keeps this, unless
-    /// the stripe stayed in place in that frame: the levels before and after a step back can both
-    /// come from stripes that move past, whichever way the last frames before it moved.
+    /// both ends of the stripe stay where they were in that frame: the levels before and after a
+    /// step back can both come from stripes that move past, however little the path moved in the
+    /// last frames before it.
     fn may_be_another(self) -> bool {
         match self.step() {
             UNKNOWN_STEP => false,
@@ -471,8 +479,8 @@ const STRIPES_IN_VIEW: usize = 15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Source {
     pixel: usize,
-    /// The stripe moved by more than [`PULSE_SHIFT`] and its neighbours do not have its exact
-    /// level, so stripes of steady levels that move past could have given the levels followed.
+    /// The stripe is a [`Moved`] one and its neighbours do not have its exact level, so stripes of
+    /// steady levels that move past could have given the levels followed.
     may_be_another: bool,
 }
 
@@ -486,7 +494,8 @@ impl Source {
     }
 }
 
-/// Where a stripe that moved by more than [`PULSE_SHIFT`] lay in the frame before.
+/// Where a stripe lay in the frame before that moved by [`PULSE_SHIFT`] or more at one end at
+/// least, and not by exactly that much at both.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Moved {
     /// How far the first and the last sample lay before or after those of now, in samples.
@@ -774,7 +783,8 @@ pub(crate) enum MotionPeerDiverge {
     SettleRepeat(Vec<usize>),
 }
 
-/// `in_place` says that the pixel's stripe stayed where it was since the frame before.
+/// `in_place` says that both ends of the pixel's stripe stayed where they were since the frame
+/// before.
 fn follow(
     track: &mut Track,
     level: Option<u32>,
@@ -1049,7 +1059,8 @@ fn count_band(
                         if let Some(source) = source {
                             *track = Track::taken(carried, source);
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
-                            let in_place = source.pixel == pixel;
+                            // This tile had no pattern in the frame before.
+                            let in_place = false;
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
                             let pulsed = unknown_step
@@ -1130,7 +1141,7 @@ fn count_band(
                             levels.skip_in_row(column);
                             None
                         };
-                        let in_place = source.is_some_and(|source| source.pixel == pixel);
+                        let in_place = kept.is_some_and(|before| ends_stay(before, map));
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         if !unknown_step {
@@ -1211,7 +1222,7 @@ fn count_band(
                         levels.skip_in_row(column);
                         None
                     };
-                    let in_place = source.is_some_and(|source| source.pixel == pixel);
+                    let in_place = kept.is_some_and(|before| ends_stay(before, map));
                     let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                     has_unknown |= unknown_step;
                     let pulsed = unknown_step
@@ -1361,7 +1372,7 @@ fn count_band(
             };
             // A missing correspondence resets the level. Until then, an
             // unknown track can pulse on every observation.
-            let in_place = source.is_some_and(|source| source.pixel == pixel);
+            let in_place = kept.is_some_and(|before| ends_stay(before, map));
             let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
             has_unknown |= unknown_step;
             let pulsed = unknown_step
@@ -2656,7 +2667,7 @@ impl MotionWindow {
                             levels.skip(column, row);
                             None
                         };
-                        let in_place = source.is_some_and(|source| source.pixel == pixel);
+                        let in_place = kept.is_some_and(|before| ends_stay(before, map));
                         let unknown_step = source.is_some() && track.step() == UNKNOWN_STEP;
                         has_unknown |= unknown_step;
                         let pulsed = unknown_step
