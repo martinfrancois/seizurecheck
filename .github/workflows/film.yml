@@ -1,0 +1,23 @@
+# Experiment: the Linux program for timed runs. Never merged.
+name: Film program
+on:
+  push:
+    branches: [exp/batch-sizes-old]
+permissions:
+  contents: read
+jobs:
+  program:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/run bash -c 'export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && mkdir -p /work/target/out && cp "${CARGO_TARGET_DIR:-target}/release/seizurecheck" /work/target/out/'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: film-program
+          path: target/out/seizurecheck
+          retention-days: 7
