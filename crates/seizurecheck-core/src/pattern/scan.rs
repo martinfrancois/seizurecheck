@@ -8941,6 +8941,8 @@ pub(super) fn covered_union<const N: usize>(
                 }
             }
             crate::pattern::count::mark(6);
+            crate::pattern::count::add(62, 34 * cand_w[0] / 7);
+            crate::pattern::count::add(63, 34 * cand_w[N - 1] / 7);
             crate::pattern::count::add(57, u64::from(!finished.iter().all(|&v| v)));
             let mut sampled_lb_dir = [0_u64; N];
             let mut sampled_lb_sum = [0_u64; N];

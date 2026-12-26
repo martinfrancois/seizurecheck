@@ -61,3 +61,7 @@ pub(crate) struct Within(usize);
 pub(crate) fn within(at: usize) -> Within { let was = phase(); mark(at); Within(was) }
 impl Drop for Within { fn drop(&mut self) { mark(self.0); } }
 pub(crate) fn many(at: usize, groups: [&[bool]; 4]) { for (i, g) in groups.iter().enumerate() { add(at + i, g.iter().filter(|&&v| v).count() as u64); } }
+
+/// Whether the last search on this thread read more than half of the lines, or drew planes.
+pub(crate) fn went_on() -> bool { W.with_borrow(|w| w.n[58] > 0 || w.n[56] > 0 || w.ns[13] > 0) }
+pub(crate) fn wanted() -> bool { out().is_some() }

@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+pub(crate) mod trial;
 use super::{
     BandTiles, ChainSample, Chains, Dropped, MapPixel, MapRule, PatternDetector, Projection,
     Staging, TileRole, TileTests, Tiles, Timeline, frame_map, plateau,

@@ -340,7 +340,7 @@ fn reaches_band(period: u32, finest: u64) -> bool {
 
 /// The shortest period of the band whose shortest is `finest`, in 1/256 pixel, as the compact
 /// samples hold it, in 1/16 pixel: [`reaches_band`] holds from it on.
-fn compact_min_period(finest: u64) -> u16 {
+pub(crate) fn compact_min_period(finest: u64) -> u16 {
     let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
     u16::try_from((finest / fine_unit).min(1 << 14)).expect("at most 16,384")
 }

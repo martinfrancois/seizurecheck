@@ -7,6 +7,7 @@
 //! that shows it has ended 0.5 s or more after the pixel became one.
 
 mod bounds;
+pub(crate) use bounds::trial::run as detector_trial;
 mod jump;
 mod probe;
 pub(crate) use bounds::{

@@ -1594,6 +1594,10 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     &exceeds,
                 );
                 crate::pattern::count::end("P", &format!("{head} {} {stage_idx} - {} -", u8::from(asked), kind(&res)));
+                if crate::pattern::count::wanted() && !is_detailed && crate::pattern::count::went_on() {
+                    let limit = max_allowed.unwrap_or(u64::MAX).saturating_sub(1);
+                    crate::pattern::detector_trial(&format!("{head} {stage_idx} 0"), &snap.luminance, width, critical, &band, least_pairs, checkerboards_exempt, &snap.block_ranges, limit);
+                }
                 clean_groups[stage_idx] = clean;
                 if res.known_mapped() != Some(false) {
                     needs_empty_proof = false;
@@ -1654,6 +1658,11 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
                     &exceeds,
                 );
                 crate::pattern::count::end("P", &format!("{head} {} {first_idx} {second_idx} {} {}", u8::from(asked), kind(&res_a), kind(&res_b)));
+                if crate::pattern::count::wanted() && !is_detailed && crate::pattern::count::went_on() {
+                    let limit = max_allowed.unwrap_or(u64::MAX).saturating_sub(1);
+                    crate::pattern::detector_trial(&format!("{head} {first_idx} 0"), &snap.luminance, width, crit_a, &band, least_pairs, checkerboards_exempt_a, &snap.block_ranges, limit);
+                    crate::pattern::detector_trial(&format!("{head} {first_idx} 1"), &snap.luminance, width, crit_b, &band, least_pairs, checkerboards_exempt_b, &snap.block_ranges, limit);
+                }
                 let step = scratch.take_step();
                 for (count, least) in [
                     (&shared.part_of_the_lines_first, ScanStep::PartFirst),
