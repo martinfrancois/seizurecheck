@@ -2499,7 +2499,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 300
     frames each, every 48th row). The pixels left fell from 61% to 40% and from 40% to 18%, and the
     blocks with more than 4 pixels left from 73% to 59% and from 49% to 30%. The slower check takes
-    2.1 core-milliseconds a frame, so the blocks promised 0.6% to 1.2% of the processor time.
+    2.1 of 62 to 67 core-milliseconds a frame, so the blocks promised 0.6% to 1.2% of the time.
   * *Measured outcome:* All six rule sets, musl release builds that differ in this change alone. The
     base was commit 8154e494 with the changes then waiting for 1.0.0. Callgrind counted 98.43 to
     98.30 billion instructions (-0.13%) and 85.06 to 84.73 billion (-0.39%) on 152 frames of each
@@ -2569,7 +2569,7 @@ future work does not repeat dead ends unless the listed assumptions change.
     but breaks regularity at relaxed `C' = 11.15` (0% coverage, false negative). Moreover, because
     of the concave EOTF ratio across RGB, a `20 cd/m²` edge in one photometry only guarantees an
     `11.15–11.7 cd/m²` edge in the other (`9.13 cd/m²` at super-white `255`).
-  * *Revisit criteria:* An edge count alone is bounded below, in the scan that clears line groups.
+  * *Revisit criteria:* For an edge count alone, see the scan that clears line groups further down.
     Otherwise only zero-relaxation edge-count-only domination on identical-EOTF pairings
     (or dark `max_rgb <= 142` subsets, though line-wide dark-group skipping also regressed in
     practice because a single bright pixel disqualifies a 1,920-px line).
