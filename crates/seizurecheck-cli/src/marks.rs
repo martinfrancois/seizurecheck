@@ -32,8 +32,8 @@ const READ_FROM_THE_START: u64 = 1_000;
 /// stretch keeps only some of them busy.
 const STRETCHES_AT_ONCE: usize = 3;
 
-/// How many stretches to count at the same time with `left` bytes of memory, when the whole analysis
-/// needs `estimate` bytes at most: a stretch needs no more than that. At least one, and
+/// How many stretches to count at the same time with `left` bytes of memory, when the whole
+/// analysis needs `estimate` bytes at most: a stretch needs no more than that. At least one, and
 /// [`STRETCHES_AT_ONCE`] when the memory is not known.
 pub(super) fn stretches_at_once(left: Option<u64>, estimate: u64) -> usize {
     left.and_then(|left| usize::try_from(left / estimate.max(1)).ok())
@@ -124,8 +124,8 @@ impl Plan {
         !self.wanted.is_empty()
     }
 
-    /// Counts the frames before the failures to mark once more, up to `at_once` stretches at the same
-    /// time, and gives the mark of every failure.
+    /// Counts the frames before the failures to mark once more, up to `at_once` stretches at the
+    /// same time, and gives the mark of every failure.
     pub(super) fn carry_out(
         self,
         source: &Source<'_>,
@@ -467,7 +467,7 @@ mod tests {
         assert_eq!(stretches_at_once(Some(9_999), 5_000), 1);
         assert_eq!(stretches_at_once(Some(10_000), 5_000), 2);
         assert_eq!(stretches_at_once(Some(u64::MAX), 5_000), 3);
-        // The analysis had this memory, so one stretch fits. Little is left when pictures wait in it.
+        // One stretch is always counted, as before.
         assert_eq!(stretches_at_once(Some(0), 5_000), 1);
         assert_eq!(stretches_at_once(None, 5_000), 3);
     }
