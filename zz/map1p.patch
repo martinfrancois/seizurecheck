@@ -1,0 +1,31 @@
+diff -ru a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 10:03:08.000000000 +0100
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 12:10:50.922484467 +0100
+@@ -419,6 +419,16 @@
+     started: Started,
+ }
+ 
++/// Writes the three channels of each pixel next to each other.
++///
++/// It stays a function of its own, so that the code around it can't change how it is compiled.
++#[inline(never)]
++fn join_channels(joined: &mut [[u8; 3]], red: &[u8], green: &[u8], blue: &[u8]) {
++    for (((pixel, &red), &green), &blue) in joined.iter_mut().zip(red).zip(green).zip(blue) {
++        *pixel = [red, green, blue];
++    }
++}
++
+ struct All6BandFusedOut {
+     tasks: Vec<Option<BatchOverSnap>>,
+     bounds: Vec<Option<Bounds>>,
+@@ -2623,9 +2633,7 @@
+ 
+                             if f >= tail_start {
+                                 let dst = &mut job.code_tail_outs[f - tail_start][t_px0..t_px1];
+-                                for i in 0..t_len {
+-                                    dst[i] = [now_r[i], now_g[i], now_b[i]];
+-                                }
++                                join_channels(dst, now_r, now_g, now_b);
+                             }
+ 
+                             // Borrow L2-hot 3-slot `u32` tile luminance ring for both photometries.

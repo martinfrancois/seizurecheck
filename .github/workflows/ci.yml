@@ -15,7 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: xmov2, what: program, ref: 804d4e37734a463a40693d0061be64cfae6ee5cc}
+          - {issue: map1p, what: program, ref: 804d4e37734a463a40693d0061be64cfae6ee5cc}
+          - {issue: map2p, what: program, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -36,7 +37,7 @@ jobs:
         run: |
           cd work
           mkdir -p target/zz/out target/zz/before
-          cp ../tools/zz/do.sh ../tools/zz/samemap.py ../tools/zz/xmov2.patch target/zz/
+          cp ../tools/zz/do.sh ../tools/zz/samemap.py target/zz/
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           case "$WHAT" in count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           if [ -f "../tools/zz/${{ matrix.issue }}.patch" ]; then git apply -p1 "../tools/zz/${{ matrix.issue }}.patch"; git diff --stat; fi
@@ -45,6 +46,6 @@ jobs:
         if: matrix.what == 'program'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: program
+          name: program-${{ matrix.issue }}
           path: work/target/zz/out/seizurecheck
           retention-days: 2
