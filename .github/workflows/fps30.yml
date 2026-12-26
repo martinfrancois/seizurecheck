@@ -2,12 +2,12 @@
 name: Frames 30 measured per repair
 on:
   push:
-    branches: [tmp/fps30-measure3]
+    branches: [tmp/fps30-measure4]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: fps30-measure3
+  group: fps30-measure4
   cancel-in-progress: true
 jobs:
   measure:
@@ -17,16 +17,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [count, count1, time]
+        what: [count1, time]
         rules: [ofcom, all]
         clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4, tears-of-steel-bridge-daylight.mov]
+        exclude:
+          - {what: count1, clip: tears-of-steel-bridge-daylight.mov}
         include:
           - {what: same, rules: all, clip: public}
           - {what: same, rules: ofcom, clip: public}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; rm -f bin/xwin bin/xkeep bin/xbound bin/xnomap; ls -l bin
+      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; rm -f bin/xwin bin/xkeep bin/xbound bin/xnomap bin/main bin/xcells; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null
