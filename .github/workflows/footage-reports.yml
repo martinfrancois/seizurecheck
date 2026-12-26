@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: round-7, commit: edff087438303ebff0bc07899795141e0825e05d }
+          - { name: round-8, commit: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45 }
     runs-on: ubuntu-26.04
     timeout-minutes: 350
     steps:
@@ -65,8 +65,8 @@ jobs:
       - name: Compare the reports of two states on every test video
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
-          OLD: 50b3f8de13d8851558399933aba99a2c7c108ba5
-          NEW: edff087438303ebff0bc07899795141e0825e05d
+          OLD: edff087438303ebff0bc07899795141e0825e05d
+          NEW: 730af0cfc89861cd2eb2684d8baa7799bc0a7e45
         run: |
           mkdir -p programs && chmod 777 programs
           for state in OLD NEW; do
