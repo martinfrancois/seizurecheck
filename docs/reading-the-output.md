@@ -235,7 +235,7 @@ recordings](#a-file-that-joins-two-recordings), or where an MPEG recording stops
 "Video" gives how many frames
 seizurecheck measured and how long they last, for an animated image
 [the lengths of the file and of the loop](#times-of-an-animated-image), the frame size, the frame rate, whether the frames
-are progressive or interlaced and which field comes first, and the codec and the container by
+are progressive or interlaced and which field comes first, where the file says so, and the codec and the container by
 FFmpeg's names. The frame rate is "no constant frame rate" when the frames do not sit on the grid
 of a rate the file states, and for an animated image, whose frames last as long as each says.
 For a time range it reads "frames measured, file 0:11.00 long": the frames are those of the range
@@ -996,19 +996,20 @@ The model measures a file whose time for each picture and field order it can rea
 | File | Where each picture's time comes from |
 | --- | --- |
 | MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
-| MPEG-2, H.264, ProRes, DNxHD, Motion JPEG or uncompressed Avid video in MOV or MP4 | The sample table of the track, every picture of one duration |
+| MPEG-2, H.264, ProRes, DNxHD, Motion JPEG, uncompressed Avid video or Canopus HQ, HQA and HQX in MOV or MP4 | The sample table of the track, every picture of one duration |
 | MPEG-2 in an MPEG transport stream | A timestamp on every frame, matching the sequence's frame rate |
 | H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
 | MPEG-2 frame pictures in an MPEG program stream | The sequence rate and picture order, checked against the time of the first picture in each packet |
-| FFV1, Motion JPEG or uncompressed Avid video in an indexed AVI file | The stream header's rate, one frame per chunk |
+| FFV1, Motion JPEG, uncompressed Avid video or Canopus HQ, HQA and HQX in an indexed AVI file | The stream header's rate, one frame per chunk |
 
 The fields are measured in the order the decoder flags on each picture. The decoder flags none for
-Motion JPEG and uncompressed Avid video, whose fields are measured in the order in which they are coded. A MOV, MP4 or MXF track
-can state the other order: FFmpeg's MOV writer, for one, stores bottom field first for ProRes and
-MPEG-2 pictures flagged top field first. A player that follows the track shows each pair of fields
-the other way round, and can show a flash the measured order misses. The summary and both reports
-then name flashes in that order under **Not checked**, for example "flashes when a player shows
-the bottom field first as the container states (the fields were measured top field first)".
+Motion JPEG and uncompressed Avid video, whose fields are measured in the order in which they are
+coded, and for Canopus HQ, HQA and HQX, whose pictures state it. A MOV, MP4 or MXF track can state
+the other order: FFmpeg's MOV writer, for one, stores bottom field first for ProRes and MPEG-2
+pictures flagged top field first. A player that follows the track shows each pair of fields the
+other way round, and can show a flash the measured order misses. The summary and both reports then
+name flashes in that order under **Not checked**, for example "flashes when a player shows the
+bottom field first as the container states (the fields were measured top field first)".
 
 In a transport stream, MXF or MOV, seizurecheck also measures the fields when MPEG-2 codes a
 frame as two field pictures in one packet. The first coded field picture tells which field comes
@@ -1017,6 +1018,10 @@ first.
 The fields are measured on where the pictures get another size, another shape or other colours, as in a recording
 that goes from 576i to 1080i. They end where interlaced pictures turn into progressive ones, and the report says
 when. In a file that starts with progressive pictures no field is measured.
+
+A picture in Apple Intermediate Codec, SpeedHQ or MagicYUV can say that it holds two fields and not which one is
+shown first. Where the container does not say either, "Video" reads "interlaced, field order not stated". seizurecheck
+measures only the frames of these files.
 
 An elementary MPEG-2 stream (`.m2v`) has no container timing, so seizurecheck measures frames
 only. The same limit applies to a fragmented MP4 file, a file whose pictures last for different

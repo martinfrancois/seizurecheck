@@ -1374,7 +1374,7 @@ pub fn video(
             .frame_rate_held
             .map(|rate| frame_rate(rate.numerator, rate.denominator))
             .transpose()?,
-        scan: scan(format.field_order, notes.frames_with_other_field_order),
+        scan: scan(format.field_order, notes),
         codec: stream.codec.to_owned(),
         container: stream.container.to_owned(),
         stream: u64::try_from(stream.index).map_err(|_| error("a stream index past 64 bits"))?,
@@ -1457,14 +1457,15 @@ fn frame_rate(numerator: u32, denominator: u32) -> Result<report::FrameRate, Map
     ))
 }
 
-/// The scan of frames whose first frame has `first` as its field order, and of which `other`
-/// state another.
-const fn scan(first: FieldOrder, other: u64) -> report::Scan {
-    match (first, other) {
-        (_, 1..) => report::Scan::Mixed,
-        (FieldOrder::Progressive, 0) => report::Scan::Progressive,
-        (FieldOrder::TopFieldFirst, 0) => report::Scan::TopFieldFirst,
-        (FieldOrder::BottomFieldFirst, 0) => report::Scan::BottomFieldFirst,
+/// The scan of frames whose first frame has `first` as its field order, where `notes` count the frames with
+/// another one.
+const fn scan(first: FieldOrder, notes: &Notes) -> report::Scan {
+    match first {
+        _ if notes.frames_with_other_field_order > 0 => report::Scan::Mixed,
+        FieldOrder::Progressive => report::Scan::Progressive,
+        _ if notes.field_order_unstated => report::Scan::Interlaced,
+        FieldOrder::TopFieldFirst => report::Scan::TopFieldFirst,
+        FieldOrder::BottomFieldFirst => report::Scan::BottomFieldFirst,
     }
 }
 

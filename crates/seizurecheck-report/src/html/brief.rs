@@ -162,6 +162,7 @@ pub(crate) const fn scan(scan: Scan) -> &'static str {
         Scan::Progressive => "progressive",
         Scan::TopFieldFirst => "top field first",
         Scan::BottomFieldFirst => "bottom field first",
+        Scan::Interlaced => "interlaced, field order not stated",
         Scan::Mixed => "progressive and interlaced, or both field orders, mixed",
     }
 }

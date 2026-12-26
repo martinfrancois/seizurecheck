@@ -41,6 +41,7 @@ use seizurecheck_core::presentation::{ChromaFieldLayout, IntervalOrigin};
 
 use crate::asf;
 use crate::avid;
+use crate::coded_fields::{CodedFields, coded_fields};
 use crate::colour::{Tag, Tags};
 use crate::dolby_vision;
 use crate::edit_list::{EditedFrames, Edits, Shown, Time};
@@ -346,6 +347,10 @@ pub(crate) struct StreamFacts {
 
 /// What FFmpeg says about one decoded frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is one statement about the frame, and the reader of each asks for that one alone"
+)]
 pub(crate) struct FrameFacts {
     /// The picture the decoder stored, and where the frame was cut out of it.
     pub(crate) cut_out_of: CodedPicture,
@@ -368,6 +373,8 @@ pub(crate) struct FrameFacts {
     pub(crate) interlaced: bool,
     /// Whether the top field of an interlaced frame is first in time.
     pub(crate) top_field_first: bool,
+    /// Whether the frame is interlaced and neither the picture nor the container says which field is first.
+    pub(crate) field_order_unstated: bool,
     /// Extra field periods reported by `AVFrame.repeat_pict`.
     pub(crate) repeated_fields: i32,
     /// The shape of a pixel as the file states it.
@@ -755,23 +762,26 @@ pub(crate) struct SourcePresentationProof {
 
 /// The formats whose field timing seizurecheck reads, in words.
 const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 and H.264 \
-    video in an MPEG transport stream, \
-    of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes and \
-    DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG and uncompressed Avid video in AVI, MP4 and \
-    MOV files";
+    video in an MPEG transport stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, \
+    ProRes and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG, uncompressed Avid video \
+    and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files";
 
 /// The codecs whose pictures in an AVI file the field model measures.
-const AVI_FIELD_CODECS: [codec::Id; 4] = [
+const AVI_FIELD_CODECS: [codec::Id; 6] = [
     codec::Id::FFV1,
     codec::Id::MJPEG,
     codec::Id::AVRN,
     codec::Id::AVUI,
+    codec::Id::HQ_HQA,
+    codec::Id::HQX,
 ];
 
-/// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
+/// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures, but for the exception in
+/// [`is_field_codec`]. Their decoders
 /// keep row 0 of the stored picture and read each picture's field order from the stream. For Motion
-/// JPEG [`Weave`] gives the order, and for Avid's `AVUI` [`avid::field_stored_first`].
-const FIELD_CODECS: [codec::Id; 7] = [
+/// JPEG [`Weave`] gives the order, for Avid's `AVUI` [`avid::field_stored_first`] and for Canopus HQ, HQA and
+/// HQX [`coded_fields`].
+const FIELD_CODECS: [codec::Id; 9] = [
     codec::Id::MPEG2VIDEO,
     codec::Id::H264,
     codec::Id::PRORES,
@@ -779,7 +789,15 @@ const FIELD_CODECS: [codec::Id; 7] = [
     codec::Id::MJPEG,
     codec::Id::MJPEGB,
     codec::Id::AVUI,
+    codec::Id::HQ_HQA,
+    codec::Id::HQX,
 ];
+
+/// Whether the field model measures the pictures of `codec` in a MOV or MP4 file, or in an MXF file. Why Canopus
+/// HQ, HQA and HQX are left out in MXF: `docs/adr/0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md`.
+fn is_field_codec(codec: codec::Id, mxf: bool) -> bool {
+    FIELD_CODECS.contains(&codec) && !(mxf && matches!(codec, codec::Id::HQ_HQA | codec::Id::HQX))
+}
 
 /// The clock an MXF or MP4/MOV file states for the pictures of its video, which the field model
 /// times each picture by. Why: `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
@@ -813,7 +831,7 @@ fn container_clock(
             found,
         )))
     };
-    if !FIELD_CODECS.contains(&codec) {
+    if !is_field_codec(codec, !mov) {
         return Some(ContainerClock::Unread(Unproved::new(
             FieldCondition::ReadFormat,
             FIELD_FORMATS,
@@ -1272,6 +1290,8 @@ pub(crate) struct Source {
     /// The field stored first in each picture of uncompressed Avid video, `None` where the video is of another
     /// codec or holds whole pictures. An error where the decoder leaves rows out.
     avid_fields: Result<Option<FieldOrder>, &'static str>,
+    /// The fields that the picture sent last says it holds, in a codec whose decoder does not pass that on.
+    coded_fields: Option<CodedFields>,
     /// Raw AVI timing and raster declarations, kept separate from FFmpeg's fallbacks.
     avi_presentation: Option<stated_length::AviPresentation>,
     mpeg_timestamps: Option<MpegTimestamps>,
@@ -1655,6 +1675,7 @@ impl Source {
             profiles: PictureProfiles::default(),
             weave,
             avid_fields,
+            coded_fields: None,
             avi_presentation,
             tail: if facts.container == MXF && opens_again {
                 Tail::Mxf {
@@ -1869,9 +1890,9 @@ impl Source {
             .as_ref()
             .ok_or_else(|| timing("the AVI file has no index of its chunks"))?;
         let index = usize::try_from(index).map_err(|_| timing("the picture count overflows"))?;
-        // FFV1, Motion JPEG, AVRn and AVUI emit one picture per packet without reordering (FFmpeg 9.0.3,
-        // libavcodec/ffv1dec.c, decode_frame, libavcodec/mjpegdec.c, libavcodec/avrndec.c and
-        // libavcodec/avuidec.c). Require that correspondence here as well.
+        // FFV1, Motion JPEG, AVRn, AVUI and Canopus HQ, HQA and HQX emit one picture per packet without
+        // reordering (FFmpeg 9.0.3, libavcodec/ffv1dec.c, decode_frame, libavcodec/mjpegdec.c, libavcodec/avrndec.c,
+        // libavcodec/avuidec.c, libavcodec/hq_hqa.c and libavcodec/hqx.c). Require that correspondence here as well.
         if index.checked_add(1) != Some(listed.next) || self.packets_without_data != 0 {
             return Err(timing(
                 "a picture does not come from the next chunk the AVI index lists",
@@ -2611,6 +2632,9 @@ impl Source {
                 if let Some(weave) = &mut self.weave {
                     weave.packet(held.packet.data().unwrap_or_default());
                 }
+                // Each packet of these codecs is one picture, and the decoder returns it before the next is sent.
+                self.coded_fields =
+                    coded_fields(self.decoder.id(), held.packet.data().unwrap_or_default());
                 let sent = self.sink.within(|| self.decoder.send_packet(&held.packet));
                 let checked = sent
                     .map_err(|error| self.failed(error))
@@ -3252,6 +3276,15 @@ impl Source {
                 weave.field_order(frame.width(), frame.height())
             })
             .map_err(|reason| self.not_read(reason.to_owned()))?;
+        // Where the picture gives no order, the one of the container is the only one.
+        let stated = self
+            .facts
+            .field_order
+            .filter(|order| *order != FieldOrder::Progressive);
+        let order = woven.or_else(|| match self.coded_fields? {
+            CodedFields::Ordered(order) => Some(order),
+            CodedFields::Unordered => stated,
+        });
         let facts = FrameFacts {
             cut_out_of,
             width: frame.width(),
@@ -3261,11 +3294,12 @@ impl Source {
             duration,
             tags,
             png_gamma,
-            interlaced: frame.is_interlaced() || woven.is_some(),
-            top_field_first: woven.map_or_else(
+            interlaced: frame.is_interlaced() || woven.is_some() || self.coded_fields.is_some(),
+            top_field_first: order.map_or_else(
                 || frame.is_top_first(),
                 |order| order == FieldOrder::TopFieldFirst,
             ),
+            field_order_unstated: self.coded_fields.is_some() && order.is_none(),
             repeated_fields,
             pixel_shape,
             premultiplied: alpha_mode == sys::AVAlphaMode::AVALPHA_MODE_PREMULTIPLIED as c_int,
@@ -5529,6 +5563,15 @@ mod tests {
         assert_eq!(last.timestamp, 140_400);
         assert_eq!(last.source_field_order, Some(FieldOrder::BottomFieldFirst));
         assert!(times.pending.is_empty());
+    }
+
+    #[test]
+    fn canopus_fields_are_measured_in_mov_and_mp4_and_not_in_mxf() {
+        for codec in [codec::Id::HQ_HQA, codec::Id::HQX] {
+            assert!(is_field_codec(codec, false), "{codec:?}");
+            assert!(!is_field_codec(codec, true), "{codec:?}");
+        }
+        assert!(is_field_codec(codec::Id::PRORES, true));
     }
 
     #[test]

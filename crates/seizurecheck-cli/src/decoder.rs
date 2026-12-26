@@ -810,6 +810,7 @@ mod tests {
             }),
             pixels_made_square: None,
             crop_changes: false,
+            field_order_unstated: false,
             frame_rate_held: None,
             zero_stuffing: Some(ZeroStuffing {
                 pictures: 7,
