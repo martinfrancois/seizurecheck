@@ -44,9 +44,9 @@ memory than one pass and is 3 to 10 times faster on ordinary video with patterns
 It analyses at most 4 frames together, lets 4 wait for the analysis, decodes 4 ahead and lets 8 wait for
 their pattern bounds on 2 threads, and on more only while the analysis waits for them. It keeps no recent
 frames and no pictures for the HTML report in memory. It starts from the second estimate and 145 bytes per
-pixel, with the pictures of the decoder threads as in [ADR
-0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full parallel pass starts
-where it did. Under all six rule sets at up to 60 frames per second:
+pixel, with the pictures of the decoder threads as in
+[ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full parallel pass
+starts where it did. Under all six rule sets at up to 60 frames per second:
 
 | Picture | Second estimate | Small parallel pass from | Full one on 4 threads from |
 | --- | ---: | ---: | ---: |
@@ -70,7 +70,8 @@ after the other. On more than 7 threads, where stretches are read side by side, 
 * Good, because at 1920 by 1080 a computer with 8 GB analyses ordinary video 3 to 9 times faster
   under all six rule sets, and holds at most 0.7 GB more. A real video that flashes a lot held 1.3 GB
   more and took half the time.
-* Good, because the results stay the same: every JSON report and exit code was equal in each run below.
+* Good, because the results stay the same: the JSON reports and exit codes were equal wherever a clip below
+  ran in both ways.
 * Bad, because one clip that was drawn for a test gets about twice as slow: red that flickers over the
   whole frame at 30 frames per second takes 33 seconds in place of 15 on four threads. The full parallel
   pass takes as long, so this isn't new, but it now also happens with less memory.
@@ -94,6 +95,9 @@ A change that moves the memory of the small pass measures the stripes below agai
 
 ### A second, small parallel pass with few frames at once
 
+The parallel pass runs with short queues and small batches when the memory is not enough for the full
+one.
+
 * Good, because it reaches nearly the speed of the full pass on four threads.
 * Bad, because its limit has to be measured apart.
 
@@ -107,11 +111,15 @@ The parallel pass at the limit holds about half of what it asks for, so it could
 
 ### Fewer frames at once in the parallel pass, whatever the memory
 
+The small pass takes the place of the full one on every computer.
+
 * Good, because there is one parallel pass.
 * Bad, because on 8 threads *Tears of Steel* then takes 1.6 to 1.7 seconds in place of 1.3 to 1.4, and a
   computer with much memory loses speed for nothing.
 
 ### Two ways, as before
+
+Below the limit of the full parallel pass every frame is measured in detail once.
 
 * Good, because nothing has to be kept equal.
 * Bad, because a computer with 8 GB takes several times as long as it needs.
@@ -145,7 +153,8 @@ All six rule sets, 1920 by 1080 if the table says nothing else, seconds and peak
 | red flicker, 30 per second | 4 | 15 s, 2.06 GB | 33 s, 2.10 GB | 32 s, 2.42 GB |
 | the same | 8 | 10.5 s, 2.06 GB | 23 s, 2.11 GB | 23 s, 2.41 GB |
 
-The flashing video is a real file that can't be shared. ADR 0576 measured it at 5.4 GB in the full
+The stripes are in 10-bit 4:4:4, the other clips in 8-bit 4:2:0. The flashing video is a real file that
+can't be shared. ADR 0576 measured it at 5.4 GB in the full
 parallel pass on four threads. The stripes peaked at 3.22 GB in the small pass on 12 threads and 3.19 GB
 on 24, 1,476 and 1,461 bytes per pixel without the fixed 160 MB.
 
@@ -179,4 +188,36 @@ One rule set alone on ordinary video, four threads, seconds and peak in one pass
 | ISO 9241-391 | 7.7 s, 0.19 GB; 1.2 s, 0.21 GB | 14.4 s, 0.64 GB; 3.7 s, 0.74 GB |
 | NHK/JBA | 8.6 s, 0.20 GB; 1.8 s, 0.24 GB | 16.0 s, 0.75 GB; 4.7 s, 0.91 GB |
 
-3840 by 2160 pixels were not measured in the small pass. The figure for it is calculated.
+The Linux programs of a release use the allocator of musl. The one built from this change ran the clips
+below just under the start of the small pass and just above it, with the same JSON reports and exit codes.
+All in 10-bit 4:4:4, on shared processors, once each and under ISO 9241-391 alone twice:
+
+| Clip | Threads | One pass | Small parallel pass | Starts from |
+| --- | ---: | --- | --- | ---: |
+| stripes, 1280 by 720, 60 per second, all six rule sets | 4 | 37 s, 1.35 GB | 33 s, 1.39 GB | 1.66 GB |
+| the same | 24 | 29 s, 1.35 GB | 22 s, 1.38 GB | 1.66 GB |
+| the same as ProRes, several decoder threads in the small pass | 4 | 51 s, 1.35 GB | 39 s, 1.39 GB | 1.69 GB |
+| the same | 24 | 38 s, 1.35 GB | 30 s, 1.41 GB | 1.81 GB |
+| the stripes under ISO 9241-391 and NHK/JBA together | 24 | 33 s, 0.94 GB | 23 s, 0.98 GB | 1.25 GB |
+| flashing video, 640 by 360, 24 per second, all six rule sets | 4 | 24 s, 0.25 GB | 11 s, 0.24 GB | 0.53 GB |
+| the same | 8 | 18 s, 0.25 GB | 7 s, 0.24 GB | 0.53 GB |
+| the same | 24 | 20 s, 0.26 GB | 8 s, 0.25 GB | 0.53 GB |
+| stripes, 1920 by 1080, 60 per second, ISO 9241-391 alone | 8 | 31 to 36 s, 1.10 GB | 35 to 40 s, 1.27 GB | 1.58 GB |
+| the same | 24 | 28 s, 1.10 GB | 29 to 30 s, 1.27 GB | 1.58 GB |
+
+At 1920 by 1080 on 24 threads under all six rule sets the same program held 3.10 GB in the small pass on
+the stripes and 2.48 GB on the flashing video, 1,416 and 1,121 bytes per pixel. With glibc the flashing
+video was not run on 24 threads.
+
+At 3840 by 2160 a real clip of a forest at 60 frames per second ran in the small pass on 12 threads under
+all six rule sets, with the Linux program of a release built from this change: 23 seconds and 9.10 GB, 1,078
+bytes per pixel, of the 13.64 GB from which the pass starts. The stripes were not run at this size. By
+their figure at 1920 by 1080 they would hold 12.4 GB.
+
+Not measured in the small pass: 7680 by 4320 pixels, more than 120 frames per second, three to five rule
+sets together, runs with an HTML report, and the programs for macOS and Windows. The small pass keeps no
+pictures for the report in memory and reads them again afterwards, as one pass does.
+
+A video of 302 seconds, the fast cuts at 24 frames per second again and again, took 358 seconds in the
+small pass on four threads and peaked at 2.98 GB, below the 3.53 GB. With batches of up to 20 frames
+and longer queues in place of the short ones it took 289 seconds and 3.36 GB.
