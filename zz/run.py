@@ -2,6 +2,7 @@
 import collections, glob, hashlib, json, os, re, resource, statistics as st, subprocess, sys, time
 what, rules, clip = sys.argv[1:]
 # One thread groups the frames the same way each time. With several, a total varies by some 3%.
+
 count_threads = 1 if what == "count1" else 24
 S = [s for s in "base main c6f xkeep xbound xnomap xwin".split() if os.path.exists("bin/" + s)]
 S += sorted(set(os.listdir("bin")) - set(S))
