@@ -2176,6 +2176,23 @@ Both programs also had the other repairs of issue 1030. Their JSON and HTML repo
 passages of 20 to 33 seconds. On five of them the best of three runs each took between 10% less and 2% more processor
 time, while the computer did other work. That is too uneven to rest on, so the instruction counts are the evidence.
 
+### A frame where everything flashes
+
+Most of a flashing frame's blocks of 64 pixels share their runs, or have starts at the same few
+dates. Two steps of the count worked such blocks out pixel by pixel, and now take a block at once
+([issue 861](https://github.com/martinfrancois/seizurecheck/issues/861)):
+
+- The starts for ISO 9241-391 are gathered as one word of 64 bits for each date, then noted once.
+- The relaxed tier decides its two counts and its start once for a block that shares its runs.
+
+Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames, counted with Valgrind
+on 2026-12-26, in thousand millions:
+
+| Content | Picture | Before | After | |
+| --- | --- | ---: | ---: | ---: |
+| sRGB | flashing | 77.0 | 60.7 | -21.2% |
+| PQ 10 bit | flashing red | 182.7 | 165.3 | -9.5% |
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
