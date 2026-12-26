@@ -47,7 +47,9 @@ or updating `docs/performance-baseline.toml`.
   `(head₁ + head₂) / (base₁ + base₂)` so first-slot and second-slot order bias cancels cleanly.
 - **Keep parity exact.** Compare JSON and HTML reports byte for byte (normalizing `tool_version`
   and the ADR 0161 doc link ref only when comparing across versions or tags) and verify identical
-  exit codes on every measured workload.
+  exit codes on every measured workload. Between a revision before and one after
+  [ADR 0670](../adr/0670-the-still-frames-are-compressed-at-the-fast-level.md), compare the pixels
+  of the images in the HTML, not their bytes.
 
 ## Hardware and architecture findings (reference Intel Core Ultra 9 285, Linux x86-64)
 
