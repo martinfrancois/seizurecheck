@@ -126,6 +126,15 @@ impl NoVerdict {
         }
     }
 
+    /// The run failed for `reason`, and a report it wrote could not be removed.
+    #[doc(hidden)]
+    pub fn leaving_a_report(reason: impl fmt::Display) -> Self {
+        Self {
+            cause: Cause::Unfinished,
+            message: format!("{reason}. There is no verdict, and the report is still there."),
+        }
+    }
+
     /// The run ended for `reason` before the file to check was read.
     #[doc(hidden)]
     pub fn before_checking(reason: impl fmt::Display) -> Self {
@@ -286,6 +295,11 @@ mod tests {
             NoVerdict::run(reason).to_string(),
             "Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
              no verdict, and no report was written."
+        );
+        assert_eq!(
+            NoVerdict::leaving_a_report(reason).to_string(),
+            "Error reading frame \\u{1b}]0;title\\u{7}\\r\\u{9b}8m, skipped. There is \
+             no verdict, and the report is still there."
         );
         assert_eq!(
             NoVerdict::before_checking(format!(

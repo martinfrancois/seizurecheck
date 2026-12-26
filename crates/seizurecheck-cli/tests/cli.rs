@@ -2996,12 +2996,18 @@ fn a_reader_that_stops_early_leaves_the_exit_code_and_the_reports() {
             ],
         );
 
-        for output in [&summary, &json_to_standard_output] {
+        let report_unasked =
+            seizurecheck_without_a_reader(&directory, ["--threads=1".as_ref(), video.as_os_str()]);
+        let mut unasked = video.file_name().expect("a name").to_os_string();
+        unasked.push(".seizurecheck.html");
+
+        for output in [&summary, &json_to_standard_output, &report_unasked] {
             assert_eq!(stderr(output), "");
             assert_eq!(output.status.code(), Some(code));
         }
         assert!(json.is_file());
         assert!(html.is_file());
+        assert!(directory.join(unasked).is_file());
     }
 }
 

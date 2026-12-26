@@ -43,7 +43,8 @@ and use the decoder's fixtures for damaged files and for what the decoder decide
 `pictures_without_room_in_memory_are_given_up_only_when_no_place_takes_the_report` in
 `src/command.rs` writes its reports there. Both need a small file system of their own, whose folder
 `SEIZURECHECK_SMALL_DISK` names. `ci/run` provides one of 16 MiB in memory. Without the variable, as
-on macOS and Windows, these two tests check nothing.
+on macOS and Windows, these tests check nothing. Those in `tests/full_disk.rs` take turns through
+`small_disk`, as they fill the same disk.
 
 ## Every rule is tested at its threshold
 
