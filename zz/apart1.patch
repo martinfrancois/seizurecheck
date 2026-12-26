@@ -217,10 +217,10 @@ index ebcfa070..734aa965 100644
  
 diff --git a/crates/seizurecheck-core/src/bands/apart.rs b/crates/seizurecheck-core/src/bands/apart.rs
 new file mode 100644
-index 00000000..6eee9f45
+index 00000000..15c825df
 --- /dev/null
 +++ b/crates/seizurecheck-core/src/bands/apart.rs
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,324 @@
 +//! Long work that starts only on a thread without an unfinished share.
 +//!
 +//! A thread of the pool that waits for another share of its dispatch takes any work it finds in
@@ -345,7 +345,8 @@ index 00000000..6eee9f45
 +    type Item = I::Item;
 +
 +    fn drive_unindexed<C: UnindexedConsumer<Self::Item>>(self, consumer: C) -> C::Result {
-+        bridge(self, consumer)
++        // `collect` comes in here, although it knows the length.
++        self.drive(consumer)
 +    }
 +
 +    fn opt_len(&self) -> Option<usize> {
