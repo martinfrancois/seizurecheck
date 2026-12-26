@@ -406,6 +406,26 @@ fn issue_1077_small_differences_between_steady_stripes_do_not_add_up_to_a_pulse(
     }
 }
 
+#[test]
+fn issue_1077_a_pan_by_parts_of_a_pixel_does_not_add_up_to_a_pulse() {
+    // The path moves by two pixels in some frames, which needs no neighbour, and by three in the
+    // others. One of the longer moves is enough to ask for the stripe with the earlier level.
+    for tenths in [224, 225, 227] {
+        check_pan(15, false, |frame, x| {
+            if !COLUMNS.contains(&x) {
+                return 128;
+            }
+            let position = i64::from(x) - (tenths * i64::from(frame)).div_euclid(10);
+            let into = u16::try_from(position.div_euclid(20).rem_euclid(10)).expect("a stripe");
+            if position.rem_euclid(20) < 10 {
+                255 - 5 * into.min(10 - into)
+            } else {
+                20
+            }
+        });
+    }
+}
+
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
 /// and 20, over columns 50 to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128.
 /// The light stripes are at 195 while `dipped`, about 109 instead of 200 cd/m2.

@@ -10,6 +10,7 @@ use seizurecheck_core::frame::{
 use seizurecheck_core::rule_set::{ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 
+#[expect(clippy::cast_precision_loss, reason = "a share to print")]
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let number = |i: usize| args[i].parse::<u32>().expect("a number");
@@ -59,7 +60,12 @@ fn main() {
             .map(|f| format!("{:?}:{:.1}%", f.kind, 100.0 * f.area_pixels as f64 / total))
             .collect();
         kinds.dedup();
-        line += &format!(" {}", if kinds.is_empty() { "pass".into() } else { kinds.join("+") });
+        line.push(' ');
+        if kinds.is_empty() {
+            line.push_str("pass");
+        } else {
+            line.push_str(&kinds.join("+"));
+        }
     }
     println!("{pts} frames{line}");
 }

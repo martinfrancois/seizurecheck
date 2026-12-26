@@ -370,6 +370,8 @@ impl Default for SpareTracks {
 ///
 /// The way is the top bit of the step's frame, so that a track costs 8 bytes per pixel, not 12:
 /// the analysis ends before frame 2^30 (`LAST_FRAME_NUMBER`), so no frame number needs that bit.
+/// The next bit says that another stripe may have given the level since that step. Alone, without
+/// a frame, it is [`UNKNOWN_STEP`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Track {
     level: u32,
@@ -384,6 +386,24 @@ impl Track {
     /// The bit of [`Self::step_and_way`] that is set when the step went up.
     const UP: u32 = 1 << 31;
 
+    /// The bit of [`Self::step_and_way`] that is set when a [`Source`] that may be another stripe
+    /// gave the track since its last step.
+    const FROM_ANOTHER: u32 = UNKNOWN_STEP;
+
+    /// The track a pixel takes over from `source` in the frame before.
+    fn taken(carried: &[Self], source: Source) -> Self {
+        let mut track = carried[source.pixel];
+        if source.may_be_another && !matches!(track.step(), 0 | UNKNOWN_STEP) {
+            track.step_and_way |= Self::FROM_ANOTHER;
+        }
+        track
+    }
+
+    /// Whether another stripe may have given the level since the last step.
+    fn may_be_another(self) -> bool {
+        self.step() != UNKNOWN_STEP && self.step_and_way & Self::FROM_ANOTHER != 0
+    }
+
     fn stepped(level: u32, step: u32, up: bool) -> Self {
         debug_assert!(step < Self::UP, "a frame number below 2^31");
         Self {
@@ -394,7 +414,10 @@ impl Track {
 
     /// The frame of the last step, 0 for none.
     fn step(self) -> u32 {
-        self.step_and_way & !Self::UP
+        match self.step_and_way & !Self::UP {
+            UNKNOWN_STEP => UNKNOWN_STEP,
+            step => step & !Self::FROM_ANOTHER,
+        }
     }
 
     /// Whether the last step went up.
@@ -760,8 +783,8 @@ fn follow(
     back
 }
 
-/// [`follow`] for the pixel `map` at `place`, whose track came from `source`: a step back counts
-/// only when no stripe in view keeps the earlier level where another stripe may have given it.
+/// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level since
+/// the last step, a step back counts only when no stripe in view keeps the earlier level.
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of follow and the pixel they belong to"
@@ -771,7 +794,6 @@ fn follow_from(
     planes: Planes<'_>,
     map: MapPixel,
     place: (usize, usize),
-    source: Option<Source>,
     track: &mut Track,
     level: Option<u32>,
     peer_watch: Option<(u32, CriticalDifference)>,
@@ -779,6 +801,7 @@ fn follow_from(
     (number, oldest): (u32, u32),
 ) -> bool {
     let earlier = track.level;
+    let may_be_another = track.may_be_another();
     follow(
         track,
         level,
@@ -787,7 +810,7 @@ fn follow_from(
         any_peer_diverge,
         number,
         oldest,
-    ) && !(source.is_some_and(|source| source.may_be_another)
+    ) && !(may_be_another
         && earlier_level_in_view(
             planes,
             map,
@@ -984,8 +1007,8 @@ fn count_band(
                             peer_watch,
                             &mut follow_diverged,
                         );
-                        if let Some(from) = source {
-                            *track = carried[from.pixel];
+                        if let Some(source) = source {
+                            *track = Track::taken(carried, source);
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
                             let unknown_step = track.step() == UNKNOWN_STEP;
                             has_unknown |= unknown_step;
@@ -994,7 +1017,6 @@ fn count_band(
                                     planes,
                                     map,
                                     (column, row),
-                                    source,
                                     track,
                                     level,
                                     peer_watch,
@@ -1066,7 +1088,7 @@ fn count_band(
                             )
                         };
                         let level = if let Some(source) = source {
-                            *track = carried[source.pixel];
+                            *track = Track::taken(carried, source);
                             Some(levels.of_in_row(luminance, now, map, column, row))
                         } else {
                             levels.skip_in_row(column);
@@ -1146,7 +1168,7 @@ fn count_band(
                         carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
                     };
                     let level = if let Some(source) = source {
-                        *track = carried[source.pixel];
+                        *track = Track::taken(carried, source);
                         Some(levels.of_in_row(luminance, now, map, column, row))
                     } else {
                         levels.skip_in_row(column);
@@ -1159,7 +1181,6 @@ fn count_band(
                             planes,
                             map,
                             (column, row),
-                            source,
                             track,
                             level,
                             peer_watch,
@@ -1292,7 +1313,7 @@ fn count_band(
                 carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
             };
             let level = if let Some(source) = source {
-                *track = carried[source.pixel];
+                *track = Track::taken(carried, source);
                 Some(levels.of(luminance, now, map, column, row))
             } else {
                 levels.skip(column, row);
@@ -1307,7 +1328,6 @@ fn count_band(
                     planes,
                     map,
                     (column, row),
-                    source,
                     track,
                     level,
                     peer_watch,
@@ -2587,7 +2607,7 @@ impl MotionWindow {
                             carried_from(planes, map, (column, row), None, &mut dummy_div)
                         };
                         let level = if let Some(source) = source {
-                            *track = carried[source.pixel];
+                            *track = Track::taken(carried, source);
                             Some(levels.of(planes.luminance, planes.now, map, column, row))
                         } else {
                             levels.skip(column, row);
@@ -2600,7 +2620,6 @@ impl MotionWindow {
                                 planes,
                                 map,
                                 (column, row),
-                                source,
                                 track,
                                 level,
                                 None,
