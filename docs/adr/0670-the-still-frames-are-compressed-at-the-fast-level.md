@@ -34,14 +34,17 @@ of a second for one picture of a 1080p video. How much time should the size of t
 ## Decision Outcome
 
 Chosen option: "The fast level", because it takes about a twenty-fifth of the time on camera
-pictures and makes the images of two passages of a film 5 and 11% larger. The two together weigh far more
-for the time of a check than for the size of its report.
+pictures and makes the images of two passages of a film 5 and 11% larger. The time saved matters
+more than the larger report.
 
 ### Consequences
 
-* Good, because encoding is no longer a noticeable part of a check.
+* Good, because the film above needs an estimated 830 to 900 s less processor time, out of 22,289 s
+  for a check with all six rule sets. The film was not measured, and threads beside the analysis do
+  this work, so the check does not become shorter by as much.
 * Bad, because the report of a film grows by some hundred megabytes, and so does the file in which
-  its pictures wait.
+  its pictures wait. That file must not be limited by memory any more, see
+  [ADR 0671](0671-pictures-on-the-disk-do-not-count-as-memory.md).
 * Bad, because flat pictures grow more: a page of small text to twice the size, colour bars to more
   than three times. Such images are small at either level.
 * Neutral, because the bytes of an HTML report differ from those of an earlier version. Its
@@ -49,9 +52,9 @@ for the time of a check than for the size of its report.
 
 ### Confirmation
 
-`a_still_frame_is_compressed_the_fastest_way_and_keeps_every_pixel` in
-`crates/seizurecheck-report/src/html/mod.rs` reads the kind of compression from the PNG file and
-compares the pixels.
+`a_still_frame_is_compressed_at_the_fast_level_and_keeps_every_pixel` in
+`crates/seizurecheck-report/src/html/mod.rs` reads the kind of compression from the PNG file,
+compares its size with the fastest level and its pixels with the picture.
 
 ## Pros and Cons of the Options
 
@@ -75,7 +78,7 @@ that looks for runs of zeros only. The `png` crate already depends on it.
 
 `png::Compression::Fastest`: `fdeflate` as well, with one fixed filter.
 
-* Good, because it saves another millisecond for each picture.
+* Good, because it saves up to another millisecond for each picture.
 * Bad, because the same images become 30 and 31% larger than at the default level.
 
 ### Levels 1 to 3 of the default method
