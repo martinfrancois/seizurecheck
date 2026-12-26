@@ -1236,10 +1236,12 @@ What the code has of this today, and where it differs:
   detection, transition limit, merge interval and admission rule. One ring, as long as the
   highest limit needs, serves every limit of every rule set that counts in a stage. Luminance and
   red each have their detection and counting stages.
-- With `flash_maps` in its options, each counting stage also adds the transitions it admits to square
-  cells of the picture, a run of changes in one direction once. Each rule set's result then has the
-  flash map of its stages, and no verdict depends on it
-  ([ADR 0591](../adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md)).
+- With `flash_maps` in its options, each counting stage also adds the runs its count starts to square
+  cells of the picture. Each rule set's result then has the flash map of its stages, and no verdict
+  depends on it
+  ([ADR 0591](../adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md)). The
+  map reads the runs from the count after each frame
+  ([ADR 0608](../adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md)).
 - The relaxed tier and the scene changes of the NHK/JBA guideline are evaluated per rule set:
   the scene changes after detection, the tier after counting. The tier reads the eleven-place
   rings of the guideline's luminance transitions and keeps the strength of each pixel's newest

@@ -14,6 +14,7 @@
 
 mod fallen;
 mod iso;
+mod starts;
 pub(crate) mod tally;
 
 use fallen::FallenStarts;
