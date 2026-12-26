@@ -1182,6 +1182,15 @@ sequence parameter set that states 3 instead of 5. The transport stream again ha
 So is `vvc-sequence-end-in-the-packet-before.ts`, 33 pictures with a clean random access picture in the 17th
 packet and the end of a sequence behind the 16th.
 
+FFmpeg leaves pictures out of five VVC files without a message.
+`vvc-joined-without-the-pictures-that-wait.mp4` and `.ts` hold the stream of 24 pictures twice, and the first
+picture of the second half says to leave out the pictures that still wait to be shown. Of these 5, FFmpeg
+keeps the one with the same order count as that picture. In `vvc-joined-after-an-end-of-sequence.ts` the end
+of a sequence stands in the 17th packet of the 33, before its clean random access picture. FFmpeg leaves out
+the 15 pictures that follow it and are shown before it. `vvc-from-a-clean-random-access-picture.ts` starts at
+that packet, so FFmpeg returns 2 of its 17 pictures. `vvc-from-a-gradual-decoding-refresh-picture.ts` starts
+at the same place with a gradual decoding refresh picture, and only the last picture comes back.
+
 `h264-field-pictures-from-a-recovery-point.h264` codes each frame as two field pictures, which x264
 does not write, so `examples/fixture_sources.rs` writes it bit by bit. It starts at an I field behind
 a recovery point message, and the P fields after it list more references than the file holds up to

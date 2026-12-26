@@ -53,7 +53,7 @@ use crate::mxf::picture_descriptor::{self, Described, Samples};
 use crate::orientation::{DisplayMatrix, Turns};
 use crate::picture_metadata::{FieldCondition, Unproved};
 use crate::png::{AnimationHeader, ColourChunks, StatedGamma};
-use crate::sequence_starts::Dropped;
+use crate::sequence_starts::{Dropped, SequenceStarts};
 use crate::stated_length::{self, Opened, Reached, Statement};
 use crate::stated_rates::Unstated;
 use crate::stream_start::{self, Codec, Start, StartReferences, StreamStart};
@@ -1379,15 +1379,22 @@ enum PacketRule {
 }
 
 impl PacketRule {
+    /// What FFmpeg drops where a coded video sequence starts, for a stream whose packets are followed to
+    /// their frames.
+    fn sequence_starts(&mut self) -> Option<&mut SequenceStarts> {
+        match self {
+            Self::Hevc(descriptions) => Some(descriptions.sequence_starts()),
+            Self::Vvc(order) => Some(order.sequence_starts()),
+            _ => None,
+        }
+    }
+
     /// Gives `packet`, the next one for the decoder, its number in the stream, where the picture FFmpeg
     /// makes from it has to be known again.
     fn number(&mut self, packet: &mut Packet) {
-        let next = match self {
-            Self::Hevc(descriptions) => descriptions.sequence_starts().number(),
-            Self::Vvc(order) => order.number(),
-            _ => return,
-        };
-        number(packet, next);
+        if let Some(starts) = self.sequence_starts() {
+            number(packet, starts.number());
+        }
     }
 }
 
@@ -1995,8 +2002,12 @@ impl Source {
 
     /// How many pictures after the first random access picture of an H.264 or HEVC stream that
     /// starts inside a longer one FFmpeg leaves out because they refer to pictures before it.
-    /// `None` when the stream starts at an IDR picture or nothing is left out.
+    /// `None` when the stream starts at an IDR picture or nothing is left out. The same for a VVC stream
+    /// that starts at a random access picture.
     pub(crate) fn leading_pictures_left_out(&self) -> Option<LeadingPictures> {
+        if let PacketRule::Vvc(order) = &self.packet_rule {
+            return order.left_out_at_the_start();
+        }
         if !self.start.as_ref().is_some_and(StreamStart::inside) {
             return None;
         }
@@ -2010,11 +2021,12 @@ impl Source {
         }
     }
 
-    /// What FFmpeg dropped so far where a coded video sequence starts inside an HEVC stream. Why:
+    /// What FFmpeg dropped so far where a coded video sequence starts inside an HEVC or VVC stream. Why:
     /// `docs/adr/0484-pictures-ffmpeg-drops-where-an-hevc-sequence-starts-are-counted.md`.
     pub(crate) fn dropped_at_a_sequence_start(&self) -> Dropped {
         match &self.packet_rule {
             PacketRule::Hevc(descriptions) => descriptions.dropped_at_a_sequence_start(),
+            PacketRule::Vvc(order) => order.dropped_at_a_sequence_start(),
             _ => Dropped::default(),
         }
     }
@@ -2385,8 +2397,8 @@ impl Source {
                     if self.awaited_grey_b.is_some() {
                         return Err(self.not_read(GREY_B_NOT_RETURNED.to_owned()));
                     }
-                    if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
-                        descriptions.sequence_starts().end();
+                    if let Some(starts) = self.packet_rule.sequence_starts() {
+                        starts.end();
                     }
                     if let Some((pts, picture)) = self.mpeg_timestamps.as_ref().and_then(|times| {
                         times
@@ -2644,18 +2656,16 @@ impl Source {
         colours.map_err(PacketFault::NotRead)
     }
 
-    /// Tells the count of dropped HEVC pictures whether the edit list shows the picture of `packet`,
-    /// the next one it takes.
+    /// Tells the count of dropped HEVC or VVC pictures whether the edit list shows the picture of
+    /// `packet`, the next one it takes.
     fn compare_with_the_edit_list(&mut self, packet: &Packet) {
-        if let PacketRule::Hevc(descriptions) = &mut self.packet_rule {
+        if let Some(starts) = self.packet_rule.sequence_starts() {
             let in_edits = self
                 .edited
                 .as_ref()
                 .zip(packet.pts())
                 .map(|(edited, time)| edited.shows(time));
-            descriptions
-                .sequence_starts()
-                .next_in_edits(in_edits.unwrap_or_default());
+            starts.next_in_edits(in_edits.unwrap_or_default());
         }
     }
 

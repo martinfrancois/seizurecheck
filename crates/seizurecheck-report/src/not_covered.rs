@@ -183,7 +183,7 @@ impl Video {
         let start = self.start_left_out.map(|start| start.in_words());
         let dropped = self
             .dropped_pictures
-            .map(|dropped| dropped.in_words(of_a_time_range));
+            .map(|dropped| dropped.in_words(&self.codec, of_a_time_range));
         let slots = self.empty_frame_slots.map(|slots| slots.in_words());
         let unstated = self.unstated_length.map(|unstated| unstated.in_words());
         [

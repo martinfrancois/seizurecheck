@@ -83,6 +83,15 @@ fn only_the_fixtures_with_gaps_in_frame_times_have_empty_slots() {
             ("prores-field-patch-two-durations.mov".to_owned(), 1),
             // Two HLS segments of 9 frames joined without the one between them.
             ("times-gap-at-a-join.mp4".to_owned(), 9),
+            // FFmpeg drops 15 pictures before the join. The file gives a time to its first packet alone, so the
+            // others have times that FFmpeg works out, and 8 slots stay empty.
+            ("vvc-joined-after-an-end-of-sequence.ts".to_owned(), 8),
+            // FFmpeg drops the four pictures before the join.
+            (
+                "vvc-joined-without-the-pictures-that-wait.mp4".to_owned(),
+                4,
+            ),
+            ("vvc-joined-without-the-pictures-that-wait.ts".to_owned(), 4),
         ]
     );
 }

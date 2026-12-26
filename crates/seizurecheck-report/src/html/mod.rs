@@ -856,11 +856,12 @@ impl StartLeftOut {
 
 impl DroppedPictures {
     /// What the HTML report and the terminal summary say about them, for example "3 pictures that
-    /// FFmpeg dropped at 0:00.96, where the video goes on with a new sequence, ..." `in_range` says
-    /// whether the verdicts cover a time range of the video alone.
+    /// FFmpeg dropped at 0:00.96, where the video goes on with a new sequence, ..." `codec` is the one
+    /// of the video ([`Video::codec`]). `in_range` says whether the verdicts cover a time range of the
+    /// video alone.
     #[must_use]
-    pub fn in_words(&self, in_range: bool) -> String {
-        view::dropped_pictures_note(self, in_range)
+    pub fn in_words(&self, codec: &str, in_range: bool) -> String {
+        view::dropped_pictures_note(self, codec, in_range)
     }
 }
 

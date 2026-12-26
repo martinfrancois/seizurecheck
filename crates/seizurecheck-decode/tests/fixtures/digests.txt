@@ -884,6 +884,11 @@ refused  vp9-alpha-not-stated.webm
 refused  vp9-alpha.webm
 62b185e9c132881671eb222a91d0a88e593a497e6078baedd602feb8c30a7529  vp9-block-addition-2.webm
 85120ab138709d881fac70577f7d797328d15f8ecdab282d2192fe67599201b2  vvc-first-time-alone.ts
+aec404c3b17f5805f630aa2e3f9d7889bb8d41bd0c8bc7fbd485eae7aaf3156e  vvc-from-a-clean-random-access-picture.ts
+fb3565e9ebf54c765c8123d4ba94f8f3b43cb9ceca9b13d76331cbc2da871582  vvc-from-a-gradual-decoding-refresh-picture.ts
+6289705064db4c2595cfa9ccc7d05d9d22b7869aed7d6fe2989f9c6a9d6c38ce  vvc-joined-after-an-end-of-sequence.ts
+b463077479071efc43d96040311b297f5a96bfdb9b03ff18bd5639477afb34d9  vvc-joined-without-the-pictures-that-wait.mp4
+2a69f8faef38b518afe996717f564ee69b74d97752a363d64de57d1e17a20f08  vvc-joined-without-the-pictures-that-wait.ts
 refused  vvc-pictures-further-out-of-order-than-stated.mp4
 refused  vvc-pictures-further-out-of-order-than-stated.ts
 refused  vvc-sequence-end-in-the-packet-before.ts
