@@ -13039,6 +13039,7 @@ mod tests {
         for rate in [30, 33, 40, 47] {
             for seed in 1..=15 {
                 let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
+                eprintln!("ZN rate {rate} seed {seed} {} frames {ranges:?} {clip}", frames.len());
                 assert_together_as_alone(format, &frames, &ranges, &clip);
                 let (_, batches) = run_in_ranges(format, &frames, &[0..40, 40..100]);
                 longest = longest.max(batches[1]);
