@@ -2095,7 +2095,35 @@ What changed:
 - The changes of a cell are counted 8 pixels at a time, read as one word. The compiler compared the pixels
   one by one before, also where nothing changed.
 
-TODO-TABLE
+Processor time as a share of the time before this change, on GitHub's Linux runners on 2026-12-26: all programs
+in turn on the same runner after a minute of warm-up, JSON and HTML reports on, the median of 5 rounds with all
+six rule sets and of 7 with Ofcom.
+
+| Clip | Rule sets | Threads | 6643b6bf | With this change |
+| --- | --- | ---: | ---: | ---: |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | all six | 4 | 77.6% | 51.5% (51.2 to 52.0) |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | all six | 24 | 76.4% | 51.2% (50.7 to 51.6) |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | Ofcom | 4 | 86.1% | 67.2% (66.9 to 68.1) |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | Ofcom | 24 | 83.6% | 65.3% (64.4 to 66.5) |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | Ofcom | 1 | 91.1% | 98.2% (97.1 to 100.2) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide | all six | 4 | 76.8% | 97.9% (97.8 to 98.5) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide | all six | 24 | 74.6% | 98.0% (97.7 to 98.3) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide | Ofcom | 4 | 83.1% | 101.3% (96.9 to 109.5) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide | Ofcom | 24 | 82.7% | 98.0% (95.9 to 102.4) |
+| `lucy-spacecraft-portrait.mp4`, 1,080 wide | Ofcom | 1 | 88.2% | 98.8% (97.3 to 101.7) |
+| `tears-of-steel-bridge-daylight.mov`, 24 fps | all six | 4 | 83.1% | 100.0% (99.1 to 100.2) |
+| `tears-of-steel-bridge-daylight.mov`, 24 fps | all six | 24 | 85.9% | 100.8% (99.8 to 101.1) |
+| `tears-of-steel-bridge-daylight.mov`, 24 fps | Ofcom | 4 | 102.2% | 99.8% (99.2 to 100.2) |
+| `tears-of-steel-bridge-daylight.mov`, 24 fps | Ofcom | 24 | 101.4% | 100.1% (99.4 to 101.0) |
+| `tears-of-steel-bridge-daylight.mov`, 24 fps | Ofcom | 1 | 95.4% | 99.6% (98.0 to 101.0) |
+
+Peak memory of the first clip with 4 threads fell from 2,562 to 1,906 MiB with all six rule sets, and from 1,232
+to 1,065 MiB with Ofcom. The instructions of the first table fell to 81,960 and 79,238 million. With all six rule
+sets on one thread, the first clip takes 304,402 million in place of 310,833 and the second 224,143 in place of
+229,249. At 6643b6bf they took 275,316 and 188,559 million.
+
+The JSON and HTML reports are the same byte for byte before and after, on seven clips at 24, 25, 30 and 60 frames
+per second with 1, 2, 4 and 24 threads.
 
 What stays: on a picture whose width is no multiple of 64
 ([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)), and with `--threads 1`, frames are still analysed

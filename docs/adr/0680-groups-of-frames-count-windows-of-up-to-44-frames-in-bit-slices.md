@@ -76,8 +76,8 @@ The rules that follow:
 * Good, because the counting stages of such a video hold 10 bytes per pixel in place of 34 or 50.
 * Bad, because a video whose width is no multiple of 64 gains nothing at 30 frames per second
   ([issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100)).
-* Neutral, because groups are only formed with several threads. With `--threads 1` the Ofcom rule set
-  takes as many instructions as before.
+* Neutral, because groups are only formed with several threads. With `--threads 1` this
+  decision changes nothing.
 * Bad, because the groups of the Ofcom rule set alone now have two ways to hold the runs, and tests
   have to cover both.
 
@@ -124,25 +124,10 @@ Frames at 30 frames per second stay outside of groups, and the functions they ru
 
 ## More Information
 
-Measured on 2026-12-26 on GitHub's Linux runners with 4 threads, both programs in turn on the same
-runner after a minute of warm-up, JSON and HTML reports on. The processor time is the median of 5
-pairs for all six rule sets and of 7 for Ofcom, as a share of the time without this change at
-c6f00089. The baseline is 6643b6bf, the one of the issue.
-
-| Clip | Rule sets | Baseline | With this change |
-| --- | --- | ---: | ---: |
-| `big-buck-bunny-fast-cuts-1080p30.mp4` | all six | 77.5% | 53.2% (52.9 to 53.5) |
-| `big-buck-bunny-fast-cuts-1080p30.mp4` | Ofcom | 85.6% | 71.8% (71.0 to 72.0) |
-| `lucy-spacecraft-portrait.mp4`, 1,080 wide | all six | 76.4% | 99.8% (99.5 to 99.9) |
-| `lucy-spacecraft-portrait.mp4`, 1,080 wide | Ofcom | 84.0% | 98.9% (94.5 to 102.4) |
-| `tears-of-steel-bridge-daylight.mov`, 24 fps | all six | 82.5% | 99.3% (96.3 to 100.7) |
-| `tears-of-steel-bridge-daylight.mov`, 24 fps | Ofcom | 100.0% | 98.7% (89.6 to 104.6) |
-
-The clips are those of the
-[public reference media](https://github.com/martinfrancois/pse-reference-media). The JSON and HTML
-reports are the same byte for byte in every line. On one thread the instructions of the Ofcom rule
-set for the first 3 seconds of the first clip stay at 83.87 billion.
-
-With all six rule sets the peak memory of the first clip fell from 2,565 to 1,903 MiB in the same kind of
-run. [Issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100) keeps the limit for other
-widths.
+The processor time, the memory and the comparison of the reports are in
+[Video at 30 frames per second](../performance.md#video-at-30-frames-per-second), together with a second change of
+[issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019) that counts the changes of a cell faster.
+On the first clip there, with 4 threads, this decision alone took the time with all six rule sets to 53.2% (52.9 to
+53.5) of what it was, and that with the Ofcom rule set to 71.8% (71.0 to 72.0). The six rule sets then needed 1,903
+MiB in place of 2,565. [Issue 1100](https://github.com/martinfrancois/seizurecheck/issues/1100) keeps the limit for
+other widths.
