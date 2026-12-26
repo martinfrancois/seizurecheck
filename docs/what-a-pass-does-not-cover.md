@@ -212,7 +212,8 @@ harmless footage.
 
 ## Open defects where a pass can be wrong
 
-Each of these is an open issue. The pull request that fixes one removes its row.
+Each of these is known and stays for now. The last column names the record or the closed issue that says
+why. The pull request that fixes one removes its row.
 
 | Case | What seizurecheck does | What a stricter reading would do | Rule sets | Record or issue |
 | --- | --- | --- | --- | --- |
