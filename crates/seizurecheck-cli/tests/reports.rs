@@ -16,8 +16,8 @@ use sha3::{Digest as _, Sha3_256};
 use support::{
     Apng, BLACK, ColourChunks, GAMMA_OF_2_2, GREY, Picture, WHITE, alternating, assert_refused,
     chunks, fixture, interpretation_ids, json, json_file, labelled_values, row_of, rows_of,
-    rule_set, rule_set_ids, scratch, seizurecheck, seizurecheck_in, stderr, stdout, write_apng,
-    write_ycbcr_greys,
+    rule_set, rule_set_ids, scratch, seizurecheck, seizurecheck_as_given, seizurecheck_in, stderr,
+    stdout, write_apng, write_ycbcr_greys,
 };
 
 /// Where the summary of a test build points for what a pass does not cover.
@@ -3804,6 +3804,58 @@ fn the_first_three_failures_have_a_marked_picture_and_the_next_one_says_why_not(
         assert!(card.contains(why_not), "{card}");
         assert!(!card.contains("in white:"), "{card}");
     }
+}
+
+#[test]
+fn stretches_counted_at_the_same_time_give_the_report_of_one_after_the_other() {
+    let directory = scratch("stretches_counted_at_the_same_time");
+    let video = directory.join("three-bursts.apng");
+    // Four seconds lie between the bursts. The second count looks back 3.1 seconds, so each burst
+    // is a stretch of its own.
+    let grey = Picture::filled(160, 96, GREY);
+    let frames: Vec<Picture> = (0u32..270)
+        .map(|index| {
+            let (burst, frame) = (index / 90, index % 90);
+            let square = if frame < 10 && frame % 2 == 1 {
+                WHITE
+            } else {
+                BLACK
+            };
+            grey.clone()
+                .with_rectangle((0, 0, 60 + 20 * burst, 80), square)
+        })
+        .collect();
+    write_apng(&video, 20, frames.iter());
+    let report = |threads: &str| {
+        let html_path = directory.join(format!("report-{threads}.html"));
+        let output = seizurecheck_as_given([
+            "--rule-set".as_ref(),
+            "itu-r-bt1702".as_ref(),
+            "--threads".as_ref(),
+            threads.as_ref(),
+            "--memory".as_ref(),
+            "2GB".as_ref(),
+            "--html".as_ref(),
+            html_path.as_os_str(),
+            video.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        fs::read_to_string(&html_path).expect("the HTML report exists")
+    };
+
+    // One thread counts one stretch after the other, and twelve count three at once.
+    let (in_turn, at_once) = (report("1"), report("12"));
+
+    for (card, pixels) in failure_cards(&at_once)
+        .iter()
+        .zip(["4,800", "6,400", "8,000"])
+    {
+        assert!(
+            card.contains(&format!("in white: {pixels} pixels")),
+            "{card}"
+        );
+    }
+    assert!(in_turn == at_once, "the reports differ");
 }
 
 #[test]
