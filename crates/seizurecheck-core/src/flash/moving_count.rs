@@ -474,20 +474,25 @@ impl CellCounts {
         first_row: usize,
         transitions: &[Option<Direction>],
     ) {
-        if self.side == CELL && first_row.is_multiple_of(CELL) {
-            let first = first_row / CELL * self.columns;
-            let counts = [&mut self.rising[first..], &mut self.falling[first..]];
-            add_rows_of_cells(width, transitions, counts);
-            return;
-        }
         for (row, line) in transitions.chunks(width).enumerate() {
             let cells = (first_row + row) / self.side * self.columns;
             let rising = &mut self.rising[cells..][..self.columns];
             let falling = &mut self.falling[cells..][..self.columns];
-            for ((rising, falling), pixels) in
-                rising.iter_mut().zip(falling).zip(line.chunks(self.side))
-            {
-                add_pixels(pixels, rising, falling);
+            let counts = rising.iter_mut().zip(falling);
+            if self.side == CELL {
+                // A length that the compiler knows makes this several times faster.
+                let (whole, rest) = line.as_chunks::<CELL>();
+                for ((rising, falling), &pixels) in counts.zip(whole) {
+                    add_pixels_8(pixels, rising, falling);
+                }
+                if !rest.is_empty() {
+                    let last = cells + self.columns - 1;
+                    add_pixels(rest, &mut self.rising[last], &mut self.falling[last]);
+                }
+            } else {
+                for ((rising, falling), pixels) in counts.zip(line.chunks(self.side)) {
+                    add_pixels(pixels, rising, falling);
+                }
             }
         }
     }
@@ -513,6 +518,7 @@ impl CellCounts {
         {
             let cell_rows_per_band = band_rows / CELL;
             let cell_band_len = cell_rows_per_band * cells.columns;
+            let columns = cells.columns;
             let jobs: Vec<_> = transitions
                 .chunks(band_pixels)
                 .zip(cells.rising.chunks_mut(cell_band_len))
@@ -534,7 +540,19 @@ impl CellCounts {
                         }
                         return;
                     }
-                    add_rows_of_cells(width, rows, [rising_band, falling_band]);
+                    for (row, line) in rows.chunks(width).enumerate() {
+                        let cell_off = (row / CELL) * columns;
+                        let rising = &mut rising_band[cell_off..][..columns];
+                        let falling = &mut falling_band[cell_off..][..columns];
+                        let (whole, rest) = line.as_chunks::<CELL>();
+                        for ((r_out, f_out), &pixels) in rising.iter_mut().zip(falling).zip(whole) {
+                            add_pixels_8(pixels, r_out, f_out);
+                        }
+                        if !rest.is_empty() {
+                            let last = cell_off + columns - 1;
+                            add_pixels(rest, &mut rising_band[last], &mut falling_band[last]);
+                        }
+                    }
                 });
             }
             return cells;
@@ -569,35 +587,27 @@ impl CellCounts {
     }
 }
 
-/// Adds how many pixels of each cell brighten and how many darken. The cells have the side
-/// [`CELL`], and `transitions` starts with the first row of a cell.
-///
-/// It adds up the 8 rows of a cell column by column first, because the compiler turns that into
-/// steps over many pixels at a time.
-fn add_rows_of_cells(
-    width: usize,
-    transitions: &[Option<Direction>],
-    [rising, falling]: [&mut [u8]; 2],
-) {
-    let columns = width.div_ceil(CELL);
-    let [mut brighter, mut darker] = [vec![0_u8; width], vec![0_u8; width]];
-    let counts = rising.chunks_mut(columns).zip(falling.chunks_mut(columns));
-    for (rows, (rising, falling)) in transitions.chunks(width * CELL).zip(counts) {
-        brighter.fill(0);
-        darker.fill(0);
-        for line in rows.chunks(width) {
-            for ((brighter, darker), &transition) in brighter.iter_mut().zip(&mut darker).zip(line)
-            {
-                *brighter += u8::from(transition == Some(Direction::Rising));
-                *darker += u8::from(transition == Some(Direction::Falling));
-            }
-        }
-        for (counts, columns) in [(rising, &brighter), (falling, &darker)] {
-            for (count, columns) in counts.iter_mut().zip(columns.chunks(CELL)) {
-                *count += columns.iter().sum::<u8>();
-            }
-        }
+/// Adds how many of 8 consecutive `pixels` brighten and darken. It reads them as one word of 8
+/// bytes. Where nothing changes, one comparison is all it takes.
+#[inline]
+fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
+    const ONES: u64 = 0x0101_0101_0101_0101;
+    // The compiler keeps an `Option<Direction>` as these bytes, so that turning 8 of them into a
+    // word takes one load. With other numbers it would go through them one by one.
+    let word = u64::from_le_bytes(pixels.map(|transition| match transition {
+        Some(Direction::Rising) => 0,
+        Some(Direction::Falling) => 1,
+        None => 2,
+    }));
+    if word == 2 * ONES {
+        return;
     }
+    // The highest byte of the product is the sum of the 8 bytes, each 0 or 1.
+    let sum = |bytes: u64| bytes.wrapping_mul(ONES).to_be_bytes()[0];
+    let darker = sum(word & ONES);
+    let same = sum((word >> 1) & ONES);
+    *rising += 8 - darker - same;
+    *falling += darker;
 }
 
 /// Adds how many of `pixels` brighten and darken.
