@@ -971,17 +971,15 @@ impl DetectionStage {
         if !self.any_transition {
             return None;
         }
-        if self.in_cells.as_ref().is_none_or(|(of, _)| *of != number) {
-            let cells = CellCounts::from_transitions(
-                width,
-                height,
-                &self.transitions,
-                &self.band_any,
-                bands,
-            );
-            self.in_cells = Some((number, cells));
-        }
-        self.in_cells.as_ref().map(|(_, cells)| cells)
+        let transitions = (self.transitions.as_slice(), self.band_any.as_slice());
+        let size = [width, height];
+        Some(cells_once(
+            &mut self.in_cells,
+            number,
+            size,
+            transitions,
+            bands,
+        ))
     }
 
     /// The parts of the newest frame, of `width` by `height` pixels, that
@@ -1029,6 +1027,24 @@ impl DetectionStage {
     }
 }
 
+/// The `transitions` of frame `number` in cells, which `in_cells` keeps for the
+/// next rule set that asks. The bands of which `band_any` says that they have
+/// no transition are not read.
+fn cells_once<'a>(
+    in_cells: &'a mut Option<(FrameNumber, CellCounts)>,
+    number: FrameNumber,
+    [width, height]: [usize; 2],
+    (transitions, band_any): (&[Option<Direction>], &[bool]),
+    bands: &Bands,
+) -> &'a CellCounts {
+    let kept = in_cells.take().filter(|&(of, _)| of == number);
+    let (_, cells) = in_cells.insert(kept.unwrap_or_else(|| {
+        let cells = CellCounts::from_transitions(width, height, transitions, band_any, bands);
+        (number, cells)
+    }));
+    cells
+}
+
 /// A reading that follows gradual red changes, with its state per pixel.
 #[derive(Debug)]
 pub(super) enum GradualRed {
@@ -1072,6 +1088,9 @@ pub(super) struct RedDetectionStage {
     pub(super) against_black: bool,
     /// One entry per frame on which all sampled transitions agreed.
     pub(super) pairs: Vec<(FrameNumber, red::Colours)>,
+    /// The transitions of a frame in cells, with the number of the frame,
+    /// once a rule set asked for them.
+    in_cells: Option<(FrameNumber, CellCounts)>,
 }
 
 impl RedDetectionStage {
@@ -1080,6 +1099,23 @@ impl RedDetectionStage {
         if let Some(pair) = summary.pair {
             self.pairs.push((number, pair));
         }
+    }
+
+    /// The parts of the newest frame, of `width` by `height` pixels, that
+    /// `finder` takes.
+    pub(super) fn moving_parts(
+        &mut self,
+        finder: Finder,
+        number: FrameNumber,
+        size: [usize; 2],
+        bands: &Bands,
+    ) -> Vec<Part> {
+        if !self.any_transition {
+            return Vec::new();
+        }
+        let transitions = (self.transitions.as_slice(), self.band_any.as_slice());
+        let cells = cells_once(&mut self.in_cells, number, size, transitions, bands);
+        finder.find(cells)
     }
 
     /// Releases heavy Pass-1 per-pixel buffers while preserving `against_black` for `finish()`.
@@ -2782,6 +2818,7 @@ impl Analyzer {
             dir_counts: None,
             against_black: false,
             pairs: Vec::new(),
+            in_cells: None,
         });
         self.red_detections.len() - 1
     }

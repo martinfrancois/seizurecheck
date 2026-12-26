@@ -28,7 +28,7 @@ use super::result::{
     CountKind, CountStretch, Failure, FrameTime, LargestFlashArea, LenientOutcome, Limit,
 };
 use super::spans::{Counts, Found, Judged, OverTheLimit, Spans, union};
-use super::stages::{DetectionStage, PhotometryStage, detection_for};
+use super::stages::{DetectionStage, PhotometryStage, RedDetectionStage, detection_for};
 use super::tier::{MovingTierUses, RedOverlap, TierState};
 
 /// One kind of flash under one rule set, with the failures found so far.
@@ -179,9 +179,11 @@ impl SceneState {
     }
 }
 
-/// The flashes that move of one rule set, with the failures found so far.
+/// The flashes of one kind that move of one rule set, with the failures found
+/// so far.
 #[derive(Debug)]
 pub(super) struct MovingCountState {
+    pub(super) kind: FlashKind,
     pub(super) clause: &'static str,
     pub(super) merge_interval: Option<Interval>,
     pub(super) flashes: MovingFlashes,
@@ -236,8 +238,8 @@ pub(super) struct RuleState {
     /// Takes the place of the flash limit for luminance flashes.
     pub(super) tier: Option<TierState>,
     pub(super) scene: Option<SceneState>,
-    /// Its luminance flashes that move across the picture.
-    pub(super) moving_count: Option<MovingCountState>,
+    /// Its flashes that move across the picture, in the order of `kinds`.
+    pub(super) moving_counts: [Option<MovingCountState>; 2],
     /// Its pattern rule with what was found, when the text has one.
     pub(super) pattern: Option<PatternRuleState>,
     /// Its warnings for extended flashing, when the text names it: of luminance flashes, then of
@@ -1472,12 +1474,20 @@ pub(super) fn frame_pixels(frame: FrameSize) -> u64 {
         * u64::try_from(frame.height).expect("a height fits in 64 bits")
 }
 
+/// Whether a rule set links the red changes of the stage `red_detection`.
+pub(super) fn links_moving_red(rules: &[RuleState], red_detection: usize) -> bool {
+    rules
+        .iter()
+        .any(|rule| rule.moving_counts[1].is_some() && rule.red_detection == red_detection)
+}
+
 /// The parts of a frame that a rule set found, with the stage it read them in.
-type EarlierParts = (usize, Finder, Vec<Part>);
+type EarlierParts = ((FlashKind, usize), Finder, Vec<Part>);
 
 /// The stages that the flashes that move are read from.
 struct MovingStages<'a> {
     detections: &'a mut [DetectionStage],
+    red_detections: &'a mut [RedDetectionStage],
     photometries: &'a [PhotometryStage],
     bands: &'a Bands,
     size: [usize; 2],
@@ -1488,26 +1498,35 @@ impl MovingStages<'_> {
     /// holds those that the rule sets before it found in this frame.
     fn parts(
         self,
-        stage: usize,
+        stage: (FlashKind, usize),
         finder: Finder,
         number: FrameNumber,
         earlier: &mut Vec<EarlierParts>,
     ) -> Vec<Part> {
-        let detection = &mut self.detections[stage];
+        let (kind, index) = stage;
         let shared = earlier
             .iter()
             .find(|&&(of, other, _)| of == stage && finder.finds_as(other));
         let mut parts = if let Some((_, _, parts)) = shared {
             parts.clone()
         } else {
-            let parts = detection.moving_parts(finder, number, self.size, self.bands);
+            let parts = match kind {
+                FlashKind::Luminance => {
+                    self.detections[index].moving_parts(finder, number, self.size, self.bands)
+                }
+                FlashKind::Red => {
+                    self.red_detections[index].moving_parts(finder, number, self.size, self.bands)
+                }
+            };
             earlier.push((stage, finder, parts.clone()));
             parts
         };
         // The rule sets that share parts can differ in what is too strong.
-        if !parts.is_empty()
+        if kind == FlashKind::Luminance
+            && !parts.is_empty()
             && let Some(limit) = finder.strength()
         {
+            let detection = &self.detections[index];
             let light = self.photometries[detection.photometry].luminance.now();
             let [width, height] = self.size;
             finder.mark_strong(
@@ -1520,92 +1539,97 @@ impl MovingStages<'_> {
 }
 
 impl Analyzer {
-    /// Links the luminance changes of the newest frame to those before them,
-    /// for every rule set, see [`crate::flash::moving_count`]. The red changes
-    /// of the frame must be in [`super::tier::RedHistory`] by then.
+    /// Links the luminance changes and the red changes of the newest frame to
+    /// those before them, for every rule set, see
+    /// [`crate::flash::moving_count`]. The red changes of the frame must be in
+    /// [`super::tier::RedHistory`] by then.
     pub(super) fn count_moving_flashes(&mut self, number: FrameNumber, at: FrameTime) {
         let frame_pixels = frame_pixels(self.frame);
         let mut earlier = Vec::new();
         for rule in &mut self.rules {
-            let Some(moving) = &mut rule.moving_count else {
-                continue;
-            };
-            let now = Moment {
-                number,
-                pts: at.timestamp.pts,
-                window_from: self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside),
-                merge_from: moving
-                    .merge_interval
-                    .map_or(number, |span| self.clock.oldest_within(span, Edge::Inside)),
-            };
-            let parts = match moving.found.take() {
-                Some((of, parts)) if of == number => parts,
-                _ => {
-                    let stage = detection_for(&self.detections, rule.detection);
-                    MovingStages {
-                        detections: &mut self.detections,
-                        photometries: &self.photometries,
-                        bands: &self.bands,
-                        size: [self.frame.width, self.frame.height],
+            for moving in rule.moving_counts.iter_mut().flatten() {
+                let now = Moment {
+                    number,
+                    pts: at.timestamp.pts,
+                    window_from: self.clock.oldest_within(COUNTING_WINDOW, Edge::Outside),
+                    merge_from: moving
+                        .merge_interval
+                        .map_or(number, |span| self.clock.oldest_within(span, Edge::Inside)),
+                };
+                let parts = match moving.found.take() {
+                    Some((of, parts)) if of == number => parts,
+                    _ => {
+                        let stage = match moving.kind {
+                            FlashKind::Luminance => detection_for(&self.detections, rule.detection),
+                            FlashKind::Red => rule.red_detection,
+                        };
+                        MovingStages {
+                            detections: &mut self.detections,
+                            red_detections: &mut self.red_detections,
+                            photometries: &self.photometries,
+                            bands: &self.bands,
+                            size: [self.frame.width, self.frame.height],
+                        }
+                        .parts(
+                            (moving.kind, stage),
+                            moving.flashes.finder(),
+                            number,
+                            &mut earlier,
+                        )
                     }
-                    .parts(
-                        stage,
-                        moving.flashes.finder(),
-                        number,
-                        &mut earlier,
-                    )
-                }
-            };
-            let found = moving.flashes.record(parts, now);
-            let broken = match &mut moving.tier {
-                None => found.map(|area| (area, moving.flashes.transitions_that_break_it())),
-                Some(tier) => tier.judge(
-                    found,
-                    rule.rule_set.luminance_flash.transition_limit(),
-                    &moving.flashes,
-                    &self.tier_red,
-                    &self.clock,
-                    Judged {
+                };
+                let found = moving.flashes.record(parts, now);
+                let broken = match &mut moving.tier {
+                    None => found.map(|area| (area, moving.flashes.transitions_that_break_it())),
+                    Some(tier) => tier.judge(
+                        found,
+                        rule.rule_set.luminance_flash.transition_limit(),
+                        &moving.flashes,
+                        &self.tier_red,
+                        &self.clock,
+                        Judged {
+                            at,
+                            number,
+                            window_from: now.window_from,
+                            frame_pixels,
+                            balanced: None,
+                        },
+                        self.gate,
+                    ),
+                };
+                let failure = broken.map(|(area, transitions)| {
+                    Found {
+                        kind: moving.kind,
+                        clause: moving.clause,
+                        limit: Limit::MovingFlashes,
+                        transitions,
+                    }
+                    .failure(
                         at,
-                        number,
-                        window_from: now.window_from,
-                        frame_pixels,
-                        balanced: None,
-                    },
-                    self.gate,
-                ),
-            };
-            let failure = broken.map(|(area, transitions)| {
-                Found {
-                    kind: FlashKind::Luminance,
-                    clause: moving.clause,
-                    limit: Limit::MovingFlashes,
-                    transitions,
+                        OverTheLimit {
+                            area_pixels: area.pixels,
+                            bounds: area.bounds,
+                            window: area.window,
+                        },
+                        rule.window.map_or(frame_pixels, Window::field_pixels),
+                        None,
+                        LenientOutcome {
+                            rests_on: Readings::NONE.with(LenientReading::EachPixelAlone),
+                            removed_together: true,
+                        },
+                    )
+                });
+                let failure = self.gate.pass(failure);
+                moving.spans.track(failure);
+                if let Some(open) = &mut moving.spans.open {
+                    // The lowest limit that any frame of the span breaks. Every
+                    // frame of it breaks that one.
+                    if let Some(failure) = failure {
+                        open.failure.transitions =
+                            open.failure.transitions.min(failure.transitions);
+                    }
+                    open.moving = union(open.moving, moving.flashes.reach());
                 }
-                .failure(
-                    at,
-                    OverTheLimit {
-                        area_pixels: area.pixels,
-                        bounds: area.bounds,
-                        window: area.window,
-                    },
-                    rule.window.map_or(frame_pixels, Window::field_pixels),
-                    None,
-                    LenientOutcome {
-                        rests_on: Readings::NONE.with(LenientReading::EachPixelAlone),
-                        removed_together: true,
-                    },
-                )
-            });
-            let failure = self.gate.pass(failure);
-            moving.spans.track(failure);
-            if let Some(open) = &mut moving.spans.open {
-                // The lowest limit that any frame of the span breaks. Every
-                // frame of it breaks that one.
-                if let Some(failure) = failure {
-                    open.failure.transitions = open.failure.transitions.min(failure.transitions);
-                }
-                open.moving = union(open.moving, moving.flashes.reach());
             }
         }
     }
