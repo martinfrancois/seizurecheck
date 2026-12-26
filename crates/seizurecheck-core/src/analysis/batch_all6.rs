@@ -1264,10 +1264,13 @@ impl Analyzer {
             let stage = &self.countings[ci];
             let fp_place = fail_place[bpos];
             let active_now = stage.counter.hist_total_at(fp_place)?;
-            currently_exceeding[bpos] = stage
-                .area_checks
-                .iter()
-                .any(|&(limit, region)| limit.is_exceeded(active_now, region));
+            currently_exceeding[bpos] = stage.breaks_an_area_limit(active_now);
+            // Without the spill nothing can look back at an earlier frame of the batch, so Phase 1
+            // also takes a whole snapshot for the rectangle of a warning of a flash large in the
+            // view.
+            let needs_a_snapshot = |active| {
+                stage.breaks_an_area_limit(active) || (!spill_ok && stage.is_large_in_view(active))
+            };
             let mut first_risk_step = k_safe;
             for step in 1..k_safe {
                 if step > fp_place {
@@ -1276,11 +1279,7 @@ impl Analyzer {
                 }
                 let prior_place = fp_place - step;
                 let active = stage.counter.hist_total_at(prior_place)?;
-                if stage
-                    .area_checks
-                    .iter()
-                    .any(|&(limit, region)| limit.is_exceeded(active, region))
-                {
+                if needs_a_snapshot(active) {
                     first_risk_step = step;
                     break;
                 }
@@ -6757,11 +6756,8 @@ impl Analyzer {
                 let want_lazy_or_last = is_last_f || (plan.spill_ok && plan.lazy_over_bpos[bpos]);
                 if want_lazy_or_last {
                     let fp_place = plan.fail_place[bpos];
-                    let exceeds_any = self.countings[ci]
-                        .area_checks
-                        .iter()
-                        .any(|&(limit, region)| limit.is_exceeded(active_fail, region));
-                    if exceeds_any {
+                    let breaks_a_limit = self.countings[ci].breaks_an_area_limit(active_fail);
+                    if breaks_a_limit || self.countings[ci].is_large_in_view(active_fail) {
                         let ef = plan.edge_frames[bpos];
                         let wo_lb = active_fail.saturating_sub(paused_ub);
                         let wo_proven_exceeds = newest_pause < fp.window_from
@@ -6772,7 +6768,9 @@ impl Analyzer {
                                     .all(|&(limit, region)| limit.is_exceeded(wo_lb, region)));
                         if plan.spill_ok {
                             let need_bal_di = match batch_count_dets[bpos] {
-                                Detection::Luminance(di) if det_any_frame[di] => Some(di),
+                                Detection::Luminance(di) if breaks_a_limit && det_any_frame[di] => {
+                                    Some(di)
+                                }
                                 _ => None,
                             };
                             let reuse_ppos = need_bal_di.and_then(|_di| {
@@ -6782,7 +6780,13 @@ impl Analyzer {
                                         && bpos_all_attached[bpos]
                                 })
                             });
-                            if ef.is_none() && bpos_to_tier[bpos].is_none() && wo_proven_exceeds {
+                            // A warning of a flash that is only large in the view gives its pixels,
+                            // which the histogram has, and the rectangle around them.
+                            if !breaks_a_limit
+                                || (ef.is_none()
+                                    && bpos_to_tier[bpos].is_none()
+                                    && wo_proven_exceeds)
+                            {
                                 if let Some(rel_idx) =
                                     bounds_jobs[frame_bounds_start..].iter().position(|j| {
                                         j.ci == eff_ci
@@ -7136,6 +7140,13 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
+        #[cfg(test)]
+        {
+            let in_phase_1 = plan.need_over_area.iter().flatten();
+            let later = fused_tasks.iter().filter(|task| !task.balance_only);
+            self.whole_snapshots_asked_for +=
+                in_phase_1.filter(|&&asked| asked).count() + later.count();
+        }
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
@@ -12395,7 +12406,9 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict};
+    use crate::analysis::{
+        LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict, WarningKind,
+    };
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
@@ -15544,6 +15557,153 @@ mod tests {
                 .expect("parallel finish")
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
+
+    /// `frames` under every rule set on 4 threads, before the replay.
+    fn in_all6_batches(format: FrameFormat, frames: &[Frame]) -> ParallelAnalyzer {
+        let mut analyzer = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel analyzer");
+        analyzer.set_queue_capacity(64);
+        analyzer
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        analyzer
+    }
+
+    /// Beside a flash that is large in the view, a strip at the right edge of the frame goes over
+    /// the flash limit for a single frame. Its place in a batch changes with each start, and all
+    /// sizes but 320x160 try as many starts in a row as the longest batch has frames. The rectangle
+    /// of the warning reaches the edge as in single frames, so no frame of a batch may lack its own.
+    /// At 19 frames a second and 100 pixels, nothing can look back at an earlier frame of a batch.
+    #[test]
+    fn a_warning_in_all6_batches_holds_the_rectangle_of_every_frame() {
+        for (width, height, rate, hold, step) in [
+            (128_usize, 64_usize, 25, 4_usize, 1),
+            (320, 160, 25, 4, 3),
+            (100, 50, 25, 4, 1),
+            (100, 50, 19, 3, 1),
+        ] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, rate).expect("a time base");
+            for from in (20..40).step_by(step) {
+                let frames: Vec<Frame> = (0..100_usize)
+                    .map(|idx| {
+                        let block = (8..90).contains(&idx) && (idx / 2) % 2 == 0;
+                        // Its seven changes lie `6 * hold` frames apart. It stays lit after them.
+                        let strip =
+                            idx >= from && ((idx - from) / hold % 2 == 0 || idx >= from + 6 * hold);
+                        make_ycbcr_frame(
+                            format,
+                            i64::try_from(idx).expect("pts fits"),
+                            time_base,
+                            |row, col| {
+                                if row < height / 2
+                                    && ((block && col < width * 3 / 10)
+                                        || (strip && col >= width * 19 / 20))
+                                {
+                                    (235, 128, 128)
+                                } else if row + 2 >= height && col < 4 {
+                                    // Batches start once the video has shown a colour.
+                                    (100, 90, 150)
+                                } else {
+                                    (16, 128, 128)
+                                }
+                            },
+                        )
+                    })
+                    .collect();
+
+                let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                    .expect("direct analyzer");
+                for frame in &frames {
+                    direct.push(frame).expect("direct push");
+                }
+                let expected = direct.finish().expect("direct finish");
+                for id in [
+                    RuleSetId::ItuRBt1702,
+                    RuleSetId::OfcomAnnex1,
+                    RuleSetId::Iso9241_391,
+                    RuleSetId::NhkJba,
+                ] {
+                    let of = expected
+                        .results
+                        .iter()
+                        .find(|result| result.rule_set.id == id)
+                        .expect("a result");
+                    assert!(
+                        of.warnings.iter().any(|warning| {
+                            warning.kind == WarningKind::LargeInView
+                                && warning.bounds.right as usize == width
+                        }),
+                        "{id:?} at {width}x{height} at {rate} from {from}: {:?}",
+                        of.warnings
+                    );
+                }
+
+                let mut batches = in_all6_batches(format, &frames);
+                assert!(batches.primary_mut().max_committed_all6_batch > 1);
+                for (first, last) in batches.replay_stretches(None) {
+                    for position in first..=last {
+                        let index = usize::try_from(position).expect("small position");
+                        batches.replay(position, &frames[index]);
+                    }
+                }
+                let got = batches
+                    .finish(None)
+                    .expect("batches finish")
+                    .expect("batches resolved");
+                assert_eq!(got, expected, "{width}x{height} at {rate} from {from}");
+            }
+        }
+    }
+
+    /// A flash that breaks no area limit and is only large in the view draws a warning with its
+    /// pixels and the rectangle around them. Nothing else of the frame is worked out for it.
+    #[test]
+    fn a_flash_only_large_in_the_view_takes_no_whole_snapshot() {
+        let (width, height) = (128_usize, 64_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("a time base");
+        // 15% and 40% of the frame.
+        for (tenths, fails) in [(3_usize, false), (8, true)] {
+            let frames: Vec<Frame> = (0..64_usize)
+                .map(|idx| {
+                    let lit = (12..50).contains(&idx) && (idx / 2) % 2 == 0;
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            if lit && row < height / 2 && col < width * tenths / 10 {
+                                (235, 128, 128)
+                            } else if row + 2 >= height && col < 4 {
+                                // Batches start once the video has shown a colour.
+                                (100, 90, 150)
+                            } else {
+                                (16, 128, 128)
+                            }
+                        },
+                    )
+                })
+                .collect();
+            let mut analyzer = in_all6_batches(format, &frames);
+            let primary = analyzer.primary_mut();
+            assert!(primary.max_committed_all6_batch > 1);
+            let asked = primary.whole_snapshots_asked_for;
+            assert_eq!(asked > 0, fails, "{asked} at {tenths} tenths of the width");
         }
     }
 
