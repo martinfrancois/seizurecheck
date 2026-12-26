@@ -2002,6 +2002,30 @@ The first version took 7.5% more for all six. What made it cheap:
 
 The two-hour film of the table above was not measured again.
 
+### The relaxed tier under all six
+
+Under all six rule sets a batch looks back at how strong each run was before a later frame of the batch
+wrote to its place, and it asks which pixels take part in a luminance flash and a red flash at once. Both
+read more than they needed ([issue 1087](https://github.com/martinfrancois/seizurecheck/issues/1087)). The
+look back went through the entries of the whole band for each block of 64 pixels; now the entries of a block
+are chained. The question about both flashes looked up every pixel with a recent red change; now the counter
+first says whether any pixel of the block has enough runs.
+
+Four one-minute passages of *Dominion* (1080p) with all six rule sets, `--threads 24` and both reports,
+sampled every millisecond on 2026-12-26 with the two builds in turn. Processor time over five runs each:
+
+| Work | Before | After |
+| --- | ---: | ---: |
+| Looking back at the strong runs | 9.6 s | 1.1 s |
+| Keeping what a later frame overwrites | 0.7 s | 0.9 s |
+| Counting a tile, with the question about both flashes | 41.5 s | 38.2 s |
+
+Other work kept the machine busy, so the seconds are not those of an idle one. The build after also held
+the change to the highest count below, which has no part in these rows.
+
+On 152 pictures from a passage with flashing, counting a tile went from 2,870 to 2,194 million
+instructions. No look back happens in those pictures, so it has no count of its own.
+
 ### The highest count of a failure
 
 [ADR 0532](adr/0532-a-failure-reports-its-highest-count.md) has a counter write down the starts of runs
