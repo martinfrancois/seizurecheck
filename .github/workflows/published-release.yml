@@ -1,0 +1,109 @@
+name: Published release
+
+# Checks a release the way its users get it: from its public addresses, without a token for the
+# downloads. release-please.yml calls it once the release is published. For a release that is out already:
+# `gh workflow run published-release.yml -f tag=v<version>`.
+#
+# It can't hold a release back. docs/releasing.md says what to do when it fails, and the reasons are
+# in docs/adr/0502-a-workflow-installs-each-published-release-on-every-system.md
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the published release.
+        required: true
+        type: string
+      latest:
+        description: Whether the addresses of the README must give this release.
+        default: false
+        type: boolean
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The tag of the published release.
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  DOWNLOAD: https://github.com/${{ github.repository }}/releases/download/${{ inputs.tag }}
+
+jobs:
+  files:
+    name: Check the files of ${{ inputs.tag }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      attestations: read
+    steps:
+      # The README names these addresses. An older release that is checked by hand isn't there.
+      - name: Check that the latest release is this one
+        if: inputs.latest
+        env:
+          LATEST: https://github.com/${{ github.repository }}/releases/latest/download
+        run: |
+          for script in install.sh install.ps1; do
+            address="$(curl --fail --silent --show-error --retry 5 --retry-all-errors --output /dev/null \
+              --write-out '%{redirect_url}' "$LATEST/$script")"
+            echo "$script: $address"
+            test "$address" = "$DOWNLOAD/$script"
+          done
+
+      - name: Download every listed file and compare its checksum
+        run: |
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --remote-name "$DOWNLOAD/checksums.txt"
+          # Each file has a line for SHA-256 and one for SHA3-256, which sha256sum can't check.
+          grep '^SHA256 ' checksums.txt > "$RUNNER_TEMP/sha256.txt"
+          sed 's/^SHA256 (\(.*\)) = .*/\1/' "$RUNNER_TEMP/sha256.txt" | while read -r file; do
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --remote-name "$DOWNLOAD/$file"
+          done
+          sha256sum --check --strict "$RUNNER_TEMP/sha256.txt"
+
+      - name: Verify where every file was built
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          for file in *; do
+            gh attestation verify "$file" --repo "$REPOSITORY"
+          done
+
+  install:
+    name: Install ${{ inputs.tag }} on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      # One runner for each archive, as in release.yml.
+      matrix:
+        runner:
+          - ubuntu-26.04
+          - ubuntu-26.04-arm
+          - macos-26
+          - macos-26-intel
+          - windows-2025
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      VERSION: ${{ inputs.tag }}
+    steps:
+      # The install script downloads the archive of this system and refuses it unless its checksum
+      # matches.
+      - name: Install the program and run its self-test
+        if: runner.os != 'Windows'
+        run: |
+          curl --proto '=https' --tlsv1.2 --retry 5 --retry-all-errors -LsSf "$DOWNLOAD/install.sh" -o install.sh
+          sh install.sh
+          test "$("$HOME/.local/bin/seizurecheck" --version | head -n 1)" = "seizurecheck ${VERSION#v}"
+          "$HOME/.local/bin/seizurecheck" --self-test
+
+      # The installer puts the program on the Path of this session.
+      - name: Install the program on Windows and run its self-test
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Invoke-RestMethod "$env:DOWNLOAD/install.ps1" -MaximumRetryCount 5 -RetryIntervalSec 5 | Invoke-Expression
+          $version = seizurecheck --version | Select-Object -First 1
+          if ($version -ne "seizurecheck $($env:VERSION.TrimStart('v'))") { throw "installed: $version" }
+          seizurecheck --self-test
+          exit $LASTEXITCODE

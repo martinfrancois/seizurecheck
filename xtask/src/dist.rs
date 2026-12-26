@@ -36,7 +36,8 @@ pub struct ReleaseTarget {
 }
 
 /// Every platform a release has an archive for. `.github/workflows/release.yml` builds each on a
-/// machine of its own, and a test below keeps its list equal to this one.
+/// machine of its own, and a test below keeps its list equal to this one. `published-release.yml`
+/// needs a runner for each too.
 pub const TARGETS: [ReleaseTarget; 5] = [
     // musl, so that one file runs on any Linux distribution.
     ReleaseTarget {
