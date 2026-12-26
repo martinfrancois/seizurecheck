@@ -20,6 +20,8 @@ Narrowed by
 [ADR 0414](0414-the-field-model-admits-mpeg-2-field-pictures.md): the model also admits MPEG-2
 frames coded as pairs of field pictures in timed containers, taking the field order from the first
 coded field picture and checking both field pictures' picture display extensions.
+Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): the model also admits Motion
+JPEG in AVI, MP4 and MOV, and takes the field coded first as the first in time.
 
 ## Context and Problem Statement
 
