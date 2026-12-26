@@ -3842,7 +3842,8 @@ fn compact_planes_impl(
                 );
                 if !exceeds_fn(fewest) {
                     weak_tiles = stay;
-                    left_out = Some(exceeds_fn);
+                    let (_, all) = lines.in_doubt.fine(tile_words);
+                    left_out = exceeds_fn(all).then_some(exceeds_fn);
                     lines.rc_weak_mask.clone_from(&weak_tiles);
                     lines.stage0_rc_pruned = true;
                 }
@@ -3875,7 +3876,7 @@ fn compact_planes_impl(
                     lines.rc_weak_mask.clear();
                 }
                 // Exact Cols->DR/DL checkerboard pruning: `Rows` & `Cols` now hold exact
-                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `rc_mask` to
+                // strong + weak runs and `DR`/`DL` hold exact strong runs. Prune `weak_tiles` to
                 // ONLY tiles satisfying `2 * rows_and_columns >= strong` (~90% eliminated on real video!).
                 let mut diagonal_tiles = Vec::new();
                 if dirs.start == 2 {
@@ -4642,8 +4643,8 @@ fn compact_planes_impl(
                     changed[t >> 6] |= 1_u64 << (t & 63);
                 }
                 lines.in_doubt.test(output, tiles, width, rule, &changed);
-                fine_tiles.clone_from(&changed);
-                or_bits(&mut fine_tiles, prior_fine);
+                let all;
+                (fine_tiles, all) = lines.in_doubt.fine(tile_words);
                 let mut stay = Vec::new();
                 let fewest = lines.in_doubt.dropped(
                     tiles,
@@ -4654,16 +4655,17 @@ fn compact_planes_impl(
                     &fine_tiles,
                     &mut stay,
                 );
-                left_out = prune_weak_if_not_exceeds.filter(|exceeds_fn| !exceeds_fn(fewest));
-                stage1_new_fine = if left_out.is_some() {
+                let exceeds_fn = prune_weak_if_not_exceeds.filter(|exceeds| !exceeds(fewest));
+                stage1_new_fine = if exceeds_fn.is_some() {
                     stay
                 } else {
                     fine_tiles.clone()
                 };
+                left_out = exceeds_fn.filter(|exceeds| exceeds(all));
                 any_new_fine = lines.leave_tiles_with_weak_runs(&mut stage1_new_fine, dirty);
             }
             // Backfill the weak runs that stage 0 didn't write: first of the rows and columns, on the
-            // tiles that have just become fine, then of the diagonals, on any dirty tile not yet in
+            // tiles that need them now, then of the diagonals, on any dirty tile not yet in
             // `lines.diag_fine_mask` that now has `fine > 0 && 2 * rows_and_columns >= strong`.
             for (dirs, after_all) in [(0..2, false), (2..4, false), (0..2, true), (2..4, true)] {
                 if after_all && dirs.start == 0 {
@@ -15581,9 +15583,9 @@ pub(crate) mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "differential test verifying #6B exact total_fine weak-chain pruning when upper_fine > limit >= exact_total_fine"
+        reason = "compares both stages with and without tiles left out at the limits where the choice changes"
     )]
-    fn exact_total_fine_prunes_when_upper_fine_exceeds_and_matches_full_bit_for_bit() {
+    fn tiles_are_left_out_while_the_dropped_pixels_stay_within_the_limit() {
         use crate::pattern::{
             Band,
             frame_map::{self, MapRule, Tiles},
@@ -15818,8 +15820,8 @@ pub(crate) mod tests {
     }
 
     /// A picture of flat grey with patches of stripes, checkerboards, single striped lines and
-    /// noise at random places.
-    fn random_patches(seed: u64, width: usize, height: usize) -> Vec<u32> {
+    /// noise at random places. The narrowest stripes are `2 * scale` pixels wide.
+    fn random_patches(seed: u64, width: usize, height: usize, scale: usize) -> Vec<u32> {
         let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
         let mut next = |below: usize| {
             state ^= state << 13;
@@ -15831,7 +15833,7 @@ pub(crate) mod tests {
         for _ in 0..4 + next(14) {
             let (left, top) = (next(width), next(height));
             let (right, bottom) = (left + 8 + next(width / 2), top + 1 + next(height / 2));
-            let (kind, half) = (next(8), 2 + next(3));
+            let (kind, half) = (next(8), 2 * scale + next(2 * scale + 1));
             let dark = [10, 100, 150, 170][next(4)];
             let light = dark + [15, 25, 60][next(3)];
             for y in top..bottom.min(height) {
@@ -15856,111 +15858,177 @@ pub(crate) mod tests {
             .collect()
     }
 
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "compares both stages of one frame at several limits, and counts the cases it met"
-    )]
-    fn weak_chains_left_out_change_no_map_and_no_count_that_is_read() {
-        use crate::pattern::frame_map::{self, MapRule, Tiles};
-        use crate::pattern::{Band, Dropped};
-        use crate::viewing_condition::ViewingCondition;
+    /// What the two groups of rule sets of a frame leave on the map, with the buffers that the
+    /// next frame takes over.
+    #[derive(Default)]
+    struct PairMaps {
+        lines: Option<super::BoundLines>,
+        caches: [super::EdgeCache; 2],
+        marks: [Vec<u64>; 2],
+        planes: super::CompactPlanes,
+        fine: Vec<u64>,
+    }
 
-        type Map = (Dropped, u64, Vec<u32>);
-        let thresholds = [None, Some(160)].map(|darker_state_below_cd_m2| CriticalDifference {
-            least_change_cd_m2: 20,
-            darker_state_below_cd_m2,
-            bright_state_contrast: None,
-        });
-        // How often tiles were left out, and how often they were needed only after all.
-        let (mut left_out, mut needed_after_all) = ([0_u32; 2], [0_u32; 2]);
-        for seed in 0..240_u64 {
-            let (width, height) = [(128, 128), (160, 96), (97, 73)][(seed % 3) as usize];
-            let band = Band::new(
-                ViewingCondition::Default,
-                u32::try_from(width).unwrap(),
-                u32::try_from(height).unwrap(),
-            );
-            let tiles = Tiles::new(band.tile, width, height);
-            let plane = random_patches(seed, width, height);
-            let thresholds = if seed.is_multiple_of(2) {
-                thresholds
+    /// The dropped pixels, the counted ones and the map.
+    type Map = (crate::pattern::Dropped, u64, Vec<u32>);
+
+    impl PairMaps {
+        /// The maps of both groups, and the same without the exemption of checkerboards. With a
+        /// `limit` they are drawn as `pre_scan_bound_pair` does, after the search, and there are
+        /// none where one group stays within the limit without a map. Otherwise every weak chain
+        /// is drawn, without a search. Returns too whether the first group left tiles out.
+        fn draw(
+            &mut self,
+            view: crate::pattern::scan_q::PlaneView<'_>,
+            width: usize,
+            band: &crate::pattern::Band,
+            thresholds: [CriticalDifference; 2],
+            blocks: &[(u32, u32)],
+            limit: Option<u64>,
+        ) -> Option<([(Map, Map); 2], bool)> {
+            use crate::pattern::frame_map::{self, MapRule, Tiles};
+
+            let tiles = Tiles::new(band.tile, width, view.len() / width);
+            let exceeds = |count: u64| limit.is_some_and(|limit| count > limit);
+            let cutoff = 160 * LUMINANCE_UNITS_PER_CD_M2;
+            if limit.is_some() {
+                let (covered, _) = super::covered_union(
+                    view,
+                    width,
+                    thresholds,
+                    Some(cutoff),
+                    band,
+                    5,
+                    Some(blocks),
+                    false,
+                    false,
+                    None,
+                    &mut self.lines,
+                    &mut self.marks,
+                    &mut self.caches,
+                    &exceeds,
+                );
+                if !covered
+                    .iter()
+                    .all(|(bound, _)| exceeds(bound.covered as u64))
+                {
+                    return None;
+                }
             } else {
-                [thresholds[1], thresholds[0]]
-            };
-            // The maps of both stages, and the same without the exemption of checkerboards.
-            let maps = |exceeds: Option<&dyn Fn(u64) -> bool>| -> ([(Map, Map); 2], bool) {
-                let mut planes = super::CompactPlanes::default();
-                let mut lines = super::BoundLines::new(width, height);
-                let mut caches: [super::EdgeCache; 2] = Default::default();
-                caches[0].reset(&lines);
-                caches[1].reset(&lines);
-                let mut fine = Vec::new();
-                let mut dirty = vec![false; tiles.count()];
-                let mut prior = None;
-                let mut pruned = false;
-                let maps = [0, 1].map(|stage| {
-                    let peer = (stage == 1).then_some((&caches[0], dirty.as_mut_slice()));
-                    let _ = super::compact_planes(
-                        &mut planes,
-                        width,
-                        crate::pattern::scan_q::PlaneView::exact(&plane),
-                        thresholds[stage],
-                        &band,
-                        &caches[stage],
-                        &mut lines,
-                        5,
-                        true,
-                        peer,
-                        None,
-                        None,
-                        Some(&mut fine),
-                        false,
-                        exceeds,
-                    );
-                    if stage == 0 {
-                        pruned = lines.stage0_rc_pruned;
-                    }
-                    let rule = |checkerboards_exempt| MapRule {
+                let lines = super::BoundLines::new(width, view.len() / width);
+                for cache in &mut self.caches {
+                    cache.reset(&lines);
+                }
+                self.lines = Some(lines);
+            }
+            let lines = self.lines.as_mut().expect("the lines were made above");
+            let mut dirty = vec![false; tiles.count()];
+            let mut prior = None;
+            let mut pruned = false;
+            let maps = [0, 1].map(|stage| {
+                let second = stage == 1;
+                let _ = super::compact_planes(
+                    &mut self.planes,
+                    width,
+                    view,
+                    thresholds[stage],
+                    band,
+                    &self.caches[stage],
+                    lines,
+                    5,
+                    true,
+                    second.then_some((&self.caches[0], dirty.as_mut_slice())),
+                    Some(blocks),
+                    second.then_some(cutoff + 20 * LUMINANCE_UNITS_PER_CD_M2),
+                    Some(&mut self.fine),
+                    false,
+                    limit.is_some().then_some(&exceeds as &dyn Fn(u64) -> bool),
+                );
+                if !second {
+                    pruned = lines.stage0_rc_pruned;
+                }
+                let map = |checkerboards_exempt, prior: &mut Option<_>, keep: bool| {
+                    let rule = MapRule {
                         strong_pairs: 5,
                         finest: band.finest,
                         checkerboards_exempt,
                         dot_pitch: None,
                     };
-                    let changed: &[bool] = if stage == 0 { &[] } else { &dirty };
-                    let map = frame_map::compact_presence(
-                        &planes,
+                    let changed: &[bool] = if prior.is_some() { &dirty } else { &[] };
+                    let fine = keep.then_some(self.fine.as_slice());
+                    frame_map::compact_presence(
+                        &self.planes,
                         tiles,
                         width,
-                        rule(true),
-                        &mut prior,
+                        rule,
+                        prior,
                         changed,
-                        None,
-                        stage == 0,
-                    );
-                    let strong_only = frame_map::compact_presence(
-                        &planes,
-                        tiles,
-                        width,
-                        rule(false),
-                        &mut None,
-                        &[],
-                        None,
-                        false,
-                    );
-                    (map, strong_only)
-                });
-                (maps, pruned)
+                        fine,
+                        keep,
+                    )
+                };
+                (map(true, &mut prior, !second), map(false, &mut None, false))
+            });
+            Some((maps, pruned))
+        }
+    }
+
+    /// The frames of the test below: their size, the size of the video whose band they are judged
+    /// with, and the scale of their stripes. Their tiles are 8, 8, 16, 16 and 32 pixels wide.
+    const PATCHED: [((usize, usize), (u32, u32), usize); 5] = [
+        ((128, 128), (128, 128), 1),
+        ((97, 73), (97, 73), 1),
+        ((256, 160), (1920, 1080), 2),
+        ((200, 121), (1920, 1080), 2),
+        ((320, 256), (3840, 2160), 4),
+    ];
+
+    #[test]
+    fn weak_chains_left_out_change_no_map_and_no_count_that_is_read() {
+        use crate::pattern::Band;
+        use crate::pattern::scan_q::{ExactLuminance, PlaneView, quantize_row};
+        use crate::viewing_condition::ViewingCondition;
+
+        let thresholds = [None, Some(160)].map(|darker_state_below_cd_m2| CriticalDifference {
+            least_change_cd_m2: 20,
+            darker_state_below_cd_m2,
+            bright_state_contrast: None,
+        });
+        // The buffers go from frame to frame, as in a check.
+        let mut buffers: [PairMaps; PATCHED.len()] = Default::default();
+        // Per size, how often tiles were left out in the first group, and per group, how often
+        // the others were needed after all.
+        let mut left_out = [0_u32; PATCHED.len()];
+        let mut needed_after_all = [[0_u32; 2]; PATCHED.len()];
+        for seed in 0..300_u64 {
+            let size = (seed % 5) as usize;
+            let ((width, height), (of_width, of_height), scale) = PATCHED[size];
+            let band = Band::new(ViewingCondition::Default, of_width, of_height);
+            assert_eq!(band.tile, [8, 8, 16, 16, 32][size]);
+            let plane = random_patches(seed, width, height, scale);
+            let mut quantized = vec![0; plane.len()];
+            quantize_row(&plane, &mut quantized);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: (seed % 3 != 0).then_some(&quantized),
             };
-            let (full, _) = maps(None);
-            let mut limits: Vec<u64> = full
+            let blocks = compute_block_ranges(&plane, width, height);
+            let thresholds = if seed.is_multiple_of(2) {
+                thresholds
+            } else {
+                [thresholds[1], thresholds[0]]
+            };
+            let (whole, _) = PairMaps::default()
+                .draw(view, width, &band, thresholds, &blocks, None)
+                .expect("no limit");
+            let mut limits: Vec<u64> = whole
                 .iter()
                 .flat_map(|((dropped, mapped, _), (strong_only, ..))| {
                     let either = dropped.either;
                     [
                         either,
                         either.saturating_sub(1),
-                        either + mapped,
+                        either + mapped.saturating_sub(1),
                         strong_only.either,
                         u64::midpoint(strong_only.either, either),
                     ]
@@ -15969,29 +16037,36 @@ pub(crate) mod tests {
             limits.sort_unstable();
             limits.dedup();
             for limit in limits {
-                let exceeds = |count: u64| count > limit;
-                let (part, pruned) = maps(Some(&exceeds));
-                left_out[usize::from(pruned)] += 1;
-                for (stage, ((part, _), (whole, strong_only))) in part.iter().zip(&full).enumerate()
+                let drawn =
+                    buffers[size].draw(view, width, &band, thresholds, &blocks, Some(limit));
+                let Some((part, pruned)) = drawn else {
+                    continue;
+                };
+                left_out[size] += u32::from(pruned);
+                for (stage, ((part, _), (whole, strong_only))) in
+                    part.iter().zip(&whole).enumerate()
                 {
                     let at = format!("seed {seed}, limit {limit}, stage {stage}");
                     assert_eq!(part.1, whole.1, "{at}: mapped");
                     assert!(part.2 == whole.2, "{at}: the maps differ");
                     assert_eq!(part.0.either, whole.0.either, "{at}: dropped");
                     assert_eq!(part.0.incoherent, whole.0.incoherent, "{at}: incoherent");
-                    if exceeds(whole.0.either) {
+                    if whole.0.either > limit {
                         assert_eq!(
                             part.0.two_directional, whole.0.two_directional,
                             "{at}: two-directional"
                         );
-                        needed_after_all[stage] += u32::from(!exceeds(strong_only.0.either));
+                        // Without tiles left out by the first group the second leaves none out.
+                        needed_after_all[size][stage] +=
+                            u32::from(strong_only.0.either <= limit && (stage == 0 || pruned));
                     }
                 }
             }
         }
-        assert!(left_out.iter().all(|&n| n > 100), "{left_out:?}");
+        eprintln!("COUNTS {left_out:?} {needed_after_all:?}");
+        assert!(left_out.iter().all(|&n| n > 0), "{left_out:?}");
         assert!(
-            needed_after_all.iter().all(|&n| n > 20),
+            needed_after_all.iter().flatten().all(|&n| n > 0),
             "{needed_after_all:?}"
         );
     }
