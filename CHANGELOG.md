@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.1](https://github.com/martinfrancois/seizurecheck/compare/v0.7.0...v0.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **core:** ask a late start for its history one frame earlier ([7f15a83](https://github.com/martinfrancois/seizurecheck/commit/7f15a8395ef4dd5351bf1ef80b2a2b29b7d8f3f9))
+* **core:** check a late start of the detailed pattern reading in each stretch ([4d5ed98](https://github.com/martinfrancois/seizurecheck/commit/4d5ed981d746cbed32656b8581b8dac1c9781fef)), refs [#1028](https://github.com/martinfrancois/seizurecheck/issues/1028)
+* **core:** keep the warning for an uncounted pattern when pictures repeat ([4af8de0](https://github.com/martinfrancois/seizurecheck/commit/4af8de029e70fa731bb035e6f566bbc49649b2ce)), refs [#1107](https://github.com/martinfrancois/seizurecheck/issues/1107)
+
 ## [0.7.0](https://github.com/martinfrancois/seizurecheck/compare/v0.6.0...v0.7.0) (2026-12-25)
 
 
