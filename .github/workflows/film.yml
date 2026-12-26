@@ -2,7 +2,7 @@
 name: Film program
 on:
   push:
-    branches: [exp/film-100-view]
+    branches: [exp/film-100-dense]
 permissions:
   contents: read
 jobs:

@@ -1023,6 +1023,12 @@ fn turn_mask_directed_q<const LIMITED: bool>(
     r | f | rv
 }
 
+/// Throwaway: thresholds of the dense paths, for reversals and for continuations.
+static DENSE: std::sync::LazyLock<(u32, u32)> = std::sync::LazyLock::new(|| {
+    let of = |name: &str, or| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+    (of("SC_REV", 3), of("SC_CONT", 5))
+});
+
 /// Packs 16 zero-or-one lane flags into a 16-bit mask using branchless SWAR multiplication.
 #[inline(always)]
 #[expect(
@@ -1110,8 +1116,7 @@ fn filter_dense_directed_short_64(
         ($q:expr) => {{
             let shift = $q * 16;
             let q_rev = ((rev_mask >> shift) & 0xFFFF) as u16;
-            let qt1 = q_rev & q_rev.wrapping_sub(1);
-            if (qt1 & qt1.wrapping_sub(1)) != 0 {
+            if q_rev.count_ones() >= DENSE.0 {
                 let (rm, fm, dm) =
                     filter_dense_directed_short_16(&act_q[$q], &prev_q[$q], &cur_q[$q], &old_q[$q]);
                 eq_rise |= u64::from(rm & q_rev) << shift;
@@ -1213,8 +1218,7 @@ fn filter_dense_directed_turns_64(
         ($q:expr) => {{
             let shift = $q * 16;
             let q_rev = ((rev_mask >> shift) & 0xFFFF) as u16;
-            let qt1 = q_rev & q_rev.wrapping_sub(1);
-            if (qt1 & qt1.wrapping_sub(1)) != 0 {
+            if q_rev.count_ones() >= DENSE.0 {
                 let (rm, fm, gm, sm, dm) = filter_dense_directed_turns_16(
                     &act_q[$q],
                     &oth_q[$q],
@@ -2317,7 +2321,7 @@ pub(crate) fn detect_short_turns(
                     let (old_q, _) = old64.as_chunks::<16>();
                     for q in 0..4 {
                         let shift = q * 16;
-                        if ((cont_fall >> shift) & 0xFFFF) == 0xFFFF {
+                        if DENSE.1 <= 16 && ((cont_fall >> shift) & 0xFFFF) == 0xFFFF {
                             let (sm, g) = apply_fall_cont_short_16(
                                 &mut act_q[q],
                                 &oth_q[q],
@@ -2658,7 +2662,7 @@ fn detect_short_turns_bits_inner<const LIMITED: bool>(
                         ($q:expr) => {{
                             let shift = $q * 16;
                             let qm = ((cont_rise >> shift) & 0xFFFF) as u16;
-                            if has_at_least_5_bits_u16(qm) {
+                            if qm.count_ones() >= DENSE.1 {
                                 let (sm, g) = apply_rise_cont_short_16::<LIMITED>(
                                     &mut act_q[$q],
                                     &oth_q[$q],
@@ -2731,7 +2735,7 @@ fn detect_short_turns_bits_inner<const LIMITED: bool>(
                         ($q:expr) => {{
                             let shift = $q * 16;
                             let qm = ((cont_fall >> shift) & 0xFFFF) as u16;
-                            if has_at_least_5_bits_u16(qm) {
+                            if qm.count_ones() >= DENSE.1 {
                                 let (sm, g) = apply_fall_cont_short_16(
                                     &mut act_q[$q],
                                     &oth_q[$q],
@@ -3953,7 +3957,7 @@ fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: b
                         ($q:expr) => {{
                             let shift = $q * 16;
                             let qm = ((shared_rise_cont >> shift) & 0xFFFF) as u16;
-                            if has_at_least_5_bits_u16(qm) {
+                            if qm.count_ones() >= DENSE.1 {
                                 let (gm, stm, jam, sjm) = apply_rise_cont_sdr_16(
                                     &mut act_q[$q],
                                     &oth_q[$q],
@@ -4100,7 +4104,7 @@ fn detect_turns_and_joint_bits_inner<const BELOW_CUTOFF: bool, const SDR_FAST: b
                         ($q:expr) => {{
                             let shift = $q * 16;
                             let qm = ((shared_fall_cont >> shift) & 0xFFFF) as u16;
-                            if has_at_least_5_bits_u16(qm) {
+                            if qm.count_ones() >= DENSE.1 {
                                 let (gm, stm, jam, sjm) = apply_fall_cont_sdr_16(
                                     &mut act_q[$q],
                                     &oth_q[$q],
