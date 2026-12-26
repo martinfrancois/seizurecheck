@@ -2172,6 +2172,35 @@ future work does not repeat dead ends unless the listed assumptions change.
     past physical cores) and keep teardown synchronous unless `Analyzer::finish` drop itself exceeds
     `1 s`.
 
+* **Counting the marked pictures of the HTML report side by side (tried in
+  [#1053](https://github.com/martinfrancois/seizurecheck/issues/1053), not kept).**
+  * *Tried:* The second count of [ADR 0511](adr/0511-the-report-marks-the-pixels-over-the-limit-from-a-second-count.md)
+    takes one stretch of frames after the other, with all rule sets in one analysis. One trial counted
+    up to three stretches at once, one gave each rule set an analysis of its own, one did both. Each
+    analysis got as many threads as the whole check.
+  * *Measured outcome:* Three passages of films with all six rule sets on 16 reserved threads, the
+    median of two runs that took turns. The JSON and HTML reports were the same.
+
+    | Whole run | 1080p, 824 frames, failures far apart | 1080p, 812 frames, failures close together | 1280 x 534, 227 frames, one stretch |
+    | --- | ---: | ---: | ---: |
+    | As it is | 6.57 s, 60 core-s | 11.50 s, 111 core-s | 4.18 s, 37 core-s |
+    | Stretches at once | 5.74 s, 62 core-s | 11.38 s, 120 core-s | 4.13 s, 38 core-s |
+    | Rule sets at once | 6.43 s, 63 core-s | 12.54 s, 143 core-s | 4.58 s, 49 core-s |
+    | Both | 5.71 s, 64 core-s | 12.01 s, 144 core-s | 4.42 s, 49 core-s |
+
+    The second count itself takes 2.0 to 4.7 s of these runs. It is limited to three failures of each
+    rule set, so its cost doesn't grow with the length of the video. No whole film was measured.
+    Stretches at once gained 0.83 s on one passage and at most 0.12 s on the others. They held at most
+    2% more memory.
+  * *Root cause:* Stretches that overlap are joined, so failures that lie close together leave one
+    long stretch that takes most of the time. Within it WCAG 2.3.1 alone takes as long as all rule
+    sets together, and the others repeat work that one analysis shares.
+  * *Why not kept:* Only a short check whose failures lie far apart ends sooner. For that, each
+    stretch would start its own threads and decoder, the memory estimate would have to cover up to
+    three of them, and one that couldn't start would have to be counted again alone.
+  * *Revisit criteria:* If the second count can read several frames in one batch as the first one
+    does, or can start while the first one still runs.
+
 ### Y'CbCr conversion and photometry
 
 * **Fused Y'CbCr 4:2:0 to RGB, change/single-channel masks, and dual photometry kernels.**
