@@ -1832,6 +1832,81 @@ Ordinary clips take the same time as before. These are clips of the
 | `tears-of-steel-credits-crawl.mov` | 21.5 s | 21.4 s |
 | `tears-of-steel-dark-interior.mov` | 5.6 s | 5.6 s |
 
+### Red flicker without the needless proof
+
+Where red flickers over a large part of the picture, the parallel pass took much longer than the single
+one ([issue 1071](https://github.com/martinfrancois/seizurecheck/issues/1071)). One cause was the quick
+proof of the red check. At 1920 by 1080 it took 0.3 to 1.4 s of processor time for a frame, and the exact
+measurement that it is meant to spare 0.03 to 0.13 s. On such flicker the proof clears nothing, and the
+exact measurement follows anyway. The proof is now left out where it reads at least a quarter as many
+frames as the exact measurement
+([ADR 0609](adr/0609-the-red-check-leaves-out-a-proof-that-can-spare-little.md)).
+
+The clips below have 1920 by 1080 pixels. Those named film are 720 frames of *Tears of Steel* at 24 frames
+per second, scaled up, from second 60 on, unless the line says otherwise. The others are drawn, at 30
+frames per second. All six rule sets, JSON and HTML report, on hosted runners. Processor time is user and
+system time together. The programs ran in turn on the same runner, two rounds each with 4 threads and
+three with 24, and the times are means. The lines on the upper 24% and on no red flicker have two rounds
+with 24 threads as well. The runners differ in speed, so only the times before and after in one cell
+compare. They have 4 processors, so 24 threads share those: the elapsed time there is not that of a machine
+with 24. The instructions were counted with 24 threads by Cachegrind, which runs one thread at a time.
+Before is fca747eb. Figures of 2026-12-26:
+
+| Clip | 4 threads, 14 GB: processor time | Elapsed time | 24 threads, 40 GB: processor time | Elapsed time | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| black and red in turn, 45 frames | 144.5 to 107.8 s (-25%) | 40.3 to 31.1 s (-23%) | 90.4 to 65.7 s (-27%) | 24.9 to 18.5 s (-26%) | 1077 to 766 billion (-29%) |
+| the upper 26% grey and red in turn, 90 frames | 158.1 to 77.5 s (-51%) | 46.9 to 26.2 s (-44%) | 100.1 to 50.9 s (-49%) | 27.2 to 14.7 s (-46%) | 1060 to 480 billion (-55%) |
+| two frames grey, two red, 90 frames | 222.0 to 151.7 s (-32%) | 60.3 to 42.2 s (-30%) | 137.8 to 91.3 s (-34%) | 37.2 to 25.3 s (-32%) | 1457 to 909 billion (-38%) |
+| the upper 24% grey and red in turn, 90 frames | 14.4 to 14.5 s (+1%) | 4.5 to 4.6 s (+2%) | 15.5 to 15.6 s (0%) | 4.6 to 4.8 s (+4%) | not counted |
+| film, no red flicker | 72.8 to 73.0 s (0%) | 20.2 to 20.7 s (+3%) | 77.1 to 77.3 s (0%) | 20.5 to 20.6 s (0%) | not counted |
+| film, red flicker in the first second | 201.3 to 100.1 s (-50%) | 54.1 to 28.8 s (-47%) | 95.2 to 66.2 s (-30%) | 26.1 to 18.7 s (-28%) | 799 to 473 billion (-41%) |
+| film, red flicker after 5 seconds | 149.6 to 116.2 s (-22%) | 41.0 to 32.7 s (-20%) | 108.0 to 89.4 s (-17%) | 29.3 to 24.5 s (-16%) | 890 to 680 billion (-24%) |
+| film, red flicker in the last second | 157.5 to 157.4 s (0%) | 43.7 to 43.8 s (0%) | 113.3 to 113.6 s (0%) | 31.0 to 31.1 s (0%) | not counted |
+
+The two lines without strong red flicker never reach the proof, and the change costs them nothing. With
+the flicker in the last second the proof stays, because it reads 40 frames and the exact measurement 720.
+[Issue 1104](https://github.com/martinfrancois/seizurecheck/issues/1104) is about that case.
+
+The drawn clips still take longer in the parallel pass than in the single one, `--memory 3300MB`. That one
+took 46.9, 31.6 and 59.6 s of processor time on the first three clips, so the parallel pass with 4 threads
+still needs 2.3 to 2.5 times as much. Another run compared 45 frames of black and red in turn at two frame
+rates, with three rounds on 4 and on 24 threads. At 24 frames per second the parallel pass needs 0.81 to
+0.82 times as much as the single one, down from 1.6 to 1.8 times. At 30 it needs 2.1 times as much, down from
+2.8 to 2.9 times.
+[Issue 1084](https://github.com/martinfrancois/seizurecheck/issues/1084) and
+[issue 1106](https://github.com/martinfrancois/seizurecheck/issues/1106) are about the rest at 30.
+
+**Where the proof would have cleared the red**, leaving it out can cost time. In the next clips the upper
+40% of the picture switch every two frames between saturated red and a pink close to it in colour. The cheap
+checks can't clear that, and the proof can. It cleared all of it, apart from the red flicker in the third
+clip:
+
+| Clip | 4 threads, 14 GB: processor time | Elapsed time | 24 threads, 40 GB: processor time | Elapsed time | Instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| film, in the first second | 65.5 to 65.7 s (0%) | 18.6 to 18.6 s (0%) | 72.8 to 74.9 s (+3%) | 19.9 to 20.5 s (+3%) | not counted |
+| film, for a second after 5 seconds | 71.6 to 73.5 s (+3%) | 20.0 to 20.3 s (+2%) | 80.1 to 85.1 s (+6%) | 21.6 to 22.9 s (+6%) | 398 to 432 billion (+9%) |
+| film, red flicker in the first second and this for 2 seconds after 15 seconds | 129.9 to 89.8 s (-31%) | 35.0 to 25.0 s (-28%) | 132.0 to 92.5 s (-30%) | 35.7 to 25.4 s (-29%) | 828 to 523 billion (-37%) |
+| film, in the last 2 seconds | 73.5 to 73.6 s (0%) | 20.2 to 20.2 s (0%) | 80.5 to 80.8 s (0%) | 21.8 to 21.9 s (0%) | not counted |
+| film, all through 120 frames | 30.1 to 25.5 s (-15%) | 8.8 to 7.4 s (-16%) | 25.7 to 28.9 s (+12%) | 7.3 to 8.2 s (+11%) | 137 to 164 billion (+20%) |
+
+The largest loss is 12% of the time and 20% of the instructions, with 24 threads and this red in every
+frame. With 4 threads the same clip gains 15%. Strong red flicker, which the proof can't clear, gains 17 to
+49% with 24 threads and 22 to 51% with 4, unless it comes near the end.
+
+With 4 threads and 5 GB, where the small parallel pass runs, the processor time of every clip in both
+tables changed by the same amount as with 14 GB, within two percentage points.
+
+The largest amount of memory in use didn't grow on the clips of the first table beyond the spread of the
+rounds. In the second table it grew by 2.2 to 2.4%, or 47 to 76 MiB, with 24 threads on the first, second and
+last clip. The exact measurement keeps at least 28 bytes for each pixel, 55 MiB here, and on these clips it
+didn't run before. Those are means of the five rounds on two runners. With 4 threads and 14 GB the use jumps
+by about 120 MiB from round to round, also in the program before the change. Six more rounds on the first clip
+gave a mean of 2369 MiB before and 2377 MiB after.
+
+*Tears of Steel* at 1280 by 720 and 38 more public clips and pictures gave the same JSON and HTML reports
+before and after, on 4 and on 24 threads. Where a clip takes 5 s or more, its processor time differed by
+at most 3%, in both directions. None of them reaches the quick proof.
+
 ### At 120 frames per second
 
 [Issue 587](https://github.com/martinfrancois/seizurecheck/issues/587) asked what an analysis at
