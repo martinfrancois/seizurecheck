@@ -476,6 +476,9 @@ pub(super) struct Ledger {
     presence: Vec<u16>,
     retry: bool,
     exact: bool,
+    /// How many frames the detailed pass read from the latest frames in memory. A frame that it reads
+    /// again with a longer history counts again.
+    read_from_memory: u64,
     recent: VecDeque<(u32, Arc<Restart>)>,
     /// Sampled frames awaiting the next unsampled checkpoint for `UncountedPattern` exactness.
     pub(super) sampled_pending: VecDeque<PendingSampled>,
@@ -498,6 +501,11 @@ pub(super) struct Ledger {
 }
 
 impl Ledger {
+    /// How many frames the detailed pass read from the latest frames in memory.
+    pub(super) fn read_from_memory(&self) -> u64 {
+        self.read_from_memory
+    }
+
     pub(super) fn detailed_run(&self) -> bool {
         self.pending.is_none()
             && self.backlog.len() >= 3
@@ -845,6 +853,7 @@ impl Analyzer {
             presence: Vec::new(),
             retry: false,
             exact: true,
+            read_from_memory: 0,
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
@@ -1406,6 +1415,9 @@ impl Analyzer {
                         break;
                     }
                     Some(consumed) if consumed > 0 => {
+                        if let Some(ledger) = self.ledger.as_mut() {
+                            ledger.read_from_memory += u64::from(consumed);
+                        }
                         for (frame_idx, pic) in
                             self.drain_ledger_capturing(pictures, oldest, frames)
                         {
@@ -1419,6 +1431,9 @@ impl Analyzer {
                     Some(_) => {
                         let offset = (n - oldest) as usize;
                         self.replay(n, &pictures[offset]);
+                        if let Some(ledger) = self.ledger.as_mut() {
+                            ledger.read_from_memory += 1;
+                        }
                         if self.ledger.as_ref().is_some_and(|l| l.failed || l.retry) {
                             break;
                         }
@@ -2922,6 +2937,7 @@ fn read_window_parts(
                 }
                 Some(consumed) if consumed > 0 => {
                     replayed_any = true;
+                    ledger.read_from_memory += u64::from(consumed);
                     replayed_count += consumed as usize;
                     n += consumed;
                     if ledger.failed || ledger.retry {
@@ -2951,6 +2967,7 @@ fn read_window_parts(
                         ledger.run = None;
                     }
                     replayed_any = true;
+                    ledger.read_from_memory += 1;
                     replayed_count += 1;
                     n += 1;
                     if ledger.failed || ledger.retry {
@@ -3038,6 +3055,8 @@ struct WindowOut {
     snap_frames: u32,
     presence_updates: Vec<(u32, usize, bool)>,
     replayed: Vec<(u32, Replayed)>,
+    /// How many frames the job read for [`Ledger::read_from_memory`].
+    read_from_memory: u64,
     failed: bool,
     stretch: Option<StretchOut>,
 }
@@ -3260,6 +3279,7 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
     }
 
     let mut replayed_out: Vec<(u32, Replayed)> = Vec::new();
+    let mut read_from_memory = 0;
     let mut failed = false;
     let mut stretch_out = None;
 
@@ -3401,6 +3421,7 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
                     if let Ok(consumed) = batch_res {
                         let consumed_u32 = u32::try_from(consumed).unwrap_or(0);
                         run.expected += consumed_u32;
+                        read_from_memory += u64::from(consumed_u32);
                         n += consumed_u32;
                         if retry {
                             job.run = None;
@@ -3439,6 +3460,7 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
                     failed = true;
                     job.run = None;
                 }
+                read_from_memory += 1;
                 n += 1;
                 if failed || retry {
                     break;
@@ -3479,6 +3501,7 @@ fn run_window_job(mut job: WindowJob, cancel: &AtomicBool) -> WindowOut {
         snap_frames: job.snap_frames,
         presence_updates: job.presence.updates,
         replayed: replayed_out,
+        read_from_memory,
         failed,
         stretch: stretch_out,
     }
@@ -3587,10 +3610,12 @@ impl Analyzer {
             snap_frames,
             presence_updates,
             replayed,
+            read_from_memory,
             failed,
             stretch,
         } = out;
         if let Some(ledger) = self.ledger.as_deref_mut() {
+            ledger.read_from_memory += read_from_memory;
             ledger.phase = phase;
             ledger.run = run;
             ledger.failed |= failed;
@@ -8684,6 +8709,7 @@ mod tests {
             presence: Vec::new(),
             retry: false,
             exact: false,
+            read_from_memory: 0,
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,
@@ -10007,6 +10033,7 @@ mod tests {
             presence: Vec::new(),
             retry: false,
             exact: false,
+            read_from_memory: 0,
             recent: VecDeque::new(),
             sampled_pending: VecDeque::new(),
             last_unverified_mask: 0,

@@ -1183,6 +1183,8 @@ Releases, with the steps in [Releasing](releasing.md):
   release-please opens the release pull request and starts the release build
 - [ADR 0497](adr/0497-the-release-check-sees-the-shared-pattern-scan-run.md): the release check runs
   two clips on four threads and fails when the scan that serves two rule sets at once did not run
+- [ADR 0501](adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md): a check runs
+  the command on 12 threads and fails when it doesn't read patterns from the frames in memory
 - [ADR 0510](adr/0510-check-only-private-broadcasts-locally-for-a-release.md): check only private
   broadcasts locally for a release
 - [ADR 0541](adr/0541-a-published-release-and-its-tag-never-change.md): a published release and its

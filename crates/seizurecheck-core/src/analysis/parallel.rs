@@ -659,6 +659,20 @@ impl ParallelAnalyzer {
         }
     }
 
+    /// How many frames were read a second time for the detailed pattern reading from the latest
+    /// frames in memory, not from the file. A frame read again with a longer history counts again.
+    /// The results never depend on it. Why anyone counts:
+    /// `docs/adr/0501-a-check-runs-the-command-on-more-threads-than-the-runner-has.md`.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn frames_read_from_memory(&self) -> u64 {
+        self.analyzers
+            .iter()
+            .filter_map(|analyzer| analyzer.ledger.as_ref())
+            .map(|ledger| ledger.read_from_memory())
+            .sum()
+    }
+
     /// Byte budget for keeping recent decoded frames in memory for zero-seek pattern replay.
     #[must_use]
     pub fn recent_budget(&self) -> usize {
