@@ -50,8 +50,7 @@ terminal_size = { version = "=0.4.4", default-features = false }
 # The allocator of the Linux programs of a release, which are built for musl. Huge pages are off:
 # they cost more time than they save here. See docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md
 [target.'cfg(target_env = "musl")'.dependencies]
-libmimalloc-sys = { version = "=0.1.49", default-features = false, features = ["extended", "no_thp"] }
-mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
+mimalloc = { path = "../../gate/mimalloc-3.6.1/contrib/rust", default-features = false, features = ["no_thp"] }
 
 [dev-dependencies]
 # Reads the still frames out of the HTML report.
