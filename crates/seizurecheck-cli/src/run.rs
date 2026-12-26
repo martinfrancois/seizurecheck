@@ -326,7 +326,8 @@ const SMALL_PASS_FRAMES: usize = 4;
 /// The frames that can wait for their pattern bounds in the small parallel pass.
 const SMALL_PASS_PATTERN_QUEUE: usize = 8;
 
-/// The threads that hold patterns against bounds in the small parallel pass.
+/// The threads that hold patterns against bounds in the small parallel pass. More help while the
+/// analysis has to wait for them.
 const SMALL_PASS_PATTERN_WORKERS: usize = 2;
 
 /// The bytes per pixel the small parallel pass may hold above the second estimate.
@@ -4321,6 +4322,9 @@ mod tests {
         assert_eq!(analyzer.uses_bounds_pass(), expect.bounds, "{label}");
         assert_eq!(frames_ahead, expect.ahead, "{label}");
         assert_eq!(analyzer.queue_capacity(), expect.qcap, "{label}");
+        let small = expect.qcap == super::SMALL_PASS_FRAMES;
+        assert_eq!(analyzer.batch_frames(), small.then_some(4), "{label}");
+        assert_eq!(analyzer.pattern_queue() == 8, small, "{label}");
         assert!(analyzer.pattern_workers() >= expect.min_workers, "{label}");
         if let Some(exact) = expect.exact_workers {
             assert_eq!(analyzer.pattern_workers(), exact, "{label}");

@@ -19,9 +19,9 @@ rule sets at 1920 by 1080 for 12.0 GB of available memory on four threads and 16
 with 8 GB never gets it, and one with 16 GB often doesn't
 ([issue 1063](https://github.com/martinfrancois/seizurecheck/issues/1063)).
 
-Most of that memory holds frames that wait: up to 20 in one batch, 16 before the analysis, 8 behind the
-decoder and 48 whose patterns are still held against bounds. How can a computer with less memory analyse
-faster?
+A large part of that memory is for frames held at the same time: up to 20 in one batch, 16 before the
+analysis, 8 behind the decoder and 48 whose patterns are still held against bounds. How can a computer with
+less memory analyse faster?
 
 ## Decision Drivers
 
@@ -42,10 +42,11 @@ Chosen option: "A second, small parallel pass with few frames at once", because 
 memory than one pass and is 3 to 10 times faster on ordinary video with patterns to measure.
 
 It analyses at most 4 frames together, lets 4 wait for the analysis, decodes 4 ahead and lets 8 wait for
-their pattern bounds on 2 threads. It keeps no recent frames and no pictures for the HTML report in
-memory. It starts from the second estimate and 145 bytes per pixel, with the pictures of the decoder
-threads as in [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full
-parallel pass starts where it did. Under all six rule sets at up to 60 frames per second:
+their pattern bounds on 2 threads, and on more only while the analysis waits for them. It keeps no recent
+frames and no pictures for the HTML report in memory. It starts from the second estimate and 145 bytes per
+pixel, with the pictures of the decoder threads as in [ADR
+0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full parallel pass starts
+where it did. Under all six rule sets at up to 60 frames per second:
 
 | Picture | Second estimate | Small parallel pass from | Full one on 4 threads from |
 | --- | ---: | ---: | ---: |
@@ -53,9 +54,9 @@ parallel pass starts where it did. Under all six rule sets at up to 60 frames pe
 | 1920 by 1080 | 3.23 GB | 3.53 GB | 12.03 GB |
 | 3840 by 2160 | 12.44 GB | 13.64 GB | 47.17 GB |
 
-The 145 follow the rule of ADR 0576: the highest peak of the small pass, 10% higher, lies at most 143
-bytes per pixel above the second estimate and the result is rounded up to 5. That was ISO 9241-391 alone
-on 24 threads.
+The 145 follow the rule of ADR 0576: the highest peak of the small pass, 10% higher, lies at most 144
+bytes per pixel above the second estimate, and the result is rounded up to 5. All six rule sets on 12
+threads and ISO 9241-391 alone on 24 come that close.
 
 The small pass needs what the parallel pass needs: four threads, the whole file, progressive SDR or sRGB
 pictures and a rule set that measures patterns. WCAG 2.3.1 and the Trace proposal measure none, and
@@ -66,14 +67,17 @@ after the other. On more than 7 threads, where stretches are read side by side, 
 
 ### Consequences
 
-* Good, because at 1920 by 1080 a computer with 8 GB analyses ordinary video 3 to 10 times faster
-  under all six rule sets, and takes at most 0.7 GB more for it.
-* Good, because the results stay the same: every report was equal in each run below.
+* Good, because at 1920 by 1080 a computer with 8 GB analyses ordinary video 3 to 9 times faster
+  under all six rule sets, and holds at most 0.7 GB more. A real video that flashes a lot held 1.3 GB
+  more and took half the time.
+* Good, because the results stay the same: every JSON report and exit code was equal in each run below.
 * Bad, because one clip that was drawn for a test gets about twice as slow: red that flickers over the
   whole frame at 30 frames per second takes 33 seconds in place of 15 on four threads. The full parallel
   pass takes as long, so this isn't new, but it now also happens with less memory.
   [Issue 1071](https://github.com/martinfrancois/seizurecheck/issues/1071) has it.
 * Bad, because there are three ways through a file, and a change of the analysis has to keep them equal.
+* Neutral, because on 8 and more threads up to 64 decoded frames wait for the detailed replay, as in the
+  full pass. The peaks below count them.
 * Neutral, because the estimates, the refusal and the warning stay as they were.
 
 ### Confirmation

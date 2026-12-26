@@ -3734,10 +3734,12 @@ mod tests {
     fn a_batch_holds_no_more_frames_than_the_options_allow() {
         let frames = clean_panning_yuv8_frames(30, 128, 64);
         let format = *frames[0].format();
-        for (rule_sets, most) in [
-            (&RULE_SETS[..], 4),
-            (&[OFCOM_ANNEX_1][..], 4),
-            (&RULE_SETS[..], 0),
+        // A queue shorter than a batch and a number below the smallest one are allowed too.
+        for (rule_sets, most, queue) in [
+            (&RULE_SETS[..], 4, 8),
+            (&[OFCOM_ANNEX_1][..], 4, 8),
+            (&RULE_SETS[..], 4, 1),
+            (&RULE_SETS[..], 0, 0),
         ] {
             let mut plain = Analyzer::new(rule_sets, ViewingCondition::Default, format)
                 .expect("an analysis one frame at a time");
@@ -3748,7 +3750,7 @@ mod tests {
                 threads: NonZeroUsize::new(4).expect("4 threads"),
                 pattern_bounds: true,
                 queue_capacity: 64,
-                pattern_queue: Some(most * 2),
+                pattern_queue: Some(queue),
                 batch_frames: Some(most),
                 ..ParallelOptions::default()
             };
@@ -3759,6 +3761,7 @@ mod tests {
                 options,
             )
             .expect("an analysis in batches");
+            assert_eq!(parallel.pattern_queue(), queue.max(1));
             parallel
                 .feed(|offer| {
                     for (i, frame) in frames.iter().enumerate() {

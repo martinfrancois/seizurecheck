@@ -13,7 +13,7 @@ use seizurecheck_core::analysis::{
     Analysis, Analyzer, AnalyzerOptions, ParallelAnalyzer, ParallelOptions, RuleSetResult, Verdict,
 };
 use seizurecheck_core::frame::{Frame, Timestamp};
-use seizurecheck_core::rule_set::{RULE_SETS, RuleSet};
+use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 
 /// What the comparison of one clip found.
@@ -76,6 +76,14 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
             let alone = caught(|| as_the_command(&[*rule_set], frames));
             check(
                 "alone, as the command",
+                alone,
+                std::slice::from_ref(reference),
+            );
+        }
+        if [RuleSetId::OfcomAnnex1, RuleSetId::Iso9241_391].contains(&rule_set.id) {
+            let alone = caught(|| as_the_command_with_less_memory(&[*rule_set], frames));
+            check(
+                "alone, as the command with less memory",
                 alone,
                 std::slice::from_ref(reference),
             );

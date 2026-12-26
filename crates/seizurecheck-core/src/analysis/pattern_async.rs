@@ -1178,6 +1178,10 @@ impl AsyncPatternBounds {
         self.max_in_flight = frames;
     }
 
+    pub(super) fn max_in_flight(&self) -> usize {
+        self.max_in_flight
+    }
+
     /// Whether the number of in-flight frames has reached the backpressure cap.
     pub(super) fn is_full(&self) -> bool {
         self.in_flight >= self.max_in_flight

@@ -556,6 +556,13 @@ impl Analyzer {
             .map_or(0, AsyncPatternBounds::max_concurrent)
     }
 
+    /// How many frames can wait for their pattern bounds (`0` when inactive).
+    pub(super) fn pattern_queue(&self) -> usize {
+        self.async_pattern
+            .as_ref()
+            .map_or(0, AsyncPatternBounds::max_in_flight)
+    }
+
     /// The counts of the scans that served two rule sets at once, until the buffers of the first
     /// pass are released.
     pub(super) fn shared_pattern_scans(&self) -> SharedPatternScans {
