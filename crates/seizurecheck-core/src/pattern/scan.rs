@@ -15691,7 +15691,7 @@ pub(crate) mod tests {
 
         // Tiles are left out as long as the dropped pixels stay within the limit, also when all
         // fine pixels together are more. One dropped pixel over it needs them all.
-        assert!(map_f > 0 && drop_f.two_directional > 0);
+        assert!(map_f > 0 && drop_f.either > 0);
         for (limit, expect_pruned) in [
             (exact_total_fine + 50, true),
             (exact_total_fine, true),
@@ -15837,13 +15837,13 @@ pub(crate) mod tests {
             for y in top..bottom.min(height) {
                 for x in left..right.min(width) {
                     let on = match kind {
-                        0 => x / half % 2 == 0,
-                        1 => y / half % 2 == 0,
-                        2 => (x + y) / half % 2 == 0,
-                        3 => (x + height - y) / half % 2 == 0,
-                        4 => (x / half + y / half) % 2 == 0,
-                        5 => (y % 5 == 0) && x / half % 2 == 0,
-                        6 => (x % 7 == 0) && y / half % 2 == 0,
+                        0 => (x / half).is_multiple_of(2),
+                        1 => (y / half).is_multiple_of(2),
+                        2 => ((x + y) / half).is_multiple_of(2),
+                        3 => ((x + height - y) / half).is_multiple_of(2),
+                        4 => (x / half + y / half).is_multiple_of(2),
+                        5 => y.is_multiple_of(5) && (x / half).is_multiple_of(2),
+                        6 => x.is_multiple_of(7) && (y / half).is_multiple_of(2),
                         _ => next(2) == 0,
                     };
                     plane[y * width + x] = if on { light } else { dark };
@@ -15857,6 +15857,10 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "compares both stages of one frame at several limits, and counts the cases it met"
+    )]
     fn weak_chains_left_out_change_no_map_and_no_count_that_is_read() {
         use crate::pattern::frame_map::{self, MapRule, Tiles};
         use crate::pattern::{Band, Dropped};
@@ -15879,7 +15883,7 @@ pub(crate) mod tests {
             );
             let tiles = Tiles::new(band.tile, width, height);
             let plane = random_patches(seed, width, height);
-            let thresholds = if seed % 2 == 0 {
+            let thresholds = if seed.is_multiple_of(2) {
                 thresholds
             } else {
                 [thresholds[1], thresholds[0]]
