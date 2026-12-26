@@ -1,8 +1,9 @@
 //! What the header of an MXF file says about its pictures: whether the samples are Y'CbCr or
 //! R'G'B', the range of R'G'B', and whether each field is a picture of its own, none of which FFmpeg
-//! takes over for JPEG 2000. Why:
-//! `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md` and
-//! `docs/adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md`.
+//! takes over for JPEG 2000. It also says how many pictures there are in a second. Why:
+//! `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md`,
+//! `docs/adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md` and
+//! `docs/adr/0628-the-descriptor-of-an-mxf-track-states-its-frame-rate-where-ffmpeg-gives-none.md`.
 //!
 //! The header metadata is a run of sets, one MXF item each. A picture essence descriptor is a set
 //! whose items each have a tag of 2 bytes and a length of 2 bytes (SMPTE ST 377-1, 9.3 and Annex
@@ -14,6 +15,7 @@ use seizurecheck_core::colour::Range;
 
 use super::{BerLength, KEY_LENGTH, KEY_START, PARTITION, ber_length, header_partition};
 use crate::file_bytes::bytes_at;
+use crate::info::Rational;
 
 /// What the picture descriptors say.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +25,9 @@ pub(crate) struct Described {
     pub(crate) samples: Option<Samples>,
     /// Whether one says that each field is a picture of its own.
     pub(crate) fields_apart: bool,
+    /// The stored pictures in a second, each a field or a frame. `None` when a descriptor states none,
+    /// two differ or the header says that it is not final.
+    pub(crate) rate: Option<Rational>,
 }
 
 /// What the samples of a picture track are.
@@ -50,6 +55,9 @@ const CDCI: u8 = 0x28;
 const RGBA: u8 = 0x29;
 const MPEG_VIDEO: u8 = 0x51;
 
+/// The sample rate, which for pictures is the number of stored fields or frames in a second (SMPTE ST
+/// 377-1:2019, G.2.2).
+const SAMPLE_RATE: u16 = 0x3001;
 /// The label of the way the pictures are put into the file.
 const ESSENCE_CONTAINER: u16 = 0x3004;
 /// Its first bytes for JPEG 2000 (SMPTE ST 422), but for the version of the register in byte 7. Byte
@@ -98,13 +106,16 @@ pub(crate) fn described<R: Read + Seek>(
                 RGBA => rgb(&set),
                 _ => None,
             };
+            let rate = rate(&set);
             let before = described.unwrap_or(Described {
                 samples,
                 fields_apart: false,
+                rate,
             });
             described = Some(Described {
                 samples: samples.filter(|_| before.samples == samples && closed == Some(true)),
                 fields_apart: before.fields_apart || fields_apart(&set),
+                rate: rate.filter(|_| before.rate == rate && closed == Some(true)),
             });
         }
         at = item.data + item.size;
@@ -184,6 +195,16 @@ fn value(mut set: &[u8], wanted: u16) -> Option<&[u8]> {
 /// The number of 4 bytes with this tag.
 fn number(set: &[u8], tag: u16) -> Option<u32> {
     Some(u32::from_be_bytes(value(set, tag)?.try_into().ok()?))
+}
+
+/// The sample rate a descriptor states, a fraction of two signed numbers.
+fn rate(set: &[u8]) -> Option<Rational> {
+    let (numerator, denominator) = value(set, SAMPLE_RATE)?.split_first_chunk()?;
+    let denominator = denominator.try_into().ok()?;
+    Rational::new((
+        i32::from_be_bytes(*numerator),
+        i32::from_be_bytes(denominator),
+    ))
 }
 
 /// What an RGBA descriptor says, `None` where its pixel layout names other components than R, G
@@ -435,6 +456,48 @@ mod tests {
         // A whole frame, fields apart, one field, mixed fields, a segmented frame.
         for (layout, expected) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
             assert_eq!(apart(&[(FRAME_LAYOUT, &[layout])]), expected, "{layout}");
+        }
+    }
+
+    #[test]
+    fn the_descriptors_state_the_frame_rate_only_where_they_agree() {
+        let rate = |numerator: i32, denominator: i32| {
+            let mut bytes = numerator.to_be_bytes().to_vec();
+            bytes.extend(denominator.to_be_bytes());
+            bytes
+        };
+        let at = |bytes: &[u8]| descriptor(CDCI, &[(0x3203, &[0; 4]), (SAMPLE_RATE, bytes)]);
+        let read = |parts: &[Vec<u8>]| read_all(parts).unwrap().rate;
+        let ntsc = Rational {
+            numerator: 30_000,
+            denominator: 1001,
+        };
+        let stated = at(&rate(30_000, 1001));
+        let mut open = pack(2);
+        open[14] = 1;
+        assert_eq!(read(&[pack(2), stated.clone()]), Some(ntsc));
+        assert_eq!(read(&[pack(2), stated.clone(), stated.clone()]), Some(ntsc));
+        for (why, parts) in [
+            ("none is stated", vec![pack(2), cdci()]),
+            (
+                "the second states none",
+                vec![pack(2), stated.clone(), cdci()],
+            ),
+            (
+                "the first states none",
+                vec![pack(2), cdci(), stated.clone()],
+            ),
+            (
+                "they differ",
+                vec![pack(2), stated.clone(), at(&rate(25, 1))],
+            ),
+            ("the header is not final", vec![open, stated]),
+            ("it is 0", vec![pack(2), at(&rate(0, 1))]),
+            ("it divides by 0", vec![pack(2), at(&rate(25, 0))]),
+            ("it is negative", vec![pack(2), at(&rate(-25, 1))]),
+            ("it is short", vec![pack(2), at(&rate(25, 1)[..7])]),
+        ] {
+            assert_eq!(read(&parts), None, "{why}");
         }
     }
 

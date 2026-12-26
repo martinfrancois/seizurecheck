@@ -995,7 +995,7 @@ The model measures a file whose time for each picture and field order it can rea
 
 | File | Where each picture's time comes from |
 | --- | --- |
-| MPEG-2, H.264, ProRes or DNxHD in MXF | The edit rate of the track, one picture per edit unit |
+| MPEG-2, H.264, ProRes, DNxHD or Canopus HQ, HQA and HQX in MXF | The edit rate of the track, one picture per edit unit |
 | MPEG-2, H.264, ProRes, DNxHD, Motion JPEG, uncompressed Avid video or Canopus HQ, HQA and HQX in MOV or MP4 | The sample table of the track, every picture of one duration |
 | MPEG-2 in an MPEG transport stream | A timestamp on every frame, matching the sequence's frame rate |
 | H.264 frame pictures in an MPEG transport stream | A timestamp on every picture, two ticks of the active sequence clock apart |
