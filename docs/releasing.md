@@ -178,6 +178,56 @@ Nothing needs a secret. The workflow's own token does every step. Build provenan
 need a public repository (or GitHub Enterprise Cloud). Opening the release pull request needs
 the repository setting "Allow GitHub Actions to create and approve pull requests".
 
+### After the release is published
+
+The same run then checks the release from its public addresses, with
+`.github/workflows/published-release.yml`. It checks that the addresses in the README lead to this release,
+downloads every file that `checksums.txt` lists, compares the checksums and verifies where each file was
+built. On Linux and macOS, x86-64 and ARM64, and on Windows it runs the published install script,
+compares `seizurecheck --version` with the tag and runs `seizurecheck --self-test`. For a release that is
+out already, without the look at the README's addresses:
+
+```sh
+gh workflow run published-release.yml -f tag=v<version>
+```
+
+| Found | Faults |
+| --- | --- |
+| Before, and holds the release back | A build, the smoke test or the self-test of an archive, the Windows ZIP, the checksums, the attestation or the upload fails |
+| Only after | A README address that gives another release, a file that is missing or damaged after the upload, an attestation that doesn't verify, a published install script that fails |
+
+Rerun the failed jobs once, as a download can fail by itself. If they fail again, read the log. A
+fault in the workflow gets a fix there, and then a run by hand. That run leaves out the README's
+addresses, so open those yourself. When only those addresses give another release and it is a newer
+one, nothing is wrong. When it is an older one, mark this release as the latest and rerun the failed
+job:
+
+```sh
+gh release edit v<version> --latest
+```
+
+For any other fault in the release:
+
+1. Give the "latest" mark back to the version before, so that the install scripts give that one:
+
+   ```sh
+   gh release edit v<version before> --latest
+   ```
+
+2. Let the Homebrew tap follow. It does so by itself only once a day:
+
+   ```sh
+   gh workflow run update.yml -R martinfrancois/homebrew-tap
+   ```
+
+3. Send nothing to WinGet, and withdraw a submission that is still open. If WinGet has the version
+   already, ask there for its removal.
+4. Fix the cause with a new version.
+
+A browser marks a download as coming from the Internet, and no runner shows what macOS and Windows then
+do at the first start. [Issue 640](https://github.com/martinfrancois/seizurecheck/issues/640) tracks
+that check.
+
 ### When the release build fails
 
 The draft release stays a draft and nobody sees it. Find the cause in the run's log:
