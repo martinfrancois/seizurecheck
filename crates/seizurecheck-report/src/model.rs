@@ -514,6 +514,8 @@ pub enum Scan {
     TopFieldFirst,
     /// Every frame is interlaced, its bottom field shown first.
     BottomFieldFirst,
+    /// Every frame is interlaced, and the file does not say which field is shown first.
+    Interlaced,
     /// The frames do not all state the same: progressive and interlaced material, or both
     /// field orders, in one stream.
     Mixed,
@@ -2948,9 +2950,11 @@ pub enum PresentationOrder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldOrderOrigin {
-    /// The decoder's retained per-picture flags.
+    /// The decoder's flags on each picture, or the order that each picture states in its header where the
+    /// decoder flags none.
     DecoderOutput,
-    /// The order in which the fields are coded, for a codec whose decoder flags none.
+    /// The order in which the fields are coded, for a codec whose decoder flags none and whose pictures state
+    /// none.
     CodedOrder,
 }
 

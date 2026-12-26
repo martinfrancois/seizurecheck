@@ -25,7 +25,8 @@ the size, the shape and the colours of the pictures may change within the video.
 Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): the model also admits Motion
 JPEG in AVI, MP4 and MOV, and takes the field coded first as the first in time. Narrowed by
 [ADR 0624](0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md): the same holds for
-uncompressed Avid video.
+uncompressed Avid video. Narrowed by [ADR 0626](0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md): for Canopus
+HQ, HQA and HQX the order comes from the pictures, because the decoder flags none.
 
 ## Context and Problem Statement
 

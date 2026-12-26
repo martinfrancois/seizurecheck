@@ -34,8 +34,8 @@ pub struct PresentationState {
     pub analysis_format: FrameFormat,
     /// The fixed field order used by the assumption.
     pub field_order: FieldOrder,
-    /// Whether the decoder reports no order, as for Motion JPEG and uncompressed Avid video, so that the one
-    /// above is the order in which the fields are coded.
+    /// Whether the decoder reports no order and the pictures state none, as for Motion JPEG and uncompressed Avid
+    /// video, so that the one above is the order in which the fields are coded.
     pub in_coded_order: bool,
     /// Independent source-picture interval provenance.
     pub interval_origin: IntervalOrigin,

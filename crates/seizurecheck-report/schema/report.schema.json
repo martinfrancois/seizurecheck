@@ -658,12 +658,12 @@
       "description": "Evidence behind each source picture's reported field order.",
       "oneOf": [
         {
-          "description": "The decoder's retained per-picture flags.",
+          "description": "The decoder's flags on each picture, or the order that each picture states in its header where the\ndecoder flags none.",
           "type": "string",
           "const": "decoder_output"
         },
         {
-          "description": "The order in which the fields are coded, for a codec whose decoder flags none.",
+          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures state\nnone.",
           "type": "string",
           "const": "coded_order"
         }
@@ -1709,6 +1709,11 @@
           "description": "Every frame is interlaced, its bottom field shown first.",
           "type": "string",
           "const": "bottom_field_first"
+        },
+        {
+          "description": "Every frame is interlaced, and the file does not say which field is shown first.",
+          "type": "string",
+          "const": "interlaced"
         },
         {
           "description": "The frames do not all state the same: progressive and interlaced material, or both\nfield orders, in one stream.",

@@ -346,7 +346,8 @@ _Avoid_: Scan alone, pair scan, double scan
 **Scan**:
 Whether a video's frames are progressive or interlaced, and for interlaced frames which field is
 shown first, as each decoded picture states it. A stream whose pictures state more than one is
-mixed. The report gives it with the frame count, the frame rate, the codec and the container.
+mixed. Where the pictures are interlaced and neither they nor the container state the order, the scan is
+interlaced without one. The report gives it with the frame count, the frame rate, the codec and the container.
 _Avoid_: Interlace mode, scan type
 
 **Start timecode**:

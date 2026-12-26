@@ -677,6 +677,81 @@ fn uncompressed_avid_video_of_whole_pictures_is_progressive() {
 }
 
 #[test]
+fn a_picture_that_says_it_holds_two_fields_is_interlaced() {
+    for (name, order, unstated) in [
+        ("aic-two-fields.mov", None, true),
+        (
+            "aic-two-fields-with-an-order.mov",
+            Some(FieldOrder::TopFieldFirst),
+            false,
+        ),
+        ("magicyuv-two-fields.avi", None, true),
+        ("speedhq-two-fields.avi", None, true),
+        (
+            "canopus-hq-field-strobe-tff.avi",
+            Some(FieldOrder::TopFieldFirst),
+            false,
+        ),
+        (
+            "canopus-hq-field-strobe-bff.mov",
+            Some(FieldOrder::BottomFieldFirst),
+            false,
+        ),
+    ] {
+        let mut video = open(name, &once());
+        for picture in std::iter::from_fn(|| video.next_picture()) {
+            let flags = picture.unwrap().flags;
+            assert!(flags.interlaced, "{name}");
+            assert!(
+                order.is_none_or(|order| order == flags.field_order()),
+                "{name}"
+            );
+        }
+        assert_eq!(video.notes().field_order_unstated, unstated, "{name}");
+        assert_eq!(video.notes().frames_with_other_field_order, 0, "{name}");
+    }
+}
+
+#[test]
+fn a_picture_that_says_it_is_whole_is_progressive() {
+    for name in [
+        "aic-of-whole-pictures.mov",
+        "canopus-hq-of-whole-pictures.avi",
+    ] {
+        let mut video = open(name, &once());
+        for picture in std::iter::from_fn(|| video.next_picture()) {
+            let order = picture.unwrap().flags.field_order();
+            assert_eq!(order, FieldOrder::Progressive, "{name}");
+        }
+        assert!(!video.notes().field_order_unstated, "{name}");
+    }
+}
+
+/// Its rows are light and dark in turn only where FFmpeg takes the picture for one of two fields.
+#[test]
+fn ffmpeg_reads_two_fields_from_the_same_flag_of_a_magicyuv_picture() {
+    use seizurecheck_core::frame::Pixels;
+
+    let frame = open("magicyuv-two-fields.avi", &once())
+        .next()
+        .unwrap()
+        .unwrap();
+    let Pixels::PlanarYCbCr8 { y, .. } = frame.pixels() else {
+        panic!("expected planes of 8 bits");
+    };
+    let rows: Vec<_> = y.chunks(16).map(<[u8]>::to_vec).collect();
+    assert_eq!(rows, [[235; 16], [16; 16]].repeat(8));
+}
+
+/// The top rows of both files are light, and the bottom rows dark.
+#[test]
+fn the_fields_of_canopus_video_are_shown_in_the_order_its_pictures_state() {
+    let (light, dark) = ([208, 128, 128], [48, 128, 128]);
+    assert_field_colours("canopus-hq-field-strobe-tff.avi", 50, [light, dark]);
+    assert_field_colours("canopus-hq-field-strobe-bff.mov", 50, [dark, light]);
+}
+
+#[test]
 fn each_field_of_the_gamma_files_is_one_exact_grey() {
     for (file, dark) in [
         ("h264-field-gamma-4.mp4", 232),
@@ -883,7 +958,7 @@ fn the_field_model_names_the_condition_a_container_file_does_not_show() {
             "mpeg4-field-patch-tff.mov",
             25,
             FieldCondition::ReadFormat,
-            "Motion JPEG and uncompressed Avid video in AVI, MP4 and MOV files",
+            "Motion JPEG, uncompressed Avid video and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files",
         ),
         (
             "prores-field-patch-two-durations.mov",

@@ -5167,6 +5167,97 @@ avui_boxes avui-of-whole-pictures.mov \
   '\0\0\0\012fiel\001\0\0\0\0\030APRGAPRG0001\0\0\0\001\0\0\0\0'
 avui_boxes avui-field-colours-bff.mov '\0\0\0\012fiel\002\006'
 
+# Video whose pictures say that they hold two fields, in codecs whose decoders do not mark the frame.
+# Prints escapes for printf's %b of the bytes that the bits $1 fill, with bits of 0 at the end.
+bytes_of_bits() {
+  local bits=$1 escapes='' at
+  for ((at = 0; at < ${#1}; at += 8)); do
+    bits="${1:at:8}0000000"
+    escapes+=$(printf '\\0%03o' $((2#${bits:0:8})))
+  done
+  printf '%s' "$escapes"
+}
+# Prints a number as escapes for printf's %b, the most significant of its $2 bytes first.
+big_endian() {
+  local escapes='' byte
+  for ((byte = $2 - 1; byte >= 0; byte--)); do
+    escapes+=$(printf '\\0%03o' $(($1 >> 8 * byte & 255)))
+  done
+  printf '%s' "$escapes"
+}
+# Prints $2 copies of $1.
+copies() {
+  local printed='' number
+  for ((number = 0; number < $2; number++)); do printed+=$1; done
+  printf '%s' "$printed"
+}
+
+# FFmpeg's SpeedHQ encoder writes whole pictures. Behind the byte of the quality and the 3 bytes with the place
+# of the second field stand the four parts of the picture. A picture of two fields holds two such pictures of
+# half the height, and the place of the second one. The encoder leaves a part out below 64 rows.
+for level in 235 16; do
+  ff -f lavfi -i "color=s=64x64:r=25" -frames:v 1 -an -threads 1 -flags:v +bitexact \
+    -vf "format=yuv422p,geq=lum=$level:cb=128:cr=128" -c:v speedhq -qscale:v 2 -f rawvideo "$scratch/speedhq-$level"
+done
+{
+  head -c 1 "$scratch/speedhq-235"
+  printf '%b' "$(little_endian "$(stat -c %s "$scratch/speedhq-235")" 3)"
+  tail -c +5 "$scratch/speedhq-235"
+  tail -c +5 "$scratch/speedhq-16"
+} >"$scratch/speedhq-fields"
+
+# FFmpeg has no encoder for Apple Intermediate Codec. The picture is grey: every number of its four parts is 0,
+# which takes one bit, and each part starts with 5 bits that say how the numbers are coded. Byte 16 of the header
+# says 3 for two fields and 1 for a whole picture.
+parts=''
+for numbers in 64 32 192 96; do parts+="00000$(copies 1 "$numbers")"; done
+for fields in 3 1; do
+  printf '%b' "\01\026$(big_endian 80 4)$(big_endian 16 2)$(big_endian 16 2)$(copies '\0' 5)\01\x${fields}0$(
+    copies '\0' 7
+  )$(little_endian 13 2)\0\0$(bytes_of_bits "$parts")\0" >"$scratch/aic-$fields"
+done
+
+# FFmpeg has no encoder for Canopus HQ either. The tag `INFO` before the picture says in its part `FIEL` which
+# field is shown first: 0 for the top one, 1 for the bottom one, and 2 for a whole picture. A picture of 160 by
+# 120 pixels has 8 slices of 10 macroblocks. A macroblock starts with 4 bits for the quantisation and 1 bit that
+# gives its blocks alternate rows. A block is its mean in 9 bits, 2 bits for the quantisation and the end mark
+# 0110. The top rows are at level 208 and the bottom ones at 48.
+block_of() { copies "${1}000110" 2; }
+macroblock="00001$(block_of 010100000)$(block_of 101100000)$(copies 000000000000110 4)"
+slice=$(bytes_of_bits "$(copies "$macroblock" 10)")
+# Its bits fill whole bytes only with bits of 0 at the end.
+length=$(((10 * ${#macroblock} + 7) / 8))
+for order in 0 1 2; do
+  offsets=''
+  for number in 0 1 2 3 4 5 6 7 8; do offsets+=$(big_endian $((31 + number * length)) 3); done
+  printf '%b' "INFO$(little_endian 56 4)$(copies '\0' 8)$(little_endian 1 4)$(little_endian 1 4)RDRT$(
+    little_endian 8 4
+  )$(copies '\0' 8)FIEL$(little_endian 8 4)$(little_endian "$order" 4)$(copies '\0' 12)UVC\013$offsets$(
+    copies "$slice" 8
+  )" >"$scratch/canopus-$order"
+done
+for pictures in speedhq-fields aic-3 aic-1 canopus-0 canopus-1 canopus-2; do
+  for number in $(seq 25); do cp "$scratch/$pictures" "$scratch/$pictures-$number.raw"; done
+done
+video_of_fields speedhq-fields-%d.raw speedhq 25 64x128 speedhq-two-fields.avi -tag:v SHQ2
+video_of_fields aic-3-%d.raw aic 25 16x16 aic-two-fields.mov
+video_of_fields aic-3-%d.raw aic 25 16x16 aic-two-fields-with-an-order.mov -field_order tt
+video_of_fields aic-1-%d.raw aic 25 16x16 aic-of-whole-pictures.mov
+video_of_fields canopus-0-%d.raw hq_hqa 25 160x120 canopus-hq-field-strobe-tff.avi
+video_of_fields canopus-1-%d.raw hq_hqa 25 160x120 canopus-hq-field-strobe-bff.mov
+video_of_fields canopus-2-%d.raw hq_hqa 25 160x120 canopus-hq-of-whole-pictures.avi
+# FFmpeg's MagicYUV encoder writes whole pictures. The second bit of byte 12 says that a picture holds two fields.
+# A row is coded as the difference from the row above, and in a picture of two fields from the one two rows above.
+# So the encoder gets 235 in the first row and 235 + 16 in all others, and the decoder makes of it 235 and 16 in
+# turn. The other two planes come out as 128 in every row, where 128 + 128 starts again at 0.
+log magicyuv-two-fields.avi
+ff -f lavfi -i "color=s=16x16:r=25,format=yuv422p,geq=lum='if(Y,251,235)':cb='if(Y,0,128)':cr='if(Y,0,128)'" \
+  -frames:v 3 -an -threads 1 -c:v magicyuv -pred left \
+  -flags:v +bitexact -map_metadata -1 -fflags +bitexact "$media/magicyuv-two-fields.avi"
+for place in $(offsets_of "$media/magicyuv-two-fields.avi" "4d 41 47 59 20 00 00 00"); do
+  written_over magicyuv-two-fields.avi $((place + 12)) '\x02'
+done
+
 # Interlaced video whose pictures get larger or change their shape or colours, as in a recording of a
 # channel that goes from 576i to 1080i, in transport streams with a time for each picture.
 # The pictures a second and the field that comes first.
