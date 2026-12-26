@@ -15,7 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: notes, what: texts, ref: 166b602a863f31f3b8da3405f7ddfd0c8dcfca32}
+          - {issue: notes, what: texts, ref: b4b8bca73f5353e24034eadb836453ac71d50e8e}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
