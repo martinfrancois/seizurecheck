@@ -408,6 +408,8 @@ struct All6BandFrameOut {
     /// The strong transitions between turning points, where a rule set
     /// counts slow inversions and the band has any.
     strong_turns: Option<BandTurns>,
+    /// The pixels in `strong_turns`.
+    strong_turn_pixels: u64,
     /// The transitions of each detection stage in cells, where a rule set
     /// links the flashes that move (skipped for `d_tcut`/`d_trace` and non-split
     /// `d_tall`/`d_jcut`/`d_jall`, which derive from `packed_wcag`/`packed_trace`).
@@ -2227,6 +2229,7 @@ fn run_all6_p1_parts(
                                 over_snaps: Vec::new(),
                                 scene_counts: [(0, 0); 4],
                                 strong_turns: None,
+                                strong_turn_pixels: 0,
                                 cells: [const { None }; 7],
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
@@ -4185,10 +4188,14 @@ fn run_all6_p1_parts(
                                     let strong = &scratch.strong_turns_all[..t_blocks];
                                     let rising = &mut turns.rising[t_blk0..t_blk1];
                                     let falling = &mut turns.falling[t_blk0..t_blk1];
+                                    let mut pixels = 0;
                                     for (block, &strong) in strong.iter().enumerate() {
                                         rising[block] = strong & r_tall[block];
                                         falling[block] = strong & f_tall[block];
+                                        pixels += rising[block].count_ones()
+                                            + falling[block].count_ones();
                                     }
+                                    fo.strong_turn_pixels += u64::from(pixels);
                                 }
                                 if let Some(s_idx) = joint_scene_idx {
                                     fo.scene_counts[s_idx].0 += res.joint_scene[0];
@@ -11047,6 +11054,7 @@ impl Analyzer {
                 sparse_reds_dirs,
                 scene_totals,
                 strong_turns,
+                strong_turn_pixels,
                 moving,
                 levels,
                 packed_last_lum_all,
@@ -11130,7 +11138,14 @@ impl Analyzer {
             for (smeta, (rising, falling)) in scene_metas.iter().zip(scene_totals) {
                 if let Some(scene) = self.rules[smeta.rule_idx].scene.as_mut() {
                     scene.fused_counts = Some((number, rising, falling));
-                    scene.fused_turns = Some((number, strong_turns.clone()));
+                    if scene.turns.is_some() {
+                        // Hardly any frame has enough of them, so the bits are rarely copied.
+                        let enough = scene
+                            .changes
+                            .is_most_of_the_frame(strong_turn_pixels, frame_px);
+                        let turns = strong_turns.as_ref().filter(|_| enough).cloned();
+                        scene.fused_turns = Some((number, turns));
+                    }
                 }
             }
 
@@ -11596,6 +11611,8 @@ struct ReducedBatchFrame {
     over_totals: Vec<Option<BatchOverSnap>>,
     scene_totals: Vec<(u64, u64)>,
     strong_turns: Option<StrongTurns>,
+    /// The pixels in `strong_turns`.
+    strong_turn_pixels: u64,
     /// For each rule set, the parts of the frame that its count of flashes that move takes.
     moving: Vec<Vec<Part>>,
     /// Sample luminances extracted L1D-hot during Phase 1 for `LitArea::advance`.
@@ -11722,6 +11739,7 @@ fn reduce_single_frame_bands_ref(
         over_totals: (0..num_batch_counts).map(|_| None).collect(),
         scene_totals: vec![(0_u64, 0_u64); num_scenes],
         strong_turns: None,
+        strong_turn_pixels: 0,
         moving: Vec::new(),
         levels: Levels::default(),
         wcag_packed: Vec::with_capacity(num_bands),
@@ -11913,6 +11931,7 @@ fn reduce_single_frame_bands_ref(
                 bands: vec![BandTurns::default(); num_bands],
             });
             whole.bands[band_idx] = turns;
+            rf.strong_turn_pixels += f_out.strong_turn_pixels;
         }
     }
 
@@ -14145,6 +14164,7 @@ mod tests {
                                     rising: vec![u64::from(seed); 2],
                                     falling: vec![!u64::from(seed); 2],
                                 }),
+                                strong_turn_pixels: u64::from(seed),
                                 cells: [const { None }; 7],
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
@@ -14255,6 +14275,10 @@ mod tests {
             assert_eq!(pr.near_present, sr.near_present, "f={f} near_present");
             assert_eq!(pr.scene_totals, sr.scene_totals, "f={f} scene_totals");
             assert_eq!(pr.strong_turns, sr.strong_turns, "f={f} strong_turns");
+            assert_eq!(
+                pr.strong_turn_pixels, sr.strong_turn_pixels,
+                "f={f} strong_turn_pixels"
+            );
             assert_eq!(pr.wcag_packed, sr.wcag_packed, "f={f} wcag_packed");
             assert_eq!(pr.wcag_gradual, sr.wcag_gradual, "f={f} wcag_gradual");
             assert_eq!(pr.wcag_both_dirs, sr.wcag_both_dirs, "f={f} wcag_both_dirs");
