@@ -23,7 +23,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
     pack_flags_64,
 };
-use crate::flash::map::{Grid, Started};
+use crate::flash::map::{Places, Started, Tally};
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
@@ -209,7 +209,8 @@ struct BandFrameEnd<'a> {
     width: usize,
     height: usize,
     plan: &'a BatchPlan,
-    map_grid: Grid,
+    /// None where no stage has a map.
+    map_places: Option<&'a Places>,
     /// The counts with a map of the flashes.
     map_stages: &'a [usize],
     count_detections: &'a [Detection],
@@ -323,10 +324,11 @@ impl BandFrameEnd<'_> {
             };
             let recorded = found.and_then(|found| found.record(ring, rec_plan, dep_scratch));
             if found.is_some()
+                && let Some(places) = self.map_places
                 && let Some(map) = self.map_stages.iter().position(|&stage| stage == ci)
             {
                 ring.for_each_started(fp.number, |block, pixels| {
-                    started.add(self.map_grid, [map, band, block], pixels);
+                    started.add(places, 1 << map, [band, block], pixels);
                 });
             }
             if let Some(recorded) = &recorded
@@ -1306,7 +1308,10 @@ impl Analyzer {
         let map_stages: Vec<usize> = (0..num_counts)
             .filter(|&ci| self.countings[ci].tally.is_some())
             .collect();
-        let map_grid = Grid::of(width, height);
+        let map_places = map_stages
+            .first()
+            .and_then(|&ci| self.countings[ci].tally.as_ref())
+            .map(Tally::places);
         let mut count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = Vec::new();
         for stage in &mut self.countings {
             count_iters.push(stage.counter.band_rings_raw(&self.bands).into_iter());
@@ -1403,7 +1408,7 @@ impl Analyzer {
             width,
             height,
             plan: &plan,
-            map_grid,
+            map_places: map_places.as_deref(),
             map_stages: &map_stages,
             count_detections: &count_detections,
             near_count_flags: &near_count_flags,

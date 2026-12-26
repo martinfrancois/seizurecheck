@@ -89,7 +89,7 @@ fn count_batch(
     window: FrameNumber,
     bands: &Bands,
 ) {
-    let (grid, band_pixels) = (map.grid(), bands.width() * BAND_ROWS);
+    let (places, band_pixels) = (map.places(), bands.width() * BAND_ROWS);
     let plans: Vec<_> = (first..)
         .take(group.len())
         .map(|number| {
@@ -113,7 +113,7 @@ fn count_batch(
             let mut started = Started::of_maps(1);
             let number = first + u32::try_from(index).expect("a batch");
             ring.for_each_started(number, |block, pixels| {
-                started.add(grid, [0, band, block], pixels);
+                started.add(&places, 1, [band, block], pixels);
             });
             map.add(&started, 0);
         }
@@ -140,6 +140,50 @@ fn a_grid_has_32_square_cells_along_the_longer_side() {
         [1, 4, 4],
     ];
     assert_eq!(grids, expected);
+}
+
+/// Each block of a frame lies in the cells of its pixels, at widths that are a multiple of 64, that
+/// are not, and that are shorter than a block, and with cells of 1 to 128 pixels.
+#[test]
+fn a_block_adds_its_pixels_to_the_cells_they_lie_in() {
+    let sizes = [
+        (1920, 40),
+        (4096, 33),
+        (854, 48),
+        (150, 40),
+        (64, 200),
+        (30, 24),
+        (7, 1000),
+        (1, 20),
+    ];
+    for (width, height) in sizes {
+        let grid = Grid::of(width, height);
+        let places = Places::of(grid);
+        let started = |pixel: usize| ((pixel * 0x9E37) >> 7).is_multiple_of(3);
+        // The first and the last of three maps get the pixels.
+        let mut frame = Started::of_maps(3);
+        let mut expected = vec![0; grid.columns * grid.rows];
+        for band in 0..height.div_ceil(BAND_ROWS) {
+            let mut of_band = Started::of_maps(3);
+            let first = band * BAND_ROWS * width;
+            let pixels = first..width * height.min((band + 1) * BAND_ROWS);
+            for (block, start) in pixels.clone().step_by(BLOCK).enumerate() {
+                let of_block = start..pixels.end.min(start + BLOCK);
+                let bits = of_block
+                    .rev()
+                    .fold(0, |bits, pixel| bits << 1 | u64::from(started(pixel)));
+                of_band.add(&places, 0b101, [band, block], bits);
+            }
+            for pixel in pixels.filter(|&pixel| started(pixel)) {
+                let (row, column) = (pixel / width, pixel % width);
+                expected[row / grid.cell * grid.columns + column / grid.cell] += 1;
+            }
+            frame.join(grid, &of_band);
+        }
+        assert_eq!(frame.of_map(0), expected, "{width} by {height}");
+        assert_eq!(frame.of_map(2), expected, "{width} by {height}");
+        assert!(frame.of_map(1).iter().all(|&count| count == 0));
+    }
 }
 
 #[test]
@@ -215,18 +259,18 @@ fn the_map_goes_on_where_frames_leave_a_batch_and_come_back() {
     }
 }
 
-/// Counts the one band of a count and of its twin, which has 48 blocks, and gives the first map of
-/// the twin what each frame starts as a batch does, from two tiles of each ring, and the second map
-/// as for a frame on its own, from the two counts.
+/// Counts the one band of a count and of its twin, which has 48 blocks, and gives a map of
+/// each what every frame starts as a batch does, from two tiles of each ring, and a second map of
+/// the twin as for a frame on its own, from the two counts.
 fn count_twins(
     [of_parents, of_twins]: [&mut Counter; 2],
     detached: &mut [Vec<u64>],
-    maps: &mut [Tally; 2],
+    maps: &mut [Tally; 3],
     [of_parent, of_twin]: [&[Transitions]; 2],
     window: FrameNumber,
     bands: &Bands,
 ) {
-    let grid = maps[0].grid();
+    let places = maps[0].places();
     let mut scratch = TwinDepScratch::default();
     for (number, (of_parent, of_twin)) in (1..).zip(of_parent.iter().zip(of_twin)) {
         let ways = [Direction::Rising, Direction::Falling];
@@ -259,23 +303,28 @@ fn count_twins(
             &[1],
             &mut scratch,
         );
-        // A batch reads a band tile by tile.
-        let mut started = Started::of_maps(1);
+        // A batch reads a band tile by tile, for the maps of both counts at once.
+        let mut started = Started::of_maps(2);
         for blocks in [0..24, 24..48] {
             let [start, end] = [blocks.start, blocks.end];
             let mut newest = [vec![0; 11 * 24], vec![0; 11 * 24]];
             let [of_parent, of_twin] = &mut newest;
             let parent = parent.slice_tile(start * BLOCK, end * BLOCK, start, end, of_parent);
             let twin = twin.slice_tile(start * BLOCK, end * BLOCK, start, end, of_twin);
-            let shared = (&parent, detached[0].as_slice(), start);
-            twin.for_each_started_of_twin(shared, number, |block, pixels| {
-                started.add(grid, [0, 0, start + block], pixels);
-            });
+            let child = Child {
+                map: 1,
+                ring: &twin,
+                left: &detached[0],
+            };
+            let shared = (Some(0), &parent);
+            started.add_shared(&places, [0, start], shared, &[None, Some(child)], number);
         }
         parent.finish_batch_frames(number, from);
         twin.finish_batch_frames(number, from);
-        maps[0].add(&started, 0);
-        maps[1].take_twin(
+        let [parents, twins, alone] = &mut *maps;
+        parents.add(&started, 0);
+        twins.add(&started, 1);
+        alone.take_twin(
             of_twins,
             (&mut *of_parents, &*detached),
             number,
@@ -311,7 +360,7 @@ fn the_map_of_a_twin_has_its_own_runs_where_it_left_its_parent() {
             }
             assert_eq!(counter.is_bitsliced(), sliced);
         }
-        let mut maps = [(); 2].map(|()| Tally::new(width, height));
+        let mut maps = [(); 3].map(|()| Tally::new(width, height));
         let mut detached = vec![vec![0]];
         let [parent, twin] = &mut counters;
         count_twins(
@@ -323,9 +372,11 @@ fn the_map_of_a_twin_has_its_own_runs_where_it_left_its_parent() {
             &bands,
         );
         assert_eq!(detached, [[1 << 1 | 1 << 7 | 1 << 40]]);
-        for map in &maps {
-            assert_eq!(map.counts(), one_by_one(map.grid(), &of_twin, window));
-            assert_ne!(map.counts(), one_by_one(map.grid(), &frames, window));
+        let grid = maps[0].grid();
+        let [of_parent, of_twin] = [&frames, &of_twin].map(|of| one_by_one(grid, of, window));
+        assert_ne!(of_parent, of_twin);
+        for (map, expected) in maps.iter().zip([&of_parent, &of_twin, &of_twin]) {
+            assert_eq!(map.counts(), expected);
         }
     }
 }
@@ -334,6 +385,7 @@ fn the_map_of_a_twin_has_its_own_runs_where_it_left_its_parent() {
 fn a_frame_joined_from_its_bands_has_every_map() {
     let (width, height) = (128, 40);
     let grid = Grid::of(width, height);
+    let places = Places::of(grid);
     let mut frame = Started::default();
     let mut maps = [(); 2].map(|()| Tally::new(width, height));
     let mut expected = [(); 2].map(|()| Tally::new(width, height));
@@ -341,8 +393,8 @@ fn a_frame_joined_from_its_bands_has_every_map() {
     for (band, blocks) in [(0, 32), (1, 0), (2, 16)] {
         let mut started = Started::of_maps(2);
         for block in 0..blocks {
-            started.add(grid, [0, band, block], 0xF0F0 << (block % 3));
-            started.add(grid, [1, band, block], 1 << block);
+            started.add(&places, 1 << 0, [band, block], 0xF0F0 << (block % 3));
+            started.add(&places, 1 << 1, [band, block], 1 << block);
         }
         frame.join(grid, &started);
         for (map, expected) in expected.iter_mut().enumerate() {

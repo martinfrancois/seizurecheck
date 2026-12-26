@@ -215,7 +215,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_flags_64,
 };
-use crate::flash::map::{Grid, Started, Tally};
+use crate::flash::map::{Child, Grid, Started, Tally};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
@@ -1994,12 +1994,14 @@ fn run_all6_p1_parts(
         Vec::with_capacity(num_batch_counts);
     let mut twin_detached_iters: Vec<Option<core::slice::IterMut<'_, Vec<u64>>>> =
         Vec::with_capacity(num_batch_counts);
-    let map_grid = Grid::of(width, height);
-    // The place among the batch's counts of each stage with a map of the flashes.
-    let mut mapped_counts = Vec::new();
+    // The place among the maps of the flashes of each of the batch's counts that has one.
+    let mut map_of_count = vec![None; num_batch_counts];
+    let (mut num_maps, mut map_places) = (0, None);
     for (bpos, stage) in p1_countings.iter_mut().enumerate() {
-        if stage.tally.is_some() {
-            mapped_counts.push(bpos);
+        if let Some(tally) = &stage.tally {
+            map_of_count[bpos] = Some(num_maps);
+            num_maps += 1;
+            map_places = Some(tally.places());
         }
         count_iters.push(stage.counter.band_rings_raw(bands).into_iter());
         twin_detached_iters
@@ -2114,7 +2116,8 @@ fn run_all6_p1_parts(
 
     // Borrow immutable references for the parallel band-persistent Phase 1 kernel.
     let plan_ref = &plan;
-    let mapped_counts_ref = &mapped_counts;
+    let map_of_count_ref = &map_of_count;
+    let map_places_ref = map_places.as_deref();
     let box_cols = boxes_val.columns();
     let pre_older_code_ref = pre_older_code.as_slice();
     let pre_prev_code_ref = pre_prev_code.as_slice();
@@ -2238,7 +2241,7 @@ fn run_all6_p1_parts(
                                         Vec::new()
                                     },
                                 ],
-                                started: Started::of_maps(mapped_counts_ref.len()),
+                                started: Started::of_maps(num_maps),
                             })
                         })
                         .collect();
@@ -4888,30 +4891,37 @@ fn run_all6_p1_parts(
                             }
 
                             // Where the `AdmitAll` counts start a run, for the maps.
-                            for (map, &bpos) in mapped_counts_ref.iter().enumerate() {
-                                let any = match batch_count_dets_ref[bpos] {
-                                    Detection::Luminance(di) => det_any[di],
-                                    Detection::Red(ri) => red_detected[ri].any,
+                            if let Some(places) = map_places_ref {
+                                let changed_map = |bpos: usize| {
+                                    let any = match batch_count_dets_ref[bpos] {
+                                        Detection::Luminance(di) => det_any[di],
+                                        Detection::Red(ri) => red_detected[ri].any,
+                                    };
+                                    map_of_count_ref[bpos].filter(|_| any)
                                 };
-                                if !any {
-                                    continue;
-                                }
                                 let of_count = |bpos: usize| {
                                     tile_counts[bpos].as_ref().expect("tile count")
                                 };
-                                let add = |block, pixels| {
-                                    fo.started.add(map_grid, [map, band, t_blk0 + block], pixels);
-                                };
-                                if let Some(parent) = plan_ref.twin_parent_pos[bpos] {
-                                    let detached =
-                                        job.twin_detached[bpos].as_deref().expect("twin detached");
-                                    of_count(bpos).for_each_started_of_twin(
-                                        (of_count(parent), detached, t_blk0),
-                                        number,
-                                        add,
-                                    );
-                                } else {
-                                    of_count(bpos).for_each_started(number, add);
+                                for &(ppos, ref children, n_children) in &plan_ref.twin_groups {
+                                    let children: [_; 4] = core::array::from_fn(|child| {
+                                        let cpos = *children[..n_children].get(child)?;
+                                        let left = job.twin_detached[cpos].as_deref();
+                                        Some(Child {
+                                            map: changed_map(cpos)?,
+                                            ring: of_count(cpos),
+                                            left: left.expect("twin detached"),
+                                        })
+                                    });
+                                    let map = changed_map(ppos);
+                                    if map.is_some() || children.iter().any(Option::is_some) {
+                                        fo.started.add_shared(
+                                            places,
+                                            [band, t_blk0],
+                                            (map, of_count(ppos)),
+                                            &children,
+                                            number,
+                                        );
+                                    }
                                 }
                             }
 
@@ -8032,7 +8042,7 @@ fn run_wcag_stage_p1b(
         })
         .collect();
     let reports_ref = &reports_f;
-    let map_grid = w_st.tally.as_ref().map(Tally::grid);
+    let map_places = w_st.tally.as_ref().map(Tally::places);
 
     let is_bs = w_st.counter.is_bitsliced();
     // Only enable fused 7-level `tile_hist` maintenance on luminance WCAG (`!is_red`); >95% of
@@ -8115,11 +8125,13 @@ fn run_wcag_stage_p1b(
                                         (r.as_slice(), fl.as_slice())
                                     };
                                     let rec = ring.record_packed_bits(sr, sf, rec_plans_ref[f]);
-                                    if let Some(grid) = map_grid.filter(|_| reports_ref[f]) {
+                                    if let Some(places) =
+                                        map_places.as_deref().filter(|_| reports_ref[f])
+                                    {
                                         ring.for_each_started(
                                             plan_frames[f].number,
                                             |block, pixels| {
-                                                started.add(grid, [0, band, block], pixels);
+                                                started.add(places, 1, [band, block], pixels);
                                             },
                                         );
                                     }
@@ -9142,7 +9154,7 @@ fn run_trace_stage_p1b(
         right: u32::try_from(width).expect("width fits u32"),
         bottom: u32::try_from(height).expect("height fits u32"),
     };
-    let map_grid = t_st.tally.as_ref().map(Tally::grid);
+    let map_places = t_st.tally.as_ref().map(Tally::places);
     let (gate, gate_scratch, counter) = t_st
         .split_sync_gate_and_counter()
         .expect("Trace stage has SynchronyGate");
@@ -9242,9 +9254,12 @@ fn run_trace_stage_p1b(
                     {
                         let rec =
                             ring.record_packed_bits(sr.as_slice(), sf.as_slice(), plans_ref[d]);
-                        if let Some(grid) = map_grid.filter(|_| gate_val.reports(dec.payload.at)) {
+                        if let Some(places) = map_places
+                            .as_deref()
+                            .filter(|_| gate_val.reports(dec.payload.at))
+                        {
                             ring.for_each_started(dec.number, |block, pixels| {
-                                started.add(grid, [0, band, block], pixels);
+                                started.add(places, 1, [band, block], pixels);
                             });
                         }
                         rec

@@ -80,22 +80,4 @@ impl BandRing<'_> {
             each(block, pixels);
         }
     }
-
-    /// The same for a twin, whose blocks follow `parent` until their bit in `detached` is set.
-    /// `first` is the place in the band of the first block of both rings.
-    pub(crate) fn for_each_started_of_twin(
-        &self,
-        (parent, detached, first): (&BandRing<'_>, &[u64], usize),
-        now: FrameNumber,
-        mut each: impl FnMut(usize, u64),
-    ) {
-        for (ring, own) in [(parent, false), (self, true)] {
-            ring.for_each_started(now, |block, pixels| {
-                let bit = first + block;
-                if (detached[bit / 64] >> (bit % 64) & 1 != 0) == own {
-                    each(block, pixels);
-                }
-            });
-        }
-    }
 }
