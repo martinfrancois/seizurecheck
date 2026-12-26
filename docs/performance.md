@@ -2022,6 +2022,24 @@ Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames,
 A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
 more frames than these 30.
 
+The search for the count then got cheaper
+([issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030)). The tally counts only pixels
+that have at least the runs a tally begins with, and keeps a list of the blocks that hold them. A
+window reads only those blocks, and it tries the count of the frame before first. Callgrind counted
+152 pictures of *Dominion* (1080p) from a passage with flashing on 2026-12-26, with all six rule sets
+and `--threads 24`, in millions of instructions:
+
+| Work | 0.7.0 | After |
+| --- | ---: | ---: |
+| In the tally, splitting the pixels by their count | 1,364 | 173 |
+| The whole tally | 3,863 | 1,630 |
+| The whole run without the waiting threads' search for work | 116,330 | 114,023 |
+
+The column "After" also holds a second change: the bits of the strong transitions between turning
+points are copied only for frames that have enough of them for a scene change. It has no count of its
+own here. The search for work of threads that wait is left out, because it depends on how the
+threads happen to run. A passage without flashing gains less, since no tally runs in it.
+
 ### Planes and small buffers that are used again
 
 The published Linux programs use musl, which asks the system for each block of 128 KiB or more and
