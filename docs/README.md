@@ -412,7 +412,10 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0368](adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md): the field
   model reads the clock of MXF, MP4 and MOV files and the decoder's field order of each picture,
   and a file it refuses names the condition it does not meet, narrowed by ADR 0428, ADR 0414,
-  ADR 0623, ADR 0624, ADR 0626 and ADR 0630
+  ADR 0623, ADR 0624, ADR 0626, ADR 0628 and ADR 0630
+- [ADR 0628](adr/0628-the-descriptor-of-an-mxf-track-states-its-frame-rate-where-ffmpeg-gives-none.md): where
+  FFmpeg gives no average frame rate for an MXF track, as with ProRes and Canopus HQ, the field model takes
+  the rate the picture descriptor states
 - [ADR 0623](adr/0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.md): Motion JPEG that codes
   each field as a picture is interlaced, and the field coded first is the first in time
 - [ADR 0624](adr/0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md):
@@ -420,7 +423,7 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
   first in time
 - [ADR 0626](adr/0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md): a picture that says
   that it holds two fields is interlaced where FFmpeg does not mark it, and only Canopus HQ, HQA and HQX, which
-  state the order, have their fields measured
+  state the order, have their fields measured, narrowed by ADR 0628
 - [ADR 0428](adr/0428-the-report-names-the-other-field-order-a-container-states-as-not-checked.md): when a MOV, MP4 or MXF
   track states the other field order than the one measured, the report names flashes shown in
   that order as not checked, narrowed by ADR 0630
