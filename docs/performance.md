@@ -2043,6 +2043,26 @@ The time was measured earlier the same day on the idle machine, with a trial ver
 pool of its own. It is the median of three runs on the cut of 120 s: 29.0 s before and 28.3 s after
 under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed by 0.2% at most.
 
+### The allocator of the Linux programs
+
+The musl programs of a release allocate with mimalloc
+([ADR 0661](adr/0661-the-musl-programs-allocate-with-mimalloc.md)). On 2026-12-26 four programs from the
+same code checked 120 s of the 1080p *Dominion* on the idle machine with 24 threads and `--memory 24GB`,
+each three times. The table gives the median time and the means of the rest. mimalloc was 3.3.2. @NEW@
+
+| Rule sets and program | Time | User | System | Page faults | Most memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All six, musl | 29.0 s | 407 s | 33 s | 7.88 M | 4.28 GB |
+| All six, musl with ADR 0660 | 28.3 s | 408 s | 32 s | 7.11 M | 4.28 GB |
+| All six, that and mimalloc | 26.7 s | 401 s | 16 s | 5.78 M | 4.47 GB |
+| All six, glibc without ADR 0660 | 26.3 s | 395 s | 17 s | 5.92 M | 4.34 GB |
+| Ofcom, musl | 16.5 s | 200 s | 12 s | 3.24 M | 2.85 GB |
+| Ofcom, musl with ADR 0660 | 16.1 s | 199 s | 11 s | 2.71 M | 2.85 GB |
+| Ofcom, that and mimalloc | 15.3 s | 196 s | 7 s | 1.96 M | 2.99 GB |
+| Ofcom, glibc without ADR 0660 | 15.2 s | 195 s | 7 s | 2.40 M | 2.81 GB |
+
+The JSON reports of a rule set are the same byte for byte.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure

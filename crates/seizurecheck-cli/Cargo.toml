@@ -47,6 +47,12 @@ tempfile = { version = "=3.27.0", default-features = false }
 # Read the width of stdout for narrow help. clap uses this crate too.
 terminal_size = { version = "=0.4.4", default-features = false }
 
+# The allocator of the Linux programs of a release, which are built for musl. Huge pages are off:
+# they cost more time than they save here. See docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md
+[target.'cfg(target_env = "musl")'.dependencies]
+libmimalloc-sys = { version = "=0.1.49", default-features = false, features = ["extended", "no_thp"] }
+mimalloc = { version = "=0.1.52", default-features = false, features = ["no_thp"] }
+
 [dev-dependencies]
 # Reads the still frames out of the HTML report.
 base64 = { version = "=0.23.1", default-features = false, features = ["alloc"] }

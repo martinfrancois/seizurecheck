@@ -72,6 +72,7 @@ RUN apt-get update \
       git \
       libclang-dev \
       minisign \
+      musl-dev \
       pkg-config \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
@@ -83,6 +84,21 @@ ENV PATH=/usr/local/share/mise/shims:/usr/local/cargo/bin:$PATH
 # target of the image's own architecture is added: each release archive is built on a machine of
 # its architecture.
 RUN cd /opt/seizurecheck && rustup target add "$(uname -m)-unknown-linux-musl"
+
+# The allocator of the musl program is written in C
+# (docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md). Rust brings musl's library but not
+# its headers, so clang takes them from Debian's musl-dev, in place of glibc's. musl has none of the
+# kernel's headers, which linux-libc-dev holds.
+RUN set -eu; \
+    machine="$(uname -m)"; \
+    headers=/usr/local/share/musl-headers; \
+    mkdir "$headers"; \
+    ln -s /usr/include/linux /usr/include/asm-generic "/usr/include/${machine}-linux-gnu/asm" "$headers"; \
+    printf '#!/bin/sh\nexec clang -nostdlibinc -isystem /usr/include/%s-linux-musl -isystem %s "$@"\n' \
+      "$machine" "$headers" > /usr/local/bin/musl-clang; \
+    chmod 755 /usr/local/bin/musl-clang
+ENV CC_x86_64_unknown_linux_musl=musl-clang \
+    CC_aarch64_unknown_linux_musl=musl-clang
 
 # mise signs the checksum list of every release with minisign. The key below is
 # minisign.pub in the jdx/mise repository. Keep PUBLIC in the argument's name:

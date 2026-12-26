@@ -97,6 +97,7 @@ The checks, in the order `ci/check.sh` runs them:
 | Specs and changes | `openspec validate --all --strict --no-interactive` |
 | Licences, advisories, bans, sources | `cargo deny --locked check` |
 | Third-party licence list is current | `cargo about generate` writes `release/THIRD-PARTY.txt` again and compares it with the committed file |
+| The allocator of the musl program compiles with the image's C compiler | `cargo build --locked --package libmimalloc-sys --target <machine>-unknown-linux-musl` |
 | Workflow lint | `actionlint` |
 | Shell script lint | `shellcheck` on the scripts in `ci/` and their tests, the decoder fixture generator, the Trace vendoring script, the release installer and the three scripts of the README's demo |
 | CI scripts: issue handling, test parts, platform checks, run reuse, changes of Markdown alone, releases that change only the version and the check environment | `bats ci/tests`, with stand-ins for Cargo, the container engine and `gh` |
