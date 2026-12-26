@@ -5,7 +5,7 @@ use crate::bands::Bands;
 use crate::flash::balance::BalancedTransitions;
 use crate::flash::clock::{Clock, FrameNumber};
 use crate::flash::counting::{BatchOverSnap, Bounds, Counter, FlashArea, RunReadings};
-use crate::flash::detection::Direction;
+use crate::flash::moving_count::{MovingArea, MovingFlashes, cell_of, cell_side};
 use crate::flash::tier::RunStrengths;
 use crate::frame::Timestamp;
 use crate::rule_set::{FlashKind, FlashRule, LenientReading, Readings, RelaxedTier, StrengthLimit};
@@ -122,9 +122,31 @@ pub(super) struct RedHistory {
     pub(super) detections: Vec<usize>,
     pub(super) bands: Vec<RedBand>,
     pub(super) bt709: Vec<RedBand>,
+    /// The newest of those dates in each cell of the frame, under either test,
+    /// for the flashes that move. It is up to date with the frame that the
+    /// rule sets are at, while a batch takes `bands` ahead of them.
+    pub(super) cells: Vec<FrameNumber>,
 }
 
 impl RedHistory {
+    /// Takes the newest dates in the cells from `first_cell` on.
+    pub(super) fn record_cells(&mut self, first_cell: usize, dates: &[FrameNumber]) {
+        let until = first_cell + dates.len();
+        if self.cells.len() < until {
+            self.cells.resize(until, 0);
+        }
+        for (cell, &date) in self.cells[first_cell..until].iter_mut().zip(dates) {
+            *cell = (*cell).max(date);
+        }
+    }
+
+    /// Lets go of every date.
+    pub(super) fn release(&mut self) {
+        self.bands = Vec::new();
+        self.bt709 = Vec::new();
+        self.cells = Vec::new();
+    }
+
     /// The first frame of a gradual change must still be in the window.
     /// Sampled changes are dated by the frame on which they are detected.
     pub(super) fn record_frame(
@@ -136,7 +158,7 @@ impl RedHistory {
         use super::stages::GradualRed;
         use crate::flash::red::ExcursionSource as _;
 
-        let size = width * crate::bands::BAND_ROWS;
+        let band_pixels = width * crate::bands::BAND_ROWS;
         for &index in &self.detections {
             let stage = &detections[index];
             if !stage.any_transition {
@@ -146,58 +168,78 @@ impl RedHistory {
                 crate::photometry::RedTest::Own => &mut self.bands,
                 crate::photometry::RedTest::Bt709 => &mut self.bt709,
             };
-            bands.resize_with(stage.transitions.len().div_ceil(size), RedBand::default);
-            let any = stage.band_any_slice();
-            let events = &stage.transitions;
-            // Each arm is a loop of its own, so that no pixel asks where its date comes from.
+            bands.resize_with(
+                stage.transitions.len().div_ceil(band_pixels),
+                RedBand::default,
+            );
+            let height = stage.transitions.len() / width;
+            let side = cell_side(width, height);
+            self.cells
+                .resize(width.div_ceil(side) * height.div_ceil(side), 0);
+            let mut dates = RedDates {
+                bands,
+                cells: &mut self.cells,
+                size: [width, side],
+            };
+            // The source of the dates is chosen here, outside the loop over the pixels.
             match &stage.gradual {
-                None => record_dates(bands, events, any, size, |_| number),
+                None => dates.record(stage, |_| number),
                 Some(GradualRed::SingleChannel(legs)) => {
                     let legs = legs.as_slice();
-                    record_dates(bands, events, any, size, |pixel| legs.origin_frame(pixel));
+                    dates.record(stage, |pixel| legs.origin_frame(pixel));
                 }
                 Some(GradualRed::RedShare { states, .. }) => match states.origins_slice() {
-                    Some(origins) => record_dates(bands, events, any, size, |pixel| origins[pixel]),
-                    None => {
-                        record_dates(bands, events, any, size, |pixel| states.origin_frame(pixel));
-                    }
+                    Some(origins) => dates.record(stage, |pixel| origins[pixel]),
+                    None => dates.record(stage, |pixel| states.origin_frame(pixel)),
                 },
             }
         }
     }
 }
 
-/// Keeps the newest date of each pixel with a red change in `events`, where `date` gives the date
-/// of a pixel's change. `any` says which bands have a change, if the detector noted it.
-#[inline]
-fn record_dates(
-    bands: &mut [RedBand],
-    events: &[Option<Direction>],
-    any: Option<&[bool]>,
-    size: usize,
-    date: impl Fn(usize) -> FrameNumber,
-) {
-    for (band, events) in events.chunks(size).enumerate() {
-        if any.is_some_and(|active| !active[band]) {
-            continue;
-        }
-        let dst = &mut bands[band];
-        if dst.dates.is_empty() {
-            if any.is_none() && !events.iter().any(Option::is_some) {
+/// Where the red dates of one test go.
+struct RedDates<'a> {
+    bands: &'a mut [RedBand],
+    cells: &'a mut [FrameNumber],
+    /// The width of the frame and the side of a cell, in pixels.
+    size: [usize; 2],
+}
+
+impl RedDates<'_> {
+    /// Takes the transitions of the newest frame of `stage`, each with the
+    /// date that `date_of` gives its pixel.
+    fn record(
+        &mut self,
+        stage: &super::stages::RedDetectionStage,
+        date_of: impl Fn(usize) -> FrameNumber,
+    ) {
+        let [width, side] = self.size;
+        let band_pixels = width * crate::bands::BAND_ROWS;
+        let band_any = stage.band_any_slice();
+        for (band, events) in stage.transitions.chunks(band_pixels).enumerate() {
+            if band_any.is_some_and(|active| !active[band]) {
                 continue;
             }
-            dst.dates.resize(events.len(), 0);
-        }
-        let base = band * size;
-        let mut newest = dst.newest;
-        for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate() {
-            if event.is_some() {
-                let date = date(base + offset);
-                *slot = (*slot).max(date);
-                newest = newest.max(date);
+            let dst = &mut self.bands[band];
+            if dst.dates.is_empty() {
+                if band_any.is_none() && !events.iter().any(Option::is_some) {
+                    continue;
+                }
+                dst.dates.resize(events.len(), 0);
             }
+            let base = band * band_pixels;
+            let mut newest = dst.newest;
+            for (offset, (slot, event)) in dst.dates.iter_mut().zip(events).enumerate() {
+                if event.is_some() {
+                    let date = date_of(base + offset);
+                    *slot = (*slot).max(date);
+                    newest = newest.max(date);
+                    let cell = &mut self.cells[cell_of(base + offset, width, side)];
+                    *cell = (*cell).max(date);
+                }
+            }
+            dst.newest = newest;
         }
-        dst.newest = newest;
     }
 }
 
@@ -963,6 +1005,115 @@ impl TierState {
             lenient: LenientOutcome::of_frame(&self.evaluated, still_breaks),
             ..failure
         })
+    }
+}
+
+/// The uses of a relaxed tier by flashes that move, of one rule set, see
+/// `docs/adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md`.
+#[derive(Debug)]
+pub(super) struct MovingTierUses {
+    tier: RelaxedTier,
+    /// The index of the red dates that refuse the tier.
+    red_history: usize,
+    open: Option<TierUse>,
+    /// Whether the tier decided about any flash that moves.
+    pub(super) decided: bool,
+    warnings: Vec<Warning>,
+    broken_uses: Vec<Warning>,
+}
+
+impl MovingTierUses {
+    pub(super) const fn new(tier: RelaxedTier, red_history: usize) -> Self {
+        Self {
+            tier,
+            red_history,
+            open: None,
+            decided: false,
+            warnings: Vec::new(),
+            broken_uses: Vec::new(),
+        }
+    }
+
+    /// Takes the newest frame, at which `flashes` found `area` over the flash
+    /// limit of a rule set that allows `transition_limit` changes. Returns the
+    /// area that breaks a limit of the tier, and how many changes break it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one step with its inputs; a struct for them would be built for this call alone"
+    )]
+    pub(super) fn judge(
+        &mut self,
+        area: Option<MovingArea>,
+        transition_limit: u32,
+        flashes: &MovingFlashes,
+        tier_red: &[RedHistory],
+        clock: &Clock,
+        newest: Judged,
+        gate: Gate,
+    ) -> Option<(MovingArea, u32)> {
+        let Some((area, rows)) = area.zip(flashes.tier_rows()) else {
+            self.close();
+            return None;
+        };
+        self.decided = true;
+        let tier_use = self.open.get_or_insert_with(|| TierUse {
+            warning: None,
+            since: FrameTime {
+                frame: gate.position(rows.since),
+                timestamp: clock.timestamp_of(rows.since),
+            },
+            until: newest.at,
+            broke_a_limit: false,
+        });
+        if gate.reports(newest.at) {
+            tier_use.warn(self.tier.clause, newest, area.pixels, area.bounds);
+        }
+        if rows.started {
+            tier_use.until = newest.at;
+        }
+        let too_long = clock.is_longer_apart(
+            tier_use.since.timestamp,
+            tier_use.until.timestamp,
+            self.tier.longest,
+        );
+        let red = || {
+            let dates = &tier_red[self.red_history].cells;
+            let is_red = |cell: usize| dates.get(cell).is_some_and(|&at| at >= newest.window_from);
+            !dates.is_empty() && flashes.any_cell(rows, is_red)
+        };
+        // Without the tier, the flash limit of the rule holds.
+        let refused = if too_long || red() {
+            Some(area)
+        } else {
+            rows.strong
+        };
+        let broken = refused
+            .map(|area| (area, transition_limit + 1))
+            .or_else(|| {
+                rows.fast
+                    .map(|area| (area, self.tier.transition_limit() + 1))
+            });
+        tier_use.broke_a_limit |= broken.is_some();
+        broken
+    }
+
+    /// Ends the use that the frame before was in.
+    fn close(&mut self) {
+        let Some(tier_use) = self.open.take() else {
+            return;
+        };
+        if tier_use.broke_a_limit {
+            self.broken_uses.extend(tier_use.warning);
+        } else {
+            self.warnings.extend(tier_use.warning);
+        }
+    }
+
+    /// The warnings of the uses within every limit, and the frames of those
+    /// that broke one, once every frame is taken.
+    pub(super) fn finish(mut self) -> [Vec<Warning>; 2] {
+        self.close();
+        [self.warnings, self.broken_uses]
     }
 }
 

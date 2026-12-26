@@ -954,7 +954,7 @@ A result SHALL list warnings in start order. A warning never changes the verdict
 span above the luminance area limit SHALL draw one warning if the relaxed tier applies and all
 its limits hold throughout, and none if any frame breaks a limit or a red transition refuses
 the tier. A rule set with a tier SHALL list `relaxed-tier-above-three-flashes` exactly when
-that area limit was exceeded. See ADR 0087 and ADR 0407.
+that area limit was exceeded or a flash that moves needed the tier. See ADR 0087 and ADR 0407.
 
 #### Scenario: Flashing that breaks the tier
 
@@ -1742,7 +1742,8 @@ The texts give no number, so this measure is an interpretation, see ADRs 0051, 0
 Under every rule set the analysis SHALL warn of a possible flash on a moving object when the lit
 area of the frame has more swings within the counting window than the rule set's transition limit.
 The warning SHALL NOT change the verdict. It is left for the flashes that the count over the whole frame does
-not find. See ADRs 0463 and 0465.
+not find, and for one that broke a limit of a relaxed tier only in the margin of a time range. See ADRs 0463, 0465
+and 0600.
 
 #### Scenario: A flashing object crosses the picture
 
@@ -1865,7 +1866,7 @@ it.
 Besides the count of each pixel, every rule set SHALL count the changes of the whole frame. A change SHALL go on from
 an earlier one in the other direction within one second when more than half of the pixels of each lie in the cells of the other. A
 row of more such changes within one second than the transition limit SHALL be a failure with the smallest area of the
-row. Under a relaxed tier the limit SHALL be the tier's flash limit. This is an interpretation, recorded in ADR 0465.
+row. This is an interpretation, recorded in ADR 0465.
 
 #### Scenario: A flashing patch that moves
 
@@ -1971,9 +1972,8 @@ luminance flashes of single pixels lasts from its start to its end.
 
 - **WHEN** a patch over 30% of the frame flashes 3.75 times a second in one place for a second and goes on flashing
   while it moves away
-- **THEN** every rule set but NHK/JBA has a failure for flashes that move that lasts until the patch has left, and draws
-  no warning of a possible flash on a moving object
-- **AND** NHK/JBA, whose count of flashes that move allows ten transitions, has no such failure and draws the warning
+- **THEN** every rule set has a failure for flashes that move that lasts until the patch has left, and draws no warning
+  of a possible flash on a moving object
 
 ### Requirement: A failure for a flash that moves rests on that reading
 
@@ -2092,9 +2092,10 @@ rule set the result SHALL say that it does not measure the area. Refer to ADR 05
 ### Requirement: No largest flash area beside a failure or without a flash
 
 The result SHALL give no largest flash area for a kind with a flash failure, for a kind whose largest
-area is over the area limit, and for a kind without a pixel over the flash limit. A scene change
-failure SHALL leave the largest luminance flash area in place. Red flashes that only a reading of
-gradual changes finds SHALL NOT enter.
+area is over the area limit, for any luminance flash where one used the relaxed tier in a reported
+frame, also where that use broke a limit, and for a kind without a pixel over the flash limit. A scene
+change failure SHALL leave the largest luminance flash area in place. Red flashes that only a reading
+of gradual changes finds SHALL NOT enter.
 
 #### Scenario: Three flashes
 
@@ -2112,6 +2113,20 @@ gradual changes finds SHALL NOT enter.
   NHK/JBA guideline
 - **THEN** the guideline fails for its scene changes and gives a largest luminance flash area of 24%
   of the frame
+
+#### Scenario: A gentle flash that moves slowly
+
+- **WHEN** a gentle flash on 30% of the frame moves and changes seven times within a second, and 23.6%
+  of the frame see all of its changes
+- **THEN** the NHK/JBA guideline passes with the warning of the relaxed tier for 30% of the frame, and
+  gives no largest luminance flash area
+
+#### Scenario: A time range after a moving flash broke the tier
+
+- **WHEN** a gentle flash that moves changes too often for the relaxed tier before a time range, and in
+  the first frame of the range seven of its changes are within the last second
+- **THEN** the range passes with the warning of a possible flash on a moving object, and gives neither
+  the warning of the relaxed tier nor a largest luminance flash area
 
 ### Requirement: A failure gives its highest count
 
@@ -2219,3 +2234,64 @@ range SHALL leave it out too. A rule set that measures a window SHALL NOT give i
 
 - **WHEN** 10% of the frame flash five times a second
 - **THEN** WCAG 2.3.1 and the Trace Center 2024 proposal give no such warning
+
+### Requirement: A flash that moves is held against the relaxed tier
+
+Where a rule set has a relaxed tier, a row of more changes than the transition limit SHALL be a failure of the count
+over the whole frame only when any of these holds:
+
+- the row has more changes within one second than the tier allows
+- a change that leads to it is too strong for the tier on pixels over the area limit
+- an unbroken span of such rows lasts too long for the tier
+- a red transition within the second lies in a cell of a change that leads to the row
+
+See ADR 0600.
+
+#### Scenario: Batches
+
+- **WHEN** a moving flash is analysed in batches and frame by frame
+- **THEN** both give the same failures and warnings
+
+### Requirement: Strength and red are read where the moving flash is
+
+The strength and the red of a change SHALL be read in its pieces of touching cells that lie on the change before or
+after it in a row, or in a cell beside it, in place or where the object has moved to. See ADR 0600.
+
+#### Scenario: A light that comes on elsewhere
+
+- **WHEN** a gentle flash moves, and another part of the frame turns white or red once at the same moment as one of its
+  changes
+- **THEN** that part does not refuse the relaxed tier
+
+#### Scenario: A red lamp on the moving object
+
+- **WHEN** an object over 30% of the frame flashes gently while it moves, and a small lamp beside it moves along and
+  turns red at the same moments
+- **THEN** the rule set fails for a flash that moves
+
+### Requirement: A moving flash that breaks the tier names the limit that applies
+
+A failure of a flash that moves under a relaxed tier SHALL name the clause of the tier. Its transitions SHALL be those
+that break the limit of the tier when it breaks that limit alone, and those that break the transition limit otherwise.
+
+#### Scenario: Two limits broken in one span
+
+- **WHEN** a gentle flash that moves has more than ten changes a second and lasts longer than 2 seconds
+- **THEN** the NHK/JBA guideline has one failure, for more than six changes
+
+### Requirement: A moving flash within the tier draws the warning of the tier
+
+Each unbroken span of rows of a flash that moves over the transition limit SHALL draw the warning of the relaxed tier
+when no frame of it breaks a limit of the tier. The warning SHALL be left out where one for single pixels covers it, and
+joined with one that overlaps it. A span of either count in which a frame breaks a limit SHALL remove every warning
+that overlaps it. See ADR 0600.
+
+#### Scenario: A gentle flash that stands still
+
+- **WHEN** a flash that uses the tier stands still, so that both counts find it
+- **THEN** the result has one warning, with the area and the bounds of the pixels over the limit
+
+#### Scenario: A flash that stands still and then moves for too long
+
+- **WHEN** a gentle flash stands still for 1.5 seconds and then goes on for 1.4 seconds while it moves
+- **THEN** the rule set fails for a flash that moves and the result has no warning
