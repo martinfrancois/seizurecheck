@@ -2182,6 +2182,25 @@ Both programs also had the other repairs of issue 1030. Their JSON and HTML repo
 passages of 20 to 33 seconds. On five of them the best of three runs each took between 10% less and 2% more processor
 time, while the computer did other work. That is too uneven to rest on, so the instruction counts are the evidence.
 
+### A frame where everything flashes
+
+Most of a flashing frame's blocks of 64 pixels share their runs, or have starts at the same few
+dates. Two steps of the count worked such blocks out pixel by pixel, and now take a block at once
+([issue 861](https://github.com/martinfrancois/seizurecheck/issues/861)):
+
+- The starts for ISO 9241-391 are gathered as one word of 64 bits for each date, then noted once.
+- The relaxed tier decides its two counts and its start once for a block that shares its runs.
+
+Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames, counted with Valgrind
+on 2026-12-26 against `8154e494`, in thousand millions:
+
+| Content | Picture | Before | After | |
+| --- | --- | ---: | ---: | ---: |
+| sRGB | flashing | 77.0 | 60.7 | -21.2% |
+| PQ 10 bit | flashing red | 182.7 | 165.3 | -9.5% |
+| sRGB | noise | 385.2 | 380.8 | -1.1% |
+| sRGB | pan | 159.3 | 159.0 | -0.2% |
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -2577,6 +2596,26 @@ future work does not repeat dead ends unless the listed assumptions change.
     1080p feature film, active luminance `transition_counts` cover `80.1%` of frames for Ofcom/ISO,
     `78.1%` for ITU-R/NHK, and `95.2%` for WCAG, leaving no sparse regime to defer.
   * *Revisit criteria:* Only if a non-default mode ever omits non-failing `transition_counts`.
+
+* **Paths for 16 pixels at once where many of them change (`filter_dense_directed_*`, shipped in 0.5.0 and
+  removed after 0.7.0).**
+  * *Tried:* Where at least 3 of 16 pixels were back at their extreme or possibly reversed, or at least 5
+    went on in their direction, `flash::detection` handled all 16 in a branch-free loop that the
+    compiler turns into SSE2, before the pixel-by-pixel loop. One build compared the thresholds 3 and 5 (as
+    shipped), 16 and 16 (only when all change), and 17 (never).
+  * *Measured outcome:* On two one-minute 1080p passages of *Dominion* (24 threads, all six), never taking
+    them cut the detection from 25.3 to 22.8 and from 21.1 to 18.2 core-s. On four made clips in which
+    nearly every pixel changes (8 s each, three runs each through the program), the whole check took 0.8%
+    less on noise, 0.8% less on a brightness wave, 2.5% less on black and white flashes and 0.7% more on red
+    flashes, all within the spread between runs. The detection alone took 12%, 15% and 17% less on noise and
+    the two kinds of flashes, and 5% (0.1 core-s) more on the wave. The reports were the same.
+  * *Not covered:* `analysis_speed` checks frame by frame and doesn't contain the batch detectors, so its
+    noise and flashing pictures say nothing here. Rule sets on their own were not timed.
+  * *Root cause:* Not proven. The likely reason: such a group reads up to five values for each of its 16
+    pixels and packs up to five flags, even if only three pixels needed it, and pixels that really reversed
+    go through the loop afterwards anyway.
+  * *Revisit criteria:* When a level with 256-bit vectors becomes the baseline, or for content where nearly
+    every pixel turns in every frame and the detection leads the profile.
 
 ### Red flash and lazy red share
 
