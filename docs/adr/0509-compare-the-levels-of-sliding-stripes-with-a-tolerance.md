@@ -154,6 +154,19 @@ waves, a single step, a pulse on half of the patch or neighbours in opposite pha
 changes its verdict. Six of those fail with and without the change, because stripes that drift by
 4.5 pixels a frame count as changing by themselves.
 
+Another 1,500 clips show pans at random speeds from 2 to 70 pixels a frame over steady stripes, at
+15 to 60 frames a second, 233 of them in H.264. 929 fail with and without the change, because so
+fast a drift counts as changing by itself. Of the other 571, three fail with the change, with
+25.6% of the frame against the limit of 25%. Two of them were followed step by step. They move 2.3
+periods a frame over levels that repeat every 20 stripes, so the stripe with the earlier level
+lies just beyond the 15 looked at. Looking further would miss more pulses beside steady stripes.
+
+Four more of the 1,500 change under one rule set. Two pans, at 38.7 and 39.1 pixels a frame in
+H.264, failed NHK/JBA before and now fail ITU-R as well. Their stripes seem to move by one or two
+pixels back, which counts as a pulse in place, and where compression moved an edge the track is no
+longer lost. Two pans, at 37.9 and 62.3 pixels a frame, failed NHK/JBA and now pass. Their path
+moves by two pixels in most frames and by three in some, and the mark now covers the moves of two.
+
 How strong the pulse must be depends on the encoder. The table gives the pulse as the light level's
 way down from 200 cd/m2, for stripes that slide three pixels a frame, and the rule sets that fail.
 The brackets hold what the same stripes give in place.
