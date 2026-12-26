@@ -2048,6 +2048,15 @@ valgrind --tool=callgrind --separate-threads=yes \
 6643b6bf is the pinned baseline of the speed check. It has no `--no-html`, so its counts include the HTML
 report.
 
+The same excerpt and options, but `--threads 12 --memory 40000MB`, 16 runs of each on 2026-12-26 in the
+order 0.7.0, now, now, 0.7.0. The 12 processors were kept free of other work:
+
+| | 0.7.0 | Now | Now against 0.7.0 |
+| --- | ---: | ---: | ---: |
+| Processor time, median | 7.92 s | 6.79 s | -14.3% |
+| Processor time, lowest and highest | 7.72 to 8.16 s | 6.61 to 7.08 s | |
+| Time, median | 1.23 s | 1.01 s | -17.9% |
+
 After the last frame of a batch, and after each frame analysed alone, `Analyzer::admit_and_count` packs a
 flag of saturated red for each pixel into bits. It did so one flag at a time, and now has
 `pack_bools_into_bits` pack eight at a time. The row counts both functions.
