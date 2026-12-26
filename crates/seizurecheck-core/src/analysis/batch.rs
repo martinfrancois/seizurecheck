@@ -640,7 +640,7 @@ impl Analyzer {
                             recycle_unused((pic, None));
                         }
                     }
-                    self.materialize_all_twins();
+                    self.unshare_counts_for(&plan);
                     let count = plan.frames.len();
                     let cur_frames: Vec<_> = queue.drain(..count).collect();
                     self.run_band_batch(&cur_frames, plan, 0, &mut |idx, analyzer| {
@@ -740,7 +740,7 @@ impl Analyzer {
         while cursor < batch.len() {
             let slice = &batch[cursor..batch.len().min(cursor + max_step)];
             if let Some(plan) = self.plan_band_batch(slice) {
-                self.materialize_all_twins();
+                self.unshare_counts_for(&plan);
                 let count = plan.frames.len();
                 self.run_band_batch(&slice[..count], plan, cursor, on_frame);
                 cursor += count;
@@ -1022,7 +1022,13 @@ impl Analyzer {
             || frame_plans
                 .iter()
                 .any(|frame| frame.hist_span > LONGEST_PACKED_WINDOW);
-        if in_bit_slices && !self.batch_takes_compact_bits() {
+        if in_bit_slices
+            && (!self.batch_takes_compact_bits()
+                || self
+                    .countings
+                    .iter()
+                    .any(|stage| stage.twin_parent.is_some()))
+        {
             return None;
         }
 
@@ -1082,6 +1088,14 @@ impl Analyzer {
             red_needs_count,
             in_bit_slices,
         })
+    }
+
+    /// Gives each count runs of its own before the batch of `plan`. That also unpacks bit slices, so
+    /// a batch in bit slices, which has no shared runs, keeps them.
+    fn unshare_counts_for(&mut self, plan: &BatchPlan) {
+        if !plan.in_bit_slices {
+            self.materialize_all_twins();
+        }
     }
 
     /// Whether a batch goes through the loop that keeps the transitions in compact bits.
@@ -4037,8 +4051,9 @@ mod tests {
             for width in [128, 192] {
                 let frames = small_flashing_frames(width, from..from + 8 + seed, colours, rate);
                 let expected = ofcom_one_at_a_time(&frames);
-                for parts in [vec![0..75], vec![0..33, 33..41, 41..42, 42..75]] {
-                    let (result, compact) = ofcom_in_batches(&frames, &parts);
+                let (whole, split) = (0..75, [0..33, 33..41, 41..42, 42..75]);
+                for parts in [std::slice::from_ref(&whole), &split] {
+                    let (result, compact) = ofcom_in_batches(&frames, parts);
                     assert!(compact, "seed {seed}, width {width}");
                     assert_eq!(result, Some(expected.clone()), "seed {seed}, width {width}");
                 }
