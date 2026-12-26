@@ -2491,6 +2491,51 @@ future work does not repeat dead ends unless the listed assumptions change.
     `ITU-R`/`NHK`-only runs without `WCAG`). Only revisit WCAG deferral if exact local settlement
     guarantees `max_uncert == 0` with zero disk replay.
 
+* **Finer steps for the limit of the quick red check (tried in
+  [#1072](https://github.com/martinfrancois/seizurecheck/issues/1072), not kept).**
+  * *Tried:* The quick check compares a block of 64 pixels with one limit, rounded up to one of 16
+    steps (`Q_BUCKETS`), in the range that matters most by up to half. The trial had 89 steps, eight
+    for each doubling, so that fewer pixels go on to the slower check, `filter_nonred_one_soa`.
+  * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 300
+    frames each, every 48th row). The pixels left fell from 61% to 40% and from 40% to 18%, and the
+    blocks with more than 4 pixels left from 73% to 59% and from 49% to 30%. The slower check takes
+    2.1 of 62 to 67 core-milliseconds a frame, so the blocks promised 0.6% to 1.2% of the time.
+  * *Measured outcome:* All six rule sets, musl release builds that differ in this change alone. The
+    base was commit 8154e494 with the changes then waiting for 1.0.0. Callgrind counted 98.43 to
+    98.30 billion instructions (-0.13%) and 85.06 to 84.73 billion (-0.39%) on 152 frames of each
+    passage with 24 threads. Four runs of each program that took turns on 16 threads gave a paired
+    difference in processor time of -0.9% (from -9.0% to +2.0%) on 818 frames and +0.7% (from -1.2%
+    to +1.2%) on 804 frames, so no gain shows. Four other clips gave -1.6%, 0.0%, +0.7% and +1.0%.
+    The JSON reports of the last run of each program were the same.
+  * *Root cause:* Far more blocks go on in the program than in the simulation: 95% and 98% of the
+    checked blocks before, 93% and 92% after, where the simulation had 78% and 55% before. Why they
+    differ was not found. The slower check reads all 64 pixels unless at most 4 are left in each
+    half of the block, and its cost per call fell by under 2%. The quick check itself got 2.5% and
+    8% dearer.
+  * *Revisit criteria:* When a simulation reproduces the program's 95% and 98%, or with a limit for
+    each 16 pixels.
+
+* **One check of the red share for a batch of frames (bounded, not built).**
+  * *Idea:* Keep the least red and the most green and blue of each pixel over the frames of a batch,
+    and check the red share once for all of them where no frame shows a saturated red. Exact, without
+    a second reading of the file.
+  * *Bound:* A simulation on two calm passages of a feature film (1080p, 25 frames per second, 360
+    frames each, every 24th row). Over 4, 8 and 20 frames the check settles 90%, 84% and 73% of the
+    pixels in the first passage, and 62%, 43% and 22% in the second. Of the blocks of 64 pixels it
+    settles 37% and 7% over 20 frames.
+  * *Root cause:* Red, green and blue reach their extremes in different frames, so the combined
+    colour is less red than any that was shown. The passage where red costs most gains least.
+  * *Revisit criteria:* With a cheap bound of the share itself for each frame, not of its three
+    parts.
+
+* **Merging the red work of rule sets that share a formula (looked for, none found).**
+  * *Outcome:* WCAG, ITU-R and NHK/JBA already share one red share on every frame. Ofcom and ISO
+    share another, which is put off
+    ([ADR 0403](adr/0403-lazy-red-share-certification-for-whole-frame-cohorts.md)). The Trace Center
+    2024 proposal follows none. The check of single channels already reads both photometric models at
+    once.
+  * *Revisit criteria:* When Ofcom's and ISO's red share has to be followed on every frame too.
+
 ### Pattern scanning, probing and compaction
 
 #### Mathematically unsound approaches and theoretical dead ends (not shipped)
@@ -2524,7 +2569,8 @@ future work does not repeat dead ends unless the listed assumptions change.
     but breaks regularity at relaxed `C' = 11.15` (0% coverage, false negative). Moreover, because
     of the concave EOTF ratio across RGB, a `20 cd/m²` edge in one photometry only guarantees an
     `11.15–11.7 cd/m²` edge in the other (`9.13 cd/m²` at super-white `255`).
-  * *Revisit criteria:* Only zero-relaxation edge-count-only domination on identical-EOTF pairings
+  * *Revisit criteria:* For an edge count alone, see the scan that clears line groups further down.
+    Otherwise only zero-relaxation edge-count-only domination on identical-EOTF pairings
     (or dark `max_rgb <= 142` subsets, though line-wide dark-group skipping also regressed in
     practice because a single bright pixel disqualifies a 1,920-px line).
 
@@ -2535,6 +2581,28 @@ future work does not repeat dead ends unless the listed assumptions change.
     tracking over `prev_q` would add `+720 GB` of frame reads across the 2-hour film while a single
     moving block invalidates an entire 1,920-px row group.
   * *Revisit criteria:* Only for synthetic/screen-capture content with large stationary regions.
+
+* **One scan that clears line groups for both photometric models, or for several frames (bounded,
+  not built).**
+  * *Idea:* Count edges only. A group of 16 lines with too few edges for a pattern at 11.15 cd/m2
+    has too few at 20 cd/m2 under either photometric model, except above nominal white, where the
+    bound is 9.13 cd/m2. Regularity plays no part in a count, so the counterexample to the relaxed
+    probing above does not apply. A group with too few edges in the extremes of several frames has
+    too few in each of them.
+  * *Bound:* A count on the luma of two calm passages of a feature film (104 frames each, 1080p).
+    Range over rows, columns and the two diagonals, in % of the groups:
+
+    | Scan | Passage 1 | Passage 2 |
+    | --- | ---: | ---: |
+    | One frame, one model | 15 to 53 | 56 to 78 |
+    | One frame, both models | 5 to 46 | 22 to 58 |
+    | 4 frames together | 7 to 47 | 36 to 64 |
+    | 8 frames together | 5 to 43 | 20 to 49 |
+
+  * *Root cause:* The scan for both models comes on top of the two exact ones and clears at most
+    58% of their groups in any direction. The groups that a scan of several frames clears have few
+    edges and are the cheap ones, so little time is left to gain. How little was not measured.
+  * *Revisit criteria:* If scanning a group without edges ever costs as much as one with many.
 
 #### Scanning, tile layout and `EdgeQ` representation
 
@@ -2979,6 +3047,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     adds gather/repack overhead and 256-bit execution pressure that nearly cancels hardware `POPCNT`/`BMI`.
   * *Revisit criteria:* Do not add portable runtime AVX2 dispatch unless core inner loops are
     explicitly redesigned around 256-bit wide SoA arithmetic without table gathers.
+  * *Such a redesign of the pattern scan alone (not built):* a rough guess, not a measurement, is 1%
+    to 2% of a calm frame on the Core Ultra 9 285, if only its 8 P-cores gain and its 16 E-cores
+    don't.
 
 * **Breaking branchless `u16` SIMD max-finding and fused mask-packing consolidation on baseline SSE2.**
   * *Tried:* Replaced a `u16` representation that lowered to branchless SSE2 maximum-finding, and
