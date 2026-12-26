@@ -16,7 +16,7 @@ use seizurecheck_core::analysis::{
     Analysis, AnalysisError, FrameTime, NotChecked, Offered, not_checked, unchecked_field_order,
 };
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, SharedPatternScans};
-use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -630,6 +630,7 @@ fn check_using(
         threads: 1,
         ..decoding
     };
+    // They hold the pool of planes, so a restart drops them: the next check has a pool of its own.
     let (reading, other_reading) = shapes::readings(
         &check.rule_sets,
         frames,
@@ -664,6 +665,7 @@ fn check_using(
     // docs/adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md
     if decoder_threads(check, &info, parallel, decode_threads, available) < decode_threads {
         drop(video);
+        drop((options, other_reading));
         return check_using(
             check,
             input,
@@ -726,6 +728,7 @@ fn check_using(
         Some(Ok(frame)) => frame,
         Some(Err(_)) | None if decode_threads > 1 => {
             drop(video);
+            drop((options, other_reading));
             progress.step("retrying with one decoder thread", 0);
             return check_using(
                 check,
@@ -774,6 +777,7 @@ fn check_using(
         Err(_) if decode_threads > 1 => {
             drop(analyzer);
             drop(pictures);
+            drop((options, other_reading));
             progress.step("retrying with one decoder thread", 0);
             return check_using(
                 check,
@@ -804,6 +808,7 @@ fn check_using(
         if decoding.frames == Some(frames) {
             return Err(NoVerdict::decoding(path, error));
         }
+        drop((options, other_reading));
         progress.step("restarting at the size of the largest picture", 0);
         return check_using(
             check,
@@ -822,6 +827,7 @@ fn check_using(
     if !analyzer.resolved() {
         drop(analyzer);
         drop(pictures);
+        drop((options, other_reading));
         progress.step("restarting full analysis", 0);
         return check_using(
             check,
@@ -837,6 +843,7 @@ fn check_using(
         if decode_threads > 1 {
             drop(analyzer);
             drop(pictures);
+            drop((options, other_reading));
             progress.step("retrying with one decoder thread", 0);
             return check_using(
                 check,
@@ -1139,6 +1146,7 @@ fn check_using(
         .map_err(|error| NoVerdict::analysis(path, &error))?
     else {
         drop(pictures);
+        drop((options, other_reading));
         progress.step("restarting full analysis", 0);
         return check_using(
             check,
@@ -2631,10 +2639,6 @@ fn decode(
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
-    let plane_pool = PlanePool::new();
-    video.set_plane_pool(plane_pool.clone());
-    analyzer.set_plane_pool(plane_pool.clone());
-    pictures.set_plane_pool(plane_pool);
     let map_frame_at = pictures.map_frame_at;
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(frames_ahead);

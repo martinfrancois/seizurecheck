@@ -17,7 +17,7 @@ use std::thread;
 use seizurecheck_core::analysis::{Bounds, FrameTime};
 use seizurecheck_core::colour::Range;
 use seizurecheck_core::conversion::rgb_row;
-use seizurecheck_core::frame::{BitDepth, Frame, PlanePool, Timestamp};
+use seizurecheck_core::frame::{BitDepth, Frame, Timestamp};
 use seizurecheck_decode::{Options, Presentation, PresentationState, PresentedVideo};
 use seizurecheck_report::{StillData, StillImage, Time, ValidatedPngDataUri, Window};
 
@@ -146,14 +146,6 @@ impl PictureStore {
     }
 }
 
-fn recycle_frame(frame: Arc<Frame>, pool: Option<&PlanePool>) {
-    if let Some(pool) = pool
-        && let Ok(owned) = Arc::try_unwrap(frame)
-    {
-        pool.put_frame(owned);
-    }
-}
-
 type PictureJob = (u64, Arc<Frame>);
 type SeekChunkResult = Result<Option<Vec<(u64, StoredStill)>>, NoVerdict>;
 
@@ -162,7 +154,6 @@ fn drain_picture_queue(
     store: &Mutex<PictureStore>,
     waiting: &WaitingPictures,
     cancel: &AtomicBool,
-    pool: Option<&PlanePool>,
     scale: fn(&Frame) -> Scaled,
 ) {
     let mut png_scratch = Vec::new();
@@ -175,12 +166,11 @@ fn drain_picture_queue(
             break;
         };
         if cancel.load(Ordering::Relaxed) {
-            recycle_frame(frame, pool);
             continue;
         }
         let timestamp = frame.timestamp();
         let scaled = scale(&frame);
-        recycle_frame(frame, pool);
+        drop(frame);
         let Some(encoded) = encode_stored(&scaled, &mut png_scratch, waiting) else {
             continue;
         };
@@ -199,7 +189,6 @@ pub(super) struct PictureCapture {
     tx: Option<mpsc::SyncSender<PictureJob>>,
     store: Arc<Mutex<PictureStore>>,
     waiting: WaitingPictures,
-    pool: Option<PlanePool>,
 }
 
 impl PictureCapture {
@@ -212,17 +201,15 @@ impl PictureCapture {
             guard.insert(position)
         };
         if !inserted {
-            recycle_frame(frame, self.pool.as_ref());
             return;
         }
         if let Some(tx) = self.tx.as_ref() {
-            if let Err(mpsc::SendError((_, returned))) = tx.send((position, frame)) {
-                recycle_frame(returned, self.pool.as_ref());
-            }
+            // Without a worker left there is no still, and the report reads the frame again.
+            let _ = tx.send((position, frame));
         } else {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
-            recycle_frame(frame, self.pool.as_ref());
+            drop(frame);
             let mut png_scratch = Vec::new();
             let Some(encoded) = encode_stored(&scaled, &mut png_scratch, &self.waiting) else {
                 return;
@@ -243,7 +230,6 @@ impl PictureCapture {
 pub(super) struct Pictures {
     budget: u64,
     seen: Arc<Mutex<HashSet<u64>>>,
-    pool: Option<PlanePool>,
     tx: Option<mpsc::SyncSender<PictureJob>>,
     /// Only the workers own the receiver. When all of them have panicked it is gone, and a send
     /// into a full queue fails instead of waiting for ever.
@@ -266,7 +252,6 @@ impl Pictures {
         Self {
             budget: bytes,
             seen: Arc::new(Mutex::new(HashSet::new())),
-            pool: None,
             tx: None,
             rx: Weak::new(),
             store: Arc::new(Mutex::new(PictureStore::new(bytes))),
@@ -285,10 +270,6 @@ impl Pictures {
         &self.waiting
     }
 
-    pub(super) fn set_plane_pool(&mut self, pool: PlanePool) {
-        self.pool = Some(pool);
-    }
-
     /// Returns a `Send + Sync` capture handle for parallel replay workers, or `None` when
     /// thumbnail caching is disabled (`budget == 0`).
     pub(super) fn capture_handle(&mut self) -> Option<PictureCapture> {
@@ -301,7 +282,6 @@ impl Pictures {
             tx: self.tx.clone(),
             store: Arc::clone(&self.store),
             waiting: self.waiting.clone(),
-            pool: self.pool.clone(),
         })
     }
 
@@ -319,7 +299,6 @@ impl Pictures {
             let worker_store = Arc::clone(&self.store);
             let worker_waiting = self.waiting.clone();
             let worker_cancel = Arc::clone(&self.cancel);
-            let worker_pool = self.pool.clone();
             let scale = self.scale;
             if let Ok(handle) = thread::Builder::new().spawn(move || {
                 drain_picture_queue(
@@ -327,7 +306,6 @@ impl Pictures {
                     &worker_store,
                     &worker_waiting,
                     &worker_cancel,
-                    worker_pool.as_ref(),
                     scale,
                 );
             }) {
@@ -343,7 +321,6 @@ impl Pictures {
 
     pub(super) fn capture_arc(&mut self, position: u64, frame: Arc<Frame>) {
         if self.budget == 0 {
-            recycle_frame(frame, self.pool.as_ref());
             return;
         }
         let inserted = {
@@ -354,18 +331,16 @@ impl Pictures {
             guard.insert(position)
         };
         if !inserted {
-            recycle_frame(frame, self.pool.as_ref());
             return;
         }
         self.ensure_started();
         if let Some(tx) = self.tx.as_ref() {
-            if let Err(mpsc::SendError((_, returned))) = tx.send((position, frame)) {
-                recycle_frame(returned, self.pool.as_ref());
-            }
+            // Without a worker left there is no still, and the report reads the frame again.
+            let _ = tx.send((position, frame));
         } else {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
-            recycle_frame(frame, self.pool.as_ref());
+            drop(frame);
             let Some(encoded) = encode_stored(&scaled, &mut self.sync_scratch, &self.waiting)
             else {
                 return;
@@ -401,14 +376,7 @@ impl Pictures {
     fn finish_background(&mut self) {
         self.tx = None;
         if let Some(rx) = self.rx.upgrade() {
-            drain_picture_queue(
-                &rx,
-                &self.store,
-                &self.waiting,
-                &self.cancel,
-                self.pool.as_ref(),
-                self.scale,
-            );
+            drain_picture_queue(&rx, &self.store, &self.waiting, &self.cancel, self.scale);
         }
         for handle in self.workers.drain(..) {
             handle

@@ -569,7 +569,7 @@ impl Analyzer {
 
     /// Waits for all in-flight asynchronous pattern-bound pre-scans and applies them in order.
     pub(super) fn flush_async_pattern_bounds(&mut self) {
-        let _ = self.join_async_window(None);
+        self.join_async_window(None);
         self.drain_async_pattern_bounds(true);
     }
 

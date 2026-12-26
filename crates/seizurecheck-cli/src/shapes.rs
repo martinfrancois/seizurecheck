@@ -103,7 +103,7 @@ impl Frames {
 }
 
 /// Rule sets that measure the same frames, and how the file is read into those.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub(crate) struct Reading {
     pub(crate) rule_sets: Vec<RuleSet>,
     pub(crate) options: Options,
@@ -212,28 +212,25 @@ mod tests {
     use seizurecheck_core::viewing_condition::{Length, LengthUnit, Screen, ViewingCondition};
     use seizurecheck_decode::{Options, OtherShapes, PictureSize, PictureSizes};
 
-    use super::{Frames, NoFrames, readings};
+    use super::{Frames, NoFrames, Reading, readings};
 
     const SIZE: PictureSize = PictureSize {
         width: 640,
         height: 360,
     };
 
-    /// The names of the rule sets of each reading, with how it brings pictures to its frames.
-    fn split(rule_sets: &[RuleSet], frames: Option<Frames>) -> Vec<(Vec<RuleSet>, Options)> {
+    /// How a reading brings pictures to its frames.
+    type Way = (Option<PictureSize>, OtherShapes);
+
+    /// The rule sets of each reading, with how it brings pictures to its frames.
+    fn split(rule_sets: &[RuleSet], frames: Option<Frames>) -> Vec<(Vec<RuleSet>, Way)> {
         let (first, second) = readings(rule_sets, frames, &Options::default());
         std::iter::once(first)
             .chain(second)
-            .map(|reading| (reading.rule_sets, reading.options))
+            .map(|Reading { rule_sets, options }| {
+                (rule_sets, (options.picture_size, options.other_shapes))
+            })
             .collect()
-    }
-
-    fn options(picture_size: Option<PictureSize>, other_shapes: OtherShapes) -> Options {
-        Options {
-            picture_size,
-            other_shapes,
-            ..Options::default()
-        }
     }
 
     #[test]
@@ -241,11 +238,11 @@ mod tests {
         let all = [WCAG_2_3_1, ITU_R_BT1702_3];
         assert_eq!(
             split(&all, None),
-            [(all.to_vec(), options(None, OtherShapes::Refused))]
+            [(all.to_vec(), (None, OtherShapes::Refused))]
         );
         assert_eq!(
             split(&all, Some(Frames::Picture(SIZE))),
-            [(all.to_vec(), options(Some(SIZE), OtherShapes::Refused))]
+            [(all.to_vec(), (Some(SIZE), OtherShapes::Refused))]
         );
     }
 
@@ -253,8 +250,8 @@ mod tests {
     fn a_shape_that_changes_is_fitted_for_a_window_and_stretched_for_a_share() {
         let windowed = vec![WCAG_2_3_1, TRACE_2024];
         let whole = vec![ISO_9241_391, ITU_R_BT1702_3, OFCOM_ANNEX_1, NHK_JBA_2020];
-        let fitted = (windowed.clone(), options(Some(SIZE), OtherShapes::Fitted));
-        let stretched = (whole.clone(), options(Some(SIZE), OtherShapes::Stretched));
+        let fitted = (windowed.clone(), (Some(SIZE), OtherShapes::Fitted));
+        let stretched = (whole.clone(), (Some(SIZE), OtherShapes::Stretched));
         let frames = Some(Frames::Screen(SIZE));
         let all = [windowed.clone(), whole.clone()].concat();
         assert_eq!(split(&all, frames), [stretched.clone(), fitted.clone()]);
@@ -267,7 +264,7 @@ mod tests {
         let all = [WCAG_2_3_1, ITU_R_BT1702_3];
         assert_eq!(
             split(&all, Some(Frames::Page(SIZE))),
-            [(all.to_vec(), options(Some(SIZE), OtherShapes::Stretched))]
+            [(all.to_vec(), (Some(SIZE), OtherShapes::Stretched))]
         );
     }
 

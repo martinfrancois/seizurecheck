@@ -238,6 +238,29 @@ pub struct Frame {
     timestamp: Timestamp,
     pixels: Pixels,
     stripe_lines: Option<Arc<StripeLines>>,
+    home: Home,
+}
+
+/// The pool that gets the planes of a frame back. It says nothing about the picture, so frames
+/// that differ only here are equal.
+#[derive(Clone, Debug)]
+struct Home(Option<PlanePool>);
+
+impl PartialEq for Home {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Home {}
+
+/// Whoever drops a frame last returns its planes, so no reader of a shared frame has to.
+impl Drop for Frame {
+    fn drop(&mut self) {
+        if let Some(pool) = self.home.0.take() {
+            pool.put_pixels(self.take_pixels());
+        }
+    }
 }
 
 /// The rows and columns of a frame in which the pattern check reads it, where some were repeated to
@@ -359,6 +382,7 @@ impl Frame {
             timestamp,
             pixels,
             stripe_lines: None,
+            home: Home(None),
         })
     }
 
@@ -383,6 +407,13 @@ impl Frame {
     #[must_use]
     pub fn stripe_lines(&self) -> Option<&Arc<StripeLines>> {
         self.stripe_lines.as_ref()
+    }
+
+    /// The frame, whose planes go back to `pool` when it is dropped.
+    #[must_use]
+    pub fn returning_to(mut self, pool: &PlanePool) -> Self {
+        self.home = Home(Some(pool.clone()));
+        self
     }
 
     /// The size, bit depth, colour description and field order.
@@ -415,17 +446,29 @@ impl Frame {
 
     /// Consumes the frame and returns its owned sample buffers.
     #[must_use]
-    pub fn into_pixels(self) -> Pixels {
-        self.pixels
+    pub fn into_pixels(mut self) -> Pixels {
+        self.home = Home(None);
+        self.take_pixels()
+    }
+
+    fn take_pixels(&mut self) -> Pixels {
+        std::mem::replace(&mut self.pixels, Pixels::PackedRgb(Vec::new()))
     }
 }
 
-/// Bounded pool of reusable sample planes shared between a decoder and analyzer
+/// Bounded pool of reusable sample planes shared between the decoders of a file and its frames
 /// so decoded frames recycle warm virtual memory instead of triggering per-frame `mmap`/`munmap`.
-#[derive(Clone, Debug, Default)]
+/// Clones share their planes.
+#[derive(Clone, Default)]
 pub struct PlanePool {
     buffers: Arc<Mutex<Vec<Vec<u16>>>>,
     buffers_u8: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl fmt::Debug for PlanePool {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("PlanePool").finish_non_exhaustive()
+    }
 }
 
 impl PlanePool {
@@ -440,74 +483,27 @@ impl PlanePool {
     /// Returns a cleared buffer with capacity at least `len`, reusing a pooled one when available.
     #[must_use]
     pub fn take(&self, len: usize) -> Vec<u16> {
-        let mut guard = self
-            .buffers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pos) = guard
-            .iter()
-            .position(|buf| buf.capacity() >= len && buf.capacity() <= len.saturating_mul(2))
-        {
-            let mut buf = guard.swap_remove(pos);
-            buf.clear();
-            return buf;
-        }
-        drop(guard);
-        Vec::with_capacity(len)
+        take_from(&self.buffers, len)
     }
 
     /// Returns a cleared byte buffer with capacity at least `len`, reusing a pooled one when available.
     #[must_use]
     pub fn take_u8(&self, len: usize) -> Vec<u8> {
-        let mut guard = self
-            .buffers_u8
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(pos) = guard
-            .iter()
-            .position(|buf| buf.capacity() >= len && buf.capacity() <= len.saturating_mul(2))
-        {
-            let mut buf = guard.swap_remove(pos);
-            buf.clear();
-            return buf;
-        }
-        drop(guard);
-        Vec::with_capacity(len)
+        take_from(&self.buffers_u8, len)
     }
 
-    /// Returns a sample plane buffer to the pool if capacity remains.
-    pub fn put(&self, mut buf: Vec<u16>) {
-        if buf.capacity() == 0 {
-            return;
-        }
-        let mut guard = self
-            .buffers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_CACHED {
-            buf.clear();
-            guard.push(buf);
-        }
+    /// Returns a sample plane buffer to the pool. A full pool frees its oldest one for it.
+    pub fn put(&self, buf: Vec<u16>) {
+        put_into(&self.buffers, buf);
     }
 
-    /// Returns a byte sample plane buffer to the pool if capacity remains.
-    pub fn put_u8(&self, mut buf: Vec<u8>) {
-        if buf.capacity() == 0 {
-            return;
-        }
-        let mut guard = self
-            .buffers_u8
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < Self::MAX_CACHED {
-            buf.clear();
-            guard.push(buf);
-        }
+    /// Returns a byte sample plane buffer to the pool. A full pool frees its oldest one for it.
+    pub fn put_u8(&self, buf: Vec<u8>) {
+        put_into(&self.buffers_u8, buf);
     }
 
-    /// Returns all sample planes of `frame` to the pool.
-    pub fn put_frame(&self, frame: Frame) {
-        match frame.into_pixels() {
+    fn put_pixels(&self, pixels: Pixels) {
+        match pixels {
             Pixels::PackedRgb(samples) => self.put(samples),
             Pixels::PlanarYCbCr { y, cb, cr, .. } => {
                 self.put(y);
@@ -521,6 +517,40 @@ impl PlanePool {
             }
         }
     }
+}
+
+/// The smallest buffer that fits, so that a small plane doesn't take the memory of a large one.
+fn take_from<T>(buffers: &Mutex<Vec<Vec<T>>>, len: usize) -> Vec<T> {
+    let mut waiting = buffers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fitting = waiting
+        .iter()
+        .enumerate()
+        .filter(|(_, buf)| (len..=len.saturating_mul(2)).contains(&buf.capacity()))
+        .min_by_key(|(_, buf)| buf.capacity())
+        .map(|(place, _)| place);
+    if let Some(place) = fitting {
+        return waiting.remove(place);
+    }
+    drop(waiting);
+    Vec::with_capacity(len)
+}
+
+/// Keeps `buf` behind the buffers that came before it. Planes of a size that nobody asks for any
+/// more leave the pool that way.
+fn put_into<T>(buffers: &Mutex<Vec<Vec<T>>>, mut buf: Vec<T>) {
+    if buf.capacity() == 0 {
+        return;
+    }
+    buf.clear();
+    let mut waiting = buffers
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let oldest = (waiting.len() >= PlanePool::MAX_CACHED).then(|| waiting.remove(0));
+    waiting.push(buf);
+    drop(waiting);
+    drop(oldest);
 }
 
 /// The samples per pixel of packed R'G'B'.
@@ -653,3 +683,119 @@ impl fmt::Display for FrameError {
 }
 
 impl core::error::Error for FrameError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::colour::{Primaries, Range};
+
+    /// A frame of 2 by 2 pixels whose planes come from `pool`.
+    fn frame_from(pool: &PlanePool, bits: u8) -> Frame {
+        let format = FrameFormat {
+            width: 2,
+            height: 2,
+            bit_depth: BitDepth::new(bits).expect("a bit depth"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let timestamp = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        let subsampling = ChromaSubsampling::Cs420;
+        let pixels = if bits == 8 {
+            let plane = |len| {
+                let mut plane = pool.take_u8(len);
+                plane.resize(len, 100);
+                plane
+            };
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y: plane(4),
+                cb: plane(1),
+                cr: plane(1),
+            }
+        } else {
+            let plane = |len| {
+                let mut plane = pool.take(len);
+                plane.resize(len, 100);
+                plane
+            };
+            Pixels::PlanarYCbCr {
+                subsampling,
+                y: plane(4),
+                cb: plane(1),
+                cr: plane(1),
+            }
+        };
+        Frame::new(format, timestamp, pixels).expect("a frame")
+    }
+
+    /// The planes of 16 and of 8 bits that wait in `pool`.
+    fn waiting(pool: &PlanePool) -> [usize; 2] {
+        [
+            pool.buffers.lock().expect("no panic").len(),
+            pool.buffers_u8.lock().expect("no panic").len(),
+        ]
+    }
+
+    #[test]
+    fn the_last_holder_of_a_shared_frame_returns_its_planes() {
+        for (bits, returned) in [(8, [0, 3]), (10, [3, 0])] {
+            let pool = PlanePool::new();
+            let first = Arc::new(frame_from(&pool, bits).returning_to(&pool));
+            let second = Arc::clone(&first);
+            drop(first);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, one holder left");
+            drop(second);
+            assert_eq!(waiting(&pool), returned, "{bits} bits, no holder left");
+            let next = frame_from(&pool, bits);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, planes in use again");
+            drop(next);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, a frame of no pool");
+        }
+    }
+
+    #[test]
+    fn a_plane_takes_the_smallest_memory_that_fits() {
+        let pool = PlanePool::new();
+        pool.put(Vec::with_capacity(200));
+        pool.put(Vec::with_capacity(100));
+        assert_eq!(pool.take(100).capacity(), 100);
+        assert_eq!(pool.take(100).capacity(), 200);
+    }
+
+    #[test]
+    fn a_full_pool_frees_planes_of_an_earlier_size() {
+        let pool = PlanePool::new();
+        for _ in 0..PlanePool::MAX_CACHED {
+            pool.put_u8(Vec::with_capacity(4_000));
+        }
+        pool.put_u8(Vec::with_capacity(1_000));
+        assert_eq!(waiting(&pool), [0, PlanePool::MAX_CACHED]);
+        let _reused = pool.take_u8(1_000);
+        assert_eq!(waiting(&pool), [0, PlanePool::MAX_CACHED - 1]);
+    }
+
+    #[test]
+    fn samples_taken_out_of_a_frame_stay_with_the_taker() {
+        let pool = PlanePool::new();
+        let pixels = frame_from(&pool, 8).returning_to(&pool).into_pixels();
+        assert_eq!(waiting(&pool), [0, 0]);
+        assert_eq!(&pixels, frame_from(&pool, 8).pixels());
+    }
+
+    #[test]
+    fn the_pool_of_a_frame_does_not_count_when_frames_are_compared() {
+        let pool = PlanePool::new();
+        assert_eq!(
+            frame_from(&pool, 8).returning_to(&pool),
+            frame_from(&pool, 8)
+        );
+    }
+}

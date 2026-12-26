@@ -357,11 +357,11 @@ impl Plan {
         reader: &Reader,
         width: usize,
         height: usize,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Vec<u8>, DecodeError> {
         self.fits(picture, reader, width)?;
         let len = width * height;
-        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take_u8(len));
+        let mut samples = pool.take_u8(len);
         for y in 0..height {
             samples.extend_from_slice(&picture.row(reader.plane, y)[..width]);
         }
@@ -375,23 +375,23 @@ impl Plan {
         reader: &Reader,
         width: usize,
         height: usize,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Vec<u16>, DecodeError> {
         self.fits(picture, reader, width)?;
         let len = width * height;
-        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+        let mut samples = pool.take(len);
         for y in 0..height {
             reader.append(picture.row(reader.plane, y), width, &mut samples);
         }
         Ok(samples)
     }
 
-    /// Reads a picture, reusing sample buffers from `pool` when provided.
+    /// Reads a picture, reusing sample buffers from `pool`.
     pub(crate) fn read(
         &self,
         picture: &Picture,
         reading: Reading,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Read, DecodeError> {
         let Reading {
             size,
@@ -429,7 +429,7 @@ impl Plan {
                 alpha.is_some(),
             ),
         };
-        if let (Some(alpha), Some(pool)) = (alpha, pool) {
+        if let Some(alpha) = alpha {
             pool.put(alpha);
         }
         Ok(Read {
@@ -445,13 +445,13 @@ impl Plan {
         reader: &Reader,
         (width, height): (usize, usize),
         backdrop: BackdropLevels,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<(Pixels, bool), DecodeError> {
         self.fits(picture, reader, width)?;
         let max = self.bit_depth.max_code();
         let palette = picture.palette();
         let len = width * height * 3;
-        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+        let mut samples = pool.take(len);
         let mut transparent = false;
         for y in 0..height {
             let row = picture.row(reader.plane, y);
@@ -484,14 +484,14 @@ impl Plan {
         (width, height): (usize, usize),
         alpha: Option<&[u16]>,
         backdrop: BackdropLevels,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Pixels, DecodeError> {
         for reader in readers {
             self.fits(picture, reader, width)?;
         }
         let max = self.bit_depth.max_code();
         let len = width * height * 3;
-        let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+        let mut samples = pool.take(len);
         for y in 0..height {
             let rows = readers.map(|reader| picture.row(reader.plane, y));
             for x in 0..width {
@@ -509,7 +509,7 @@ impl Plan {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "picture, reader, size, optional alpha, grey mode, backdrop and optional plane pool"
+        reason = "picture, reader, size, optional alpha, grey mode, backdrop and plane pool"
     )]
     fn grey(
         &self,
@@ -519,7 +519,7 @@ impl Plan {
         alpha: Option<&[u16]>,
         as_rgb: bool,
         backdrop: BackdropLevels,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Pixels, DecodeError> {
         let max = self.bit_depth.max_code();
         let mut luma = self.plane(picture, reader, width, height, pool)?;
@@ -530,17 +530,15 @@ impl Plan {
         }
         if as_rgb {
             let len = luma.len() * 3;
-            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            let mut samples = pool.take(len);
             samples.extend(luma.iter().flat_map(|&sample| [sample; 3]));
-            if let Some(pool) = pool {
-                pool.put(luma);
-            }
+            pool.put(luma);
             return Ok(Pixels::PackedRgb(samples));
         }
         // Use the same sizes when taking and returning the neutral planes.
         let chroma = || {
             let len = width.div_ceil(2) * height.div_ceil(2);
-            let mut samples = pool.map_or_else(|| Vec::with_capacity(len), |p| p.take(len));
+            let mut samples = pool.take(len);
             samples.resize(len, backdrop.neutral);
             samples
         };
@@ -554,7 +552,7 @@ impl Plan {
 
     #[expect(
         clippy::too_many_arguments,
-        reason = "picture, component readers, subsampling, size, optional alpha, backdrop and optional plane pool"
+        reason = "picture, component readers, subsampling, size, optional alpha, backdrop and plane pool"
     )]
     fn ycbcr(
         &self,
@@ -564,7 +562,7 @@ impl Plan {
         (width, height): (usize, usize),
         alpha: Option<&[u16]>,
         backdrop: BackdropLevels,
-        pool: Option<&PlanePool>,
+        pool: &PlanePool,
     ) -> Result<Pixels, DecodeError> {
         let max = self.bit_depth.max_code();
         let (shift_x, shift_y) = (subsampling.horizontal_shift(), subsampling.vertical_shift());

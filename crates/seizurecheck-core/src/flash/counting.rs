@@ -13098,12 +13098,41 @@ pub(crate) struct DirectionWords {
     pub(crate) fall: Vec<u64>,
 }
 
+thread_local! {
+    /// Buffers of dropped [`DirectionWords`]. A picture needs hundreds of them, a few at a time.
+    static SPARE_WORDS: core::cell::RefCell<Vec<Vec<u64>>> =
+        const { core::cell::RefCell::new(Vec::new()) };
+}
+
+impl Drop for DirectionWords {
+    fn drop(&mut self) {
+        // A thread that ends may have dropped its spare buffers already.
+        let _ = SPARE_WORDS.try_with(|spares| {
+            let mut spares = spares.borrow_mut();
+            if spares.len() < Self::MAX_SPARES {
+                spares.push(core::mem::take(&mut self.rise));
+                spares.push(core::mem::take(&mut self.fall));
+            }
+        });
+    }
+}
+
 impl DirectionWords {
+    /// Two buffers for each kind of flash that one band can count, with room to spare.
+    const MAX_SPARES: usize = 32;
+
+    fn zeroes(blocks: usize) -> Vec<u64> {
+        let mut words = SPARE_WORDS.with_borrow_mut(Vec::pop).unwrap_or_default();
+        words.clear();
+        words.resize(blocks, 0);
+        words
+    }
+
     /// `masks` marks the pixels with a transition, where the caller knows them.
     pub(crate) fn of(transitions: &[Option<Direction>], masks: Option<&[u64]>) -> Self {
         let blocks = transitions.len().div_ceil(RING_BLOCK);
-        let mut rise = vec![0_u64; blocks];
-        let mut fall = vec![0_u64; blocks];
+        let mut rise = Self::zeroes(blocks);
+        let mut fall = Self::zeroes(blocks);
         for (index, block) in transitions.chunks(RING_BLOCK).enumerate() {
             let changed = masks.map_or_else(|| transitions_mask(block), |masks| masks[index]);
             debug_assert_eq!(changed, transitions_mask(block), "mask of block {index}");
@@ -15435,6 +15464,21 @@ mod tests {
         assert!(starts_after_a_pause(PAUSE | runs, runs));
         assert!(!starts_after_a_pause(PAUSE | runs, 0b1001));
         assert!(!starts_after_a_pause(runs, runs));
+    }
+
+    #[test]
+    fn direction_words_in_a_used_buffer_hold_only_the_new_directions() {
+        let rising = vec![Some(Direction::Rising); 3 * RING_BLOCK];
+        drop(DirectionWords::of(&rising, None));
+        let mut falling_once = vec![None; 2 * RING_BLOCK];
+        falling_once[RING_BLOCK + 3] = Some(Direction::Falling);
+        let words = DirectionWords::of(&falling_once, None);
+        assert_eq!(words.rise, [0, 0]);
+        assert_eq!(words.fall, [0, 1 << 3]);
+        assert!(
+            SPARE_WORDS.with_borrow(Vec::is_empty),
+            "the words take the buffers of the dropped ones"
+        );
     }
 
     /// The pixels kept under the lenient readings of the leading edges, from

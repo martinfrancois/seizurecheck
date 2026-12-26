@@ -25,8 +25,7 @@ use std::time::{Duration, Instant};
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, Verdict};
 use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
 use seizurecheck_core::frame::{
-    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, PlanePool, TimeBase,
-    Timestamp,
+    BitDepth, ChromaSubsampling, FieldOrder, Frame, FrameFormat, Pixels, TimeBase, Timestamp,
 };
 use seizurecheck_core::rule_set::{OFCOM_ANNEX_1, RULE_SETS, RuleSet};
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -528,7 +527,6 @@ fn run(frames: &[Frame], rule_sets: &[RuleSet], threads: NonZeroUsize) -> Measur
     let mut analyzer =
         ParallelAnalyzer::with_options(rule_sets, ViewingCondition::Default, format, options)
             .expect("valid parallel analyzer");
-    analyzer.set_plane_pool(PlanePool::new());
 
     analyzer
         .feed(|offer| {

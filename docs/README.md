@@ -442,7 +442,8 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0053](adr/0053-integer-photometry-and-pixel-counts-for-identical-verdicts.md): integer photometry and pixel counts, narrowed by ADR 0210
 - [ADR 0054](adr/0054-one-pass-core-with-rule-sets-as-data.md): a one-pass core with rule sets as data
 - [ADR 0059](adr/0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md): a frame owns 16-bit samples and is checked when it is built; narrowed by ADR 0246 and ADR 0396
-- [ADR 0396](adr/0396-native-8-bit-planar-ycbcr-frame-storage.md): 8-bit planar Y'CbCr frames stay in native 8-bit planes with pooled buffer reuse
+- [ADR 0396](adr/0396-native-8-bit-planar-ycbcr-frame-storage.md): 8-bit planar Y'CbCr frames stay in native 8-bit planes with pooled buffer reuse, narrowed by ADR 0660
+- [ADR 0660](adr/0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md): a dropped frame gives its planes back to the decoders of its file
 - [ADR 0058](adr/0058-convert-ycbcr-to-rgb-code-values-of-the-same-depth-and-range.md): Y'CbCr becomes R'G'B' code values of the same depth and range; narrowed by ADR 0279
 - [ADR 0279](adr/0279-bt2020-constant-luminance-keeps-its-reconstruction-curve.md): BT.2020 constant luminance keeps its reconstruction curve,
   negative-input floor and positive headroom with bounded integer arithmetic
