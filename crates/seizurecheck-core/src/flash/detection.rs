@@ -7351,7 +7351,7 @@ mod mask_tests {
             );
 
             // Exercise full-quarter rising, full-quarter falling, return-to-extreme (v == ref_v),
-            // small hovering no-ops (0 < diff < 20), and dense partial quarters (>= 5 and < 5).
+            // small hovering no-ops (0 < diff < 20), and quarters that mix them.
             for frame in 0..24_usize {
                 let mut now = vec![0_u32; n];
                 for i in 0..n {
@@ -7363,7 +7363,7 @@ mod mask_tests {
                         3 => before[i].saturating_sub(25 * CD),     // reversal + falling
                         4 => before[i].saturating_sub(3 * CD),      // full-quarter falling
                         _ => {
-                            // Mixed partial quarters: >=5 continuations, hovering, and reversals.
+                            // Mixed quarters: continuations, returns to the extreme and random jumps.
                             if (i % 16) < 7 {
                                 (before[i] + (1 + (next() % 25) as u32) * CD).min(max_cd * CD)
                             } else if (i % 16) < 12 {

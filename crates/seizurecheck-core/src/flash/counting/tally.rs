@@ -1042,12 +1042,6 @@ mod tests {
                 (rings, Counter::new(columns, pixels, &[DEEP], None))
             };
             let mut twins = [counters(), counters()];
-            if sliced {
-                for (rings, _) in &mut twins {
-                    rings.enable_or_convert_bitsliced(&bands, 1);
-                    assert!(rings.is_bitsliced());
-                }
-            }
             let mut frames = random_transitions(width, pixels, 60);
             let of_parent = frames.split_off(30);
             for ((rings, deep), transitions) in twins.iter_mut().zip([frames, of_parent]) {
@@ -1057,6 +1051,11 @@ mod tests {
                     rings.settle_the_last_place(&bands);
                     deep.record(&transitions, None, number, from, None, &bands);
                 }
+                // Not earlier: a counter gives up its bit slices to record a single frame.
+                if sliced {
+                    rings.enable_or_convert_bitsliced(&bands, 6);
+                }
+                assert_eq!(rings.bs.is_empty(), !sliced);
             }
             let [(rings, deep), (parent, parent_deep)] = &twins;
             // Two of three blocks are detached.
