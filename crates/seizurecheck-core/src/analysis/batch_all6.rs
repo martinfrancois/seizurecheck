@@ -215,7 +215,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, TurningBandBits, detect_short_turns_bits,
     detect_turns_and_joint_bits, pack_bools_into_bits, pack_flags_64,
 };
-use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
+use crate::flash::map::{Grid, Started, Tally};
 use crate::flash::moving::{Levels, Samples};
 use crate::flash::moving_count::{BandCells, CellCounts, Finder, Part, cell_side};
 use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
@@ -418,7 +418,7 @@ struct All6BandFrameOut {
     joint_differs_from_trace: bool,
     sample_lum: [Vec<u32>; 2],
     /// The runs that start, for each stage with a map of the flashes.
-    started: Vec<Started>,
+    started: Started,
 }
 
 struct All6BandFusedOut {
@@ -520,8 +520,6 @@ struct All6BandJob<'a> {
     reds: [All6RedSlice<'a>; 8],
     counts: Vec<BandRing<'a>>,
     twin_detached: [Option<&'a mut [u64]>; 12],
-    /// The detection and the runs of each stage with a map of the flashes.
-    map_runs: Vec<(Detection, &'a mut BandRuns)>,
     tiers: Vec<All6TierBand<'a>>,
     tier_red: &'a mut RedBand,
     packed_pool: &'a mut Vec<Vec<u64>>,
@@ -1266,10 +1264,12 @@ impl Analyzer {
             let stage = &self.countings[ci];
             let fp_place = fail_place[bpos];
             let active_now = stage.counter.hist_total_at(fp_place)?;
-            currently_exceeding[bpos] = stage
-                .area_checks
-                .iter()
-                .any(|&(limit, region)| limit.is_exceeded(active_now, region));
+            currently_exceeding[bpos] = stage.breaks_an_area_limit(active_now);
+            // Without the spill nothing can look back at an earlier frame of the batch, so Phase 1
+            // also takes the rectangle that a warning of a flash large in the view needs.
+            let needs_a_snapshot = |active| {
+                stage.breaks_an_area_limit(active) || (!spill_ok && stage.is_large_in_view(active))
+            };
             let mut first_risk_step = k_safe;
             for step in 1..k_safe {
                 if step > fp_place {
@@ -1278,11 +1278,7 @@ impl Analyzer {
                 }
                 let prior_place = fp_place - step;
                 let active = stage.counter.hist_total_at(prior_place)?;
-                if stage
-                    .area_checks
-                    .iter()
-                    .any(|&(limit, region)| limit.is_exceeded(active, region))
-                {
+                if needs_a_snapshot(active) {
                     first_risk_step = step;
                     break;
                 }
@@ -1999,10 +1995,11 @@ fn run_all6_p1_parts(
     let mut twin_detached_iters: Vec<Option<core::slice::IterMut<'_, Vec<u64>>>> =
         Vec::with_capacity(num_batch_counts);
     let map_grid = Grid::of(width, height);
-    let mut map_iters = Vec::new();
+    // The place among the batch's counts of each stage with a map of the flashes.
+    let mut mapped_counts = Vec::new();
     for (bpos, stage) in p1_countings.iter_mut().enumerate() {
-        if let Some(tally) = &mut stage.tally {
-            map_iters.push((stage.detection, tally.runs_mut().iter_mut()));
+        if stage.tally.is_some() {
+            mapped_counts.push(bpos);
         }
         count_iters.push(stage.counter.band_rings_raw(bands).into_iter());
         twin_detached_iters
@@ -2109,10 +2106,6 @@ fn run_all6_p1_parts(
             reds,
             counts,
             twin_detached,
-            map_runs: map_iters
-                .iter_mut()
-                .map(|(detection, it)| (*detection, it.next().expect("band")))
-                .collect(),
             tiers,
             tier_red: red_band,
             packed_pool: packed_pool_iter.next().expect("band packed pool"),
@@ -2121,6 +2114,7 @@ fn run_all6_p1_parts(
 
     // Borrow immutable references for the parallel band-persistent Phase 1 kernel.
     let plan_ref = &plan;
+    let mapped_counts_ref = &mapped_counts;
     let box_cols = boxes_val.columns();
     let pre_older_code_ref = pre_older_code.as_slice();
     let pre_prev_code_ref = pre_prev_code.as_slice();
@@ -2245,7 +2239,7 @@ fn run_all6_p1_parts(
                                         Vec::new()
                                     },
                                 ],
-                                started: vec![Started::default(); job.map_runs.len()],
+                                started: Started::of_maps(mapped_counts_ref.len()),
                             })
                         })
                         .collect();
@@ -4435,35 +4429,6 @@ fn run_all6_p1_parts(
                                 );
                             }
 
-                            // Where the transitions of the `AdmitAll` stages lie, for the maps.
-                            for ((detection, runs), started) in
-                                job.map_runs.iter_mut().zip(&mut fo.started)
-                            {
-                                let (any, rise, fall) = match *detection {
-                                    Detection::Luminance(di) => {
-                                        (det_any[di], &scratch.tr_rise[di], &scratch.tr_fall[di])
-                                    }
-                                    Detection::Red(ri) => (
-                                        red_detected[ri].any,
-                                        &scratch.red_rise[ri],
-                                        &scratch.red_fall[ri],
-                                    ),
-                                };
-                                if any {
-                                    runs.take_tile(
-                                        map_grid,
-                                        [band, row_off],
-                                        [&rise[..t_blocks], &fall[..t_blocks]],
-                                        MapFrame {
-                                            number,
-                                            window_from: fp.window_from,
-                                            reported: true,
-                                        },
-                                        started,
-                                    );
-                                }
-                            }
-
                             // 6. Phase-1 twin-grouped `AdmitAll` counters on this 2-row tile (L2-resident!).
                             let rec_plan =
                                 BandRecordPlan::for_packed(number, fp.window_from, fp.hist_span);
@@ -4924,6 +4889,34 @@ fn run_all6_p1_parts(
                                             }
                                         }
                                     }
+                                }
+                            }
+
+                            // Where the `AdmitAll` counts start a run, for the maps.
+                            for (map, &bpos) in mapped_counts_ref.iter().enumerate() {
+                                let any = match batch_count_dets_ref[bpos] {
+                                    Detection::Luminance(di) => det_any[di],
+                                    Detection::Red(ri) => red_detected[ri].any,
+                                };
+                                if !any {
+                                    continue;
+                                }
+                                let of_count = |bpos: usize| {
+                                    tile_counts[bpos].as_ref().expect("tile count")
+                                };
+                                let add = |block, pixels| {
+                                    fo.started.add(map_grid, [map, band, t_blk0 + block], pixels);
+                                };
+                                if let Some(parent) = plan_ref.twin_parent_pos[bpos] {
+                                    let detached =
+                                        job.twin_detached[bpos].as_deref().expect("twin detached");
+                                    of_count(bpos).for_each_started_of_twin(
+                                        (of_count(parent), detached, t_blk0),
+                                        number,
+                                        add,
+                                    );
+                                } else {
+                                    of_count(bpos).for_each_started(number, add);
                                 }
                             }
 
@@ -6764,11 +6757,8 @@ impl Analyzer {
                 let want_lazy_or_last = is_last_f || (plan.spill_ok && plan.lazy_over_bpos[bpos]);
                 if want_lazy_or_last {
                     let fp_place = plan.fail_place[bpos];
-                    let exceeds_any = self.countings[ci]
-                        .area_checks
-                        .iter()
-                        .any(|&(limit, region)| limit.is_exceeded(active_fail, region));
-                    if exceeds_any {
+                    let breaks_a_limit = self.countings[ci].breaks_an_area_limit(active_fail);
+                    if breaks_a_limit || self.countings[ci].is_large_in_view(active_fail) {
                         let ef = plan.edge_frames[bpos];
                         let wo_lb = active_fail.saturating_sub(paused_ub);
                         let wo_proven_exceeds = newest_pause < fp.window_from
@@ -6779,7 +6769,11 @@ impl Analyzer {
                                     .all(|&(limit, region)| limit.is_exceeded(wo_lb, region)));
                         if plan.spill_ok {
                             let need_bal_di = match batch_count_dets[bpos] {
-                                Detection::Luminance(di) if det_any_frame[di] => Some(di),
+                                Detection::Luminance(di)
+                                    if breaks_a_limit && det_any_frame[di] =>
+                                {
+                                    Some(di)
+                                }
                                 _ => None,
                             };
                             let reuse_ppos = need_bal_di.and_then(|_di| {
@@ -6789,7 +6783,13 @@ impl Analyzer {
                                         && bpos_all_attached[bpos]
                                 })
                             });
-                            if ef.is_none() && bpos_to_tier[bpos].is_none() && wo_proven_exceeds {
+                            // A warning of a flash that is only large in the view gives its pixels,
+                            // which the histogram has, and the rectangle around them.
+                            if !breaks_a_limit
+                                || (ef.is_none()
+                                    && bpos_to_tier[bpos].is_none()
+                                    && wo_proven_exceeds)
+                            {
                                 if let Some(rel_idx) =
                                     bounds_jobs[frame_bounds_start..].iter().position(|j| {
                                         j.ci == eff_ci
@@ -7143,6 +7143,13 @@ impl Analyzer {
             precomputed_all6.push(frame_pre);
         }
 
+        #[cfg(test)]
+        {
+            let in_phase_1 = plan.need_over_area.iter().flatten();
+            let later = fused_tasks.iter().filter(|task| !task.balance_only);
+            self.whole_snapshots_asked_for +=
+                in_phase_1.filter(|&&asked| asked).count() + later.count();
+        }
         let fused_snaps =
             (!fused_tasks.is_empty() || !bounds_jobs.is_empty()).then_some(All6FusedSnapsPlan {
                 tasks: fused_tasks,
@@ -8044,7 +8051,7 @@ fn run_wcag_stage_p1b(
         })
         .collect();
     let reports_ref = &reports_f;
-    let map_grid = Grid::of(width, height);
+    let map_grid = w_st.tally.as_ref().map(Tally::grid);
 
     let is_bs = w_st.counter.is_bitsliced();
     // Only enable fused 7-level `tile_hist` maintenance on luminance WCAG (`!is_red`); >95% of
@@ -8075,9 +8082,7 @@ fn run_wcag_stage_p1b(
             .collect();
         let rings = w_st.counter.band_rings_raw(bands);
         let mut jobs = Vec::with_capacity(rings.len());
-        let mut map_runs = w_st.tally.as_mut().map(|tally| tally.runs_mut().iter_mut());
         for (band, mut ring) in rings.into_iter().enumerate() {
-            let runs = map_runs.as_mut().map(|it| it.next().expect("band"));
             let can_skip = is_bs
                 && has_hist
                 && init_ge[band][0] == 0
@@ -8086,7 +8091,7 @@ fn run_wcag_stage_p1b(
             if can_skip {
                 ring.advance_empty_bs_band(first_num, last_num, first_wf, last_wf);
             } else {
-                jobs.push((band, ring, runs));
+                jobs.push((band, ring));
             }
         }
         let band_p1b = if jobs.is_empty() {
@@ -8095,9 +8100,9 @@ fn run_wcag_stage_p1b(
             bands.run_scratch(
                 jobs,
                 || (Vec::<u64>::new(), Vec::<u64>::new()),
-                |scratch, (band, mut ring, mut runs)| {
+                |scratch, (band, mut ring)| {
                     ring.begin_batch_frames(first_num, last_num, first_wf);
-                    let mut started = Vec::new();
+                    let mut started = Started::of_maps(1);
                     let mut band_ge = init_ge[band];
                     let mut per_f = Vec::with_capacity(k);
                     let mut ft = use_fused_tile_hist.then(|| BandFusedTiles {
@@ -8128,18 +8133,16 @@ fn run_wcag_stage_p1b(
                                             packed_ref[f][band].as_ref().expect("checked Some");
                                         (r.as_slice(), fl.as_slice())
                                     };
-                                    if let Some(runs) = &mut runs {
-                                        let frame = MapFrame {
-                                            number: plan_frames[f].number,
-                                            window_from: plan_frames[f].window_from,
-                                            reported: reports_ref[f],
-                                        };
-                                        let here = runs.take_rows(map_grid, band, [sr, sf], frame);
-                                        if frame.reported {
-                                            started.push(here);
-                                        }
+                                    let rec = ring.record_packed_bits(sr, sf, rec_plans_ref[f]);
+                                    if let Some(grid) = map_grid.filter(|_| reports_ref[f]) {
+                                        ring.for_each_started(
+                                            plan_frames[f].number,
+                                            |block, pixels| {
+                                                started.add(grid, [0, band, block], pixels);
+                                            },
+                                        );
                                     }
-                                    ring.record_packed_bits(sr, sf, rec_plans_ref[f])
+                                    rec
                                 } else if is_bs {
                                     if has_hist && band_ge[0] == 0 {
                                         ring.advance_empty_frame_bs(rec_plans_ref[f]);
@@ -8230,9 +8233,7 @@ fn run_wcag_stage_p1b(
 
         for (band, per_f, ft_opt, started) in band_p1b {
             if let Some(tally) = &mut w_st.tally {
-                for started in &started {
-                    tally.add(started);
-                }
+                tally.add(&started, 0);
             }
             if let Some(ft) = ft_opt {
                 fused_tiles[band] = Some(ft);
@@ -9160,6 +9161,7 @@ fn run_trace_stage_p1b(
         right: u32::try_from(width).expect("width fits u32"),
         bottom: u32::try_from(height).expect("height fits u32"),
     };
+    let map_grid = t_st.tally.as_ref().map(Tally::grid);
     let (gate, gate_scratch, counter) = t_st
         .split_sync_gate_and_counter()
         .expect("Trace stage has SynchronyGate");
@@ -9251,12 +9253,20 @@ fn run_trace_stage_p1b(
                     .get(band)
                     .copied()
                     .map(|v| i32::try_from(v).expect("band pixels fit i32"));
+                let mut started = Started::of_maps(1);
                 let mut per_d = Vec::with_capacity(dec_ref.len());
                 for (d, (_, dec)) in dec_ref.iter().enumerate() {
                     let rec = if dec.any_admitted
                         && let Some((sr, sf)) = dec.admitted.get(band).and_then(Option::as_ref)
                     {
-                        ring.record_packed_bits(sr.as_slice(), sf.as_slice(), plans_ref[d])
+                        let rec =
+                            ring.record_packed_bits(sr.as_slice(), sf.as_slice(), plans_ref[d]);
+                        if let Some(grid) = map_grid.filter(|_| gate_val.reports(dec.payload.at)) {
+                            ring.for_each_started(dec.number, |block, pixels| {
+                                started.add(grid, [0, band, block], pixels);
+                            });
+                        }
+                        rec
                     } else if trace_is_bs {
                         if band_ge0 == Some(0) {
                             ring.advance_empty_frame_bs(plans_ref[d]);
@@ -9276,7 +9286,7 @@ fn run_trace_stage_p1b(
                     per_d.push(rec);
                 }
                 ring.finish_batch_frames(last_num, last_wf);
-                (band, per_d)
+                (band, per_d, started)
             })
         }
     } else {
@@ -9293,7 +9303,9 @@ fn run_trace_stage_p1b(
 
     let num_dec = decided_list.len();
     let mut recs_by_d: Vec<Vec<(usize, Recorded)>> = (0..num_dec).map(|_| Vec::new()).collect();
-    for (band, per_d) in band_recs {
+    let mut started_by_band = Vec::with_capacity(band_recs.len());
+    for (band, per_d, started) in band_recs {
+        started_by_band.push(started);
         for (d, rec_opt) in per_d.into_iter().enumerate() {
             if let Some(r) = rec_opt {
                 recs_by_d[d].push((band, r));
@@ -9348,19 +9360,13 @@ fn run_trace_stage_p1b(
     }
     t_st.invalidate_measurements();
     if let Some(tally) = &mut t_st.tally {
-        let frames: Vec<_> = decided_list
-            .iter()
-            .filter(|(_, dec)| dec.any_admitted)
-            .map(|(_, dec)| {
-                let frame = MapFrame {
-                    number: dec.number,
-                    window_from: dec.payload.window_from,
-                    reported: gate_val.reports(dec.payload.at),
-                };
-                (frame, dec.admitted.iter().map(Option::as_ref).collect())
-            })
-            .collect();
-        tally.take_packed(&frames, bands);
+        for started in &started_by_band {
+            tally.add(started, 0);
+        }
+        // The map has every decided frame with a transition.
+        if let Some((_, dec)) = decided_list.iter().rfind(|(_, dec)| dec.any_admitted) {
+            tally.took(dec.number);
+        }
     }
 
     let counter_ref = &t_st.counter;
@@ -11349,14 +11355,12 @@ impl Analyzer {
             let reported = self.gate.reports(at);
             let tallies = self.countings.iter_mut().enumerate();
             let tallies = tallies.filter(|(ci, _)| plan.batch_counts.contains(ci));
-            for (slot, tally) in tallies
+            for (map, tally) in tallies
                 .filter_map(|(_, stage)| stage.tally.as_mut())
                 .enumerate()
             {
                 if reported {
-                    for band in &started {
-                        tally.add(&band[slot]);
-                    }
+                    tally.add(&started, map);
                 }
                 tally.took(number);
             }
@@ -11625,9 +11629,9 @@ struct ReducedBatchFrame {
     trace_counts: [usize; 2],
     trace_any: bool,
     sparse_cohorts: Vec<(usize, Vec<Vec<SparseRedEvent>>)>,
-    /// The runs that start in each band, for each stage with a map of the
+    /// The runs that start in the whole frame, for each stage with a map of the
     /// flashes.
-    started: Vec<Vec<Started>>,
+    started: Started,
 }
 
 type DirectBandReduction = (
@@ -11752,8 +11756,9 @@ fn reduce_single_frame_bands_ref(
         sparse_cohorts: (0..num_reds)
             .map(|_| (0, Vec::with_capacity(num_bands)))
             .collect(),
-        started: Vec::with_capacity(num_bands),
+        started: Started::default(),
     };
+    let map_grid = Grid::of(width, height);
 
     for (band_idx, bo) in band_results.iter().enumerate() {
         let mut f_out = bo.frames[frame_idx].lock().expect("unpoisoned");
@@ -11771,7 +11776,8 @@ fn reduce_single_frame_bands_ref(
                 }
             }
         }
-        rf.started.push(core::mem::take(&mut f_out.started));
+        rf.started
+            .join(map_grid, &core::mem::take(&mut f_out.started));
         rf.all_same_code &= f_out.same_code;
         rf.block_changed.push(f_out.block_changed);
         rf.wcag_packed.push(f_out.packed_wcag.take());
@@ -12413,7 +12419,9 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict};
+    use crate::analysis::{
+        LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict, WarningKind,
+    };
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
@@ -14169,7 +14177,7 @@ mod tests {
                                 tall_differs_from_tcut: false,
                                 joint_differs_from_trace: false,
                                 sample_lum: [Vec::new(), Vec::new()],
-                                started: Vec::new(),
+                                started: Started::default(),
                             })
                         })
                         .collect();
@@ -15552,6 +15560,139 @@ mod tests {
                 .expect("parallel finish")
                 .expect("parallel resolved");
             assert_eq!(got, expected, "{width}x{height}");
+        }
+    }
+
+    /// `frames` under every rule set on 4 threads, before the replay.
+    fn in_all6_batches(format: FrameFormat, frames: &[Frame]) -> ParallelAnalyzer {
+        let mut analyzer = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel analyzer");
+        analyzer.set_queue_capacity(64);
+        analyzer
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        analyzer
+    }
+
+    /// Beside a flash that is large in the view, a strip at the right edge of the frame goes over
+    /// the flash limit for a frame or two, on a frame that moves through the batches. The rectangle
+    /// of the warning reaches the edge as in single frames.
+    #[test]
+    fn a_warning_in_all6_batches_holds_the_rectangle_of_every_frame() {
+        for (width, height) in [(128_usize, 64_usize), (640, 40), (100, 50)] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, 25).expect("a time base");
+            for from in (20..40).step_by(3) {
+                let frames: Vec<Frame> = (0..100_usize)
+                    .map(|idx| {
+                        let block = (8..90).contains(&idx) && (idx / 2) % 2 == 0;
+                        // Its changes 1 to 7 and 2 to 8 lie 24 frames apart.
+                        let strip = (from..from + 28).contains(&idx) && ((idx - from) / 4) % 2 == 0;
+                        make_ycbcr_frame(
+                            format,
+                            i64::try_from(idx).expect("pts fits"),
+                            time_base,
+                            |row, col| {
+                                if row < height / 2
+                                    && ((block && col < width * 3 / 10)
+                                        || (strip && col >= width * 19 / 20))
+                                {
+                                    (235, 128, 128)
+                                } else {
+                                    (16, 128, 128)
+                                }
+                            },
+                        )
+                    })
+                    .collect();
+
+                let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                    .expect("direct analyzer");
+                for frame in &frames {
+                    direct.push(frame).expect("direct push");
+                }
+                let expected = direct.finish().expect("direct finish");
+                for id in [
+                    RuleSetId::ItuRBt1702,
+                    RuleSetId::OfcomAnnex1,
+                    RuleSetId::Iso9241_391,
+                    RuleSetId::NhkJba,
+                ] {
+                    let of = expected
+                        .results
+                        .iter()
+                        .find(|result| result.rule_set.id == id)
+                        .expect("a result");
+                    assert!(
+                        of.warnings.iter().any(|warning| {
+                            warning.kind == WarningKind::LargeInView
+                                && warning.bounds.right as usize == width
+                        }),
+                        "{id:?} at {width}x{height} from {from}: {:?}",
+                        of.warnings
+                    );
+                }
+
+                let mut batches = in_all6_batches(format, &frames);
+                assert!(batches.primary_mut().max_committed_all6_batch > 1);
+                for (first, last) in batches.replay_stretches(None) {
+                    for position in first..=last {
+                        let index = usize::try_from(position).expect("small position");
+                        batches.replay(position, &frames[index]);
+                    }
+                }
+                let got = batches
+                    .finish(None)
+                    .expect("batches finish")
+                    .expect("batches resolved");
+                assert_eq!(got, expected, "{width}x{height} from {from}");
+            }
+        }
+    }
+
+    /// A flash that breaks no area limit and is only large in the view draws a warning with its
+    /// pixels and the rectangle around them. Nothing else of the frame is worked out for it.
+    #[test]
+    fn a_flash_only_large_in_the_view_takes_no_whole_snapshot() {
+        let (width, height) = (128_usize, 64_usize);
+        let format = test_format(width, height);
+        let time_base = TimeBase::new(1, 25).expect("a time base");
+        // 15% and 40% of the frame.
+        for (tenths, fails) in [(3_usize, false), (8, true)] {
+            let frames: Vec<Frame> = (0..64_usize)
+                .map(|idx| {
+                    let lit = (12..50).contains(&idx) && (idx / 2) % 2 == 0;
+                    make_ycbcr_frame(
+                        format,
+                        i64::try_from(idx).expect("pts fits"),
+                        time_base,
+                        |row, col| {
+                            if lit && row < height / 2 && col < width * tenths / 10 {
+                                (235, 128, 128)
+                            } else {
+                                (16, 128, 128)
+                            }
+                        },
+                    )
+                })
+                .collect();
+            let mut analyzer = in_all6_batches(format, &frames);
+            let primary = analyzer.primary_mut();
+            assert!(primary.max_committed_all6_batch > 1);
+            let asked = primary.whole_snapshots_asked_for;
+            assert_eq!(asked > 0, fails, "{asked} at {tenths} tenths of the width");
         }
     }
 
