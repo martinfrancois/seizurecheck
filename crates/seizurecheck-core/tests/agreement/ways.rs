@@ -13,7 +13,7 @@ use seizurecheck_core::analysis::{
     Analysis, Analyzer, AnalyzerOptions, ParallelAnalyzer, ParallelOptions, RuleSetResult, Verdict,
 };
 use seizurecheck_core::frame::{Frame, Timestamp};
-use seizurecheck_core::rule_set::{RULE_SETS, RuleSet};
+use seizurecheck_core::rule_set::{RULE_SETS, RuleSet, RuleSetId};
 use seizurecheck_core::viewing_condition::ViewingCondition;
 
 /// What the comparison of one clip found.
@@ -63,6 +63,12 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
     check("together, in batches", all, &references);
     let all = caught(|| as_the_command(&RULE_SETS, frames));
     check("together, as the command", all, &references);
+    let all = caught(|| as_the_command_with_less_memory(&RULE_SETS, frames));
+    check(
+        "together, as the command with less memory",
+        all,
+        &references,
+    );
     for (rule_set, reference) in RULE_SETS.iter().zip(&references) {
         let alone = caught(|| in_batches(&[*rule_set], frames, ranges));
         check("alone, in batches", alone, std::slice::from_ref(reference));
@@ -70,6 +76,14 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
             let alone = caught(|| as_the_command(&[*rule_set], frames));
             check(
                 "alone, as the command",
+                alone,
+                std::slice::from_ref(reference),
+            );
+        }
+        if [RuleSetId::OfcomAnnex1, RuleSetId::Iso9241_391].contains(&rule_set.id) {
+            let alone = caught(|| as_the_command_with_less_memory(&[*rule_set], frames));
+            check(
+                "alone, as the command with less memory",
                 alone,
                 std::slice::from_ref(reference),
             );
@@ -202,6 +216,25 @@ fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
         let analysis = analyzer.finish(None).expect("frames");
         return analysis.unwrap_or_else(|| one_at_a_time(rule_sets, frames, 4));
     }
+    replay_and_finish(analyzer, rule_sets, frames)
+}
+
+/// The analysis as the command runs it when the memory is not enough for all of that: small
+/// batches, short queues, and the buffers given back before the stretches are read again.
+fn as_the_command_with_less_memory(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
+    let options = ParallelOptions {
+        image_bytes: 0,
+        queue_capacity: 4,
+        pattern_workers: Some(2),
+        pattern_queue: Some(8),
+        batch_frames: Some(4),
+        ..options(4)
+    };
+    let mut analyzer = parallel(rule_sets, frames, options);
+    feed(&mut analyzer, frames, 0..frames.len());
+    analyzer.replay_recent(None, |_, _| {});
+    analyzer.allow_retry();
+    analyzer.release_pass1_buffers_if_ready();
     replay_and_finish(analyzer, rule_sets, frames)
 }
 

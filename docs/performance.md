@@ -402,7 +402,7 @@ and verify byte-identical reports on a Linux machine:
    (`/proc/loadavg`), available memory (`free -h`), and CPU package temperature
    (`/sys/class/thermal/thermal_zone*/temp` or `sensors`). After ADR 0642, 24-thread all-six
    1080p25 analysis uses bounded lookahead queues (`32`/`48`). At version 0.7.0 it peaks at 9.15 GiB RSS
-   with glibc and 7.28 GiB with musl. It takes the faster parallel pass only from 16.8 GB of available
+   with glibc and 7.28 GiB with musl. It takes the full parallel pass only from 16.8 GB of available
    memory, so ensure at least 20 GiB of free RAM (plus 4.6 GiB if staging the MP4 on `tmpfs`) and avoid
    concurrent builds or tests. Warm the OS page cache once
    (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk

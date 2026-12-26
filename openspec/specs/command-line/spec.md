@@ -2582,10 +2582,10 @@ remove what the file already holds. Why:
 
 ### Requirement: ProRes decodes on several threads only with memory to spare
 
-When the memory an analysis may take is less than the estimate for video that flashes over the whole
-frame, at twice the frame rate for interlaced video, and the pictures that several decoder threads hold,
-the command SHALL decode a ProRes file on one thread. These pictures SHALL NOT change a memory refusal
-or the warning before the analysis starts. The warning about two close frames counts them. Why:
+The command SHALL decode a ProRes file on one thread when its memory is less than the estimate for flashing
+video, at twice the frame rate for interlaced video, and the pictures of several decoder threads. It SHALL
+also do so when these pictures would keep it from a faster way that holds more frames. They SHALL NOT
+change a memory refusal or the warning at the start. The warning about two close frames counts them. Why:
 `docs/adr/0603-prores-decodes-on-several-threads-when-their-pictures-fit.md`.
 
 #### Scenario: One byte less than the pictures need
@@ -2595,7 +2595,8 @@ or the warning before the analysis starts. The warning about two close frames co
 
 #### Scenario: Exactly what the pictures need
 
-- **WHEN** the memory equals that estimate and the pictures together
+- **WHEN** the memory equals that estimate and the pictures together, and is too little for a faster way
+  that holds more frames
 - **THEN** the file decodes on several threads
 
 #### Scenario: The pictures would leave too little for keeping more frames
@@ -2606,8 +2607,10 @@ or the warning before the analysis starts. The warning about two close frames co
 
 #### Scenario: Two close frames in a file that decodes on several threads
 
-- **WHEN** the memory holds the estimate for two close frames but not the pictures of the decoder threads
-  beside it, and the file has two frames that close
+- **WHEN** the memory holds the estimate for flashing video and the pictures of the decoder threads
+  together, and the estimate for two close frames only without them
+- **AND** it is too little for a faster way that holds more frames
+- **AND** the file has two frames that close
 - **THEN** the file decodes on several threads, and standard error warns when the first of the two is read
 
 ### Requirement: Counts of the shared pattern scan

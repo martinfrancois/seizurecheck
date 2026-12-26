@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An estimate falls when a change removes the memory it was measured for
 
+Narrowed by [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md):
+a small parallel pass runs with little more memory than the second estimate, below the limit given here
+for the full one.
+
 Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the peaks of
 the second estimate are those of video with even frame times, and from two close frames on more is counted.
 The figures of ITU-R BT.1702-3, WCAG 2.3.1, ISO 9241-391 and the Trace proposal in the second estimate rose

@@ -260,6 +260,13 @@ pub struct ParallelOptions {
     /// `None` for a number that follows from `threads`. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub pattern_workers: Option<usize>,
+    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a number that
+    /// follows from the pattern workers. Each holds buffers. It has no effect where
+    /// [`Self::pattern_bounds`] has none.
+    pub pattern_queue: Option<usize>,
+    /// How many frames are analysed together at most, at least 1, or `None` for as many as go
+    /// fastest. Fewer hold less memory. It has no effect where [`Self::pattern_bounds`] has none.
+    pub batch_frames: Option<usize>,
     /// How many bytes of recent frames are kept, so that patterns in them can be measured in
     /// detail without decoding those frames again. It has no effect where
     /// [`Self::pattern_bounds`] has none.
@@ -278,6 +285,8 @@ impl Default for ParallelOptions {
             image_bytes: 0,
             queue_capacity: QUEUE,
             pattern_workers: None,
+            pattern_queue: None,
+            batch_frames: None,
             recent_bytes: 0,
             flash_maps: false,
         }
@@ -501,6 +510,8 @@ impl ParallelAnalyzer {
             image_bytes,
             queue_capacity,
             pattern_workers,
+            pattern_queue,
+            batch_frames,
             recent_bytes,
             flash_maps,
         } = options;
@@ -581,6 +592,12 @@ impl ParallelAnalyzer {
         if let Some(workers) = pattern_workers {
             analysis.set_pattern_workers(workers);
         }
+        for analyzer in &mut analysis.analyzers {
+            analyzer.most_batch_frames = batch_frames;
+            if let Some(frames) = pattern_queue {
+                analyzer.limit_pattern_queue(frames);
+            }
+        }
         if recent_bytes > 0 {
             analysis.keep_recent(recent_bytes);
         }
@@ -646,6 +663,21 @@ impl ParallelAnalyzer {
         } else {
             0
         }
+    }
+
+    /// How many frames can wait for their pattern bounds (`0` when inactive).
+    #[must_use]
+    pub fn pattern_queue(&self) -> usize {
+        match self.analyzers.as_slice() {
+            [analyzer] => analyzer.pattern_queue(),
+            _ => 0,
+        }
+    }
+
+    /// The most frames analysed together as [`ParallelOptions::batch_frames`] states it.
+    #[must_use]
+    pub fn batch_frames(&self) -> Option<usize> {
+        self.analyzers.first()?.most_batch_frames
     }
 
     /// How far the scans that serve two rule sets at once got in reading fewer lines, after
@@ -2444,6 +2476,47 @@ mod tests {
                 handed_out.len() < 12,
                 "only frames at an edge of a failure are handed out: {handed_out:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_replay_one_stretch_after_the_other_settles_after_the_buffers_are_released() {
+        let frames = pictures(true);
+        let format = *frames[0].format();
+        for rules in [&crate::rule_set::RULE_SETS[..], &[OFCOM_ANNEX_1]] {
+            let mut plain = Analyzer::new(rules, ViewingCondition::Default, format).unwrap();
+            for frame in &frames {
+                plain.push(frame).unwrap();
+            }
+            let options = ParallelOptions {
+                threads: NonZeroUsize::new(4).unwrap(),
+                pattern_bounds: true,
+                queue_capacity: 4,
+                pattern_queue: Some(8),
+                batch_frames: Some(4),
+                ..ParallelOptions::default()
+            };
+            let mut parallel =
+                ParallelAnalyzer::with_options(rules, ViewingCondition::Default, format, options)
+                    .unwrap();
+            source(&mut parallel, &frames);
+            parallel.replay_recent(None, |_, _| {});
+            parallel.allow_retry();
+            assert!(parallel.release_pass1_buffers_if_ready());
+            let mut stretches = parallel.replay_stretches(None);
+            assert_ne!(stretches, [] as [(u64, u64); 0], "nothing to read again");
+            while !stretches.is_empty() {
+                for position in stretches.into_iter().flat_map(|(first, last)| first..=last) {
+                    parallel.replay(position, &frames[usize::try_from(position).unwrap()]);
+                    if parallel.replay_needs_retry() {
+                        break;
+                    }
+                }
+                stretches = parallel.retry_stretches();
+            }
+            let analysis = parallel.finish(None).unwrap();
+            let analysis = analysis.expect("the patterns are settled without a full analysis");
+            assert_eq!(analysis, plain.finish().unwrap());
         }
     }
 

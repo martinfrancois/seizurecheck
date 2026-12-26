@@ -248,6 +248,7 @@ impl Analyzer {
             pattern_staging: Staging::default(),
             map_pool: Arc::default(),
             async_pattern: None,
+            most_batch_frames: None,
             pattern_last_full_ts: None,
             pattern_need_clean_checkpoint: false,
             pattern_temporal: super::pattern_async::TemporalPatternTracker::new(
@@ -362,6 +363,7 @@ impl Analyzer {
             pattern_staging: Staging::default(),
             map_pool: Arc::default(),
             async_pattern: None,
+            most_batch_frames: None,
             pattern_last_full_ts: None,
             pattern_need_clean_checkpoint: false,
             pattern_temporal: super::pattern_async::TemporalPatternTracker::new(0, 0),
