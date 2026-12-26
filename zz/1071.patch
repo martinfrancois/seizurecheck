@@ -52,7 +52,7 @@ index b04f8a6c..bb10f630 100644
      let Some(mut analysis) = file_read
          .finish(analyzer)
 diff --git a/crates/seizurecheck-core/src/analysis/batch.rs b/crates/seizurecheck-core/src/analysis/batch.rs
-index 04efff6f..e1d7e2dd 100644
+index 04efff6f..fca55876 100644
 --- a/crates/seizurecheck-core/src/analysis/batch.rs
 +++ b/crates/seizurecheck-core/src/analysis/batch.rs
 @@ -498,7 +498,7 @@ impl Analyzer {
@@ -60,7 +60,7 @@ index 04efff6f..e1d7e2dd 100644
              loop {
                  if let Some((raw, cur_frames)) = pending.take() {
 -                    let mut prep = self.prepare_all6_p1b(raw);
-+                    let zz = crate::zz::span("group rest (p1b, p2)", cur_frames.len() as u64); let mut prep = self.prepare_all6_p1b(raw);
++                    let _zz = crate::zz::span("group rest (p1b, p2)", cur_frames.len() as u64); let mut prep = self.prepare_all6_p1b(raw);
                      let next_overlap = if prep.can_overlap_next {
                          if queue.len() < max_step {
                              let min_launch = 4.min(max_step);
@@ -69,7 +69,7 @@ index 04efff6f..e1d7e2dd 100644
                  let take_max = slice.len().min(max_step);
                  if let Some(plan) = self.plan_band_batch(&slice[..take_max]) {
 -                    if self.has_async_window_in_flight() {
-+                    if self.has_async_window_in_flight() { let zz = crate::zz::span("join window", 1);
++                    if self.has_async_window_in_flight() { let _zz = crate::zz::span("join window", 1);
                          self.join_async_window(window.as_deref().map(|w| &w.pictures));
                          for (frame_idx, pic) in self.take_replay_captures() {
                              on_event(
@@ -82,7 +82,7 @@ index 04efff6f..e1d7e2dd 100644
                      pending = Some((raw, cur_frames));
                  } else {
 -                    if self.has_async_window_in_flight() {
-+                    if self.has_async_window_in_flight() { let zz = crate::zz::span("join window", 1);
++                    if self.has_async_window_in_flight() { let _zz = crate::zz::span("join window", 1);
                          self.join_async_window(window.as_deref().map(|w| &w.pictures));
                          for (frame_idx, pic) in self.take_replay_captures() {
                              on_event(
@@ -415,7 +415,7 @@ index 7aa41edb..5cca075e 100644
                  near_place[bpos] = Some(place);
              }
 diff --git a/crates/seizurecheck-core/src/analysis/replay.rs b/crates/seizurecheck-core/src/analysis/replay.rs
-index aabf8185..50a82c95 100644
+index aabf8185..143c2801 100644
 --- a/crates/seizurecheck-core/src/analysis/replay.rs
 +++ b/crates/seizurecheck-core/src/analysis/replay.rs
 @@ -1164,6 +1164,8 @@ impl Analyzer {
@@ -423,7 +423,7 @@ index aabf8185..50a82c95 100644
          capture: &mut dyn FnMut(u64, &Frame),
      ) {
 +        if crate::zz::no_window() && !matches!(end, WindowEnd::Finished(_)) { return; }
-+        let zz = crate::zz::span(if matches!(end, WindowEnd::Finished(_)) { "window at the end" } else { "window while reading" }, 1);
++        let _zz = crate::zz::span(if matches!(end, WindowEnd::Finished(_)) { "window at the end" } else { "window while reading" }, 1);
          let mut last_captured: Option<u64> = None;
          let mut emit = |frame_idx: u64, frame: &Frame| {
              if last_captured != Some(frame_idx) {
