@@ -1,0 +1,289 @@
+diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
+index ecb254c2..8e3e5db7 100644
+--- a/crates/seizurecheck-core/src/analysis.rs
++++ b/crates/seizurecheck-core/src/analysis.rs
+@@ -3113,6 +3113,7 @@ impl Analyzer {
+                                             )
+                                         })
+                                         .collect();
++                                    { let e = &entries_ref[f]; crate::pattern::zz::at(e.frame.as_frame().timestamp().pts, e.current, e.needs_area); }
+                                     groups_a.push(PatternDetector::precompute_group_rm_q_opaque(
+                                         &built,
+                                         lum_first,
+@@ -3157,6 +3158,7 @@ impl Analyzer {
+                                             )
+                                         })
+                                         .collect();
++                                    { let e = &entries_ref[f]; crate::pattern::zz::at(e.frame.as_frame().timestamp().pts, e.current, e.needs_area); }
+                                     groups_b.push(PatternDetector::precompute_group_rm_q_opaque(
+                                         &built,
+                                         lum_second,
+@@ -3226,6 +3228,7 @@ impl Analyzer {
+                                     )
+                                 })
+                                 .collect();
++                            { let e = &entries_ref[f]; crate::pattern::zz::at(e.frame.as_frame().timestamp().pts, e.current, e.needs_area); }
+                             groups_a.push(PatternDetector::precompute_group_rm_q_opaque(
+                                 &built,
+                                 &lum_a,
+@@ -3253,6 +3256,7 @@ impl Analyzer {
+                                     )
+                                 })
+                                 .collect();
++                            { let e = &entries_ref[f]; crate::pattern::zz::at(e.frame.as_frame().timestamp().pts, e.current, e.needs_area); }
+                             groups_b.push(PatternDetector::precompute_group_rm_q_opaque(
+                                 &built,
+                                 &lum_b,
+@@ -3365,6 +3369,7 @@ impl Analyzer {
+                                 )
+                             })
+                             .collect();
++                        { let e = &entries_ref[f]; crate::pattern::zz::at(e.frame.as_frame().timestamp().pts, e.current, e.needs_area); }
+                         group_outs.push(PatternDetector::precompute_group_rm_q_opaque(
+                             &built,
+                             &lum_buf,
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 4d6edba5..e95c5977 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -1550,6 +1550,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+     };
+     let mut needs_empty_proof = job.needs_empty_proof;
+     for plan in job.plans {
++        let zz_t = std::time::Instant::now();
+         match plan {
+             StagePreScanPlan::Single {
+                 stage_idx,
+@@ -1581,6 +1582,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+                     scratch,
+                     &exceeds,
+                 );
++                crate::pattern::zz::first(job.timestamp.pts, &snap.block_ranges, &[&clean], materialized_skip, &[zz_kind(&res)], allow_sampled, zz_t.elapsed().as_micros());
+                 clean_groups[stage_idx] = clean;
+                 if res.known_mapped() != Some(false) {
+                     needs_empty_proof = false;
+@@ -1647,6 +1649,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+                 ] {
+                     count.fetch_add(u64::from(step >= least), Ordering::Relaxed);
+                 }
++                crate::pattern::zz::first(job.timestamp.pts, &snap.block_ranges, &[&clean_a, &clean_b], materialized_skip, &[zz_kind(&res_a), zz_kind(&res_b)], allow_sampled, zz_t.elapsed().as_micros());
+                 clean_groups[first_idx] = clean_a;
+                 clean_groups[second_idx] = clean_b;
+                 if res_a.known_mapped() != Some(false) || res_b.known_mapped() != Some(false) {
+@@ -1684,6 +1687,19 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+     });
+ }
+ 
++/// Throwaway: the kind of a first-pass result and its pattern pixels.
++fn zz_kind(p: &PreScanned) -> String {
++    match p {
++        PreScanned::Empty => "Empty".into(),
++        PreScanned::UnderCovered { present, .. } => format!("UnderCovered:{present:?}"),
++        PreScanned::MappedZero(_) => "MappedZero".into(),
++        PreScanned::UnderMapped { .. } => "UnderMapped".into(),
++        PreScanned::LargePresence { mapped, .. } => format!("LargePresence:{mapped}"),
++        PreScanned::OverMapped { mapped, .. } => format!("OverMapped:{mapped}"),
++        PreScanned::Unresolved(m) => format!("Unresolved:{m:?}"),
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::{AsyncPatternBounds, Bands, PreScanJob, Timestamp, drain_worker};
+diff --git a/crates/seizurecheck-core/src/pattern.rs b/crates/seizurecheck-core/src/pattern.rs
+index 0a7802b2..621d9561 100644
+--- a/crates/seizurecheck-core/src/pattern.rs
++++ b/crates/seizurecheck-core/src/pattern.rs
+@@ -23,6 +23,7 @@ mod scan_fast;
+ mod scan_q;
+ mod still;
+ mod timeline;
++pub(crate) mod zz;
+ 
+ pub(crate) use band::Band;
+ pub use band::holds_every_coarse_stripe;
+diff --git a/crates/seizurecheck-core/src/pattern/detector.rs b/crates/seizurecheck-core/src/pattern/detector.rs
+index 4ae77edc..9e25c93b 100644
+--- a/crates/seizurecheck-core/src/pattern/detector.rs
++++ b/crates/seizurecheck-core/src/pattern/detector.rs
+@@ -1513,6 +1513,7 @@ impl PatternDetector {
+                 },
+             }
+         }
++        let zz_t0 = std::time::Instant::now();
+         let rm_q_meta = if (need_diags || need_rc)
+             && !too_many_crits
+             && let Some(ca) = crit_a
+@@ -1534,6 +1535,9 @@ impl PatternDetector {
+         } else {
+             Self::empty_group_rm_q()
+         };
++        let zz_scan = zz_t0.elapsed().as_nanos();
++        let zz_h = (rm_q_meta.ready).then(|| worker.staging.bound_lines.as_ref().map(|l| super::zz::harm(l, block_ranges, min_least))).flatten();
++        let zz_t1 = std::time::Instant::now();
+         let view = PlaneView {
+             oracle: ExactLuminance::Plane(luminance),
+             plane_q: lum_q,
+@@ -2335,6 +2339,18 @@ impl PatternDetector {
+             }
+             out_stages.push(PrecomputedStage { map, plateau });
+         }
++        {
++            let zz_all = zz_scan + zz_t1.elapsed().as_nanos();
++            let strong: u64 = worker.staging.bound_lines.as_ref().map_or(0, |l| if l.strong_runs_valid { l.strong_runs.iter().map(|r| r.len() as u64).sum() } else { 0 });
++            let maps = out_stages.iter().map(|s| match &s.map {
++                PrecomputedMap::Empty { .. } => String::from("E"),
++                PrecomputedMap::ElidedEmpty { .. } => String::from("e"),
++                PrecomputedMap::ShareLeader => String::from("S"),
++                PrecomputedMap::Fallback => String::from("X"),
++                PrecomputedMap::ActiveBands { active_bands: m, .. } | PrecomputedMap::ActiveFull { map: m, .. } => { let (p, r, t) = frame_map::zz_runs(m, width); format!("A:{}:{p}:{r}:{t}", m.len()) }
++            }).collect::<Vec<_>>().join(";");
++            super::zz::replay(leader.key.photometry, stages.iter().all(|s| s.history_only), rm_q_meta.ready, zz_scan, zz_all, zz_h, strong, maps);
++        }
+         PrecomputedGroup {
+             pair_identical: rm_q_meta.pair_identical,
+             post_agree_mask,
+diff --git a/crates/seizurecheck-core/src/pattern/detector/plateau.rs b/crates/seizurecheck-core/src/pattern/detector/plateau.rs
+index ce44833a..14746a1a 100644
+--- a/crates/seizurecheck-core/src/pattern/detector/plateau.rs
++++ b/crates/seizurecheck-core/src/pattern/detector/plateau.rs
+@@ -2197,7 +2197,7 @@ pub(super) fn candidate_lines_raw_runs_identical(
+ /// transitions between two exact luminance levels) on a non-ambiguous `rm_q` edge list.
+ /// Works identically whether or not `edges` already has its trailing frame-end sentinel (`at == line_len`).
+ #[inline]
+-fn lane_has_plateau_cand_q(edges: &[EdgeQ], line_len: usize, lo: i16, hi: i16) -> bool {
++pub(in crate::pattern) fn lane_has_plateau_cand_q(edges: &[EdgeQ], line_len: usize, lo: i16, hi: i16) -> bool {
+     let raw_len = super::super::scan_q::edges_inside(edges, line_len);
+     if raw_len <= 2 * LEAST_PAIRS + 1 {
+         return false;
+diff --git a/crates/seizurecheck-core/src/pattern/frame_map.rs b/crates/seizurecheck-core/src/pattern/frame_map.rs
+index bf422b25..5016762a 100644
+--- a/crates/seizurecheck-core/src/pattern/frame_map.rs
++++ b/crates/seizurecheck-core/src/pattern/frame_map.rs
+@@ -6168,3 +6168,27 @@ mod tests {
+         }
+     }
+ }
++
++/// Throwaway: pattern pixels, runs along the rows that continue one stripe, and tiles of 16 by 16 with a pattern pixel.
++pub(super) fn zz_runs(map: &[MapPixel], width: usize) -> (u64, u64, u64) {
++    let (mut pixels, mut runs, mut tiles) = (0_u64, 0_u64, 0_u64);
++    for band in map.chunks(width * 16) {
++        let mut hit = vec![false; width.div_ceil(16)];
++        for row in band.chunks(width) {
++            let mut last = MapPixel::default();
++            for (x, &p) in row.iter().enumerate() {
++                if p.pairs != 0 {
++                    pixels += 1;
++                    hit[x / 16] = true;
++                    let same = p.pairs == last.pairs && p.flags == last.flags && p.period_low == last.period_low;
++                    let flat = p.to_start == last.to_start && p.to_end == last.to_end;
++                    let on = p.to_start == last.to_start.saturating_add(1) && p.to_end.saturating_add(1) == last.to_end;
++                    runs += u64::from(!(same && (flat || on)));
++                }
++                last = p;
++            }
++        }
++        tiles += hit.iter().filter(|&&h| h).count() as u64;
++    }
++    (pixels, runs, tiles)
++}
+diff --git a/crates/seizurecheck-core/src/pattern/zz.rs b/crates/seizurecheck-core/src/pattern/zz.rs
+new file mode 100644
+index 00000000..25d1abfe
+--- /dev/null
++++ b/crates/seizurecheck-core/src/pattern/zz.rs
+@@ -0,0 +1,93 @@
++//! Throwaway counters: what the replay searches again and what the first pass had proven. Never merge.
++#![allow(warnings, clippy::all, clippy::pedantic, clippy::float_arithmetic)]
++use super::scan::{BoundLines, DIRECTIONS, GroupSkipMasks, StageCleanGroups};
++use crate::bands::BAND_ROWS;
++use std::cell::Cell;
++use std::collections::HashMap;
++use std::io::Write;
++use std::sync::{Mutex, OnceLock};
++
++thread_local! { static AT: Cell<(i64, bool, bool)> = const { Cell::new((i64::MIN, false, false)) }; }
++type Clean = [Vec<u64>; 4];
++static SEEN: Mutex<Option<HashMap<(i64, u64), Vec<Clean>>>> = Mutex::new(None);
++static OUT: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
++
++fn out(line: String) {
++    let f = OUT.get_or_init(|| std::env::var_os("ZZ_OUT").map(|p| Mutex::new(std::fs::File::create(p).expect("ZZ_OUT"))));
++    if let Some(f) = f { f.lock().unwrap().write_all(line.as_bytes()).unwrap(); }
++}
++pub(crate) fn at(pts: i64, current: bool, needs_area: bool) { AT.with(|a| a.set((pts, current, needs_area))); }
++fn key(ranges: &[(u32, u32)]) -> u64 {
++    ranges.iter().fold(7_u64, |h, &(a, b)| (h ^ (u64::from(a) << 32 | u64::from(b))).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(23))
++}
++
++/// One plan of the first pass: the groups proven clean in full on this frame, or unchanged since they were.
++pub(crate) fn first(pts: i64, ranges: &[(u32, u32)], clean: &[&Option<StageCleanGroups>], skip: Option<&GroupSkipMasks>, kinds: &[String], sampled: bool, us: u128) {
++    let n = clean.iter().flat_map(|c| c.iter()).map(|c| c.full.iter().map(|b| b.as_words().len()).max().unwrap_or(0)).max().unwrap_or(4).max(4);
++    let mut all: Clean = std::array::from_fn(|_| vec![0; n]);
++    for d in 0..4 {
++        for w in 0..n {
++            let mut v = u64::MAX;
++            for c in clean {
++                v &= c.as_ref().map_or(0, |c| {
++                    let mut x = c.full[d].as_words().get(w).copied().unwrap_or(0);
++                    if d == 0 { x &= c.no_row_plateau.as_words().get(w).copied().unwrap_or(0); }
++                    x
++                });
++            }
++            all[d][w] = v;
++        }
++        if let Some(s) = skip {
++            for (g, &c) in s.full[d].iter().enumerate() { if c && g / 64 < n { all[d][g / 64] |= 1 << (g % 64); } }
++        }
++    }
++    let ones: Vec<u32> = all.iter().map(|v| v.iter().map(|w| w.count_ones()).sum()).collect();
++    out(format!("F {pts} {us} {sampled} {ones:?} {}\n", kinds.join(",")));
++    SEEN.lock().unwrap().get_or_insert_with(HashMap::new).entry((pts, key(ranges))).or_default().push(all);
++}
++
++/// Per direction: [groups, samples] searched, without any chain or plateau, without a strong chain or plateau, and proven clean by the first pass.
++#[derive(Default, Debug)]
++pub(crate) struct Harm { all: [[u64; 2]; 4], none: [[u64; 2]; 4], weak: [[u64; 2]; 4], first: [[u64; 2]; 4], first_not_weak: u64, known: usize, lines: u64, lines_none: u64 }
++pub(crate) fn harm(lines: &BoundLines, ranges: &[(u32, u32)], least: u8) -> Harm {
++    let mut h = Harm::default();
++    let (pts, ..) = AT.with(Cell::get);
++    let seen = SEEN.lock().unwrap().as_ref().and_then(|m| m.get(&(pts, key(ranges))).cloned()).unwrap_or_default();
++    h.known = seen.len();
++    let rm = lines.rm_q();
++    for dir in DIRECTIONS {
++        let di = dir.index();
++        for (gi, group) in lines.all[di].chunks(BAND_ROWS).enumerate() {
++            if !rm.valid_groups[di].get(gi).copied().unwrap_or(false) { continue; }
++            let samples: u64 = group.iter().map(|l| l.length as u64).sum();
++            let (mut none, mut weak) = (true, true);
++            for (o, line) in group.iter().enumerate() {
++                let (lane, lo, hi) = rm.lane_and_bounds(dir, dir.slot(gi * BAND_ROWS + o, lines.width, lines.height));
++                let mut e = super::scan_q::edges_inside(&lane.edges, line.length);
++                let (wl, wh, pl, ph) = lane.final_bounds(lo, hi, &rm.peer_pool);
++                let mut plat = di < 2 && super::detector::plateau::lane_has_plateau_cand_q(&lane.edges, line.length, wl, wh);
++                if lane.peer_idx != u32::MAX {
++                    let p = &rm.peer_pool[lane.peer_idx as usize].edges;
++                    e = e.max(super::scan_q::edges_inside(p, line.length));
++                    plat |= di < 2 && super::detector::plateau::lane_has_plateau_cand_q(p, line.length, pl, ph);
++                }
++                h.lines += 1;
++                h.lines_none += u64::from(!lane.ambig && !plat && e + 1 < 4);
++                none &= !lane.ambig && !plat && e + 1 < 4;
++                weak &= !lane.ambig && !plat && e + 1 < 2 * usize::from(least.max(2));
++            }
++            let first = seen.iter().any(|c| c[di].get(gi / 64).is_some_and(|w| w >> (gi % 64) & 1 != 0));
++            for (t, yes) in [(&mut h.all, true), (&mut h.none, none), (&mut h.weak, weak), (&mut h.first, first)] {
++                if yes { t[di][0] += 1; t[di][1] += samples; }
++            }
++            h.first_not_weak += u64::from(first && !weak);
++        }
++    }
++    h
++}
++/// One group of rule sets on one frame of the replay.
++pub(crate) fn replay(photometry: usize, history: bool, ready: bool, scan_ns: u128, all_ns: u128, h: Option<Harm>, strong: u64, maps: String) {
++    let (pts, current, area) = AT.with(Cell::get);
++    out(format!("R {pts} {photometry} {} {} {} {ready} {scan_ns} {all_ns} strong {strong} maps {maps} {}\n", u8::from(current), u8::from(area), u8::from(history),
++        h.map_or(String::from("-"), |h| format!("all {:?} none {:?} weak {:?} first {:?} bad {} known {} lines {} {}", h.all, h.none, h.weak, h.first, h.first_not_weak, h.known, h.lines, h.lines_none))));
++}
