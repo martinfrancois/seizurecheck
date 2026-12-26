@@ -101,4 +101,8 @@ again.
 
 ## More Information
 
-@MEASURED@
+What a map can cost at most was measured on 26 December 2026 with a build that leaves the maps out, on
+two passages of a feature film at 1080p and 25 frames per second: all six rule sets, 24 threads, a JSON
+and an HTML report, 12 processors kept free of other work, four pairs of runs. Without the maps, the
+median processor time was 4.6% lower on the first passage (3.8% to 5.2%) and 4.3% lower on the second
+(3.3% to 4.9%).
