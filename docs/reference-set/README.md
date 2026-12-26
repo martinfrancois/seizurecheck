@@ -8,7 +8,7 @@ It has four kinds of video, and each lives where its licence allows
 | Kind | Where it lives | What the repository holds |
 | --- | --- | --- |
 | Synthetic threshold tests | Rendered when the tests run | The generator and the definitions in `crates/seizurecheck-testgen`, with a digest per video |
-| Harmless real footage | The public media repository [martinfrancois/pse-reference-media](https://github.com/martinfrancois/pse-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts seizurecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
+| Harmless real footage | The public media repository [martinfrancois/seizurecheck-reference-media](https://github.com/martinfrancois/seizurecheck-reference-media), openly licensed clips only | The commit and the digest of its manifest in [real-footage.toml](real-footage.toml), and the verdicts seizurecheck gave and the report digest of each whole file in [real-footage-results.toml](real-footage-results.toml) |
 | Test clips that the makers of another analyser published | Zenodo, [record 7049057](https://zenodo.org/records/7049057), CC BY 4.0 | The digest and the makers' expected result of each clip in [real-footage.toml](real-footage.toml), and seizurecheck's in [real-footage-results.toml](real-footage-results.toml) |
 | Real broadcasts with a documented outcome, most of them failures | The maintainer's storage | The list [broadcasts.toml](broadcasts.toml) |
 

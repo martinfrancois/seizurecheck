@@ -69,11 +69,11 @@
 #   note               what seizurecheck reports, what is on screen, and the issue that follows it up
 
 [media]
-repository = "https://github.com/martinfrancois/pse-reference-media"
+repository = "https://github.com/martinfrancois/seizurecheck-reference-media"
 commit = "8f5c995de318c056ac6cce935b03034dd3fdb193"
 manifest_sha3_256 = "5712f7d4d2ba6463a0d647ac242571f711614458e9a56e3fad6d385fc31b6c82"
-download = "https://raw.githubusercontent.com/martinfrancois/pse-reference-media/{commit}/{file}"
-mirrors = ["https://api.github.com/repos/martinfrancois/pse-reference-media/contents/{file}?ref={commit}"]
+download = "https://raw.githubusercontent.com/martinfrancois/seizurecheck-reference-media/{commit}/{file}"
+mirrors = ["https://api.github.com/repos/martinfrancois/seizurecheck-reference-media/contents/{file}?ref={commit}"]
 
 [harmless]
 expected = "pass"
