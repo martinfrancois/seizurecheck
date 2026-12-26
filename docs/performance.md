@@ -408,6 +408,22 @@ and verify byte-identical reports on a Linux machine:
    (`cat Dominion_2018_1080p.mp4 > /dev/null`) or stage the file on a RAM-backed filesystem so disk
    seek latency does not distort the first run.
 
+   Record the clock for the whole run as well: once a second the mean of
+   `/sys/devices/system/cpu/cpu*/cpufreq/scaling_cur_freq`, separately for the 8 performance cores and the
+   16 efficient cores. The Core Ultra 9 285 machine may draw 65 W on average over 56 seconds and more than
+   twice that for moments. Linux shows two sets of limits in `/sys/class/powercap/`, and the lower one
+   counts: on this machine 65 W in `intel-rapl-mmio:0` against 200 W in `intel-rapl:0`. The processor states
+   up to 5.6 and 4.7 GHz for the two kinds of cores. In a minute with all 24 already busy with other work
+   they ran at a median of 3.3 and 3.4 GHz, at 86 °C and without thermal throttling (2026-12-26). The power
+   itself was not measured. Two things to expect:
+
+   - A short run can profit from a high clock at first, and so can whichever program runs first. Load the
+     machine for a minute right before the first run that counts, and use the ABBA order of
+     [Performance engineering](agents/performance-engineering.md).
+   - Over a long video, more cores at work share the same power, so each can run at a lower clock. Filling
+     idle cores can still save much time, but less than the number of cores suggests. Compare the elapsed
+     time and the instructions. Core-seconds also rise when the clock falls.
+
 4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
    outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
    all-six HTML report embeds still frames for every failure and had 5.51 GB before
