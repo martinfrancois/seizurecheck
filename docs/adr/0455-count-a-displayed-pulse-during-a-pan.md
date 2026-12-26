@@ -67,6 +67,9 @@ is a separate test under ISO 9241-391:2016 clause 5.3 d) and
 
 * Good, because a visible pulse takes precedence over smooth flow, including when part
   of the picture stays fixed beside a pan.
+* Bad, because two stripe widths away is one pair away only where a stripe is as wide as its gap. Other
+  stripes lose the pulse above two samples, and so can equal ones after lossy encoding
+  ([issue 1077](https://github.com/martinfrancois/seizurecheck/issues/1077)).
 * Bad, because unequal widths, noise or clipping can break a match. Agreement at the
   sampled positions cannot establish that every sample of a stripe has the same luminance.
 
