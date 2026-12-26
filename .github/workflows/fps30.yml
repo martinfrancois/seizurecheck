@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: gh run download $(cat zz/run) -R martinfrancois/seizurecheck -p 'program-*' -D dl && mkdir bin && mv dl/*/* bin/
+      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null

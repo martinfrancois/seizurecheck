@@ -37,6 +37,17 @@ diff -ru -x target c6f/crates/seizurecheck-core/src/analysis/pattern_async.rs xk
              if work.burst_idle.len() < MAX_BURST_IDLE {
                  work.burst_idle.push(scratch);
              } else {
+diff -ru -x target c6f/crates/seizurecheck-core/src/pattern/detector/bounds.rs xkeep/crates/seizurecheck-core/src/pattern/detector/bounds.rs
+--- c6f/crates/seizurecheck-core/src/pattern/detector/bounds.rs	2026-12-26 07:05:20.000000000 +0100
++++ xkeep/crates/seizurecheck-core/src/pattern/detector/bounds.rs	2026-12-26 12:36:52.941506035 +0100
+@@ -198,6 +198,7 @@
+ 
+     /// Releases large cold fallback buffers (`exact_u32`, `chains`, `map`, `raster`, large `dot_rows`)
+     /// that are only populated on rare dense/fallback frames, keeping hot `scan_q` buffers warm.
++    #[allow(dead_code)]
+     pub(crate) fn trim_cold(&mut self) {
+         if self.dot_rows.capacity() > 65_536 {
+             self.dot_rows = Vec::new();
 diff -ru -x target c6f/crates/seizurecheck-core/src/pattern/detector.rs xkeep/crates/seizurecheck-core/src/pattern/detector.rs
 --- c6f/crates/seizurecheck-core/src/pattern/detector.rs	2026-12-26 07:05:20.000000000 +0100
 +++ xkeep/crates/seizurecheck-core/src/pattern/detector.rs	2026-12-26 12:28:31.184118598 +0100
