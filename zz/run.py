@@ -1,10 +1,10 @@
 """run.py count|time ofcom|all: every program of bin/ on the public clips, in turn, on this one runner."""
 import collections, glob, hashlib, json, os, re, resource, statistics as st, subprocess, sys, time
-what, rules = sys.argv[1:]
+what, rules, clip = sys.argv[1:]
 S = [s for s in "base main c6f xkeep xbound xnomap xwin".split() if os.path.exists("bin/" + s)]
 S += sorted(set(os.listdir("bin")) - set(S))
 os.makedirs("out", exist_ok=True)
-CLIPS = ["big-buck-bunny-fast-cuts-1080p30.mp4", "lucy-spacecraft-portrait.mp4", "tears-of-steel-bridge-daylight.mov"]
+CLIPS = [clip]
 def args(s, clip, threads, html):
     o = ["--memory-mb", "13000"] if s == "base" else ["--memory", "13GB"]
     if rules == "ofcom": o += ["--standard", "ofcom-annex-1"] if s == "base" else ["--rule-set", "ofcom"]
@@ -13,7 +13,7 @@ def args(s, clip, threads, html):
     return ["bin/" + s, "--threads", str(threads), *o, "--json", f"out/{s}.json", clip]
 def normal(b): return re.sub(rb'"tool_version": *"[^"]*"', b"", b)
 if what == "count":
-    for clip in CLIPS[:1] if rules == "all" else CLIPS:
+    for clip in CLIPS:
         short = "cut-" + clip
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", clip, "-t", "3", "-map", "0:v:0", "-c", "copy", short], check=True)
         T = {}; F = collections.defaultdict(dict)

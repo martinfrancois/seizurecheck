@@ -1,48 +1,17 @@
 # Experiment: counts and times of video at 30 frames per second. Never merged.
-name: Frames 30
+name: Frames 30 measured
 on:
   push:
-    branches: [tmp/fps30-checks]
+    branches: [tmp/fps30-measure]
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: fps30-checks
+  group: fps30-measure
   cancel-in-progress: true
 jobs:
-  build:
-    name: build ${{ matrix.n }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {n: base, ref: 6643b6bf}
-          - {n: main, ref: 8154e4945b643ba042bbf3af962b5b3af105349b}
-          - {n: c6f, ref: c6f00089}
-          - {n: xkeep, ref: c6f00089}
-          - {n: xbound, ref: c6f00089}
-          - {n: xnomap, ref: c6f00089}
-          - {n: xwin, ref: c6f00089}
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: tools, persist-credentials: false}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: {path: work, fetch-depth: 0, persist-credentials: false}
-      - name: Build
-        run: |
-          cd work && git checkout -q ${{ matrix.ref }}
-          p=../tools/zz/${{ matrix.n }}.patch; if [ -f $p ]; then git apply -p1 $p; git diff --stat; fi
-          mkdir -p target/zz && ci/run bash -c 'export CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/seizurecheck'
-          cp target/zz/seizurecheck ../${{ matrix.n }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: {name: "program-${{ matrix.n }}", path: "${{ matrix.n }}", retention-days: 3}
   measure:
-    name: ${{ matrix.what }} ${{ matrix.rules }}
-    needs: build
-    if: always()
+    name: ${{ matrix.what }} ${{ matrix.rules }} ${{ matrix.clip }}
     runs-on: ubuntu-26.04
     timeout-minutes: 240
     strategy:
@@ -50,17 +19,18 @@ jobs:
       matrix:
         what: [count, time]
         rules: [ofcom, all]
+        clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4, tears-of-steel-bridge-daylight.mov]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - uses: actions/download-artifact@v7
-        with: {pattern: "program-*", path: bin, merge-multiple: true}
+      - run: gh run download $(cat zz/run) -R martinfrancois/seizurecheck -p 'program-*' -D dl && mkdir bin && mv dl/*/* bin/
+        env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null
           gcc -shared -fPIC -o nomallopt.so zz/nomallopt.c
           M=https://raw.githubusercontent.com/martinfrancois/pse-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips
-          for c in big-buck-bunny-fast-cuts-1080p30.mp4 lucy-spacecraft-portrait.mp4 tears-of-steel-bridge-daylight.mov; do curl -sSfLO $M/$c; done
-          python3 zz/run.py ${{ matrix.what }} ${{ matrix.rules }}
+          curl -sSfLO $M/${{ matrix.clip }}
+          python3 zz/run.py ${{ matrix.what }} ${{ matrix.rules }} ${{ matrix.clip }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: {name: "out-${{ matrix.what }}-${{ matrix.rules }}", path: out, retention-days: 3}
+        with: {name: "out-${{ matrix.what }}-${{ matrix.rules }}-${{ matrix.clip }}", path: out, retention-days: 3}
