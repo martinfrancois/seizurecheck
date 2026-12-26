@@ -1174,7 +1174,8 @@ fn check_using(
                 pics,
                 check.threads,
             )?);
-            marks = plan.carry_out(&marks_source, &analysis, progress);
+            let at_once = stretches_at_once(check, &info);
+            marks = plan.carry_out(&marks_source, &analysis, at_once, progress);
             if !no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1280,6 +1281,7 @@ fn check_using(
         marks = marks::plan(&analysis, &frame_entries, one_display).carry_out(
             &marks_source,
             &analysis,
+            stretches_at_once(check, &info),
             progress,
         );
         if let FieldMeasurement::Measured(fields) = &fields {
@@ -1515,6 +1517,14 @@ fn left_beside_the_decoders(
     let pictures = pictures_in_decoding_for_stills(check.threads.get(), decode_threads);
     let held = memory::decoder_pictures(&info.codec, width, height, pictures);
     left.map(|left| left.saturating_sub(held))
+}
+
+/// How many stretches of frames are counted at the same time for the marked pictures, once the
+/// analysis is over.
+fn stretches_at_once(check: &Check, info: &VideoInfo) -> usize {
+    let rate = frames_per_second(info, 1);
+    let estimate = memory::needed_at_most(&planned(check, info.shown_size(), rate));
+    marks::stretches_at_once(memory::left(check.most_memory), estimate)
 }
 
 /// The threads that decode the main pass: the `offered` ones, or one when the memory is too small for
