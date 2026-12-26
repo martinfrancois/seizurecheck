@@ -2,11 +2,11 @@
 name: Frames 30 xkeep
 on:
   push:
-    branches: [tmp/fps30-parts]
+    branches: [tmp/fps30-joinparts]
 permissions:
   contents: read
 concurrency:
-  group: fps30-parts
+  group: fps30-joinparts
   cancel-in-progress: true
 jobs:
   build:
@@ -17,7 +17,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {n: xfinal3, ref: c6f00089}
+          - {n: join, ref: 4ad9ab02}
+          - {n: xjoin, ref: 4ad9ab02}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:
