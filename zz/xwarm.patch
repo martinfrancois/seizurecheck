@@ -13,7 +13,7 @@ index 76f20190..d3ffed91 100644
  
      /// Drains ready asynchronous pattern-bound results (`blocking == false`), or blocks until all
 diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-index 4d6edba5..f0a48c8b 100644
+index 4d6edba5..75f3474d 100644
 --- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
 +++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
 @@ -940,6 +940,19 @@ struct WorkerScratch {
@@ -244,7 +244,15 @@ index 4d6edba5..f0a48c8b 100644
              shared.burst_active.fetch_sub(1, Ordering::Relaxed);
              return;
          }
-@@ -1690,11 +1733,9 @@ mod tests {
+@@ -1497,6 +1540,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+         bands: local_bands,
+         prescan: scratch,
+         skip_scratch,
++        trimmed_at: _,
+     } = scratch;
+     let stage_count = job.snapshots.len();
+     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
+@@ -1690,11 +1734,9 @@ mod tests {
      use crate::frame::TimeBase;
      use std::sync::Arc;
  
@@ -259,7 +267,7 @@ index 4d6edba5..f0a48c8b 100644
              number,
              timestamp: Timestamp {
                  pts: i64::from(number),
-@@ -1709,7 +1750,67 @@ mod tests {
+@@ -1709,7 +1751,71 @@ mod tests {
              needs_empty_proof: false,
              allow_sampled: false,
              prefer_direct_compact: false,
@@ -284,7 +292,11 @@ index 4d6edba5..f0a48c8b 100644
 +    fn large_buffers(pool: &AsyncPatternBounds) -> usize {
 +        let work = pool.shared.work.lock().expect("no worker panicked");
 +        let large = |worker: &&super::WorkerScratch| worker.prescan.dot_rows.capacity() > 65_536;
-+        work.idle.iter().chain(&work.burst_idle).filter(large).count()
++        work.idle
++            .iter()
++            .chain(&work.burst_idle)
++            .filter(large)
++            .count()
 +    }
 +
 +    #[test]

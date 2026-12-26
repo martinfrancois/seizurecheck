@@ -448,8 +448,26 @@ index 0e98486b..ba0e18f8 100644
          ] {
              // Batches begin after the first frame with colour, which is that of the first flash.
              let least = fed_first - first - 1;
+diff --git a/crates/seizurecheck-core/src/analysis/counting.rs b/crates/seizurecheck-core/src/analysis/counting.rs
+index 785c8015..28775269 100644
+--- a/crates/seizurecheck-core/src/analysis/counting.rs
++++ b/crates/seizurecheck-core/src/analysis/counting.rs
+@@ -1045,9 +1045,10 @@ impl CountedFrame<'_> {
+         );
+         let runs = runs_over(self.stage.transition_limit);
+         let window_from = self.counted.arrival.window_from;
+-        // Where 9 frames last as long as the time between leading edges, a
+-        // counting window of at most 26 frames holds no 4 runs of a direction
+-        // that far apart, so weighing them in frames changes no count.
++        // Where 9 frames last as long as the time between leading edges, 4 runs
++        // of a direction that far apart take 3 times 334 ms or more. The
++        // counting window is shorter, so weighing them in frames changes no
++        // count.
+         let area = if self.stage.counter.is_packed()
+             && self.clock.frames_last(window_from, PACING_FRAMES, apart)
+         {
 diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
-index 4d6edba5..f0a48c8b 100644
+index 4d6edba5..75f3474d 100644
 --- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
 +++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
 @@ -940,6 +940,19 @@ struct WorkerScratch {
@@ -680,7 +698,15 @@ index 4d6edba5..f0a48c8b 100644
              shared.burst_active.fetch_sub(1, Ordering::Relaxed);
              return;
          }
-@@ -1690,11 +1733,9 @@ mod tests {
+@@ -1497,6 +1540,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
+         bands: local_bands,
+         prescan: scratch,
+         skip_scratch,
++        trimmed_at: _,
+     } = scratch;
+     let stage_count = job.snapshots.len();
+     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
+@@ -1690,11 +1734,9 @@ mod tests {
      use crate::frame::TimeBase;
      use std::sync::Arc;
  
@@ -695,7 +721,7 @@ index 4d6edba5..f0a48c8b 100644
              number,
              timestamp: Timestamp {
                  pts: i64::from(number),
-@@ -1709,7 +1750,67 @@ mod tests {
+@@ -1709,7 +1751,71 @@ mod tests {
              needs_empty_proof: false,
              allow_sampled: false,
              prefer_direct_compact: false,
@@ -720,7 +746,11 @@ index 4d6edba5..f0a48c8b 100644
 +    fn large_buffers(pool: &AsyncPatternBounds) -> usize {
 +        let work = pool.shared.work.lock().expect("no worker panicked");
 +        let large = |worker: &&super::WorkerScratch| worker.prescan.dot_rows.capacity() > 65_536;
-+        work.idle.iter().chain(&work.burst_idle).filter(large).count()
++        work.idle
++            .iter()
++            .chain(&work.burst_idle)
++            .filter(large)
++            .count()
 +    }
 +
 +    #[test]

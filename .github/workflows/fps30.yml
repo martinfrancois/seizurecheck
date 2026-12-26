@@ -18,7 +18,6 @@ jobs:
       matrix:
         include:
           - {n: xwarm, ref: c6f00089}
-          - {n: xcells, ref: c6f00089}
           - {n: xall, ref: c6f00089}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
