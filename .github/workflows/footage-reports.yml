@@ -14,8 +14,6 @@ jobs:
         os: [ubuntu-26.04, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
-    env:
-      SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,12 +23,15 @@ jobs:
         if: runner.os == 'Linux'
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo xtask real-footage --shared-pattern-scan'
       - name: On Windows
         if: runner.os == 'Windows'
         shell: bash
+        env:
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
           mkdir -p "$SEIZURECHECK_FOOTAGE"
           export FFMPEG_DIR="$RUNNER_TEMP/ffmpeg"
