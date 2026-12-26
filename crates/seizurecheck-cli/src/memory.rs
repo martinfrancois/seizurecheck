@@ -80,8 +80,8 @@ pub fn reclaim_heap() {
 }
 
 /// The bytes an analysis holds whatever the size of its pictures: the program, FFmpeg and the
-/// decoder's threads. The fingerprint beside the analysis holds one block of 1 MiB, and 32 bytes for
-/// each MiB of the file (ADR 0503).
+/// decoder's threads. The fingerprint beside the analysis holds three blocks of 1 MiB, and 32 bytes
+/// for each MiB of the file (ADR 0503).
 const FIXED: u64 = 160 * MEGABYTE;
 
 /// The bytes per pixel that every analysis holds whatever rule sets it checks. A rule set adds

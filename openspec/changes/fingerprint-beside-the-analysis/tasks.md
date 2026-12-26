@@ -2,9 +2,11 @@
 
 ## 1. Test
 
-- [ ] 1.1 Test that a change of the first, a middle and the last block and of the length is noticed, before
-      the fingerprint reads the block, during the analysis and before the last look.
-- [ ] 1.2 Test that the digests don't depend on the number of threads, and the fingerprint not on the order.
+- [ ] 1.1 Test that a change of the first, a middle and the last block and of the length is
+      noticed, before the fingerprint reads the block, during the analysis and before the last
+      look.
+- [ ] 1.2 Test that the digests don't depend on the number of threads, and the fingerprint not on
+      the order.
 - [ ] 1.3 Test which files keep the order of today.
 
 ## 2. Implement

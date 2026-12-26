@@ -52,24 +52,23 @@ struct Beside {
 }
 
 impl Beside {
-    /// Takes the fingerprint of `file`, whose blocks were `blocks`, on a thread of its own, or at
+    /// Takes the fingerprint of `file`, whose blocks were `before`, on a thread of its own, or at
     /// once where none can start.
-    fn start(file: File, blocks: &Arc<Blocks>) -> Self {
+    fn start(file: File, before: &Arc<Blocks>) -> Self {
         let beside = Self::default();
-        let (theirs, cancel) = (Arc::clone(blocks), Arc::clone(&beside.cancel));
         let file = Arc::new(file);
-        let to_read = Arc::clone(&file);
-        let running = thread::Builder::new()
-            .spawn(move || whole(&to_read, Some(&theirs), &cancel).map(|(_, digest)| digest));
+        let (theirs, blocks, cancel) = (
+            Arc::clone(&file),
+            Arc::clone(before),
+            Arc::clone(&beside.cancel),
+        );
+        let running = thread::Builder::new().spawn(move || of_blocks(&theirs, &blocks, &cancel));
         match running {
             Ok(running) => {
-                *beside
-                    .running
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(running);
+                *beside.running.lock().unwrap_or_else(PoisonError::into_inner) = Some(running);
             }
             Err(_) => {
-                let digest = whole(&file, Some(blocks), &beside.cancel).map(|(_, digest)| digest);
+                let digest = of_blocks(&file, before, &beside.cancel);
                 beside.taken.get_or_init(|| digest);
             }
         }
@@ -128,11 +127,11 @@ impl Input {
         let never = AtomicBool::new(false);
         let failed = |reason: String| NoVerdict::unfinished(path, reason);
         let (before, beside) = if in_blocks(size, threads, available) {
-            let blocks = Arc::new(blocks(&file, threads, &never).map_err(failed)?);
+            let blocks = Arc::new(blocks(&file, threads, &never, |_| ()).map_err(failed)?);
             let beside = Beside::start(file, &blocks);
             (Before::Blocks(blocks), Some(beside))
         } else {
-            let (size, digest) = whole(&file, None, &never).map_err(failed)?;
+            let (size, digest) = whole(&file, &never).map_err(failed)?;
             (Before::Whole(size, digest), None)
         };
         Ok(Self {
@@ -168,10 +167,11 @@ impl Input {
 }
 
 /// Whether the blocks of a file of `size` bytes are hashed first, on `threads` threads, and the
-/// whole file beside the analysis. That reads the file once more, so it has to stay in the memory
-/// the system can give, with as much left for the analysis: a disk would have to read it again.
+/// whole file beside the analysis. The processors hash everything twice as often then, so that two
+/// threads gain nothing. It reads the file once more, so the file has to stay in the memory the
+/// system can give, with as much left for the analysis: a disk would have to read it again.
 fn in_blocks(size: u64, threads: NonZeroUsize, available: Option<u64>) -> bool {
-    threads.get() > 1 && size > SMALL && available.is_some_and(|available| size <= available / 2)
+    threads.get() > 2 && size > SMALL && available.is_some_and(|available| size <= available / 2)
 }
 
 /// Hashes the file at `path` again and gives no verdict when its bytes are no longer the ones that
@@ -185,9 +185,11 @@ fn look_again(
     let (_, file) = open_input_file(path)?;
     let same = match before {
         Before::Whole(size, digest) => {
-            whole(&file, None, cancel).map(|again| again == (*size, *digest))
+            whole(&file, cancel).map(|again| again == (*size, *digest))
         }
-        Before::Blocks(before) => blocks(&file, threads, cancel).map(|again| again == **before),
+        Before::Blocks(before) => {
+            blocks(&file, threads, cancel, |_| ()).map(|again| again == **before)
+        }
     };
     match same {
         Ok(true) => Ok(()),
@@ -281,7 +283,7 @@ fn open_video(path: &Path) -> Result<File, NoVerdict> {
 fn read_in_order(
     mut file: &File,
     cancel: &AtomicBool,
-    mut take: impl FnMut(usize, Vec<u8>) -> Result<Vec<u8>, String>,
+    mut take: impl FnMut(usize, Vec<u8>) -> Vec<u8>,
 ) -> Result<u64, String> {
     file.rewind().map_err(|error| cannot_read(&error))?;
     let mut buffer = Vec::with_capacity(BLOCK);
@@ -299,7 +301,7 @@ fn read_in_order(
             break;
         }
         size += read as u64;
-        buffer = take(place, buffer)?;
+        buffer = take(place, buffer);
     }
     Ok(size)
 }
@@ -308,34 +310,40 @@ fn cannot_read(error: &io::Error) -> String {
     format!("cannot read the video: {error}")
 }
 
-/// The size and the SHA3-256 digest of the whole `file`. With `before` its blocks must be the ones
-/// given, or the file changed.
-fn whole(
-    file: &File,
-    before: Option<&Blocks>,
-    cancel: &AtomicBool,
-) -> Result<(u64, Sha3Digest), String> {
+/// The size and the SHA3-256 digest of the whole `file`.
+fn whole(file: &File, cancel: &AtomicBool) -> Result<(u64, Sha3Digest), String> {
     let mut hasher = Sha3_256::new();
-    let size = read_in_order(file, cancel, |place, block| {
-        if before.is_some_and(|before| before.digests.get(place) != Some(&digest(&block))) {
-            return Err(CHANGED.to_owned());
-        }
+    let size = read_in_order(file, cancel, |_, block| {
         hasher.update(&block);
-        Ok(block)
+        block
     })?;
-    if before.is_some_and(|before| before.size != size) {
-        return Err(CHANGED.to_owned());
-    }
     Ok((size, Sha3Digest(hasher.finalize().into())))
+}
+
+/// The SHA3-256 digest of the whole `file`, whose blocks must still be the ones of `before`. One
+/// more thread hashes the blocks, or this one would take twice as long.
+fn of_blocks(file: &File, before: &Blocks, cancel: &AtomicBool) -> Result<Sha3Digest, String> {
+    let mut hasher = Sha3_256::new();
+    let now = blocks(file, NonZeroUsize::MIN, cancel, |block| hasher.update(block))?;
+    if now == *before {
+        Ok(Sha3Digest(hasher.finalize().into()))
+    } else {
+        Err(CHANGED.to_owned())
+    }
 }
 
 fn digest(block: &[u8]) -> [u8; 32] {
     Sha3_256::digest(block).into()
 }
 
-/// The size and the digests of the blocks of `file`. This thread reads them in order, and up to
-/// `threads` others hash them.
-fn blocks(file: &File, threads: NonZeroUsize, cancel: &AtomicBool) -> Result<Blocks, String> {
+/// The size and the digests of the blocks of `file`. This thread reads them in order and shows each
+/// to `see`, and up to `threads` others hash them.
+fn blocks(
+    file: &File,
+    threads: NonZeroUsize,
+    cancel: &AtomicBool,
+    mut see: impl FnMut(&[u8]),
+) -> Result<Blocks, String> {
     let (to_hash, waiting) = mpsc::channel::<(usize, Vec<u8>)>();
     let (free, buffers) = mpsc::channel();
     let waiting = Mutex::new(waiting);
@@ -368,13 +376,14 @@ fn blocks(file: &File, threads: NonZeroUsize, cancel: &AtomicBool) -> Result<Blo
         drop(free);
         let mut digests = Vec::new();
         let size = read_in_order(file, cancel, |place, block| {
+            see(&block);
             if workers.is_empty() {
                 digests.push((place, digest(&block)));
-                return Ok(block);
+                return block;
             }
             // Both fail only when every worker has panicked, which the join below passes on.
             let _ = to_hash.send((place, block));
-            Ok(buffers.recv().unwrap_or_default())
+            buffers.recv().unwrap_or_default()
         });
         drop(to_hash);
         for worker in workers {
@@ -426,7 +435,7 @@ mod tests {
     }
 
     fn blocks_of(path: &Path, threads: NonZeroUsize) -> Blocks {
-        blocks(&open(path), threads, &AtomicBool::new(false)).expect("read")
+        blocks(&open(path), threads, &AtomicBool::new(false), |_| ()).expect("read")
     }
 
     /// The input at `path` whose blocks were `before`, with its fingerprint taken now.
@@ -508,11 +517,11 @@ mod tests {
     fn only_a_long_file_that_fits_twice_into_the_memory_is_hashed_in_blocks() {
         let gigabyte = 1_000_000_000;
         for (size, threads, available, expected) in [
-            (SMALL + 1, 2, Some(2 * SMALL + 2), true),
-            (SMALL + 1, 2, Some(2 * SMALL + 1), false),
+            (SMALL + 1, 3, Some(2 * SMALL + 2), true),
+            (SMALL + 1, 3, Some(2 * SMALL + 1), false),
             (SMALL, 24, Some(u64::MAX), false),
             (5 * gigabyte, 24, Some(10 * gigabyte), true),
-            (5 * gigabyte, 1, Some(10 * gigabyte), false),
+            (5 * gigabyte, 2, Some(10 * gigabyte), false),
             (5 * gigabyte, 24, None, false),
             (55 * gigabyte, 24, Some(64 * gigabyte), false),
         ] {
@@ -573,8 +582,8 @@ mod tests {
         drop(PendingUnchanged::start(&path, &input));
         drop(input);
         let cancelled = AtomicBool::new(true);
-        assert!(whole(&open(&path), None, &cancelled).is_err());
-        assert!(blocks(&open(&path), THREADS, &cancelled).is_err());
+        assert!(whole(&open(&path), &cancelled).is_err());
+        assert!(blocks(&open(&path), THREADS, &cancelled, |_| ()).is_err());
     }
 
     #[test]
@@ -595,8 +604,8 @@ mod tests {
         let path = written("a_read_failure", b"");
         let file = File::create(&path).expect("create a write-only file");
         for error in [
-            whole(&file, None, &AtomicBool::new(false)).map(|_| ()),
-            blocks(&file, THREADS, &AtomicBool::new(false)).map(|_| ()),
+            whole(&file, &AtomicBool::new(false)).map(|_| ()),
+            blocks(&file, THREADS, &AtomicBool::new(false), |_| ()).map(|_| ()),
         ] {
             let error = error.expect_err("reading a write-only file fails");
             assert!(error.starts_with("cannot read the video: "), "{error}");
@@ -634,8 +643,12 @@ mod zz_times {
             let file = File::open(&path).unwrap();
             let start = Instant::now();
             match name {
-                "whole" => drop(whole(&file, None, &never).unwrap()),
-                n => drop(blocks(&file, n.parse().unwrap(), &never).unwrap()),
+                "whole" => drop(whole(&file, &never).unwrap()),
+                "beside" => {
+                    let of = Blocks { size: 0, digests: Vec::new() };
+                    drop(of_blocks(&file, &of, &never).unwrap_err());
+                }
+                n => drop(blocks(&file, n.parse().unwrap(), &never, |_| ()).unwrap()),
             }
             println!("ZZ {name:>6} {:.2} s", start.elapsed().as_secs_f64());
         };
@@ -644,7 +657,7 @@ mod zz_times {
             Ok(one) => time(&one),
             Err(_) => {
                 for _ in 0..3 {
-                    ["whole", "1", "2", "3", "4", "8"].map(&time);
+                    ["whole", "beside", "1", "2", "3", "4", "8"].map(&time);
                 }
             }
         }
