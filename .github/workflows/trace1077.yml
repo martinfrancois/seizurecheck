@@ -1,0 +1,22 @@
+name: Trial 1077 trace
+on:
+  push:
+    branches: [trial/1077-trace]
+permissions:
+  contents: read
+jobs:
+  trace:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        which: [base, new]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: |
+          [ ${{ matrix.which }} = new ] || git checkout a139368e -- crates/seizurecheck-core/src
+          cp lab/${{ matrix.which }}-motion.rs crates/seizurecheck-core/src/pattern/motion.rs
+          bash lab/trace.sh
