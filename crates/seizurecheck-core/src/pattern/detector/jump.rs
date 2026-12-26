@@ -323,6 +323,9 @@ impl Trial {
     }
 }
 
+static ZZ: std::sync::Mutex<std::collections::BTreeMap<u32, u32>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
 impl PatternDetector {
     pub(crate) fn trial(&mut self, from: u32) {
         self.trial = Some(Box::new(Trial {
@@ -627,10 +630,21 @@ impl PatternDetector {
     // before it can renew the reference, so the reference must be fresh one frame earlier.
     pub(crate) fn history_due(requested: u32, timeline: &Timeline) -> u32 {
         let turn = timeline.oldest_within(requested, MOTION_LOOKBACK);
-        timeline.oldest_within(turn.saturating_sub(2).max(1), MOTION_LOOKBACK)
+        let new = timeline.oldest_within(turn.saturating_sub(2).max(1), MOTION_LOOKBACK);
+        let old = timeline.oldest_within(turn.saturating_sub(1).max(1), MOTION_LOOKBACK);
+        let mut map = ZZ.lock().expect("zz");
+        let kept = map.entry(new).or_insert(old);
+        *kept = (*kept).max(old);
+        new
     }
 
     pub(crate) fn history_settled_before(&self, deadline: u32) -> bool {
+        if let Some(k) = self.trial.as_ref().and_then(|trial| trial.settled)
+            && k >= deadline
+            && ZZ.lock().expect("zz").get(&deadline).is_some_and(|&old| k < old)
+        {
+            eprintln!("ZZLATE true deadline {deadline} settled {k}");
+        }
         self.trial
             .as_ref()
             .is_none_or(|trial| trial.settled.is_some_and(|k| k < deadline))

@@ -1416,7 +1416,8 @@ pub fn run_seizurecheck(
     needs_the_shared_scan: bool,
 ) -> Result<Ran, String> {
     let mut command = Command::new(seizurecheck);
-    command.args(["--threads", &threads.to_string()]);
+    let threads = std::env::var("ZZ_THREADS").unwrap_or_else(|_| threads.to_string());
+    command.args(["--threads", &threads]);
     if needs_the_shared_scan {
         command.arg(COUNT_SHARED_PATTERN_SCANS);
     }
@@ -1433,6 +1434,9 @@ pub fn run_seizurecheck(
         .map_err(|error| format!("cannot start {}: {error}", seizurecheck.display()))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
+    for line in stderr.lines().filter(|line| line.starts_with("ZZ")) {
+        println!("{}: {line}", path.display());
+    }
     let code = output.status.code();
     let report = report(code, &stdout)?;
     if needs_the_shared_scan {

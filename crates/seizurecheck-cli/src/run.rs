@@ -1387,6 +1387,7 @@ fn analyzer_for_with(
     let reserve = parallel_reserve(check, size, info, decode_threads);
     let parallel = parallel && bytes >= reserve && has_a_parallel_pass(check, &format);
     let has_patterns = check.rule_sets.iter().any(|rule| rule.pattern.is_some());
+    let zz_reserve = reserve;
     let schedule = plan_parallel_schedule(
         parallel,
         check.pictures,
@@ -1396,6 +1397,13 @@ fn analyzer_for_with(
         pixels,
         bytes,
         reserve,
+    );
+    eprintln!(
+        "ZZPLAN {}x{} parallel {parallel} memory {bytes} reserve {zz_reserve} recent {:?} of {}",
+        format.width,
+        format.height,
+        schedule.recent_budget,
+        pixels * 1536
     );
     let more_pattern_workers = parallel
         && has_patterns

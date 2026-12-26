@@ -2619,6 +2619,7 @@ fn replay_into_parts(
     let waits = [number - 1, number].map(|number| ledger.waits_for(number));
     let trial = trial_opt.map(|(from, _)| *from);
     let requested = trial.and_then(|_| ledger.first_waiting(stretch.from, last));
+    let zz_old = ledger.first_waiting(0, last);
     let run = ledger.run.as_mut()?;
     let step = DetailedStep {
         timeline,
@@ -2632,6 +2633,7 @@ fn replay_into_parts(
     match step.read(run, frame, &mut PresenceStore::Full(&mut ledger.presence))? {
         Read::HistoryOnly => return Some(()),
         Read::HistoryMissing => {
+            eprintln!("ZZLATE {} trial {trial:?} for {requested:?} old {zz_old:?}", zz_old != requested);
             ledger.retry = true;
             ledger.run = None;
             return Some(());
@@ -2746,6 +2748,8 @@ fn replay_batch_into_parts(
                         .filter_map(|s| s.detector.as_ref())
                         .all(|d| d.history_settled_before(deadline));
                     if !valid {
+                        let zz_old = ledger.first_waiting(0, read_last);
+                        eprintln!("ZZLATE {} batch for {requested} old {zz_old:?}", zz_old != Some(requested));
                         ledger.retry = true;
                         return Ok(BatchFrameAction::Stop);
                     }
