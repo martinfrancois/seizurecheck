@@ -781,10 +781,15 @@ Platform, language and decoding:
   ADR 0440, ADR 0562 and ADR 0617
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one;
-  narrowed by ADR 0613
+  narrowed by ADR 0613 and ADR 0614
 - [ADR 0613](adr/0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md): where
   the shape of the picture changes too, the frames have the shape of the screen; WCAG and Trace get each
-  picture with black beside it, the other rule sets get it stretched; narrows ADR 0563
+  picture with black beside it, the other rule sets get it stretched; narrows ADR 0563;
+  narrowed by ADR 0614
+- [ADR 0614](adr/0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md): a video whose
+  colour tags change is analysed once in each colour description, with the other pictures converted to it, and a
+  failure counts where it reaches a part stored in that description; narrows ADR 0192, ADR 0196,
+  ADR 0563 and ADR 0613
 - [ADR 0562](adr/0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated image
   that states no colours, such as a lossy WebP or an AVIF, is read as sRGB and not as television
 - [ADR 0249](adr/0249-map-smpte432-to-p3-d65.md): SMPTE432 names P3-D65 primaries
@@ -885,7 +890,7 @@ Platform, language and decoding:
   other stream
 - [ADR 0192](adr/0192-a-stream-whose-parameter-sets-describe-the-colours-differently-is-not-read.md):
   an H.264 or HEVC stream whose sequence parameter sets describe the colours in more than one way
-  is not read, narrowed by ADR 0340
+  is not read, narrowed by ADR 0340 and ADR 0614
 - [ADR 0340](adr/0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-once-a-slice-uses-it.md):
   a sequence parameter set that FFmpeg makes up for an H.264 stream in MXF or MOV, known by its
   bytes, counts in that comparison from the first slice that uses it, so AVC-Intra, XAVC and
@@ -893,7 +898,7 @@ Platform, language and decoding:
 - [ADR 0196](adr/0196-frames-of-other-codecs-get-a-verdict-only-where-their-headers-describe-the-colours-alike.md):
   an AV1, MPEG-4 Part 2, PNG or Motion JPEG stream whose headers describe the colours in more
   than one way is not read, and the other codecs seizurecheck has files of take each frame's colours
-  from its own header; narrowed by ADR 0200 and ADR 0346
+  from its own header; narrowed by ADR 0200, ADR 0346 and ADR 0614
 - [ADR 0440](adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md):
   a file whose container states another colour property than the frames are measured with gets
   no verdict, because players differ in which of the two they show

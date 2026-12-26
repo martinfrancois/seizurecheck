@@ -50,6 +50,7 @@ extern crate self as seizurecheck_core;
 pub mod analysis;
 mod bands;
 pub mod colour;
+pub mod colour_conversion;
 pub mod conversion;
 mod flash;
 pub mod frame;

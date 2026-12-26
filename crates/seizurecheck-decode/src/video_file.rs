@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use seizurecheck_core::colour::Transfer;
+use seizurecheck_core::colour::{ColourDescription, Transfer};
 use seizurecheck_core::frame::{FieldOrder, Frame, FrameError, FrameFormat, PlanePool, Timestamp};
 
 use crate::apng::{self, Delays, Timing};
@@ -24,6 +24,7 @@ use crate::info::{
 };
 use crate::orientation::Orientation;
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
+use crate::picture_colours::{ColourPart, PictureColours};
 use crate::picture_metadata::{
     DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved, matches_decoder_time,
 };
@@ -78,6 +79,11 @@ pub struct Options {
     /// television for a file that states a display gamma of 2.2. [`VideoInfo::tagged`] keeps
     /// what the file states.
     pub transfer: Option<Transfer>,
+    /// The colour description that every frame is given in, or `None` for that of the first picture.
+    /// Pictures stored in it keep their samples, and the others are converted to it. See
+    /// [`VideoFile::colour_parts`]. A reader with one given never seeks for a replay: a seek can pass over
+    /// the header of a part, and the decoder then gives its pictures the colour tags of another.
+    pub colours: Option<ColourDescription>,
     /// The size in square pixels that every frame gets, or `None` for the stored size of the first
     /// picture. A smaller picture of the same shape is enlarged to it. A larger one of the same shape
     /// ends the decoding with [`DecodeError::LargerPicture`], and [`VideoFile::picture_sizes`] then
@@ -115,6 +121,7 @@ impl Default for Options {
             loop_tail: DEFAULT_LOOP_TAIL,
             decode_threads: 1,
             transfer: None,
+            colours: None,
             picture_size: None,
             sizes_change: false,
             other_shapes: OtherShapes::Refused,
@@ -205,9 +212,8 @@ struct Fixed {
     layout: Arc<Layout>,
     plan: Plan,
     tags: Tags,
-    /// The size of the first picture. Its height decides the colours that the tags leave open.
+    /// The size of the first picture. Its height decides the colours that its tags leave open.
     first: StoredSize,
-    reading: Reading,
 }
 
 /// The loop of an animated image, in ticks of the time base of the yielded frames.
@@ -312,6 +318,8 @@ pub struct VideoFile {
     last: Option<Timestamp>,
     /// Optional reusable pool for decoded frame planes.
     plane_pool: Option<PlanePool>,
+    /// What the pictures read so far say about the colours.
+    colours: PictureColours,
     /// What the pictures read so far say about the picture size.
     sizes: Sizes,
     /// The sizes found so far, while they are looked for: a larger picture then makes the frames larger
@@ -389,6 +397,54 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
         OpenFault::NoDecoder(codec) => DecodeError::UnsupportedCodec { codec },
         OpenFault::Stopped(fault) => stopped(0, fault),
     }
+}
+
+/// The colour tags of a picture, with the primaries and the transfer function of the ICC profile that the
+/// file or its pictures hold. Fails when that profile does not settle them.
+fn with_the_profiles(
+    source: &Source,
+    medium: Medium,
+    picture: &FrameFacts,
+    position: Position,
+) -> Result<Tags, DecodeError> {
+    let facts = source.facts();
+    // The profile beside the pictures comes last, so that the colours of the one in the pictures count
+    // as what the pictures state.
+    let profiles = [source.picture_profile(), facts.icc_profile.as_deref()];
+    let in_headers = facts.header_colours.iter().copied().map(Some);
+    iter::once(facts.container_colours)
+        .chain(in_headers)
+        .flat_map(|container| profiles.map(|profile| (container, profile)))
+        .try_fold(picture.tags, |tags, (container, profile)| {
+            icc::with_profile(medium, tags, picture.png_gamma, container, profile)
+        })
+        .map_err(|reason| DecodeError::NotRead { position, reason })
+}
+
+/// Fails when the container states other colours than the ones a picture with `tags` is read in. A player
+/// that follows the container shows other light levels than one that follows the stream. Why:
+/// `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
+fn agrees_with_the_container(
+    source: &Source,
+    tags: Tags,
+    colour: ColourDescription,
+    position: Position,
+) -> Result<(), DecodeError> {
+    let facts = source.facts();
+    let disagreement = facts.container_colours.and_then(|container| {
+        colour::container_disagreement(
+            container,
+            tags,
+            colour,
+            colour::TransferContext {
+                mxf: facts.container == crate::ffi::MXF,
+                hlg_over_bt2020: source.hlg_over_bt2020(),
+            },
+        )
+    });
+    disagreement.map_or(Ok(()), |reason| {
+        Err(DecodeError::NotRead { position, reason })
+    })
 }
 
 /// What an animated image states that FFmpeg does not hand on: the exact delays of an animated
@@ -549,58 +605,31 @@ impl VideoFile {
         let read_at = options
             .picture_size
             .map_or_else(|| StoredSize::of(&first), StoredSize::from);
-        let size = side_lengths(read_at, start)?;
+        side_lengths(read_at, start)?;
         let medium = if animated.is_some() {
             Medium::Image
         } else {
             Medium::Video
         };
-        // The profile beside the pictures comes last, so that the colours of the one in the pictures count
-        // as what the pictures state.
-        let profiles = [source.picture_profile(), facts.icc_profile.as_deref()];
-        let in_headers = facts.header_colours.iter().copied().map(Some);
-        let tags = iter::once(facts.container_colours)
-            .chain(in_headers)
-            .flat_map(|container| profiles.map(|profile| (container, profile)))
-            .try_fold(first.tags, |tags, (container, profile)| {
-                icc::with_profile(medium, tags, first.png_gamma, container, profile)
-            })
-            .map_err(|reason| DecodeError::NotRead {
-                position: start,
-                reason,
-            })?;
+        let tags = with_the_profiles(&source, medium, &first, start)?;
         let (mut colour, mut tagged) =
             colour::describe(plan.components(), tags, first.height, medium)?;
-        // A player that follows the container shows other light levels than one that follows
-        // the stream. Why:
-        // `docs/adr/0440-a-container-and-a-stream-that-describe-the-colours-differently-get-no-verdict.md`.
-        if let Some(reason) = facts.container_colours.and_then(|container| {
-            colour::container_disagreement(
-                container,
-                first.tags,
-                colour,
-                colour::TransferContext {
-                    mxf: facts.container == crate::ffi::MXF,
-                    hlg_over_bt2020: source.hlg_over_bt2020(),
-                },
-            )
-        }) {
-            return Err(DecodeError::NotRead {
-                position: start,
-                reason,
-            });
-        }
+        agrees_with_the_container(&source, first.tags, colour, start)?;
         let png_gamma_tag = first
             .png_gamma
             .and_then(|gamma| colour::with_png_gamma(gamma, &mut colour, &mut tagged));
         if let Some(transfer) = options.transfer {
             colour.transfer = transfer;
         }
+        let given = options.colours.map_or(colour, |given| ColourDescription {
+            transfer: options.transfer.unwrap_or(given.transfer),
+            ..given
+        });
         let format = FrameFormat {
             width: read_at.width,
             height: read_at.height,
             bit_depth: plan.bit_depth(),
-            colour,
+            colour: given,
             field_order: field_order(&first),
         };
         let packets_without_data = source.packets_without_data();
@@ -649,11 +678,6 @@ impl VideoFile {
             options: options.clone(),
             container_field_order: facts.container_field_order,
             fixed: Fixed {
-                reading: Reading {
-                    size,
-                    grey_is_rgb: colour::grey_is_rgb(plan.components(), colour),
-                    backdrop: BackdropLevels::new(options.backdrop, colour.range, plan.bit_depth()),
-                },
                 layout,
                 plan,
                 tags: first.tags,
@@ -673,6 +697,7 @@ impl VideoFile {
             stated_grid: None,
             last: None,
             plane_pool: None,
+            colours: PictureColours::new(colour, given, format.bit_depth),
             sizes: Sizes::default(),
             growing: None,
         };
@@ -788,19 +813,13 @@ impl VideoFile {
                 picture.layout().name.clone(),
             ));
         }
-        if facts.tags != fixed.tags {
-            return Err(self.changed(
-                "the colour tags",
-                fixed.tags.to_string(),
-                facts.tags.to_string(),
-            ));
-        }
         if facts.premultiplied && fixed.plan.has_alpha() {
             return Err(DecodeError::UnsupportedPixelFormat {
                 format: fixed.layout.name.clone(),
                 reason: "colour components that are already multiplied by the opacity",
             });
         }
+        self.check_colours(facts)?;
         self.check_size(facts)
     }
 
@@ -814,11 +833,11 @@ impl VideoFile {
         if as_large && (!given || stored.square() == frames.square()) {
             let Some(other) = self.sizes.other else {
                 self.sizes.obstacle = self.sizes.obstacle.or(obstacle);
-                return self.check_colours(facts);
+                return Ok(());
             };
             return match obstacle {
                 Some(obstacle) => Err(self.refused(obstacle, stored, other.to_string())),
-                None => self.check_colours(facts),
+                None => Ok(()),
             };
         }
         if !as_large {
@@ -840,7 +859,6 @@ impl VideoFile {
         if let Some(obstacle) = obstacle.filter(lasts).or(before.filter(lasts)) {
             return Err(self.refused(obstacle, stored, of_the_frames()));
         }
-        self.check_colours(facts)?;
         if let Some(obstacle) = obstacle.or(before) {
             return Err(self.refused(obstacle, stored, of_the_frames()));
         }
@@ -900,11 +918,7 @@ impl VideoFile {
     ) -> Option<Obstacle> {
         // Enlarging a woven picture would mix the lines of its two fields, and with them the light
         // of two moments.
-        let interlaced = |order| order != FieldOrder::Progressive;
-        if interlaced(self.info.format.field_order)
-            || interlaced(field_order(facts))
-            || self.info.stated_field_order.is_some_and(interlaced)
-        {
+        if self.is_interlaced(facts) {
             return Some(Obstacle::Interlaced);
         }
         if facts.pixel_shape == PixelShape::InAPictureHeader {
@@ -957,32 +971,68 @@ impl VideoFile {
         }
     }
 
-    /// Fails when the height of a picture gives the video, which does not state all its colours,
-    /// others than the first picture did.
-    fn check_colours(&self, facts: &FrameFacts) -> Result<(), DecodeError> {
-        let first = self.fixed.first;
-        if facts.height == first.height {
-            return Ok(());
-        }
-        let colours = |height| {
-            let medium = if self.info.animated_image {
-                Medium::Image
-            } else {
-                Medium::Video
-            };
-            colour::describe(self.fixed.plan.components(), facts.tags, height, medium)
-                .map(|(described, _)| described)
+    /// Whether a picture, the first picture or the stream is interlaced.
+    fn is_interlaced(&self, facts: &FrameFacts) -> bool {
+        let interlaced = |order| order != FieldOrder::Progressive;
+        interlaced(self.info.format.field_order)
+            || interlaced(field_order(facts))
+            || self.info.stated_field_order.is_some_and(interlaced)
+    }
+
+    /// Fails when a picture is stored in colours that can't be measured among those of the others.
+    fn check_colours(&mut self, facts: &FrameFacts) -> Result<(), DecodeError> {
+        let fixed = &self.fixed;
+        let colour = if facts.tags == fixed.tags && facts.height == fixed.first.height {
+            self.colours.first()
+        } else {
+            self.colours_of(facts)?
         };
-        if colours(facts.height)? == colours(first.height)? {
-            return Ok(());
+        let (interlaced, position) = (self.is_interlaced(facts), self.here());
+        self.colours.take(colour, interlaced, position)
+    }
+
+    /// The colours of a picture whose tags or height differ from those of the first.
+    fn colours_of(&self, facts: &FrameFacts) -> Result<ColourDescription, DecodeError> {
+        // FFmpeg can give a frame the tags of another header, which only the check of the headers finds.
+        // And a player can go on with the last tags stated where a picture states none, or drop them.
+        let follows = |source: &Source| source.follows_the_colour_headers();
+        let known = self.source.as_ref().is_some_and(follows)
+            && facts.tags.state_the_properties_of(self.fixed.tags);
+        if facts.tags != self.fixed.tags && !known {
+            return Err(self.changed(
+                "the colour tags",
+                self.fixed.tags.to_string(),
+                facts.tags.to_string(),
+            ));
         }
-        Err(DecodeError::Differs {
-            position: self.here(),
-            property: "the picture size of a video without full colour tags, and with it the \
-                       colours it is read in,",
-            here: StoredSize::of(facts).to_string(),
-            elsewhere: first.to_string(),
-        })
+        let medium = if self.info.animated_image {
+            Medium::Image
+        } else {
+            Medium::Video
+        };
+        let tags = match &self.source {
+            Some(source) => with_the_profiles(source, medium, facts, self.here())?,
+            None => facts.tags,
+        };
+        let (mut colour, mut tagged) =
+            colour::describe(self.fixed.plan.components(), tags, facts.height, medium)?;
+        if let Some(source) = &self.source {
+            agrees_with_the_container(source, facts.tags, colour, self.here())?;
+        }
+        if let Some(gamma) = facts.png_gamma {
+            colour::with_png_gamma(gamma, &mut colour, &mut tagged);
+        }
+        if let Some(transfer) = self.options.transfer {
+            colour.transfer = transfer;
+        }
+        Ok(colour)
+    }
+
+    /// The parts of the video read so far that are stored in one colour description each. A video that
+    /// keeps its colours has one.
+    #[must_use]
+    pub fn colour_parts(&self) -> &[ColourPart] {
+        self.colours.parts()
     }
 
     /// The time FFmpeg read for a picture, the exact time the file states for it when FFmpeg
@@ -1024,22 +1074,25 @@ impl VideoFile {
         timestamp: Timestamp,
     ) -> Result<(Frame, bool), DecodeError> {
         let facts = picture.facts();
+        let format = self.info.format;
+        let colour = self.colours.current();
         let reading = Reading {
             size: side_lengths(StoredSize::of(facts), position)?,
-            ..self.fixed.reading
+            grey_is_rgb: colour::grey_is_rgb(self.fixed.plan.components(), colour),
+            backdrop: BackdropLevels::new(self.options.backdrop, colour.range, format.bit_depth),
         };
         let read = self
             .fixed
             .plan
             .read(picture, reading, self.plane_pool.as_ref())?;
-        let format = self.info.format;
         let stored = FrameFormat {
             width: facts.width,
             height: facts.height,
             ..format
         };
-        let frame = Frame::new(stored, timestamp, read.pixels)
+        let frame = Frame::new(FrameFormat { colour, ..stored }, timestamp, read.pixels)
             .map_err(|error| DecodeError::Frame { position, error })?;
+        let frame = self.colours.as_the_frames(frame);
         let frames = PictureSize {
             width: format.width,
             height: format.height,
@@ -1124,6 +1177,7 @@ impl VideoFile {
             time_base: self.clock.time_base(),
         };
         self.last = Some(timestamp);
+        self.colours.note(timestamp);
         self.note_dropped(facts.dropped);
         for grid in [self.slots.as_mut(), self.stated_grid.as_mut()]
             .into_iter()
@@ -1353,6 +1407,7 @@ impl VideoFile {
         const BACKOFF_FRAMES: [i64; 5] = [0, 8, 64, 512, 4_096];
 
         if self.info.animated_image
+            || self.options.colours.is_some()
             || self.misses_a_size_after_a_seek()
             || self.shown.is_some()
             || self.delays.is_some()

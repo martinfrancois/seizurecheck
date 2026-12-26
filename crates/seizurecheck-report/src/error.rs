@@ -15,6 +15,12 @@ pub enum ReportError {
         /// The consistency requirement that failed.
         reason: &'static str,
     },
+    /// Two results to combine, of a video whose colours change, are not of one rule set measured in
+    /// the same way.
+    Colours {
+        /// The rule set's identifier.
+        rule_set: String,
+    },
     /// Explicit presentation metadata contradicts the report or its source mapping.
     Presentation {
         /// The consistency requirement that failed.
@@ -162,6 +168,10 @@ impl fmt::Display for ReportError {
             Self::Displays { rule_set, reason } => write!(
                 formatter,
                 "rule set {rule_set} names the displays it was measured on wrongly: {reason}"
+            ),
+            Self::Colours { rule_set } => write!(
+                formatter,
+                "rule set {rule_set} was measured in two ways in two colour descriptions of the video"
             ),
             Self::NameHoldsDirectory { name } => {
                 write!(formatter, "the input file name {name:?} holds a directory")

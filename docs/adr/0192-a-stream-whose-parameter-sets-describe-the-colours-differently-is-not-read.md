@@ -12,6 +12,9 @@ Narrowed by [ADR 0340](0340-a-sequence-parameter-set-ffmpeg-made-up-counts-only-
 a sequence parameter set that FFmpeg made up for an H.264 stream counts from the first slice that
 uses it, and not when it is read.
 
+Narrowed by [ADR 0614](0614-a-video-whose-colour-tags-change-is-measured-once-in-each-description.md):
+a stream whose sets each state every number in which they differ, with one range, is read.
+
 ## Context and Problem Statement
 
 seizurecheck takes the colour description of a frame from the tags FFmpeg gives it, and refuses a
