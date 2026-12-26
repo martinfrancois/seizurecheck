@@ -76,6 +76,8 @@ after the other. On more than 7 threads, where stretches are read side by side, 
   whole frame at 30 frames per second takes 33 seconds in place of 15 on four threads. The full parallel
   pass takes as long, so this isn't new, but it now also happens with less memory.
   [Issue 1071](https://github.com/martinfrancois/seizurecheck/issues/1071) has it.
+* Bad, because the stripes under ISO 9241-391 alone take about a tenth longer at 1920 by 1080 on 8 threads
+  and a little longer on 24.
 * Bad, because there are three ways through a file, and a change of the analysis has to keep them equal.
 * Neutral, because on 8 and more threads up to 64 decoded frames wait for the detailed replay, as in the
   full pass. The peaks below count them.
@@ -87,7 +89,9 @@ In `crates/seizurecheck-cli/src/run.rs`
 `the_small_parallel_pass_starts_a_little_above_the_second_estimate` and
 `one_standard_uses_pattern_bounds_only_when_their_memory_fits` hold the limits, and
 `with_less_memory_the_parallel_schedule_holds_few_frames` the queues.
-`a_batch_holds_no_more_frames_than_the_options_allow` in the core holds the batches, and
+`a_batch_holds_no_more_frames_than_the_options_allow` in the core holds the batches.
+`a_replay_one_stretch_after_the_other_settles_after_the_buffers_are_released` proves that the detailed
+replay still settles every stretch after the buffers are given back, and
 `crates/seizurecheck-core/tests/agreement.rs` compares the results of this way with those of every other.
 A change that moves the memory of the small pass measures the stripes below again.
 
@@ -98,7 +102,8 @@ A change that moves the memory of the small pass measures the stripes below agai
 The parallel pass runs with short queues and small batches when the memory is not enough for the full
 one.
 
-* Good, because it reaches nearly the speed of the full pass on four threads.
+* Good, because it reaches nearly the speed of the full pass on four threads on the short clips below. On a
+  video of five minutes, larger batches and longer queues were a fifth faster.
 * Bad, because its limit has to be measured apart.
 
 ### A lower limit for the parallel pass as it is
@@ -129,9 +134,9 @@ Below the limit of the full parallel pass every frame is measured in detail once
 This record narrows ADR 0572 and ADR 0576.
 
 Measured on 26 December 2026 with a release build on the code of 8154e494 and settings for each limit,
-`--no-html --json`, on an Intel Core Ultra 9 285 with 4 or 8 threads. Every run of a clip gave the same
-JSON report and exit code. Where one time is given, the clip ran once. "Shared" means that other work ran on
-the same processors. A peak is the resident memory in GB of 1,000,000,000 bytes.
+`--no-html --json`, on an Intel Core Ultra 9 285. Each table gives the threads. Every run of a clip gave the
+same JSON report and exit code. Where one time is given, the clip ran once. "Shared" means that other work
+ran on the same processors. A peak is the resident memory in GB of 1,000,000,000 bytes.
 
 All six rule sets, 1920 by 1080 if the table says nothing else, seconds and peak:
 
@@ -211,8 +216,10 @@ video was not run on 24 threads.
 
 At 3840 by 2160 a real clip of a forest at 60 frames per second ran in the small pass on 12 threads under
 all six rule sets, with the Linux program of a release built from this change: 23 seconds and 9.10 GB, 1,078
-bytes per pixel, of the 13.64 GB from which the pass starts. The stripes were not run at this size. By
-their figure at 1920 by 1080 they would hold 12.4 GB.
+bytes per pixel, of the 13.64 GB from which the pass starts. The first 210 frames ran in both ways on four
+threads with the same JSON report and exit code: 199 seconds and 8.14 GB in one pass, 61 seconds and 8.51 GB
+in the small one. The stripes were not run at this size. By their figure at 1920 by 1080 they would hold
+12.4 GB.
 
 Not measured in the small pass: 7680 by 4320 pixels, more than 120 frames per second, three to five rule
 sets together, runs with an HTML report, and the programs for macOS and Windows. The small pass keeps no
