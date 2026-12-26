@@ -283,7 +283,11 @@ The script works in three steps.
    made-up set into the configuration record. `avc-intra-100.mxf` and `avc-intra-50.mov` are
    AVC-Intra of x264 without the filler data that brings every frame to the size its class
    fixes; their own sets describe no colours. `avc-intra-50-without-parameter-sets.mov` has no
-   sets of its own either, so FFmpeg decodes it with the made-up ones, to the same samples.
+   sets of its own either, so FFmpeg decodes it with the made-up ones, to the same samples. The
+   three MXF files named after it hold the same slices, with the units of the sets marked as filler
+   data: one container states no range, one the levels of the narrow range and one those of the full
+   range. `unproven-avc-intra-50-without-parameter-sets-copied.mp4` is a copy of the MOV file by the
+   ffmpeg program, which writes the made-up set and its full range into the copy.
    `unproven-colour-description-after-none.mxf` joins a stream without a colour description to
    one with BT.709. `unproven-avc-intra-50-parameter-sets-after-a-frame-without.mov` is the
    first frame of the stream of `avc-intra-50.mov` without its two sets, then the whole stream,

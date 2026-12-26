@@ -20,6 +20,7 @@ pub fn interpretations(
     clock: Clock,
 ) -> Vec<Interpretation> {
     let mut found: Vec<Interpretation> = untagged_colour(info).into_iter().collect();
+    found.extend(avc_intra_without_parameter_sets(info));
     if notes.estimated_timestamps > 0 {
         found.push(interpretation(
             "frames-without-a-stored-time",
@@ -231,6 +232,22 @@ fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
                 list(&untagged)
             ),
             record,
+        )
+    })
+}
+
+/// The parameter sets an AVC-Intra stream leaves out, whose colours FFmpeg supplies and
+/// seizurecheck does not take.
+fn avc_intra_without_parameter_sets(info: &VideoInfo) -> Option<Interpretation> {
+    info.avc_intra_without_parameter_sets.then(|| {
+        interpretation(
+            "avc-intra-without-parameter-sets",
+            "AVC-Intra without parameter sets measured at the narrow range",
+            "The AVC-Intra stream carries no parameter sets. FFmpeg decodes it with a set that \
+             states the full range, which players that use FFmpeg show. seizurecheck measured the \
+             narrow range, which AVC-Intra pictures have as a rule."
+                .to_owned(),
+            "docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md",
         )
     })
 }
