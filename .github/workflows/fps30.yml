@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {n: xfinal, ref: c6f00089}
+          - {n: xfinal3, ref: c6f00089}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:
