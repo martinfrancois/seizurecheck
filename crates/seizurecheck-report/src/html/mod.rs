@@ -199,6 +199,9 @@ impl StillImage {
         let mut encoder = png::Encoder::new(&mut *png, self.width.get(), self.height.get());
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
+        // Camera pictures hardly get smaller at a slower level, see
+        // `docs/adr/0670-the-still-frames-are-compressed-at-the-fast-level.md`.
+        encoder.set_compression(png::Compression::Fast);
         // A plain PNG has one frame; the encoder writes an animation only when asked to.
         let mut writer = encoder
             .write_header()

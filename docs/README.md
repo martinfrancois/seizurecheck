@@ -615,6 +615,8 @@ The program:
 - [ADR 0591](adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md): a map
   for each rule set adds up the transitions it took into account in each part of the picture;
   narrows ADR 0572, narrowed by ADR 0576
+- [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md): the still frames of
+  the HTML report are compressed at the fast level of the `png` crate
 - [ADR 0393](adr/0393-keep-thumbnails-for-the-html-report.md) records which thumbnails the CLI
   retains for the HTML report, narrowed by ADR 0454.
 - [ADR 0418](adr/0418-estimate-progress-across-passes.md) explains how the command estimates
