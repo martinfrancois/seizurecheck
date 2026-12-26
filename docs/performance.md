@@ -2990,7 +2990,23 @@ future work does not repeat dead ends unless the listed assumptions change.
     1080p mini-suite (**`0.0%` speedup**) with noticeably longer release link times.
   * *Root cause:* `seizurecheck-core` already compiles as one codegen unit (ADR 0311), and
     `lto = "thin"` already captures the useful cross-crate inlining.
-  * *Revisit criteria:* Only if evaluating profile-guided optimization (PGO).
+  * *Revisit criteria:* None left. Profile-guided optimisation gained nothing either, see the next entry.
+
+* **Profile-guided optimisation of the Linux programs.**
+  * *Tried:* On 2026-12-26 the musl program was built with `-Cprofile-generate` and atomic counters,
+    trained on parts of *Tears of Steel* in 8 and in 10 bits, a public stroboscope clip and generated
+    stripes, each under all six rule sets and under Ofcom, and built again with `-Cprofile-use`. FFmpeg
+    stayed as it is.
+  * *Measured outcome:* Two runs of each program in the order plain, profile, profile, plain, on reserved
+    processors of a loaded machine. User time on 120 s of the 1080p *Dominion*, 16 threads: 390 s without
+    and 400 s with the profile under all six rule sets (**2.5% slower**), 189 s and 193 s under Ofcom (2.0%
+    slower). Three more 1080p and 720p clips were 2 to 6% slower on 8 threads, two 4K clips under Ofcom in
+    one pass 1.5 and 2.8% faster. All reports were the same byte for byte.
+  * *Cost:* 38 minutes on hosted runners in place of 8, with six runners for the training, and a profile of
+    10 MB.
+  * *Root cause:* Not examined.
+  * *Revisit criteria:* After a compiler update that changes how profiles are used, or when a large part of
+    the time is spent in code with many unpredictable branches.
 
 * **Blanket `x86-64-v3` (`+avx2,+bmi1,+bmi2,+popcnt,+sse4.1,+sse4.2,+ssse3`) target probes.**
   * *Tried:* Two throwaway probes compiling the codebase with `-C target-cpu=x86-64-v3` /
