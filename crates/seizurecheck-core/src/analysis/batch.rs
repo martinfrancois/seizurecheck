@@ -3349,12 +3349,14 @@ mod tests {
         .expect("valid 8-bit 4:2:0 frame")
     }
 
-    fn expected_pattern_starts(analysis: &crate::analysis::Analysis) -> BTreeSet<u64> {
+    /// The first and the last frame of each pattern failure.
+    fn expected_pattern_edges(analysis: &crate::analysis::Analysis) -> BTreeSet<u64> {
         analysis
             .results
             .iter()
             .filter_map(|r| r.pattern.as_ref())
-            .flat_map(|p| p.failures.iter().map(|f| f.start.frame))
+            .flat_map(|p| p.failures.iter())
+            .flat_map(|f| [f.start.frame, f.end.frame])
             .collect()
     }
 
@@ -3436,10 +3438,10 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let expected_starts = expected_pattern_starts(&expected);
+        let expected_edges = expected_pattern_edges(&expected);
         assert!(
-            expected_starts.len() >= 2,
-            "test fixture must trigger pattern failures in both stretches: {expected_starts:?}"
+            expected_edges.len() >= 4,
+            "test fixture must trigger pattern failures in both stretches: {expected_edges:?}"
         );
 
         let (async_got, async_caps, async_ext, read) = run_all6_window_case(&frames, 4, 1 << 24);
@@ -3457,8 +3459,8 @@ mod tests {
             "4-thread async window must match single-frame direct analysis"
         );
         assert!(
-            expected_starts.is_subset(&async_caps),
-            "async replay captures {async_caps:?} must cover all pattern failure starts {expected_starts:?}"
+            expected_edges.is_subset(&async_caps),
+            "async replay captures {async_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
     }
 
@@ -3483,10 +3485,10 @@ mod tests {
             direct.push(frame).expect("direct push");
         }
         let expected = direct.finish().expect("direct finish");
-        let expected_starts = expected_pattern_starts(&expected);
+        let expected_edges = expected_pattern_edges(&expected);
         assert!(
-            expected_starts.len() >= 3,
-            "eviction fixture must trigger pattern failures across all 3 bursts: {expected_starts:?}"
+            expected_edges.len() >= 6,
+            "eviction fixture must trigger pattern failures across all 3 bursts: {expected_edges:?}"
         );
 
         // 1. 256-frame window cap eviction (> 224 frames triggers near_eviction + roll_phase).
@@ -3501,8 +3503,8 @@ mod tests {
             "in-memory replay window should settle all stretches in memory"
         );
         assert!(
-            expected_starts.is_subset(&async_caps),
-            "eviction captures {async_caps:?} must cover all pattern starts {expected_starts:?}"
+            expected_edges.is_subset(&async_caps),
+            "eviction captures {async_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
 
         // 2. Tight byte budget forcing frequent eviction backpressure during async replay.
@@ -3523,8 +3525,8 @@ mod tests {
             "tight-budget window should settle all stretches in memory"
         );
         assert!(
-            expected_starts.is_subset(&tight_caps),
-            "tight-budget captures {tight_caps:?} must cover all pattern starts {expected_starts:?}"
+            expected_edges.is_subset(&tight_caps),
+            "tight-budget captures {tight_caps:?} must cover the first and the last frame of each pattern failure {expected_edges:?}"
         );
 
         // 3. Replay starts one frame before a stretch, so a window of one frame never holds its

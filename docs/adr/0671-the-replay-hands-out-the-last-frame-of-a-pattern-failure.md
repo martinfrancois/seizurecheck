@@ -1,0 +1,81 @@
+---
+status: accepted
+date: 2026-12-26
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# The replay hands out the last frame of a pattern failure
+
+## Context and Problem Statement
+
+[ADR 0454](0454-a-failure-shows-its-first-and-its-last-frame.md) shows the last frame of each failure
+in the HTML report. For a pattern failure it came from another reading of the file after the
+analysis. In a two-hour film in 1080p with all six rule sets on 24 threads, that reading took 8.5 s
+and 70 s of processor time, for 18 frames at most
+([#1097](https://github.com/martinfrancois/seizurecheck/issues/1097)). The detailed replay of the
+patterns decodes and measures the same frames, and already hands out the first frame of each pattern
+failure. Where should the last frame come from?
+
+## Decision Drivers
+
+* A still must show the frame the analysis read at that time, never another.
+* Work that is not needed should go, rather than run beside other work.
+* The most memory held must not grow noticeably.
+
+## Considered Options
+
+* The replay hands out the last frame too
+* More readers for the second reading, beside the count of the marked pixels
+* The second reading as it was
+
+## Decision Outcome
+
+Chosen option: "The replay hands out the last frame too", because it needs no reading of its own.
+
+* Only the next frame tells whether a failure ended. So the replay keeps the last frame so far of a
+  failure that is still open, and hands it out when the failure ends or no frame follows.
+* It keeps one decoded frame for each stretch that is replayed at the time, and one for the frames
+  replayed from memory during the first pass.
+* The second reading stays for a frame that is still missing. That happens in a check on fewer than
+  8 threads when the frames had already left the memory, and when the kept pictures take more room than they may.
+
+### Consequences
+
+* Good, because a check whose replay reaches every pattern failure doesn't read the file again for
+  still frames.
+* Good, because the final look at whether the file changed can start earlier when nothing else reads
+  the file.
+* Bad, because a stretch that is replayed in parts can hand out a frame that no failure ends with.
+  It is scaled and encoded for nothing.
+
+### Confirmation
+
+`a_parallel_replay_hands_out_the_first_and_the_last_frame_of_each_pattern_failure` in
+`crates/seizurecheck-core/src/analysis/parallel.rs` and the two tests in
+`crates/seizurecheck-core/src/analysis/batch.rs` whose names start with `async_window_replay` check
+which frames are handed out. `the_last_frame_of_a_pattern_needs_no_second_reading` in
+`crates/seizurecheck-cli/tests/library.rs` checks that the whole check reads no frame again for a
+still.
+
+## Pros and Cons of the Options
+
+### The replay hands out the last frame too
+
+The replay keeps the newest frame that an open pattern failure reaches.
+
+* Good, because the frame is already decoded, checked against the first pass and measured.
+* Bad, because a decoded frame stays in memory a little longer.
+
+### More readers for the second reading, beside the count of the marked pixels
+
+Both readings after the analysis run at the same time.
+
+* Good, because the processors that wait there have work.
+* Bad, because it decodes the same frames again, and more decoders hold more pictures.
+
+### The second reading as it was
+
+* Good, because nothing changes in the replay.
+* Bad, because each frame costs a seek and the decoding from the keyframe before it.
