@@ -33,20 +33,15 @@ pub(super) const fn margin(block: u32, balance_box: u32) -> usize {
 /// Whether a rising and a falling transition can lie in one box, by the columns that hold them.
 #[inline]
 pub(super) fn can_meet(balance_box: u32, rising: u64, falling: u64) -> bool {
-    let within = |distance: usize| {
-        let mut near = rising;
-        let mut done = 0;
-        while done < distance {
-            let step = (done + 1).min(distance - done);
-            near |= (near << step) | (near >> step);
-            done += step;
-        }
-        near & falling != 0
-    };
-    match balance_box {
-        6 => within(3),
-        _ => within(balance_box as usize / 2),
+    let distance = balance_box as usize / 2;
+    let mut near = rising;
+    let mut done = 0;
+    while done < distance {
+        let step = (done + 1).min(distance - done);
+        near |= (near << step) | (near >> step);
+        done += step;
     }
+    near & falling != 0
 }
 
 /// Marks in `dropped`, for each row of the band, the transitions that lie in no solid block and in
@@ -109,50 +104,22 @@ fn dropped_of(
 ) -> bool {
     let Strip { rising, falling } = strip;
     let before = side / 2;
-    let after = side - before;
     #[expect(clippy::cast_possible_truncation, reason = "both are at most 16")]
     let margin = margin(block as u32, side as u32);
     let own = ((1_u64 << (64 - 2 * margin)) - 1) << margin;
-
-    // A box in balance holds both directions.
-    let mut near = [0_u64; BAND_ROWS];
-    let mut relevant = [0_u64; 2];
-    let mut first = STRIP_ROWS;
-    let mut last = 0;
-    for row in FIRST_ROW..FIRST_ROW + rows {
-        let (up, down) = (rising[row] & own, falling[row] & own);
-        if up | down == 0 {
-            continue;
-        }
-        let in_reach = |plane: &[u64; STRIP_ROWS]| {
-            let mut any = 0;
-            for word in &plane[row - before..row + after] {
-                any |= word;
-            }
-            // The margin holds what the shift to the left pushes out at the top.
-            spread(any, side) >> (after - 1)
-        };
-        let up = if up == 0 { 0 } else { up & in_reach(falling) };
-        let down = if down == 0 {
-            0
-        } else {
-            down & in_reach(rising)
-        };
-        if up | down != 0 {
-            near[row - FIRST_ROW] = up | down;
-            relevant[0] |= up;
-            relevant[1] |= down;
-            first = first.min(row);
-            last = row;
-        }
-    }
-    if relevant == [0, 0] {
+    let Some(Candidates {
+        near,
+        of_both,
+        first,
+        last,
+    }) = near_the_other(strip, own, side, rows)
+    else {
         return false;
-    }
+    };
 
     let mut solid = [0_u64; BAND_ROWS];
-    for (plane, relevant) in [(rising, relevant[0]), (falling, relevant[1])] {
-        if relevant != 0 {
+    for (plane, candidates) in [(rising, of_both[0]), (falling, of_both[1])] {
+        if candidates != 0 {
             add_solid(plane, block, first, last, &mut solid);
         }
     }
@@ -181,6 +148,61 @@ fn dropped_of(
         dropped[last + 1 - FIRST_ROW..].fill(0);
     }
     any
+}
+
+/// The transitions of a strip that have one of the other direction in reach of their box.
+struct Candidates {
+    /// Of both directions, for each row of the band.
+    near: [u64; BAND_ROWS],
+    /// Of the rising and of the falling direction, over all rows.
+    of_both: [u64; 2],
+    /// The first and the last row of the strip that hold one.
+    first: usize,
+    last: usize,
+}
+
+/// Finds them in the columns of `own`. A box in balance holds both directions, so no other
+/// transition can be dropped.
+#[inline(always)]
+#[expect(clippy::inline_always, reason = "`side` is a constant of the caller")]
+fn near_the_other(strip: &Strip, own: u64, side: usize, rows: usize) -> Option<Candidates> {
+    let Strip { rising, falling } = strip;
+    let before = side / 2;
+    let after = side - before;
+    let mut found = Candidates {
+        near: [0; BAND_ROWS],
+        of_both: [0; 2],
+        first: STRIP_ROWS,
+        last: 0,
+    };
+    for row in FIRST_ROW..FIRST_ROW + rows {
+        let (up, down) = (rising[row] & own, falling[row] & own);
+        if up | down == 0 {
+            continue;
+        }
+        let in_reach = |plane: &[u64; STRIP_ROWS]| {
+            let mut any = 0;
+            for word in &plane[row - before..row + after] {
+                any |= word;
+            }
+            // The margin holds what the shift to the left pushes out at the top.
+            spread(any, side) >> (after - 1)
+        };
+        let up = if up == 0 { 0 } else { up & in_reach(falling) };
+        let down = if down == 0 {
+            0
+        } else {
+            down & in_reach(rising)
+        };
+        if up | down != 0 {
+            found.near[row - FIRST_ROW] = up | down;
+            found.of_both[0] |= up;
+            found.of_both[1] |= down;
+            found.first = found.first.min(row);
+            found.last = row;
+        }
+    }
+    (found.of_both != [0, 0]).then_some(found)
 }
 
 /// Each bit of `word` and the `width - 1` places above it.

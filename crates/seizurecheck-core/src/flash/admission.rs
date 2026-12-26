@@ -917,7 +917,7 @@ impl FinePatternFilter {
     /// exact filtered `(rise, fall)` slices; when `dropped == false`, `scratch` is untouched.
     #[expect(
         clippy::too_many_lines,
-        reason = "single-band fine-pattern balance filter with bit-sliced 6-row column sums"
+        reason = "loading the strips of one band and its neighbours, and clearing what they drop"
     )]
     pub(crate) fn filter_band_packed_bits_into(
         self,
@@ -3349,7 +3349,7 @@ mod tests {
     use crate::flash::counting::Counter;
 
     /// The blocks and boxes of the common pictures, and others a stated screen can give.
-    const SIZES: [[u32; 2]; 15] = [
+    const SIZES: [[u32; 2]; 18] = [
         [4, 6],
         [3, 4],
         [2, 3],
@@ -3362,7 +3362,10 @@ mod tests {
         [4, 7],
         [5, 8],
         [5, 10],
+        [6, 10],
         [6, 11],
+        [7, 12],
+        [8, 14],
         [8, 15],
         [8, 16],
     ];
@@ -3544,6 +3547,19 @@ mod tests {
                 "{sizes:?}"
             );
         }
+        // Each other block and box the filters have room for, on fewer pictures.
+        let every = (1..=fine_strip::LARGEST_BLOCK)
+            .flat_map(|block| (2..=fine_strip::LARGEST_BOX).map(move |side| [block, side]));
+        for sizes in every {
+            for (width, height) in [(65, 17), (113, 41)] {
+                let frame = FrameSize { width, height };
+                let bands = Bands::with_threads(width, one).unwrap();
+                for kind in 0..3 {
+                    let transitions = random_transitions(mixed(1021, kind as u64), kind, frame);
+                    check_filter(sizes, &transitions, frame, &bands);
+                }
+            }
+        }
     }
 
     #[test]
@@ -3596,28 +3612,34 @@ mod tests {
         };
         let bands = Bands::new(frame.width);
         for sizes in SIZES {
-            let side = sizes[1] as usize;
+            // In a block of one pixel nothing is fine, and a box of 2 pixels a side has too few
+            // for a difference of exactly a quarter.
+            let [block, side] = sizes.map(|side| side as usize);
+            if block == 1 || side == 2 {
+                continue;
+            }
             // Each complete box sees one tile. A difference of a quarter of the transitions is
             // in balance, and one more is not.
-            let half = side * side / 8 * 4;
-            for (rising, falling) in [
-                (half / 8 * 5, half / 8 * 3),
-                (half / 8 * 5 + 1, half / 8 * 3),
-                (half / 8 * 3, half / 8 * 5),
-                (half / 8 * 3, half / 8 * 5 + 1),
-            ] {
-                let transitions: Vec<_> = (0..frame.width * frame.height)
-                    .map(|pixel| {
-                        let (row, column) = (pixel / frame.width, pixel % frame.width);
-                        match row % side * side + column % side {
-                            place if place < rising => Some(Direction::Rising),
-                            place if place < rising + falling => Some(Direction::Falling),
-                            _ => None,
-                        }
-                    })
-                    .collect();
-                check_filter(sizes, &transitions, frame, &bands);
-            }
+            let eighth = (side * side / 16).max(1);
+            let dropped = [(5, 0, 3, 0), (5, 1, 3, 0), (3, 0, 5, 0), (3, 0, 5, 1)].map(
+                |(rising, one_up, falling, one_down)| {
+                    let rising = rising * eighth + one_up;
+                    let falling = falling * eighth + one_down;
+                    let transitions: Vec<_> = (0..frame.width * frame.height)
+                        .map(|pixel| {
+                            let (row, column) = (pixel / frame.width, pixel % frame.width);
+                            match row % side * side + column % side {
+                                place if place < rising => Some(Direction::Rising),
+                                place if place < rising + falling => Some(Direction::Falling),
+                                _ => None,
+                            }
+                        })
+                        .collect();
+                    check_filter(sizes, &transitions, frame, &bands)
+                },
+            );
+            assert!(dropped[0] > dropped[1], "{sizes:?}: {dropped:?}");
+            assert!(dropped[2] > dropped[3], "{sizes:?}: {dropped:?}");
         }
     }
 
