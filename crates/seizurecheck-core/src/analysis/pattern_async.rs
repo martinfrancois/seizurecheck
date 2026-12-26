@@ -1174,7 +1174,6 @@ impl AsyncPatternBounds {
 
     /// Lowers the backpressure cap, so that pattern results trail the committed frames by at
     /// most `frames` however slowly the workers run.
-    #[cfg(test)]
     pub(super) fn limit_in_flight(&mut self, frames: usize) {
         self.max_in_flight = frames;
     }

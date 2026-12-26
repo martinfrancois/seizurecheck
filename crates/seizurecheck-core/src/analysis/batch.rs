@@ -493,6 +493,9 @@ impl Analyzer {
         } else {
             MAX_BATCH_FRAMES
         };
+        let max_step = self
+            .most_batch_frames
+            .map_or(max_step, |most| most.clamp(1, max_step));
         let min_batch_frames: u64 = if is_all6 { 1 } else { 3 };
 
         let res: Result<(), AnalysisError> = (|| {
@@ -3070,7 +3073,9 @@ mod tests {
     use super::*;
     use crate::analysis::plain::scenes::{self, Clip};
     use crate::analysis::plain::varied;
-    use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition, Verdict, WarningKind};
+    use crate::analysis::{
+        Analysis, ParallelAnalyzer, ParallelOptions, RedTransition, Verdict, WarningKind,
+    };
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
     use crate::rule_set::{FlashKind, ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet};
@@ -3723,6 +3728,54 @@ mod tests {
             "clean 25 fps panning stream must certify without spurious pattern replay (ADR 0402)"
         );
         let _ = parallel.finish(None).expect("finish").expect("resolved");
+    }
+
+    #[test]
+    fn a_batch_holds_no_more_frames_than_the_options_allow() {
+        let frames = clean_panning_yuv8_frames(30, 128, 64);
+        let format = *frames[0].format();
+        for (rule_sets, most) in [
+            (&RULE_SETS[..], 4),
+            (&[OFCOM_ANNEX_1][..], 4),
+            (&RULE_SETS[..], 0),
+        ] {
+            let mut plain = Analyzer::new(rule_sets, ViewingCondition::Default, format)
+                .expect("an analysis one frame at a time");
+            for frame in &frames {
+                plain.push(frame).expect("frames in order");
+            }
+            let options = ParallelOptions {
+                threads: NonZeroUsize::new(4).expect("4 threads"),
+                pattern_bounds: true,
+                queue_capacity: 64,
+                pattern_queue: Some(most * 2),
+                batch_frames: Some(most),
+                ..ParallelOptions::default()
+            };
+            let mut parallel = ParallelAnalyzer::with_options(
+                rule_sets,
+                ViewingCondition::Default,
+                format,
+                options,
+            )
+            .expect("an analysis in batches");
+            parallel
+                .feed(|offer| {
+                    for (i, frame) in frames.iter().enumerate() {
+                        offer(frame.clone(), frames.get(i + 1).map(Frame::timestamp))
+                            .expect("frame accepted");
+                    }
+                })
+                .expect("feed");
+            let primary = parallel.primary_mut();
+            let longest = primary
+                .max_committed_all6_batch
+                .max(primary.max_committed_band_batch);
+            assert_eq!(longest, most.max(1), "{} rule sets", rule_sets.len());
+            assert_eq!(parallel.replay_stretches(None), [] as [(u64, u64); 0]);
+            let analysis = parallel.finish(None).expect("finish").expect("resolved");
+            assert_eq!(analysis, plain.finish().expect("frames"));
+        }
     }
 
     #[test]

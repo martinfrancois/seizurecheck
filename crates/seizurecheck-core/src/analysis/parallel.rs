@@ -260,6 +260,13 @@ pub struct ParallelOptions {
     /// `None` for a number that follows from `threads`. It has no effect where
     /// [`Self::pattern_bounds`] has none.
     pub pattern_workers: Option<usize>,
+    /// How many frames can wait for their pattern bounds, at least 1, or `None` for a number that
+    /// follows from the pattern workers. Each holds buffers. It has no effect where
+    /// [`Self::pattern_bounds`] has none.
+    pub pattern_queue: Option<usize>,
+    /// How many frames are analysed together at most, at least 1, or `None` for as many as go
+    /// fastest. Fewer hold less memory. It has no effect where [`Self::pattern_bounds`] has none.
+    pub batch_frames: Option<usize>,
     /// How many bytes of recent frames are kept, so that patterns in them can be measured in
     /// detail without decoding those frames again. It has no effect where
     /// [`Self::pattern_bounds`] has none.
@@ -278,6 +285,8 @@ impl Default for ParallelOptions {
             image_bytes: 0,
             queue_capacity: QUEUE,
             pattern_workers: None,
+            pattern_queue: None,
+            batch_frames: None,
             recent_bytes: 0,
             flash_maps: false,
         }
@@ -501,6 +510,8 @@ impl ParallelAnalyzer {
             image_bytes,
             queue_capacity,
             pattern_workers,
+            pattern_queue,
+            batch_frames,
             recent_bytes,
             flash_maps,
         } = options;
@@ -580,6 +591,12 @@ impl ParallelAnalyzer {
         analysis.set_queue_capacity(queue_capacity);
         if let Some(workers) = pattern_workers {
             analysis.set_pattern_workers(workers);
+        }
+        for analyzer in &mut analysis.analyzers {
+            analyzer.most_batch_frames = batch_frames;
+            if let Some(frames) = pattern_queue {
+                analyzer.limit_pattern_queue(frames);
+            }
         }
         if recent_bytes > 0 {
             analysis.keep_recent(recent_bytes);

@@ -396,6 +396,8 @@ pub struct Analyzer {
     map_pool: Arc<MapBufferPool>,
     /// Optional frame-parallel worker pool for pattern-bound pre-scans.
     async_pattern: Option<AsyncPatternBounds>,
+    /// The most frames in one batch, when fewer than the batches can hold.
+    most_batch_frames: Option<usize>,
     /// Timestamp of the last full (unsampled) pattern checkpoint submitted, so sampled frames
     /// stay strictly `< min(time_on_screen)` apart (guaranteeing no `UncountedPattern` can be missed).
     pattern_last_full_ts: Option<Timestamp>,
@@ -578,6 +580,13 @@ impl Analyzer {
             self.frame.width,
             Arc::clone(&self.bands),
         ));
+    }
+
+    /// Lets at most `frames` frames wait for their pattern bounds, and at least one.
+    pub(super) fn limit_pattern_queue(&mut self, frames: usize) {
+        if let Some(pool) = &mut self.async_pattern {
+            pool.limit_in_flight(frames.max(1));
+        }
     }
 
     /// Waits for all in-flight asynchronous pattern-bound pre-scans and applies them in order.

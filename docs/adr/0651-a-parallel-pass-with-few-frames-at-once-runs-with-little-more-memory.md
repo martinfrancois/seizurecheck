@@ -1,0 +1,174 @@
+---
+status: accepted
+date: 2026-12-26
+decision-makers: [implementing coding agent]
+consulted: []
+informed: [martinfrancois, Future maintainers and coding agents working on this repository]
+---
+
+# A parallel pass with few frames at once runs with little more memory
+
+## Context and Problem Statement
+
+[ADR 0572](0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md) and
+[ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) describe two
+ways to analyse a file. In one pass every frame is measured in detail at once. The parallel pass holds
+patterns against bounds first, measures only the frames in detail that the bounds leave open, and so
+goes several times faster. It asks for twice the second estimate and the frames it queues: under all six
+rule sets at 1920 by 1080 for 12.0 GB of available memory on four threads and 16.8 GB on 24. A computer
+with 8 GB never gets it, and one with 16 GB often doesn't
+([issue 1063](https://github.com/martinfrancois/seizurecheck/issues/1063)).
+
+Most of that memory holds frames that wait: up to 20 in one batch, 16 before the analysis, 8 behind the
+decoder and 48 whose patterns are still held against bounds. How can a computer with less memory analyse
+faster?
+
+## Decision Drivers
+
+* The results stay the same.
+* What the pass holds stays below the memory from which it starts.
+* Ordinary video gets faster on a computer with 8 or 16 GB.
+
+## Considered Options
+
+* A second, small parallel pass with few frames at once
+* A lower limit for the parallel pass as it is
+* Fewer frames at once in the parallel pass, whatever the memory
+* Two ways, as before
+
+## Decision Outcome
+
+Chosen option: "A second, small parallel pass with few frames at once", because it takes little more
+memory than one pass and is 3 to 10 times faster on ordinary video with patterns to measure.
+
+It analyses at most 4 frames together, lets 4 wait for the analysis, decodes 4 ahead and lets 8 wait for
+their pattern bounds on 2 threads. It keeps no recent frames and no pictures for the HTML report in
+memory. It starts from the second estimate and 145 bytes per pixel, with the pictures of the decoder
+threads as in [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full
+parallel pass starts where it did. Under all six rule sets at up to 60 frames per second:
+
+| Picture | Second estimate | Small parallel pass from | Full one on 4 threads from |
+| --- | ---: | ---: | ---: |
+| 1280 by 720 | 1.52 GB | 1.66 GB | 5.53 GB |
+| 1920 by 1080 | 3.23 GB | 3.53 GB | 12.03 GB |
+| 3840 by 2160 | 12.44 GB | 13.64 GB | 47.17 GB |
+
+The 145 follow the rule of ADR 0576: the highest peak of the small pass, 10% higher, lies at most 143
+bytes per pixel above the second estimate and the result is rounded up to 5. That was ISO 9241-391 alone
+on 24 threads.
+
+The small pass needs what the parallel pass needs: four threads, the whole file, progressive SDR or sRGB
+pictures and a rule set that measures patterns. WCAG 2.3.1 and the Trace proposal measure none, and
+nothing changes under them alone.
+
+Both parallel passes now give the buffers of the first reading back before frames are read again one
+after the other. On more than 7 threads, where stretches are read side by side, that was done already.
+
+### Consequences
+
+* Good, because at 1920 by 1080 a computer with 8 GB analyses ordinary video 3 to 10 times faster
+  under all six rule sets, and takes at most 0.7 GB more for it.
+* Good, because the results stay the same: every report was equal in each run below.
+* Bad, because one clip that was drawn for a test gets about twice as slow: red that flickers over the
+  whole frame at 30 frames per second takes 33 seconds in place of 15 on four threads. The full parallel
+  pass takes as long, so this isn't new, but it now also happens with less memory.
+  [Issue 1071](https://github.com/martinfrancois/seizurecheck/issues/1071) has it.
+* Bad, because there are three ways through a file, and a change of the analysis has to keep them equal.
+* Neutral, because the estimates, the refusal and the warning stay as they were.
+
+### Confirmation
+
+In `crates/seizurecheck-cli/src/run.rs`
+`the_small_parallel_pass_starts_a_little_above_the_second_estimate` and
+`one_standard_uses_pattern_bounds_only_when_their_memory_fits` hold the limits, and
+`with_less_memory_the_parallel_schedule_holds_few_frames` the queues.
+`a_batch_holds_no_more_frames_than_the_options_allow` in the core holds the batches, and
+`crates/seizurecheck-core/tests/agreement.rs` compares the results of this way with those of every other.
+A change that moves the memory of the small pass measures the stripes below again.
+
+## Pros and Cons of the Options
+
+### A second, small parallel pass with few frames at once
+
+* Good, because it reaches nearly the speed of the full pass on four threads.
+* Bad, because its limit has to be measured apart.
+
+### A lower limit for the parallel pass as it is
+
+The parallel pass at the limit holds about half of what it asks for, so it could ask for less.
+
+* Good, because nothing has to be added.
+* Bad, because it still holds 5.4 GB at 1920 by 1080 on a flashing video, too much for a computer with
+  8 GB.
+
+### Fewer frames at once in the parallel pass, whatever the memory
+
+* Good, because there is one parallel pass.
+* Bad, because on 8 threads *Tears of Steel* then takes 1.6 to 1.7 seconds in place of 1.3 to 1.4, and a
+  computer with much memory loses speed for nothing.
+
+### Two ways, as before
+
+* Good, because nothing has to be kept equal.
+* Bad, because a computer with 8 GB takes several times as long as it needs.
+
+## More Information
+
+This record narrows ADR 0572 and ADR 0576.
+
+Measured on 26 December 2026 with a release build on the code of 8154e494 and settings for each limit,
+`--no-html --json`, on an Intel Core Ultra 9 285 with 4 or 8 threads. Every run of a clip gave the same
+JSON report and exit code. Where one time is given, the clip ran once. "Shared" means that other work ran on
+the same processors. A peak is the resident memory in GB of 1,000,000,000 bytes.
+
+All six rule sets, 1920 by 1080 if the table says nothing else, seconds and peak:
+
+| Clip | Threads | One pass | Small parallel pass | Full parallel pass |
+| --- | ---: | --- | --- | --- |
+| *Tears of Steel*, 1280 by 534, 24 per second | 4 | 19.2 to 19.7 s, 0.44 GB | 2.0 to 2.1 s, 0.53 GB | 2.0 to 2.1 s, 0.85 GB |
+| the same | 8 | 17.0 to 17.3 s, 0.45 GB | 1.6 to 1.7 s, 0.55 GB | 1.3 to 1.4 s, 0.86 GB |
+| *Sintel*, 1280 by 544, 24 per second | 4 | 5.3 to 5.4 s, 0.31 GB | 1.3 to 1.4 s, 0.51 GB | 1.3 s, 0.77 GB |
+| the same | 8 | 3.8 to 3.9 s, 0.32 GB | 1.1 to 1.2 s, 0.51 GB | 1.0 s, 0.78 GB |
+| fast cuts, 24 per second, shared | 4 | 42 s, 1.21 GB | 4.8 s, 1.58 GB | 4.4 s, 2.41 GB |
+| fast cuts, 30 per second | 4 | 30 to 36 s, 1.98 GB | 9.4 to 9.8 s, 2.50 GB | 8.5 to 10.3 s, 2.58 GB |
+| the same | 8 | 33 s, 1.98 GB | 6.8 to 7.2 s, 2.65 GB | 6.9 to 7.1 s, 3.19 GB |
+| meadow, 60 per second | 4 | 67 to 76 s, 2.24 GB | 20 to 23 s, 2.18 GB | 20 to 23 s, 2.45 GB |
+| the same | 8 | 60 s, 2.24 GB | 15 s, 2.28 GB | 15 to 16 s, 3.55 GB |
+| flashing video, 24 per second | 4 | 112 s, 1.55 GB | 53 s, 2.78 GB | not measured |
+| the same | 8 | 83 s, 1.55 GB | 37 s, 2.87 GB | not measured |
+| stripes, 60 per second, shared | 4 | 116 s, 2.88 GB | 73 s, 3.08 GB | not measured |
+| the same | 8 | 76 s, 2.86 GB | 60 s, 3.17 GB | not measured |
+| red flicker, 30 per second | 4 | 15 s, 2.06 GB | 33 s, 2.10 GB | 32 s, 2.42 GB |
+| the same | 8 | 10.5 s, 2.06 GB | 23 s, 2.11 GB | 23 s, 2.41 GB |
+
+The flashing video is a real file that can't be shared. ADR 0576 measured it at 5.4 GB in the full
+parallel pass on four threads. The stripes peaked at 3.22 GB in the small pass on 12 threads and 3.19 GB
+on 24, 1,476 and 1,461 bytes per pixel without the fixed 160 MB.
+
+Where the estimate counts more than usual, all six rule sets on the stripes at 1280 by 720, each run once on
+shared processors:
+
+| Clip | Threads | One pass | Small parallel pass | Starts from |
+| --- | ---: | --- | --- | ---: |
+| 120 frames per second | 4 | 85 s, 1.91 GB | 73 s, 1.83 GB | 2.38 GB |
+| 60 per second, screen of 509 by 286 mm seen from 711 mm | 4 | 48 s, 1.64 GB | 38 s, 1.65 GB | 2.18 GB |
+
+One rule set alone on the stripes, which hold the most, one pass and then the small one:
+
+| Rule set | 4 threads | 24 threads |
+| --- | --- | --- |
+| ITU-R BT.1702-3 | 1.03 GB, 1.20 GB | 1.04 GB, 1.18 GB |
+| Ofcom | 1.08 GB, 1.25 GB | 1.11 GB, 1.27 GB |
+| ISO 9241-391 | 1.13 GB, 1.29 GB | 1.21 to 1.29 GB, 1.37 to 1.45 GB |
+| NHK/JBA | 1.12 GB, 1.28 GB | 1.18 GB, 1.35 GB |
+
+One rule set alone on ordinary video, four threads, seconds and peak in one pass and then the small one:
+
+| Rule set | *Tears of Steel* | Fast cuts, 30 per second |
+| --- | --- | --- |
+| ITU-R BT.1702-3 | 7.6 s, 0.18 GB; 1.2 s, 0.24 GB | 13.2 s, 0.65 GB; 3.7 s, 0.83 GB |
+| Ofcom | 7.9 s, 0.18 GB; 1.0 s, 0.26 GB | 13.8 s, 0.62 GB; 3.4 s, 0.94 GB |
+| ISO 9241-391 | 7.7 s, 0.19 GB; 1.2 s, 0.21 GB | 14.4 s, 0.64 GB; 3.7 s, 0.74 GB |
+| NHK/JBA | 8.6 s, 0.20 GB; 1.8 s, 0.24 GB | 16.0 s, 0.75 GB; 4.7 s, 0.91 GB |
+
+3840 by 2160 pixels were not measured in the small pass. The figure for it is calculated.

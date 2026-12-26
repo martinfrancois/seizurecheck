@@ -1202,9 +1202,16 @@ peaked at 2.1 to 2.3 GB at 1920 by 1080, and stripes that flash over the whole f
 [ADR 0576](adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md) has the
 figures and how they were measured.
 
-With much more memory than that and at least four threads, seizurecheck keeps more frames at once to
-go faster. Under all six rule sets at 1920 by 1080 on four threads it does so from about 12.0 GB
-available, and a flashing video then peaked at 5.4 to 6.3 GB without an HTML report.
+With a little more memory than the second estimate and at least four threads, seizurecheck checks
+patterns in a faster way that holds a few frames at once. Under all six rule sets that starts from about
+1.7 GB available at 1280 by 720, 3.6 GB at 1920 by 1080 and 13.7 GB at 3840 by 2160. Ordinary clips then
+took a tenth to a third of the time
+([ADR 0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md)).
+WCAG 2.3.1 and the Trace proposal have no rule for patterns, so alone they gain nothing from it.
+
+With much more memory it keeps more frames at once to go faster still. Under all six rule sets at 1920 by
+1080 on four threads it does so from about 12.0 GB available, and a flashing video then peaked at 5.4 to
+6.3 GB without an HTML report.
 The pictures for the HTML report wait in [a temporary file](#how-much-disk-space-the-html-report-takes).
 They take memory only when there are few of them, no folder takes the file, or the disk has no room.
 Neither estimate counts them, so the run can then need more than both.

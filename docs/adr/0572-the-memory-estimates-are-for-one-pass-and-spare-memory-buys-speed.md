@@ -29,6 +29,10 @@ Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-i
 a figure falls when a change removed the memory it was measured for, peaks are taken on up to 24 threads,
 and every figure is measured again.
 
+Narrowed by [ADR 0651](0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md):
+a small parallel pass runs with little more memory than the second estimate, below the limit given here
+for the full one.
+
 Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): a warning can
 also come while the analysis runs, when two frames are so close that a rule set needs a count of its own.
 
