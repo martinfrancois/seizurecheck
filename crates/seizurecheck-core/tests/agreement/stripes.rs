@@ -178,6 +178,188 @@ pub fn pulsing(seed: u64) -> Clip {
     }
 }
 
+/// What happens to stripes while they stand still, before they move again.
+#[derive(Clone, Copy, Debug)]
+pub enum Rest {
+    /// Nothing.
+    Plain,
+    /// Light and dark change places once, this many frames before the stripes move.
+    Swap(usize),
+    /// A plain band of `band` rows goes down through each `cell` rows once, a band in each frame,
+    /// and ends this many frames before the stripes move.
+    Sweep {
+        cell: usize,
+        band: usize,
+        before: usize,
+    },
+    /// The stripes and others beside them take turns, each away for this many frames at a time.
+    Turns(usize),
+}
+
+/// Two patterns with plain grey between them, for a second reading that starts late.
+///
+/// The first covers much of the picture only once its first frames have left the recent frames, so
+/// it waits for the second reading to the end. The second moves, rests for longer than a late start
+/// looks back, and moves on or back while stripes beside it move to and fro. A tile keeps the way
+/// its stripes moved for as long as it shows any. So only a reading that knows the first move can
+/// say whether the pattern changed direction, unless the stripes were away in between.
+#[derive(Clone, Copy, Debug)]
+pub struct Rested {
+    /// The size of the picture in blocks.
+    pub size: (usize, usize),
+    pub rate: usize,
+    pub lumas: [u8; 2],
+    /// The width of a stripe in blocks.
+    pub bar: usize,
+    /// How many frames the stripes take to move by one block.
+    pub slow: usize,
+    /// How long the first pattern is small.
+    pub alone: usize,
+    /// The part of the width that the resting stripes and those beside them cover, in percent.
+    pub shares: [usize; 2],
+    pub moving: usize,
+    pub rest: usize,
+    pub how: Rest,
+    /// Whether the stripes move back after the rest.
+    pub returns: bool,
+    /// How long they move after the rest.
+    pub last: usize,
+    /// How long after the rest the stripes beside them show.
+    pub later: usize,
+}
+
+impl Rested {
+    fn random(random: &mut Random) -> Self {
+        let rate = random.of(&[24, 25, 25, 30]);
+        let (how, rarely) = match random.below(7) {
+            0 | 1 => (Rest::Plain, true),
+            2 | 3 => (Rest::Swap(20 + random.below(90)), false),
+            4 => (Rest::Turns(rate * 11 / 20 + 1 + random.below(6)), false),
+            _ => {
+                let (cell, band) = random.of(&[(4, 1), (6, 1), (8, 1), (8, 2), (45, 1), (45, 2)]);
+                let before = random.below(80);
+                (Rest::Sweep { cell, band, before }, false)
+            }
+        };
+        Self {
+            size: (480, 45),
+            rate,
+            lumas: random.of(&[[40, 120], [50, 130], [60, 140]]),
+            bar: 5 + random.below(5),
+            slow: 1 + random.below(3),
+            alone: 270 + random.below(40),
+            shares: [18 + random.below(7), 9 + random.below(8)],
+            moving: 20 + random.below(rate),
+            rest: 400 + random.below(rate),
+            how,
+            returns: random.one_in(4) == rarely,
+            last: rate + random.below(rate),
+            later: 1 + random.below(4),
+        }
+    }
+
+    pub fn clip(self) -> Clip {
+        let (columns, rows) = self.size;
+        let mut picture = Picture {
+            columns,
+            blocks: vec![[0, 128, 128]; columns * rows],
+        };
+        let mut frames = Vec::new();
+        // The grey changes a little from frame to frame, because the second reading starts only at
+        // a frame that repeats nothing.
+        let mut show = |parts: &[(usize, usize, usize)], band: Option<(usize, usize, usize)>| {
+            let grey = 60 + u8::from(!frames.len().is_multiple_of(2));
+            picture.blocks.fill([grey, 128, 128]);
+            for &(left, width, shift) in parts {
+                let area = Area {
+                    left: columns * left / 100,
+                    top: 0,
+                    width: columns * width / 100,
+                    height: rows,
+                    sparse: 1,
+                };
+                stripe(&mut picture, area, self.lumas, true, self.bar, shift);
+            }
+            if let Some((cell, band, first)) = band {
+                for (index, block) in picture.blocks.iter_mut().enumerate() {
+                    if (first..first + band).contains(&(index / columns % cell)) {
+                        *block = [grey, 128, 128];
+                    }
+                }
+            }
+            hold(&mut frames, &picture, self.rate, 1);
+        };
+        for index in 0..self.alone + self.rate / 2 + 6 {
+            let width = if index < self.alone { 18 } else { 60 };
+            show(&[(0, width, index / 2)], None);
+        }
+        for _ in 0..2 * self.rate {
+            show(&[], None);
+        }
+        let [own, beside] = self.shares;
+        let far = 4 * self.bar * (self.moving + self.last);
+        for index in 0..self.moving {
+            show(&[(0, own, far + index / self.slow)], None);
+        }
+        let mut at = far + self.moving / self.slow;
+        for left in (0..self.rest).rev() {
+            let (mut parts, mut band) = (vec![(0, own, at)], None);
+            match self.how {
+                Rest::Swap(before) if left == before => at += self.bar,
+                Rest::Sweep {
+                    cell,
+                    band: height,
+                    before,
+                } => {
+                    let step = left.checked_sub(before).map(|left| left * height);
+                    band = step
+                        .filter(|&first| first < cell)
+                        .map(|first| (cell, height, first));
+                }
+                Rest::Turns(away) if left >= self.rate => {
+                    // Both show for 3 frames between the turns.
+                    let turn = left % (2 * (away + 3));
+                    if turn < away {
+                        parts = vec![(own, beside, far)];
+                    } else if !(away + 3..2 * away + 3).contains(&turn) {
+                        parts.push((own, beside, far));
+                    }
+                }
+                Rest::Plain | Rest::Swap(_) | Rest::Turns(_) => {}
+            }
+            show(&parts, band);
+        }
+        for index in 1..=self.last {
+            let moved = index / self.slow;
+            let shift = if self.returns { at - moved } else { at + moved };
+            let mut parts = vec![(0, own, shift)];
+            if index > self.later {
+                parts.push((own, beside, far + index / 4 % 2 * self.bar));
+            }
+            show(&parts, None);
+        }
+        for _ in 0..self.rate {
+            show(&[], None);
+        }
+        Clip {
+            ranges: iter::once(0..frames.len()).collect(),
+            frames,
+            name: format!("{self:?}"),
+        }
+    }
+}
+
+/// Random [`Rested`] clips.
+pub fn rested(seed: u64) -> Clip {
+    let mut random = Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    for _ in 0..4 {
+        random.below(2);
+    }
+    let mut clip = Rested::random(&mut random).clip();
+    clip.name = format!("rested stripes {seed}: {}", clip.name);
+    clip
+}
+
 /// Both are above 160 cd/m².
 const BRIGHT_STRIPES: [u8; 2] = [218, 235];
 
