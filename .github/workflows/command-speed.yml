@@ -90,7 +90,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$SEIZURECHECK_FOOTAGE"
-          against=(--against-baseline)
+          against=(--base HEAD)
           if [ -n "$BASE" ]; then
             against=(--base "$BASE")
           fi
