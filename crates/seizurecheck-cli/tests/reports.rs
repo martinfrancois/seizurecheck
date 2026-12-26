@@ -1160,9 +1160,11 @@ const GAMMA_OF_1_8: &[u8] = &55_556_u32.to_be_bytes();
 /// The `gAMA` value of 1 / 2.2 as the data of its chunk.
 const GAMMA_OF_2_2_DATA: &[u8] = &GAMMA_OF_2_2.to_be_bytes();
 
-// Every chunk names its profile "sRGB". Only the profile bytes tell the three apart.
+// Every chunk names its profile "sRGB". Only the profile bytes tell them apart.
 // Source and licence in tests/support/icc/README.md.
 const SRGB_PROFILE: &[u8] = include_bytes!("support/icc/sRGB-v4.iccp");
+/// The sRGB curve in a table and not in a formula.
+const SRGB_TABLE_PROFILE: &[u8] = include_bytes!("support/icc/sRGB-v2-magic.iccp");
 const P3_PROFILE: &[u8] = include_bytes!("support/icc/DisplayP3-v4.iccp");
 const LINEAR_PROFILE: &[u8] = include_bytes!("support/icc/scRGB-v2.iccp");
 
@@ -1234,6 +1236,10 @@ fn the_png_icc_profile_supplies_the_colours_of_every_frame() {
     let test = "the_png_icc_profile_supplies_the_colours_of_every_frame";
     for (colour, primaries) in [
         (ColourChunks::Chunks(&[(b"iCCP", SRGB_PROFILE)]), "bt709"),
+        (
+            ColourChunks::Chunks(&[(b"iCCP", SRGB_TABLE_PROFILE)]),
+            "bt709",
+        ),
         (ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE)]), "smpte432"),
         (
             ColourChunks::Chunks(&[(b"iCCP", P3_PROFILE), (b"gAMA", GAMMA_OF_2_2_DATA)]),
@@ -1370,8 +1376,8 @@ fn an_animated_png_refuses_a_second_profile_after_the_default_image() {
     );
 }
 
-/// The profile that the data of an `iCCP` chunk holds. Each of the three keeps it in one zlib block
-/// that is stored as it is, between the 13 bytes of the name and the headers and a checksum.
+/// The profile that the data of an `iCCP` chunk holds. Each file keeps it in one zlib block that is
+/// stored as it is, between the 13 bytes of the name and the headers and a checksum.
 fn profile_in(chunk: &[u8]) -> &[u8] {
     &chunk[13..chunk.len() - 4]
 }
@@ -1437,7 +1443,11 @@ fn avif_with_colours(target: &Path, colours: &[(&[u8; 4], &[u8])]) {
 #[test]
 fn an_animated_webp_or_avif_is_measured_with_the_colours_of_its_icc_profile() {
     let dir = scratch("an_animated_webp_or_avif_is_measured_with_the_colours_of_its_icc_profile");
-    for (chunk, primaries) in [(SRGB_PROFILE, "bt709"), (P3_PROFILE, "smpte432")] {
+    for (chunk, primaries) in [
+        (SRGB_PROFILE, "bt709"),
+        (SRGB_TABLE_PROFILE, "bt709"),
+        (P3_PROFILE, "smpte432"),
+    ] {
         let profile = profile_in(chunk);
         let lossless = dir.join("lossless.webp");
         webp_with_profile(&lossless, "untagged-flash-lossless.webp", profile);
@@ -1575,7 +1585,11 @@ fn a_video_is_measured_with_the_colours_of_its_icc_profile() {
         ("times-flash-before-a-repeat.mp4", "matrix and range"),
         ("timecode-10h-flash.mov", "matrix"),
     ] {
-        for (chunk, primaries) in [(SRGB_PROFILE, "bt709"), (P3_PROFILE, "smpte432")] {
+        for (chunk, primaries) in [
+            (SRGB_PROFILE, "bt709"),
+            (SRGB_TABLE_PROFILE, "bt709"),
+            (P3_PROFILE, "smpte432"),
+        ] {
             for kind in [b"prof", b"rICC"] {
                 let video = dir.join(name);
                 video_with_colours(&video, name, &[(kind, profile_in(chunk))]);

@@ -8,6 +8,9 @@ informed: [martinfrancois]
 
 # PNG ICC profiles are recognised by their contents
 
+Narrowed by [ADR 0618](0618-an-icc-profile-is-recognised-by-its-primaries-and-curves.md):
+other bytes with the same colours are recognised too.
+
 ## Context and Problem Statement
 
 FFmpeg 9.0.3 gives the decoder the decompressed profile of a PNG in frame side data.

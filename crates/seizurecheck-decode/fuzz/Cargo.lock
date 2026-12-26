@@ -382,6 +382,7 @@ version = "0.6.0"
 dependencies = [
  "ffmpeg-next",
  "ffmpeg-sys-next",
+ "libm",
  "seizurecheck-core",
  "sha3",
 ]

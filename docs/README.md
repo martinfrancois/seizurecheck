@@ -282,10 +282,12 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0424](adr/0424-png-icc-profiles-are-recognised-by-their-contents.md):
   recognise the embedded sRGB and Display P3 profiles of Compact ICC Profiles v4 by their
   contents and refuse other profiles by name when they determine the colours; ADR 0611 does the same
-  for an animated WebP and an AVIF
+  for an animated WebP and an AVIF; narrowed by ADR 0618
+- [ADR 0618](adr/0618-an-icc-profile-is-recognised-by-its-primaries-and-curves.md): any ICC profile whose
+  primaries and curves are those of sRGB or Display P3 within a small tolerance is recognised
 - [ADR 0611](adr/0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md):
   an animated WebP or AVIF with an ICC profile is measured with the colours of the profile, and gets no
-  verdict where seizurecheck does not recognise it; narrowed by ADR 0617
+  verdict where seizurecheck does not recognise it; narrowed by ADR 0617 and ADR 0618
 - [ADR 0617](adr/0617-a-video-with-an-icc-profile-is-measured-with-its-colours.md): an MP4 or MOV video
   with an ICC profile follows the same rule
 - [ADR 0435](adr/0435-a-screen-recording-states-the-srgb-curve-through-its-transfer-tag.md):
