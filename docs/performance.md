@@ -2941,6 +2941,34 @@ future work does not repeat dead ends unless the listed assumptions change.
     short stretches (`<= 400` frames); keep `allow_mid_trial >= 500` frames unless a cheap backward
     probe first proves `>= 150` pattern-free frames for every detector.
 
+* **A late start inside a gap of 100 to 500 frames, and a lead-in of 132 frames for every stretch.**
+  * *Tried:* Nothing was built. A trace of the whole 1080p *Dominion* under all six rule sets
+    (0.7.0 with later repairs, 24 threads) counted for each stretch the frames measured in detail, the
+    frames whose result was needed, and the gaps between them.
+  * *Measured outcome:* The replay took 7.4% of the processor time: 12 stretches, 5,893 frames each
+    measured once, 649 of them needed. All 8 late starts that the replay already tries held.
+    Only one stretch had gaps, of 392 and 313 frames, so a late start inside gaps could save at most
+    0.5% of the whole run.
+    The start 132 frames before the first open frame was skipped or absent on 11 of the 12 stretches,
+    so the 3.9% that such a lead-in would save everywhere can't be reached.
+  * *Root cause:* On those 11 stretches the frames just before the first open frame already show patterns,
+    so a start only 132 frames earlier has no settled history. A single 20-second piece with a gap of
+    436 frames had made the gaps look dearer than they are over the film.
+  * *Revisit criteria:* Only for a video where many stretches have gaps of more than about 300 frames,
+    and only as a trial that must pass `history_settled_before`, never as a fixed distance.
+
+* **Keeping the stripe search of the first pass for the replay.**
+  * *Tried:* Nothing was built. The replay searches the stripes of its frames again, which took 3.3% of the
+    processor time of the whole 1080p *Dominion* under all six rule sets. A trace of two passages of about
+    20 seconds counted what a kept search would hold: 12 bytes for each run of stripes and 8 for each of its
+    edges, for the three searches a frame needs.
+  * *Measured outcome:* 2.0 MB a frame for the median frame of a passage full of stripes, and up to 2.9 MB for
+    a single search. 0.3 MB for the median frame of a passage with fewer.
+  * *Root cause:* Which frames the replay needs is known only after the first pass, so the search of every frame
+    with stripes would have to wait until then. A bit for each tile and direction takes only 12 kB a frame, but in
+    the first passage 56% to 71% of the tiles have stripes, so it would leave most of the search to be done.
+  * *Revisit criteria:* Only if the first pass can tell which frames the replay will need.
+
 * **Static sub-pool thread partitioning for replay (`4 × 6t`, `2 × 12t` cap, disjoint `P2`/`P1`
   `6+18`/`4+8` sub-pools, and flattening `Chains::detailed`).**
   * *Tried:* Isolated `4 × 6t` replay pools; capped replay workers at `2 × 12t`; split replay's
