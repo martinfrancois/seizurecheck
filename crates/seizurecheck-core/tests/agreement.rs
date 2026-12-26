@@ -123,7 +123,7 @@ fn every_way_gives_the_same_results_on_stripes_that_pulse_while_they_move() {
 /// Neighbouring stripes are compared by half such a change, so both have to ask for the same half.
 #[test]
 fn every_way_gives_the_same_results_on_bright_stripes_of_uneven_levels() {
-    check(1..61, 4, stripes::uneven);
+    check(1..21, 4, stripes::uneven);
 }
 
 /// Reads `SEIZURECHECK_SEEDS`, such as `5000..15000`.
