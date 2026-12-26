@@ -465,6 +465,8 @@ impl Analyzer {
         };
         let min_batch_frames: u64 = if is_all6 { 1 } else { 3 };
 
+        let (mut chained, mut fresh, mut waited) = ([[0_u32; 21]; 21], [[0_u32; 21]; 21], 0.0_f64);
+        let mut others = 0_u32;
         let res: Result<(), AnalysisError> = (|| {
             loop {
                 if let Some((raw, cur_frames)) = pending.take() {
@@ -472,7 +474,9 @@ impl Analyzer {
                     let next_overlap = if prep.can_overlap_next {
                         if queue.len() < max_step {
                             let min_launch = 4.min(max_step);
+                            let begun = std::time::Instant::now();
                             refill(&mut queue, min_launch, max_step);
+                            waited += begun.elapsed().as_secs_f64();
                         }
                         let slice = queue.make_contiguous();
                         let take_max = slice.len().min(max_step);
@@ -492,6 +496,7 @@ impl Analyzer {
 
                     if let Some(next_plan) = next_overlap {
                         let next_len = next_plan.frames.len();
+                        chained[queue.len().min(20)][next_len.min(20)] += 1;
                         let next_frames: Vec<_> = queue.drain(..next_len).collect();
                         let (p1b_out, next_raw, win_caps) = self.run_all6_p1b_and_next_p1(
                             &mut prep,
@@ -610,6 +615,7 @@ impl Analyzer {
                 } else if let Some(plan) = self.plan_all6_batch(&slice[..take_max]) {
                     let count = plan.frames.len();
                     let cur_frames: Vec<_> = queue.drain(..count).collect();
+                    fresh[take_max.min(20)][count.min(20)] += 1;
                     let raw = self.run_all6_p1(&cur_frames, plan);
                     pending = Some((raw, cur_frames));
                 } else {
@@ -624,6 +630,7 @@ impl Analyzer {
                         }
                     }
                     let (frame, next) = queue.pop_front().expect("queue non-empty");
+                    others += 1;
                     if self.offer(&frame, next)? == Offered::Ended {
                         break;
                     }
@@ -642,6 +649,14 @@ impl Analyzer {
             }
             Ok(())
         })();
+        for (name, of) in [("chained", &chained), ("fresh", &fresh)] {
+            for (offered, taken) in of.iter().enumerate() {
+                for (taken, times) in taken.iter().enumerate().filter(|(_, times)| **times > 0) {
+                    eprintln!("BATCH {name} offered {offered} taken {taken} times {times}");
+                }
+            }
+        }
+        eprintln!("BATCH single {others} waited {waited:.2}");
         self.join_async_window(window.as_deref().map(|w| &w.pictures));
         for (frame_idx, pic) in self.take_replay_captures() {
             on_event(
