@@ -1097,8 +1097,9 @@ impl ParallelAnalyzer {
         self.replay_parallel_inner(end, workers, make_reader, read_stretch, None)
     }
 
-    /// Like [`Self::replay_parallel`], also invoking `capture(position, frame)` whenever a
-    /// replayed stretch opens a new pattern failure span at zero-based `position`.
+    /// Like [`Self::replay_parallel`], also invoking `capture(position, frame)` for the first and
+    /// the last frame of each pattern failure in a replayed stretch, at zero-based `position`. A
+    /// failure that spans two stretches gives a frame more.
     pub fn replay_parallel_with_pictures<R, MakeReader, ReadStretch, Capture>(
         &mut self,
         end: Option<Timestamp>,
@@ -2518,11 +2519,83 @@ mod tests {
         );
         let actual = par.finish(None).unwrap().expect("par settled");
         assert_eq!(actual, expected);
-        assert_eq!(
-            par_captured.into_inner().unwrap(),
-            seq_captured,
-            "parallel replay must capture the exact same pattern failure start frames"
+        let par_captured = par_captured.into_inner().unwrap();
+        assert!(
+            seq_captured.is_subset(&par_captured),
+            "the parallel replay hands out every start: {seq_captured:?}, {par_captured:?}"
         );
+    }
+
+    #[test]
+    fn a_parallel_replay_hands_out_the_first_and_the_last_frame_of_each_pattern_failure() {
+        // One failure ends before the video does, the other lasts to its end.
+        let striped = pictures(true);
+        let time_base = TimeBase::new(1, 24).unwrap();
+        let ends_early: Vec<Frame> = (0..60)
+            .map(|n| {
+                let pixels = if n < 30 {
+                    striped[0].pixels().clone()
+                } else {
+                    Pixels::PackedRgb(vec![128; 128 * 64 * 3])
+                };
+                let at = Timestamp { pts: n, time_base };
+                Frame::new(*striped[0].format(), at, pixels).unwrap()
+            })
+            .collect();
+        for frames in [striped, ends_early] {
+            let mut analysis = ParallelAnalyzer::new(
+                &[OFCOM_ANNEX_1],
+                ViewingCondition::Default,
+                *frames[0].format(),
+                NonZeroUsize::new(8).unwrap(),
+                true,
+                0,
+            )
+            .unwrap();
+            analysis
+                .feed(|offer| {
+                    for (index, frame) in frames.iter().enumerate() {
+                        let next = frames.get(index + 1).map(Frame::timestamp);
+                        assert_eq!(offer(frame.clone(), next).unwrap(), Offered::Analysed);
+                    }
+                })
+                .unwrap();
+            let handed_out = std::sync::Mutex::new(BTreeSet::new());
+            let handled = analysis.replay_parallel_with_pictures(
+                None,
+                2,
+                || (),
+                |(), first, last, _, need_frame, emit| {
+                    for position in first..=last {
+                        let frame = &frames[usize::try_from(position).unwrap()];
+                        if !emit(position, need_frame(position).then(|| frame.clone())) {
+                            break;
+                        }
+                    }
+                },
+                |position, frame| {
+                    assert_eq!(*frame, frames[usize::try_from(position).unwrap()]);
+                    handed_out.lock().unwrap().insert(position);
+                },
+            );
+            assert!(handled, "the parallel replay reads every stretch");
+            let found = analysis.finish(None).unwrap().expect("a settled analysis");
+            let failures = &found.results[0].pattern.as_ref().unwrap().failures;
+            let edges: BTreeSet<u64> = failures
+                .iter()
+                .flat_map(|failure| [failure.start.frame, failure.end.frame])
+                .collect();
+            assert!(edges.len() >= 2, "a failure of several frames: {edges:?}");
+            let handed_out = handed_out.into_inner().unwrap();
+            assert!(
+                handed_out.is_superset(&edges),
+                "failures at {edges:?}, frames handed out {handed_out:?}"
+            );
+            assert!(
+                handed_out.len() <= edges.len() + 2,
+                "few other frames are handed out: {handed_out:?}, failures at {edges:?}"
+            );
+        }
     }
 
     #[test]

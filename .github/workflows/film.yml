@@ -2,10 +2,21 @@
 name: Film program
 on:
   push:
-    branches: [exp/film-100-r8]
+    branches: [exp/film-100-r9]
 permissions:
   contents: read
 jobs:
+  tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          ci/run bash -c 'cargo fmt --all --check; cargo xtask fetch-ffmpeg; cargo test -p seizurecheck-core --lib -- analysis:: pattern::events || bad=1; cargo test -p seizurecheck-cli --lib --test library --test reports || bad=1; cargo clippy -p seizurecheck-core -p seizurecheck-cli --all-targets -- -D warnings || bad=1; exit ${bad:-0}'
   musl:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
