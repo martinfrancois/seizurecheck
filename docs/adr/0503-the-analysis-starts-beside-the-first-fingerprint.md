@@ -45,7 +45,7 @@ Chosen option: "Hash the blocks of the file first, on several threads, and take 
 beside the analysis", because it removes most of the wait with the same proof, and no reader of the
 video has to change.
 
-* **First,** one thread reads the file from start to end, and up to 16 others take the SHA3-256
+* **First,** one thread reads the file from start to end, and up to 8 others take the SHA3-256
   digest of each block of 1 MiB. Only then does the analysis start.
 * **Beside the analysis,** one thread reads the file again and takes the fingerprint of the report,
   and a second takes the digest of each block once more. They must be the ones from before the
@@ -64,7 +64,9 @@ video has to change.
 
 ### Consequences
 
-* Good, because @FILM@
+* Good, because the first reading of a film of 4.6 GB takes 3.5 s instead of 10.2 on a computer
+  with 24 threads, and the last one falls as much. A check of its first ten seconds takes 11 s
+  instead of 21.
 * Good, because nothing that opens or reads the video changes, so no reader can be forgotten.
 * Bad, because the processor hashes the file four times instead of twice, about 4 core-seconds more
   for each GB. Where checks run side by side and keep every processor busy, or an analysis keeps
@@ -78,7 +80,7 @@ video has to change.
 * Neutral for the memory: one digest of 32 bytes for each MiB of the file, 0.14 MB for a film of
   4.6 GB, and three blocks of 1 MiB beside the analysis. At the start and at the end, when no
   analysis runs, there are two blocks more than threads that hash, of which there are no more than
-  16. The 160 MB that every estimate counts for the program cover this
+  8. The 160 MB that every estimate counts for the program cover this
   ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md)).
 * Neutral, because a change that is undone before the next look still goes unnoticed, as today.
 
@@ -96,7 +98,7 @@ code 3. `docs/performance.md` has the times.
 The way described above.
 
 * Good, because it is about 200 lines in one module.
-* Bad, because a short wait stays, about 2 seconds for 4.6 GB on 24 threads.
+* Bad, because a short wait stays, 3.5 seconds for 4.6 GB, because one thread reads for all others.
 
 ### Let every read of the analysis go through a record of what the first fingerprint has read
 

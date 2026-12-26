@@ -29,8 +29,9 @@ const BLOCK: usize = 1 << 20;
 /// which the threads would not shorten.
 const SMALL: u64 = 16 << 20;
 
-/// The most threads that hash the blocks. One thread reads for all of them, and each holds a block.
-const MOST_WORKERS: usize = 16;
+/// The most threads that hash the blocks. One thread reads for all of them, so more threads were no
+/// faster: `docs/performance.md`, "The fingerprint beside the analysis".
+const MOST_WORKERS: usize = 8;
 
 /// The length of a file and the SHA3-256 digests of its blocks, in order.
 #[derive(Debug, PartialEq, Eq)]

@@ -2,7 +2,7 @@
 
 ## Does this change make a lasting decision?
 
-Yes: [ADR 0503](../../../docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md), the
+Yes: [ADR 0503](../../../../docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md), the
 analysis starts beside the first fingerprint. It narrows ADR 0107, which reads the file for its
 fingerprint first.
 

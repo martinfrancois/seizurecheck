@@ -525,7 +525,31 @@ blocks of the file on several threads before the analysis, takes the fingerprint
 it, and hashes the blocks again at the end
 ([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
 
-@TABLE@
+Measured on 2026-12-26 on the Core Ultra 9 285, with no other job, the musl build of both. "Before" is
+8154e494, "after" the same with this change. Each run was `seizurecheck --rule-set ofcom --json r.json --html
+r.html` with the threads in the table and, for the long files, `--to 10`, which checks the first ten seconds.
+The files were in memory. Two runs of each in turn, the ProRes file of 9.2 GB one, and the mean of the elapsed
+time in seconds:
+
+| File | Threads | Before | After | CPU time before | CPU time after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| *Dominion*, 4.6 GB, first 10 s | 24 | 21.1 | 10.9 | 21.3 | 36.2 |
+| *Dominion*, 4.6 GB, first 10 s | 4 | 20.8 | 10.6 | 18.3 | 32.5 |
+| ProRes 422, 9.2 GB, first 10 s | 24 | 46.7 | 27.7 | 64.8 | 96.7 |
+| ProRes 422, 80 MB, 5 s | 24 | 1.48 | 1.35 | 16.5 | 16.8 |
+| ProRes 422, 80 MB, 5 s | 4 | 2.32 | 2.14 | 9.6 | 9.8 |
+| ProRes 422, 80 MB, 5 s | 3 | 4.93 | 4.73 | 10.8 | 11.0 |
+| H.264, 2.4 MB, 5 s | 4 | 1.32 | 1.33 | 4.5 | 4.5 |
+| H.264, 2.4 MB, 5 s | 3 | 4.21 | 4.28 | 8.2 | 8.2 |
+| H.264, 2.4 MB, 5 s | 1 | 6.57 | 6.58 | 7.0 | 7.1 |
+
+The JSON and HTML reports and the exit codes are the same, and the peak memory differs by less than 1%. The last
+three rows keep the order of before, because the file is short. The whole film was not run for this change.
+
+**More threads for the blocks** gain nothing beyond four to eight, because one thread reads for all of them.
+The first reading of the film took, two rounds each: 10.1 and 10.4 s as one fingerprint, 3.6 and 3.8 s in blocks
+on 4 threads, 3.5 and 3.5 on 8, 3.8 and 3.7 on 12, 3.8 and 4.0 on 16, and 3.6 and 3.8 on 24. So no more than 8
+hash.
 
 **The first reading alone** on the runners of GitHub, for a file of 1.5 GB, in seconds. The order of before is
 one fingerprint of the whole file. "From disk" means after the system had dropped its copy of the file:
@@ -537,7 +561,7 @@ one fingerprint of the whole file. "From disk" means after the system had droppe
 | Windows x86-64, 4 threads | 2.77 | 1.14 to 1.29 | not measured | not measured |
 
 The reading beside the analysis hashes everything twice, the whole file and its blocks, on two threads. It
-took 1 to 15% longer than one fingerprint.
+took up to 15% longer than one fingerprint on these runners, and as long on the film.
 
 ### Checks on the packed implementation
 

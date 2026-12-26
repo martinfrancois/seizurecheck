@@ -339,7 +339,11 @@ fn a_file_that_changes_before_it_is_refused_is_not_refused() {
     let path = scratch("library-changed-still").join("still.apng");
     write_apng(&path, 20, [Picture::filled(64, 36, GREY)].iter());
 
-    assert_changed(&path, "checking that the file did not change", CheckOptions::default());
+    assert_changed(
+        &path,
+        "checking that the file did not change",
+        CheckOptions::default(),
+    );
 }
 
 #[test]

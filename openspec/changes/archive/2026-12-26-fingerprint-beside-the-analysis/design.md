@@ -4,7 +4,7 @@
 
 Two hashes of the file prove that the verdict belongs to the bytes the report names, because the
 analysis reads between them. [ADR
-0503](../../../docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md) has the reasons
+0503](../../../../docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md) has the reasons
 and the options that lost.
 
 ## Goals / Non-Goals
