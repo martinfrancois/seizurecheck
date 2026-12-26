@@ -2039,6 +2039,12 @@ Two passages of 30 seconds were checked four times with each build, in turn. The
 went from 47.8 s to 46.9 s in the one with this flashing and from 74.0 s to 74.3 s in the other. Runs of
 one build lay up to 5% apart under other load, so these times show no loss and no sure gain.
 
+The tally then changed its layout. It kept the bits of the counts of 64 pixels side by side and worked
+through them block by block. It now keeps bit 0 of all counts of a band, then bit 1, and so on, and works
+only on the bits in use. On the same 152 pictures of *Dominion* the tally went from 890 to 548 million
+instructions, with the same number of splits by count (502,899). In four one-minute passages, five runs of
+each build in turn under other load on 2026-12-26, its processor time went from 24.4 s to 17.1 s.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
