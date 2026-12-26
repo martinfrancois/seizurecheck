@@ -22,6 +22,8 @@ Narrowed by [ADR 0623](0623-the-fields-of-motion-jpeg-are-its-pictures-in-order.
 are measured too, in the order in which their fields are coded.
 Narrowed by [ADR 0624](0624-the-fields-of-uncompressed-avid-video-are-measured-in-the-order-they-are-stored.md): so are MOV
 files with uncompressed Avid video.
+Narrowed by [ADR 0626](0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md): so are MP4 and MOV files with
+Canopus HQ, HQA and HQX video, in the order its pictures state.
 
 ## Context and Problem Statement
 

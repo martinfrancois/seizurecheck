@@ -3919,6 +3919,87 @@ fn uncompressed_avid_video_fails_a_flash_between_its_fields_without_an_option() 
 }
 
 #[test]
+fn canopus_video_fails_a_flash_between_its_fields_without_an_option() {
+    for (name, origin, order) in [
+        (
+            "canopus-hq-field-strobe-tff.avi",
+            "avi_stream_header",
+            "top_field_first",
+        ),
+        (
+            "canopus-hq-field-strobe-bff.mov",
+            "mp4_sample_table",
+            "bottom_field_first",
+        ),
+    ] {
+        let report = assert_interlaced_file_fails_a_flash_between_its_fields(name, origin);
+        assert_eq!(report["video"]["scan"], order, "{name}");
+        let presentation = &report["presentation"];
+        assert_eq!(presentation["source_field_order"], order, "{name}");
+        assert_eq!(
+            presentation["field_order_origin"], "decoder_output",
+            "{name}"
+        );
+    }
+}
+
+/// The two fields of the `SpeedHQ` and the `MagicYUV` file are light and dark, which no measurement of its frames finds.
+#[test]
+fn a_picture_that_says_no_more_than_that_it_holds_two_fields_has_its_flashes_named_as_not_checked()
+{
+    for (name, scan, words) in [
+        (
+            "aic-two-fields.mov",
+            "interlaced",
+            "interlaced, field order not stated",
+        ),
+        (
+            "aic-two-fields-with-an-order.mov",
+            "top_field_first",
+            "top field first",
+        ),
+        (
+            "magicyuv-two-fields.avi",
+            "interlaced",
+            "interlaced, field order not stated",
+        ),
+        (
+            "speedhq-two-fields.avi",
+            "interlaced",
+            "interlaced, field order not stated",
+        ),
+    ] {
+        let output = seizurecheck([fixture(name).as_os_str(), "--json".as_ref(), "-".as_ref()]);
+        let report = support::json(&output);
+        assert_eq!(report["video"]["scan"], scan, "{name}");
+        assert_eq!(
+            support::not_checked(&report),
+            ["moving-flashes", "flashes-between-fields"],
+            "{name}"
+        );
+        let text = support::not_covered_text(&report, "flashes-between-fields");
+        assert!(
+            text.contains(
+                "The fields were not measured: seizurecheck does not read the field timing"
+            ),
+            "{name}: {text}"
+        );
+        let summary = stdout(&seizurecheck([
+            fixture(name).as_os_str(),
+            "--no-html".as_ref(),
+        ]));
+        assert!(
+            summary
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains(&format!(" fps, {words}, ")),
+            "{name}: {summary}"
+        );
+    }
+}
+
+#[test]
 fn an_interlaced_mpeg2_tff_ts_fails_a_flash_between_its_fields_without_an_option() {
     assert_interlaced_file_fails_a_flash_between_its_fields(
         "mpeg2-field-patch-tff.ts",
@@ -4247,8 +4328,8 @@ fn the_summary_and_the_reports_name_the_condition_the_field_model_finds_unmet() 
     let unread = "seizurecheck does not read the field timing of this file (it reads the field \
                   timing of FFV1 video in AVI, of MPEG-2 and H.264 video in an MPEG transport \
                   stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, ProRes \
-                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG and uncompressed \
-                  Avid video in AVI, MP4 and MOV files)";
+                  and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG, uncompressed \
+                  Avid video and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files)";
     for (name, reason) in [
         ("mpeg4-field-patch-tff.mov", unread),
         // A raw stream of field pictures has no container timing.

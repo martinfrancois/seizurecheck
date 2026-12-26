@@ -103,7 +103,12 @@ fn refuses_an_entry_for_a_part_the_video_does_not_leave_out() {
 #[test]
 fn refuses_an_interlaced_video_whose_unmeasured_fields_have_no_entry() {
     let between = NotCoveredId::FlashesBetweenFields;
-    for scan in [Scan::TopFieldFirst, Scan::BottomFieldFirst, Scan::Mixed] {
+    for scan in [
+        Scan::TopFieldFirst,
+        Scan::BottomFieldFirst,
+        Scan::Interlaced,
+        Scan::Mixed,
+    ] {
         let interlaced = Video { scan, ..video() };
         assert_eq!(refused(report(interlaced.clone(), not_covered())), between);
         report(interlaced, vec![entry(between)]).expect("the entry is there");

@@ -118,6 +118,9 @@ hold one picture count here, since the decoder reads them; the command gives the
 | FFV1 | Matroska, AVI |
 | Uncompressed | AVI, NUT |
 | Uncompressed Avid video, `AVRn` and `AVUI` | AVI, `AVUI` in MOV too |
+| Canopus HQ | AVI, MOV |
+| Apple Intermediate Codec | MOV |
+| SpeedHQ, MagicYUV | AVI |
 | Theora | Ogg |
 | WMV2 | ASF |
 | Sorenson H.263 (FLV1) | FLV |

@@ -83,7 +83,8 @@ pub struct VideoInfo {
     /// The number of frames the container states for the stream, when it states one.
     pub frame_count: Option<u64>,
     /// Whether the stream's parameters say its frames are interlaced, when they say anything.
-    /// The field order of [`Self::format`] is the one of the first decoded frame.
+    /// The field order of [`Self::format`] is the one of the first decoded frame. Where
+    /// [`Notes::field_order_unstated`] is set, nothing in the file states which field that frame shows first.
     pub stated_field_order: Option<FieldOrder>,
     /// The width of a pixel over its height, when the file states a shape, as FFmpeg's player
     /// reads it: the shape the container states, or else the one of the first decoded frame.
@@ -352,6 +353,9 @@ pub struct Notes {
     /// Whether the stream cut a frame read so far out of a picture of another size than it did the first frame,
     /// or at another place.
     pub crop_changes: bool,
+    /// Whether an interlaced frame read so far says no more than that it holds two fields, and the container
+    /// does not say either which of them is shown first.
+    pub field_order_unstated: bool,
     /// The slots of the frame rate that hold no frame, when the frames of a video file sit on
     /// the grid of its rate and leave some empty. Animated images are not looked at: their
     /// frames last as long as each states.
