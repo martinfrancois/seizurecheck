@@ -12,6 +12,7 @@ use ffmpeg_next::color;
 use seizurecheck_core::colour::{ColourDescription, Matrix, PngGamma, Primaries, Range, Transfer};
 
 use crate::error::{ColourProperty, DecodeError};
+use crate::info::AvcIntraSet;
 
 /// The picture height of standard-definition video of the 625-line television systems.
 ///
@@ -84,25 +85,44 @@ impl Tags {
     };
 }
 
-/// The tags of a stream FFmpeg decodes with a parameter set it made up, which say nothing about
-/// the file: those of the container, as for every stream that states none. An error is the reason
-/// why the file gets no verdict. FFmpeg writes the full range of its set into the container of a
-/// copy, so there it does not show the range of the picture. Why:
-/// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md`.
-pub(crate) fn tags_beside_a_made_up_set(container: Option<Tags>) -> Result<Tags, String> {
-    let tags = container.unwrap_or(Tags::NONE);
-    if tags.range == Tag::Named(color::Range::JPEG) {
-        return Err(
-            "the container states the full range, and the AVC-Intra stream carries no \
-                    parameter sets of its own. FFmpeg decodes such a stream with a set it \
-                    supplies itself and writes the full range of that set into copies, so the \
-                    container does not show which range the picture has. Check the recording the \
-                    file was copied from. Where the picture has the narrow range, as AVC-Intra \
-                    has as a rule, state that in the container"
-                .to_owned(),
-        );
+/// The tags of an AVC-Intra stream whose sequence parameter set states the full range, as such sets
+/// do although the picture has the narrow range: the range is the one of the container. The others
+/// are those of the frames, or of the container where FFmpeg supplied the set. An error is the reason why
+/// the file gets no verdict. FFmpeg writes the full range of the set into the container of a copy, so
+/// there it does not show the range of the picture. Why:
+/// `docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md` and
+/// `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
+pub(crate) fn tags_of_avc_intra(
+    set: AvcIntraSet,
+    frames: Tags,
+    container: Option<Tags>,
+) -> Result<Tags, String> {
+    let container = container.unwrap_or(Tags::NONE);
+    if container.range == Tag::Named(color::Range::JPEG) {
+        let stream = match set {
+            AvcIntraSet::SuppliedByFfmpeg => {
+                "the AVC-Intra stream carries no parameter sets of its own. FFmpeg decodes such a \
+                 stream with a set it supplies itself and writes the full range of that set into \
+                 copies"
+            }
+            AvcIntraSet::OfTheStream => {
+                "so does the parameter set of the AVC-Intra stream, as such sets do although the \
+                 picture has the narrow range. FFmpeg writes that range into copies"
+            }
+        };
+        return Err(format!(
+            "the container states the full range, and {stream}, so the container does not show \
+             which range the picture has. Check the recording the file was copied from. Where the \
+             picture has the narrow range, as AVC-Intra has as a rule, state that in the container"
+        ));
     }
-    Ok(tags)
+    Ok(match set {
+        AvcIntraSet::SuppliedByFfmpeg => container,
+        AvcIntraSet::OfTheStream => Tags {
+            range: container.range,
+            ..frames
+        },
+    })
 }
 
 /// How a tag number without an enumerator is written in a message.

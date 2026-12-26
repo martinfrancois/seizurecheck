@@ -1,8 +1,10 @@
 //! What the header of an MXF file says about its pictures: whether the samples are Y'CbCr or
 //! R'G'B', the range of R'G'B', and whether each field is a picture of its own, none of which FFmpeg
-//! takes over for JPEG 2000. Why:
-//! `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md` and
-//! `docs/adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md`.
+//! takes over for JPEG 2000, and whether they are coded as AVC-Intra, which FFmpeg reports as any
+//! other H.264. Why:
+//! `docs/adr/0482-the-mxf-track-says-what-the-samples-of-its-jpeg-2000-pictures-are.md`,
+//! `docs/adr/0483-jpeg-2000-with-a-picture-for-each-field-is-refused.md` and
+//! `docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md`.
 //!
 //! The header metadata is a run of sets, one MXF item each. A picture essence descriptor is a set
 //! whose items each have a tag of 2 bytes and a length of 2 bytes (SMPTE ST 377-1, 9.3 and Annex
@@ -23,6 +25,8 @@ pub(crate) struct Described {
     pub(crate) samples: Option<Samples>,
     /// Whether one says that each field is a picture of its own.
     pub(crate) fields_apart: bool,
+    /// Whether every one says that its pictures are coded as a class of AVC-Intra.
+    pub(crate) avc_intra: bool,
 }
 
 /// What the samples of a picture track are.
@@ -56,6 +60,14 @@ const ESSENCE_CONTAINER: u16 = 0x3004;
 /// 14 is then 3 or 5 where each item holds one field.
 const JPEG_2000_CONTAINER: [u8; 7] = [6, 14, 43, 52, 4, 1, 1];
 const JPEG_2000_WRAPPING: [u8; 6] = [13, 1, 3, 1, 2, 12];
+/// The label of the way the pictures are coded.
+const PICTURE_CODING: u16 = 0x3201;
+/// Its first bytes for the H.264 intra profiles, but for the version of the register in byte 7.
+/// Byte 14 is then the profile, or the class of AVC-Intra of 50, 100 or 200 Mbit/s that SMPTE
+/// RP 2027 fixes, and byte 15 the raster.
+const H264_INTRA_CODING: [u8; 7] = [6, 14, 43, 52, 4, 1, 1];
+const H264_INTRA: [u8; 6] = [4, 1, 2, 2, 1, 0x32];
+const AVC_INTRA_CLASSES: [u8; 3] = [0x21, 0x31, 0x32];
 /// How the lines of a frame are stored: 1 is two fields apart, and 2 is one field alone.
 const FRAME_LAYOUT: u16 = 0x320c;
 /// The components in their order with the bits of each, in an RGBA descriptor.
@@ -101,10 +113,12 @@ pub(crate) fn described<R: Read + Seek>(
             let before = described.unwrap_or(Described {
                 samples,
                 fields_apart: false,
+                avc_intra: true,
             });
             described = Some(Described {
                 samples: samples.filter(|_| before.samples == samples && closed == Some(true)),
                 fields_apart: before.fields_apart || fields_apart(&set),
+                avc_intra: before.avc_intra && is_avc_intra(&set),
             });
         }
         at = item.data + item.size;
@@ -121,6 +135,16 @@ fn fields_apart(set: &[u8]) -> bool {
             && matches!(label[14], 3 | 5)
     });
     by_label || matches!(value(set, FRAME_LAYOUT), Some([1 | 2]))
+}
+
+/// Whether a descriptor says that its pictures are coded as a class of AVC-Intra.
+fn is_avc_intra(set: &[u8]) -> bool {
+    value(set, PICTURE_CODING).is_some_and(|label| {
+        label.len() == 16
+            && label[..7] == H264_INTRA_CODING
+            && label[8..14] == H264_INTRA
+            && AVC_INTRA_CLASSES.contains(&label[14])
+    })
 }
 
 /// An MXF item: its key, and where its data starts and how long it is.
@@ -436,6 +460,41 @@ mod tests {
         for (layout, expected) in [(0, false), (1, true), (2, true), (3, false), (4, false)] {
             assert_eq!(apart(&[(FRAME_LAYOUT, &[layout])]), expected, "{layout}");
         }
+    }
+
+    #[test]
+    fn only_the_label_of_a_class_of_avc_intra_tells_avc_intra() {
+        let label = |profile| {
+            let mut label = [6, 14, 43, 52, 4, 1, 1, 10, 4, 1, 2, 2, 1, 0x32, 0, 1];
+            label[14] = profile;
+            label
+        };
+        let coded = |label: &[u8]| descriptor(CDCI, &[(PICTURE_CODING, label)]);
+        let read = |parts: &[Vec<u8>]| read_all(parts).unwrap().avc_intra;
+        // High 10 Intra, class 50, High 4:2:2 Intra, class 100, class 200, High 4:4:4 Intra.
+        for (profile, expected) in [
+            (0x20, false),
+            (0x21, true),
+            (0x30, false),
+            (0x31, true),
+            (0x32, true),
+            (0x40, false),
+        ] {
+            assert_eq!(
+                read(&[pack(2), coded(&label(profile))]),
+                expected,
+                "{profile:#x}"
+            );
+        }
+        let class_50 = coded(&label(0x21));
+        assert!(read(&[pack(2), class_50.clone(), coded(&label(0x31))]));
+        // Another descriptor without the label, a label of another codec and one cut short.
+        assert!(!read(&[pack(2), class_50.clone(), cdci()]));
+        assert!(!read(&[pack(2), cdci(), class_50]));
+        let mut other = label(0x21);
+        other[13] = 0x31;
+        assert!(!read(&[pack(2), coded(&other)]));
+        assert!(!read(&[pack(2), coded(&label(0x21)[..15])]));
     }
 
     #[test]

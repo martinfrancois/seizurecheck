@@ -53,6 +53,9 @@ Narrowed by [ADR 0440](0440-a-container-and-a-stream-that-describe-the-colours-d
 a file whose container states another value for a colour property than the frames are measured
 with gets no verdict.
 
+Narrowed by [ADR 0506](0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md): the full
+range that AVC-Intra states in its own parameter set is not followed.
+
 Narrowed by [ADR 0562](0562-an-animated-image-without-colour-tags-is-read-as-srgb.md): an animated
 image without colour tags is read as sRGB also where it stores Y'CbCr.
 

@@ -635,6 +635,54 @@ fn avc_intra_without_parameter_sets_in_a_container_of_the_full_range_gets_no_ver
 }
 
 #[test]
+fn the_full_range_avc_intra_states_is_not_followed_and_the_report_says_so() {
+    let untagged = |left_out| {
+        format!(
+            "The file does not state its colour {left_out}, so seizurecheck took them from its \
+             rule for files without colour tags."
+        )
+    };
+    // The file does state a range, so the rule for files without colour tags does not name it.
+    for (file, left_out) in [
+        (
+            "avc-intra-50-full-range.mov",
+            Some("primaries, transfer function and matrix"),
+        ),
+        ("avc-intra-50-with-the-set-of-the-table.ts", None),
+    ] {
+        let output = seizurecheck(["--json".as_ref(), "-".as_ref(), fixture(file).as_os_str()]);
+
+        assert_eq!(output.status.code(), Some(0), "{file}: {}", stderr(&output));
+        let report = json(&output);
+        assert_eq!(report["video"]["colour"]["range"], "limited", "{file}");
+        for entry in report["rule_sets"].as_array().expect("a list") {
+            assert_eq!(
+                titles_of(entry, "avc-intra-full-range-not-followed"),
+                [
+                    "The parameter set of the AVC-Intra stream states the full range, as such \
+                     sets do although the picture has the narrow range as a rule. Players that \
+                     follow it show the full range. seizurecheck measured the narrow range."
+                ],
+                "{file}: {}",
+                entry["id"]
+            );
+            assert_eq!(
+                titles_of(entry, "avc-intra-without-parameter-sets"),
+                [] as [&str; 0],
+                "{file}: {}",
+                entry["id"]
+            );
+            assert_eq!(
+                titles_of(entry, "colour-without-a-tag"),
+                left_out.map(untagged).into_iter().collect::<Vec<_>>(),
+                "{file}: {}",
+                entry["id"]
+            );
+        }
+    }
+}
+
+#[test]
 fn h264_in_mxf_whose_own_parameter_sets_describe_the_colours_in_two_ways_gets_no_verdict() {
     let output = seizurecheck([fixture("unproven-colour-description-after-none.mxf").as_os_str()]);
 

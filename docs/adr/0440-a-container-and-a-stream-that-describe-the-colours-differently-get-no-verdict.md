@@ -11,6 +11,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0505](0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md):
 where FFmpeg decodes the stream with a parameter set it made up, the stream states nothing to compare,
 and a container that states the full range is refused for that alone.
+[ADR 0506](0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md) does the same with the
+full range of a set that an AVC-Intra stream carries itself.
 
 ## Context and Problem Statement
 

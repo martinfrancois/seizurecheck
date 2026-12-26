@@ -3474,6 +3474,60 @@ done
 log unproven-avc-intra-50-without-parameter-sets-copied.mp4
 ff -i "$media/avc-intra-50-without-parameter-sets.mov" -c copy -map_metadata -1 -fflags +bitexact \
   "$media/unproven-avc-intra-50-without-parameter-sets-copied.mp4"
+# AVC-Intra whose own sets state the full range, as those of camera recordings do. In a MOV file its
+# sample entry names the format. In MXF the label of the coding does, which FFmpeg's writer gives only
+# to frames of the size the class fixes. So the label of the copies is written over, from that of the
+# High 10 Intra profile to that of class 50 of SMPTE RP 2027 at 720 lines and 50 frames per second.
+# Their containers state no range, the narrow range and the full range. One file keeps the label of
+# the profile, which other H.264 has too.
+full_range=(-c copy -bsf:v "filter_units=remove_types=12,h264_metadata=video_full_range_flag=1"
+  -map_metadata -1 -fflags +bitexact)
+log avc-intra-50-full-range.mov
+ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" \
+  "$media/avc-intra-50-full-range.mov"
+log h264-high-10-intra-full-range.mxf
+ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" -f mxf \
+  "$media/h264-high-10-intra-full-range.mxf"
+for copy in \
+  "unspecified avc-intra-50-full-range.mxf" \
+  "tv avc-intra-50-full-range-in-a-narrow-range-container.mxf" \
+  "pc unproven-avc-intra-50-full-range-in-a-full-range-container.mxf"; do
+  read -r range name <<<"$copy"
+  log "$name"
+  ff -fflags +genpts -r 50 -i "$scratch/avc-intra-50.h264" "${full_range[@]}" -color_range "$range" \
+    -f mxf "$media/$name"
+  label=$(offsets_of "$media/$name" "06 0e 2b 34 04 01 01 0a 04 01 02 02 01 32 20 01")
+  for at in $label; do
+    written_over "$name" "$((at + 14))" '\x21\x09'
+  done
+done
+# The set of FFmpeg's table, which camera recordings carry too, before each frame of a stream in a
+# container that names neither the format nor a colour.
+log avc-intra-50-with-the-set-of-the-table.ts
+ff -i "$media/avc-intra-50-without-parameter-sets.mov" -c copy -bsf:v dump_extra=freq=all \
+  -map_metadata -1 -fflags +bitexact "$media/avc-intra-50-with-the-set-of-the-table.ts"
+# AVC-Intra whose own sets change partway: the matrix, the transfer function and the primaries under the
+# full range, and the range alone. Their containers state no colours.
+no_colours=(-color_range unspecified -color_primaries unspecified -color_trc unspecified -colorspace unspecified)
+for part in "full-bt709 1 1" "full-bt601 1 6" "narrow-bt709 0 1"; do
+  read -r name full colours <<<"$part"
+  ff -i "$scratch/avc-intra-50.h264" -c copy -bsf:v "h264_metadata=video_full_range_flag=$full:\
+colour_primaries=$colours:transfer_characteristics=$colours:matrix_coefficients=$colours" \
+    -f h264 "$scratch/avc-intra-50-$name.h264"
+done
+# Smaller pictures of the same shape, which state the same as the first.
+RATE=50 encode "$scratch/small.h264" yuv420p10le 64x32 3 -vf scale=480:360:flags=neighbor,setsar=4/3 \
+  -c:v libx264 -preset medium -profile:v high10 -g 1 -f h264
+ff -i "$scratch/small.h264" -c copy -bsf:v "h264_metadata=video_full_range_flag=1:\
+colour_primaries=1:transfer_characteristics=1:matrix_coefficients=1" -f h264 "$scratch/avc-intra-50-small.h264"
+for joined in \
+  "full-bt709 full-bt601 avc-intra-50-full-range-colour-changes.mov" \
+  "full-bt709 small avc-intra-50-full-range-with-smaller-pictures.mov" \
+  "narrow-bt709 full-bt709 unproven-avc-intra-50-full-range-from-the-fourth-frame.mov"; do
+  read -r first last name <<<"$joined"
+  cat "$scratch/avc-intra-50-$first.h264" "$scratch/avc-intra-50-$last.h264" >"$scratch/avc-intra-50-joined.h264"
+  avc_intra_copy avc-intra-50-joined 50 12 "$name" "${no_colours[@]}" -tag:v ai5q
+done
 # The first frame of the stream without its parameter sets, then the whole stream: FFmpeg
 # decodes the first of the four frames with the made-up sets, and the second brings the stream's
 # own. While the ffmpeg program looks for the size of the joined stream it reports that the

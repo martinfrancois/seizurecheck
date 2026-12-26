@@ -66,7 +66,7 @@ fn an_mp4_file_reports_its_container_stream_and_frame_format() {
             },
             tagged: all_stated(BT709_VIDEO),
             png_gamma_tag: None,
-            avc_intra_without_parameter_sets: false,
+            avc_intra_set: None,
             // 25 frames per second in the 12,800 ticks per second the encoder chose.
             time_base: TimeBase::new(1, 12_800).unwrap(),
             frame_rate: Some(Rational {

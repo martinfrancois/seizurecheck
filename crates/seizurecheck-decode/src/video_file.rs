@@ -21,8 +21,8 @@ use crate::ffi::{
 use crate::frame_slots::FrameSlots;
 use crate::icc;
 use crate::info::{
-    DroppedPictures, EnlargedFrames, Notes, PlacedFrames, PlayCount, Rational, StartTimecode,
-    TimecodeSource, UnstatedLength, VideoInfo,
+    AvcIntraSet, DroppedPictures, EnlargedFrames, Notes, PlacedFrames, PlayCount, Rational,
+    StartTimecode, TimecodeSource, UnstatedLength, VideoInfo,
 };
 use crate::orientation::Orientation;
 use crate::picture::{Backdrop, BackdropLevels, Plan, Reading};
@@ -401,18 +401,18 @@ pub(crate) fn opening_error(path: &Path, fault: OpenFault) -> DecodeError {
     }
 }
 
-/// The tags of a picture that count as stated by its stream. FFmpeg's own ones for a stream without parameter
-/// sets do not.
+/// The tags of a picture that count as stated by its stream. Those of a set FFmpeg made up do not, and
+/// neither does the full range of an AVC-Intra stream.
 fn stated_tags(
     source: &Source,
+    avc_intra_set: Option<AvcIntraSet>,
     picture: &FrameFacts,
     position: Position,
 ) -> Result<Tags, DecodeError> {
-    if source.starts_with_a_made_up_set() {
-        colour::tags_beside_a_made_up_set(source.facts().container_colours)
-            .map_err(|reason| DecodeError::NotRead { position, reason })
-    } else {
-        Ok(picture.tags)
+    match avc_intra_set {
+        Some(set) => colour::tags_of_avc_intra(set, picture.tags, source.facts().container_colours)
+            .map_err(|reason| DecodeError::NotRead { position, reason }),
+        None => Ok(picture.tags),
     }
 }
 
@@ -629,7 +629,8 @@ impl VideoFile {
         } else {
             Medium::Video
         };
-        let stated = stated_tags(&source, &first, start)?;
+        let avc_intra_set = source.avc_intra_set();
+        let stated = stated_tags(&source, avc_intra_set, &first, start)?;
         let tags = with_the_profiles(&source, medium, stated, first.png_gamma, start)?;
         let (mut colour, mut tagged) =
             colour::describe(plan.components(), tags, first.height, medium)?;
@@ -674,7 +675,7 @@ impl VideoFile {
             format,
             tagged,
             png_gamma_tag,
-            avc_intra_without_parameter_sets: source.starts_with_a_made_up_set(),
+            avc_intra_set,
             time_base: clock.time_base(),
             frame_rate: facts.frame_rate,
             duration: facts
@@ -1018,8 +1019,12 @@ impl VideoFile {
         };
         let (stated, tags) = match &self.source {
             Some(source) => {
-                let stated = stated_tags(source, facts, self.here())?;
-                (stated, with_the_profiles(source, medium, stated, facts.png_gamma, self.here())?)
+                // After a seek the source no longer knows the set, so the one of the opening counts.
+                let stated = stated_tags(source, self.info.avc_intra_set, facts, self.here())?;
+                (
+                    stated,
+                    with_the_profiles(source, medium, stated, facts.png_gamma, self.here())?,
+                )
             }
             None => (facts.tags, facts.tags),
         };

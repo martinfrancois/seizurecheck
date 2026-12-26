@@ -4,7 +4,8 @@
 
 use seizurecheck_core::frame::{FieldOrder, Timestamp};
 use seizurecheck_decode::{
-    DisplayMatrix, LeadingPictures, Notes, Options, OtherShapes, PlayCount, VideoInfo, pixel_shape,
+    AvcIntraSet, DisplayMatrix, LeadingPictures, Notes, Options, OtherShapes, PlayCount, VideoInfo,
+    pixel_shape,
 };
 use seizurecheck_report::{Interpretation, LenientReading, NotCovered, NotCoveredId, Time};
 
@@ -20,7 +21,7 @@ pub fn interpretations(
     clock: Clock,
 ) -> Vec<Interpretation> {
     let mut found: Vec<Interpretation> = untagged_colour(info).into_iter().collect();
-    found.extend(avc_intra_without_parameter_sets(info));
+    found.extend(avc_intra_range(info));
     if notes.estimated_timestamps > 0 {
         found.push(interpretation(
             "frames-without-a-stored-time",
@@ -206,11 +207,13 @@ fn placed_by_decoding_time(notes: &Notes, clock: Clock) -> Option<Interpretation
 /// The colour tags the file left out, which the decoder filled in by its rule.
 fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
     let tags = &info.tagged;
+    // An interpretation of its own says that seizurecheck does not follow the range stated there.
+    let range_stated = info.avc_intra_set == Some(AvcIntraSet::OfTheStream);
     let untagged: Vec<&str> = [
         (tags.primaries.is_none(), "primaries"),
         (tags.transfer.is_none(), "transfer function"),
         (tags.matrix.is_none(), "matrix"),
-        (tags.range.is_none(), "range"),
+        (tags.range.is_none() && !range_stated, "range"),
     ]
     .into_iter()
     .filter_map(|(missing, name)| missing.then_some(name))
@@ -240,11 +243,12 @@ fn untagged_colour(info: &VideoInfo) -> Option<Interpretation> {
     })
 }
 
-/// The parameter sets an AVC-Intra stream leaves out, whose colours FFmpeg supplies and
-/// seizurecheck does not take.
-fn avc_intra_without_parameter_sets(info: &VideoInfo) -> Option<Interpretation> {
-    info.avc_intra_without_parameter_sets.then(|| {
-        interpretation(
+/// The full range of an AVC-Intra stream, which seizurecheck does not take for that of the picture:
+/// FFmpeg supplies it with the parameter sets the stream leaves out, or the stream's own set
+/// states it.
+fn avc_intra_range(info: &VideoInfo) -> Option<Interpretation> {
+    info.avc_intra_set.map(|set| match set {
+        AvcIntraSet::SuppliedByFfmpeg => interpretation(
             "avc-intra-without-parameter-sets",
             "AVC-Intra without parameter sets measured at the narrow range",
             "The AVC-Intra stream carries no parameter sets. FFmpeg decodes it with a set that \
@@ -252,7 +256,16 @@ fn avc_intra_without_parameter_sets(info: &VideoInfo) -> Option<Interpretation> 
              narrow range, which AVC-Intra pictures have as a rule."
                 .to_owned(),
             "docs/adr/0505-avc-intra-without-parameter-sets-is-read-as-a-stream-without-colour-tags.md",
-        )
+        ),
+        AvcIntraSet::OfTheStream => interpretation(
+            "avc-intra-full-range-not-followed",
+            "AVC-Intra that states the full range measured at the narrow range",
+            "The parameter set of the AVC-Intra stream states the full range, as such sets do \
+             although the picture has the narrow range as a rule. Players that follow it show the \
+             full range. seizurecheck measured the narrow range."
+                .to_owned(),
+            "docs/adr/0506-the-full-range-an-avc-intra-stream-states-is-not-followed.md",
+        ),
     })
 }
 
