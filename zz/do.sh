@@ -11,8 +11,8 @@ W=$1; case $W in
  lib) $T --lib -- flash::; res lib $?;;
  flash) $T --test flash; res flash $?;;
  agreement) $T --test agreement; res agreement $?;;
- fault-both-started) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started)/';;
- fault-start-without) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& !head.started_after_a_pause())/';;
+ fault-both-started) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true))/';;
+ fault-start-without) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true) \& !head.started_after_a_pause())/';;
  fault-date-late) mut $I 's/let offset = (date - first) as usize;/let offset = (date - first) as usize + 1;/';;
  fault-next-word) mut $I 's/mask\[word + 1\] |= next;/mask[word + 1] |= next << 1;/';;
  program) export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/out/; res program $?;;

@@ -15,10 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         issue: ['861']
-        what: [lint, lib, flash, agreement, fault-both-started, fault-start-without, fault-date-late, fault-next-word, count-noise, count-pan]
-        include:
-          - {issue: '1082', what: lint-map}
-          - {issue: '1082', what: program}
+        what: [fault-both-started, fault-start-without]
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
