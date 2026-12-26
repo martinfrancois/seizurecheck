@@ -2155,6 +2155,27 @@ With all six rule sets, the warning's area ended batches only where 9 frames don
 count, as at 30 frames per second. It no longer does. In this passage, at 25 frames per second, it never did.
 What takes longer there is [issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030).
 
+Part of that was the warning itself. When the flash area of a frame went over the area for the warning, the
+batches of all six rule sets took a whole snapshot of that frame, as for a failure: the leading edges, the relaxed
+tier and the balance of rising and falling pixels. The warning needs the number of pixels, which the histogram
+already has, and the rectangle around them. Now it gets only those, except in two kinds of batches. One starts over
+the area limit. The other can't look back at its earlier frames, as in a video of at most 23 frames per second whose
+width is not a multiple of 64.
+
+127 frames of *Dominion* in which this warning is active for 80 frames (1080p, H.264, 25 frames per second), all six
+rule sets, 24 threads, counted with Callgrind on 2026-12-26, in million instructions. Threads that only look for
+work are left out of the first row:
+
+| | Before | Now | |
+| --- | ---: | ---: | ---: |
+| All threads | 133,629 | 120,037 | -10.2% |
+| Adding up the pixels over the area | 9,190 | 0 | |
+| Finding edges that a pause closes | 3,985 | 0 | |
+
+Both programs also had the other repairs of issue 1030. Their JSON and HTML reports are the same byte for byte on six
+passages of 20 to 33 seconds. On five of them the best of three runs each took between 10% less and 2% more processor
+time, while the computer did other work. That is too uneven to rest on, so the instruction counts are the evidence.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
