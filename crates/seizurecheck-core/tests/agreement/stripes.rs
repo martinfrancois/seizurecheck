@@ -192,7 +192,9 @@ pub enum Rest {
         band: usize,
         before: usize,
     },
-    /// The stripes and others beside them take turns, each away for this many frames at a time.
+    /// The stripes and others beside them take turns of this many frames, with an empty frame
+    /// between the turns. Most tiles are then empty for long enough, and one frame has no stripes
+    /// at all, so a second reading may start late.
     Turns(usize),
 }
 
@@ -220,7 +222,8 @@ pub struct Rested {
     pub moving: usize,
     pub rest: usize,
     pub how: Rest,
-    /// Whether the stripes move back after the rest.
+    /// Whether the stripes move back after the rest. After [`Rest::Turns`] they move there and
+    /// back, and this gives the first way.
     pub returns: bool,
     /// How long they move after the rest.
     pub last: usize,
@@ -317,12 +320,11 @@ impl Rested {
                         .map(|first| (cell, height, first));
                 }
                 Rest::Turns(away) if left >= self.rate => {
-                    // Both show for 3 frames between the turns.
-                    let turn = left % (2 * (away + 3));
-                    if turn < away {
+                    let turn = left % (2 * (away + 1));
+                    if turn == away || turn == 2 * away + 1 {
+                        parts.clear();
+                    } else if turn < away {
                         parts = vec![(own, beside, far)];
-                    } else if !(away + 3..2 * away + 3).contains(&turn) {
-                        parts.push((own, beside, far));
                     }
                 }
                 Rest::Plain | Rest::Swap(_) | Rest::Turns(_) => {}
@@ -330,7 +332,11 @@ impl Rested {
             show(&parts, band);
         }
         for index in 1..=self.last {
-            let moved = index / self.slow;
+            // After turns, no earlier move counts, so the stripes move there and back.
+            let moved = match self.how {
+                Rest::Turns(_) => index.min(self.last - index) / self.slow,
+                _ => index / self.slow,
+            };
             let shift = if self.returns { at - moved } else { at + moved };
             let mut parts = vec![(0, own, shift)];
             if index > self.later {

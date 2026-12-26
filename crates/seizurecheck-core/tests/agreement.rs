@@ -115,9 +115,11 @@ fn every_way_gives_the_same_results_on_stripes_that_pulse_while_they_move() {
     check(1..31, 4, stripes::pulsing);
 }
 
+/// In clip 12 a second reading that starts late is accepted and decides the frames that fail, so a
+/// wrong result of that reading shows there.
 #[test]
 fn every_way_gives_the_same_results_on_stripes_that_move_again_after_a_rest() {
-    check(1..9, 4, stripes::rested);
+    check(1..13, 4, stripes::rested);
 }
 
 /// Stripes that move back after a rest change direction, and the lower area limit applies. A second
