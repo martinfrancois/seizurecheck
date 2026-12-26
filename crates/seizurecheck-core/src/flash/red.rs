@@ -5359,25 +5359,35 @@ pub(crate) fn share_pair(
             &mut cache_b,
         );
     }
-    let before = SeparateColours::of_changed_blocks(before, changed_mask);
-    let now = SeparateColours::of_changed_blocks(now, changed_mask);
-    let [before_r, before_g, before_b] = before.channels();
-    let [now_r, now_g, now_b] = now.channels();
-    share_pair_with_tables_soa(
-        number,
-        before_r,
-        before_g,
-        before_b,
-        now_r,
-        now_g,
-        now_b,
-        changed_mask,
-        a,
-        b,
-        &tables,
-        &mut cache_a,
-        &mut cache_b,
-    )
+    SEPARATE_COLOURS.with_borrow_mut(|[of_before, of_now]| {
+        of_before.take_changed_blocks(before, changed_mask);
+        of_now.take_changed_blocks(now, changed_mask);
+        let [before_r, before_g, before_b] = of_before.channels();
+        let [now_r, now_g, now_b] = of_now.channels();
+        share_pair_with_tables_soa(
+            number,
+            before_r,
+            before_g,
+            before_b,
+            now_r,
+            now_g,
+            now_b,
+            changed_mask,
+            a,
+            b,
+            &tables,
+            &mut cache_a,
+            &mut cache_b,
+        )
+    })
+}
+
+thread_local! {
+    /// The colours [`share_pair`] splits, of the frame before and of this one. It runs hundreds of
+    /// times per picture, so each thread keeps the memory.
+    static SEPARATE_COLOURS: core::cell::RefCell<[SeparateColours; 2]> = const {
+        core::cell::RefCell::new([SeparateColours::new(), SeparateColours::new()])
+    };
 }
 
 /// Red, green and blue of a run of pixels, each channel on its own.
@@ -5386,11 +5396,15 @@ struct SeparateColours {
 }
 
 impl SeparateColours {
+    const fn new() -> Self {
+        Self { values: Vec::new() }
+    }
+
     /// Splits the blocks of 64 pixels that `changed_mask` marks, or all of them without a mask.
-    /// The others stay zero, for a reader that skips them.
-    fn of_changed_blocks(colours: &[[u8; 3]], changed_mask: Option<&[u64]>) -> Self {
-        let mut values = vec![0_u8; 3 * colours.len()];
-        let (red, others) = values.split_at_mut(colours.len());
+    /// The others hold colours of an earlier call, for a reader that skips them.
+    fn take_changed_blocks(&mut self, colours: &[[u8; 3]], changed_mask: Option<&[u64]>) {
+        self.values.resize(3 * colours.len(), 0);
+        let (red, others) = self.values.split_at_mut(colours.len());
         let (green, blue) = others.split_at_mut(colours.len());
         for (block, (((of_block, red), green), blue)) in colours
             .chunks(64)
@@ -5407,7 +5421,6 @@ impl SeparateColours {
                 (*red, *green, *blue) = (r, g, b);
             }
         }
-        Self { values }
     }
 
     fn channels(&self) -> [&[u8]; 3] {
@@ -9894,6 +9907,17 @@ mod tests {
                 }
                 self.last_transition[i] = number;
             }
+        }
+    }
+
+    #[test]
+    fn separate_colours_in_a_used_buffer_hold_the_marked_blocks() {
+        let mut colours = SeparateColours::new();
+        colours.take_changed_blocks(&[[7, 8, 9]; 192], None);
+        colours.take_changed_blocks(&[[1, 2, 3]; 100], Some(&[0, 1]));
+        for (channel, value) in colours.channels().into_iter().zip([1, 2, 3]) {
+            assert_eq!(channel.len(), 100);
+            assert_eq!(channel[64..], [value; 36]);
         }
     }
 

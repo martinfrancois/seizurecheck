@@ -1,7 +1,7 @@
 //! Every sample of the fixtures that lose nothing: the decoded frames must equal the frames
 //! `seizurecheck-testgen` renders from the definition the fixtures were encoded from.
 
-use seizurecheck_core::frame::Pixels;
+use seizurecheck_core::frame::{Frame, Pixels};
 
 use crate::support::pattern;
 use crate::support::rawformat::{self, Backdrop, Family, Picture, RawFormat};
@@ -367,31 +367,60 @@ fn fcc_preserves_every_source_sample() {
     check(&long("ffv1-fcc-full.mkv", "yuv444p", 1));
 }
 
-#[test]
-fn grey_outputs_reuse_returned_rgb_and_chroma_planes() {
-    use seizurecheck_core::frame::PlanePool;
-
-    fn outputs(pixels: &Pixels) -> Vec<usize> {
-        match pixels {
-            Pixels::PackedRgb(samples) => vec![samples.as_ptr() as usize],
-            Pixels::PlanarYCbCr { cb, cr, .. } => vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
-            Pixels::PlanarYCbCr8 { cb, cr, .. } => {
-                vec![cb.as_ptr() as usize, cr.as_ptr() as usize]
-            }
-        }
+/// Where the planes the decoder fills last are in memory, and how many bytes one of them takes.
+fn last_planes(pixels: &Pixels) -> (Vec<usize>, usize) {
+    match pixels {
+        Pixels::PackedRgb(samples) => (vec![samples.as_ptr() as usize], 2 * samples.capacity()),
+        Pixels::PlanarYCbCr { cb, cr, .. } => (
+            vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
+            2 * cb.capacity(),
+        ),
+        Pixels::PlanarYCbCr8 { cb, cr, .. } => (
+            vec![cb.as_ptr() as usize, cr.as_ptr() as usize],
+            cb.capacity(),
+        ),
     }
+}
 
-    for name in ["apng-gray-8.apng", "apng-graya-16.apng", "ffv1-gray-8.mkv"] {
-        let pool = PlanePool::new();
-        let mut video = crate::open(name, &once());
-        video.set_plane_pool(pool.clone());
+/// Drops `frame` and gives the addresses of its planes. It also takes memory of their size, so that
+/// an allocation cannot get the same addresses by chance.
+fn drop_and_occupy(frame: Frame) -> (Vec<usize>, Vec<Vec<u8>>) {
+    let (planes, bytes) = last_planes(frame.pixels());
+    drop(frame);
+    (planes, (0..64).map(|_| Vec::with_capacity(bytes)).collect())
+}
+
+#[test]
+fn a_dropped_frame_leaves_its_planes_to_the_next_frame_and_to_another_reader() {
+    for name in [
+        "apng-gray-8.apng",
+        "apng-graya-16.apng",
+        "ffv1-gray-8.mkv",
+        "h264-420-8-full-range.mp4",
+    ] {
+        let options = once();
+        let stored = frames(name, &once());
+        let mut video = crate::open(name, &options);
         let first = video.next().unwrap().unwrap();
-        let previous = outputs(first.pixels());
-        pool.put_frame(first);
+        let (returned, _occupied) = drop_and_occupy(first);
         let second = video.next().unwrap().unwrap();
-        assert_eq!(second.pixels(), frames(name, &once())[1].pixels(), "{name}");
-        for ptr in outputs(second.pixels()) {
-            assert!(previous.contains(&ptr), "unused plane for {name}");
+        assert_eq!(second.pixels(), stored[1].pixels(), "{name}");
+        for plane in last_planes(second.pixels()).0 {
+            assert!(
+                returned.contains(&plane),
+                "new memory for frame 2 of {name}"
+            );
+        }
+
+        drop(video);
+        let (returned, _occupied) = drop_and_occupy(second);
+        let again = crate::open(name, &options.clone()).next().unwrap().unwrap();
+        assert_eq!(again.pixels(), stored[0].pixels(), "{name}");
+        for plane in last_planes(again.pixels()).0 {
+            assert!(
+                returned.contains(&plane),
+                "new memory for another reader of {name}"
+            );
         }
     }
 }

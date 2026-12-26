@@ -8,6 +8,9 @@ informed: [Future maintainers and coding agents working on this repository]
 
 # Native 8-bit planar Y'CbCr frame storage
 
+Narrowed by [ADR 0660](0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md): a frame returns its planes itself when it is dropped, and all
+decoders of a file share one `PlanePool`.
+
 ## Context and Problem Statement
 
 [ADR 0059](0059-frames-own-their-samples-as-16-bit-values-and-are-checked-once.md) stored every
