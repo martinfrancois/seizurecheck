@@ -15,7 +15,7 @@ W=$1; case $W in
  fault-start-without) mut $C 's/(started, started & without & !head.started_after_a_pause())/(started, started \& (without | true) \& !head.started_after_a_pause())/';;
  fault-date-late) mut $I 's/let offset = (date - first) as usize;/let offset = (date - first) as usize + 1;/';;
  fault-next-word) mut $I 's/mask\[word + 1\] |= next;/mask[word + 1] |= next << 1;/';;
- program) [ -f target/zz/$PATCH ] && { patch -p1 < target/zz/$PATCH; res patch $?; }; export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/out/; res program $?;;
+ program) export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/out/; res program $?;;
  count-*) (apt-get update && apt-get install -y valgrind) >/dev/null 2>&1; valgrind --version
   export CARGO_PROFILE_RELEASE_DEBUG=line-tables-only; P=${W#count-}
   for r in before after; do D=.; [ $r = before ] && D=target/zz/before; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo build --release --locked -p seizurecheck-core --example analysis_speed) && cp $CARGO_TARGET_DIR/release/examples/analysis_speed /tmp/$r; res "build $r" $?; done
