@@ -91,6 +91,10 @@ marked pixel stands out from every ground without colour. The failure's outline 
 the stills. Where the picture is scaled down, a pixel is white when any pixel it stands for is
 marked. The caption is the picture's text alternative, as with a still.
 
+**How many stretches at the same time.** Up to three, when the memory left after the analysis covers
+the estimate of the whole analysis for each. A stretch alone keeps only some of the threads busy. The
+figures, and the ways that were slower, are in [the performance page](../performance.md#decoding-fingerprinting-and-frame-pipeline).
+
 ### Consequences
 
 * Good, because the reader sees which part of the picture to change.

@@ -8,6 +8,8 @@
 
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, Bounds, Failure, Limit, MarkedPixels, Marker, ToMark};
 use seizurecheck_core::frame::{Frame, Timestamp};
@@ -25,6 +27,19 @@ const MARKED_FAILURES: NonZeroU32 = NonZeroU32::new(3).expect("three is above 0"
 /// Where the decoder cannot seek, the last frame up to which it reads the file from the start
 /// instead: about half a minute of video.
 const READ_FROM_THE_START: u64 = 1_000;
+
+/// The most stretches counted at the same time. A picture is counted on several threads, but one
+/// stretch keeps only some of them busy.
+const STRETCHES_AT_ONCE: usize = 3;
+
+/// How many stretches to count at the same time with `left` bytes of memory, when the whole analysis
+/// needs `estimate` bytes at most: a stretch needs no more than that. At least one, and
+/// [`STRETCHES_AT_ONCE`] when the memory is not known.
+pub(super) fn stretches_at_once(left: Option<u64>, estimate: u64) -> usize {
+    left.and_then(|left| usize::try_from(left / estimate.max(1)).ok())
+        .unwrap_or(STRETCHES_AT_ONCE)
+        .clamp(1, STRETCHES_AT_ONCE)
+}
 
 /// The file as the analysis read it.
 pub(super) struct Source<'a> {
@@ -109,22 +124,50 @@ impl Plan {
         !self.wanted.is_empty()
     }
 
-    /// Counts the frames before the failures to mark once more, one stretch after the other, and
-    /// gives the mark of every failure.
+    /// Counts the frames before the failures to mark once more, up to `at_once` stretches at the same
+    /// time, and gives the mark of every failure.
     pub(super) fn carry_out(
         self,
         source: &Source<'_>,
         analysis: &Analysis,
+        at_once: usize,
         progress: &dyn Progress,
     ) -> Vec<Mark> {
         let mut marks = self.marks;
-        if !self.wanted.is_empty() {
-            progress.pass("counting the marked pixels", None, 95);
+        if self.wanted.is_empty() {
+            return marks;
         }
-        for stretch in stretches(self.wanted, source.first) {
-            for (mark, picture) in count_again(source, analysis, &stretch, progress) {
-                marks[mark].picture = Ok(picture);
+        progress.pass("counting the marked pixels", None, 95);
+        let stretches = stretches(self.wanted, source.first);
+        let workers = at_once.min(stretches.len()).min(source.threads.get());
+        let next = Mutex::new(stretches.iter());
+        let count = || {
+            let mut pictures = Vec::new();
+            loop {
+                let stretch = next.lock().unwrap_or_else(PoisonError::into_inner).next();
+                let Some(stretch) = stretch else {
+                    return pictures;
+                };
+                pictures.extend(count_again(source, analysis, stretch, progress));
             }
+        };
+        let pictures = thread::scope(|scope| {
+            // Without another thread this one counts every stretch.
+            let others: Vec<_> = (1..workers)
+                .filter_map(|_| thread::Builder::new().spawn_scoped(scope, count).ok())
+                .collect();
+            let mut pictures = count();
+            for other in others {
+                pictures.extend(
+                    other
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
+                );
+            }
+            pictures
+        });
+        for (mark, picture) in pictures {
+            marks[mark].picture = Ok(picture);
         }
         marks
     }
@@ -314,7 +357,7 @@ fn frames_from(source: &Source<'_>, stretch: &Stretch) -> Option<impl Iterator<I
 
 #[cfg(test)]
 mod tests {
-    use super::{Stretch, Wanted, stretches, ticks_at_least};
+    use super::{Stretch, Wanted, stretches, stretches_at_once, ticks_at_least};
     use seizurecheck_core::analysis::{Analyzer, Bounds, Limit, ToMark};
     use seizurecheck_core::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use seizurecheck_core::frame::{
@@ -417,6 +460,16 @@ mod tests {
         assert!(joined[0].from.pts < 808, "{}", joined[0].from.pts);
         assert_eq!((joined[0].to.pts, joined[0].wanted.len()), (910, 2));
         assert_eq!(spans(&joined[1..]), [(1_908, 2_000, 1)]);
+    }
+
+    #[test]
+    fn as_many_stretches_are_counted_at_once_as_the_memory_holds() {
+        assert_eq!(stretches_at_once(Some(9_999), 5_000), 1);
+        assert_eq!(stretches_at_once(Some(10_000), 5_000), 2);
+        assert_eq!(stretches_at_once(Some(u64::MAX), 5_000), 3);
+        // The analysis had this memory, so one stretch fits. Little is left when pictures wait in it.
+        assert_eq!(stretches_at_once(Some(0), 5_000), 1);
+        assert_eq!(stretches_at_once(None, 5_000), 3);
     }
 
     #[test]
