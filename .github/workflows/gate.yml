@@ -1,0 +1,149 @@
+# Experiment: the Linux programs with mimalloc against the same code with musl's allocator. Never merged.
+name: Allocator gate
+on:
+  push:
+    branches: [exp/697-gate]
+permissions:
+  contents: read
+env:
+  SEIZURECHECK_CONTAINER_ENGINE: docker
+jobs:
+  build:
+    name: ${{ matrix.variant }} for ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        variant: [plain, mimalloc, debug, secure]
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - run: gate/variant.sh ${{ matrix.variant }}
+      - run: |
+          ci/run cargo xtask dist --target ${{ matrix.arch }}-unknown-linux-musl
+          mkdir out
+          tar -xzf dist/seizurecheck-*-linux-musl.tar.gz -C out --strip-components 1
+          mv out/seizurecheck "out/seizurecheck-${{ matrix.variant }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: program-${{ matrix.arch }}-${{ matrix.variant }}
+          path: out/seizurecheck-*
+          retention-days: 14
+  clips:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends ffmpeg
+          mkdir clips && gate/clips.sh "$PWD/clips"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: clips
+          path: clips
+          retention-days: 14
+  compare:
+    name: 400 runs for ${{ matrix.arch }}, order ${{ matrix.seed }}
+    needs: [build, clips]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        seed: [1, 2, 3]
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 90
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-${{ matrix.arch }}-*
+          path: programs
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clips
+          path: clips
+      - run: chmod +x programs/*
+      - if: matrix.seed
+        env:
+          SEED: ${{ matrix.seed }}
+        run: gate/gate.sh programs/seizurecheck-plain programs/seizurecheck-mimalloc clips out 400 3
+      - if: ${{ !matrix.seed && !cancelled() }}
+        run: gate/controls.sh programs/seizurecheck-debug clips/luma-5.mp4
+      - if: ${{ !matrix.seed && !cancelled() }}
+        run: gate/controls.sh programs/seizurecheck-secure clips/luma-5.mp4
+      - if: ${{ !matrix.seed && !cancelled() }}
+        run: gate/gate.sh programs/seizurecheck-plain programs/seizurecheck-secure clips out-secure 64 3
+      - if: ${{ !matrix.seed && !cancelled() }}
+        run: gate/gate.sh programs/seizurecheck-plain programs/seizurecheck-debug clips out-debug 64 3
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differing-${{ matrix.arch }}-${{ matrix.seed || 'checked' }}
+          path: |
+            out*/results
+            out*/runs
+          retention-days: 14
+  checked:
+    name: mimalloc's own checks for ${{ matrix.arch }}
+    needs: [build, clips]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'x86_64' && 'ubuntu-26.04' || 'ubuntu-26.04-arm' }}
+    timeout-minutes: 120
+    steps: *steps
+  wsl:
+    name: 400 runs under WSL 2
+    needs: [build, clips]
+    if: ${{ !cancelled() }}
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: program-x86_64-*
+          path: programs
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: clips
+          path: clips
+      - name: Start a Linux system under WSL 2
+        shell: pwsh
+        env:
+          WSL_UTF8: 1
+        run: |
+          wsl --install --no-distribution
+          wsl --version
+          $release = 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release'
+          curl.exe -fsSL "$release/SHA256SUMS" -o sums.txt
+          $line = Select-String -Path sums.txt -Pattern 'ubuntu-base-24\.04\.\d+-base-amd64\.tar\.gz' | Select-Object -Last 1
+          $digest, $name = $line.Line -split '\s+\*?'
+          curl.exe -fsSL "$release/$name" -o base.tar.gz
+          if ((Get-FileHash base.tar.gz -Algorithm SHA256).Hash -ne $digest) { throw 'wrong digest' }
+          wsl --import gate C:\gate base.tar.gz --version 2
+          wsl --list --verbose
+          wsl -d gate -- uname -a
+      - name: Compare
+        shell: pwsh
+        env:
+          WSL_UTF8: 1
+        run: |
+          wsl -d gate --exec bash gate/wsl.sh
+          exit $LASTEXITCODE
