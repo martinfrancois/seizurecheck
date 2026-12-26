@@ -3626,7 +3626,7 @@ mod tests {
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
-    use crate::pattern::level::StripeMemo;
+    use crate::pattern::level::{NO_LEVEL, StripeMemo};
     use crate::pattern::scan::Direction;
     use crate::pattern::scan::tests::CRITICAL;
     use crate::pattern::still::Still;
