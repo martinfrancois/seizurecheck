@@ -1,0 +1,50 @@
+diff -ru -x target c6f/crates/seizurecheck-core/src/analysis/pattern_async.rs xkeep/crates/seizurecheck-core/src/analysis/pattern_async.rs
+--- c6f/crates/seizurecheck-core/src/analysis/pattern_async.rs	2026-12-26 07:05:20.000000000 +0100
++++ xkeep/crates/seizurecheck-core/src/analysis/pattern_async.rs	2026-12-26 12:28:31.209668054 +0100
+@@ -1413,7 +1413,7 @@
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            scratch.prescan.trim_cold();
++            
+             work.idle.push(scratch);
+             return;
+         };
+@@ -1426,7 +1426,7 @@
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            scratch.prescan.trim_cold();
++            
+             work.idle.push(scratch);
+             return;
+         }
+@@ -1451,7 +1451,7 @@
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            scratch.prescan.trim_cold();
++            
+             if work.burst_idle.len() < MAX_BURST_IDLE {
+                 work.burst_idle.push(scratch);
+             } else {
+@@ -1469,7 +1469,7 @@
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            scratch.prescan.trim_cold();
++            
+             if work.burst_idle.len() < MAX_BURST_IDLE {
+                 work.burst_idle.push(scratch);
+             } else {
+diff -ru -x target c6f/crates/seizurecheck-core/src/pattern/detector.rs xkeep/crates/seizurecheck-core/src/pattern/detector.rs
+--- c6f/crates/seizurecheck-core/src/pattern/detector.rs	2026-12-26 07:05:20.000000000 +0100
++++ xkeep/crates/seizurecheck-core/src/pattern/detector.rs	2026-12-26 12:28:31.184118598 +0100
+@@ -170,6 +170,7 @@
+ 
+ impl ReplayBatchWorkerScratch {
+     /// Releases large cold fallback buffers while keeping hot photometry/witness/scan buffers warm.
++    #[allow(dead_code)]
+     pub(crate) fn trim_cold(&mut self) {
+         self.staging.chains = None;
+         self.staging.samples = Vec::new();

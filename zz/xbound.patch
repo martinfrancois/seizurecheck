@@ -1,0 +1,12 @@
+diff -ru -x target c6f/crates/seizurecheck-core/src/flash/counting.rs xbound/crates/seizurecheck-core/src/flash/counting.rs
+--- c6f/crates/seizurecheck-core/src/flash/counting.rs	2026-12-26 07:05:20.000000000 +0100
++++ xbound/crates/seizurecheck-core/src/flash/counting.rs	2026-12-26 12:31:02.464583945 +0100
+@@ -2171,7 +2171,7 @@
+     /// before frame `now` is recorded, because a run that starts there drops
+     /// the run at that place. Does nothing while no pixel is over the limit.
+     fn watch_the_last_place(&mut self, now: FrameNumber, window_from: FrameNumber, bands: &Bands) {
+-        if self.direct != 0 {
++        if self.direct != 0 || std::hint::black_box(true) {
+             return;
+         }
+         self.settle_the_last_place(bands);

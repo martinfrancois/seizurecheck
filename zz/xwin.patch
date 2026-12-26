@@ -1,0 +1,140 @@
+diff -ru -x target c6f/crates/seizurecheck-core/src/analysis/batch_all6.rs xwin/crates/seizurecheck-core/src/analysis/batch_all6.rs
+--- c6f/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 07:05:20.000000000 +0100
++++ xwin/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 12:30:43.576571298 +0100
+@@ -1130,6 +1130,16 @@
+         };
+ 
+         // Simulate the clock across `0..k_safe` to validate timestamps, lookbacks, and merge intervals.
++        // Bit slices keep the starts of 64 frames, the packed heads those of 26.
++        let widest_window = if self.frame.width.is_multiple_of(64)
++            && batch_counts
++                .iter()
++                .all(|&ci| self.countings[ci].counter.can_enable_bitsliced())
++        {
++            48
++        } else {
++            26
++        };
+         let mut sim_clock = clock.clone();
+         let mut expected_ts = offered_end;
+         let mut frame_plans: Vec<All6FramePlan> = Vec::with_capacity(k_safe);
+@@ -1162,7 +1172,7 @@
+                 break;
+             }
+             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+-            if !(1..=26).contains(&hist_span) {
++            if !(1..=widest_window).contains(&hist_span) {
+                 return None;
+             }
+             for &ci in &batch_counts {
+diff -ru -x target c6f/crates/seizurecheck-core/src/analysis/batch.rs xwin/crates/seizurecheck-core/src/analysis/batch.rs
+--- c6f/crates/seizurecheck-core/src/analysis/batch.rs	2026-12-26 07:05:20.000000000 +0100
++++ xwin/crates/seizurecheck-core/src/analysis/batch.rs	2026-12-26 12:30:43.580034787 +0100
+@@ -353,7 +353,14 @@
+                 };
+                 started[slot] = found.start_runs(map_runs[slot], self.map_grid, band, frame);
+             }
+-            let recorded = found.and_then(|found| found.record(ring, rec_plan, dep_scratch));
++            let recorded = match found {
++                Some(found) => found.record(ring, rec_plan, dep_scratch),
++                None if ring.is_bitsliced() => ring.expire_band_packed(rec_plan),
++                None => None,
++            };
++            if is_last {
++                ring.finish_batch_frames(fp.number, fp.window_from);
++            }
+             if let Some(recorded) = &recorded
+                 && let Some(near) = self.plan.near_place
+                 && self.near_count_flags[ci]
+@@ -363,7 +370,7 @@
+             if !is_last
+                 && self.plan.need_near_area[ci][f]
+                 && let Some(near) = self.plan.near_place
+-                && near_newest[ci] >= fp.window_from
++                && (near_newest[ci] >= fp.window_from || ring.is_bitsliced())
+             {
+                 near_areas[ci] = Some(ring.area_of(near, fp.window_from, self.width, first_row));
+             }
+@@ -909,9 +916,19 @@
+         }
+ 
+         // Simulate the clock across `0..k_safe` to validate timestamps, continuity, and lookbacks.
++        let widest_window: usize = if self.frame.width.is_multiple_of(64)
++            && self
++                .countings
++                .iter()
++                .all(|stage| stage.counter.can_enable_bitsliced())
++        {
++            48
++        } else {
++            26
++        };
+         let mut sim_clock = self.clock.clone();
+         let mut expected_ts = self.offered_end;
+-        let mut frame_plans = Vec::with_capacity(k_safe);
++        let mut frame_plans: Vec<BatchFramePlan> = Vec::with_capacity(k_safe);
+         let mut nine_frames_pace = true;
+         let base_pos = self.gate.skipped + self.frames;
+         for (idx, (frame, next)) in batch[..k_safe].iter().enumerate() {
+@@ -935,7 +952,12 @@
+             };
+             let window_from = sim_clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
+             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+-            if !(1..=26).contains(&hist_span) {
++            if idx >= 1
++                && number.saturating_sub(frame_plans[0].window_from) > widest_window as u32
++            {
++                break;
++            }
++            if !(1..=widest_window).contains(&hist_span) {
+                 return None;
+             }
+             for stage in &self.countings {
+@@ -981,6 +1003,10 @@
+             });
+         }
+ 
++        k_safe = frame_plans.len();
++        if k_safe < 2 {
++            return None;
++        }
+         if !nine_frames_pace {
+             k_safe = self.frames_before_a_paced_failure(k_safe)?;
+             if k_safe < 2 {
+@@ -1112,6 +1138,12 @@
+ 
+         // Ensure lazily-allocated counters (e.g. red sampled on clips without red yet)
+         // have backing slices before borrowing per-band handles.
++        if plan.frames.iter().any(|frame| frame.hist_span > 26) {
++            for stage in &mut self.countings {
++                stage.enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
++                assert!(stage.counter.is_bitsliced());
++            }
++        }
+         for c in &mut self.countings {
+             c.counter.ensure_allocated(&self.bands);
+         }
+@@ -1211,7 +1243,8 @@
+             && self
+                 .countings
+                 .iter()
+-                .all(|c| !c.counter.is_bitsliced() && c.counter.is_packed_direct_only());
++                .all(|c| c.counter.is_packed_direct_only());
++        assert!(use_soa_bits || !self.countings.iter().any(|c| c.counter.is_bitsliced()));
+         #[cfg(test)]
+         {
+             self.used_soa_bits_band_batch |= use_soa_bits;
+@@ -1475,6 +1508,13 @@
+                 let first = band * band_pixels;
+                 let first_row = band * BAND_ROWS;
+                 let len = job.len;
++                for ring in &mut job.counts {
++                    ring.begin_batch_frames(
++                        plan_frames[0].number,
++                        plan_frames[plan_frames.len() - 1].number,
++                        plan_frames[0].window_from,
++                    );
++                }
+                 let rows = len / width;
+                 let band_blocks = len.div_ceil(64);
+                 let sub_rows = if width.is_multiple_of(64) && BAND_ROWS == 16 {

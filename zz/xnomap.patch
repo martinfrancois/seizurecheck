@@ -1,0 +1,12 @@
+diff -ru -x target c6f/crates/seizurecheck-core/src/analysis/setup.rs xnomap/crates/seizurecheck-core/src/analysis/setup.rs
+--- c6f/crates/seizurecheck-core/src/analysis/setup.rs	2026-12-26 07:05:20.000000000 +0100
++++ xnomap/crates/seizurecheck-core/src/analysis/setup.rs	2026-12-26 12:31:02.467038449 +0100
+@@ -305,7 +305,7 @@
+         analyzer.stand_in_for_merging_stages();
+         analyzer.stand_in_for_detection_stages();
+         analyzer.init_pattern_stages();
+-        if options.flash_maps {
++        if options.flash_maps && std::env::var_os("WITH_MAP").is_some() {
+             analyzer = analyzer.map_flashes();
+         }
+         Ok(analyzer)
