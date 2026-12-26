@@ -9,7 +9,7 @@ publish.workspace = true
 
 [dependencies]
 # Compresses the release archives, with the pure Rust back end.
-flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 # Writes the generated video of the smoke test.
 png = { version = "=0.18.1", default-features = false }
 # The rule sets and their analysis versions, for the reference-set results.
