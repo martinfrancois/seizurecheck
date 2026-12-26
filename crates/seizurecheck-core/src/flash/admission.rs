@@ -871,9 +871,10 @@ fn clear_columns(row_words: &mut [u64], left: usize, gone: u64) {
 
 impl FinePatternFilter {
     /// Whether the filters that test 64 columns at a time have room for the
-    /// block and the box. They have it for the default viewing condition up
-    /// to 3840 by 2160 pixels. A screen seen from very near needs the general
-    /// filter.
+    /// block and the box. Under the default viewing condition that goes up to
+    /// 4096 by 2160 pixels for a wide picture. An upright one of 1440 by 2560
+    /// pixels, one of 7680 by 4320 and a screen seen from very near need the
+    /// general filter.
     pub(crate) const fn supports_word_filter(self) -> bool {
         self.block <= fine_strip::LARGEST_BLOCK
             && self.balance_box >= 2
@@ -3547,7 +3548,7 @@ mod tests {
                 "{sizes:?}"
             );
         }
-        // Each other block and box the filters have room for, on fewer pictures.
+        // Every block and box the filters have room for, on fewer pictures.
         let every = (1..=fine_strip::LARGEST_BLOCK)
             .flat_map(|block| (2..=fine_strip::LARGEST_BOX).map(move |side| [block, side]));
         for sizes in every {

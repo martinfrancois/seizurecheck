@@ -14635,6 +14635,28 @@ mod tests {
         }
     }
 
+    /// An analyzer of all rule sets that has taken `frames` on `threads` threads.
+    fn fed_on_threads(format: FrameFormat, frames: &[Frame], threads: usize) -> ParallelAnalyzer {
+        let mut analyzer = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(threads).expect("thread count"),
+            true,
+            1 << 22,
+        )
+        .expect("analyzer");
+        analyzer
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        analyzer
+    }
+
     #[test]
     fn pictures_of_720_576_and_480_lines_do_not_filter_fine_patterns_pixel_by_pixel() {
         use super::super::counting::CountingStage;
@@ -14661,23 +14683,7 @@ mod tests {
                 })
                 .collect();
             for threads in [1, 4] {
-                let mut analyzer = ParallelAnalyzer::new(
-                    &RULE_SETS,
-                    ViewingCondition::Default,
-                    format,
-                    NonZeroUsize::new(threads).expect("thread count"),
-                    true,
-                    1 << 22,
-                )
-                .expect("analyzer");
-                analyzer
-                    .feed(|offer| {
-                        for (index, frame) in frames.iter().enumerate() {
-                            let next = frames.get(index + 1).map(Frame::timestamp);
-                            offer(frame.clone(), next).expect("frame accepted");
-                        }
-                    })
-                    .expect("feed");
+                let mut analyzer = fed_on_threads(format, &frames, threads);
                 // Until a stage admits its first transition it has no rings for the runs, and a
                 // frame on its own goes through the general filter. Here that is one frame.
                 let stages = &analyzer.primary_mut().countings;
@@ -14724,6 +14730,8 @@ mod tests {
 
     #[test]
     fn a_picture_of_more_than_128_bands_filters_fine_patterns_as_one_frame_at_a_time_does() {
+        use super::super::counting::CountingStage;
+
         // 130 bands. From 129 on a counter records the frames of a batch one by one, as with the
         // 135 bands of 2160 lines. The blocks and boxes are those of 3840 by 2160 pixels.
         let format = test_format(192, 2080);
@@ -14751,6 +14759,16 @@ mod tests {
         assert_eq!(batches, direct);
         let wcag = direct.result(RuleSetId::Wcag2_3_1).expect("WCAG");
         assert_eq!(wcag.verdict, Verdict::Fail);
+
+        let mut analyzer = fed_on_threads(format, &frames, 4);
+        let analyzer = analyzer.primary_mut();
+        assert!(analyzer.max_committed_all6_batch > 1);
+        assert!(
+            analyzer
+                .countings
+                .iter()
+                .any(CountingStage::fine_pattern_dropped)
+        );
     }
 
     #[test]
