@@ -327,6 +327,73 @@ fn issue_299_thin_stripes_with_a_widening_gap_pass() {
     });
 }
 
+/// Light stripes that start every 20 pixels and slide by `slide` pixels a frame, `widths` pixels
+/// wide in turn, over [`COLUMNS`]. `light` gives the code value of each from the frame and the
+/// number of the stripe.
+fn check_slide(
+    fps: u32,
+    slide: i64,
+    widths: [i64; 2],
+    expected: bool,
+    light: impl Fn(u32, i64) -> u16,
+) {
+    check_pan(fps, expected, |frame, x| {
+        if !COLUMNS.contains(&x) {
+            return 128;
+        }
+        let position = i64::from(x) - slide * i64::from(frame);
+        let stripe = position.div_euclid(20);
+        let width = widths[usize::from(stripe.rem_euclid(2) == 1)];
+        if position.rem_euclid(20) < width {
+            light(frame, stripe)
+        } else {
+            20
+        }
+    });
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_narrower_than_their_gaps() {
+    // At four pixels a frame less than half of a stripe lies where it lay before.
+    for slide in [3, -3, 4] {
+        check_slide(15, slide, [7, 7], true, |frame, _| 255 - dip(frame));
+    }
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_of_two_widths() {
+    for slide in [3, -3] {
+        check_slide(15, slide, [10, 9], true, |frame, _| 255 - dip(frame));
+    }
+}
+
+/// How far encoding moves the level of stripe `stripe` in frame `frame`, from -4 to 4 code
+/// values: up to 7 cd/m2 at white, about the spread of an H.264 file of ordinary quality.
+fn spread(frame: u32, stripe: i64) -> u16 {
+    let mixed = (stripe * 7 + i64::from(frame) * 5).rem_euclid(9);
+    u16::try_from(mixed).expect("below 9")
+}
+
+#[test]
+fn issue_1077_a_slide_keeps_the_pulse_of_stripes_whose_levels_differ_a_little() {
+    check_slide(15, 3, [10, 10], true, |frame, stripe| {
+        247 - dip(frame) + spread(frame, stripe)
+    });
+    // The same differences without a pulse are a smooth flow.
+    check_slide(15, 3, [10, 10], false, |frame, stripe| {
+        247 + spread(frame, stripe)
+    });
+}
+
+#[test]
+fn issue_1077_a_pan_over_narrow_stripes_of_steady_levels_is_not_a_pulse() {
+    for (slide, widths) in [(23, [7, 7]), (24, [7, 7]), (23, [10, 9]), (17, [10, 9])] {
+        check_slide(15, slide, widths, false, |_, stripe| {
+            255 - dip(u32::try_from(stripe.rem_euclid(10)).expect("a stripe in the cycle"))
+        });
+    }
+}
+
 /// The code value at column `x` of upright stripes with a period of 20 pixels, code values 255
 /// and 20, over columns 50 to 349 of a frame 960 pixels wide, 31.25% of it, on a grey of 128.
 /// The light stripes are at 195 while `dipped`, about 109 instead of 200 cd/m2.
