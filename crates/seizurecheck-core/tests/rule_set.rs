@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use seizurecheck_core::colour::{Primaries, Range, Transfer};
-use seizurecheck_core::frame::BitDepth;
+use seizurecheck_core::frame::{BitDepth, TimeBase, Timestamp};
 use seizurecheck_core::photometry::{
     Chromaticity, ExactChromaticity, Photometer, PhotometricModel, SdrVideoDisplay,
 };
@@ -444,6 +444,27 @@ fn iso_merges_fast_flashes_at_65_per_second_and_the_trace_proposal_within_15_ms(
         TRACE_2024.luminance_flash.merge_interval,
         Some(Interval::milliseconds(15))
     );
+}
+
+#[test]
+fn only_frames_as_close_as_the_merge_interval_can_hold_flashes_that_merge() {
+    // 1/65 s is 15 ms and 5/13 ms, 200 of these ticks, and 15 ms are 195 of them.
+    let merging = |ticks: i64| {
+        let at = |pts| Timestamp {
+            pts,
+            time_base: TimeBase::new(1, 13_000).expect("a time base"),
+        };
+        RULE_SETS
+            .into_iter()
+            .filter(|rule_set| rule_set.can_merge_flashes_of(at(-100), at(ticks - 100)))
+            .map(|rule_set| rule_set.id.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(merging(201), [""; 0]);
+    assert_eq!(merging(200), ["iso-9241-391"]);
+    assert_eq!(merging(196), ["iso-9241-391"]);
+    assert_eq!(merging(195), ["trace", "iso-9241-391"]);
+    assert_eq!(merging(1), ["trace", "iso-9241-391"]);
 }
 
 #[test]

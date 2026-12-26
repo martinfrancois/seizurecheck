@@ -3057,6 +3057,61 @@ fn an_analysis_that_may_run_short_of_memory_warns_and_gets_its_verdict() {
 }
 
 #[test]
+fn a_pair_of_close_frames_warns_of_the_memory_it_takes_once_it_is_read() {
+    let directory = scratch("a_pair_of_close_frames_warns_of_the_memory_it_takes");
+    let path = directory.join("video.apng");
+    let grey = Picture::filled(640, 360, GREY);
+    let pictures = alternating(
+        &grey.clone().with_rectangle((260, 120, 120, 120), BLACK),
+        &grey.with_rectangle((260, 120, 120, 120), WHITE),
+        20,
+    );
+    // Each frame is shown for 1/20 s, only the tenth for `tenth` 1/2000 s.
+    let run = |tenth: u16, memory: &str, rule_sets: &[&str]| {
+        let mut video = support::Apng::create(&path, 640, 360, 20, 20);
+        for (index, picture) in pictures.iter().enumerate() {
+            video.push_for(picture, (if index == 9 { tenth } else { 100 }, 2_000));
+        }
+        video.finish();
+        let mut args = vec!["--no-html", "--threads", "1", "--memory", memory];
+        for rule_set in rule_sets {
+            args.extend(["--rule-set", rule_set]);
+        }
+        args.push(path.to_str().expect("a UTF-8 path"));
+        let output = seizurecheck(args);
+        assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+        (stderr(&output), stdout(&output))
+    };
+
+    // 160 MB and 230,400 pixels at 1,460 bytes each, 496,384,000 bytes, fit in 520 MB. ISO 9241-391
+    // merges flashes 1/65 s apart, which is between 30 and 31 of these ticks, and with such a pair of
+    // frames the 1,725 bytes make 557,440,000.
+    assert_eq!(run(31, "520MB", &[]).0, "");
+    assert_eq!(
+        run(30, "520MB", &[]).0,
+        format!(
+            "seizurecheck: warning: {}: two frames of the video are so close in time that a rule \
+             set needs a count of its own, which takes more memory. The analysis of pictures of \
+             640 by 360 pixels now needs about 0.6 GB if the video flashes over much of the \
+             frame, and --memory allows 0.5 GB. The analysis goes on; if memory runs short, the \
+             system may end it with no verdict, no report and no message from seizurecheck. To \
+             make that less likely, raise the memory limit and --memory with it, such as --memory \
+             1GB, or select fewer rule sets with --rule-set.\n",
+            path.display()
+        )
+    );
+    assert_eq!(run(30, "558MB", &[]).0, "");
+    // A run that starts with a warning gives no second one.
+    let warned = run(30, "450MB", &[]).0;
+    assert_eq!(warned.matches("warning").count(), 1, "{warned}");
+    // The warning changes nothing in the verdicts.
+    assert_eq!(run(30, "520MB", &[]).1, run(30, "1GB", &[]).1);
+    // Without ISO 9241-391 and the Trace proposal no rule set merges flashes.
+    let others = ["itu-r-bt1702", "ofcom", "wcag-2-3-1", "nhk-jba"];
+    assert_eq!(run(30, "520MB", &others).0, "");
+}
+
+#[test]
 fn a_stated_screen_warns_of_the_memory_its_other_fields_need() {
     let video = small_flash_video().to_str().expect("a UTF-8 path");
     let run = |memory: &str, distance: Option<&str>| {

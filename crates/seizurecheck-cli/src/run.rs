@@ -720,7 +720,7 @@ fn check_using(
     }
     // Without this, a picture too large for the machine ends the run with the system's kill or
     // an aborted allocation, and no message that says why.
-    let frames_fit = memory_fit_with(measured, &info, 1, available);
+    let mut frames_fit = memory_fit_with(measured, &info, 1, available);
     match &frames_fit {
         memory::Fit::Enough => {}
         memory::Fit::Perhaps(warning) => {
@@ -773,15 +773,27 @@ fn check_using(
     };
     progress.pass(stage, expected_frames(&info, limited), 65);
     let start = first.timestamp();
-    let read = match decode(
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames: (frames_fit == memory::Fit::Enough)
+            .then(|| CloseFrames::of(measured, &info, 1, available, *warned_memory))
+            .flatten(),
+    };
+    let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
-    ) {
+    );
+    // The fields don't give the same words again, and neither does another attempt.
+    if let Some(close) = listener.close_frames.filter(|close| close.found) {
+        frames_fit = memory::Fit::Perhaps(close.warning);
+        *warned_memory = true;
+    }
+    let read = match read {
         Ok(read) => read,
         Err(_) if decode_threads > 1 => {
             drop(analyzer);
@@ -1831,15 +1843,19 @@ fn memory_fit_of(
     rate_factor: u64,
     available_memory: Option<u64>,
 ) -> memory::Fit {
-    let Some(allowed) = check
-        .memory
-        .map(memory::Allowed::Stated)
-        .or_else(|| available_memory.map(memory::Allowed::Available))
-    else {
+    let Some(allowed) = allowed_memory(check, available_memory) else {
         return memory::Fit::Enough;
     };
     let rate = frames_per_second(info, rate_factor);
     memory::fit(&planned(check, size, rate), allowed, check.names)
+}
+
+/// The memory the analysis may take, or `None` when the system does not say.
+fn allowed_memory(check: &Check, available_memory: Option<u64>) -> Option<memory::Allowed> {
+    check
+        .memory
+        .map(memory::Allowed::Stated)
+        .or_else(|| available_memory.map(memory::Allowed::Available))
 }
 
 /// The analysis of `check` whose memory is estimated.
@@ -1862,6 +1878,65 @@ fn planned(
 /// it starts that the system may end it.
 fn warn_of_memory(path: &Path, warning: &str, progress: &dyn Progress) {
     progress.warn(&format!("{}: {warning}.", path.display()));
+}
+
+/// Who hears of the file at `path` while its frames are read.
+struct Listener<'a> {
+    path: &'a Path,
+    progress: &'a dyn Progress,
+    /// What to look for in the frame times, when it matters for the memory.
+    close_frames: Option<CloseFrames<'a>>,
+}
+
+impl Listener<'_> {
+    /// The analysis read the frame at `time`, and the frame at `next` comes after it.
+    fn analysed(&mut self, time: Timestamp, next: Option<Timestamp>) {
+        if let (Some(close), Some(next)) = (&mut self.close_frames, next)
+            && !close.found
+            && close
+                .rule_sets
+                .iter()
+                .any(|rule_set| rule_set.can_merge_flashes_of(time, next))
+        {
+            close.found = true;
+            if !close.told {
+                warn_of_memory(self.path, &close.warning, self.progress);
+            }
+        }
+    }
+}
+
+/// Two frames so close in time that a rule set can merge their flashes: from the first such pair on,
+/// the analysis can need more memory than there is. Why this is not known at the start:
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+struct CloseFrames<'a> {
+    rule_sets: &'a [RuleSet],
+    warning: String,
+    /// Whether the user has the warning already.
+    told: bool,
+    /// Whether the file has such a pair.
+    found: bool,
+}
+
+impl<'a> CloseFrames<'a> {
+    /// `None` when the memory is enough for them too. `rate_factor` is that of [`memory_fit_with`].
+    fn of(
+        check: &'a Check,
+        info: &VideoInfo,
+        rate_factor: u64,
+        available_memory: Option<u64>,
+        told: bool,
+    ) -> Option<Self> {
+        let allowed = allowed_memory(check, available_memory)?;
+        let rate = frames_per_second(info, rate_factor);
+        let planned = planned(check, info.shown_size(), rate);
+        Some(Self {
+            rule_sets: &check.rule_sets,
+            warning: memory::close_frames_warning(&planned, allowed, check.names)?,
+            told,
+            found: false,
+        })
+    }
 }
 
 /// The warning that the analysis of the fields may not fit in memory, unless the frames gave the
@@ -2019,12 +2094,16 @@ fn measure_again(
             .map_err(|error| NoVerdict::analysis(path, &error))?;
     let limited = check.limited();
     progress.pass(stage, expected_frames(info, limited), 90);
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames: None,
+    };
     let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
     )?;
@@ -2310,12 +2389,25 @@ fn measure_fields_on_display(
     let fields = expected_frames(info, limited).and_then(|n| n.checked_mul(2));
     progress.pass("analysing fields", fields, 93);
     let container_order = video.container_field_order();
+    let close_frames = match (&fields_fit, frames_fit) {
+        (memory::Fit::Enough, Some(frames_fit)) => {
+            CloseFrames::of(check, info, 2, available_memory, false).map(|close| CloseFrames {
+                told: matches!(frames_fit, memory::Fit::Perhaps(words) if *words == close.warning),
+                ..close
+            })
+        }
+        _ => None,
+    };
+    let mut listener = Listener {
+        path,
+        progress,
+        close_frames,
+    };
     let read = decode(
         video,
         first,
         &mut analyzer,
-        progress,
-        path,
+        &mut listener,
         &mut pictures,
         frames_ahead,
     )?;
@@ -2643,11 +2735,11 @@ fn decode(
     mut video: PresentedVideo,
     first: Frame,
     analyzer: &mut ParallelAnalyzer,
-    progress: &dyn Progress,
-    path: &Path,
+    listener: &mut Listener<'_>,
     pictures: &mut stills::Pictures,
     frames_ahead: usize,
 ) -> Result<Read, NoVerdict> {
+    let path = listener.path;
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
     let map_frame_at = pictures.map_frame_at;
@@ -2669,7 +2761,7 @@ fn decode(
             }));
         let offered = analyzer
             .feed_with_arc_pictures(
-                |worker| offer(frames, worker, map_frame_at, progress, path),
+                |worker| offer(frames, worker, map_frame_at, listener),
                 |position, frame| pictures.capture_arc(position, frame),
             )
             .map_err(|error| NoVerdict::analysis(path, &error))
@@ -2793,9 +2885,9 @@ fn offer(
     frames: impl Iterator<Item = Result<Frame, PresentationDecodeError>>,
     worker: &mut dyn FnMut(Frame, Option<Timestamp>) -> Result<Offered, AnalysisError>,
     map_frame_at: Option<u64>,
-    progress: &dyn Progress,
-    path: &Path,
+    listener: &mut Listener<'_>,
 ) -> Result<Offers, NoVerdict> {
+    let (path, progress) = (listener.path, listener.progress);
     let mut map_frame = None;
     let mut first = None;
     let mut first_read = None;
@@ -2837,6 +2929,7 @@ fn offer(
         }
         map_frame = kept.or(map_frame);
         if offered == Offered::Analysed {
+            listener.analysed(timestamp, next);
             first_read.get_or_insert(timestamp);
             frames_analysed += 1;
         }
@@ -3676,8 +3769,11 @@ mod tests {
                     })
                 },
                 Some(wanted),
-                &super::Silent,
-                std::path::Path::new("video"),
+                &mut super::Listener {
+                    path: std::path::Path::new("video"),
+                    progress: &super::Silent,
+                    close_frames: None,
+                },
             )
             .expect("frames to offer");
             let map_frame = offers.map_frame.expect("a frame for the maps");

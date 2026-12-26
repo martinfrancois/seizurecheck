@@ -125,6 +125,13 @@ const fn added_per_pixel_at_most(rule_set: RuleSetId) -> u64 {
 /// to 60 frames per second: all six rule sets on the synthetic clips measured.
 const MOST_PER_PIXEL_AT_MOST: u64 = 1460;
 
+/// The bytes per pixel that the second estimate counts above [`MOST_PER_PIXEL_AT_MOST`] once two frames
+/// are so close that ISO 9241-391 or the Trace proposal can merge their flashes. Until then both read the
+/// count of another rule set, and from then on each counts on its own. The estimates of a few rule sets
+/// have room for that, because they add up the figures of each. The measurements are in
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+const OWN_COUNTS_PER_PIXEL: u64 = 265;
+
 /// The bytes per pixel a rule set adds in a run that writes a report. They were measured while each
 /// flash map had 1.25 bytes for a pixel. A map has none now, but nearly every estimate would fall by less
 /// than the 5% that
@@ -179,19 +186,60 @@ pub fn needed(planned: &Planned<'_>) -> u64 {
 }
 
 /// The bytes the same analysis holds at most in the video measured: video that flashes over the
-/// whole frame.
+/// whole frame, with no two frames so close that a rule set can merge their flashes.
 pub fn needed_at_most(planned: &Planned<'_>) -> u64 {
+    estimate(planned, &figures_at_most(planned))
+}
+
+/// The same with such a pair of frames.
+fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
+    let figures = figures_at_most(planned);
+    let merges = planned
+        .rule_sets
+        .iter()
+        .any(|rule_set| rule_set.luminance_flash.merge_interval.is_some());
+    if !merges {
+        return estimate(planned, &figures);
+    }
+    // The figures for more than 60 frames per second were measured on video whose frames are all that
+    // close, so they have the counts in them.
+    let counted = figures
+        .per_frame_per_second_above_60
+        .saturating_mul(above_60(planned));
     estimate(
         planned,
         &Figures {
-            added: added_per_pixel_at_most,
-            most: MOST_PER_PIXEL_AT_MOST,
-            per_frame_per_second_above_60:
-                PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_IN_FLASHING_VIDEO
-                    .saturating_mul(planned.rule_sets.len() as u64)
-                    .min(PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST),
+            most: figures.most + OWN_COUNTS_PER_PIXEL.saturating_sub(counted),
+            ..figures
         },
     )
+}
+
+/// Whether the frame rate alone puts the frames so close that a rule set can merge their flashes.
+fn has_close_frames(planned: &Planned<'_>) -> bool {
+    let rate = planned.frames_per_second.unwrap_or(0);
+    planned
+        .rule_sets
+        .iter()
+        .filter_map(|rule_set| rule_set.luminance_flash.merge_interval)
+        .any(|interval| {
+            rate.saturating_mul(interval.numerator().into()) >= interval.denominator().into()
+        })
+}
+
+fn figures_at_most(planned: &Planned<'_>) -> Figures {
+    Figures {
+        added: added_per_pixel_at_most,
+        most: MOST_PER_PIXEL_AT_MOST,
+        per_frame_per_second_above_60: PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_IN_FLASHING_VIDEO
+            .saturating_mul(planned.rule_sets.len() as u64)
+            .min(PER_PIXEL_AND_FRAME_PER_SECOND_ABOVE_60_AT_MOST),
+    }
+}
+
+/// The frames per second above 60, when the file states a frame rate.
+fn above_60(planned: &Planned<'_>) -> u64 {
+    planned.frames_per_second.unwrap_or(0).saturating_sub(60)
 }
 
 /// The bytes per pixel one of the two estimates counts with.
@@ -232,13 +280,7 @@ fn estimate(planned: &Planned<'_>, figures: &Figures) -> u64 {
         .min(figures.most)
         .saturating_add(other_fields)
         .saturating_add(maps)
-        .saturating_add(
-            planned
-                .frames_per_second
-                .unwrap_or(0)
-                .saturating_sub(60)
-                .saturating_mul(figures.per_frame_per_second_above_60),
-        );
+        .saturating_add(above_60(planned).saturating_mul(figures.per_frame_per_second_above_60));
     (u64::from(planned.width) * u64::from(planned.height))
         .saturating_mul(per_pixel)
         .saturating_add(FIXED)
@@ -269,6 +311,30 @@ impl Allowed {
     fn bytes(self) -> u64 {
         match self {
             Self::Stated(bytes) | Self::Available(bytes) => bytes,
+        }
+    }
+
+    /// How much memory there is, as a message says it.
+    fn words(self, names: SettingNames) -> String {
+        match self {
+            Self::Stated(bytes) => {
+                format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
+            }
+            Self::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
+        }
+    }
+
+    /// What a warning tells the user to do for an analysis that needs up to `at_most` bytes.
+    fn remedy(self, at_most: u64, names: SettingNames) -> String {
+        match self {
+            Self::Stated(_) => format!(
+                "raise the memory limit{}, such as {}",
+                names
+                    .memory
+                    .map_or_else(String::new, |name| format!(" and {name} with it")),
+                names.memory_limit_of(&enough(at_most))
+            ),
+            Self::Available(_) => "close other programs".to_owned(),
         }
     }
 }
@@ -345,15 +411,14 @@ pub enum Fit {
 /// Whether the analysis `planned` fits in the memory `allowed`.
 pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit {
     let Planned { width, height, .. } = *planned;
-    let has = match allowed {
-        Allowed::Stated(bytes) => {
-            format!("{} allows {}", names.memory_limit(), gigabytes_down(bytes))
-        }
-        Allowed::Available(bytes) => format!("{} are available", gigabytes_down(bytes)),
-    };
+    let has = allowed.words(names);
     let fewer = names.fewer_rule_sets();
     let needed = needed(planned);
-    let at_most = needed_at_most(planned);
+    let at_most = if has_close_frames(planned) {
+        needed_with_close_frames(planned)
+    } else {
+        needed_at_most(planned)
+    };
     if needed > allowed.bytes() {
         let remedy = match allowed {
             Allowed::Stated(_) => format!(
@@ -375,16 +440,7 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
         ));
     }
     if at_most > allowed.bytes() {
-        let remedy = match allowed {
-            Allowed::Stated(_) => format!(
-                "raise the memory limit{}, such as {}",
-                names
-                    .memory
-                    .map_or_else(String::new, |name| format!(" and {name} with it")),
-                names.memory_limit_of(&enough(at_most))
-            ),
-            Allowed::Available(_) => "close other programs".to_owned(),
-        };
+        let remedy = allowed.remedy(at_most, names);
         return Fit::Perhaps(format!(
             "the analysis of pictures of {width} by {height} pixels needs about {} of memory \
              under the selected rule sets, about {} if the video flashes over much of the frame, \
@@ -396,6 +452,33 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
         ));
     }
     Fit::Enough
+}
+
+/// The warning to print when the file turns out to have two frames so close that a rule set can merge
+/// their flashes, or `None` when the analysis `planned` fits in the memory `allowed` even then. For an
+/// analysis that [`fit`] let start with no warning. Why the start doesn't warn of it:
+/// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
+pub fn close_frames_warning(
+    planned: &Planned<'_>,
+    allowed: Allowed,
+    names: SettingNames,
+) -> Option<String> {
+    let at_most = needed_with_close_frames(planned);
+    (at_most > allowed.bytes()).then(|| {
+        format!(
+            "two frames of the video are so close in time that a rule set needs a count of its own, \
+             which takes more memory. The analysis of pictures of {} by {} pixels now needs about \
+             {} if the video flashes over much of the frame, and {}. The analysis goes on; if \
+             memory runs short, the system may end it with no verdict, no report and no message \
+             from seizurecheck. To make that less likely, {}, or {}",
+            planned.width,
+            planned.height,
+            gigabytes_up(at_most),
+            allowed.words(names),
+            allowed.remedy(at_most, names),
+            names.fewer_rule_sets()
+        )
+    })
 }
 
 /// A memory limit that allows `bytes`: whole gigabytes, as they are easy to type.
@@ -569,6 +652,45 @@ mod tests {
             needed_at_most(1920, 1080, Some(120), &offered_rule_sets(), false),
             4_804_864_000
         );
+    }
+
+    #[test]
+    fn frames_that_can_hold_flashes_that_merge_add_265_bytes_per_pixel_to_the_second_estimate() {
+        let per_pixel = |rate, rule_sets: &[RuleSet]| {
+            let planned = by_default(1000, 1000, rate, rule_sets, false);
+            (super::needed_with_close_frames(&planned) - 160_000_000) / 1_000_000
+        };
+        let all = offered_rule_sets();
+        assert_eq!(per_pixel(None, &all), 1725);
+        assert_eq!(per_pixel(Some(60), &all), 1725);
+        // The 13 bytes for each frame per second above 60 take their place.
+        assert_eq!(per_pixel(Some(61), &all), 1725);
+        assert_eq!(per_pixel(Some(80), &all), 1725);
+        assert_eq!(per_pixel(Some(81), &all), 1460 + 13 * 21);
+        assert_eq!(per_pixel(Some(120), &all), 1460 + 13 * 60);
+        // The figure of a rule set alone counts everything it holds.
+        let iso = only("iso-9241-391");
+        assert_eq!(per_pixel(Some(60), &iso), 50 + 485);
+        // No other rule set merges flashes.
+        let others: Vec<RuleSet> = all
+            .into_iter()
+            .filter(|rule_set| !["iso-9241-391", "trace"].contains(&rule_set.id.as_str()))
+            .collect();
+        assert_eq!(per_pixel(Some(60), &others), 1460);
+    }
+
+    #[test]
+    fn a_frame_rate_of_65_and_more_warns_of_the_close_frames_at_the_start() {
+        let all = offered_rule_sets();
+        let fits = |rate, bytes| {
+            let planned = by_default(1000, 1000, Some(rate), &all, false);
+            super::fit(&planned, Allowed::Stated(bytes), OPTIONS) == Fit::Enough
+        };
+        // 160 MB, and 1,460 + 13 * 4 bytes on each of 1,000,000 pixels, or 1,725.
+        assert!(fits(64, 1_672_000_000));
+        assert!(!fits(65, 1_672_000_000));
+        assert!(!fits(65, 1_884_999_999));
+        assert!(fits(65, 1_885_000_000));
     }
 
     #[test]

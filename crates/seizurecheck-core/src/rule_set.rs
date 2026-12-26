@@ -22,6 +22,7 @@ mod wcag_2_3_1;
 use core::fmt;
 
 use crate::colour::Transfer;
+use crate::frame::Timestamp;
 use crate::photometry::{
     ExactChromaticity, LUMINANCE_UNITS_PER_CD_M2, SdrVideoDisplay, SquaredDistance, wide_product,
 };
@@ -1267,6 +1268,20 @@ pub struct RuleSet {
 }
 
 impl RuleSet {
+    /// Whether the rule set can merge flashes whose transitions are in the frames at `earlier` and
+    /// `later`, two times of one video: they are as close as [`FlashRule::merge_interval`] or closer.
+    #[must_use]
+    pub fn can_merge_flashes_of(&self, earlier: Timestamp, later: Timestamp) -> bool {
+        self.luminance_flash.merge_interval.is_some_and(|interval| {
+            // `(later - earlier) * time base <= interval`, cross-multiplied. It fits 128 bits: the
+            // factors are below 2^64, 2^32 and 2^32.
+            u128::from(later.pts.abs_diff(earlier.pts))
+                * u128::from(later.time_base.numerator())
+                * u128::from(interval.denominator())
+                <= u128::from(interval.numerator()) * u128::from(later.time_base.denominator())
+        })
+    }
+
     /// Every interpretation of the rule set and of its pattern rule.
     pub fn all_interpretations(&self) -> impl Iterator<Item = &'static Interpretation> + use<> {
         let pattern = self

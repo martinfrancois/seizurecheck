@@ -1171,6 +1171,13 @@ system has available, or with what a control group of the process allows:
   analysis starts, and standard error first warns that if memory runs short the system may end it
   with no verdict, no report and no message from seizurecheck.
 
+A video can also bring a warning while the analysis runs. When two of its frames are 1/65 second apart
+or less, ISO 9241-391 needs a count of its own from there on, and so does the Trace proposal from 15
+milliseconds. Under all six rule sets that takes up to 0.6 GB more at 1920 by 1080 and 2.2 GB more at
+3840 by 2160 than the second estimate below. Video with even frame times has no such pair below 65
+frames per second. One can come where a file was cut or joined
+([ADR 0652](adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)).
+
 Under all six rule sets, at up to 60 frames per second, in a run that writes a report:
 
 | Picture | First estimate | Second estimate | Machine with 8 GB | Machine with 16 GB |

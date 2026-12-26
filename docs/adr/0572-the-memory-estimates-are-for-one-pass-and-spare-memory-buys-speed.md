@@ -29,6 +29,9 @@ Narrowed by [ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-i
 a figure falls when a change removed the memory it was measured for, peaks are taken on up to 24 threads,
 and every figure is measured again.
 
+Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): a warning can
+also come while the analysis runs, when two frames are so close that a rule set needs a count of its own.
+
 ## Context and Problem Statement
 
 ADR 0337 takes its two estimates from peaks measured on 7 December 2026, 10% higher. Since

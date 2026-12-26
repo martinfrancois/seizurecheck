@@ -8,6 +8,10 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # An estimate falls when a change removes the memory it was measured for
 
+Narrowed by [ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md): the peaks of
+the second estimate are those of video with even frame times, and from 65 frames per second on it counts
+more.
+
 ## Context and Problem Statement
 
 Two changes took memory away from an analysis in one pass.
