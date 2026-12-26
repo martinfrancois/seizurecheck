@@ -726,8 +726,8 @@ The program:
   analysis takes its memory's share of the processors, narrowed by ADR 0187 and ADR 0157
 - [ADR 0337](adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md):
   the command estimates the memory an analysis needs and gives no verdict before it starts when
-  the machine has less; narrows ADR 0316, narrowed by ADR 0421, ADR 0522,
-  ADR 0534 and ADR 0572
+  the machine has less; narrows ADR 0316, narrowed by ADR 0421, ADR 0521,
+  ADR 0522, ADR 0534 and ADR 0572
 - [ADR 0572](adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md): the
   memory estimates are for an analysis in one pass, measured again for 0.5.0, and the command uses
   spare memory for speed; narrows ADR 0316, ADR 0337 and ADR 0380, narrowed by
@@ -798,7 +798,7 @@ Platform, language and decoding:
 - [ADR 0075](adr/0075-colour-tags-are-taken-as-stated-or-refused-by-name.md): colour tags as
   stated, unknown ones refused, missing ones filled in by a fixed rule; narrowed by ADR 0192,
   ADR 0196, ADR 0197, ADR 0249, ADR 0260, ADR 0275, ADR 0278, ADR 0279, ADR 0332, ADR 0346,
-  ADR 0440, ADR 0441, ADR 0506, ADR 0562 and ADR 0617
+  ADR 0440, ADR 0441, ADR 0506, ADR 0562, ADR 0611, ADR 0617 and ADR 0621
 - [ADR 0563](adr/0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): where
   the picture size changes partway, every picture is enlarged to the size of the largest one;
   narrowed by ADR 0613, ADR 0614 and ADR 0622
@@ -937,7 +937,7 @@ Platform, language and decoding:
 - [ADR 0197](adr/0197-a-stream-gets-a-verdict-on-its-alternative-transfer-function-only-where-every-part-carries-it.md):
   an H.264 or HEVC stream with an alternative transfer characteristics message is read with its
   transfer function only where every packet (H.264) or coded video sequence (HEVC) carries the
-  same message; narrowed by ADR 0201
+  same message; narrowed by ADR 0201 and ADR 0395
 - [ADR 0198](adr/0198-an-mpeg-recording-cut-out-of-a-longer-stream-is-analysed-between-its-cuts.md):
   an MPEG-1 or MPEG-2 recording cut out of a longer stream is analysed from its first sequence
   header to its last whole picture, and the report names the packets and pictures left out
@@ -977,7 +977,7 @@ Platform, language and decoding:
 - [ADR 0202](adr/0202-av1-is-decoded-in-strict-mode-and-other-codecs-can-hide-damage.md): AV1 is
   decoded in strict mode, so dav1d finds damage in a tile by the bits after its last symbol, and
   for the other codecs it tried the record says what finds damage in their coded data and how
-  often
+  often; narrowed by ADR 0610
 - [ADR 0203](adr/0203-an-mpeg-1-elementary-stream-shows-each-frame-one-frame-period-after-the-one-before.md):
   each frame of an MPEG-1 elementary stream starts one frame period after the one before, at the
   rate of its sequence header, in place of the times FFmpeg makes up; narrowed by ADR 0213
@@ -1103,7 +1103,7 @@ Platform, language and decoding:
   the picture is stretched to square pixels as FFmpeg's player reads the pixel shape, by
   repeating whole stored columns or rows before the turn; a shape that stretches it more than 4
   times, or that only the header of a PNG, JPEG or GIF states, gets no verdict; narrows ADR 0081;
-  narrowed by ADR 0612
+  narrowed by ADR 0563 and ADR 0612
 - [ADR 0612](adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md): the repeated rows and
   columns are spread so that a flash in every second row, or in any other row up to every eighth, keeps its
   share of the picture, and the pattern check reads the picture with evenly spaced ones; narrows ADR 0436

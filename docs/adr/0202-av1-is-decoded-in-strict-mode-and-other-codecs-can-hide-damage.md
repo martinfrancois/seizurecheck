@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # AV1 is decoded in strict mode, and other codecs can hide damage
 
+Narrowed by [ADR 0610](0610-an-h264-stream-of-which-ffmpeg-drops-a-picture-gets-no-verdict.md): H.264 is decoded
+in strict mode too, there so that FFmpeg holds back enough pictures to put them in order, not to find damage.
+
 ## Context and Problem Statement
 
 [ADR 0080](0080-an-error-in-ffmpegs-log-ends-the-decoding.md) refuses a file when FFmpeg logs an

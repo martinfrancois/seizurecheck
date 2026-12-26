@@ -11,6 +11,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 Narrowed by [ADR 0612](0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md): which columns or
 rows are repeated.
 
+Narrowed by [ADR 0563](0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): in a
+video whose picture size changes, each picture is stretched by its own pixel shape, not by that of the first one.
+
 ## Context and Problem Statement
 
 [ADR 0081](0081-rotation-and-pixel-shape-are-reported-not-applied.md) reports the pixel shape a

@@ -85,7 +85,7 @@ two paths ADR 0291 let pass now fails.
 * WCAG 2.2 takes a flash as opposing changes between neighbouring peaks and valleys of a plot. It
   doesn't say what a reversal does that is too small to be a transition.
 * The NHK/JBA guideline names vivid red and defines neither a share nor a distance
-  ([ADR 0016](0016-nhk-jba-saturated-red-definition.md)).
+  ([ADR 0016](0016-iso-red-flash-definition-for-broadcast-standards.md)).
 
 ### What speaks against it
 

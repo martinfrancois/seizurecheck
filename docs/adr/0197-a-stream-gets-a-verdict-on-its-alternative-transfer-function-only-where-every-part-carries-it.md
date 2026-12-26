@@ -13,6 +13,10 @@ since the decoder runs on one thread, a part of an H.264 stream is a coded video
 HEVC, not a packet, and a message of an unspecified or unknown transfer function counts as a
 transfer function of its own.
 
+Narrowed by [ADR 0395](0395-frame-threaded-decoding-with-single-thread-fallback.md): the decoder can
+have frame threads again. With them it refuses an H.264 stream that carries such a message, and the
+command reads the file again on one thread.
+
 ## Context and Problem Statement
 
 An H.264 or HEVC stream can carry an alternative transfer characteristics message, an SEI

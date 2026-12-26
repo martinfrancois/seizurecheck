@@ -10,7 +10,8 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 Narrowed by [ADR 0200](0200-the-decoder-runs-on-one-thread.md): the decoder runs on one thread,
 on which FFmpeg reads a Theora identification header among the packets, so seizurecheck refuses such
-a header as not read on every computer.
+a header as not read on every computer. Later records let
+some codecs run on several threads again, as the notes on ADR 0200 say. Theora is not one of them.
 
 Narrowed by [ADR 0346](0346-a-png-that-states-a-gamma-ffmpeg-names-no-transfer-function-for-gets-no-verdict.md):
 two PNG pictures describe the colours alike only when their colour chunks also stand on the
