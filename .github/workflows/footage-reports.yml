@@ -1,4 +1,4 @@
-# Throwaway: the shared pattern scan on real footage, for one state.
+# Throwaway: three clips whose download failed on Windows.
 name: Footage reports
 on:
   push:
@@ -7,26 +7,18 @@ permissions:
   contents: read
 jobs:
   scan:
-    name: shared pattern scan on ${{ matrix.os }}
+    name: three clips on ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-26.04, windows-2025]
+        os: [windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 50b3f8de13d8851558399933aba99a2c7c108ba5
-      - name: In the CI container
-        if: runner.os == 'Linux'
-        env:
-          SEIZURECHECK_CONTAINER_ENGINE: docker
-          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
-        run: |
-          mkdir -p "$SEIZURECHECK_FOOTAGE"
-          ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo xtask real-footage --shared-pattern-scan'
+          ref: 4d4df7057e92afe1c89297b30d11065026400ea5
       - name: On Windows
         if: runner.os == 'Windows'
         shell: bash
@@ -37,4 +29,4 @@ jobs:
           export FFMPEG_DIR="$RUNNER_TEMP/ffmpeg"
           rustup toolchain install
           cargo xtask fetch-ffmpeg
-          cargo xtask real-footage --shared-pattern-scan
+          cargo xtask real-footage big-buck-bunny-fade-to-black-1080p30.mp4 lucy-spacecraft-portrait.mp4 simple-animated-clock.webp
