@@ -2033,6 +2033,8 @@ on 2026-12-26 against `8154e494`, in thousand millions:
 | --- | --- | ---: | ---: | ---: |
 | sRGB | flashing | 77.0 | 60.7 | -21.2% |
 | PQ 10 bit | flashing red | 182.7 | 165.3 | -9.5% |
+| sRGB | noise | 385.2 | 380.8 | -1.1% |
+| sRGB | pan | 159.3 | 159.0 | -0.2% |
 
 ### Pictures of the HTML report
 
