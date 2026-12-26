@@ -78,9 +78,16 @@ log() {
 }
 
 # Runs FFmpeg so that the same input gives the same bytes: one thread, no encoder name or
-# creation time in the file.
+# creation time in the file. x264 can write other bytes when it uses other instructions, so every
+# encode names the ones it may use:
+# docs/adr/0627-x264-encodes-the-fixtures-with-the-same-instructions-everywhere.md.
 ff() {
-  ffmpeg -hide_banner -loglevel error -nostdin -y "$@"
+  local arguments=() argument
+  for argument in "$@"; do
+    arguments+=("$argument")
+    if [ "$argument" = libx264 ]; then arguments+=(-x264opts asm=AVX2); fi
+  done
+  ffmpeg -hide_banner -loglevel error -nostdin -y "${arguments[@]}"
 }
 
 # The input options for one raw source. Arguments: pixel format, size, frames per second.
