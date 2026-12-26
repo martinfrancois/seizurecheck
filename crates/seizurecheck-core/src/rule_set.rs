@@ -1417,7 +1417,7 @@ mod critical_difference_tests {
         let units = LUMINANCE_UNITS_PER_CD_M2;
         for numbers in [Numbers::Sdr, Numbers::Hdr] {
             let [itu, nhk] = [ITU_R_BT1702_3, NHK_JBA_2020]
-                .map(|rule_set| rule_set.critical_difference_for(numbers));
+                .map(|rule_set| rule_set.luminance_flash.critical_difference_for(numbers));
             for darker in [0, 1, 159, 160, 161, 199, 1_000, 9_000] {
                 let step = itu.step_from(darker * units);
                 assert_eq!(step, nhk.step_from(darker * units), "{numbers:?} {darker}");

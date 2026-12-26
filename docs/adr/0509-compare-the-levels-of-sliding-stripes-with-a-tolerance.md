@@ -47,10 +47,14 @@ Compression moves an edge by that much. Each level is the mean of up to eight sa
 stripe. Single samples do not work: at CRF 23 the samples inside one stripe differ by up to
 37 cd/m2.
 
-Two levels agree when they differ by less than half the critical difference, so by less than
-10 cd/m2 where the darker one is below 160 cd/m2. The rules count a change from a whole critical
-difference on. If each of two stripes is within half of it, neither can be on the far side of a
-step.
+Two levels agree when they differ by less than half the critical difference, which is less than
+10 cd/m2 in SDR. The rules count a change from a whole critical difference on. If each of two
+stripes is within half of it, neither can be on the far side of a step.
+
+ITU-R, Ofcom and ISO count a change in SDR only where the darker level is below 160 cd/m2. The
+comparison of stripes leaves that limit out, because it asks which stripes belong together and not
+whether a change counts. So all rule sets find the same neighbours. They have to, because NHK/JBA
+follows the detector of ITU-R until the video has a change that only NHK/JBA counts.
 
 The tolerance alone lets small differences add up. Where steady stripes differ by 8 cd/m2 from one
 to the next, a pan shows a path that climbs by 20 cd/m2 in three frames and falls again. The
@@ -59,12 +63,15 @@ stripes away. In a pulse all stripes have left that level. So a step back does n
 of the 15 nearest stripes on a side differs from the current one by the critical difference toward
 the earlier level. Fifteen stripes are half of the 30 frames that 0.5 s has at 60 frames a second,
 for a pan of about one period a frame. The test is left out where both neighbours have exactly the
-same level, because a steady pan can't give a change there.
+same level, as ADR 0455 counts such a pulse. In a pan of about a period a frame the path then has
+no change to show, because the next stripe has the same level.
 
-A pan rarely moves by whole samples. At 22.4 pixels a frame the path moves by two samples in most
-frames and by three in the others. So a track remembers a larger shift until its next step, and one
-is enough for the test. The mark takes a bit of the frame number that no video reaches, so a track
-still costs 8 bytes a pixel.
+A pan rarely moves by whole samples. At 22.2 pixels a frame the path moves by two samples in most
+frames and by three in the others, so a whole way up or down can have moves of two only. One larger
+move marks the track, and the mark stays until the track starts again or its level steps while the
+stripe stays in place. A first version dropped the mark at every step, and pans at 60 frames a
+second failed. The mark takes a bit of the frame number that no video reaches, so a track still
+costs 8 bytes a pixel.
 
 ### Consequences
 
@@ -76,8 +83,10 @@ still costs 8 bytes a pixel.
 * Bad, because stripes below seven samples are still followed only up to a shift of two. The level
   of a narrow stripe changes with where its soft edges fall between the samples.
 * Bad, because neighbours that pulse in opposite phase still do not agree.
-* Neutral, because a steady pan faster than a period and a half a frame can put the earlier level
-  out of the 15 stripes. ADR 0455 counts such a picture as a displayed pulse.
+* Neutral, because a pan over steady stripes in groups of three equal ones can still show a pulse
+  at about three periods a frame. The next stripes have the same level there, and the path skips
+  from group to group. ADR 0455 counts such a picture as a displayed pulse. Stripes narrower than
+  their gaps now count in it too.
 
 ### Confirmation
 

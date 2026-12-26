@@ -68,8 +68,8 @@ apart from the pulse interval (ADR 0509).
 
 #### Scenario: Neighbouring levels differ a little
 
-- **WHEN** the levels of light stripes that slide and pulse differ by up to 8 code values, as after
-  lossy encoding
+- **WHEN** light stripes that slide and pulse differ from the next one by 2 code values in most
+  places and by 7 in a few, about 4 and 13 cd/m2 near white, as after lossy encoding
 - **THEN** each of the four pattern checks MUST fail for a changing pattern
 - **AND** with the same differences and no pulse they pass
 
@@ -78,6 +78,16 @@ apart from the pulse interval (ADR 0509).
 - **WHEN** the stripes move 23 pixels per frame at 15 frames per second and their steady levels
   differ by 5 code values from one to the next, up and down over ten stripes
 - **THEN** the pattern checks MUST pass
+
+#### Scenario: A pan by parts of a pixel over steady stripes that differ little
+
+- **WHEN** the same steady stripes move 42.2 or 37.8 pixels per frame at 60 frames per second
+- **THEN** the pattern checks MUST pass
+
+#### Scenario: Bright stripes have the same neighbours under every rule set
+
+- **WHEN** neighbouring light stripes above 160 cd/m2 differ by about half the critical difference
+- **THEN** NHK/JBA MUST give the same result alone and together with ITU-R
 
 #### Scenario: Seven samples are enough for a stripe
 

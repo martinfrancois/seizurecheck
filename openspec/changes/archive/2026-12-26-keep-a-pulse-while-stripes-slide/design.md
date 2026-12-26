@@ -20,8 +20,13 @@ up to two samples as they are.
 - `next_alike` steps from edge to edge to the next stripe of the same polarity on each side.
 - `compared_level` is the mean of up to eight samples inside a stripe, so the work for a pixel
   doesn't grow with the width.
-- `earlier_level_in_view` runs only when a step back would count and a neighbour's level is not
-  exactly equal. It looks at up to 15 stripes on each side.
+- `step_from` gives the critical difference without the limit on the darker level that some rule
+  sets have, so all rule sets find the same neighbours.
+- A larger shift marks the track unless both neighbours have exactly the same level. The mark
+  outlives a step, because a way up or down in a pan by parts of a pixel can have moves of two
+  samples only. A step in place ends it.
+- `earlier_level_in_view` runs only when a step back on a marked track would count. It looks at up
+  to 15 stripes on each side.
 
 ## Risks / Trade-offs
 

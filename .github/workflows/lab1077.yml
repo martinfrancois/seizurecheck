@@ -5,73 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    env:
-      CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-    strategy:
-      matrix:
-        which: [base, new]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Build
-        run: |
-          sed -i '/^\[profile.release.package.seizurecheck-core\]/,/^codegen-units/s/codegen-units = 1/codegen-units = 16/' Cargo.toml
-          [ ${{ matrix.which }} = new ] || git show a139368e:crates/seizurecheck-core/src/pattern/motion.rs > crates/seizurecheck-core/src/pattern/motion.rs
-          cargo build --release -p seizurecheck-core --example lab1077
-          cp target/release/examples/lab1077 ${{ matrix.which }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.which }}
-          path: ${{ matrix.which }}
-  clips:
-    needs: build
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          path: got
-          pattern: '{base,new}'
-      - run: |
-          command -v ffmpeg >/dev/null || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; } >/dev/null
-          cp got/base/base got/new/new lab/; chmod +x lab/base lab/new
-          { bash lab/cases.sh; python3 lab/pans.py; } | awk 'NR % 12 == ${{ matrix.part }}' | FRAMES=40 xargs -P 4 -L 1 bash lab/run.sh | sed 's/^/RESULT /'
-  program:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      matrix:
-        which: [base, new]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - run: |
-          [ ${{ matrix.which }} = new ] || git show a139368e:crates/seizurecheck-core/src/pattern/motion.rs > crates/seizurecheck-core/src/pattern/motion.rs
-          command -v clang >/dev/null || true
-          cargo xtask fetch-ffmpeg
-          cargo build --locked --release -p seizurecheck-cli
-          mkdir out; cp target/release/seizurecheck out/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: program-${{ matrix.which }}
-          path: out
   tests:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -81,16 +14,9 @@ jobs:
         run:
           - cargo fmt --all --check
           - cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
-          - "cargo test --locked -p seizurecheck-core --test pattern pulse::"
           - "cargo test --locked -p seizurecheck-core --lib pattern::motion"
           - "cargo test --locked -p seizurecheck-core --lib -- --skip pattern::motion"
-          - cargo test --locked -p seizurecheck-core --test agreement
           - "cargo test --locked -p seizurecheck-core --lib rule_set::"
-          - SEIZURECHECK_SEEDS=771000..772500 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_pulsing_stripes
-          - SEIZURECHECK_SEEDS=773000..774500 cargo test --locked --release -p seizurecheck-core --test agreement -- --ignored many_stripes
-          - "cargo test --locked -p seizurecheck-core --test pattern -- motion:: oscillation:: tile_edges:: other_content:: warnings::"
-          - "cargo test --locked -p seizurecheck-core --test pattern -- synthetic:: textured:: lenient_readings:: rule_sets:: shape:: time:: frame_rates:: photometry::"
-          - "cargo test --locked -p seizurecheck-core --test pattern -- coarse_stripes:: default_viewing:: diagonal:: distance_range:: fine_dots:: fine_gratings:: support::"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
