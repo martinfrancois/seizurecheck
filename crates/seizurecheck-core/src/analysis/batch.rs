@@ -4212,7 +4212,7 @@ mod tests {
                 let expected = one_at_a_time(&OFCOM_ANNEX_1, &frames);
                 let (whole, split) = (0..75, [0..33, 33..41, 41..42, 42..75]);
                 for parts in [std::slice::from_ref(&whole), &split] {
-                    let (result, compact) = ofcom_in_batches(&frames, parts);
+                    let (result, compact, _) = in_batches(&OFCOM_ANNEX_1, &frames, parts);
                     assert!(compact, "seed {seed}, width {width}");
                     assert_eq!(result, Some(expected.clone()), "seed {seed}, width {width}");
                 }
