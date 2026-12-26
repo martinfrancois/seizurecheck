@@ -12,7 +12,11 @@ Narrowed by [ADR 0612](0612-repeated-rows-and-columns-keep-the-share-of-single-l
 rows are repeated.
 
 Narrowed by [ADR 0563](0563-pictures-of-another-size-are-enlarged-to-the-largest-picture-of-the-video.md): in a
-video whose picture size changes, each picture is stretched by its own pixel shape, not by that of the first one.
+video whose picture size changes, the size of each picture in square pixels follows from its own pixel shape, not
+from that of the first one.
+
+Narrowed by [ADR 0613](0613-a-video-whose-shape-changes-is-measured-in-frames-of-the-shape-of-the-screen.md): where
+the shape of the picture changes too, some rule sets get it stretched to the shape of the screen.
 
 ## Context and Problem Statement
 
