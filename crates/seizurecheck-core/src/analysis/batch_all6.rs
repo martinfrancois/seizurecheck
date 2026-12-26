@@ -12406,7 +12406,9 @@ pub(super) fn build_changed_and_sc_masks_8_soa(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::analysis::{LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict};
+    use crate::analysis::{
+        LenientOutcome, ParallelAnalyzer, SharedPatternScans, Verdict, WarningKind,
+    };
     use crate::bands::Bands;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
@@ -15558,6 +15560,116 @@ mod tests {
         }
     }
 
+    /// `frames` under every rule set on 4 threads, before the replay.
+    fn in_all6_batches(format: FrameFormat, frames: &[Frame]) -> ParallelAnalyzer {
+        let mut analyzer = ParallelAnalyzer::new(
+            &RULE_SETS,
+            ViewingCondition::Default,
+            format,
+            NonZeroUsize::new(4).expect("4 threads"),
+            true,
+            1 << 22,
+        )
+        .expect("parallel analyzer");
+        analyzer.set_queue_capacity(64);
+        analyzer
+            .feed(|offer| {
+                for (index, frame) in frames.iter().enumerate() {
+                    let next = frames.get(index + 1).map(Frame::timestamp);
+                    offer(frame.clone(), next).expect("frame accepted");
+                }
+            })
+            .expect("feed");
+        analyzer
+    }
+
+    /// Beside a flash that is large in the view, a strip at the right edge of the frame goes over
+    /// the flash limit for a single frame. Its place in a batch changes with each start, and all
+    /// sizes but 320x160 try as many starts in a row as the longest batch has frames. The rectangle
+    /// of the warning reaches the edge as in single frames, so no frame of a batch may lack its own.
+    /// At 19 frames a second and 100 pixels, nothing can look back at an earlier frame of a batch.
+    #[test]
+    fn a_warning_in_all6_batches_holds_the_rectangle_of_every_frame() {
+        for (width, height, rate, hold, step) in [
+            (128_usize, 64_usize, 25, 4_usize, 1),
+            (320, 160, 25, 4, 3),
+            (100, 50, 25, 4, 1),
+            (100, 50, 19, 3, 1),
+        ] {
+            let format = test_format(width, height);
+            let time_base = TimeBase::new(1, rate).expect("a time base");
+            for from in (20..40).step_by(step) {
+                let frames: Vec<Frame> = (0..100_usize)
+                    .map(|idx| {
+                        let block = (8..90).contains(&idx) && (idx / 2) % 2 == 0;
+                        // Its seven changes lie `6 * hold` frames apart. It stays lit after them.
+                        let strip =
+                            idx >= from && ((idx - from) / hold % 2 == 0 || idx >= from + 6 * hold);
+                        make_ycbcr_frame(
+                            format,
+                            i64::try_from(idx).expect("pts fits"),
+                            time_base,
+                            |row, col| {
+                                if row < height / 2
+                                    && ((block && col < width * 3 / 10)
+                                        || (strip && col >= width * 19 / 20))
+                                {
+                                    (235, 128, 128)
+                                } else if row + 2 >= height && col < 4 {
+                                    // Batches start once the video has shown a colour.
+                                    (100, 90, 150)
+                                } else {
+                                    (16, 128, 128)
+                                }
+                            },
+                        )
+                    })
+                    .collect();
+
+                let mut direct = Analyzer::new(&RULE_SETS, ViewingCondition::Default, format)
+                    .expect("direct analyzer");
+                for frame in &frames {
+                    direct.push(frame).expect("direct push");
+                }
+                let expected = direct.finish().expect("direct finish");
+                for id in [
+                    RuleSetId::ItuRBt1702,
+                    RuleSetId::OfcomAnnex1,
+                    RuleSetId::Iso9241_391,
+                    RuleSetId::NhkJba,
+                ] {
+                    let of = expected
+                        .results
+                        .iter()
+                        .find(|result| result.rule_set.id == id)
+                        .expect("a result");
+                    assert!(
+                        of.warnings.iter().any(|warning| {
+                            warning.kind == WarningKind::LargeInView
+                                && warning.bounds.right as usize == width
+                        }),
+                        "{id:?} at {width}x{height} at {rate} from {from}: {:?}",
+                        of.warnings
+                    );
+                }
+
+                let mut batches = in_all6_batches(format, &frames);
+                assert!(batches.primary_mut().max_committed_all6_batch > 1);
+                for (first, last) in batches.replay_stretches(None) {
+                    for position in first..=last {
+                        let index = usize::try_from(position).expect("small position");
+                        batches.replay(position, &frames[index]);
+                    }
+                }
+                let got = batches
+                    .finish(None)
+                    .expect("batches finish")
+                    .expect("batches resolved");
+                assert_eq!(got, expected, "{width}x{height} at {rate} from {from}");
+            }
+        }
+    }
+
     /// A flash that breaks no area limit and is only large in the view draws a warning with its
     /// pixels and the rectangle around them. Nothing else of the frame is worked out for it.
     #[test]
@@ -15587,24 +15699,7 @@ mod tests {
                     )
                 })
                 .collect();
-            let mut analyzer = ParallelAnalyzer::new(
-                &RULE_SETS,
-                ViewingCondition::Default,
-                format,
-                NonZeroUsize::new(4).expect("4 threads"),
-                true,
-                1 << 22,
-            )
-            .expect("parallel analyzer");
-            analyzer.set_queue_capacity(64);
-            analyzer
-                .feed(|offer| {
-                    for (index, frame) in frames.iter().enumerate() {
-                        let next = frames.get(index + 1).map(Frame::timestamp);
-                        offer(frame.clone(), next).expect("frame accepted");
-                    }
-                })
-                .expect("feed");
+            let mut analyzer = in_all6_batches(format, &frames);
             let primary = analyzer.primary_mut();
             assert!(primary.max_committed_all6_batch > 1);
             let asked = primary.whole_snapshots_asked_for;
