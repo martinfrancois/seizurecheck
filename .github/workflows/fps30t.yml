@@ -2,11 +2,11 @@
 name: Frames 30 tests
 on:
   push:
-    branches: [tmp/fps30-t4]
+    branches: [tmp/fps30-lint]
 permissions:
   contents: read
 concurrency:
-  group: fps30-t4
+  group: fps30-lint
   cancel-in-progress: true
 jobs:
   test:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        w: [lint, without, lib-batch, lib-all6, lib-analysis, lib-flash, lib-rest, agreement, flash]
+        w: [lint]
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:

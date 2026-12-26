@@ -4037,7 +4037,7 @@ mod tests {
     }
 
     /// Small flashes in grey and in colours at 24 to 30 frames a second, where a counting window has
-    /// up to 31 frames, give the result of single frames.
+    /// up to 30 frames, give the result of single frames.
     #[test]
     fn small_flashes_at_random_give_the_result_of_single_frames_at_each_length_of_the_window() {
         for seed in 1..25_usize {

@@ -2068,7 +2068,7 @@ What takes longer there is [issue 1030](https://github.com/martinfrancois/seizur
 ### Video at 30 frames per second
 
 Frames are analysed in groups, and until now only while the counting window of one second had at most 26
-frames. At 30 frames per second it has 31, so from the second second of a video on each frame was analysed
+frames. At 30 frames per second it has 30, so from the second second of a video on each frame was analysed
 alone. That was so at the pinned baseline 6643b6bf too, but since then the analysis of a frame alone had
 become slower ([issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019)).
 

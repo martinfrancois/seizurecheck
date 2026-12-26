@@ -13042,7 +13042,7 @@ mod tests {
         }
     }
 
-    /// The counting window has 31 to 41 frames, which only bit slices hold.
+    /// The counting window has more than 26 frames, which only bit slices hold.
     #[test]
     fn each_rule_set_gets_its_own_result_on_random_clips_with_a_window_over_26_frames() {
         let mut longest = 0;
@@ -13086,7 +13086,7 @@ mod tests {
         let rule_sets: Vec<RuleSet> = RULE_SETS
             .iter()
             .filter(|rule_set| rule_set.id != RuleSetId::Iso9241_391)
-            .cloned()
+            .copied()
             .collect();
         let whole = 0..frames.len();
         let (batched, _) =

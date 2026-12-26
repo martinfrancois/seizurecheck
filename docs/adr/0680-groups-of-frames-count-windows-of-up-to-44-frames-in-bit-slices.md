@@ -14,7 +14,7 @@ seizurecheck analyses frames in groups, which saves loading the same part of the
 processor's cache again for each frame
 ([ADR 0401](0401-all-six-band-persistent-batching-and-bit-sliced-counters.md)). A group was only
 formed while the counting window of one second had at most 26 frames, because the packed runs hold
-the starts of 26 frames in one word. At 30 frames per second the window has 31 frames, so from the
+the starts of 26 frames in one word. At 30 frames per second the window has 30 frames, so from the
 second second of the video on every frame was analysed alone.
 [Issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019) found that such a video
 takes up to a quarter more processor time per picture than before, and asks whether groups can hold
@@ -109,7 +109,7 @@ work for every width.
 
 * Good, because upright phone video would be analysed in groups too.
 * Neutral, because the 2 bytes per pixel that hold the spilled starts already reach 38 frames back
-  where they are complete, so a window of 31 frames might need no more memory.
+  where they are complete, so a window of 30 frames might need no more memory.
 * Bad, because every count of the packed runs would have to read the second word, also at 24 and 25
   frames per second. Nobody has measured what that costs.
 
