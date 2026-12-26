@@ -75,7 +75,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/footage" && cd "$RUNNER_TEMP"
           curl -sS --fail -o tos.zip https://download.blender.org/demo/movies/ToS/tears_of_steel_1080p.mov.zip
           unzip -q tos.zip && rm tos.zip
-          ffmpeg -nostdin -v error -ss 25.000000 -i tears_of_steel_1080p.mov -t 8.000000 -map 0:v:0 -c copy -copypriorss 0 -map_metadata -1 -map_chapters -1 -fflags +bitexact footage/bridge-1080.mov
+          ffmpeg -nostdin -v error -ss 580.000000 -i tears_of_steel_1080p.mov -t 8.000000 -map 0:v:0 -c copy -copypriorss 0 -map_metadata -1 -map_chapters -1 -fflags +bitexact footage/bridge-1080.mov
           rm tears_of_steel_1080p.mov
           sha256sum footage/bridge-1080.mov; ls -l footage; free -m; nproc
 
