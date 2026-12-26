@@ -1032,9 +1032,10 @@ impl CountedFrame<'_> {
         );
         let runs = runs_over(self.stage.transition_limit);
         let window_from = self.counted.arrival.window_from;
-        // Where 9 frames last as long as the time between leading edges, a
-        // counting window of at most 26 frames holds no 4 runs of a direction
-        // that far apart, so weighing them in frames changes no count.
+        // Where 9 frames last as long as the time between leading edges, 4 runs
+        // of a direction that far apart take 3 times 334 ms or more. The
+        // counting window is shorter, so weighing them in frames changes no
+        // count.
         let area = if self.stage.counter.is_packed()
             && self.clock.frames_last(window_from, PACING_FRAMES, apart)
         {
