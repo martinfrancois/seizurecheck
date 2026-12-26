@@ -1,11 +1,21 @@
-# Experiment: the Linux program for timed runs. Never merged.
+# Experiment: tests and the Linux program for timed runs. Never merged.
 name: Film program
 on:
   push:
-    branches: [exp/film-100-view]
+    branches: [exp/tier-lookups]
 permissions:
   contents: read
 jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/run bash -c 'set -o pipefail; cargo xtask fetch-ffmpeg 2>&1 | tail -1; cargo test --locked -p seizurecheck-core --lib 2>&1 | grep -v " ok$" | tail -60 && cargo fmt --check && cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings'
   program:
     runs-on: ubuntu-26.04
     timeout-minutes: 60
