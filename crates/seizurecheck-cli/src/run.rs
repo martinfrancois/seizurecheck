@@ -1149,11 +1149,13 @@ fn check_using(
         );
     };
     memory::reclaim_heap();
-    // Every later reading of a video whose colours or picture sizes change says so, and so never seeks past the
-    // headers of a part. The replay above may do so: it compares each frame with the one analysed before.
+    // Every later reading of a video whose colours, picture sizes or crop change says so, and so never seeks past
+    // the headers of a part. The replay above may do so: it compares each frame with the one analysed before.
     let options = Options {
         colours: colours.as_ref().map(|_| analysis.format.colour),
-        sizes_change: notes.enlarged_frames.is_some() || notes.pixels_made_square.is_some(),
+        sizes_change: notes.enlarged_frames.is_some()
+            || notes.pixels_made_square.is_some()
+            || notes.crop_changes,
         ..options.clone()
     };
     if let Some(parts) = &colours {
