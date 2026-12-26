@@ -1540,6 +1540,7 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         bands: local_bands,
         prescan: scratch,
         skip_scratch,
+        trimmed_at: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -1771,7 +1772,11 @@ mod tests {
     fn large_buffers(pool: &AsyncPatternBounds) -> usize {
         let work = pool.shared.work.lock().expect("no worker panicked");
         let large = |worker: &&super::WorkerScratch| worker.prescan.dot_rows.capacity() > 65_536;
-        work.idle.iter().chain(&work.burst_idle).filter(large).count()
+        work.idle
+            .iter()
+            .chain(&work.burst_idle)
+            .filter(large)
+            .count()
     }
 
     #[test]
