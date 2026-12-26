@@ -1,0 +1,161 @@
+diff -ru a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 10:03:08.000000000 +0100
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs	2026-12-26 11:34:20.641715326 +0100
+@@ -11679,6 +11679,7 @@
+         Vec::new()
+     };
+     let mut band_cells: [Vec<Option<BandCells>>; 7] = core::array::from_fn(|_| Vec::new());
++    let mut zz_words: [[u64; 2]; 7] = [[0; 2]; 7];
+     let mut cell_totals: [[u64; 2]; 7] = [[0; 2]; 7];
+     let mut tall_band_matched = Vec::new();
+     let mut joint_band_matched = Vec::new();
+@@ -11793,7 +11794,7 @@
+                 }
+                 tall_band_matched[band_idx] = false;
+                 if let Some(bc) = f_out.cells[tall_di].take() {
+-                    cell_totals[tall_di][0] += bc.rising;
++                    cell_totals[tall_di][0] += bc.rising; zz_words[tall_di][0] += bc.words[0]; zz_words[tall_di][1] += bc.words[1];
+                     cell_totals[tall_di][1] += bc.falling;
+                     band_cells[tall_di][band_idx] = Some(bc);
+                 }
+@@ -11811,7 +11812,7 @@
+                 joint_band_matched[band_idx] = false;
+                 for di in [jcut_di, jall_di] {
+                     if let Some(bc) = f_out.cells[di].take() {
+-                        cell_totals[di][0] += bc.rising;
++                        cell_totals[di][0] += bc.rising; zz_words[di][0] += bc.words[0]; zz_words[di][1] += bc.words[1];
+                         cell_totals[di][1] += bc.falling;
+                         band_cells[di][band_idx] = Some(bc);
+                     }
+@@ -11835,7 +11836,7 @@
+                     if band_cells[di].is_empty() {
+                         band_cells[di].resize_with(num_bands, || None);
+                     }
+-                    cell_totals[di][0] += bc.rising;
++                    cell_totals[di][0] += bc.rising; zz_words[di][0] += bc.words[0]; zz_words[di][1] += bc.words[1];
+                     cell_totals[di][1] += bc.falling;
+                     band_cells[di][band_idx] = Some(bc);
+                 }
+@@ -11945,6 +11946,7 @@
+                     return rf.moving[same].clone();
+                 }
+                 let [r_tot, f_tot] = cell_totals[target_di];
++                crate::flash::moving_count::zz_bound(target_di, [r_tot, f_tot], zz_words[target_di], finder);
+                 if !finder.can_break(r_tot) && !finder.can_break(f_tot) {
+                     return Vec::new();
+                 }
+diff -ru a/crates/seizurecheck-core/src/flash/moving_count.rs b/crates/seizurecheck-core/src/flash/moving_count.rs
+--- a/crates/seizurecheck-core/src/flash/moving_count.rs	2026-12-26 10:03:08.000000000 +0100
++++ b/crates/seizurecheck-core/src/flash/moving_count.rs	2026-12-26 11:34:20.636995535 +0100
+@@ -68,6 +68,7 @@
+     pub(crate) cells: CellCounts,
+     pub(crate) rising: u64,
+     pub(crate) falling: u64,
++    pub(crate) words: [u64; 2],
+ }
+ 
+ impl BandCells {
+@@ -76,6 +77,7 @@
+             cells: CellCounts::empty(width, rows, side),
+             rising: 0,
+             falling: 0,
++            words: [0; 2],
+         }
+     }
+ 
+@@ -104,6 +106,7 @@
+                 let cell_off = cell_row * self.cells.columns + w_col * 8;
+                 let rw = rising[blk];
+                 if rw != 0 {
++                    self.words[0] += 1;
+                     let bytes = ones_of_each_byte(rw);
+                     self.rising += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                     let dst: &mut [u8; 8] = (&mut self.cells.rising[cell_off..cell_off + 8])
+@@ -113,6 +116,7 @@
+                 }
+                 let fw = falling[blk];
+                 if fw != 0 {
++                    self.words[1] += 1;
+                     let bytes = ones_of_each_byte(fw);
+                     self.falling += bytes.wrapping_mul(0x0101_0101_0101_0101) >> 56;
+                     let dst: &mut [u8; 8] = (&mut self.cells.falling[cell_off..cell_off + 8])
+@@ -785,8 +789,11 @@
+     pub(crate) fn find(self, cells: &CellCounts) -> Vec<Part> {
+         let mut found = Vec::new();
+         let (rising, falling) = (&cells.rising, &cells.falling);
+-        self.find_one_way(Direction::Rising, rising, falling, &mut found);
+-        self.find_one_way(Direction::Falling, falling, rising, &mut found);
++        for (way, own, other) in [(Direction::Rising, rising, falling), (Direction::Falling, falling, rising)] {
++            let before = found.len();
++            self.find_one_way(way, own, other, &mut found);
++            self.zz_count(own, other, found.len() > before);
++        }
+         found
+     }
+ 
+@@ -834,6 +841,45 @@
+         }
+     }
+ 
++    fn zz_count(self, own: &[u8], other: &[u8], parts: bool) {
++        use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++        static N: [[AtomicU64; 8]; 2] = [const { [const { AtomicU64::new(0) }; 8] }; 2];
++        let n = &N[usize::from(self.rule.window.is_some())];
++        let columns = self.columns();
++        let pixels = pixels_of(own);
++        let total = self.can_break(pixels);
++        // The rows a window touches, in bands of 16 rows, and the columns in words of 64 pixels.
++        let window = self.rule.window.unwrap_or((self.width, self.height));
++        let rows: Vec<u64> = own.chunks(columns * 2).map(pixels_of).collect();
++        let mut words = vec![0_u64; columns.div_ceil(8)];
++        let mut grid = Vec::new();
++        for band in own.chunks(columns * 2) {
++            let mut line = vec![0_u64; columns.div_ceil(8)];
++            for row in band.chunks(columns) {
++                for (column, &count) in row.iter().enumerate() { line[column / 8] += u64::from(count); }
++            }
++            for (sum, &more) in words.iter_mut().zip(&line) { *sum += more; }
++            grid.push(line);
++        }
++        let tall = (window.1.div_ceil(16) + 1).min(rows.len());
++        let wide = (window.0.div_ceil(64) + 1).min(words.len());
++        let most = |v: &[u64], by: usize| v.windows(by).map(|w| w.iter().sum::<u64>()).max().unwrap_or(0);
++        let strip = self.can_break(most(&rows, tall));
++        let column = self.can_break(most(&words, wide));
++        let mut boxes = 0;
++        for from in 0..=grid.len() - tall {
++            let sums: Vec<u64> = (0..words.len()).map(|c| grid[from..from + tall].iter().map(|l| l[c]).sum()).collect();
++            boxes = boxes.max(most(&sums, wide));
++        }
++        let flat = pixels_of(other) * 2 <= pixels;
++        for (i, seen) in [true, total, total && strip, total && strip && column, total && self.can_break(boxes), parts, total && flat, parts && flat].into_iter().enumerate() {
++            if seen { n[i].fetch_add(1, Relaxed); }
++        }
++        if n[0].load(Relaxed) % 500 == 0 {
++            eprintln!("ZZ window {} [ways, total, strip, strip+column, box, parts, one way only, parts of those] {:?}", self.rule.window.is_some(), n.iter().map(|v| v.load(Relaxed)).collect::<Vec<_>>());
++        }
++    }
++
+     /// The area of the `pixels` of `patch`, when it breaks the area limit.
+     fn area(self, patch: &Patch, pixels: u64) -> Option<MovingArea> {
+         let [left, top] = patch.corner;
+@@ -2364,3 +2410,19 @@
+         assert_eq!(found[0].1, Reach { around, side: 8 });
+     }
+ }
++
++/// [stage][asked, total passes, 64 a word passes, same without the total, words, pixels]
++pub(crate) fn zz_bound(di: usize, pixels: [u64; 2], words: [u64; 2], finder: Finder) {
++    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++    static N: [[AtomicU64; 6]; 14] = [const { [const { AtomicU64::new(0) }; 6] }; 14];
++    let at = di + 7 * usize::from(finder.rule.window.is_some());
++    let n = &N[at];
++    let total = finder.can_break(pixels[0]) || finder.can_break(pixels[1]);
++    let bound = finder.can_break(words[0] * 64) || finder.can_break(words[1] * 64);
++    for (i, add) in [1, u64::from(total), u64::from(bound), u64::from(bound && !total), words[0] + words[1], pixels[0] + pixels[1]].into_iter().enumerate() {
++        n[i].fetch_add(add, Relaxed);
++    }
++    if n[0].load(Relaxed) % 50 == 0 {
++        eprintln!("ZZ stage{at} bound [asked, total, words bound, bound only, words, pixels] {:?}", n.iter().map(|v| v.load(Relaxed)).collect::<Vec<_>>());
++    }
++}
