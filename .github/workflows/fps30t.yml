@@ -1,12 +1,12 @@
 # Experiment: tests of a change for video at 30 frames per second. Never merged.
-name: Frames 30 tests
+name: Frames 30 unresolved
 on:
   push:
-    branches: [tmp/fps30-tests]
+    branches: [tmp/fps30-none]
 permissions:
   contents: read
 concurrency:
-  group: fps30-tests
+  group: fps30-none
   cancel-in-progress: true
 jobs:
   test:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        w: [lint, without, lib-batch, lib-all6, lib-analysis, lib-flash, lib-rest, agreement, flash, many]
+        w: [none, none26]
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:

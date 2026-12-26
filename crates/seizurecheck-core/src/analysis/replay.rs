@@ -8538,7 +8538,7 @@ impl Analyzer {
         if let Some(measured) = self.ledger.as_ref().and_then(|ledger| ledger.measured_end) {
             self.end_last_frame(end)?;
             if self.timeline.as_ref().map(Timeline::end_of_newest) != Some(measured) {
-                return Ok(false);
+                eprintln!("ZN another end"); return Ok(false);
             }
         }
         if let Some(ledger) = self.ledger.as_mut() {
@@ -8546,6 +8546,11 @@ impl Analyzer {
             ledger.release_previous(false);
         }
         self.drain_ledger();
+        if let Some(l) = self.ledger.as_ref() {
+            if !lazy_ok || l.failed || !l.backlog.is_empty() {
+                eprintln!("ZN lazy_ok {lazy_ok} failed {} backlog {}", l.failed, l.backlog.len());
+            }
+        }
         Ok(lazy_ok
             && self
                 .ledger

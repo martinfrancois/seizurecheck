@@ -12735,7 +12735,10 @@ mod tests {
                 parallel.replay(pos, &frames[usize::try_from(pos).expect("pos")]);
             }
         }
-        let analysis = parallel.finish(None).expect("finish").expect("resolved");
+        let was = parallel.resolved();
+        let Some(analysis) = parallel.finish(None).expect("finish") else {
+            panic!("unresolved, before {was}");
+        };
         (analysis, longest)
     }
 
@@ -13042,6 +13045,25 @@ mod tests {
             }
         }
         assert!(longest > 1, "{longest} frames in the longest batch");
+    }
+
+    #[test]
+    fn zz_none() {
+        std::thread::scope(|scope| {
+            for rate in [24, 25, 30, 33, 40, 47, 50, 60] {
+                scope.spawn(move || {
+                    for seed in 1..=60 {
+                        let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
+                        for (what, ranges) in [("own", ranges), ("whole", vec![0..frames.len()]), ("40", vec![0..40, 40..frames.len()])] {
+                            if let Err(e) = std::panic::catch_unwind(|| run_in_ranges(format, &frames, &ranges)) {
+                                let e = e.downcast_ref::<String>().cloned().unwrap_or_default();
+                                eprintln!("ZN rate {rate} seed {seed} {what} {ranges:?}: {e} | {clip}");
+                            }
+                        }
+                    }
+                });
+            }
+        });
     }
 
     #[test]
