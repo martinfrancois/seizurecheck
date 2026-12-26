@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::counting::Arrival;
 use super::oldest_frame_compared;
 use super::pattern_async::PreScanJob;
-use super::red_cohorts::{CohortAdmission, SparseRedEvent};
+use super::red_cohorts::{CohortAdmission, Part, SparseRedEvent, add_differences, pixel_number};
 use super::rule_state::runs_over;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed, detection_for};
 use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_pixels};
@@ -26,7 +26,7 @@ use crate::flash::detection::{
 use crate::flash::map::{BandRuns, Grid, MapFrame, Started};
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
-use crate::flash::red::{self, Excursion, RedPlanes, RedShares};
+use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
 use crate::frame::{Frame, Timestamp};
 use crate::photometry::{LUMINANCE_UNITS_PER_CD_M2, RedTest};
 use crate::rule_set::{COUNTING_WINDOW, CriticalDifference, LuminanceTransition};
@@ -249,28 +249,36 @@ impl BandFrameEnd<'_> {
     /// ones one by one on every frame but the last, whose state stays for the next batch.
     fn red_changes(
         &self,
-        first_row: usize,
-        is_last: bool,
+        [first_row, f]: [usize; 2],
         transitions: &BandFrameTransitions<'_>,
         reds: &[(&mut [Option<Direction>], BatchRedSlice<'_>)],
     ) -> (Vec<[usize; 2]>, Vec<Vec<SparseRedEvent>>) {
+        let number = self.plan.frames[f].number;
+        let is_last = f + 1 == self.plan.frames.len();
         let num_reds = transitions.reds.len();
         let mut red_counts = vec![[0_usize; 2]; num_reds];
         let mut sparse_red = vec![Vec::new(); num_reds];
         for (ri, &red) in transitions.reds.iter().enumerate() {
-            let Some(red) = red else { continue };
+            let first = first_row * self.width;
+            let Some(red) = red else {
+                if !is_last && let BatchRedSlice::RedShare8 { unbroken, .. } = &reds[ri].1 {
+                    let differences = unbroken.differences(number);
+                    add_differences(&mut sparse_red[ri], first, differences);
+                }
+                continue;
+            };
             if self.plan.red_needs_count[ri] {
                 red_counts[ri] = red.count();
             }
             if !is_last && self.red_is_gradual[ri] {
-                let first = first_row * self.width;
                 let events = &mut sparse_red[ri];
                 let mut event = |pixel, direction, origin_frame, continuous_from| {
                     events.push(SparseRedEvent {
-                        pixel: first + pixel,
+                        pixel: pixel_number(first + pixel),
                         direction,
                         origin_frame,
                         continuous_from,
+                        part: Part::Broken,
                     });
                 };
                 match &reds[ri].1 {
@@ -278,10 +286,16 @@ impl BandFrameEnd<'_> {
                         let leg = &legs[i];
                         event(i, direction, leg.origin_frame(), leg.continuous_from());
                     }),
-                    BatchRedSlice::RedShare8 { origins, cold, .. } => {
+                    BatchRedSlice::RedShare8 {
+                        origins,
+                        cold,
+                        unbroken,
+                        ..
+                    } => {
                         red.for_each(|i, direction| {
                             event(i, direction, origins[i], cold[i].continuous_from);
                         });
+                        add_differences(events, first, unbroken.differences(number));
                     }
                     BatchRedSlice::Sampled | BatchRedSlice::Deferred => {}
                 }
@@ -302,7 +316,6 @@ impl BandFrameEnd<'_> {
         state: BandFrameState<'_, '_>,
     ) -> BatchBandFrameOut {
         let fp = &self.plan.frames[f];
-        let is_last = f + 1 == self.plan.frames.len();
         let first_row = band * BAND_ROWS;
         let rows = BAND_ROWS.min(self.height - first_row);
         let (min_lum, max_lum) = blocks
@@ -318,7 +331,7 @@ impl BandFrameEnd<'_> {
             near_newest,
             dep_scratch,
         } = state;
-        let (red_counts, sparse_red) = self.red_changes(first_row, is_last, transitions, reds);
+        let (red_counts, sparse_red) = self.red_changes([first_row, f], transitions, reds);
 
         // Record into L2-hot BandRings and compute near_area when active on intermediate frames.
         let rec_plan = BandRecordPlan::for_packed(fp.number, fp.window_from, fp.hist_span);
@@ -350,7 +363,7 @@ impl BandFrameEnd<'_> {
             {
                 near_newest[ci] = near_newest[ci].max(recorded.newest_at(near));
             }
-            if !is_last
+            if f + 1 < self.plan.frames.len()
                 && self.plan.need_near_area[ci][f]
                 && let Some(near) = self.plan.near_place
                 && near_newest[ci] >= fp.window_from
@@ -402,6 +415,7 @@ enum BatchRedSlice<'a> {
         origins: &'a mut [FrameNumber],
         cold: &'a mut [red::ColdShare8],
         min_ratio: &'a mut [u16],
+        unbroken: &'a mut red::Unbroken,
     },
     Deferred,
 }
@@ -1047,6 +1061,7 @@ impl Analyzer {
                 origins: core::slice::ChunksMut<'a, FrameNumber>,
                 cold: core::slice::ChunksMut<'a, red::ColdShare8>,
                 min_ratio: core::slice::ChunksMut<'a, u16>,
+                unbroken: core::slice::IterMut<'a, red::Unbroken>,
             },
             Deferred,
         }
@@ -1296,7 +1311,9 @@ impl Analyzer {
                         legs: self.bands.of_mut(legs),
                         active: r.single_channel_active.iter_mut(),
                     },
-                    Some(GradualRed::RedShare { states, .. }) => match states {
+                    Some(GradualRed::RedShare {
+                        states, unbroken, ..
+                    }) => match states {
                         red::ShareStates::EightOwn {
                             hot,
                             origins,
@@ -1306,11 +1323,13 @@ impl Analyzer {
                             ..
                         } => {
                             block_max_ratio.fill(red::SHARE_BMR_UNINIT);
+                            unbroken.resize_with(num_bands, red::Unbroken::default);
                             BatchRedIter::RedShare8 {
                                 hot: self.bands.of_mut(hot),
                                 origins: self.bands.of_mut(origins),
                                 cold: self.bands.of_mut(cold),
                                 min_ratio: self.bands.of_mut(min_ratio),
+                                unbroken: unbroken.iter_mut(),
                             }
                         }
                         _ => unreachable!(),
@@ -1373,7 +1392,9 @@ impl Analyzer {
                         origins,
                         cold,
                         min_ratio,
+                        unbroken,
                     } => BatchRedSlice::RedShare8 {
+                        unbroken: unbroken.next().expect("band exists"),
                         hot: hot.next().expect("band exists"),
                         origins: origins.next().expect("band exists"),
                         cold: cold.next().expect("band exists"),
@@ -2384,6 +2405,7 @@ impl Analyzer {
                                     origins,
                                     cold,
                                     min_ratio,
+                                    unbroken,
                                 } => {
                                     if clear_r {
                                         tr.fill(None);
@@ -2405,6 +2427,23 @@ impl Analyzer {
                                         red_distances_ref[ri],
                                         Some(s_masks),
                                         tr,
+                                        unbroken.restarts_from(off),
+                                    );
+                                    unbroken.advance_planes(
+                                        UnbrokenFrame {
+                                            number,
+                                            window_from: fp.window_from,
+                                            shares: RedShares {
+                                                photometer,
+                                                test: RedTest::Own,
+                                            },
+                                            distance: red_distances_ref[ri],
+                                        },
+                                        off..off + slen,
+                                        s_prev_code,
+                                        now_planes,
+                                        |i| Broken::of_8(hot[i], origins[i], cold[i]),
+                                        |i| tr[i - off],
                                     );
                                     red::Detected {
                                         any,
@@ -2644,7 +2683,8 @@ impl Analyzer {
                 (0..num_counts).map(|_| Vec::new()).collect();
             let mut near_totals = vec![FlashArea::default(); num_counts];
             let mut near_present = vec![false; num_counts];
-            let mut sparse_reds: Vec<Vec<SparseRedEvent>> =
+            // One list per band, because each ends with what the unbroken reading changes in it.
+            let mut sparse_reds: Vec<Vec<Vec<SparseRedEvent>>> =
                 (0..num_reds).map(|_| Vec::new()).collect();
 
             let mut in_cells = [Vec::with_capacity(num_bands), Vec::with_capacity(num_bands)];
@@ -2703,7 +2743,7 @@ impl Analyzer {
                     red_total_counts[ri][0] += bo.red_counts[ri][0];
                     red_total_counts[ri][1] += bo.red_counts[ri][1];
                     if !bo.sparse_red[ri].is_empty() {
-                        sparse_reds[ri].append(&mut bo.sparse_red[ri]);
+                        sparse_reds[ri].push(std::mem::take(&mut bo.sparse_red[ri]));
                     }
                 }
                 for (ci, rec_opt) in bo.count_recorded.into_iter().enumerate() {
@@ -2898,8 +2938,9 @@ impl Analyzer {
                         cohort.area = None;
                         continue;
                     }
-                    cohort.advance_sparse(
+                    cohort.advance_sparse_bands(
                         &sparse_reds[ri],
+                        sparse_reds[ri].iter().map(Vec::len).sum(),
                         pixels,
                         number,
                         arrival,
@@ -3039,7 +3080,7 @@ mod tests {
     use crate::analysis::{Analysis, ParallelAnalyzer, RedTransition};
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
     use crate::frame::{BitDepth, ChromaSubsampling, FieldOrder, FrameFormat, Pixels, TimeBase};
-    use crate::rule_set::{OFCOM_ANNEX_1, RULE_SETS};
+    use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, RULE_SETS, RuleSet};
     use crate::viewing_condition::ViewingCondition;
 
     fn make_yuv8_frame(
@@ -3050,6 +3091,17 @@ mod tests {
         top_yuv: [u8; 3],
         bot_yuv: [u8; 3],
     ) -> Frame {
+        let top = height.min(16);
+        make_yuv8_stripes(width, pts, fps, &[(top, top_yuv), (height - top, bot_yuv)])
+    }
+
+    /// A frame of stripes from the top to the bottom, each with its even number of rows.
+    fn make_yuv8_stripes(width: u32, pts: i64, fps: u32, stripes: &[(u32, [u8; 3])]) -> Frame {
+        let height = stripes.iter().map(|&(rows, _)| rows).sum();
+        let colours: Vec<_> = stripes
+            .iter()
+            .flat_map(|&(rows, colour)| core::iter::repeat_n(colour, rows as usize))
+            .collect();
         let w = width as usize;
         let h = height as usize;
         let cw = w.div_ceil(2);
@@ -3057,8 +3109,7 @@ mod tests {
         let mut y = vec![0_u8; w * h];
         let mut cb = vec![0_u8; cw * ch];
         let mut cr = vec![0_u8; cw * ch];
-        for row in 0..h {
-            let [yv, cbv, crv] = if row < 16 { top_yuv } else { bot_yuv };
+        for (row, &[yv, cbv, crv]) in colours.iter().enumerate() {
             y[row * w..(row + 1) * w].fill(yv);
             let cr_row = row / 2;
             cb[cr_row * cw..(cr_row + 1) * cw].fill(cbv);
@@ -3673,34 +3724,39 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
-    /// Ofcom's result for `frames`, one frame at a time.
-    fn ofcom_one_at_a_time(frames: &[Frame]) -> Analysis {
+    /// One rule set's result for `frames`, one frame at a time.
+    fn one_at_a_time(rule_set: &RuleSet, frames: &[Frame]) -> Analysis {
         let format = *frames[0].format();
-        let mut analyzer = Analyzer::new(&[OFCOM_ANNEX_1], ViewingCondition::Default, format)
-            .expect("content Ofcom measures")
-            .map_flashes();
+        let mut analyzer = Analyzer::new(
+            core::slice::from_ref(rule_set),
+            ViewingCondition::Default,
+            format,
+        )
+        .expect("content the rule set measures")
+        .map_flashes();
         for frame in frames {
             analyzer.push(frame).expect("frames in order");
         }
         analyzer.finish().expect("frames")
     }
 
-    /// Ofcom's result for `frames` in batches, which arrive in `ranges`, and whether a batch took
-    /// the loop on compact bits. There is no result when the frames have to be analysed again one
-    /// at a time.
-    fn ofcom_in_batches(
+    /// One rule set's result for `frames` in batches, which arrive in `ranges`, whether a batch
+    /// took the loop on compact bits, and the frames of the longest batch. There is no result when
+    /// the frames have to be analysed again one at a time.
+    fn in_batches(
+        rule_set: &RuleSet,
         frames: &[Frame],
         ranges: &[std::ops::Range<usize>],
-    ) -> (Option<Analysis>, bool) {
+    ) -> (Option<Analysis>, bool, usize) {
         let mut analyzer = ParallelAnalyzer::new(
-            &[OFCOM_ANNEX_1],
+            core::slice::from_ref(rule_set),
             ViewingCondition::Default,
             *frames[0].format(),
             NonZeroUsize::new(4).expect("4 threads"),
             true,
             1 << 22,
         )
-        .expect("content Ofcom measures")
+        .expect("content the rule set measures")
         .map_flashes();
         analyzer.set_queue_capacity(64);
         for range in ranges {
@@ -3714,12 +3770,13 @@ mod tests {
                 .expect("a feed");
         }
         let compact = analyzer.primary_mut().used_soa_bits_band_batch;
+        let longest = analyzer.primary_mut().max_committed_band_batch;
         for (first, last) in analyzer.replay_stretches(None) {
             for position in first..=last {
                 analyzer.replay(position, &frames[usize::try_from(position).unwrap()]);
             }
         }
-        (analyzer.finish(None).expect("frames"), compact)
+        (analyzer.finish(None).expect("frames"), compact, longest)
     }
 
     #[test]
@@ -3734,7 +3791,8 @@ mod tests {
                 make_yuv8_frame(128, 32, i, 25, GREY, bottom)
             })
             .collect();
-        let (result, compact) = ofcom_in_batches(&frames, std::slice::from_ref(&(0..40)));
+        let (result, compact, _) =
+            in_batches(&OFCOM_ANNEX_1, &frames, std::slice::from_ref(&(0..40)));
         assert!(compact);
         let result = result.expect("a result");
         let failures = &result.results[0].failures;
@@ -3747,7 +3805,46 @@ mod tests {
             "{:?}",
             failures[0].red_transition
         );
-        assert_eq!(result, ofcom_one_at_a_time(&frames));
+        assert_eq!(result, one_at_a_time(&OFCOM_ANNEX_1, &frames));
+    }
+
+    /// Two colours flash red in 11 of 40 bands, over the limit of a quarter, with seven
+    /// transitions. Four of the other bands go through four colours in the same frames, so in the
+    /// frames of the yellow only the unbroken reading has a transition there. These bands lie
+    /// between and below the others, and a batch that mixes up the lists of its bands loses
+    /// transitions of the bands with two colours in both readings.
+    #[test]
+    fn a_batch_keeps_the_red_changes_between_bands_the_unbroken_reading_changes() {
+        const RED: [u8; 3] = [63, 102, 240];
+        const GREY: [u8; 3] = [131, 128, 128];
+        const FOUR: [[u8; 3]; 4] = [
+            [68, 142, 236],
+            [78, 211, 230],
+            [120, 71, 203],
+            [130, 65, 134],
+        ];
+        const BAND: u32 = 16;
+        for held in 4..24 {
+            let frames: Vec<Frame> = core::iter::repeat_n(0, held)
+                .chain(0..16)
+                .chain(core::iter::repeat_n(15, 20))
+                .zip(0..)
+                .map(|(step, pts)| {
+                    let four = FOUR[step % 4];
+                    let two = if step % 4 == 3 { GREY } else { RED };
+                    let stripes = [(5, two), (3, four), (6, two), (1, four), (25, GREY)];
+                    let stripes = stripes.map(|(bands, colour)| (bands * BAND, colour));
+                    make_yuv8_stripes(128, pts, 25, &stripes)
+                })
+                .collect();
+            let expected = one_at_a_time(&ITU_R_BT1702_3, &frames);
+            assert_eq!(expected.results[0].failures.len(), 1, "{held}");
+            let all = 0..frames.len();
+            let (result, _, longest) =
+                in_batches(&ITU_R_BT1702_3, &frames, core::slice::from_ref(&all));
+            assert!(longest > 4, "the longest batch has {longest} frames");
+            assert_eq!(result.expect("a result"), expected, "{held}");
+        }
     }
 
     /// Compares Ofcom's result in batches with the one of one frame at a time, and gives how many
@@ -3756,11 +3853,16 @@ mod tests {
         seeds
             .filter(|&seed| {
                 let clip = clip(seed);
-                let (result, compact) = ofcom_in_batches(&clip.frames, &clip.ranges);
+                let (result, compact, _) = in_batches(&OFCOM_ANNEX_1, &clip.frames, &clip.ranges);
                 let Some(result) = result else {
                     return false;
                 };
-                assert_eq!(result, ofcom_one_at_a_time(&clip.frames), "{}", clip.name);
+                assert_eq!(
+                    result,
+                    one_at_a_time(&OFCOM_ANNEX_1, &clip.frames),
+                    "{}",
+                    clip.name
+                );
                 compact
             })
             .count()

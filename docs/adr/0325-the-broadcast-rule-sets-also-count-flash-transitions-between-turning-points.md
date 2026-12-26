@@ -12,6 +12,8 @@ Narrowed by [ADR 0530](0530-an-inversion-counts-however-long-it-takes.md): the 6
 the NHK/JBA guideline keeps hold for scene changes and no longer for an inversion that undoes the
 change before it.
 
+Narrowed by [ADR 0500](0500-red-transitions-are-counted-a-second-time-without-starting-again.md): red transitions between turning points of the red share are counted a second time without starting the sequence again, and the larger count decides.
+
 ## Context and Problem Statement
 
 [ADR 0194](0194-the-66-ms-of-a-transition-start-at-the-first-frame-that-shows-the-change.md) gave

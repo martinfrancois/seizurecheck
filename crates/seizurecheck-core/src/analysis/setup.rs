@@ -988,6 +988,7 @@ impl Analyzer {
             red_rule.red_share_extrema.then(|| GradualRed::RedShare {
                 states: crate::flash::red::ShareStates::default(),
                 last_dark: Vec::new(),
+                unbroken: Vec::new(),
             }),
         ];
         readings

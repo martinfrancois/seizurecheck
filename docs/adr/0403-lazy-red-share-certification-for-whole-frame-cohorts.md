@@ -54,7 +54,9 @@ saturated-red pixels to affect a whole-frame verdict or warning. Candidate stret
 asynchronously using bounded in-memory Level-2 verification over the retained `ReplayWindow`,
 falling back to external replay only if an uncertified stretch is evicted before settling.
 `BT.1886` cohorts (including windowed `WCAG`) remain eager in Pass 1 so they never stall on
-uncertified late-film windows.
+uncertified late-film windows. Since
+[ADR 0500](0500-red-transitions-are-counted-a-second-time-without-starting-again.md) the exact steps
+follow the red share under two readings, and the bounds of the other steps hold for both.
 
 ### Consequences
 

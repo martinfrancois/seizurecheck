@@ -2712,11 +2712,17 @@ impl Analyzer {
             stage.transition_count = 0;
             stage.dir_counts = None;
             stage.band_any.clear();
-            if number == 1
-                && let Some(stages::GradualRed::RedShare { states, last_dark }) = &mut stage.gradual
+            if let Some(stages::GradualRed::RedShare {
+                states,
+                last_dark,
+                unbroken,
+            }) = &mut stage.gradual
             {
-                *states = crate::flash::red::ShareStates::Empty;
-                *last_dark = Vec::new();
+                unbroken.clear();
+                if number == 1 {
+                    *states = crate::flash::red::ShareStates::Empty;
+                    *last_dark = Vec::new();
+                }
             }
         }
         self.admit_and_count(number, at);
