@@ -464,10 +464,11 @@ build it links. They are the same, except on Windows:
    report link the decision records at the tag. `CARGO_ENCODED_RUSTFLAGS` holds the flags that
    `cargo xtask dist` adds, separated by the byte 0x1F so that a path with a space stays one
    flag: the two path remappings keep the paths of the checkout and of Cargo's downloads out of
-   the program, and on Windows `+crt-static` gives the program the static C runtime that the
-   FFmpeg build uses, and `/Brepro` keeps the build time out. Cargo does not see a change to the
-   libraries in a directory it built against before, so remove the build output of the FFmpeg
-   bindings first. In a POSIX shell, on Windows in the MSYS2 or Git bash:
+   the program. On Windows `+crt-static` gives the program the static C runtime that the
+   FFmpeg build uses, and `/Brepro` keeps the build time out. For Linux on ARM64 the `--cfg` flag
+   makes it compute fingerprints without the SHA-3 instructions of the processor. Cargo does not
+   see a change to the libraries in a directory it built against before, so remove the build output
+   of the FFmpeg bindings first. In a POSIX shell, on Windows in the MSYS2 or Git bash:
 
    ```sh
    git checkout v<version>
@@ -487,6 +488,9 @@ build it links. They are the same, except on Windows:
        flags="$flags$sep--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
        ;;
    esac
+   case <target> in
+     aarch64-unknown-linux-musl) flags="$flags$sep--cfg$sep"'keccak_backend="soft"' ;;
+   esac
    export CARGO_ENCODED_RUSTFLAGS="$flags"
    cargo clean --release --package ffmpeg-sys-next --target <target>
    cargo build --locked --release -p seizurecheck-cli --target <target>
@@ -498,7 +502,11 @@ build it links. They are the same, except on Windows:
    downloads in its build volume:
 
    ```sh
-   flags="--remap-path-prefix=/work=/seizurecheck$(printf '\037')--remap-path-prefix=/var/cache/seizurecheck/cargo=/cargo"
+   sep=$(printf '\037')
+   flags="--remap-path-prefix=/work=/seizurecheck$sep--remap-path-prefix=/var/cache/seizurecheck/cargo=/cargo"
+   case <target> in
+     aarch64-unknown-linux-musl) flags="$flags$sep--cfg$sep"'keccak_backend="soft"' ;;
+   esac
    ci/run cargo clean --release --package ffmpeg-sys-next --target <target>
    ci/run env FFMPEG_DIR=/work/target/changed-ffmpeg SEIZURECHECK_RECORDS_AT=v<version> \
      CARGO_ENCODED_RUSTFLAGS="$flags" cargo build --locked --release -p seizurecheck-cli --target <target>
