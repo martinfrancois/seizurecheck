@@ -15,12 +15,13 @@ runs. Why: `docs/adr/0503-the-analysis-starts-beside-the-first-fingerprint.md`.
 
 #### Scenario: A part changes while the analysis runs
 
-- **WHEN** another program changes a part of the file after the command started and before its last
-  reading of the file
+- **WHEN** another program changes a part of the file between the first and the last reading of
+  that part
 - **THEN** the command exits with 3 and says that the file changed
 - **AND** it writes no report
 
 #### Scenario: A file grows during the check
 
-- **WHEN** another program adds bytes to the file while it is checked
+- **WHEN** another program adds bytes to the file after its end was read for the first time and
+  before it is read for the last time
 - **THEN** the command exits with 3 and says that the file changed

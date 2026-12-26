@@ -29,6 +29,9 @@ const BLOCK: usize = 1 << 20;
 /// which the threads would not shorten.
 const SMALL: u64 = 16 << 20;
 
+/// The most threads that hash the blocks. One thread reads for all of them, and each holds a block.
+const MOST_WORKERS: usize = 16;
+
 /// The length of a file and the SHA3-256 digests of its blocks, in order.
 #[derive(Debug, PartialEq, Eq)]
 struct Blocks {
@@ -274,11 +277,12 @@ fn open_video(path: &Path) -> Result<File, NoVerdict> {
 }
 
 /// Reads `file` in order from its start and gives `take` each block with its place. `take` returns
-/// the buffer for the next one. The last block can be shorter than the others.
+/// the buffer for the next one, or `None` to stop. The last block can be shorter than the others.
+/// No other thread may read through the same open file, because all of them move its place.
 fn read_in_order(
     mut file: &File,
     cancel: &AtomicBool,
-    mut take: impl FnMut(usize, Vec<u8>) -> Vec<u8>,
+    mut take: impl FnMut(usize, Vec<u8>) -> Option<Vec<u8>>,
 ) -> Result<u64, String> {
     file.rewind().map_err(|error| cannot_read(&error))?;
     let mut buffer = Vec::with_capacity(BLOCK);
@@ -296,7 +300,10 @@ fn read_in_order(
             break;
         }
         size += read as u64;
-        buffer = take(place, buffer);
+        let Some(next) = take(place, buffer) else {
+            break;
+        };
+        buffer = next;
     }
     Ok(size)
 }
@@ -310,7 +317,7 @@ fn whole(file: &File, cancel: &AtomicBool) -> Result<(u64, Sha3Digest), String> 
     let mut hasher = Sha3_256::new();
     let size = read_in_order(file, cancel, |_, block| {
         hasher.update(&block);
-        block
+        Some(block)
     })?;
     Ok((size, Sha3Digest(hasher.finalize().into())))
 }
@@ -334,7 +341,7 @@ fn digest(block: &[u8]) -> [u8; 32] {
 }
 
 /// The size and the digests of the blocks of `file`. This thread reads them in order and shows each
-/// to `see`, and up to `threads` others hash them.
+/// to `see`, and up to `threads` others hash them, but no more than [`MOST_WORKERS`].
 fn blocks(
     file: &File,
     threads: NonZeroUsize,
@@ -345,7 +352,7 @@ fn blocks(
     let (free, buffers) = mpsc::channel();
     let waiting = Mutex::new(waiting);
     thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.get())
+        let workers: Vec<_> = (0..threads.get().min(MOST_WORKERS))
             .map_while(|_| {
                 let (free, waiting) = (free.clone(), &waiting);
                 let hash = move || {
@@ -359,7 +366,7 @@ fn blocks(
                             return digests;
                         };
                         digests.push((place, digest(&block)));
-                        // The reader has gone when it needs no more buffers.
+                        // Never fails: the reader keeps its end until the last worker is done.
                         let _ = free.send(block);
                     }
                 };
@@ -376,11 +383,12 @@ fn blocks(
             see(&block);
             if workers.is_empty() {
                 digests.push((place, digest(&block)));
-                return block;
+                return Some(block);
             }
-            // Both fail only when every worker has panicked, which the join below passes on.
+            // Never fails: the other end is not the workers' own.
             let _ = to_hash.send((place, block));
-            buffers.recv().unwrap_or_default()
+            // Fails when every worker has panicked. The join below passes that on.
+            buffers.recv().ok()
         });
         drop(to_hash);
         for worker in workers {
@@ -560,14 +568,28 @@ mod tests {
     }
 
     #[test]
-    fn an_input_and_a_last_look_that_nobody_waits_for_end_early() {
+    fn an_input_and_a_last_look_that_nobody_waits_for_are_cancelled() {
         let path = written("nobody_waits", &bytes(LENGTH));
         let input = input(&path, blocks_of(&path, THREADS));
-        drop(PendingUnchanged::start(&path, &input));
+        let Before::Blocks(_, beside) = &input.before else {
+            unreachable!("the input was hashed in blocks")
+        };
+        let pending = PendingUnchanged::start(&path, &input);
+        let cancels = [Arc::clone(&beside.cancel), Arc::clone(&pending.cancel)];
+        drop(pending);
         drop(input);
+        for cancel in cancels {
+            assert!(cancel.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_reading_ends_before_the_first_block() {
+        let path = written("a_cancelled_reading", &bytes(LENGTH));
         let cancelled = AtomicBool::new(true);
         assert!(whole(&open(&path), &cancelled).is_err());
-        assert!(blocks(&open(&path), THREADS, &cancelled, |_| ()).is_err());
+        let seen = |_: &[u8]| panic!("a cancelled reading goes on");
+        assert!(blocks(&open(&path), THREADS, &cancelled, seen).is_err());
     }
 
     #[test]

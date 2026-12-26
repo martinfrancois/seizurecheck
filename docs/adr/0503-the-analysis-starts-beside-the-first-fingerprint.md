@@ -11,13 +11,13 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 ## Context and Problem Statement
 
 A check reads the whole file for its SHA3-256 fingerprint, then reads it for the analysis, and
-takes the fingerprint again at the end ([ADR
-0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)). The two
-fingerprints prove that the verdict belongs to the bytes that the report names. SHA3-256 of a whole
-file takes one thread, however many the computer has. So the first one delays the check of a film
-of 4.6 GB by about 10 seconds, and the last one can hold up the end by as much ([issue
-1009](https://github.com/martinfrancois/seizurecheck/issues/1009)). Can the wait get shorter
-without another fingerprint in the report and without giving up that proof?
+takes the fingerprint again at the end
+([ADR 0107](0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md)). The
+two fingerprints prove that the verdict belongs to the bytes that the report names. SHA3-256 of a
+whole file takes one thread, however many the computer has. So the first one delays the check of a
+film of 4.6 GB by about 10 seconds, and the last one can hold up the end by as much
+([issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009)). Can the wait get
+shorter without another fingerprint in the report and without giving up that proof?
 
 Starting the fingerprint and the analysis side by side isn't enough. A part of the file could
 change after the analysis read it and before the first fingerprint does. Both fingerprints would
@@ -27,8 +27,8 @@ then agree on bytes that nobody analysed.
 
 * A file that changes during the check is noticed in every case in which it is noticed today.
 * The report keeps its fields and their values.
-* No file waits longer than today, also on a hard disk or a network drive, with one thread, or when
-  it lasts a few seconds.
+* A check that runs alone waits no longer than today, whatever the length of the file and the
+  number of threads, also with the file on a hard disk or a network drive.
 * Little more memory, whatever the length of the file.
 
 ## Considered Options
@@ -45,8 +45,8 @@ Chosen option: "Hash the blocks of the file first, on several threads, and take 
 beside the analysis", because it removes most of the wait with the same proof, and no reader of the
 video has to change.
 
-* **First,** one thread reads the file from start to end, and the others take the SHA3-256 digest
-  of each block of 1 MiB. Only then does the analysis start.
+* **First,** one thread reads the file from start to end, and up to 16 others take the SHA3-256
+  digest of each block of 1 MiB. Only then does the analysis start.
 * **Beside the analysis,** one thread reads the file again and takes the fingerprint of the report,
   and a second takes the digest of each block once more. They must be the ones from before the
   analysis, so the fingerprint is that of the same bytes. The report waits for it.
@@ -66,15 +66,20 @@ video has to change.
 
 * Good, because @FILM@
 * Good, because nothing that opens or reads the video changes, so no reader can be forgotten.
-* Bad, because the processor hashes the file four times instead of twice. That is about 2
-  core-seconds more for each GB on each of the two extra times. Both fall beside the analysis.
-* Bad, because a master larger than half of the free memory waits as long as today. An hour of
-  ProRes of 55 GB would need 110 GB.
+* Bad, because the processor hashes the file four times instead of twice, about 4 core-seconds more
+  for each GB. Where checks run side by side and keep every processor busy, or an analysis keeps
+  all of its three threads busy, the check can take longer than today. `--threads 1` or `--threads
+  2` keeps the order of today.
+* Bad, because several checks at once each count the same free memory. Their files can push each
+  other out of it, and the disk then reads them once more. The same holds for a drive that the
+  system keeps nothing of.
+* Bad, because a file larger than half of the free memory waits as long as today. An hour of ProRes
+  of 55 GB would need 110 GB of free memory.
 * Neutral for the memory: one digest of 32 bytes for each MiB of the file, 0.14 MB for a film of
   4.6 GB, and three blocks of 1 MiB beside the analysis. At the start and at the end, when no
-  analysis runs, there are two blocks more than threads. The 160 MB that every estimate counts for
-  the program cover this ([ADR
-  0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md)).
+  analysis runs, there are two blocks more than threads that hash, of which there are no more than
+  16. The 160 MB that every estimate counts for the program cover this
+  ([ADR 0576](0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md)).
 * Neutral, because a change that is undone before the next look still goes unnoticed, as today.
 
 ### Confirmation
@@ -119,16 +124,16 @@ ParallelHash256 hashes blocks on several threads. SHA-256 takes a third to a six
 processors with instructions for it.
 
 * Good, because the program gets simpler or stays as it is.
-* Bad, because the value in the report changes, and [ADR
-  0027](0027-command-defaults-exit-codes-and-report.md) chose SHA3-256.
+* Bad, because the value in the report changes, and
+  [ADR 0027](0027-command-defaults-exit-codes-and-report.md) chose SHA3-256.
 * Bad, because no common tool can check a value of ParallelHash256.
 
 ## More Information
 
-This record narrows ADR 0107. [ADR
-0421](0421-read-the-memory-allowance-before-hashing-the-video.md) reads the memory available before
-the first hash, and this decision uses the same figure. [ADR
-0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md) has the exit
+This record narrows ADR 0107.
+[ADR 0421](0421-read-the-memory-allowance-before-hashing-the-video.md) reads the memory available
+before the first hash, and this decision uses the same figure.
+[ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md) has the exit
 codes.
 
 Look at this again when masters larger than half of the memory have to start faster. Then the

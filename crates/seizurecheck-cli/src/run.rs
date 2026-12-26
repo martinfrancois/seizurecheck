@@ -1172,6 +1172,9 @@ fn check_using(
             early_unchanged = Some(PendingUnchanged::start(path, input));
         }
     }
+    // The analysis of a short time range of a long file is over before its fingerprint is.
+    progress.step("taking the fingerprint of the file", 93);
+    let input_file = input.reported(path)?;
     progress.step("building report", 93);
     let entries = displays::with_the_lenient_reading(match &fields {
         FieldMeasurement::Measured(fields) => both_ways(&frame_entries, &fields.entries)?,
@@ -1198,7 +1201,7 @@ fn check_using(
     let mut report = match &fields {
         FieldMeasurement::Measured(fields) => Report::measured_both_ways(
             tool_version,
-            input.reported(path)?,
+            input_file,
             video,
             viewing_condition,
             not_covered,
@@ -1217,7 +1220,7 @@ fn check_using(
         ),
         _ => Report::new(
             tool_version,
-            input.reported(path)?,
+            input_file,
             video,
             viewing_condition,
             not_covered,

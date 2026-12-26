@@ -9,3 +9,6 @@ fault "fingerprint not compared" 's/if now == \*before \{/if now == *before || t
 fault "last look at the blocks not compared" 's/again == \*\*before/again == **before || true/'
 fault "last look at the whole not compared" 's/again == \(\*size, \*digest\)/again == (*size, *digest) || true/'
 fault "order of the blocks lost" 's/digests.sort_unstable_by_key\(\|&\(place, _\)\| place\);//'
+fault "fingerprint beside the analysis always differs" 's/if now == \*before \{/if now == *before \&\& false {/'
+fault "a drop cancels nothing beside" 's/(impl Drop for Beside.*?)self\.cancel\.store\(true, Ordering::Relaxed\);/$1/s'
+fault "a drop cancels no last look" 's/(impl Drop for PendingUnchanged.*?)self\.cancel\.store\(true, Ordering::Relaxed\);/$1/s'
