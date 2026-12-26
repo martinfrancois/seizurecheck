@@ -16,12 +16,12 @@ use crate::viewing_condition::{Screen, ViewingCondition, Window};
 use super::counting::CountingStage;
 use super::join::{self, Joining};
 use super::result::{
-    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, LargestFlashArea, Limit,
-    RuleSetResult, Verdict, Warning, WarningKind,
+    Analysis, AnalysisError, CountKind, CountStretch, Failure, FlashMap, FrameTime,
+    LargestFlashArea, Limit, RuleSetResult, Verdict, Warning, WarningKind,
 };
 use super::rule_state::{RuleState, frame_pixels};
 use super::spans::{Gate, Span};
-use super::tier::TierState;
+use super::tier::{MovingTierUses, TierState};
 use super::{Analyzer, RedDetectionStage, RedTransition, measure_patterns};
 
 /// The warnings of a rule set in the order they begin: `tier_warnings`,
@@ -136,13 +136,19 @@ fn join_large_in_view(warnings: &mut Vec<Warning>, over_the_area_limit: &[(u64, 
 /// Those of the largest flash `areas` that stayed within the area limit, of the
 /// kinds of flash without one of the `failures`. An area over the limit is in a
 /// failure, in the warning of the relaxed tier, or in a use of the tier that
-/// broke one of its limits only outside the time range.
+/// broke one of its limits only outside the time range. A flash that moves can
+/// use the tier while its pixels stay within the limit. `tier_used` says whether
+/// either kind of use was in the time range, and leaves out luminance flashes.
 fn within_the_area_limit(
     mut areas: Vec<LargestFlashArea>,
     rule_set: &RuleSet,
     failures: &[Failure],
+    tier_used: bool,
 ) -> Vec<LargestFlashArea> {
     areas.retain(|largest| {
+        if tier_used && largest.kind == FlashKind::Luminance {
+            return false;
+        }
         !rule_set
             .luminance_flash
             .area
@@ -292,7 +298,7 @@ impl Analyzer {
                     .iter()
                     .map(|state| &countings[counting_for[state.counting]])
             };
-            let seen = Seen {
+            let mut seen = Seen {
                 transfer,
                 red_share_in_bt709,
                 numbers: rule.numbers,
@@ -335,11 +341,16 @@ impl Analyzer {
             if let Some(tier) = &mut tier {
                 tier.close();
             }
+            let mut moving = rule.moving_count;
+            let moving_tier = moving.as_mut().and_then(|moving| moving.tier.take());
+            let moving_tier_decided = moving_tier.as_ref().is_some_and(|tier| tier.decided);
+            let moving_tier_uses =
+                moving_tier.map_or_else(Default::default, MovingTierUses::finish);
             let (tier_spans, tier_warnings, broken_tier_uses) =
                 tier.map_or_else(Default::default, TierState::into_spans);
             let warnings = in_order(tier_warnings, rule.extended, rule.moving, in_view, end);
             let scene = rule.scene.map(|scene| scene.spans);
-            let moving = rule.moving_count.map(|moving| moving.spans);
+            let moving = moving.map(|moving| moving.spans);
             let mut failures: Vec<Span> = core::iter::once(luminance)
                 .chain(tier_spans)
                 .chain([red])
@@ -358,6 +369,7 @@ impl Analyzer {
             // The sort keeps the order of the kinds and limits where two
             // failures begin at the same frame.
             failures.sort_by_key(|span| span.failure.start.frame);
+            seen.relaxed_tier |= moving_tier_decided;
             let state = Found {
                 rule_set: rule.rule_set,
                 photometric_model: rule.photometric_model,
@@ -370,6 +382,7 @@ impl Analyzer {
                 largest_flash_areas,
                 warnings,
                 broken_tier_uses,
+                moving_tier_uses,
                 pattern,
                 seen,
                 flash_map,
@@ -494,6 +507,9 @@ struct Found {
     /// The frames of each use of the relaxed tier that broke one of its
     /// limits.
     broken_tier_uses: Vec<Warning>,
+    /// The warnings of the uses of the relaxed tier by flashes that move, and
+    /// the frames of those that broke one of its limits.
+    moving_tier_uses: [Vec<Warning>; 2],
     pattern: Option<PatternResult>,
     seen: Seen,
     flash_map: Option<FlashMap>,
@@ -507,6 +523,9 @@ impl Found {
         self.failures =
             join::failures(core::mem::take(&mut self.failures), other.failures, joining);
         self.broken_tier_uses.extend(other.broken_tier_uses);
+        for (uses, others) in self.moving_tier_uses.iter_mut().zip(other.moving_tier_uses) {
+            uses.extend(others);
+        }
         self.warnings = join::warnings(
             core::mem::take(&mut self.warnings),
             other.warnings,
@@ -539,6 +558,28 @@ impl Found {
         }
     }
 
+    /// The warnings of the rule set, with those of the relaxed tier for flashes
+    /// that move. Flashes that stand still use the tier pixel by pixel too, and
+    /// draw that warning alone.
+    fn warnings_with_moving_tier(
+        warnings: Vec<Warning>,
+        broken_uses: &[Warning],
+        [moving, broken_by_moving]: [Vec<Warning>; 2],
+    ) -> Vec<Warning> {
+        if moving.is_empty() && broken_by_moving.is_empty() {
+            return warnings;
+        }
+        let elsewhere = |use_of_the_tier: &Warning| {
+            !warnings.iter().any(|warning| {
+                warning.kind == WarningKind::RelaxedTier
+                    && warning.start.frame <= use_of_the_tier.start.frame
+                    && use_of_the_tier.end.frame <= warning.end.frame
+            })
+        };
+        let moving = moving.into_iter().filter(elsewhere).collect();
+        join::warnings(warnings, moving, broken_uses)
+    }
+
     /// The rule set's result, with its verdicts and the interpretations it
     /// lists.
     fn into_result(self) -> RuleSetResult {
@@ -546,42 +587,23 @@ impl Found {
             rule_set,
             failures,
             largest_flash_areas,
-            mut warnings,
+            warnings,
+            broken_tier_uses,
+            moving_tier_uses,
             pattern,
             mut seen,
             flash_map,
             ..
         } = self;
-        // A flash that stands still breaks its limit pixel by pixel too, and is reported once. One
-        // that goes on when the pixels no longer see enough of it is reported to its end.
-        let counted_by_pixel: Vec<Failure> = failures
+        let broken_by_moving: Vec<_> = moving_tier_uses[1]
             .iter()
-            .map(|span| span.failure)
-            .filter(|failure| {
-                failure.limit != Limit::MovingFlashes && flashes_of_the_failure(failure).is_some()
-            })
+            .map(|broken| [broken.start, broken.end])
             .collect();
-        let mut moving_flashes_elsewhere = false;
-        let mut reported = Vec::with_capacity(failures.len());
-        for Span {
-            failure, moving, ..
-        } in failures
-        {
-            let mut during = counted_by_pixel
-                .iter()
-                .filter(|counted| {
-                    moving.is_some()
-                        && counted.start.frame <= failure.start.frame
-                        && failure.end.frame <= counted.end.frame
-                })
-                .peekable();
-            if during.peek().is_none() {
-                reported.push(failure);
-            } else if let Some(reach) = moving {
-                moving_flashes_elsewhere |= !during.any(|counted| reach.stays_in(counted.bounds));
-            }
-        }
-        let mut failures = reported;
+        let mut broken_uses = broken_tier_uses;
+        broken_uses.extend_from_slice(&moving_tier_uses[1]);
+        let mut warnings =
+            Self::warnings_with_moving_tier(warnings, &broken_uses, moving_tier_uses);
+        let (mut failures, moving_flashes_elsewhere) = failures_reported_once(failures);
         for failure in &mut failures {
             failure.take_highest_count(&self.transition_counts, &self.held_at_the_last_frame);
         }
@@ -589,6 +611,7 @@ impl Found {
             .iter()
             .filter_map(flashes_of_the_failure)
             .chain(warnings.iter().filter_map(flashes_of_the_tier))
+            .chain(in_a_failure(broken_by_moving, &failures))
             .collect();
         warnings.retain(|warning| {
             warning.kind != WarningKind::MovingFlash
@@ -596,7 +619,7 @@ impl Found {
                     .iter()
                     .any(|&flashes| is_about_the_flashes(warning, flashes))
         });
-        settle_large_in_view(&mut warnings, &failures, &self.broken_tier_uses);
+        settle_large_in_view(&mut warnings, &failures, &broken_uses);
         seen.many_transitions_balanced = failures
             .iter()
             .any(|failure| failure.interpretations().next().is_some());
@@ -617,8 +640,12 @@ impl Found {
         {
             interpretations.push(crate::rule_set::SYNCHRONIZED_RED_PACING);
         }
-        let largest_flash_areas =
-            largest_flash_areas.map(|areas| within_the_area_limit(areas, &rule_set, &failures));
+        let tier_used = !broken_uses.is_empty()
+            || warnings
+                .iter()
+                .any(|warning| warning.kind == WarningKind::RelaxedTier);
+        let largest_flash_areas = largest_flash_areas
+            .map(|areas| within_the_area_limit(areas, &rule_set, &failures, tier_used));
         RuleSetResult {
             rule_set,
             verdict: verdict(&failures, pattern.as_ref()),
@@ -640,6 +667,59 @@ impl Found {
             flash_map: flash_map.filter(FlashMap::has_transitions),
         }
     }
+}
+
+/// The failures without those of moving flashes that a failure by pixel already reports, and whether
+/// one of these reached beyond that failure's bounds.
+///
+/// A flash that stands still breaks its limit pixel by pixel too, and is reported once. One that
+/// goes on when the pixels no longer see enough of it is reported to its end.
+fn failures_reported_once(failures: Vec<Span>) -> (Vec<Failure>, bool) {
+    let counted_by_pixel: Vec<Failure> = failures
+        .iter()
+        .map(|span| span.failure)
+        .filter(|failure| {
+            failure.limit != Limit::MovingFlashes && flashes_of_the_failure(failure).is_some()
+        })
+        .collect();
+    let mut moving_flashes_elsewhere = false;
+    let mut reported = Vec::with_capacity(failures.len());
+    for Span {
+        failure, moving, ..
+    } in failures
+    {
+        let mut during = counted_by_pixel
+            .iter()
+            .filter(|counted| {
+                moving.is_some()
+                    && counted.start.frame <= failure.start.frame
+                    && failure.end.frame <= counted.end.frame
+            })
+            .peekable();
+        if during.peek().is_none() {
+            reported.push(failure);
+        } else if let Some(reach) = moving {
+            moving_flashes_elsewhere |= !during.any(|counted| reach.stays_in(counted.bounds));
+        }
+    }
+    (reported, moving_flashes_elsewhere)
+}
+
+/// The times of those of `broken_uses` of the relaxed tier that share a frame with a failure. One
+/// for the duration of the tier begins long after its flashing did. A use that broke a limit only
+/// before a time range has no failure in it.
+fn in_a_failure(
+    broken_uses: Vec<[FrameTime; 2]>,
+    failures: &[Failure],
+) -> impl Iterator<Item = [Timestamp; 2]> {
+    broken_uses
+        .into_iter()
+        .filter(|[start, end]| {
+            failures
+                .iter()
+                .any(|failure| failure.start.frame <= end.frame && start.frame <= failure.end.frame)
+        })
+        .map(|frames| frames.map(|frame| frame.timestamp))
 }
 
 /// What an analysis saw of the things an interpretation can depend on.

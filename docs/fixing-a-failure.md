@@ -36,10 +36,11 @@ relaxed tier for 7 to 10 transitions, with limits of 40 cd/m2 per run and 2 s. A
 rules out the tier.
 
 A failure for flashes that move across the picture counts the changes of an object instead of a
-pixel: more than 6 in one second, or more than 10 under NHK/JBA, each over the area limit and each
+pixel: more than 6 in one second, each over the area limit and each
 overlapping the last one by more than half, in place or where the object has moved to. No single pixel has to see them
 all. The place is read on squares of 8 by 8 pixels, so rows or dots finer than that which light in turn count as one
-area.
+area. Under NHK/JBA the relaxed tier applies here too, with the same limits: 7 to 10 changes pass while they are
+gentle, last no more than 2 s and have no red transition in the same places.
 
 **What to change.**
 

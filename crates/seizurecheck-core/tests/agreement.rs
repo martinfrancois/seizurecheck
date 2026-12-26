@@ -110,6 +110,24 @@ fn every_way_gives_the_same_results_on_cycles_of_colours() {
     check(1..61, 4, |seed| varied::turning(seed, 150));
 }
 
+/// The red counts where the flash is and within the second, also where only the unbroken reading of the
+/// red share dates it that late. The first second in which the flash is over the limit begins between
+/// the date of that reading and those of the others. The column stays red, so the count per pixel has
+/// no flash there and the one over the whole frame decides.
+#[test]
+fn a_red_that_turns_through_four_colours_refuses_a_moving_flash_the_relaxed_tier_in_every_way() {
+    for (turns_at, column, refused) in [(14, 80, true), (14, 304, false), (8, 80, false)] {
+        let clip = varied::gentle_over_a_turning_red(turns_at, column);
+        let compared = ways::compare(&clip.frames, &clip.ranges);
+        assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+        for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+            if rule_set.id == NHK_JBA_2020.id {
+                assert_eq!(fails, refused, "{}", clip.name);
+            }
+        }
+    }
+}
+
 #[test]
 fn every_way_gives_the_same_results_on_stripes() {
     check(1..61, 4, stripes::random);

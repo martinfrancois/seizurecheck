@@ -607,14 +607,15 @@ impl Mapping<'_> {
         Ok(())
     }
 
-    /// The transitions that a flash that moves may have in one second. Under a
-    /// relaxed tier it is held to the tier's count.
-    fn moving_flash_limit(&self) -> u32 {
+    /// The transitions that the flash that moves of `failure` may have in one
+    /// second. A relaxed tier allows more, as long as it holds
+    /// (`docs/adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md`).
+    fn moving_flash_limit(&self, failure: &Failure) -> u32 {
         self.rule_set
             .relaxed_tier
-            .map_or(self.rule_set.luminance_flash.transition_limit(), |tier| {
-                tier.transition_limit()
-            })
+            .map(|tier| tier.transition_limit())
+            .filter(|&limit| failure.transitions > limit)
+            .unwrap_or(self.rule_set.luminance_flash.transition_limit())
     }
 
     fn failure(&self, failure: &Failure) -> Result<report::Failure, MappingError> {
@@ -660,7 +661,7 @@ impl Mapping<'_> {
             (FlashKind::Luminance, Limit::MovingFlashes) => (
                 report::FailureKind::LuminanceFlash,
                 report::Limit::MovingFlashes,
-                vec![transitions(self.moving_flash_limit())?],
+                vec![transitions(self.moving_flash_limit(failure))?],
                 self.flash_area(failure)?,
             ),
             (FlashKind::Luminance, Limit::SceneChanges) => {

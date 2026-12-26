@@ -5,22 +5,15 @@
 //! The frames are ten by ten pixels, so a pixel is 1% of the frame and the
 //! broadcast rule sets fail above 25 of them.
 
-use core::num::NonZeroU64;
-
-use seizurecheck_core::analysis::{Analyzer, AnalyzerOptions, Limit, RuleSetResult, Verdict};
-use seizurecheck_core::frame::Frame;
+use seizurecheck_core::analysis::{Limit, RuleSetResult, Verdict};
 use seizurecheck_core::rule_set::{
     FlashKind, ISO_9241_391, ITU_R_BT1702_3, NHK_JBA_2020, OFCOM_ANNEX_1, RuleSet, TRACE_2024,
     WCAG_2_3_1,
 };
-use seizurecheck_core::time_range::{Seconds, TimeRange};
-use seizurecheck_core::viewing_condition::ViewingCondition;
 use seizurecheck_testgen::VideoDefinition;
 
 use crate::nhk_jba::{GENTLE_BRIGHT, GENTLE_DARK};
-use crate::support::{
-    BLACK, RED, WHITE, analyse, colour_of, grey, layered, mask, rendered, toggling,
-};
+use crate::support::{BLACK, RED, WHITE, analyse, analyse_from, grey, layered, mask, toggling};
 
 const WHOLE_FRAME: [RuleSet; 4] = [ITU_R_BT1702_3, OFCOM_ANNEX_1, ISO_9241_391, NHK_JBA_2020];
 
@@ -180,23 +173,7 @@ fn a_range_after_a_broken_limit_of_the_relaxed_tier_gives_none() {
         (30, 1),
         vec![(part, toggling(GENTLE_DARK, GENTLE_BRIGHT, &changes, 90))],
     );
-    let frames: Vec<_> = rendered(&video, colour_of(video.colour_encoding)).collect();
-    let from = Seconds::new(1_100, NonZeroU64::new(1_000).expect("not 0"));
-    let mut analyzer = Analyzer::with_options(
-        &[NHK_JBA_2020],
-        ViewingCondition::Default,
-        *frames[0].format(),
-        AnalyzerOptions {
-            time_range: Some(TimeRange::new(from, None).expect("a range")),
-            ..Default::default()
-        },
-    )
-    .expect("content the rule set can measure");
-    for (index, frame) in frames.iter().enumerate() {
-        let next = frames.get(index + 1).map(Frame::timestamp);
-        analyzer.offer(frame, next).expect("frames in order");
-    }
-    let result = &analyzer.finish().expect("frames in the range").results[0];
+    let result = &analyse_from(1_100, &video, &[NHK_JBA_2020]).results[0];
 
     assert_eq!(result.verdict, Verdict::Pass);
     assert_eq!(result.warnings, []);

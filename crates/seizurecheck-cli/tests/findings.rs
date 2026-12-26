@@ -1214,6 +1214,44 @@ fn a_flash_that_moves_across_the_picture_fails_and_says_so_in_every_report() {
 }
 
 #[test]
+fn a_moving_flash_over_nhk_jba_names_the_limit_it_broke() {
+    let directory = scratch("a_moving_flash_over_nhk_jba_names_the_limit_it_broke");
+    // The patch of the test above. A strong flash is over the limit of 6 from its seventh change.
+    // A weak one, 27 cd/m2 each time, has the relaxed tier up to its tenth.
+    for (name, (dark, bright), changes, limit) in [
+        ("strong", (BLACK, WHITE), 7, Some(6)),
+        ("weak", (DIM, LESS_DIM), 10, None),
+        ("weak and fast", (DIM, LESS_DIM), 11, Some(10)),
+    ] {
+        let pictures: Vec<Picture> = (0..2 * changes + 33)
+            .map(|frame| {
+                let lit = (frame / 2).min(changes) % 2 == 1;
+                let left = 6 * frame.min(2 * changes + 1);
+                let shown = if lit { bright } else { dark };
+                Picture::filled(200, 100, dark).with_rectangle((left, 0, 60, 100), shown)
+            })
+            .collect();
+        let video = directory.join(format!("{name}.apng"));
+        write_apng(&video, 30, pictures.iter());
+
+        let (code, report, _, summary) = nhk_jba(&directory, &video);
+
+        let entry = rule_set(&report, "nhk-jba");
+        let Some(limit) = limit else {
+            assert_eq!(code, Some(0), "{name}: {summary}");
+            assert_eq!(entry["warnings"][0]["kind"], "relaxed_tier", "{name}");
+            continue;
+        };
+        assert_eq!(code, Some(1), "{name}: {summary}");
+        let failure = &entry["failures"][0];
+        assert_eq!(failure["limit"]["type"], "moving_flashes", "{failure}");
+        assert_eq!(failure["clause"], "rule 1 (3)", "{name}");
+        assert_eq!(failure["measurements"][0]["measured"], changes, "{name}");
+        assert_eq!(failure["measurements"][0]["limit"], limit, "{name}");
+    }
+}
+
+#[test]
 fn a_failure_that_remains_names_the_decoders_interpretations_it_can_still_rest_on() {
     let directory = scratch("a_failure_that_remains_names_the_decoders_interpretations");
     // 8 frames apart are less than 9 frames under either reading of Ofcom's allowance. The

@@ -219,15 +219,12 @@ fn a_flash_that_stands_still_and_then_moves_away_fails_until_it_has_left() {
         let id = result.rule_set.id;
         let by_pixel = &result.failures[0];
         assert_ne!(by_pixel.limit, Limit::MovingFlashes, "{id:?}");
-        // The count of flashes that move takes over from that of each pixel. The relaxed tier of
-        // the NHK/JBA guideline allows them, so it warns.
+        // The count of flashes that move takes over from that of each pixel. They are too strong
+        // for the relaxed tier of the NHK/JBA guideline.
         let last = result.failures.last().expect("a failure");
-        let moves_on = id != RuleSetId::NhkJba;
-        assert_eq!(last.limit == Limit::MovingFlashes, moves_on, "{id:?}");
-        if moves_on {
-            assert!(last.end.frame > by_pixel.end.frame + 30, "{result:?}");
-        }
-        assert_eq!(moving(&analysis, id).is_empty(), moves_on, "{id:?}");
+        assert_eq!(last.limit, Limit::MovingFlashes, "{id:?}");
+        assert!(last.end.frame > by_pixel.end.frame + 30, "{result:?}");
+        assert!(moving(&analysis, id).is_empty(), "{id:?}");
     }
 }
 

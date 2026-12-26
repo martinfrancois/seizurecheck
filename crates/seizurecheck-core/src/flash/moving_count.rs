@@ -20,7 +20,7 @@ use super::admission::PackedBandBits;
 use super::clock::FrameNumber;
 use super::counting::Bounds;
 use super::detection::Direction;
-use crate::rule_set::AreaLimit;
+use crate::rule_set::{AreaLimit, StrengthLimit};
 
 /// The side of a cell in pixels on a frame of [`CELLS_ACROSS`] of them or more
 /// each way.
@@ -126,6 +126,24 @@ impl BandCells {
         let (r_add, f_add) = self.cells.add_bits_counted(width, rows, rising, falling);
         self.rising += r_add;
         self.falling += f_add;
+    }
+
+    /// [`Self::add_bits_nz`] with the transitions of a tile that `strong` holds too.
+    pub(crate) fn add_strong_bits(
+        &mut self,
+        width: usize,
+        rows: core::ops::Range<usize>,
+        [rising, falling]: [&[u64]; 2],
+        strong: &[u64],
+        nz_blocks: Option<u64>,
+    ) {
+        let both = |bits: &[u64]| -> Vec<u64> {
+            bits.iter()
+                .zip(strong)
+                .map(|(own, strong)| own & strong)
+                .collect()
+        };
+        self.add_bits_nz(width, rows, &both(rising), &both(falling), nz_blocks);
     }
 
     /// Adds row-strided packed bitsets (`words_per_row` words per row) for `rows` and updates
@@ -604,6 +622,52 @@ fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mu
     *falling += f;
 }
 
+impl CellCounts {
+    /// Adds the transitions of the rows from `first_row` on whose change from
+    /// their origin to the luminance of the frame exceeds `limit`.
+    pub(crate) fn add_strong(
+        &mut self,
+        width: usize,
+        first_row: usize,
+        transitions: &[Option<Direction>],
+        [origins, now]: [&[u32]; 2],
+        limit: StrengthLimit,
+    ) {
+        let rows = transitions
+            .chunks(width)
+            .zip(origins.chunks(width))
+            .zip(now.chunks(width));
+        for (row, ((line, origins), now)) in rows.enumerate() {
+            let cells = (first_row + row) / self.side * self.columns;
+            let counts = self.rising[cells..][..self.columns]
+                .iter_mut()
+                .zip(&mut self.falling[cells..][..self.columns]);
+            let pixels = line
+                .chunks(self.side)
+                .zip(origins.chunks(self.side))
+                .zip(now.chunks(self.side));
+            for ((rising, falling), ((pixels, origins), now)) in counts.zip(pixels) {
+                for ((transition, &origin), &now) in pixels.iter().zip(origins).zip(now) {
+                    let Some(direction) = transition else {
+                        continue;
+                    };
+                    let strong = limit.is_exceeded(origin.min(now), origin.max(now));
+                    match direction {
+                        Direction::Rising => *rising += u8::from(strong),
+                        Direction::Falling => *falling += u8::from(strong),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The cell of side `side` that holds `pixel`, both counted row by row, in rows
+/// of `width` pixels.
+pub(crate) const fn cell_of(pixel: usize, width: usize, side: usize) -> usize {
+    pixel / width / side * width.div_ceil(side) + pixel % width / side
+}
+
 /// Adds how many of `pixels` brighten and darken.
 #[inline]
 fn add_pixels(pixels: &[Option<Direction>], rising: &mut u8, falling: &mut u8) {
@@ -668,6 +732,11 @@ struct Link {
     /// The way the object went while it was shown, when the earlier change
     /// showed it and this one hid it.
     path: Option<Path>,
+    /// How many cells the earlier change moves to lie on this one: the shift
+    /// that the link was found with, and the way the centres went. A link in
+    /// place holds for a large part of an object, and only the way finds a
+    /// small part of the same object again.
+    shifts: [[i64; 2]; 2],
 }
 
 /// The pixels that change in one direction at one frame and break the area
@@ -680,6 +749,9 @@ pub(crate) struct Part {
     /// Column and row in [`CENTRE_UNITS`] of a cell.
     centre: [i64; 2],
     area: MovingArea,
+    /// The pixels that change by more than a relaxed tier allows, where they
+    /// break the area limit too, see [`Finder::mark_strong`].
+    strong: Option<Patch>,
 }
 
 /// A part of a frame and what it follows.
@@ -705,6 +777,24 @@ struct Change {
     links: Vec<Link>,
 }
 
+/// The longest row that ends with a change.
+#[derive(Clone)]
+struct Row {
+    length: usize,
+    area: MovingArea,
+    /// The rectangle around it and every change that leads to it, also those
+    /// that another one took the place of.
+    around: Bounds,
+    /// The frame of the change before the last one.
+    before: Option<FrameNumber>,
+    through: Through,
+}
+
+/// The largest of `areas`.
+fn largest(areas: impl Iterator<Item = MovingArea>) -> Option<MovingArea> {
+    areas.max_by_key(|area| area.pixels)
+}
+
 /// The cells of a change.
 #[derive(Clone, Debug)]
 struct Patch {
@@ -715,6 +805,7 @@ struct Patch {
     /// The pixels of the change in each cell of the rectangle, row by row.
     cells: Vec<u8>,
     /// `Some(v)` when every cell in `cells` equals `v`, enabling O(1) overlap, centre and window sums.
+    /// `None` says nothing: the sums then go through the cells.
     uniform: Option<u8>,
 }
 
@@ -728,6 +819,36 @@ pub(crate) struct MovingRule {
     pub(crate) region_pixels: u64,
     /// The width and height of the window, or `None` for the whole frame.
     pub(crate) window: Option<(usize, usize)>,
+    /// What allows more changes than `transition_limit`, if anything does.
+    pub(crate) tier: Option<MovingTier>,
+}
+
+/// What a relaxed tier asks of a flash that moves, apart from what
+/// `docs/adr/0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md`
+/// measures over the whole use of the tier.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MovingTier {
+    /// More changes in a row than this within the counting window break it.
+    pub(crate) transition_limit: usize,
+    pub(crate) strength: StrengthLimit,
+}
+
+/// The rows over the limit of a rule with a relaxed tier at the newest frame.
+#[derive(Clone, Debug)]
+pub(crate) struct TierRows {
+    /// The largest area of a row over the limit of the tier.
+    pub(crate) fast: Option<MovingArea>,
+    /// The largest area of a row with a change that is too strong for the tier.
+    pub(crate) strong: Option<MovingArea>,
+    /// The frame at which the first change of any of the rows began.
+    pub(crate) since: FrameNumber,
+    /// Whether one of the rows ends with a change that began at this frame.
+    pub(crate) started: bool,
+    /// The places of the changes of the rows in [`MovingFlashes::changes`],
+    /// in order.
+    changes: Vec<usize>,
+    /// The oldest frame inside the counting window.
+    window_from: FrameNumber,
 }
 
 /// Finds the parts of a frame that a rule set counts. A frame's parts depend
@@ -746,7 +867,34 @@ impl Finder {
         self.width.div_ceil(self.side)
     }
 
-    /// Whether `other` finds the same parts in every frame.
+    /// The change that is too strong for the relaxed tier of the rule.
+    pub(crate) fn strength(self) -> Option<StrengthLimit> {
+        self.rule.tier.map(|tier| tier.strength)
+    }
+
+    /// Notes for each of the parts of a frame which of its changes are too
+    /// strong for the relaxed tier, when the pixels of `strong`, the changes of
+    /// the frame over [`Self::strength`], break the area limit in it.
+    pub(crate) fn mark_strong(self, parts: &mut [Part], strong: &CellCounts) {
+        let columns = self.columns();
+        for part in parts {
+            let own = match part.direction {
+                Direction::Rising => &strong.rising,
+                Direction::Falling => &strong.falling,
+            };
+            let patch = part.patch.with_the_cells_of(own, columns);
+            part.strong = self.breaks_the_limit(&patch).then_some(patch);
+        }
+    }
+
+    /// Whether the pixels of `patch` break the area limit.
+    fn breaks_the_limit(self, patch: &Patch) -> bool {
+        let pixels = pixels_of(&patch.cells);
+        self.can_break(pixels) && self.area(patch, pixels).is_some()
+    }
+
+    /// Whether `other` finds the same parts in every frame, apart from how
+    /// strong they are.
     pub(crate) fn finds_as(self, other: Self) -> bool {
         let area = |finder: Self| {
             (
@@ -986,6 +1134,8 @@ pub(crate) struct MovingFlashes {
     /// Of all rows over the limit at the newest frame, not only of the one
     /// with the largest area. `None` when the frame is not over it.
     reach: Option<Reach>,
+    /// The same rows, for a rule with a relaxed tier.
+    tier_rows: Option<TierRows>,
     /// The changes inside the counting window, and those before it that lie in
     /// the window of one of them, oldest first. A change inside the counting
     /// window may go on from one of those, see [`Self::started`].
@@ -1021,6 +1171,7 @@ impl MovingFlashes {
             },
             was_over: false,
             reach: None,
+            tier_rows: None,
             changes: VecDeque::new(),
             first: 0,
             linked: 0,
@@ -1064,6 +1215,7 @@ impl MovingFlashes {
         self.forget(now);
         self.was_over = false;
         self.reach = None;
+        self.tier_rows = None;
         if !self.can_be_over(now) {
             return None;
         }
@@ -1077,6 +1229,65 @@ impl MovingFlashes {
     /// [`Self::record`] returns the largest area alone.
     pub(crate) const fn reach(&self) -> Option<Reach> {
         self.reach
+    }
+
+    /// The rows that [`Self::record`] found over the limit at the newest
+    /// frame, when the rule has a relaxed tier.
+    pub(crate) const fn tier_rows(&self) -> Option<&TierRows> {
+        self.tier_rows.as_ref()
+    }
+
+    /// Whether a flash of `rows` lies in a cell that `holds` holds for, see
+    /// [`Self::flashing`]. Cells are counted row by row, see [`cell_of`].
+    pub(crate) fn any_cell(&self, rows: &TierRows, holds: impl Fn(usize) -> bool) -> bool {
+        let columns = self.finder.columns();
+        let any_in = |patch: &Patch| {
+            let [left, top] = patch.corner;
+            (top..)
+                .zip(patch.cells.chunks_exact(patch.wide))
+                .any(|(row, cells)| {
+                    (left..)
+                        .zip(cells)
+                        .any(|(column, &pixels)| pixels > 0 && holds(row * columns + column))
+                })
+        };
+        rows.changes.iter().any(|&at| {
+            any_in(&self.changes[at].part.patch)
+                && any_in(&self.flashing(at, &rows.changes, rows.window_from))
+        })
+    }
+
+    /// The cells of the change at `at` that belong to a flash of rows that go
+    /// through `changes`: the pieces of cells that touch and that lie, in one
+    /// cell or more, on or beside a change before or after it in a row. What changes
+    /// once elsewhere in the frame at the same time is no part of the flash.
+    fn flashing(&self, at: usize, changes: &[usize], window_from: FrameNumber) -> Patch {
+        let change = &self.changes[at];
+        let patch = &change.part.patch;
+        let mut shared = vec![false; patch.cells.len()];
+        let mut left = patch.cells.iter().filter(|&&pixels| pixels > 0).count();
+        let place = |link: &Link| usize::try_from(link.to.checked_sub(self.first)?).ok();
+        for &other in changes {
+            let (earlier, later) = (at.min(other), at.max(other));
+            let links = self.changes[later].links.iter();
+            for link in links.filter(|link| link.reads >= window_from) {
+                if other == at || place(link) != Some(earlier) {
+                    continue;
+                }
+                // From a cell of this change to the same place of the other one.
+                let sign = if other < at { -1 } else { 1 };
+                let same = link.shifts[0] == link.shifts[1];
+                for shift in &link.shifts[usize::from(same)..] {
+                    let way = shift.map(|cells| sign * cells);
+                    left -= patch.mark_shared(&self.changes[other].part.patch, way, &mut shared);
+                    if left == 0 {
+                        // Every piece then holds such a cell.
+                        return patch.clone();
+                    }
+                }
+            }
+        }
+        patch.pieces_with(&shared)
     }
 
     /// Lets go of the changes that no count from now on can reach.
@@ -1137,18 +1348,6 @@ impl MovingFlashes {
     /// The largest area of a row over the limit. The area of a row is the
     /// smallest of its changes.
     fn over(&mut self, now: Moment) -> Option<MovingArea> {
-        /// The longest row that ends with a change.
-        #[derive(Clone)]
-        struct Row {
-            length: usize,
-            area: MovingArea,
-            /// The rectangle around it and every change that leads to it,
-            /// also those that another one took the place of.
-            around: Bounds,
-            /// The frame of the change before the last one.
-            before: Option<FrameNumber>,
-            through: Through,
-        }
         let mut rows: Vec<Option<Row>> = Vec::with_capacity(self.changes.len());
         for (at, change) in self.changes.iter().enumerate() {
             if change.edge || change.starts < now.window_from {
@@ -1208,7 +1407,57 @@ impl MovingFlashes {
             .map(|row| row.around)
             .reduce(Bounds::union)
             .map(|around| Reach { around, side });
-        over().map(|row| row.area).max_by_key(|area| area.pixels)
+        let area = largest(over().map(|row| row.area))?;
+        let tier = self.finder.rule.tier;
+        self.tier_rows = tier.map(|tier| self.held_against(tier, &rows, now));
+        Some(area)
+    }
+
+    /// What `tier` asks of the rows over the limit, of which there is one or
+    /// more. `rows` holds the row that ends with each change, if any.
+    fn held_against(&self, tier: MovingTier, rows: &[Option<Row>], now: Moment) -> TierRows {
+        let limit = self.transition_limit();
+        let over: Vec<(usize, &Row)> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(at, row)| Some((at, row.as_ref()?)))
+            .filter(|(_, row)| row.length > limit)
+            .collect();
+        let goes_through = |&(at, row): &(usize, &Row), change: usize| {
+            let back = at.checked_sub(change);
+            back.is_some_and(|back| back == 0 || back <= LONGEST_LINK && row.through.has(back))
+        };
+        let changes: Vec<usize> = (0..rows.len())
+            .filter(|&change| over.iter().any(|row| goes_through(row, change)))
+            .collect();
+        let is_strong = |&change: &usize| {
+            let strong = self.changes[change].part.strong.as_ref();
+            strong.is_some_and(|strong| {
+                let flashing = self.flashing(change, &changes, now.window_from);
+                self.finder.breaks_the_limit(&strong.inside(&flashing))
+            })
+        };
+        let strong: Vec<usize> = changes.iter().copied().filter(is_strong).collect();
+        let since = changes.iter().map(|&at| self.changes[at].starts).min();
+        let area = |(_, row): &(usize, &Row)| row.area;
+        TierRows {
+            fast: largest(
+                over.iter()
+                    .filter(|(_, row)| row.length > tier.transition_limit)
+                    .map(area),
+            ),
+            strong: largest(
+                over.iter()
+                    .filter(|row| strong.iter().any(|&change| goes_through(row, change)))
+                    .map(area),
+            ),
+            since: since.expect("a row has a change"),
+            started: over
+                .iter()
+                .any(|&(at, _)| self.changes[at].starts == now.number),
+            changes,
+            window_from: now.window_from,
+        }
     }
 
     /// The change that the one at `index` goes on from: the newest in the same
@@ -1289,18 +1538,22 @@ impl MovingFlashes {
             if old.part.direction == new.part.direction || old.number == new.number {
                 continue;
             }
-            let reads = if old.part.shares(&new.part, [0, 0]) {
-                Some(old.number)
+            let found = if old.part.shares(&new.part, [0, 0]) {
+                Some((old.number, [0, 0]))
             } else {
                 self.shifts(old, new)
                     .into_iter()
                     .find(|&(_, shift)| old.part.shares(&new.part, shift))
-                    .map(|(reads, _)| reads)
             };
-            links.extend(reads.map(|reads| Link {
-                to: self.first + u64::try_from(at).expect("an index fits 64 bits"),
-                reads,
-                path: old.path_to(new),
+            links.extend(found.map(|(reads, shift)| {
+                let way = old.way_to(new);
+                let took = new.before - old.pts;
+                Link {
+                    to: self.first + u64::try_from(at).expect("an index fits 64 bits"),
+                    reads,
+                    path: way.filter(|_| took > 0).map(|way| (way, took)),
+                    shifts: [shift, way.map_or(shift, in_cells)],
+                }
             }));
         }
         links.reverse();
@@ -1350,13 +1603,17 @@ impl Change {
     /// The way from this change to `new`, where the object moved between them.
     /// Noise and what changes beside the object move the centres too. So a
     /// way counts only when the two fit better along it than in one place.
-    fn path_to(&self, new: &Self) -> Option<Path> {
-        let took = new.before - self.pts;
+    fn way_to(&self, new: &Self) -> Option<[i64; 2]> {
         let way = [0, 1].map(|axis| new.part.centre[axis] - self.part.centre[axis]);
-        let shift = way.map(|way| rounded(way, CENTRE_UNITS));
+        let shift = in_cells(way);
         let shared = |shift| self.part.patch.shared(&new.part.patch, shift);
-        (took > 0 && shift != [0, 0] && shared(shift) > shared([0, 0])).then_some((way, took))
+        (shift != [0, 0] && shared(shift) > shared([0, 0])).then_some(way)
     }
+}
+
+/// A way in [`CENTRE_UNITS`] in whole cells.
+fn in_cells(way: [i64; 2]) -> [i64; 2] {
+    way.map(|way| rounded(way, CENTRE_UNITS))
 }
 
 impl Part {
@@ -1368,6 +1625,7 @@ impl Part {
             patch,
             pixels,
             area,
+            strong: None,
         }
     }
 
@@ -1414,6 +1672,92 @@ impl Patch {
             wide: right + 1 - left,
             cells,
             uniform,
+        }
+    }
+
+    /// A patch of the same cells with the pixels that `frame`, of `columns`
+    /// cells across, has in them.
+    fn with_the_cells_of(&self, frame: &[u8], columns: usize) -> Self {
+        let [left, top] = self.corner;
+        let cells = self
+            .cells
+            .chunks_exact(self.wide)
+            .zip(frame.chunks_exact(columns).skip(top))
+            .flat_map(|(own, frame)| own.iter().zip(&frame[left..]))
+            .map(|(&own, &count)| if own > 0 { count } else { 0 })
+            .collect();
+        Self {
+            corner: self.corner,
+            wide: self.wide,
+            cells,
+            uniform: None,
+        }
+    }
+
+    /// Notes in `shared`, one for each of its cells, those that lie on a cell
+    /// of `other` or beside one once they move by `way` cells across and down.
+    /// An object seldom moves by whole cells, so a part of one cell can come
+    /// to lie in the next one. Returns how many it added.
+    fn mark_shared(&self, other: &Self, way: [i64; 2], shared: &mut [bool]) -> usize {
+        const NEAR: [i64; 3] = [0, -1, 1];
+        let there = |axis: usize, cell: usize, near: i64| {
+            let from = i64::try_from(self.corner[axis] + cell).expect("a frame side fits 63 bits");
+            let to = usize::try_from(from + way[axis] + near).ok()?;
+            to.checked_sub(other.corner[axis])
+        };
+        let changes = |column: Option<usize>, row: Option<usize>| {
+            column
+                .filter(|&column| column < other.wide)
+                .zip(row)
+                .and_then(|(column, row)| other.cells.get(row * other.wide + column))
+                .is_some_and(|&pixels| pixels > 0)
+        };
+        let mut added = 0;
+        for (index, shared) in shared.iter_mut().enumerate() {
+            if *shared || self.cells[index] == 0 {
+                continue;
+            }
+            let (row, column) = (index / self.wide, index % self.wide);
+            *shared = NEAR.iter().any(|&down| {
+                let row = there(1, row, down);
+                NEAR.iter()
+                    .any(|&across| changes(there(0, column, across), row))
+            });
+            added += usize::from(*shared);
+        }
+        added
+    }
+
+    /// The pieces of cells that touch and hold a cell that `shared` holds.
+    fn pieces_with(&self, shared: &[bool]) -> Self {
+        let runs = Pieces::of(&self.cells, self.wide).runs;
+        let place = |run: &Run| run.row * self.wide + run.from..run.row * self.wide + run.to;
+        let mut kept = vec![false; runs.len()];
+        for run in &runs {
+            kept[run.of] |= shared[place(run)].contains(&true);
+        }
+        let mut cells = vec![0; self.cells.len()];
+        for run in runs.iter().filter(|run| kept[run.of]) {
+            cells[place(run)].copy_from_slice(&self.cells[place(run)]);
+        }
+        Self {
+            corner: self.corner,
+            wide: self.wide,
+            cells,
+            uniform: None,
+        }
+    }
+
+    /// Its pixels in the cells of `other`, a patch of the same rectangle.
+    fn inside(&self, other: &Self) -> Self {
+        let cells = self.cells.iter().zip(&other.cells);
+        Self {
+            corner: self.corner,
+            wide: self.wide,
+            cells: cells
+                .map(|(&own, &other)| if other > 0 { own } else { 0 })
+                .collect(),
+            uniform: None,
         }
     }
 
@@ -1690,11 +2034,11 @@ fn rounded(value: i64, by: i64) -> i64 {
 mod tests {
     use super::{
         CellCounts, LONGEST_LINK, Moment, MovingArea, MovingFlashes, MovingRule, Pieces, Reach,
-        Through, cell_side,
+        Through, cell_of, cell_side,
     };
     use crate::flash::counting::Bounds;
     use crate::flash::detection::Direction;
-    use crate::rule_set::ITU_R_BT1702_3;
+    use crate::rule_set::{Comparison, ITU_R_BT1702_3, StrengthLimit};
 
     const WIDTH: usize = 320;
     const HEIGHT: usize = 160;
@@ -1751,6 +2095,7 @@ mod tests {
             area: ITU_R_BT1702_3.luminance_flash.area,
             region_pixels: (WIDTH * HEIGHT) as u64,
             window: None,
+            tier: None,
         };
         let mut flashes = MovingFlashes::new(rule, WIDTH, HEIGHT);
         (1..=frames)
@@ -1890,6 +2235,7 @@ mod tests {
         area: ITU_R_BT1702_3.luminance_flash.area,
         region_pixels: 12 * 8 * 64,
         window: None,
+        tier: None,
     };
 
     #[test]
@@ -2015,6 +2361,7 @@ mod tests {
             area: ITU_R_BT1702_3.luminance_flash.area,
             region_pixels: 128 * 128 / 4,
             window: None,
+            tier: None,
         };
         let mut over = 0;
         for _ in 0..400 {
@@ -2255,6 +2602,7 @@ mod tests {
             area: crate::rule_set::WCAG_2_3_1.luminance_flash.area,
             region_pixels: 40 * 32,
             window: Some((40, 32)),
+            tier: None,
         };
         let finder = super::Finder {
             rule,
@@ -2284,6 +2632,60 @@ mod tests {
                 bottom: 56,
             })
         );
+    }
+
+    #[test]
+    fn strong_changes_are_counted_in_the_cell_of_each_pixel() {
+        let limit = StrengthLimit {
+            change_cd_m2: 20,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        // Whole cells of 8, 4 and 1 pixels, then cells that the frame cuts off.
+        for [width, height] in [[128, 64], [40, 32], [7, 9], [131, 75]] {
+            let side = cell_side(width, height);
+            let pixels = width * height;
+            let transitions: Vec<Option<Direction>> = (0..pixels)
+                .map(|pixel| match pixel % 5 {
+                    0 | 3 => Some(Direction::Rising),
+                    1 => Some(Direction::Falling),
+                    _ => None,
+                })
+                .collect();
+            let light = |step: usize| -> Vec<u32> {
+                (0..pixels)
+                    .map(|pixel| u32::try_from(pixel * step % 41).expect("small") << 16)
+                    .collect()
+            };
+            let (origins, now) = (light(7), light(11));
+            let mut expected = CellCounts::empty(width, height, side);
+            for pixel in 0..pixels {
+                let cell = cell_of(pixel, width, side);
+                if origins[pixel].abs_diff(now[pixel]) > 20 << 16 {
+                    match transitions[pixel] {
+                        Some(Direction::Rising) => expected.rising[cell] += 1,
+                        Some(Direction::Falling) => expected.falling[cell] += 1,
+                        None => {}
+                    }
+                }
+            }
+            assert!(
+                expected
+                    .rising
+                    .iter()
+                    .chain(&expected.falling)
+                    .any(|&c| c > 0)
+            );
+            // In two parts, as the bands of a frame come.
+            let mut cells = CellCounts::empty(width, height, side);
+            let first = height / side / 2 * side;
+            for rows in [0..first, first..height] {
+                let part = rows.start * width..rows.end * width;
+                let light = [&origins[part.clone()], &now[part.clone()]];
+                cells.add_strong(width, rows.start, &transitions[part], light, limit);
+            }
+            assert_eq!(cells, expected, "{width} by {height}");
+        }
     }
 
     #[test]

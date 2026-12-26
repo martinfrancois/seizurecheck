@@ -44,9 +44,11 @@ measured number next to its limit and leaves the judgement to the reader.
   last second than the flash limit allows. Of the frames with the largest area, the first gives the
   time.
 * Each kind of flash has its own. A kind with a failure has none, because its failures give larger
-  areas. Neither has one whose area went over the limit within the relaxed tier, whose warning gives
-  the area. With a time range, a use of the tier can break a limit only outside the range. Then the
-  range passes, and no list gives the area of that flash.
+  areas. Neither have luminance flashes once one of them used the relaxed tier, whose warning gives
+  the area of that one. That is so for a flash that moves too, whose pixels can stay within the limit
+  ([ADR 0600](0600-a-flash-that-moves-uses-the-relaxed-tier-only-within-all-its-limits.md)). With a time
+  range, a use of the tier can break a limit only in the margin around the range. Then the range passes,
+  without the warning of the tier.
 * The JSON report gives it in `largest_flash_areas`. The value is null for a rule set that does not
   measure it, so that an empty list never reads as "nothing came close" there. The schema says which
   flashes the list leaves out, and where their area is. The HTML report gives one sentence per kind.
@@ -67,6 +69,8 @@ the numbers, as a count does.
 * Bad, because WCAG 2.3.1 and the Trace Center 2024 proposal give null. The first measures the area
   in a window, and the largest one in any window is known only where it fails. The second fails for
   any pixel over the count, so its flash area has no limit to come close to.
+* Bad, because one use of the relaxed tier also hides a luminance flash that came close to the limit at
+  another time. The warning gives only the area of the flash that used the tier.
 * Bad, because a red flash that only the readings of gradual changes find is not included. Its area is
   kept only where it fails. So the area of red flashes can be larger than given, or missing.
 

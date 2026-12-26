@@ -53,7 +53,7 @@ pub fn video(
 
 /// [`video`] drawn over a still picture, given by column and row, so that it
 /// takes a layer only for what differs from that.
-fn video_over(
+pub fn video_over(
     ground: impl Fn(u32, u32) -> [u16; 3],
     (width, height): (u32, u32),
     (numerator, denominator): (u32, u32),
@@ -236,16 +236,15 @@ fn a_patch_that_flashes_fails_when_it_moves_its_width_in_ten_frames() {
 
 #[test]
 fn the_failure_begins_at_the_change_that_breaks_the_limit() {
-    // The changes come at frames 2, 4, 6 and so on. The seventh is at frame
-    // 14, the eleventh, which breaks the relaxed tier of the NHK/JBA
-    // guideline, at frame 22.
+    // The changes come at frames 2, 4, 6 and so on, and the seventh at frame
+    // 14. They are too strong for the relaxed tier of the NHK/JBA guideline.
     let analysis = analyse(&patch(300, 30, VANISHING), &WHOLE_FRAME);
     let starts: Vec<_> = analysis
         .results
         .iter()
         .map(|result| result.failures[0].start.frame)
         .collect();
-    assert_eq!(starts, [14, 14, 14, 22]);
+    assert_eq!(starts, [14; 4]);
 }
 
 #[test]

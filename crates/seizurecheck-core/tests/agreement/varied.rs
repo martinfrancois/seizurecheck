@@ -723,3 +723,60 @@ pub fn turning(seed: u64, longest: usize) -> Clip {
         name,
     }
 }
+
+/// A gentle flash of ten changes, one every third frame from frame 40 on, on an object that moves, and
+/// a column that goes through colours from frame `turns_at` on and stays at a red. By the unbroken
+/// reading of the red share, its newest red transition starts at the last yellow, in frame
+/// `turns_at + 23`. The other readings have none after frame `turns_at + 16`, as the share turns back
+/// before it gets there. The object moves over column 80 and never reaches column 304. The clip has 25
+/// frames a second, because six rule sets are analysed in batches only up to 26.
+pub fn gentle_over_a_turning_red(turns_at: usize, column: usize) -> Clip {
+    const COLOURS: [[u8; 3]; 8] = [
+        [143, 143, 0],
+        [255, 0, 90],
+        [255, 0, 90],
+        [255, 0, 248],
+        [255, 93, 0],
+        [143, 143, 0],
+        [255, 101, 52],
+        [255, 58, 20],
+    ];
+    const COLUMNS: usize = 320;
+    const FIRST_CHANGE: usize = 40;
+    let format = format([2 * COLUMNS, 32], 8);
+    let time_base = TimeBase::new(1, 25).expect("a rate");
+    let [dark, bright]: [Colour; 2] = [[109, 128, 128], [138, 128, 128]];
+    let frames: Vec<Frame> = (0..90)
+        .map(|place: usize| {
+            let since = place.saturating_sub(FIRST_CHANGE);
+            let left = since * 6;
+            let lit = place >= FIRST_CHANGE && since < 30 && (since / 3).is_multiple_of(2);
+            let mut row = vec![dark; COLUMNS];
+            if lit {
+                row[left..left + 96].fill(bright);
+            }
+            let step = place.saturating_sub(turns_at) / 4;
+            row[column] = ycbcr_of(COLOURS[step.min(COLOURS.len() - 1)]).map(|sample| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a sample of the narrow range"
+                )]
+                let sample = libm::round(sample) as u8;
+                sample
+            });
+            let picture = Picture {
+                columns: COLUMNS,
+                blocks: row.repeat(16),
+            };
+            let pts = i64::try_from(place).expect("a short clip");
+            picture.frame(format, Timestamp { pts, time_base })
+        })
+        .collect();
+    let ranges = vec![0..30, 30..60, 60..frames.len()];
+    Clip {
+        frames,
+        ranges,
+        name: format!("a red in column {column} that turns from frame {turns_at} on"),
+    }
+}
