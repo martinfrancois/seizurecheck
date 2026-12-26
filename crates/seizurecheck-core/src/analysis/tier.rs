@@ -219,24 +219,33 @@ impl RedBand {
         self.newest = self.newest.max(date);
     }
 
+    /// Whether a pixel of `pixels` is in both changes: its red date is `from` or later, and
+    /// `luminance` finds its oldest required run, which started after a pause or not. Skips each
+    /// block of 64 pixels for which `reaches` is false. Both count from the start of `pixels`.
     pub(super) fn overlap(
         &self,
         from: FrameNumber,
         pixels: core::ops::Range<usize>,
+        mut reaches: impl FnMut(usize) -> bool,
         mut luminance: impl FnMut(usize) -> Option<bool>,
     ) -> RedOverlap {
         if self.newest < from || self.dates.is_empty() {
             return RedOverlap::None;
         }
         let mut found = RedOverlap::None;
-        for (offset, &date) in self.dates[pixels].iter().enumerate() {
-            if date >= from
-                && let Some(after_pause) = luminance(offset)
-            {
-                if !after_pause {
-                    return RedOverlap::InBoth;
+        for (block, dates) in self.dates[pixels].chunks(64).enumerate() {
+            if !reaches(block) {
+                continue;
+            }
+            for (offset, &date) in dates.iter().enumerate() {
+                if date >= from
+                    && let Some(after_pause) = luminance(block * 64 + offset)
+                {
+                    if !after_pause {
+                        return RedOverlap::InBoth;
+                    }
+                    found = RedOverlap::AfterPause;
                 }
-                found = RedOverlap::AfterPause;
             }
         }
         found
@@ -568,14 +577,19 @@ impl TierState {
             let in_bands = |bands: &[RedBand]| {
                 let mut found = RedOverlap::None;
                 for (band, red) in bands.iter().enumerate() {
-                    let overlap = red.overlap(arrival.window_from, 0..red.dates.len(), |offset| {
-                        frame.stage.counter.tier_pixel(
-                            band * size + offset,
-                            place,
-                            number,
-                            arrival.window_from,
-                        )
-                    });
+                    let overlap = red.overlap(
+                        arrival.window_from,
+                        0..red.dates.len(),
+                        |_| true,
+                        |offset| {
+                            frame.stage.counter.tier_pixel(
+                                band * size + offset,
+                                place,
+                                number,
+                                arrival.window_from,
+                            )
+                        },
+                    );
                     found = found.max(overlap);
                     if found == RedOverlap::InBoth {
                         break;
@@ -1004,4 +1018,61 @@ struct LenientInputs<'a> {
     run_started_without_pauses: bool,
     clock: &'a Clock,
     newest: Judged,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_overlap_reads_only_blocks_with_enough_runs() {
+        // Every fifth pixel has a recent red date.
+        let len = 7 * 64 + 32;
+        let mut red = RedBand::default();
+        for pixel in 0..len {
+            red.record(pixel, if pixel % 5 == 0 { 20 } else { 9 }, len);
+        }
+        // `with_runs` holds the pixels with enough runs, and whether each started after a pause.
+        let check = |with_runs: &[(usize, bool)], pixels: core::ops::Range<usize>| {
+            let run_at = |offset: usize| {
+                let place = pixels.start + offset;
+                with_runs
+                    .iter()
+                    .find(|(pixel, _)| *pixel == place)
+                    .map(|(_, paused)| *paused)
+            };
+            let all = red.overlap(10, pixels.clone(), |_| true, run_at);
+            let mut looked_at = Vec::new();
+            let some = red.overlap(
+                10,
+                pixels.clone(),
+                |block| (block * 64..(block + 1) * 64).any(|offset| run_at(offset).is_some()),
+                |offset| {
+                    looked_at.push(offset / 64);
+                    run_at(offset)
+                },
+            );
+            assert_eq!(some, all, "{with_runs:?} in {pixels:?}");
+            looked_at.dedup();
+            (some, looked_at)
+        };
+        assert_eq!(check(&[], 0..len), (RedOverlap::None, vec![]));
+        assert_eq!(
+            check(&[(200, true)], 0..len),
+            (RedOverlap::AfterPause, vec![3])
+        );
+        assert_eq!(check(&[(201, false)], 0..len), (RedOverlap::None, vec![3]));
+        assert_eq!(
+            check(&[(200, true), (450, false)], 0..len),
+            (RedOverlap::InBoth, vec![3, 7])
+        );
+        assert_eq!(
+            check(&[(200, true), (450, false)], 128..256),
+            (RedOverlap::AfterPause, vec![1])
+        );
+        assert_eq!(
+            check(&[(475, false)], 384..len),
+            (RedOverlap::InBoth, vec![1])
+        );
+    }
 }
