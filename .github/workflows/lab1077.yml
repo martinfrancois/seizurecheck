@@ -1,0 +1,31 @@
+name: Trial 1077
+on:
+  push:
+    branches: [trial/1077-lab]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build
+        run: |
+          cargo build --release -p seizurecheck-core --example lab1077
+          cp target/release/examples/lab1077 lab/new
+          git show a139368e:crates/seizurecheck-core/src/pattern/motion.rs > crates/seizurecheck-core/src/pattern/motion.rs
+          cargo build --release -p seizurecheck-core --example lab1077
+          cp target/release/examples/lab1077 lab/base
+      - name: Clips
+        run: |
+          command -v ffmpeg || { sudo apt-get update -q; sudo apt-get install -qy ffmpeg; }
+          bash lab/cases.sh | xargs -P 4 -L 1 bash lab/run.sh | tee lab/result.txt
+          grep -c WRONG lab/result.txt || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lab
+          path: lab

@@ -415,42 +415,126 @@ const PULSE_SHIFT: i16 = 2;
 /// Least distance between stripe ends such that every candidate interval overlaps at the middle.
 const UNIQUE_SPAN: u32 = PULSE_SHIFT.unsigned_abs() as u32 * 2;
 
-/// Equal-width stripes that overlap by more than half share the middle sample. That
-/// gives one displacement to check even for a wide stripe. Searching all shifts at
-/// each pixel would make the work grow with the stripe width.
-fn larger_shift(
-    before: &[MapPixel],
+/// The narrowest stripe, in samples, that a pulse track follows over a larger shift. The level
+/// of a narrower one changes with where its soft edges fall between the samples.
+const SHIFTED_SAMPLES: isize = 7;
+
+/// The most samples that give the level a neighbouring stripe is compared by, so that the work
+/// for a pixel does not grow with the width of its stripe.
+const COMPARED_SAMPLES: isize = 8;
+
+/// The first and the last sample of a stripe, in samples along the line from the pixel followed.
+type Ends = (isize, isize);
+
+/// The ends of the stripe of `map`, the sample `at`, when both lie in reach.
+fn ends(map: MapPixel, at: isize) -> Option<Ends> {
+    (map.to_start != OUT_OF_REACH && map.to_end != OUT_OF_REACH)
+        .then(|| (at - steps(map.to_start), at + steps(map.to_end)))
+}
+
+/// The ends of the stripe that touches the stripe `(start, end)` in `plane`, after it when
+/// `after` and before it otherwise, and whether it is light. Its pixel must have a pattern in the
+/// direction of `map`.
+fn beside(
+    plane: &[MapPixel],
     map: MapPixel,
     at: impl Fn(isize) -> Option<usize>,
+    (start, end): Ends,
+    after: bool,
+) -> Option<(Ends, bool)> {
+    let next = if after { end + 1 } else { start - 1 };
+    let pixel = plane[at(next)?];
+    if !comparable(pixel, map) {
+        return None;
+    }
+    Some((ends(pixel, next)?, pixel.light()))
+}
+
+/// Where the pixel's stripe `(start, end)` lay in the frame before: the stripe of its polarity
+/// with the least shift, below half a period, whose width differs by at most one sample. Only the
+/// stripe at the middle of the current one and those that touch it can be that near, so the work
+/// does not grow with the width of the stripe.
+fn shifted_from(
+    before: &[MapPixel],
+    map: MapPixel,
+    at: impl Fn(isize) -> Option<usize> + Copy,
+    (start, end): Ends,
     period: u64,
 ) -> Option<isize> {
-    let samples = steps(map.to_start) + steps(map.to_end) + 1;
-    let short = isize::from(PULSE_SHIFT);
-    if samples <= 2 * (short + 1) {
+    if end - start + 1 < SHIFTED_SAMPLES {
         return None;
     }
-    let middle = samples / 2;
-    let then = before[at(middle - steps(map.to_start))?];
-    if !comparable(then, map)
-        || then.light() != map.light()
-        || then.stripe_width() != map.stripe_width()
-    {
+    let middle = start.midpoint(end);
+    let there = before[at(middle)?];
+    if !comparable(there, map) {
         return None;
     }
-    let shift = middle - steps(then.to_start);
+    let under = ends(there, middle)?;
+    let (from, to) = if there.light() == map.light() {
+        under
+    } else {
+        let side = |after| {
+            beside(before, map, at, under, after)
+                .filter(|&(_, light)| light == map.light())
+                .map(|(ends, _)| ends)
+        };
+        let shift = |ends: Ends| (start - ends.0).abs();
+        match (side(false), side(true)) {
+            (Some(left), Some(right)) if shift(left) == shift(right) => return None,
+            (Some(left), Some(right)) if shift(right) < shift(left) => right,
+            (Some(left), _) => left,
+            (None, right) => right?,
+        }
+    };
+    let shift = start - from;
     let distance = u64::try_from(shift.unsigned_abs()).expect("a distance along a line");
-    (shift.abs() > short
-        && 2 * shift.abs() < samples
+    (shift.abs() >= isize::from(PULSE_SHIFT)
+        && (shift - (end - to)).abs() <= 1
         && 2 * distance * DIRECTIONS[map.primary()].step() < period)
-        .then_some(shift)
+        .then(|| (from - start).min(to))
+}
+
+/// The level by which neighbouring stripes are compared: the mean of up to
+/// [`COMPARED_SAMPLES`] samples spread over the stripe, without its first and last one where it
+/// has three or more.
+fn compared_level(
+    luminance: &[u32],
+    at: impl Fn(isize) -> Option<usize>,
+    (start, end): Ends,
+) -> Option<u32> {
+    let trim = isize::from(end - start >= 2);
+    let (start, end) = (start + trim, end - trim);
+    let last = (end - start).min(COMPARED_SAMPLES - 1);
+    let mut sum = 0_u64;
+    for sample in 0..=last {
+        let offset = (end - start) * sample / last.max(1);
+        sum += u64::from(luminance[at(start + offset)?]);
+    }
+    let samples = u64::try_from(last + 1).expect("a few samples");
+    Some(u32::try_from(sum / samples).expect("a mean of u32 values"))
+}
+
+/// Whether two levels differ by less than half a step: twice their difference would not reach
+/// the critical difference.
+fn level_with(critical: CriticalDifference, one: u32, other: u32) -> bool {
+    let darker = one.min(other);
+    let brighter = one.max(other);
+    !critical.is_reached(darker, brighter.saturating_add(brighter - darker))
 }
 
 /// Carry a pulse two samples as in `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 /// A larger shift needs agreement from the neighbouring stripes too. A pan can make one
 /// stripe appear to pulse when its neighbours stay at different levels.
-/// See `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`.
+/// See `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md` and
+/// `docs/adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md`.
 #[inline]
-fn carried_from(planes: Planes<'_>, map: MapPixel, (column, row): (usize, usize)) -> Option<usize> {
+fn carried_from(
+    planes: Planes<'_>,
+    map: MapPixel,
+    (column, row): (usize, usize),
+    peer_watch: Option<(u32, CriticalDifference)>,
+    any_peer_diverge: &mut bool,
+) -> Option<usize> {
     let before = planes.before?;
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
@@ -485,20 +569,27 @@ fn carried_from(planes: Planes<'_>, map: MapPixel, (column, row): (usize, usize)
         (None, None) => {}
     }
 
-    let source = matches(larger_shift(before, map, at, period)?)?;
-    let start = steps(map.to_start);
-    let end = steps(map.to_end);
-    let samples = start + end + 1;
-
-    // Check this sample against both ends and the same place one pair either way.
-    let luminance = planes.luminance;
-    let here = luminance[row * width + column];
-    if luminance[at(-start)?] != here || luminance[at(end)?] != here {
+    let own = ends(map, 0)?;
+    let source = at(shifted_from(before, map, at, own, period)?)?;
+    if !comparable(before[source], map) || before[source].light() != map.light() {
         return None;
     }
-    for offset in [-2 * samples, 2 * samples] {
-        let other = at(offset)?;
-        if !same_place(planes.now[other]) || luminance[other] != here {
+    let here = compared_level(planes.luminance, at, own)?;
+    for after in [false, true] {
+        let (between, light) = beside(planes.now, map, at, own, after)?;
+        let (next, next_light) = beside(planes.now, map, at, between, after)?;
+        if light == map.light() || next_light != map.light() {
+            return None;
+        }
+        let level = compared_level(planes.luminance, at, next)?;
+        let agrees = level_with(planes.critical, here, level);
+        if let Some((cutoff, peer)) = peer_watch
+            && here.min(level) >= cutoff
+            && level_with(peer, here, level) != agrees
+        {
+            *any_peer_diverge = true;
+        }
+        if !agrees {
             return None;
         }
     }
@@ -751,7 +842,13 @@ fn count_band(
                             levels.skip_in_row(column);
                             continue;
                         }
-                        let source = carried_from(planes, map, (column, row));
+                        let source = carried_from(
+                            planes,
+                            map,
+                            (column, row),
+                            peer_watch,
+                            &mut follow_diverged,
+                        );
                         if let Some(source) = source {
                             *track = carried[source];
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
@@ -823,7 +920,13 @@ fn count_band(
                         let source = if held {
                             Some(pixel)
                         } else {
-                            carried_from(planes, map, (column, row))
+                            carried_from(
+                                planes,
+                                map,
+                                (column, row),
+                                peer_watch,
+                                &mut follow_diverged,
+                            )
                         };
                         let level = if let Some(source) = source {
                             *track = carried[source];
@@ -903,7 +1006,7 @@ fn count_band(
                     let source = if held {
                         Some(pixel)
                     } else {
-                        carried_from(planes, map, (column, row))
+                        carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
                     };
                     let level = if let Some(source) = source {
                         *track = carried[source];
@@ -1047,7 +1150,7 @@ fn count_band(
             let source = if held {
                 Some(pixel)
             } else {
-                carried_from(planes, map, (column, row))
+                carried_from(planes, map, (column, row), peer_watch, &mut follow_diverged)
             };
             let level = if let Some(source) = source {
                 *track = carried[source];
@@ -2340,7 +2443,7 @@ impl MotionWindow {
                         let source = if held {
                             Some(pixel)
                         } else {
-                            carried_from(planes, map, (column, row))
+                            carried_from(planes, map, (column, row), None, &mut dummy_div)
                         };
                         let level = if let Some(source) = source {
                             *track = carried[source];
@@ -3351,7 +3454,10 @@ mod tests {
                     } else {
                         None
                     };
-                    assert_eq!(super::carried_from(planes, map, (x, 0)), expected);
+                    assert_eq!(
+                        super::carried_from(planes, map, (x, 0), None, &mut false),
+                        expected
+                    );
                 }
             }
         }
