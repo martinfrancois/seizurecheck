@@ -15872,6 +15872,9 @@ pub(crate) mod tests {
     /// The dropped pixels, the counted ones and the map.
     type Map = (crate::pattern::Dropped, u64, Vec<u32>);
 
+    /// Per group the map, then the same without the exemption of checkerboards.
+    type MapsOfBoth = [(Map, Map); 2];
+
     impl PairMaps {
         /// The maps of both groups, and the same without the exemption of checkerboards. With a
         /// `limit` they are drawn as `pre_scan_bound_pair` does, after the search, and there are
@@ -15885,7 +15888,7 @@ pub(crate) mod tests {
             thresholds: [CriticalDifference; 2],
             blocks: &[(u32, u32)],
             limit: Option<u64>,
-        ) -> Option<([(Map, Map); 2], bool)> {
+        ) -> Option<(MapsOfBoth, bool)> {
             use crate::pattern::frame_map::{self, MapRule, Tiles};
 
             let tiles = Tiles::new(band.tile, width, view.len() / width);
@@ -16063,10 +16066,9 @@ pub(crate) mod tests {
                 }
             }
         }
-        eprintln!("COUNTS {left_out:?} {needed_after_all:?}");
-        assert!(left_out.iter().all(|&n| n > 0), "{left_out:?}");
+        assert!(left_out.iter().all(|&n| n > 50), "{left_out:?}");
         assert!(
-            needed_after_all.iter().flatten().all(|&n| n > 0),
+            needed_after_all.iter().flatten().all(|&n| n > 4),
             "{needed_after_all:?}"
         );
     }
