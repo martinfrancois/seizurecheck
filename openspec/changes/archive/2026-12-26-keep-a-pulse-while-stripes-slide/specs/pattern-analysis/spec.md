@@ -13,12 +13,11 @@ and keeps its other scenarios.
 
 ### Requirement: A sliding stripe keeps its pulse when its neighbours agree
 
-Without a match at two samples a stripe of seven or more MUST match the nearest one of its
-polarity and direction in the frame before, below half a period, within one sample of width. The
-next of its polarity on each side MUST differ in mean level by less than half the critical
-difference. Unless both are equal, a pulse MUST NOT count while one of the 15 nearest on a side
-lies a critical difference toward the earlier level. Time on screen MUST be tested apart from
-the pulse interval (ADR 0509).
+Without a match at two samples a stripe of seven or more MUST match the nearest one of its polarity
+and direction in the frame before, below half a period, within one sample of width. The next alike
+on each side MUST differ in mean level by less than half the critical difference. Later steps back
+MUST NOT count while one of the 15 nearest on a side lies a critical difference toward the earlier
+level, except in a match with equal ones. Time on screen MUST stay apart from the pulse (ADR 0509).
 
 #### Scenario: A pan shows a pulse across three samples of movement
 

@@ -517,6 +517,27 @@ fn issue_1077_a_pan_over_stripes_of_a_fractional_period_does_not_add_up_to_a_pul
 }
 
 #[test]
+fn issue_1077_a_pan_over_groups_of_equal_stripes_does_not_add_up_to_a_pulse() {
+    // In the frame of a longer move both neighbours have the level of the stripe. The path still
+    // comes from another stripe, and its next moves of two pixels lead over the edge of a group.
+    for (fps, tenths, light, group) in [(60, 222, 14, 10), (60, 178, 12, 15), (50, 222, 14, 10)] {
+        check_pan(fps, false, |frame, x| {
+            if !(100..1_200).contains(&x) {
+                return 128;
+            }
+            let position = i64::from(x) - (tenths * i64::from(frame)).div_euclid(10);
+            if position.rem_euclid(20) >= light {
+                20
+            } else if position.div_euclid(20 * group).rem_euclid(2) == 0 {
+                255
+            } else {
+                195
+            }
+        });
+    }
+}
+
+#[test]
 fn issue_1077_a_path_that_starts_beside_the_darkest_stripe_does_not_add_up_to_a_pulse() {
     // The next stripes agree with the darkest one of the cycle alone, so the path of a pixel can
     // start there in a frame whose stripes moved by one pixel at one end and two at the other.

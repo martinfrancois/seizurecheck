@@ -38,8 +38,8 @@ Which stripes are neighbours, and how much may their levels differ?
 ## Decision Outcome
 
 Chosen option: "Half the critical difference, and no stripe in view with the earlier level",
-because it keeps the pulse in every encoded clip tried except the weakest, and passes nearly
-every pan tried.
+because it keeps the pulse in every encoded clip tried except the weakest, and fails three of the
+570 random pans that passed before.
 
 The neighbours are found by the edges the scan has measured: from the end of the stripe across the
 next one to the next of the same polarity. The stripe in the frame before is the nearest one of the
@@ -63,17 +63,20 @@ picture tells the two apart. In a pan the stripe that had the earlier level is s
 stripes away. In a pulse all stripes have left that level. So a step back does not count while one
 of the 15 nearest stripes on a side differs from the current one by the critical difference toward
 the earlier level. Fifteen stripes are half of the 30 frames that 0.5 s has at 60 frames a second,
-for a pan of about one period a frame. The test is left out where both neighbours have exactly the
-same level, as ADR 0455 counts such a pulse. In a pan of about a period a frame the path then has
-no change to show, because the next stripe has the same level.
+for a pan of about one period a frame. The test is left out for a step in the frame of a larger
+move whose two neighbours have exactly the level of the stripe, as ADR 0455 counts such a pulse. In
+a pan of about a period a frame the path has no step in such a frame, because the stripe it came
+from is one of the neighbours.
 
 A pan rarely moves by whole samples. At 22.2 pixels a frame the path moves by two samples in most
 frames and by three in the others, so a whole way up or down can have moves of two only. One larger
-move marks the track. The mark stays until the track starts again, or until its level steps in a
-frame in which both ends of the stripe stay where they were. It has to be both ends to the sample.
-A first version dropped the mark at every step and a second one where the ends moved by up to one
-sample, and each failed some pans at 50 or 60 frames a second. The mark takes a bit of the frame
-number that no video reaches, so a track still costs 8 bytes a pixel.
+move marks the track, also a track that starts with this move. The mark stays until the track starts
+again, or until its level steps in a frame in which both ends of the stripe stay where they were. It
+has to be both ends to the sample. Four weaker forms were tried: dropping the mark at every step,
+dropping it where the ends moved by up to one sample, starting a track without it, and setting none
+where both neighbours have exactly the same level. Each failed pans that pass without the change.
+The mark takes a bit of the frame number that no video reaches, so a track still costs 8 bytes a
+pixel.
 
 ### Consequences
 
@@ -85,9 +88,9 @@ number that no video reaches, so a track still costs 8 bytes a pixel.
 * Bad, because stripes below seven samples are still followed only up to a shift of two. The level
   of a narrow stripe changes with where its soft edges fall between the samples.
 * Bad, because neighbours that pulse in opposite phase still do not agree.
-* Neutral, because a pan over steady stripes in groups of three equal ones can still show a pulse
-  at about three periods a frame. The next stripes have the same level there, and the path skips
-  from group to group. ADR 0455 counts such a picture as a displayed pulse. Stripes narrower than
+* Neutral, because a pan over steady stripes in groups of equal ones can still show a pulse from
+  about two periods a frame on. The next stripes have the same level there, and the path skips from
+  group to group. ADR 0455 counts such a picture as a displayed pulse. Stripes narrower than
   their gaps now count in it too.
 
 ### Confirmation
@@ -105,7 +108,7 @@ counts.
 * Good, because the two mistakes are kept apart: noise is a small difference between neighbours, a
   pan is a whole step between stripes that are in view together.
 * Bad, because a step back needs a look at up to 30 stripes. It runs only for stripes that slide
-  by more than two samples and step back.
+  by more than two samples at some time and then step back.
 
 ### Half the critical difference alone
 
@@ -156,18 +159,23 @@ waves, a single step, a pulse on half of the patch or neighbours in opposite pha
 changes its verdict. Six of those fail with and without the change, because stripes that drift by
 4.5 pixels a frame count as changing by themselves.
 
-Another 1,500 clips show pans at random speeds from 2 to 70 pixels a frame over steady stripes, at
-15 to 60 frames a second, 233 of them in H.264. 929 fail with and without the change, because so
-fast a drift counts as changing by itself. Of the other 571, three fail with the change, with
-25.6% of the frame against the limit of 25%. Two of them were followed step by step. They move 2.3
-periods a frame over levels that repeat every 20 stripes, so the stripe with the earlier level
-lies just beyond the 15 looked at. Looking further would miss more pulses beside steady stripes.
+Another 1,499 clips show pans at random speeds from 2 to 70 pixels a frame over steady stripes, at
+15 to 60 frames a second, 233 of them in H.264. 927 fail with and without the change, because so
+fast a drift counts as changing by itself. Of the 570 that passed, three fail one rule set with the
+change, with 25.6% of the frame against the limit of 25%. Two of them were followed step by step.
+They move 2.3 periods a frame over levels that repeat every 20 stripes, so the stripe with the
+earlier level lies just beyond the 15 looked at. Looking further would miss more pulses beside
+steady stripes.
 
-Four more of the 1,500 change under one rule set. Two pans, at 38.7 and 39.1 pixels a frame in
-H.264, failed NHK/JBA before and now fail ITU-R as well. Their stripes seem to move by one or two
-pixels back, which counts as a pulse in place, and where compression moved an edge the track is no
-longer lost. Two pans, at 37.9 and 62.3 pixels a frame, failed NHK/JBA and now pass. Their path
-moves by two pixels in most frames and by three in some, and the mark now covers the moves of two.
+Three more of them change under one rule set. A pan at 39.1 pixels a frame in H.264 failed NHK/JBA
+before and now fails ITU-R as well. Its stripes seem to move by one or two pixels back, which counts
+as a pulse in place, and where compression moved an edge the track is no longer lost. Two pans, at
+37.9 and 62.3 pixels a frame, failed NHK/JBA and now pass. Their path moves by two pixels in most
+frames and by three in some, and the mark now covers the moves of two.
+
+A last set of 960 pans, 140 of them in H.264, has stripes whose period is not a whole number of
+pixels, at a speed near one, two or three periods a frame. None of them fails a rule set that it
+passed before. 15 that failed now pass, and three fail one rule set instead of four.
 
 How strong the pulse must be depends on the encoder. The table gives the pulse as the light level's
 way down from 200 cd/m2, for stripes that slide three pixels a frame, and the rule sets that fail.
@@ -187,11 +195,14 @@ sets and one thread:
 
 | Clip | Before | With the change |
 | --- | ---: | ---: |
-| Street pan of *Tears of Steel*, 1280 by 534 pixels, 31 frames | 39.70 billion | +0.35% |
+| Street pan of *Tears of Steel*, 1280 by 534 pixels, 31 frames | 39.70 billion | +0.37% |
 | Recorded walk along a fence, 1920 by 1080 pixels, 60 frames | 184.30 billion | +0.06% |
 | Stripes that slide and pulse, lossless, fail before and after | 122.26 billion | +3.4% |
 | Steady stripes that slide, H.264, pass before and after | 123.74 billion | +14% |
 | Stripes that slide and pulse, H.264, passed before | 156.86 billion | +24% |
 
 The neighbours are compared once per stripe and line. Compared for each pixel, the last clip cost
-128% more.
+128% more. The first and the last clip were counted with the final code, the other three just
+before a track could start with the mark.
+
+37 public clips, among them pans, credits, animation and storms, give the same report as before.

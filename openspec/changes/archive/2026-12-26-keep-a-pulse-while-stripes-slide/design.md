@@ -22,13 +22,14 @@ up to two samples as they are.
   doesn't grow with the width.
 - `step_from` gives the critical difference without the limit on the darker level that some rule
   sets have, so all rule sets find the same neighbours.
-- A larger shift marks the track unless both neighbours have exactly the same level. The mark
-  outlives a step, because a way up or down in a pan by parts of a pixel can have moves of two
-  samples or fewer. A step in a frame in which both ends stay where they were ends it.
+- A larger shift marks the track, also one that starts with it. The mark outlives a step, because a
+  way up or down in a pan by parts of a pixel can have moves of two samples or fewer. A step in a
+  frame in which both ends stay where they were ends it.
 - What `moved_from` and `earlier_level_in_view` find is the same for each pixel of a stripe.
   `StripeMemo` keeps it for the last stripe of each line, so it is found once per line.
-- `earlier_level_in_view` runs only when a step back on a marked track would count. It looks at up
-  to 15 stripes on each side.
+- `earlier_level_in_view` runs only when a step back on a marked track would count, and not where
+  both neighbours have exactly the level of the stripe in the frame of a larger shift. It looks at
+  up to 15 stripes on each side.
 
 ## Risks / Trade-offs
 

@@ -479,9 +479,11 @@ const STRIPES_IN_VIEW: usize = 15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Source {
     pixel: usize,
-    /// The stripe is a [`Moved`] one and its neighbours do not have its exact level, so stripes of
-    /// steady levels that move past could have given the levels followed.
+    /// The stripe is a [`Moved`] one, so stripes of steady levels that move past could have given
+    /// the levels followed.
     may_be_another: bool,
+    /// See [`Moved::neighbours_equal`].
+    neighbours_equal: bool,
 }
 
 impl Source {
@@ -490,6 +492,7 @@ impl Source {
         Self {
             pixel,
             may_be_another: false,
+            neighbours_equal: false,
         }
     }
 }
@@ -501,8 +504,10 @@ pub(super) struct Moved {
     /// How far the first and the last sample lay before or after those of now, in samples.
     first: isize,
     last: isize,
-    /// See [`Source::may_be_another`].
-    may_be_another: bool,
+    /// The next stripe on each side has exactly the level of this one. A step in this very frame
+    /// is then one of them all, which `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md`
+    /// counts.
+    neighbours_equal: bool,
 }
 
 /// The first and the last sample of a stripe, in samples along the line from the pixel followed.
@@ -639,7 +644,7 @@ fn carried_from(
     let Moved {
         first,
         last,
-        may_be_another,
+        neighbours_equal,
     } = moved.of(key, place, || moved_from(planes, before, map, at, own))?;
     let distance = u64::try_from(first.unsigned_abs()).expect("a distance along a line");
     if 2 * distance * DIRECTIONS[map.primary()].step() >= period {
@@ -649,7 +654,8 @@ fn carried_from(
     let pixel = at(first.min(own.1 + last))?;
     (comparable(before[pixel], map) && before[pixel].light() == map.light()).then_some(Source {
         pixel,
-        may_be_another,
+        may_be_another: true,
+        neighbours_equal,
     })
 }
 
@@ -678,19 +684,19 @@ fn moved_from(
 ) -> Option<Moved> {
     let then = shifted_from(before, map, at, own)?;
     let here = compared_level(planes.luminance, at, own)?;
-    let mut may_be_another = false;
+    let mut neighbours_equal = true;
     for after in [false, true] {
         let next = next_alike(planes.now, map, at, own, after)?;
         let level = compared_level(planes.luminance, at, next)?;
         if !level_with(planes.critical, here, level) {
             return None;
         }
-        may_be_another |= level != here;
+        neighbours_equal &= level == here;
     }
     Some(Moved {
         first: then.0 - own.0,
         last: then.1 - own.1,
-        may_be_another,
+        neighbours_equal,
     })
 }
 
@@ -794,7 +800,7 @@ fn follow(
     any_peer_diverge: &mut bool,
     (number, oldest): (u32, u32),
 ) -> bool {
-    let Some(level) = level else {
+    let Some(level) = level.filter(|&level| level != NO_LEVEL) else {
         if *track != Track::default() {
             *track = Track::default();
         }
@@ -803,9 +809,9 @@ fn follow(
     if level == track.level {
         return false;
     }
-    if track.level == NO_LEVEL || level == NO_LEVEL {
+    if track.level == NO_LEVEL {
         // A path that starts while the stripe moves past others starts with the note.
-        let may_be_another = level != NO_LEVEL && track.may_be_another();
+        let may_be_another = track.may_be_another();
         *track = Track::stepped(level, 0, false);
         if may_be_another {
             track.mark_another();
@@ -838,7 +844,8 @@ fn follow(
 }
 
 /// [`follow`] for the pixel `map` at `place`: where another stripe may have given the level, a
-/// step back counts only when no stripe in view keeps the earlier level.
+/// step back counts only when no stripe in view keeps the earlier level, or when the stripe and
+/// its neighbours moved to the same level in this frame, see [`Moved::neighbours_equal`].
 #[expect(
     clippy::too_many_arguments,
     reason = "the arguments of follow and the pixel they belong to"
@@ -848,6 +855,7 @@ fn follow_from(
     planes: Planes<'_>,
     map: MapPixel,
     place: (usize, usize),
+    source: Option<Source>,
     track: &mut Track,
     level: Option<u32>,
     in_place: bool,
@@ -867,7 +875,7 @@ fn follow_from(
         any_peer_diverge,
         frames,
     );
-    if !back || !may_be_another {
+    if !back || !may_be_another || source.is_some_and(|source| source.neighbours_equal) {
         return back;
     }
     let at = |shift| along_line(planes, map, place, shift);
@@ -1073,6 +1081,7 @@ fn count_band(
                                     planes,
                                     map,
                                     (column, row),
+                                    Some(source),
                                     track,
                                     level,
                                     in_place,
@@ -1235,6 +1244,7 @@ fn count_band(
                             planes,
                             map,
                             (column, row),
+                            source,
                             track,
                             level,
                             in_place,
@@ -1385,6 +1395,7 @@ fn count_band(
                     planes,
                     map,
                     (column, row),
+                    source,
                     track,
                     level,
                     in_place,
@@ -2680,6 +2691,7 @@ impl MotionWindow {
                                 planes,
                                 map,
                                 (column, row),
+                                source,
                                 track,
                                 level,
                                 in_place,
@@ -3695,6 +3707,7 @@ mod tests {
         let from = |may_be_another| super::Source {
             pixel: 0,
             may_be_another,
+            neighbours_equal: false,
         };
         let step_to = |track: &mut Track, level, in_place, number| {
             follow(
