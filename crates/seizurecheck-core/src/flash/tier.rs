@@ -2078,8 +2078,8 @@ mod tests {
                 counter = counter.compact(&[6, 10], false);
             }
             let mut strengths = RunStrengths::new(PIXELS, limit);
-            // How often a strong area, one that changes without the run after a pause, a start, and
-            // one that counts only with the run after a pause were seen.
+            // How often there was a strong area, a flash area that is smaller without the run after a
+            // pause, a start, and a strong area that is smaller without it.
             let mut seen = [0; 4];
             for now in 1..=90_u32 {
                 let from = now.saturating_sub(24).max(1);
