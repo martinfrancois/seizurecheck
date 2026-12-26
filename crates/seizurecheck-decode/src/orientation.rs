@@ -3,9 +3,11 @@
 //! the band of the pattern rules depend on the shape the viewer sees, see
 //! `docs/adr/0365-the-picture-is-turned-and-mirrored-as-the-file-asks.md`.
 
-use seizurecheck_core::frame::{ChromaSubsampling, Frame, FrameFormat, Pixels};
+use std::sync::Arc;
 
-use crate::pixel_shape::stored_at;
+use seizurecheck_core::frame::{ChromaSubsampling, Frame, FrameFormat, Pixels, StripeLines};
+
+use crate::pixel_shape::Stretched;
 
 /// How a player turns or mirrors the stored picture before it shows it, by multiples of 90
 /// degrees, which moves pixels without changing them.
@@ -228,8 +230,7 @@ impl Orientation {
     }
 
     /// `frame` as a player shows it once its pixels are square, a picture of `square` = (width,
-    /// height) before the turn: each pixel of that picture is the stored pixel under its centre,
-    /// so whole columns or rows are repeated
+    /// height) before the turn, by repeating whole columns or rows
     /// (`docs/adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md`),
     /// and the turn and mirror then move those pixels without changing them.
     pub(crate) fn show_square(self, frame: &Frame, square: (u32, u32)) -> Frame {
@@ -245,6 +246,11 @@ impl Orientation {
             usize::try_from(square.0).expect("a square width fits in usize"),
             usize::try_from(square.1).expect("a square height fits in usize"),
         );
+        let before = frame.stripe_lines();
+        let columns = Stretched::new(square.0, width, before.map(|lines| lines.columns()));
+        let rows = Stretched::new(square.1, height, before.map(|lines| lines.rows()));
+        let stripe_lines = self.stripe_lines(&columns, &rows);
+        let (columns, rows) = (columns.lines, rows.lines);
         // The column and row of the stored pixel shown at `x` and `y`.
         let stored = |x: usize, y: usize| {
             let (column, row) = if self.transposed { (y, x) } else { (x, y) };
@@ -258,10 +264,7 @@ impl Orientation {
             } else {
                 row
             };
-            (
-                stored_at(column, square.0, width),
-                stored_at(row, square.1, height),
-            )
+            (columns[column], rows[row])
         };
         let pixels = match frame.pixels() {
             Pixels::PackedRgb(samples) => Pixels::PackedRgb(shown_plane(shown, 3, |x, y| {
@@ -323,8 +326,41 @@ impl Orientation {
                 }
             }
         };
-        Frame::new(shown_format, frame.timestamp(), pixels)
-            .expect("the samples of a valid frame, moved, make a valid frame")
+        let shown = Frame::new(shown_format, frame.timestamp(), pixels)
+            .expect("the samples of a valid frame, moved, make a valid frame");
+        match stripe_lines {
+            Some(lines) => shown
+                .with_stripe_lines(Arc::new(lines))
+                .expect("lines of the picture as shown fit it"),
+            None => shown,
+        }
+    }
+
+    /// The columns and rows of the picture as shown in which the pattern check reads it, when its
+    /// pixels made square have `columns` and `rows` before the turn. `None` where it reads the picture
+    /// as it is.
+    fn stripe_lines(self, columns: &Stretched, rows: &Stretched) -> Option<StripeLines> {
+        if columns.for_stripes.is_none() && rows.for_stripes.is_none() {
+            return None;
+        }
+        let turned = |lines: &Stretched, is_reversed: bool| {
+            let last = lines.lines.len() - 1;
+            let turn = |line: usize| if is_reversed { last - line } else { line };
+            (0..lines.lines.len())
+                .map(|line| {
+                    let line = turn(line);
+                    let read = lines.for_stripes.as_ref().map_or(line, |read| read[line]);
+                    turn(read)
+                })
+                .collect()
+        };
+        let columns = turned(columns, self.columns_reversed);
+        let rows = turned(rows, self.rows_reversed);
+        Some(if self.transposed {
+            StripeLines::new(rows, columns)
+        } else {
+            StripeLines::new(columns, rows)
+        })
     }
 
     /// The format of a frame of `format` as a player shows it, whose pixels made square give a
@@ -631,6 +667,72 @@ mod tests {
                 cr: vec![20, 20, 20, 20, 21, 21],
             }
         );
+    }
+
+    /// The pattern check reads the stretched picture with evenly spaced lines, turned as the picture
+    /// is.
+    #[test]
+    fn the_picture_for_the_pattern_check_is_turned_with_the_picture() {
+        // The stored column and row under the centre of each one of 12 by 9.
+        const COLUMNS: [u16; 12] = [0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7];
+        const ROWS: [u16; 9] = [0, 1, 1, 2, 3, 3, 4, 5, 5];
+        let mut stored = *yuv420().format();
+        (stored.width, stored.height) = (8, 6);
+        let luma: Vec<u16> = (0..6)
+            .flat_map(|row| (0..8).map(move |column| 10 * row + column))
+            .collect();
+        let pixels = Pixels::PlanarYCbCr {
+            subsampling: ChromaSubsampling::Cs444,
+            y: luma,
+            cb: vec![128; 48],
+            cr: vec![128; 48],
+        };
+        let stored = Frame::new(stored, yuv420().timestamp(), pixels).expect("a valid frame");
+
+        for number in 0..8 {
+            let orientation = Orientation {
+                transposed: number & 1 != 0,
+                columns_reversed: number & 2 != 0,
+                rows_reversed: number & 4 != 0,
+            };
+            let shown = orientation.show_square(&stored, (12, 9));
+            let width = usize::try_from(shown.format().width).expect("a small width");
+            let Pixels::PlanarYCbCr { y: luma, .. } = shown.pixels() else {
+                panic!("the pixels keep their kind");
+            };
+            let lines = shown.stripe_lines().expect("the picture is stretched");
+            let read: Vec<u16> = lines
+                .rows()
+                .iter()
+                .flat_map(|row| {
+                    lines
+                        .columns()
+                        .iter()
+                        .map(move |column| row * width + column)
+                })
+                .map(|at| luma[at])
+                .collect();
+
+            let (mut columns, mut rows) = (COLUMNS.to_vec(), ROWS.to_vec());
+            if orientation.columns_reversed {
+                columns.reverse();
+            }
+            if orientation.rows_reversed {
+                rows.reverse();
+            }
+            let expected: Vec<u16> = if orientation.transposed {
+                columns
+                    .iter()
+                    .flat_map(|column| rows.iter().map(move |row| 10 * row + column))
+                    .collect()
+            } else {
+                rows.iter()
+                    .flat_map(|row| columns.iter().map(move |column| 10 * row + column))
+                    .collect()
+            };
+            assert_eq!(read, expected, "{orientation:?}");
+        }
+        assert_eq!(Orientation::AS_STORED.show(&stored).stripe_lines(), None);
     }
 
     #[test]

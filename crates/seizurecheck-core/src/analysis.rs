@@ -26,7 +26,7 @@ use crate::flash::admission::{FrameSize, Scratch};
 use crate::flash::balance::Boxes;
 use crate::flash::clock::{Clock, Edge, FIRST_FRAME_NUMBER, FrameNumber};
 use crate::flash::moving::{Levels, LitArea, Samples};
-use crate::frame::{Frame, FrameFormat, Timestamp};
+use crate::frame::{Frame, FrameFormat, StripeLines, Timestamp};
 use crate::pattern::{
     Band, DetectorKey, GreyCodes, MapBufferPool, MotionPeerDiverge, PatternDetector, SharedPeer,
     Staging, Timeline,
@@ -386,6 +386,9 @@ pub struct Analyzer {
     limits: Option<Limits>,
     /// The frames whose findings are reported.
     gate: Gate,
+    /// The rows and columns in which the pattern check reads the newest frame, where it does not read
+    /// the frame as it is. Only the full pass sets them: the shortened one ends at such a frame.
+    stripe_lines: Option<Arc<StripeLines>>,
     /// The staging plane the pattern detectors share.
     pattern_staging: Staging,
     /// Shared pool of reusable `MapPixel` buffers across Phase-1 precompute and Phase-2 replay.
@@ -1850,10 +1853,12 @@ impl Analyzer {
         frame: &Frame,
         next: Option<Timestamp>,
     ) -> Result<Offered, AnalysisError> {
+        // The bounds read each frame as it is.
         if self.pass.uses_bounds()
-            && self
-                .offered_end
-                .is_some_and(|expected| expected != frame.timestamp())
+            && (frame.stripe_lines().is_some()
+                || self
+                    .offered_end
+                    .is_some_and(|expected| expected != frame.timestamp()))
         {
             self.unresolved = true;
             if let Some(pool) = &self.async_pattern {
@@ -1948,14 +1953,27 @@ impl Analyzer {
         // whole frame, so a step that needs sums over the whole frame belongs there. The
         // photometry history still holds the frame before, which every lookback reaches.
         self.admit_and_count_with_extra_lazy(number, at);
+        // This reads which luminance stayed the same, before the stripe lines can change that.
+        self.track_moving_flashes(&levels, number, at);
         if self.pass == MeasurementPass::FlashAndBounds {
             self.check_pattern_bounds(frame.timestamp());
         } else {
+            self.read_stripes_in(frame.stripe_lines());
             self.check_patterns(frame.timestamp());
         }
-        self.track_moving_flashes(&levels, number, at);
         self.frames += 1;
         Ok(())
+    }
+
+    /// Lets the pattern check read the newest frame in the rows and columns `lines`, or as it is.
+    fn read_stripes_in(&mut self, lines: Option<&Arc<StripeLines>>) {
+        if self.stripe_lines.as_ref() != lines {
+            // The same frame in other rows and columns is another picture.
+            for photometry in &mut self.photometries {
+                photometry.same_luminance_as_before = false;
+            }
+            self.stripe_lines = lines.cloned();
+        }
     }
 
     /// Luminance of the lit-area samples for the newest frame, reusing already-measured
@@ -2072,6 +2090,18 @@ impl Analyzer {
             .get_or_insert_with(|| Timeline::new(timestamp.time_base));
         timeline.push(timestamp.pts);
         let number = timeline.frames();
+        // The luminance of the frame in the rows and columns the pattern check reads, per photometry
+        // that measures patterns.
+        let stretched: Vec<Option<Arc<Vec<u32>>>> = match &self.stripe_lines {
+            Some(lines) => (0..self.photometries.len())
+                .map(|index| {
+                    let is_read = self.patterns.iter().any(|s| s.key.photometry == index);
+                    let luminance = &self.photometries[index].luminance;
+                    is_read.then(|| Arc::new(lines.picture(luminance.now())))
+                })
+                .collect(),
+            None => vec![None; self.photometries.len()],
+        };
         for stage in &mut self.patterns {
             let Some(detector) = stage.detector.as_mut() else {
                 continue;
@@ -2080,7 +2110,9 @@ impl Analyzer {
             if photometry.same_luminance_as_before
                 && photometry.frame_min_luminance < photometry.frame_max_luminance
             {
-                detector.repeat(number, photometry.luminance.now());
+                let stretched = stretched[stage.key.photometry].as_deref();
+                let luminance = stretched.map_or(photometry.luminance.now(), Vec::as_slice);
+                detector.repeat(number, luminance);
             }
         }
         let replaying = kept.is_some();
@@ -2117,11 +2149,17 @@ impl Analyzer {
                 return;
             };
             let photometry = &photometries[leader.key.photometry];
-            let lum_now = photometry.luminance.now();
+            let stretched = stretched[leader.key.photometry].as_ref();
+            let lum_now = stretched.map_or(photometry.luminance.now(), |plane| plane.as_slice());
             let width = leader.width;
             let height = lum_now.len().checked_div(width).unwrap_or(0);
-            let lum_q = photometry.replay_lum_q();
-            let block_ranges = photometry.valid_block_ranges(width, height);
+            // Both describe the frame as it is.
+            let (lum_q, block_ranges) = if stretched.is_none() {
+                let ranges = photometry.valid_block_ranges(width, height);
+                (photometry.replay_lum_q(), ranges)
+            } else {
+                (None, None)
+            };
             let peer0_crit = leader.key.critical_difference;
             let peer0_elides_this = leader
                 .detector
@@ -2323,7 +2361,9 @@ impl Analyzer {
                         .then(|| before[0].1.detector.as_ref())
                         .flatten()
                 });
-                let lum_arc = photometry.luminance.now_arc();
+                let lum_arc = stretched
+                    .cloned()
+                    .or_else(|| photometry.luminance.now_arc());
                 detector.peer_motion_watch = (position == 0).then_some(peer_watch).flatten();
                 detector.scan_with_peer_rm_q(
                     number,

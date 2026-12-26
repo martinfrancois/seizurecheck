@@ -1061,7 +1061,11 @@ Platform, language and decoding:
 - [ADR 0436](adr/0436-the-picture-is-stretched-to-square-pixels-by-repeating-whole-columns-or-rows.md):
   the picture is stretched to square pixels as FFmpeg's player reads the pixel shape, by
   repeating whole stored columns or rows before the turn; a shape that stretches it more than 4
-  times, or that only the header of a PNG, JPEG or GIF states, gets no verdict; narrows ADR 0081
+  times, or that only the header of a PNG, JPEG or GIF states, gets no verdict; narrows ADR 0081;
+  narrowed by ADR 0612
+- [ADR 0612](adr/0612-repeated-rows-and-columns-keep-the-share-of-single-lines.md): the repeated rows and
+  columns are spread so that a flash in every second row, or in any other row up to every eighth, keeps its
+  share of the picture, and the pattern check reads the picture with evenly spaced ones; narrows ADR 0436
 
 Evidence and publication:
 

@@ -704,8 +704,22 @@ impl ParallelAnalyzer {
         core::mem::take(&mut self.captures)
     }
 
+    /// Leaves the groups that only bound the patterns without a result, so that the caller analyses the
+    /// video again with the detailed detector.
+    fn need_the_detailed_detector(&mut self) {
+        for analyzer in &mut self.analyzers {
+            if analyzer.pass.uses_bounds() {
+                analyzer.unresolved = true;
+                analyzer.ledger = None;
+                analyzer.lazy_red_share = None;
+                analyzer.lazy_red_share_extra = None;
+            }
+        }
+    }
+
     /// Offers each frame to every group. Once a bound needs detailed history the callback
-    /// receives [`Offered::Ended`] on the next offer, and [`Self::resolved`] is false.
+    /// receives [`Offered::Ended`] on the next offer, and [`Self::resolved`] is false. So it does at a
+    /// frame with [`Frame::stripe_lines`], which the bounds don't read.
     ///
     /// # Errors
     ///
@@ -789,7 +803,8 @@ impl ParallelAnalyzer {
             }));
         }
         let incomplete = AtomicBool::new(false);
-        thread::scope(|scope| {
+        let mut has_stripe_lines = false;
+        let fed = thread::scope(|scope| {
             if others.is_empty() && first.pass.uses_bounds() {
                 let (sender, frames) = mpsc::sync_channel::<FrameJob>(self.queue_capacity);
                 let incomplete = &incomplete;
@@ -940,7 +955,9 @@ impl ParallelAnalyzer {
                     .map_err(AnalysisError::threads_not_started)?;
                 let mut fp_odd = false;
                 let result = source(&mut |frame, next| {
-                    if incomplete.load(Ordering::Relaxed) {
+                    // The bounds read each frame as it is.
+                    has_stripe_lines |= frame.stripe_lines().is_some();
+                    if has_stripe_lines || incomplete.load(Ordering::Relaxed) {
                         if let Some(pool) = plane_pool {
                             pool.put_frame(frame);
                         }
@@ -1036,7 +1053,11 @@ impl ParallelAnalyzer {
                 );
             }
             Ok(result)
-        })
+        });
+        if has_stripe_lines {
+            self.need_the_detailed_detector();
+        }
+        fed
     }
 
     /// The stretches of frames, by position from 0 and inclusive, in order, whose patterns
@@ -1305,7 +1326,7 @@ mod tests {
 
     use super::*;
     use crate::colour::{ColourDescription, Matrix, Primaries, Range, Transfer};
-    use crate::frame::{BitDepth, FieldOrder, Pixels, TimeBase};
+    use crate::frame::{BitDepth, FieldOrder, Pixels, StripeLines, TimeBase};
     use crate::rule_set::{ITU_R_BT1702_3, OFCOM_ANNEX_1, WCAG_2_3_1};
 
     const RULES: [RuleSet; 3] = [OFCOM_ANNEX_1, WCAG_2_3_1, ITU_R_BT1702_3];
@@ -1436,6 +1457,76 @@ mod tests {
             }
             assert_eq!(grouped.finish(None).unwrap().unwrap(), expected);
         }
+    }
+
+    /// `frames` with their columns in the order 0 64 1 65 and so on, and the columns in which the pattern check
+    /// finds the picture of before. In the frames as they are the stripes of [`pictures`] are twice as wide.
+    fn with_columns_apart(frames: &[Frame]) -> Vec<Frame> {
+        let apart = |column: usize| column / 2 + column % 2 * 64;
+        let lines = Arc::new(StripeLines::new(
+            (0..128)
+                .map(|column| column % 64 * 2 + column / 64)
+                .collect(),
+            (0..64).collect(),
+        ));
+        frames
+            .iter()
+            .map(|frame| {
+                let Pixels::PackedRgb(rgb) = frame.pixels() else {
+                    panic!("the pictures are R'G'B'");
+                };
+                let moved = (0..128 * 64)
+                    .flat_map(|at| {
+                        let from = 3 * (at / 128 * 128 + apart(at % 128));
+                        rgb[from..from + 3].to_vec()
+                    })
+                    .collect();
+                Frame::new(*frame.format(), frame.timestamp(), Pixels::PackedRgb(moved))
+                    .and_then(|frame| frame.with_stripe_lines(Arc::clone(&lines)))
+                    .expect("a valid frame")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn patterns_are_measured_in_the_stripe_lines_of_the_frames() {
+        let frames = pictures(true);
+        let apart = with_columns_apart(&frames);
+        let patterns = |frames: &[Frame]| -> Vec<_> {
+            let format = *frames[0].format();
+            let mut direct = Analyzer::new(&RULES, ViewingCondition::Default, format).unwrap();
+            for frame in frames {
+                direct.push(frame).unwrap();
+            }
+            let results = direct.finish().unwrap().results;
+            results.into_iter().map(|result| result.pattern).collect()
+        };
+        let expected = patterns(&frames);
+        assert!(
+            expected
+                .iter()
+                .flatten()
+                .any(|pattern| !pattern.failures.is_empty())
+        );
+        assert_eq!(patterns(&apart), expected);
+        let without_lines: Vec<Frame> = apart
+            .iter()
+            .map(|frame| {
+                Frame::new(*frame.format(), frame.timestamp(), frame.pixels().clone()).unwrap()
+            })
+            .collect();
+        assert_ne!(patterns(&without_lines), expected);
+
+        // The lines can change while the frames stay the same.
+        let half = |frames: &[Frame], others: &[Frame]| [&frames[..15], &others[15..]].concat();
+        assert_eq!(
+            patterns(&half(&without_lines, &apart)),
+            patterns(&half(&without_lines, &frames))
+        );
+
+        // The bounded pass hands such frames to the detailed detector.
+        assert!(!grouped(&apart, 8).resolved());
+        assert!(!grouped(&half(&pictures(false), &apart), 8).resolved());
     }
 
     #[test]
