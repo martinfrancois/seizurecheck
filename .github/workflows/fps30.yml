@@ -2,11 +2,11 @@
 name: Frames 30 xkeep
 on:
   push:
-    branches: [tmp/fps30-xwin2]
+    branches: [tmp/fps30-parts]
 permissions:
   contents: read
 concurrency:
-  group: fps30-xwin2
+  group: fps30-parts
   cancel-in-progress: true
 jobs:
   build:
@@ -17,7 +17,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {n: xwin2, ref: c6f00089}
+          - {n: xwarm, ref: c6f00089}
+          - {n: xcells, ref: c6f00089}
+          - {n: xall, ref: c6f00089}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:

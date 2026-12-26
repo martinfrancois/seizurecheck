@@ -1,0 +1,988 @@
+diff --git a/crates/seizurecheck-core/src/analysis.rs b/crates/seizurecheck-core/src/analysis.rs
+index 76f20190..d3ffed91 100644
+--- a/crates/seizurecheck-core/src/analysis.rs
++++ b/crates/seizurecheck-core/src/analysis.rs
+@@ -570,6 +570,9 @@ impl Analyzer {
+     pub(super) fn flush_async_pattern_bounds(&mut self) {
+         let _ = self.join_async_window(None);
+         self.drain_async_pattern_bounds(true);
++        if let Some(pool) = &self.async_pattern {
++            pool.free_large_buffers();
++        }
+     }
+ 
+     /// Drains ready asynchronous pattern-bound results (`blocking == false`), or blocks until all
+diff --git a/crates/seizurecheck-core/src/analysis/batch.rs b/crates/seizurecheck-core/src/analysis/batch.rs
+index 01ee8278..a6046ff9 100644
+--- a/crates/seizurecheck-core/src/analysis/batch.rs
++++ b/crates/seizurecheck-core/src/analysis/batch.rs
+@@ -19,7 +19,8 @@ use super::{AnalysisError, Analyzer, FrameTime, MeasurementPass, Offered, frame_
+ use crate::bands::BAND_ROWS;
+ use crate::flash::clock::{ClockError, Edge, FrameNumber};
+ use crate::flash::counting::{
+-    BandRecordPlan, BandRing, BatchOverSnap, FlashArea, Recorded, TwinDepScratch,
++    BandRecordPlan, BandRing, BatchOverSnap, FlashArea, LONGEST_PACKED_WINDOW,
++    LONGEST_SLICED_WINDOW, Recorded, TwinDepScratch,
+ };
+ use crate::flash::detection::{
+     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
+@@ -58,6 +59,8 @@ struct BatchPlan {
+     /// For each stage, whether the flash area at each frame before the last can be large in the
+     /// view. The last frame measures its own area.
+     need_view_area: Vec<[bool; MAX_BATCH_FRAMES]>,
++    /// Whether the counts of the batch are kept in bit slices.
++    in_bit_slices: bool,
+     red_needs_count: Vec<bool>,
+ }
+ 
+@@ -353,7 +356,15 @@ impl BandFrameEnd<'_> {
+                 };
+                 started[slot] = found.start_runs(map_runs[slot], self.map_grid, band, frame);
+             }
+-            let recorded = found.and_then(|found| found.record(ring, rec_plan, dep_scratch));
++            let recorded = match found {
++                Some(found) => found.record(ring, rec_plan, dep_scratch),
++                // Bit slices count the runs of the window, so those that leave it are taken off.
++                None if ring.is_bitsliced() => ring.expire_band_packed(rec_plan),
++                None => None,
++            };
++            if is_last {
++                ring.finish_batch_frames(fp.number, fp.window_from);
++            }
+             if let Some(recorded) = &recorded
+                 && let Some(near) = self.plan.near_place
+                 && self.near_count_flags[ci]
+@@ -363,7 +374,9 @@ impl BandFrameEnd<'_> {
+             if !is_last
+                 && self.plan.need_near_area[ci][f]
+                 && let Some(near) = self.plan.near_place
+-                && near_newest[ci] >= fp.window_from
++                // Bit slices don't report a run that reaches this place, so its area is always
++                // looked up.
++                && (near_newest[ci] >= fp.window_from || ring.is_bitsliced())
+             {
+                 near_areas[ci] = Some(ring.area_of(near, fp.window_from, self.width, first_row));
+             }
+@@ -627,7 +640,7 @@ impl Analyzer {
+                             recycle_unused((pic, None));
+                         }
+                     }
+-                    self.materialize_all_twins();
++                    self.unshare_counts_for(&plan);
+                     let count = plan.frames.len();
+                     let cur_frames: Vec<_> = queue.drain(..count).collect();
+                     self.run_band_batch(&cur_frames, plan, 0, &mut |idx, analyzer| {
+@@ -727,7 +740,7 @@ impl Analyzer {
+         while cursor < batch.len() {
+             let slice = &batch[cursor..batch.len().min(cursor + max_step)];
+             if let Some(plan) = self.plan_band_batch(slice) {
+-                self.materialize_all_twins();
++                self.unshare_counts_for(&plan);
+                 let count = plan.frames.len();
+                 self.run_band_batch(&slice[..count], plan, cursor, on_frame);
+                 cursor += count;
+@@ -909,9 +922,14 @@ impl Analyzer {
+         }
+ 
+         // Simulate the clock across `0..k_safe` to validate timestamps, continuity, and lookbacks.
++        let longest_window = self
++            .countings
++            .iter()
++            .map(|stage| stage.counter.longest_window_of_a_batch())
++            .min()?;
+         let mut sim_clock = self.clock.clone();
+         let mut expected_ts = self.offered_end;
+-        let mut frame_plans = Vec::with_capacity(k_safe);
++        let mut frame_plans: Vec<BatchFramePlan> = Vec::with_capacity(k_safe);
+         let mut nine_frames_pace = true;
+         let base_pos = self.gate.skipped + self.frames;
+         for (idx, (frame, next)) in batch[..k_safe].iter().enumerate() {
+@@ -934,8 +952,15 @@ impl Analyzer {
+                 }
+             };
+             let window_from = sim_clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
++            // The bit slices hold the window of the first frame and every frame after it.
++            if frame_plans
++                .first()
++                .is_some_and(|first| (number - first.window_from) as usize >= LONGEST_SLICED_WINDOW)
++            {
++                break;
++            }
+             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+-            if !(1..=26).contains(&hist_span) {
++            if !(1..=longest_window).contains(&hist_span) {
+                 return None;
+             }
+             for stage in &self.countings {
+@@ -981,13 +1006,31 @@ impl Analyzer {
+             });
+         }
+ 
++        k_safe = frame_plans.len();
+         if !nine_frames_pace {
+             k_safe = self.frames_before_a_paced_failure(k_safe)?;
+-            if k_safe < 2 {
+-                return None;
+-            }
+             frame_plans.truncate(k_safe);
+         }
++        if k_safe < 2 {
++            return None;
++        }
++        // Only the loop on compact bits records into bit slices.
++        let in_bit_slices = self
++            .countings
++            .iter()
++            .any(|stage| stage.counter.is_bitsliced())
++            || frame_plans
++                .iter()
++                .any(|frame| frame.hist_span > LONGEST_PACKED_WINDOW);
++        if in_bit_slices
++            && (!self.batch_takes_compact_bits()
++                || self
++                    .countings
++                    .iter()
++                    .any(|stage| stage.twin_parent.is_some()))
++        {
++            return None;
++        }
+ 
+         let first_window_from = frame_plans[0].window_from;
+         for cohort in &self.red_cohorts {
+@@ -1043,9 +1086,45 @@ impl Analyzer {
+             need_near_area,
+             need_view_area,
+             red_needs_count,
++            in_bit_slices,
+         })
+     }
+ 
++    /// Gives each count runs of its own before the batch of `plan`. That also unpacks bit slices, so
++    /// a batch in bit slices, which has no shared runs, keeps them.
++    fn unshare_counts_for(&mut self, plan: &BatchPlan) {
++        if !plan.in_bit_slices {
++            self.materialize_all_twins();
++        }
++    }
++
++    /// Whether a batch goes through the loop that keeps the transitions in compact bits.
++    fn batch_takes_compact_bits(&self) -> bool {
++        let table: &[u32; 256] = self.photometries[0]
++            .photometer
++            .table()
++            .try_into()
++            .expect("8-bit fast own photometry");
++        let classes = red::light_classes_8(table).expect("8-bit table has classes");
++        let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
++        self.frame.width.is_multiple_of(64)
++            && BAND_ROWS == 16
++            && table.iter().all(|&light| light < (255_u32 << 16))
++            && matches!(red::class_clamp_8(&classes), Some((_, 255)))
++            && self.red_detections.iter().enumerate().all(|(ri, r)| {
++                deferred_red == Some(ri)
++                    || matches!(r.gradual, Some(GradualRed::SingleChannel(_)))
++                    || (r.gradual.is_none()
++                        && r.distance.numerator == 1
++                        && r.distance.denominator == 5
++                        && r.distance.comparison == crate::rule_set::Comparison::MoreThan)
++            })
++            && self
++                .countings
++                .iter()
++                .all(|stage| stage.counter.is_packed_direct_only())
++    }
++
+     #[expect(
+         clippy::too_many_lines,
+         clippy::similar_names,
+@@ -1112,6 +1191,11 @@ impl Analyzer {
+ 
+         // Ensure lazily-allocated counters (e.g. red sampled on clips without red yet)
+         // have backing slices before borrowing per-band handles.
++        if plan.in_bit_slices {
++            for stage in &mut self.countings {
++                stage.enable_or_convert_bitsliced(&self.bands, plan.frames[0].window_from);
++            }
++        }
+         for c in &mut self.countings {
+             c.counter.ensure_allocated(&self.bands);
+         }
+@@ -1173,7 +1257,7 @@ impl Analyzer {
+         }
+ 
+         // Prepare metadata and per-band mutable handles.
+-        let (classes_8, sc_clamp_low, sc_lut, red_175x_prefilter, table_max) = {
++        let (classes_8, sc_clamp_low, sc_lut, red_175x_prefilter) = {
+             let photometer = &self.photometries[0].photometer;
+             let t256: &[u32; 256] = photometer
+                 .table()
+@@ -1186,32 +1270,16 @@ impl Analyzer {
+             };
+             let lut = red::SingleChannelLut::new(t256);
+             let prefilter = photometer.can_use_red_175x_prefilter();
+-            let tmax = t256.iter().copied().max().unwrap_or(0);
+-            (classes, clamp, lut, prefilter, tmax)
++            (classes, clamp, lut, prefilter)
+         };
+         let deferred_red = self.lazy_red_share.as_ref().map(|l| l.red_detection);
+         let deferred_red_photo = self.lazy_red_share.as_ref().map(|l| l.photometry);
++        let use_soa_bits = self.batch_takes_compact_bits();
+         let has_sampled_red = self
+             .red_detections
+             .iter()
+             .enumerate()
+             .any(|(ri, r)| deferred_red != Some(ri) && r.gradual.is_none());
+-        let use_soa_bits = width.is_multiple_of(64)
+-            && BAND_ROWS == 16
+-            && table_max < (255_u32 << 16)
+-            && sc_clamp_low.is_some()
+-            && self.red_detections.iter().enumerate().all(|(ri, r)| {
+-                deferred_red == Some(ri)
+-                    || matches!(r.gradual, Some(GradualRed::SingleChannel(_)))
+-                    || (r.gradual.is_none()
+-                        && r.distance.numerator == 1
+-                        && r.distance.denominator == 5
+-                        && r.distance.comparison == crate::rule_set::Comparison::MoreThan)
+-            })
+-            && self
+-                .countings
+-                .iter()
+-                .all(|c| !c.counter.is_bitsliced() && c.counter.is_packed_direct_only());
+         #[cfg(test)]
+         {
+             self.used_soa_bits_band_batch |= use_soa_bits;
+@@ -1475,6 +1543,13 @@ impl Analyzer {
+                 let first = band * band_pixels;
+                 let first_row = band * BAND_ROWS;
+                 let len = job.len;
++                for ring in &mut job.counts {
++                    ring.begin_batch_frames(
++                        plan_frames[0].number,
++                        last_plan.number,
++                        plan_frames[0].window_from,
++                    );
++                }
+                 let rows = len / width;
+                 let band_blocks = len.div_ceil(64);
+                 let sub_rows = if width.is_multiple_of(64) && BAND_ROWS == 16 {
+@@ -3836,9 +3911,10 @@ mod tests {
+     /// view, and too little for a failure. Only a failure needs the end of a batch.
+     #[test]
+     fn a_flash_that_can_only_draw_a_warning_stays_in_its_batch() {
+-        // Only the first three frames are analysed one by one. At 30 frames a second, so are all of
+-        // a batch in which a counting window would be longer than 26 frames, and all after it.
+-        for (width, rate, least) in [(128, 25, 72), (100, 25, 72), (128, 30, 18)] {
++        // Only the first three frames are analysed one by one. In a picture whose width is no
++        // multiple of 64, so are all from the batch on in which a counting window would be longer
++        // than 26 frames.
++        for (width, rate, least) in [(128, 25, 72), (100, 25, 72), (128, 30, 72), (100, 30, 18)] {
+             let frames = small_flashing_frames(width, 70..86, [DARK, LIGHT, LIGHT], rate);
+             let expected = ofcom_one_at_a_time(&frames);
+             let result = &expected.results[0];
+@@ -3851,7 +3927,7 @@ mod tests {
+             assert_eq!(large.len(), 1);
+             assert_eq!(large[0].area_pixels, 20 * 24 + 24 * 16);
+             assert!(large[0].end.frame > large[0].start.frame + 14);
+-            // At 25 frames a second this end lies in a batch too, with frames after it.
++            // This end lies in a batch too, with frames after it.
+             assert!(large[0].end.frame < 66);
+ 
+             let mut analyzer = ofcom_batches(&frames);
+@@ -3960,6 +4036,31 @@ mod tests {
+         assert!(compact >= 30, "{compact} of 40 clips");
+     }
+ 
++    /// Small flashes in grey and in colours at 24 to 30 frames a second, where a counting window has
++    /// up to 31 frames, give the result of single frames.
++    #[test]
++    fn small_flashes_at_random_give_the_result_of_single_frames_at_each_length_of_the_window() {
++        for seed in 1..25_usize {
++            let rate = [24, 25, 28, 30][seed % 4];
++            let from = seed * 5 % 60;
++            let colours = [
++                [DARK, LIGHT, LIGHT],
++                [[131, 120, 136], [63, 102, 240], [63, 102, 240]],
++                [[131, 120, 136], [200, 120, 136], [63, 102, 240]],
++            ][seed % 3];
++            for width in [128, 192] {
++                let frames = small_flashing_frames(width, from..from + 8 + seed, colours, rate);
++                let expected = ofcom_one_at_a_time(&frames);
++                let (whole, split) = (0..75, [0..33, 33..41, 41..42, 42..75]);
++                for parts in [std::slice::from_ref(&whole), &split] {
++                    let (result, compact) = ofcom_in_batches(&frames, parts);
++                    assert!(compact, "seed {seed}, width {width}");
++                    assert_eq!(result, Some(expected.clone()), "seed {seed}, width {width}");
++                }
++            }
++        }
++    }
++
+     /// A name and the clip of a seed.
+     type Kind = (&'static str, fn(u64) -> Clip);
+ 
+diff --git a/crates/seizurecheck-core/src/analysis/batch_all6.rs b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+index 0e98486b..ba0e18f8 100644
+--- a/crates/seizurecheck-core/src/analysis/batch_all6.rs
++++ b/crates/seizurecheck-core/src/analysis/batch_all6.rs
+@@ -1130,6 +1130,10 @@ impl Analyzer {
+         };
+ 
+         // Simulate the clock across `0..k_safe` to validate timestamps, lookbacks, and merge intervals.
++        let longest_window = batch_counts
++            .iter()
++            .map(|&ci| self.countings[ci].counter.longest_window_of_a_batch())
++            .min()?;
+         let mut sim_clock = clock.clone();
+         let mut expected_ts = offered_end;
+         let mut frame_plans: Vec<All6FramePlan> = Vec::with_capacity(k_safe);
+@@ -1162,7 +1166,7 @@ impl Analyzer {
+                 break;
+             }
+             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
+-            if !(1..=26).contains(&hist_span) {
++            if !(1..=longest_window).contains(&hist_span) {
+                 return None;
+             }
+             for &ci in &batch_counts {
+@@ -6514,6 +6518,7 @@ impl Analyzer {
+                     gate.pack_dense_frames(self.frame);
+                 }
+                 let can_bs = self.countings[tci].counter.can_enable_bitsliced();
++                let longest_window = self.countings[tci].counter.longest_window_of_a_batch();
+                 let batch_hist_ok = can_bs
+                     || plan
+                         .frames
+@@ -6524,7 +6529,7 @@ impl Analyzer {
+                         gate.all_packed_and_undecided(|num, arr| {
+                             let span = num.saturating_sub(arr.window_from) as usize + 1;
+                             arr.merge_from.is_none_or(|m| m == num)
+-                                && (1..=26).contains(&span)
++                                && (1..=longest_window).contains(&span)
+                                 && (can_bs || arr.window_from == 1 || span >= 24)
+                                 && max_trace_decided.saturating_sub(arr.window_from) <= 48
+                         })
+@@ -6556,6 +6561,7 @@ impl Analyzer {
+                 gate.pack_dense_frames(self.frame);
+             }
+             let can_bs = self.countings[tci].counter.can_enable_bitsliced();
++            let longest_window = self.countings[tci].counter.longest_window_of_a_batch();
+             let batch_hist_ok = can_bs
+                 || plan
+                     .frames
+@@ -6566,7 +6572,7 @@ impl Analyzer {
+                     gate.all_packed_and_undecided(|num, arr| {
+                         let span = num.saturating_sub(arr.window_from) as usize + 1;
+                         arr.merge_from.is_none_or(|m| m == num)
+-                            && (1..=26).contains(&span)
++                            && (1..=longest_window).contains(&span)
+                             && (can_bs || arr.window_from == 1 || span >= 24)
+                             && max_trace_red_decided.saturating_sub(arr.window_from) <= 48
+                     })
+@@ -12740,6 +12746,14 @@ mod tests {
+     /// cells of 32 pixels: cuts, fades, flashes in grey and in red, and pauses of 26 frames or
+     /// more.
+     fn random_clip(seed: u64) -> (FrameFormat, Vec<Frame>, Vec<std::ops::Range<usize>>, String) {
++        random_clip_at(seed, None)
++    }
++
++    /// As [`random_clip`], at `rate` frames per second where it is given.
++    fn random_clip_at(
++        seed: u64,
++        rate: Option<u32>,
++    ) -> (FrameFormat, Vec<Frame>, Vec<std::ops::Range<usize>>, String) {
+         const CELL: usize = 32;
+         const FRAMES: usize = 100;
+         const RATES: [u32; 16] = [
+@@ -12762,7 +12776,8 @@ mod tests {
+             [32, 48][index(below(2))],
+         );
+         let format = test_format(width, height);
+-        let rate = RATES[index(below(16))];
++        let drawn = RATES[index(below(16))];
++        let rate = rate.unwrap_or(drawn);
+         let times = ["even", "uneven", "slower", "gaps"][index(below(4))];
+         let time_base = TimeBase::new(1, rate * 12).expect("a rate");
+         let columns = width.div_ceil(CELL);
+@@ -13014,6 +13029,22 @@ mod tests {
+         }
+     }
+ 
++    /// The counting window has 31 to 48 frames, which only bit slices hold.
++    #[test]
++    fn each_rule_set_gets_its_own_result_on_random_clips_with_a_window_over_26_frames() {
++        let mut longest = 0;
++        for rate in [30, 33, 40, 47] {
++            for seed in 1..=15 {
++                let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
++                assert_together_as_alone(format, &frames, &ranges, &clip);
++                let whole = [0..40, 40..frames.len()];
++                let (_, batches) = run_in_ranges(format, &frames, &whole);
++                longest = longest.max(batches[1]);
++            }
++        }
++        assert!(longest > 1, "{longest} frames in the longest batch");
++    }
++
+     #[test]
+     #[ignore = "the test before it on 6,000 other clips, for a change to counters that share runs"]
+     fn each_rule_set_gets_its_own_result_on_many_random_clips() {
+@@ -15447,14 +15478,17 @@ mod tests {
+     /// red one longer. The batches give the same areas and times as single frames.
+     #[test]
+     fn all6_batches_give_the_largest_flash_area_like_single_frames() {
+-        // At 30 frames a second no batch can hold a frame whose counting window is longer than 26
+-        // frames. So the flashing starts early there, and the first feed ends before such a frame.
+-        // The flashing is large in the view from frame 16 on, within that feed.
++        // Where the width is no multiple of 64, no batch can hold a frame whose counting window is
++        // longer than 26 frames. So the flashing starts early at 30 frames a second there, and the
++        // first feed ends before such a frame. The flashing is large in the view from frame 16 on,
++        // within that feed.
+         for (width, height, rate, first, fed_first) in [
+             (128_usize, 64_usize, 25, 12_usize, 64_usize),
+             (100, 50, 25, 12, 64),
+             (640, 40, 25, 12, 64),
+-            (128, 64, 30, 4, 26),
++            (128, 64, 30, 12, 64),
++            (640, 40, 30, 12, 64),
++            (100, 50, 30, 4, 26),
+         ] {
+             // Batches begin after the first frame with colour, which is that of the first flash.
+             let least = fed_first - first - 1;
+diff --git a/crates/seizurecheck-core/src/analysis/pattern_async.rs b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+index 4d6edba5..f0a48c8b 100644
+--- a/crates/seizurecheck-core/src/analysis/pattern_async.rs
++++ b/crates/seizurecheck-core/src/analysis/pattern_async.rs
+@@ -940,6 +940,19 @@ struct WorkerScratch {
+     bands: Bands,
+     prescan: PreScanScratch,
+     skip_scratch: GroupSkipMasks,
++    /// The newest frame handed in when the large buffers were last freed.
++    trimmed_at: u32,
++}
++
++impl WorkerScratch {
++    fn new(width: usize) -> Self {
++        Self {
++            bands: Bands::new(width),
++            prescan: PreScanScratch::default(),
++            skip_scratch: empty_skip_masks(),
++            trimmed_at: 0,
++        }
++    }
+ }
+ 
+ /// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
+@@ -967,6 +980,50 @@ struct Work {
+     idle: Vec<WorkerScratch>,
+     burst_idle: Vec<WorkerScratch>,
+     burst_created: usize,
++    /// The newest frame handed in.
++    newest: u32,
++    /// Whether more frames can come, so that a resting worker may keep its large buffers.
++    more_to_come: bool,
++}
++
++/// For how many frames a resting worker keeps the large buffers that only some frames need. The
++/// queue is often empty for a moment. Where each frame needs the buffers, freeing them then would
++/// ask the system for the same pages again with the next frame.
++const FRAMES_KEPT_WARM: u32 = 128;
++
++impl Work {
++    /// Notes that the frames up to `newest` were handed in.
++    fn hand_in(&mut self, newest: u32) {
++        self.newest = self.newest.max(newest);
++        self.more_to_come = true;
++    }
++
++    /// Takes a worker back once the queue is empty.
++    fn rest(&mut self, scratch: WorkerScratch) {
++        self.idle.push(scratch);
++        self.trim_resting();
++    }
++
++    /// Takes a burst worker back once the queue is empty.
++    fn rest_burst(&mut self, scratch: WorkerScratch) {
++        if self.burst_idle.len() < MAX_BURST_IDLE {
++            self.burst_idle.push(scratch);
++        } else {
++            self.burst_created = self.burst_created.saturating_sub(1);
++        }
++        self.trim_resting();
++    }
++
++    /// Frees the large buffers of every resting worker that has kept them long enough, also of
++    /// those that no later frame wakes.
++    fn trim_resting(&mut self) {
++        for scratch in self.idle.iter_mut().chain(&mut self.burst_idle) {
++            if !self.more_to_come || self.newest - scratch.trimmed_at >= FRAMES_KEPT_WARM {
++                scratch.prescan.trim_cold();
++                scratch.trimmed_at = self.newest;
++            }
++        }
++    }
+ }
+ 
+ struct SharedState {
+@@ -992,6 +1049,7 @@ impl SharedState {
+             .work
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
++        work.hand_in(job.number);
+         work.jobs.push_back(job);
+         if let Some(scratch) = work.idle.pop() {
+             return (Some(scratch), false);
+@@ -1005,11 +1063,7 @@ impl SharedState {
+                 Some(sc)
+             } else if work.burst_created < self.max_burst {
+                 work.burst_created += 1;
+-                Some(WorkerScratch {
+-                    bands: Bands::new(self.width),
+-                    prescan: PreScanScratch::default(),
+-                    skip_scratch: empty_skip_masks(),
+-                })
++                Some(WorkerScratch::new(self.width))
+             } else {
+                 None
+             };
+@@ -1030,7 +1084,10 @@ impl SharedState {
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let added = jobs.len();
+-        work.jobs.extend(jobs);
++        for job in jobs {
++            work.hand_in(job.number);
++            work.jobs.push_back(job);
++        }
+         let mut normal = Vec::new();
+         while normal.len() < added {
+             if let Some(sc) = work.idle.pop() {
+@@ -1051,11 +1108,7 @@ impl SharedState {
+                     Some(sc)
+                 } else if work.burst_created < self.max_burst {
+                     work.burst_created += 1;
+-                    Some(WorkerScratch {
+-                        bands: Bands::new(self.width),
+-                        prescan: PreScanScratch::default(),
+-                        skip_scratch: empty_skip_masks(),
+-                    })
++                    Some(WorkerScratch::new(self.width))
+                 } else {
+                     None
+                 };
+@@ -1142,14 +1195,12 @@ impl AsyncPatternBounds {
+                 work: Mutex::new(Work {
+                     jobs: VecDeque::with_capacity(max_in_flight),
+                     idle: (0..max_concurrent)
+-                        .map(|_| WorkerScratch {
+-                            bands: Bands::new(width),
+-                            prescan: PreScanScratch::default(),
+-                            skip_scratch: empty_skip_masks(),
+-                        })
++                        .map(|_| WorkerScratch::new(width))
+                         .collect(),
+                     burst_idle: Vec::with_capacity(flush_max_burst),
+                     burst_created: 0,
++                    newest: 0,
++                    more_to_come: true,
+                 }),
+                 cancel: AtomicBool::new(false),
+                 detailed: AtomicBool::new(false),
+@@ -1160,11 +1211,7 @@ impl AsyncPatternBounds {
+                 tx: done_tx,
+             }),
+             rx: done_rx,
+-            caller_scratch: WorkerScratch {
+-                bands: Bands::new(width),
+-                prescan: PreScanScratch::default(),
+-                skip_scratch: empty_skip_masks(),
+-            },
++            caller_scratch: WorkerScratch::new(width),
+             max_in_flight,
+             in_flight: 0,
+             next_apply: 1,
+@@ -1297,6 +1344,18 @@ impl AsyncPatternBounds {
+         }
+     }
+ 
++    /// Frees the large buffers of the resting workers, and of the others once they rest, until
++    /// another frame comes.
++    pub(super) fn free_large_buffers(&self) {
++        let mut work = self
++            .shared
++            .work
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        work.more_to_come = false;
++        work.trim_resting();
++    }
++
+     #[cfg(test)]
+     pub(super) fn wait_workers_idle(&self) {
+         loop {
+@@ -1365,11 +1424,7 @@ impl AsyncPatternBounds {
+                         scratches.push(sc);
+                     } else if work.burst_created < burst_cap {
+                         work.burst_created += 1;
+-                        scratches.push(WorkerScratch {
+-                            bands: Bands::new(self.shared.width),
+-                            prescan: PreScanScratch::default(),
+-                            skip_scratch: empty_skip_masks(),
+-                        });
++                        scratches.push(WorkerScratch::new(self.shared.width));
+                     } else {
+                         break;
+                     }
+@@ -1413,8 +1468,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            scratch.prescan.trim_cold();
+-            work.idle.push(scratch);
++            work.rest(scratch);
+             return;
+         };
+         job
+@@ -1426,8 +1480,7 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            scratch.prescan.trim_cold();
+-            work.idle.push(scratch);
++            work.rest(scratch);
+             return;
+         }
+         true
+@@ -1451,12 +1504,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         let Some(job) = work.jobs.pop_front() else {
+-            scratch.prescan.trim_cold();
+-            if work.burst_idle.len() < MAX_BURST_IDLE {
+-                work.burst_idle.push(scratch);
+-            } else {
+-                work.burst_created = work.burst_created.saturating_sub(1);
+-            }
++            work.rest_burst(scratch);
+             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
+             return;
+         };
+@@ -1469,12 +1517,7 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
+             .lock()
+             .unwrap_or_else(std::sync::PoisonError::into_inner);
+         if work.jobs.is_empty() {
+-            scratch.prescan.trim_cold();
+-            if work.burst_idle.len() < MAX_BURST_IDLE {
+-                work.burst_idle.push(scratch);
+-            } else {
+-                work.burst_created = work.burst_created.saturating_sub(1);
+-            }
++            work.rest_burst(scratch);
+             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
+             return;
+         }
+@@ -1690,11 +1733,9 @@ mod tests {
+     use crate::frame::TimeBase;
+     use std::sync::Arc;
+ 
+-    #[test]
+-    fn a_replacement_worker_reuses_the_returned_scratch() {
+-        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
+-        let shared = &pool.shared;
+-        let job = |number| PreScanJob {
++    /// A frame of 16 by 16 pixels without a pattern stage.
++    fn job(number: u32) -> PreScanJob {
++        PreScanJob {
+             number,
+             timestamp: Timestamp {
+                 pts: i64::from(number),
+@@ -1709,7 +1750,67 @@ mod tests {
+             needs_empty_proof: false,
+             allow_sampled: false,
+             prefer_direct_compact: false,
++        }
++    }
++
++    /// Workers that hold a large buffer each, for the frames `numbers`.
++    fn with_large_buffers(
++        pool: &AsyncPatternBounds,
++        numbers: core::ops::RangeInclusive<u32>,
++    ) -> Vec<super::WorkerScratch> {
++        numbers
++            .map(|number| {
++                let mut worker = pool.shared.enqueue(job(number)).0.expect("a free worker");
++                worker.prescan.dot_rows = vec![1; 100_000];
++                worker
++            })
++            .collect()
++    }
++
++    /// How many resting workers hold a large buffer.
++    fn large_buffers(pool: &AsyncPatternBounds) -> usize {
++        let work = pool.shared.work.lock().expect("no worker panicked");
++        let large = |worker: &&super::WorkerScratch| worker.prescan.dot_rows.capacity() > 65_536;
++        work.idle.iter().chain(&work.burst_idle).filter(large).count()
++    }
++
++    #[test]
++    fn resting_workers_keep_their_large_buffers_for_some_frames() {
++        let pool = AsyncPatternBounds::new(3, 16, Arc::new(Bands::new(16)));
++        for worker in with_large_buffers(&pool, 1..=3) {
++            drain_worker(&pool.shared, &pool.bands, worker);
++        }
++        assert_eq!(large_buffers(&pool), 3);
++        // One worker takes every later frame. The two that no frame wakes free theirs as well.
++        for (number, kept) in [(2, 3), (127, 3), (128, 0)] {
++            let worker = pool.shared.enqueue(job(number)).0.expect("a free worker");
++            drain_worker(&pool.shared, &pool.bands, worker);
++            assert_eq!(large_buffers(&pool), kept, "frame {number}");
++        }
++    }
++
++    #[test]
++    fn no_worker_keeps_a_large_buffer_after_the_last_frame() {
++        let pool = AsyncPatternBounds::new(3, 16, Arc::new(Bands::new(16)));
++        let mut workers = with_large_buffers(&pool, 1..=3).into_iter();
++        let mut end_one = || {
++            let worker = workers.next().expect("a worker");
++            drain_worker(&pool.shared, &pool.bands, worker);
+         };
++        end_one();
++        end_one();
++        assert_eq!(large_buffers(&pool), 2);
++        pool.free_large_buffers();
++        assert_eq!(large_buffers(&pool), 0);
++        // The third one comes to rest later.
++        end_one();
++        assert_eq!(large_buffers(&pool), 0);
++    }
++
++    #[test]
++    fn a_replacement_worker_reuses_the_returned_scratch() {
++        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
++        let shared = &pool.shared;
+         // Hold both workers before either runs. The third job must wait.
+         let mut first = shared.enqueue(job(1)).0.unwrap();
+         let second = shared.enqueue(job(2)).0.unwrap();
+diff --git a/crates/seizurecheck-core/src/flash/counting.rs b/crates/seizurecheck-core/src/flash/counting.rs
+index c7455746..3a183ee6 100644
+--- a/crates/seizurecheck-core/src/flash/counting.rs
++++ b/crates/seizurecheck-core/src/flash/counting.rs
+@@ -533,6 +533,11 @@ struct AskedPlace {
+ const PAUSE: u32 = 1 << 31;
+ const STARTS: u32 = (1 << 26) - 1;
+ const CONTINUED: u32 = 31 << 26;
++/// The frames whose starts [`STARTS`] holds.
++pub(crate) const LONGEST_PACKED_WINDOW: usize = 26;
++/// The frames from the first of the window of a batch's first frame to its last frame that bit
++/// slices count.
++pub(crate) const LONGEST_SLICED_WINDOW: usize = 48;
+ const SPILL_BASE: u32 = 24;
+ const SPILL_LIMIT: u32 = SPILL_BASE + 15;
+ const SPILL_LOW_MASK: u32 = (1 << SPILL_BASE) - 1;
+@@ -2833,6 +2838,17 @@ impl Counter {
+         self.band_newest.get(band).map_or(&[], Vec::as_slice)
+     }
+ 
++    /// How many frames a counting window may have for a batch to count it. The packed runs hold the
++    /// starts of 26 frames. Bit slices hold those of 64, of which the frames of the batch after its
++    /// first one take some.
++    pub(crate) fn longest_window_of_a_batch(&self) -> usize {
++        if self.can_enable_bitsliced() {
++            LONGEST_SLICED_WINDOW
++        } else {
++            LONGEST_PACKED_WINDOW
++        }
++    }
++
+     /// Whether this counter can participate in packed multi-frame band-persistent batching.
+     pub(crate) fn is_packed_batch_ready(&self) -> bool {
+         self.direct != 0 && self.hist_valid
+diff --git a/crates/seizurecheck-core/src/flash/moving_count.rs b/crates/seizurecheck-core/src/flash/moving_count.rs
+index 1d19b65e..cbfdfcbd 100644
+--- a/crates/seizurecheck-core/src/flash/moving_count.rs
++++ b/crates/seizurecheck-core/src/flash/moving_count.rs
+@@ -474,25 +474,20 @@ impl CellCounts {
+         first_row: usize,
+         transitions: &[Option<Direction>],
+     ) {
++        if self.side == CELL && first_row.is_multiple_of(CELL) {
++            let first = first_row / CELL * self.columns;
++            let counts = [&mut self.rising[first..], &mut self.falling[first..]];
++            add_rows_of_cells(width, transitions, counts);
++            return;
++        }
+         for (row, line) in transitions.chunks(width).enumerate() {
+             let cells = (first_row + row) / self.side * self.columns;
+             let rising = &mut self.rising[cells..][..self.columns];
+             let falling = &mut self.falling[cells..][..self.columns];
+-            let counts = rising.iter_mut().zip(falling);
+-            if self.side == CELL {
+-                // A length that the compiler knows makes this several times faster.
+-                let (whole, rest) = line.as_chunks::<CELL>();
+-                for ((rising, falling), &pixels) in counts.zip(whole) {
+-                    add_pixels_8(pixels, rising, falling);
+-                }
+-                if !rest.is_empty() {
+-                    let last = cells + self.columns - 1;
+-                    add_pixels(rest, &mut self.rising[last], &mut self.falling[last]);
+-                }
+-            } else {
+-                for ((rising, falling), pixels) in counts.zip(line.chunks(self.side)) {
+-                    add_pixels(pixels, rising, falling);
+-                }
++            for ((rising, falling), pixels) in
++                rising.iter_mut().zip(falling).zip(line.chunks(self.side))
++            {
++                add_pixels(pixels, rising, falling);
+             }
+         }
+     }
+@@ -518,7 +513,6 @@ impl CellCounts {
+         {
+             let cell_rows_per_band = band_rows / CELL;
+             let cell_band_len = cell_rows_per_band * cells.columns;
+-            let columns = cells.columns;
+             let jobs: Vec<_> = transitions
+                 .chunks(band_pixels)
+                 .zip(cells.rising.chunks_mut(cell_band_len))
+@@ -540,19 +534,7 @@ impl CellCounts {
+                         }
+                         return;
+                     }
+-                    for (row, line) in rows.chunks(width).enumerate() {
+-                        let cell_off = (row / CELL) * columns;
+-                        let rising = &mut rising_band[cell_off..][..columns];
+-                        let falling = &mut falling_band[cell_off..][..columns];
+-                        let (whole, rest) = line.as_chunks::<CELL>();
+-                        for ((r_out, f_out), &pixels) in rising.iter_mut().zip(falling).zip(whole) {
+-                            add_pixels_8(pixels, r_out, f_out);
+-                        }
+-                        if !rest.is_empty() {
+-                            let last = cell_off + columns - 1;
+-                            add_pixels(rest, &mut rising_band[last], &mut falling_band[last]);
+-                        }
+-                    }
++                    add_rows_of_cells(width, rows, [rising_band, falling_band]);
+                 });
+             }
+             return cells;
+@@ -587,21 +569,35 @@ impl CellCounts {
+     }
+ }
+ 
+-/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None`
+-/// 8-pixel runs via a single-word check.
+-#[inline]
+-fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
+-    if pixels == [None; CELL] {
+-        return;
+-    }
+-    let mut r = 0_u8;
+-    let mut f = 0_u8;
+-    for transition in pixels {
+-        r += u8::from(transition == Some(Direction::Rising));
+-        f += u8::from(transition == Some(Direction::Falling));
+-    }
+-    *rising += r;
+-    *falling += f;
++/// Adds how many pixels of each cell brighten and how many darken. The cells have the side
++/// [`CELL`], and `transitions` starts with the first row of a cell.
++///
++/// It adds up the 8 rows of a cell column by column first, because the compiler turns that into
++/// steps over many pixels at a time.
++fn add_rows_of_cells(
++    width: usize,
++    transitions: &[Option<Direction>],
++    [rising, falling]: [&mut [u8]; 2],
++) {
++    let columns = width.div_ceil(CELL);
++    let [mut brighter, mut darker] = [vec![0_u8; width], vec![0_u8; width]];
++    let counts = rising.chunks_mut(columns).zip(falling.chunks_mut(columns));
++    for (rows, (rising, falling)) in transitions.chunks(width * CELL).zip(counts) {
++        brighter.fill(0);
++        darker.fill(0);
++        for line in rows.chunks(width) {
++            for ((brighter, darker), &transition) in brighter.iter_mut().zip(&mut darker).zip(line)
++            {
++                *brighter += u8::from(transition == Some(Direction::Rising));
++                *darker += u8::from(transition == Some(Direction::Falling));
++            }
++        }
++        for (counts, columns) in [(rising, &brighter), (falling, &darker)] {
++            for (count, columns) in counts.iter_mut().zip(columns.chunks(CELL)) {
++                *count += columns.iter().sum::<u8>();
++            }
++        }
++    }
+ }
+ 
+ /// Adds how many of `pixels` brighten and darken.
+@@ -2184,6 +2180,68 @@ mod tests {
+         }
+     }
+ 
++    /// Random transitions, dense and sparse, counted pixel by pixel. The frames end within a cell
++    /// in some sizes, and the rows are also added from the middle of a cell on.
++    #[test]
++    fn each_cell_counts_the_changes_of_its_own_pixels() {
++        let mut seed = 0x1019_u64;
++        let mut below = |limit: u64| {
++            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
++            (seed >> 33) % limit
++        };
++        let sizes: [(usize, usize); 6] = [
++            (64, 32),
++            (132, 52),
++            (192, 64),
++            (270, 90),
++            (1080, 40),
++            (7, 21),
++        ];
++        for (width, height) in sizes {
++            let threads = std::num::NonZeroUsize::new(4).expect("4 threads");
++            let alone = crate::bands::Bands::new(width);
++            let shared = crate::bands::Bands::with_threads(width, threads).expect("4 threads");
++            let bands_with_any = vec![true; height.div_ceil(crate::bands::BAND_ROWS)];
++            for none in [0, 1, 20] {
++                let changes: Vec<_> = (0..width * height)
++                    .map(|_| match below(2 + none) {
++                        0 => Some(Direction::Rising),
++                        1 => Some(Direction::Falling),
++                        _ => None,
++                    })
++                    .collect();
++                let side = cell_side(width, height);
++                for first_row in [0, side, 3] {
++                    let mut expected = CellCounts::empty(width, first_row + height, side);
++                    for (pixel, change) in changes.iter().enumerate() {
++                        let cell = (first_row + pixel / width) / side * expected.columns
++                            + pixel % width / side;
++                        match change {
++                            Some(Direction::Rising) => expected.rising[cell] += 1,
++                            Some(Direction::Falling) => expected.falling[cell] += 1,
++                            None => {}
++                        }
++                    }
++                    let mut added = CellCounts::empty(width, first_row + height, side);
++                    added.add(width, first_row, &changes);
++                    assert_eq!(added, expected, "{width} by {height} from row {first_row}");
++                    if first_row == 0 {
++                        for bands in [&alone, &shared] {
++                            let whole = CellCounts::from_transitions(
++                                width,
++                                height,
++                                &changes,
++                                &bands_with_any,
++                                bands,
++                            );
++                            assert_eq!(whole, expected, "{width} by {height}");
++                        }
++                    }
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn from_transitions_parallel_matches_serial_with_uniform_and_mixed_runs() {
+         let bands_1 = crate::bands::Bands::new(192);
