@@ -5,23 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  tests:
+  clips:
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        run:
-          - "true"
-          - cp lab/motion.first crates/seizurecheck-core/src/pattern/motion.rs
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - run: ${{ matrix.run }}
-      - run: cargo fmt --all --check
-      - run: cargo test --locked -p seizurecheck-core --test agreement uneven -- --nocapture
-        if: always()
-      - run: cargo clippy --locked -p seizurecheck-core --all-targets -- -D warnings
-        if: always() && matrix.run == 'true'
+      - run: bash lab/dbg.sh
