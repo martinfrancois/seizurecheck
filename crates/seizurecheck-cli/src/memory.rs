@@ -3,10 +3,12 @@
 //! memory than many machines have, and the system then ends the run with no message. The command
 //! compares its estimate from typical video with the memory the process can get and refuses the
 //! file when it does not fit, and warns when its estimate for video that flashes over the whole
-//! frame does not fit. Both estimates are of the analysis in one pass. With much more memory
-//! than that, the command takes a faster parallel pass that uses more. Why it works this way:
+//! frame does not fit. Both estimates are of the analysis in one pass. With a little more memory
+//! than that, the command takes a faster parallel pass with few frames at once, and with much more
+//! the full one. Why it works this way:
 //! `docs/adr/0337-the-command-refuses-an-analysis-that-needs-more-memory-than-is-available.md` and
-//! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md`. How the
+//! `docs/adr/0572-the-memory-estimates-are-for-one-pass-and-spare-memory-buys-speed.md` and
+//! `docs/adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md`. How the
 //! figures were measured:
 //! `docs/adr/0576-an-estimate-falls-when-a-change-removes-the-memory-it-was-measured-for.md`. Why the
 //! viewing condition counts:
@@ -193,7 +195,7 @@ pub fn needed_at_most(planned: &Planned<'_>) -> u64 {
 }
 
 /// The same once a rule set stopped reading the count of another one, because of such a pair of frames.
-fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
+pub fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
     let figures = figures_at_most(planned);
     // The figures for more than 60 frames per second were measured on video whose frames are all that
     // close, so they have the count in them.

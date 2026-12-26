@@ -315,6 +315,21 @@ const PARALLEL_QUEUE_DEFAULT: usize = 16;
 
 const PARALLEL_QUEUE_LARGE: usize = 48;
 
+/// The frames decoded ahead in the small parallel pass, the frames that wait for its analysis and
+/// the most it analyses together. Why:
+/// `docs/adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md`.
+const SMALL_PASS_FRAMES: usize = 4;
+
+/// The frames that can wait for their pattern bounds in the small parallel pass.
+const SMALL_PASS_PATTERN_QUEUE: usize = 8;
+
+/// The threads that hold patterns against bounds in the small parallel pass. More help while the
+/// analysis has to wait for them.
+const SMALL_PASS_PATTERN_WORKERS: usize = 2;
+
+/// The bytes per pixel the small parallel pass may hold above one pass.
+const SMALL_PASS_PER_PIXEL: u64 = 145;
+
 /// Lookahead frame buffer for parallel replay stretch readers when 3+ readers run concurrently
 /// (stays a full batch ahead of the 8..16-frame multi-worker batch cap while trimming replay RSS).
 const REPLAY_FRAMES_AHEAD: usize = 16;
@@ -1132,6 +1147,10 @@ fn check_using(
         false
     };
     if !replay_handled_parallel {
+        // The replay measures patterns in detail with buffers of its own.
+        if analyzer.release_pass1_buffers_if_ready() {
+            memory::reclaim_heap();
+        }
         let stretches = analyzer.replay_stretches(file_read.last_frame_ends);
         if !stretches.is_empty() && {
             progress.pass("detailed replay", replay_frames(&stretches), 80);
@@ -1545,22 +1564,30 @@ fn analyzer_for_with(
     let bytes = check.memory.or(available_memory).unwrap_or(0);
     let pixels = u64::from(format.width) * u64::from(format.height);
     let size = (format.width, format.height);
-    let reserve = parallel_reserve(check, size, info, decode_threads);
-    let parallel = parallel && bytes >= reserve && has_a_parallel_pass(check, &format);
-    let has_patterns = check.rule_sets.iter().any(|rule| rule.pattern.is_some());
-    let schedule = plan_parallel_schedule(
-        parallel,
-        check.pictures,
-        has_patterns,
-        check.rule_sets.len(),
-        check.threads.get(),
-        pixels,
-        bytes,
-        reserve,
-    );
-    let more_pattern_workers = parallel
-        && has_patterns
-        && schedule.granted_pattern_workers > schedule.default_pattern_workers;
+    let pass = if parallel {
+        pass_within(check, &format, size, info, decode_threads, bytes)
+    } else {
+        Pass::Single
+    };
+    let schedule = if pass == Pass::SmallParallel {
+        small_parallel_schedule(pixels)
+    } else {
+        plan_parallel_schedule(
+            pass == Pass::Parallel,
+            check.pictures,
+            has_patterns(check),
+            check.rule_sets.len(),
+            check.threads.get(),
+            pixels,
+            bytes,
+            parallel_reserve(check, size, info, decode_threads),
+        )
+    };
+    let small = pass == Pass::SmallParallel;
+    let set_pattern_workers = small
+        || (pass == Pass::Parallel
+            && has_patterns(check)
+            && schedule.granted_pattern_workers > schedule.default_pattern_workers);
     ParallelAnalyzer::with_options(
         &check.rule_sets,
         check.viewing_condition,
@@ -1569,10 +1596,12 @@ fn analyzer_for_with(
             time_range: check.time_range,
             margins: check.margins,
             threads: check.threads,
-            pattern_bounds: parallel,
+            pattern_bounds: pass != Pass::Single,
             image_bytes: schedule.image_bytes,
             queue_capacity: schedule.queue_capacity,
-            pattern_workers: more_pattern_workers.then_some(schedule.granted_pattern_workers),
+            pattern_workers: set_pattern_workers.then_some(schedule.granted_pattern_workers),
+            pattern_queue: small.then_some(SMALL_PASS_PATTERN_QUEUE),
+            batch_frames: small.then_some(SMALL_PASS_FRAMES),
             recent_bytes: schedule.recent_budget.unwrap_or(0),
             flash_maps: check.flash_maps,
         },
@@ -1587,6 +1616,48 @@ fn analyzer_for_with(
             schedule.frames_ahead,
         )
     })
+}
+
+/// How the frames of a file are analysed, from the least memory to the most. The results are the
+/// same. Why:
+/// `docs/adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pass {
+    /// Every frame is measured in detail at once.
+    Single,
+    /// The parallel pass with short queues and small batches.
+    SmallParallel,
+    /// The parallel pass with the queues and batches that go fastest.
+    Parallel,
+}
+
+/// The pass over pictures of `format` and `size` that `bytes` of memory are enough for, beside the
+/// pictures that `decode_threads` decoder threads hold.
+fn pass_within(
+    check: &Check,
+    format: &seizurecheck_core::frame::FrameFormat,
+    size: (u32, u32),
+    info: &VideoInfo,
+    decode_threads: usize,
+    bytes: u64,
+) -> Pass {
+    if !has_a_parallel_pass(check, format) {
+        Pass::Single
+    } else if bytes >= parallel_reserve(check, size, info, decode_threads) {
+        Pass::Parallel
+    } else if has_patterns(check)
+        && check.threads.get() >= 4
+        && bytes >= small_parallel_reserve(check, size, info, decode_threads)
+    {
+        Pass::SmallParallel
+    } else {
+        Pass::Single
+    }
+}
+
+/// Whether a rule set of `check` measures patterns. The others gain nothing from pattern bounds.
+fn has_patterns(check: &Check) -> bool {
+    check.rule_sets.iter().any(|rule| rule.pattern.is_some())
 }
 
 /// Whether the parallel pass can measure pictures of `format` in this check, given the memory.
@@ -1608,20 +1679,50 @@ fn parallel_reserve(
     info: &VideoInfo,
     decode_threads: usize,
 ) -> u64 {
-    let rate = frames_per_second(info, 1);
-    let estimate = memory::needed_at_most(&planned(check, (width, height), rate));
     let pixels = u64::from(width) * u64::from(height);
     let queues = parallel_buffer_bytes(pixels, check.rule_sets.len(), check.threads.get());
-    let pictures = pictures_in_decoding(check.threads.get(), decode_threads);
-    estimate
+    let rate = frames_per_second(info, 1);
+    memory::needed_at_most(&planned(check, (width, height), rate))
         .saturating_mul(2)
         .saturating_add(queues)
-        .saturating_add(memory::decoder_pictures(
-            &info.codec,
-            width,
-            height,
-            pictures,
+        .saturating_add(held_in_decoding(
+            check,
+            (width, height),
+            info,
+            decode_threads,
         ))
+}
+
+/// The same for the small parallel pass: the estimate for video that flashes over the whole frame and
+/// has two close frames, and what this pass was measured to hold above one pass. With less it could run
+/// out of memory at such a pair where one pass still fits.
+fn small_parallel_reserve(
+    check: &Check,
+    (width, height): (u32, u32),
+    info: &VideoInfo,
+    decode_threads: usize,
+) -> u64 {
+    let pixels = u64::from(width) * u64::from(height);
+    let rate = frames_per_second(info, 1);
+    memory::needed_with_close_frames(&planned(check, (width, height), rate))
+        .saturating_add(pixels.saturating_mul(SMALL_PASS_PER_PIXEL))
+        .saturating_add(held_in_decoding(
+            check,
+            (width, height),
+            info,
+            decode_threads,
+        ))
+}
+
+/// The memory for the pictures that `decode_threads` decoder threads hold in `check`.
+fn held_in_decoding(
+    check: &Check,
+    (width, height): (u32, u32),
+    info: &VideoInfo,
+    decode_threads: usize,
+) -> u64 {
+    let pictures = pictures_in_decoding(check.threads.get(), decode_threads);
+    memory::decoder_pictures(&info.codec, width, height, pictures)
 }
 
 /// Number of concurrent post-Pass-1 replay workers, or `None` when sequential replay is used.
@@ -1674,7 +1775,7 @@ fn left_beside_the_decoders(
 /// The threads that decode the main pass: the `offered` ones, or one when the memory is too small for
 /// the pictures that several hold beside the estimate for video that flashes over the whole frame,
 /// with the fields of interlaced video counted. Also one when the pictures would take the memory
-/// that a `parallel` pass needs to run.
+/// that a `parallel` pass needs to run, or to run with its long queues.
 fn decoder_threads(
     check: &Check,
     info: &VideoInfo,
@@ -1683,19 +1784,16 @@ fn decoder_threads(
     available_memory: Option<u64>,
 ) -> usize {
     let (width, height) = info.shown_size();
-    let in_decoding = pictures_in_decoding(check.threads.get(), offered);
-    let pictures = memory::decoder_pictures(&info.codec, width, height, in_decoding);
+    let pictures = held_in_decoding(check, (width, height), info, offered);
     let Some(allowed) = check.memory.or(available_memory).filter(|_| pictures > 0) else {
         return offered;
     };
     let interlaced = info.format.field_order != FieldOrder::Progressive;
     let rate = frames_per_second(info, if interlaced { 2 } else { 1 });
     let analysis = memory::needed_at_most(&planned(check, (width, height), rate));
-    let reserve = |threads| parallel_reserve(check, (width, height), info, threads);
-    let end_the_parallel_pass = parallel
-        && has_a_parallel_pass(check, &info.format)
-        && (reserve(1)..reserve(offered)).contains(&allowed);
-    if analysis.saturating_add(pictures) > allowed || end_the_parallel_pass {
+    let pass = |threads| pass_within(check, &info.format, (width, height), info, threads, allowed);
+    let cost_a_parallel_pass = parallel && pass(offered) < pass(1);
+    if analysis.saturating_add(pictures) > allowed || cost_a_parallel_pass {
         1
     } else {
         offered
@@ -1716,6 +1814,18 @@ struct ParallelSchedule {
     granted_pattern_workers: usize,
     recent_budget: Option<usize>,
     image_bytes: u64,
+}
+
+/// The schedule of the small parallel pass on frames of `pixels` pixels.
+fn small_parallel_schedule(pixels: u64) -> ParallelSchedule {
+    ParallelSchedule {
+        frames_ahead: SMALL_PASS_FRAMES.min(default_frames_ahead(pixels)),
+        queue_capacity: SMALL_PASS_FRAMES,
+        default_pattern_workers: SMALL_PASS_PATTERN_WORKERS,
+        granted_pattern_workers: SMALL_PASS_PATTERN_WORKERS,
+        recent_budget: None,
+        image_bytes: 0,
+    }
 }
 
 #[expect(
@@ -3152,6 +3262,26 @@ mod tests {
     }
 
     #[test]
+    fn the_small_parallel_pass_starts_a_little_above_the_estimate_for_two_close_frames() {
+        let (mut format, mut info) = fixture_1080p25_info();
+        let mut check = whole_file(None, 4);
+        for (width, height, bytes) in [
+            (1280, 720, 1_901_824_000),
+            (1920, 1080, 4_079_104_000),
+            (3840, 2160, 15_836_416_000),
+        ] {
+            (format.width, format.height) = (width, height);
+            info.format = format;
+            for (memory, queue) in [(bytes - 1, None), (bytes, Some(4))] {
+                check.memory = Some(memory);
+                let (analyzer, _) =
+                    super::analyzer_for(&check, format, &info, true).expect("analyzer starts");
+                assert_eq!(queue_of_bounds_pass(&analyzer), queue, "{width}, {memory}");
+            }
+        }
+    }
+
+    #[test]
     fn an_8k_video_is_set_up_with_the_shorter_queue() {
         let (mut format, mut info) = fixture_1080p25_info();
         let gib = 1024 * 1024 * 1024;
@@ -3358,29 +3488,49 @@ mod tests {
     #[test]
     fn the_pictures_of_the_decoder_threads_never_cost_the_parallel_pass() {
         let prores = fixture_info("prores-4444-alpha.mov");
-        let run = |memory, parallel| {
-            let mut check = whole_file(Some("ofcom"), 4);
+        let run_on = |threads, offered, memory, parallel| {
+            let mut check = whole_file(Some("ofcom"), threads);
             check.memory = Some(memory);
-            let threads = super::decoder_threads(&check, &prores, parallel, 2, None);
+            let threads = super::decoder_threads(&check, &prores, parallel, offered, None);
             let (analyzer, _, _) =
                 super::analyzer_for_with(&check, prores.format, &prores, parallel, threads, None)
                     .expect("the analyzer starts");
-            (threads, analyzer.uses_bounds_pass())
+            (threads, queue_of_bounds_pass(&analyzer))
         };
+        let run = |memory, parallel| run_on(4, 2, memory, parallel);
         // The estimate for Ofcom is 160 MB and 50 + 455 + 5 bytes on each of 128 pixels. The
-        // parallel pass asks for twice that and 832 bytes per pixel for its queues, and with two
-        // decoder threads for the 4,096 bytes of their pictures.
-        let one_thread = 2 * 160_065_280 + 832 * 128;
-        assert_eq!(run(one_thread - 1, true), (2, false));
-        assert_eq!(run(one_thread, true), (1, true));
-        assert_eq!(run(one_thread + 4_095, true), (1, true));
-        assert_eq!(run(one_thread + 4_096, true), (2, true));
-        // A pass that is not parallel has nothing to lose.
-        assert_eq!(run(one_thread, false), (2, false));
+        // small parallel pass asks for 145 bytes per pixel more, the full one for twice the
+        // estimate and 832 bytes per pixel for its queues. With two decoder threads each also asks
+        // for the 4,096 bytes of their pictures.
+        let small = 160_065_280 + 145 * 128;
+        let full = 2 * 160_065_280 + 832 * 128;
+        for (one_thread, below, from) in [(small, None, Some(4)), (full, Some(4), Some(16))] {
+            assert_eq!(run(one_thread - 1, true), (2, below));
+            assert_eq!(run(one_thread, true), (1, from));
+            assert_eq!(run(one_thread + 4_095, true), (1, from));
+            assert_eq!(run(one_thread + 4_096, true), (2, from));
+            // A pass that is not parallel has nothing to lose.
+            assert_eq!(run(one_thread, false), (2, None));
+        }
+        // From 24 threads on 20 pictures take 160 bytes per pixel, more than the 145 of the small pass.
+        let pictures = 160 * 128;
+        let run = |memory, parallel| run_on(24, 5, memory, parallel);
+        assert_eq!(run(160_065_280 + pictures, true), (1, Some(4)));
+        assert_eq!(run(small + pictures - 1, true), (1, Some(4)));
+        assert_eq!(run(small + pictures, true), (5, Some(4)));
+        assert_eq!(run(160_065_280 + pictures, false), (5, None));
+    }
+
+    /// How many frames can wait in a parallel pass, 4 in the small one and at least 16 in the full
+    /// one, or `None` when every frame is measured in detail at once.
+    fn queue_of_bounds_pass(analyzer: &super::ParallelAnalyzer) -> Option<usize> {
+        analyzer
+            .uses_bounds_pass()
+            .then(|| analyzer.queue_capacity())
     }
 
     #[test]
-    fn one_standard_uses_pattern_bounds_only_when_the_full_reserve_fits() {
+    fn one_standard_uses_pattern_bounds_only_when_their_memory_fits() {
         use seizurecheck_core::colour::Transfer;
         use seizurecheck_decode::{Rational, VideoFile};
 
@@ -3397,8 +3547,9 @@ mod tests {
         });
         let format = info.format;
         // For 128 pixels at 61 fps, count 160 MB plus 50 shared bytes, 4 for the 61st frame, 5 for
-        // the flash map and the rule's flashing allowance per pixel. Parallel analysis reserves
-        // twice that estimate plus 832 bytes per pixel for queued work.
+        // the flash map and the rule's flashing allowance per pixel. The small parallel pass asks
+        // for 145 bytes per pixel more, the full one for twice that estimate plus 832 bytes per
+        // pixel for queued work.
         assert_eq!((format.width, format.height), (16, 8));
         let cases = [
             ("wcag-2-3-1", 160_040_832, 320_188_160, false),
@@ -3413,18 +3564,27 @@ mod tests {
             let mut check = whole_file(Some(id), 4);
             let second = super::Seconds::new(1, std::num::NonZeroU64::MIN);
             let range = super::TimeRange::new(super::Seconds::ZERO, Some(second)).expect("a range");
-            let uses_bounds = |check: &super::Check, format, parallel| {
+            let queue = |check: &super::Check, format, parallel| {
                 let (analyzer, _) =
                     super::analyzer_for(check, format, &info, parallel).expect("analyzer starts");
-                analyzer.uses_bounds_pass()
+                queue_of_bounds_pass(&analyzer)
             };
+            let uses_bounds =
+                |check: &super::Check, format, parallel| queue(check, format, parallel).is_some();
             check.memory = Some(estimate);
             assert_eq!(super::memory_fit(&check, &info, 1), Fit::Enough, "{id}");
-            assert!(!uses_bounds(&check, format, true), "{id}");
-            check.memory = Some(reserve - 1);
-            assert!(!uses_bounds(&check, format, true), "{id}");
-            check.memory = Some(reserve);
-            assert_eq!(uses_bounds(&check, format, true), eligible, "{id}");
+            let small = estimate + 145 * 128;
+            for (memory, expected) in [
+                (estimate, None),
+                (small - 1, None),
+                (small, Some(4)),
+                (reserve - 1, Some(4)),
+                (reserve, Some(16)),
+            ] {
+                check.memory = Some(memory);
+                let expected = expected.filter(|_| eligible);
+                assert_eq!(queue(&check, format, true), expected, "{id}, {memory}");
+            }
             assert!(!uses_bounds(&check, format, false), "{id} retry");
 
             check.time_range = Some(range);
@@ -3475,24 +3635,30 @@ mod tests {
             nearest: Length::millimetres(500),
             farthest: far,
         };
-        // Twice 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for
-        // the flash maps, plus 2,688 bytes per pixel for queued work. On a stated screen the
-        // estimate counts 260 bytes more for WCAG and twice 190 for the Trace proposal, and for a
-        // range of distances 3 times 260 and 5 times 190.
-        for (viewing_condition, reserve) in [
-            (ViewingCondition::Default, 320_722_944),
-            (seen_from(far.into()), 320_886_784),
-            (seen_from(range), 321_165_824),
+        // 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for the
+        // flash maps. The small parallel pass asks for 265 bytes per pixel more for two close frames
+        // and 145 for its own frames, the full one for twice the estimate plus 2,688 bytes per pixel
+        // for queued work. On a stated screen the estimate counts 260 bytes more for WCAG and twice
+        // 190 for the Trace proposal, and for a range of distances 3 times 260 and 5 times 190.
+        for (viewing_condition, small, full) in [
+            (ViewingCondition::Default, 160_241_920, 320_722_944),
+            (seen_from(far.into()), 160_323_840, 320_886_784),
+            (seen_from(range), 160_463_360, 321_165_824),
         ] {
             let mut check = whole_file(None, 4);
             check.viewing_condition = viewing_condition;
-            for (memory, parallel) in [(reserve - 1, false), (reserve, true)] {
+            for (memory, queue) in [
+                (small - 1, None),
+                (small, Some(4)),
+                (full - 1, Some(4)),
+                (full, Some(16)),
+            ] {
                 check.memory = Some(memory);
                 let (analyzer, _) =
                     super::analyzer_for(&check, format, &info, true).expect("analyzer starts");
                 assert_eq!(
-                    analyzer.uses_bounds_pass(),
-                    parallel,
+                    queue_of_bounds_pass(&analyzer),
+                    queue,
                     "{viewing_condition:?} with {memory} bytes"
                 );
             }
@@ -4145,11 +4311,77 @@ mod tests {
         assert_eq!(analyzer.uses_bounds_pass(), expect.bounds, "{label}");
         assert_eq!(frames_ahead, expect.ahead, "{label}");
         assert_eq!(analyzer.queue_capacity(), expect.qcap, "{label}");
+        let small = expect.qcap == super::SMALL_PASS_FRAMES;
+        assert_eq!(analyzer.batch_frames(), small.then_some(4), "{label}");
+        assert_eq!(analyzer.pattern_queue() == 8, small, "{label}");
         assert!(analyzer.pattern_workers() >= expect.min_workers, "{label}");
         if let Some(exact) = expect.exact_workers {
             assert_eq!(analyzer.pattern_workers(), exact, "{label}");
         }
         assert_eq!(analyzer.recent_budget(), expect.budget, "{label}");
+    }
+
+    /// The small parallel pass, whatever the threads: under all six rule sets at 1080p25 it runs from
+    /// 3.80 GiB, up to 15.66 GiB on 24 threads.
+    #[test]
+    fn with_less_memory_the_parallel_schedule_holds_few_frames() {
+        let (format, info) = fixture_1080p25_info();
+        let cases = [
+            ScheduleExpect {
+                asks: (None, 24, None),
+                ram_gib: 15,
+                bounds: true,
+                ahead: 4,
+                qcap: 4,
+                min_workers: 2,
+                exact_workers: Some(2),
+                budget: 0,
+            },
+            ScheduleExpect {
+                asks: (None, 24, None),
+                ram_gib: 4,
+                bounds: true,
+                ahead: 4,
+                qcap: 4,
+                min_workers: 2,
+                exact_workers: Some(2),
+                budget: 0,
+            },
+            ScheduleExpect {
+                asks: (None, 24, None),
+                ram_gib: 3,
+                bounds: false,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 0,
+                exact_workers: Some(0),
+                budget: 0,
+            },
+            // Fewer than 4 threads and rule sets without patterns gain nothing from it.
+            ScheduleExpect {
+                asks: (None, 3, None),
+                ram_gib: 4,
+                bounds: false,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 0,
+                exact_workers: Some(0),
+                budget: 0,
+            },
+            ScheduleExpect {
+                asks: (Some("trace"), 24, None),
+                ram_gib: 1,
+                bounds: false,
+                ahead: 8,
+                qcap: 16,
+                min_workers: 0,
+                exact_workers: Some(0),
+                budget: 0,
+            },
+        ];
+        for expect in &cases {
+            assert_cli_schedule(format, &info, expect);
+        }
     }
 
     /// Guards high-core CLI scheduling through the production memory-reserve and configuration
@@ -4161,7 +4393,7 @@ mod tests {
         let (format, info) = fixture_1080p25_info();
         let window = usize::try_from(1920_u64 * 1080 * 6 * 256).expect("window fits");
         let cases = [
-            // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB), 8 GiB (<15.66 GiB).
+            // 24t all-six: 32 GiB (>16.31 GiB), 16 GiB (15.66..16.31 GiB).
             ScheduleExpect {
                 asks: (None, 24, None),
                 ram_gib: 32,
@@ -4181,16 +4413,6 @@ mod tests {
                 min_workers: 8,
                 exact_workers: Some(8),
                 budget: window,
-            },
-            ScheduleExpect {
-                asks: (None, 24, None),
-                ram_gib: 8,
-                bounds: false,
-                ahead: 8,
-                qcap: 16,
-                min_workers: 0,
-                exact_workers: Some(0),
-                budget: 0,
             },
             // 24t and 12t Ofcom: the schedule raises the pattern workers from 2 to 8 and 6.
             ScheduleExpect {
