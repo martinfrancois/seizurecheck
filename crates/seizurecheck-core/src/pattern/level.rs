@@ -4,6 +4,7 @@
 //! See `docs/adr/0239-follow-pulsing-stripes-two-samples.md`.
 
 use super::frame_map::MapPixel;
+use super::motion::Moved;
 use super::scan::{DIRECTIONS, OUT_OF_REACH, steps};
 use crate::rule_set::CriticalDifference;
 
@@ -51,6 +52,69 @@ fn mean_u32(sum: u64, samples: usize) -> u32 {
     }
 }
 
+/// A stripe of one frame: its first and last pixel, the direction its line runs in and whether it
+/// is a light one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct StripeKey {
+    pub(super) first: usize,
+    pub(super) last: usize,
+    pub(super) direction: usize,
+    pub(super) light: bool,
+}
+
+/// What was found out for the last stripe on each line of a band, so that its other pixels need
+/// not find it out again. Two lines can share a place. The key names the whole stripe, so that
+/// costs time and changes no result.
+#[derive(Debug)]
+pub(super) struct StripeMemo<T> {
+    found: Vec<Option<(StripeKey, T)>>,
+    lines: usize,
+}
+
+impl<T: Copy> StripeMemo<T> {
+    pub(super) const fn new(lines: usize) -> Self {
+        Self {
+            found: Vec::new(),
+            lines,
+        }
+    }
+
+    /// Forgets the stripes of the band before. The places are made at the first use, because
+    /// most bands need none.
+    fn reset(&mut self, lines: usize) {
+        self.found.clear();
+        self.lines = lines;
+    }
+
+    /// What `find` gives for the stripe `key` through the pixel at `column` and `row`.
+    pub(super) fn of(
+        &mut self,
+        key: StripeKey,
+        (column, row): (usize, usize),
+        find: impl FnOnce() -> T,
+    ) -> T {
+        if self.found.is_empty() {
+            self.found.resize(self.lines, None);
+        }
+        let (across, down) = DIRECTIONS[key.direction].along();
+        let line = match (across, down) {
+            (_, 0) => 0,
+            (0, _) => column,
+            _ if across == down => (column + self.lines - row % self.lines) % self.lines,
+            _ => (column + row) % self.lines,
+        };
+        let place = &mut self.found[line];
+        if let Some((found, value)) = *place
+            && found == key
+        {
+            return value;
+        }
+        let value = find();
+        *place = Some((key, value));
+        value
+    }
+}
+
 /// The levels of the stripes of one band of rows, taken pixel by pixel in the order of the band.
 /// A pixel whose stripe holds the pixel one sample back along its line takes that pixel's level,
 /// so the samples of a stripe are added up once for the pixels of one line in one band.
@@ -66,6 +130,10 @@ pub(crate) struct Levels {
     peer_cutoff: u32,
     peer_critical: Option<CriticalDifference>,
     any_peer_diverge: bool,
+    /// Where the stripes that moved by more than two samples came from.
+    pub(super) moved: StripeMemo<Option<Moved>>,
+    /// Whether a stripe near one of the band keeps a darker level, or a brighter one.
+    pub(super) kept: [StripeMemo<bool>; 2],
 }
 
 impl Levels {
@@ -87,6 +155,8 @@ impl Levels {
             peer_cutoff: u32::MAX,
             peer_critical: None,
             any_peer_diverge: false,
+            moved: StripeMemo::new(width),
+            kept: [StripeMemo::new(width), StripeMemo::new(width)],
         }
     }
 
@@ -111,6 +181,10 @@ impl Levels {
         self.peer_cutoff = u32::MAX;
         self.peer_critical = None;
         self.any_peer_diverge = false;
+        self.moved.reset(width);
+        for kept in &mut self.kept {
+            kept.reset(width);
+        }
     }
 
     /// Configures an optional peer critical difference to watch for any level disagreement
@@ -376,6 +450,36 @@ mod tests {
         (0..map.len())
             .map(|pixel| levels.of(luminance, map, map[pixel], pixel % width, pixel / width))
             .collect()
+    }
+
+    #[test]
+    fn a_memo_finds_a_stripe_once_and_mixes_none_up() {
+        let key = |first, last, direction| super::StripeKey {
+            first,
+            last,
+            direction,
+            light: true,
+        };
+        let mut memo = super::StripeMemo::new(10);
+        assert_eq!(memo.of(key(0, 3, 0), (0, 0), || 1), 1);
+        assert_eq!(memo.of(key(0, 3, 0), (3, 0), || 2), 1);
+        // Other ends, another direction and the other polarity in the same place are not known.
+        assert_eq!(memo.of(key(4, 8, 0), (4, 0), || 3), 3);
+        assert_eq!(memo.of(key(0, 3, 0), (0, 0), || 4), 4);
+        let dark = super::StripeKey {
+            light: false,
+            ..key(0, 3, 0)
+        };
+        assert_eq!(memo.of(dark, (0, 0), || 5), 5);
+        for direction in [1, 2, 3] {
+            // Rows beyond the number of places wrap around, and a line keeps its place.
+            assert_eq!(memo.of(key(0, 9, direction), (5, 23), || 6), 6);
+        }
+        let ends = key(0, 9, 2);
+        assert_eq!(memo.of(ends, (5, 23), || 7), 6);
+        assert_eq!(memo.of(ends, (6, 24), || 8), 6);
+        memo.reset(10);
+        assert_eq!(memo.of(ends, (6, 24), || 9), 9);
     }
 
     #[test]

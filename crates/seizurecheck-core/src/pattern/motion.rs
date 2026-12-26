@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 
 use super::band::{CHAIN_PERIOD_UNITS, PERIOD_UNITS};
 use super::frame_map::{BandTiles, MapPixel, TileRole, Tiles};
-use super::level::{Levels, NO_LEVEL};
+use super::level::{Levels, NO_LEVEL, StripeKey, StripeMemo};
 use super::scan::{DIRECTIONS, OUT_OF_REACH, steps};
 use super::still::Still;
 use crate::bands::Bands;
@@ -486,6 +486,16 @@ impl Source {
     }
 }
 
+/// Where a stripe that moved by more than [`PULSE_SHIFT`] lay in the frame before.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Moved {
+    /// How far the first and the last sample lay before or after those of now, in samples.
+    first: isize,
+    last: isize,
+    /// See [`Source::may_be_another`].
+    may_be_another: bool,
+}
+
 /// The first and the last sample of a stripe, in samples along the line from the pixel followed.
 type Ends = (isize, isize);
 
@@ -513,21 +523,20 @@ fn beside(
     Some((ends(pixel, next)?, pixel.light()))
 }
 
-/// Where the pixel's stripe `(start, end)` lay in the frame before: the stripe of its polarity
-/// with the least shift, below half a period, whose width differs by at most one sample. Only the
-/// stripe at the middle of the current one and those that touch it can be that near, so the work
-/// does not grow with the width of the stripe.
+/// The ends of the stripe in the frame before that the pixel's stripe `(start, end)` came from:
+/// the one of its polarity with the least shift, whose width differs by at most one sample. Only
+/// the stripe at the middle of the current one and those that touch it can be nearer than half a
+/// period, so the work does not grow with the width of the stripe.
 fn shifted_from(
     before: &[MapPixel],
     map: MapPixel,
     at: impl Fn(isize) -> Option<usize> + Copy,
     (start, end): Ends,
-    period: u64,
-) -> Option<isize> {
+) -> Option<Ends> {
     if end - start + 1 < SHIFTED_SAMPLES {
         return None;
     }
-    let middle = start.midpoint(end);
+    let middle = start + (end - start) / 2;
     let there = before[at(middle)?];
     if !comparable(there, map) {
         return None;
@@ -549,13 +558,9 @@ fn shifted_from(
             (None, right) => right?,
         }
     };
-    let shift = start - from;
-    let distance = u64::try_from(shift.unsigned_abs()).expect("a distance along a line");
-    let end_shift = end - to;
-    (shift.abs().max(end_shift.abs()) >= isize::from(PULSE_SHIFT)
-        && (shift - end_shift).abs() <= 1
-        && 2 * distance * DIRECTIONS[map.primary()].step() < period)
-        .then(|| (from - start).min(to))
+    let (shift, end_shift) = (start - from, end - to);
+    (shift.abs().max(end_shift.abs()) >= isize::from(PULSE_SHIFT) && (shift - end_shift).abs() <= 1)
+        .then_some((from, to))
 }
 
 /// The level by which neighbouring stripes are compared: the mean of up to
@@ -589,7 +594,12 @@ fn level_with(critical: CriticalDifference, one: u32, other: u32) -> bool {
 /// See `docs/adr/0455-count-a-displayed-pulse-during-a-pan.md` and
 /// `docs/adr/0509-compare-the-levels-of-sliding-stripes-with-a-tolerance.md`.
 #[inline]
-fn carried_from(planes: Planes<'_>, map: MapPixel, place: (usize, usize)) -> Option<Source> {
+fn carried_from(
+    planes: Planes<'_>,
+    map: MapPixel,
+    place: (usize, usize),
+    moved: &mut StripeMemo<Option<Moved>>,
+) -> Option<Source> {
     let before = planes.before?;
     if map.pairs == 0 || map.to_start == OUT_OF_REACH || map.to_end == OUT_OF_REACH {
         return None;
@@ -616,10 +626,48 @@ fn carried_from(planes: Planes<'_>, map: MapPixel, place: (usize, usize)) -> Opt
     }
 
     let own = ends(map, 0)?;
-    let pixel = at(shifted_from(before, map, at, own, period)?)?;
-    if !comparable(before[pixel], map) || before[pixel].light() != map.light() {
+    let key = stripe_key(map, at, own)?;
+    let Moved {
+        first,
+        last,
+        may_be_another,
+    } = moved.of(key, place, || moved_from(planes, before, map, at, own))?;
+    let distance = u64::try_from(first.unsigned_abs()).expect("a distance along a line");
+    if 2 * distance * DIRECTIONS[map.primary()].step() >= period {
         return None;
     }
+    // A stripe that was one sample narrower has its last one for the last pixel of now.
+    let pixel = at(first.min(own.1 + last))?;
+    (comparable(before[pixel], map) && before[pixel].light() == map.light()).then_some(Source {
+        pixel,
+        may_be_another,
+    })
+}
+
+/// The stripe `(start, end)` of `map` as a key.
+fn stripe_key(
+    map: MapPixel,
+    at: impl Fn(isize) -> Option<usize>,
+    (start, end): Ends,
+) -> Option<StripeKey> {
+    Some(StripeKey {
+        first: at(start)?,
+        last: at(end)?,
+        direction: map.primary(),
+        light: map.light(),
+    })
+}
+
+/// Where the pixel's stripe `own` came from, if its neighbours have about its level. Everything
+/// here is the same for each pixel of the stripe.
+fn moved_from(
+    planes: Planes<'_>,
+    before: &[MapPixel],
+    map: MapPixel,
+    at: impl Fn(isize) -> Option<usize> + Copy,
+    own: Ends,
+) -> Option<Moved> {
+    let then = shifted_from(before, map, at, own)?;
     let here = compared_level(planes.luminance, at, own)?;
     let mut may_be_another = false;
     for after in [false, true] {
@@ -630,8 +678,9 @@ fn carried_from(planes: Planes<'_>, map: MapPixel, place: (usize, usize)) -> Opt
         }
         may_be_another |= level != here;
     }
-    Some(Source {
-        pixel,
+    Some(Moved {
+        first: then.0 - own.0,
+        last: then.1 - own.1,
         may_be_another,
     })
 }
@@ -669,19 +718,16 @@ fn next_alike(
 }
 
 /// Whether a stripe near the pixel's own still has the level that the pixel's track had before:
-/// one of the same polarity that differs from the pixel's stripe by a whole step, to the side of
-/// `earlier`. The levels of steady stripes that move past stay in view like that. When
+/// one of the same polarity that is a whole step darker than the pixel's stripe `own`, or a whole
+/// step `brighter`. The levels of steady stripes that move past stay in view like that. When
 /// the stripes pulse, they all left the earlier level.
 fn earlier_level_in_view(
     planes: Planes<'_>,
     map: MapPixel,
-    place: (usize, usize),
-    (earlier, level): (u32, u32),
+    at: impl Fn(isize) -> Option<usize> + Copy,
+    own: Ends,
+    brighter: bool,
 ) -> bool {
-    let at = |shift| along_line(planes, map, place, shift);
-    let Some(own) = ends(map, 0) else {
-        return false;
-    };
     let Some(here) = compared_level(planes.luminance, at, own) else {
         return false;
     };
@@ -696,7 +742,7 @@ fn earlier_level_in_view(
                 break;
             };
             let step = planes.critical.step_from(here.min(other));
-            if (other > here) == (earlier > level) && u64::from(other.abs_diff(here)) >= step {
+            if (other > here) == brighter && u64::from(other.abs_diff(here)) >= step {
                 return true;
             }
         }
@@ -790,13 +836,14 @@ fn follow_from(
     track: &mut Track,
     level: Option<u32>,
     in_place: bool,
+    kept: &mut [StripeMemo<bool>; 2],
     peer_watch: Option<(u32, CriticalDifference)>,
     any_peer_diverge: &mut bool,
     frames: (u32, u32),
 ) -> bool {
     let earlier = track.level;
     let may_be_another = track.may_be_another();
-    follow(
+    let back = follow(
         track,
         level,
         in_place,
@@ -804,7 +851,19 @@ fn follow_from(
         peer_watch,
         any_peer_diverge,
         frames,
-    ) && !(may_be_another && earlier_level_in_view(planes, map, place, (earlier, track.level)))
+    );
+    if !back || !may_be_another {
+        return back;
+    }
+    let at = |shift| along_line(planes, map, place, shift);
+    let Some((own, key)) = ends(map, 0).and_then(|own| Some((own, stripe_key(map, at, own)?)))
+    else {
+        return true;
+    };
+    let brighter = earlier > track.level;
+    !kept[usize::from(brighter)].of(key, place, || {
+        earlier_level_in_view(planes, map, at, own, brighter)
+    })
 }
 
 /// A single-sample pulse represents half its repeated pair, so a narrow line contributes
@@ -986,7 +1045,7 @@ fn count_band(
                             levels.skip_in_row(column);
                             continue;
                         }
-                        let source = carried_from(planes, map, (column, row));
+                        let source = carried_from(planes, map, (column, row), &mut levels.moved);
                         if let Some(source) = source {
                             *track = Track::taken(carried, source);
                             let level = Some(levels.of_in_row(luminance, now, map, column, row));
@@ -1001,6 +1060,7 @@ fn count_band(
                                     track,
                                     level,
                                     in_place,
+                                    &mut levels.kept,
                                     peer_watch,
                                     &mut follow_diverged,
                                     (number, oldest),
@@ -1061,7 +1121,7 @@ fn count_band(
                         let source = if held {
                             Some(Source::own(pixel))
                         } else {
-                            carried_from(planes, map, (column, row))
+                            carried_from(planes, map, (column, row), &mut levels.moved)
                         };
                         let level = if let Some(source) = source {
                             *track = Track::taken(carried, source);
@@ -1142,7 +1202,7 @@ fn count_band(
                     let source = if held {
                         Some(Source::own(pixel))
                     } else {
-                        carried_from(planes, map, (column, row))
+                        carried_from(planes, map, (column, row), &mut levels.moved)
                     };
                     let level = if let Some(source) = source {
                         *track = Track::taken(carried, source);
@@ -1162,6 +1222,7 @@ fn count_band(
                             track,
                             level,
                             in_place,
+                            &mut levels.kept,
                             peer_watch,
                             &mut follow_diverged,
                             (number, oldest),
@@ -1289,7 +1350,7 @@ fn count_band(
             let source = if held {
                 Some(Source::own(pixel))
             } else {
-                carried_from(planes, map, (column, row))
+                carried_from(planes, map, (column, row), &mut levels.moved)
             };
             let level = if let Some(source) = source {
                 *track = Track::taken(carried, source);
@@ -1311,6 +1372,7 @@ fn count_band(
                     track,
                     level,
                     in_place,
+                    &mut levels.kept,
                     peer_watch,
                     &mut follow_diverged,
                     (number, oldest),
@@ -2585,7 +2647,7 @@ impl MotionWindow {
                         let source = if held {
                             Some(Source::own(pixel))
                         } else {
-                            carried_from(planes, map, (column, row))
+                            carried_from(planes, map, (column, row), &mut levels.moved)
                         };
                         let level = if let Some(source) = source {
                             *track = Track::taken(carried, source);
@@ -2605,6 +2667,7 @@ impl MotionWindow {
                                 track,
                                 level,
                                 in_place,
+                                &mut levels.kept,
                                 None,
                                 &mut dummy_div,
                                 (number, oldest),
@@ -3547,6 +3610,7 @@ mod tests {
     };
     use crate::bands::Bands;
     use crate::pattern::frame_map::{MapPixel, Tiles};
+    use crate::pattern::level::StripeMemo;
     use crate::pattern::scan::Direction;
     use crate::pattern::scan::tests::CRITICAL;
     use crate::pattern::still::Still;
@@ -3600,7 +3664,8 @@ mod tests {
                         None
                     };
                     assert_eq!(
-                        super::carried_from(planes, map, (x, 0)).map(|source| source.pixel),
+                        super::carried_from(planes, map, (x, 0), &mut StripeMemo::new(width))
+                            .map(|source| source.pixel),
                         expected
                     );
                 }
@@ -3690,7 +3755,7 @@ mod tests {
                 width: now.len(),
                 critical: CRITICAL,
             };
-            let source = super::carried_from(planes, now[63], (63, 0));
+            let source = super::carried_from(planes, now[63], (63, 0), &mut StripeMemo::new(8));
             assert_eq!(
                 source.map(|source| source.pixel),
                 expected.then_some(63 - shift),
