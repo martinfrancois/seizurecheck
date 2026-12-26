@@ -8,6 +8,9 @@
 
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
 
 use seizurecheck_core::analysis::{Analysis, Bounds, Failure, Limit, MarkedPixels, Marker, ToMark};
 use seizurecheck_core::frame::{Frame, Timestamp};
@@ -26,6 +29,12 @@ const MARKED_FAILURES: NonZeroU32 = NonZeroU32::new(3).expect("three is above 0"
 /// instead: about half a minute of video.
 const READ_FROM_THE_START: u64 = 1_000;
 
+/// How many stretches are counted at the same time.
+const STRETCHES_AT_ONCE: usize = 3;
+
+/// How many decoded frames wait for a rule set that counts more slowly than the decoder reads.
+const FRAMES_AHEAD: usize = 4;
+
 /// The file as the analysis read it.
 pub(super) struct Source<'a> {
     pub(super) path: &'a Path,
@@ -36,6 +45,7 @@ pub(super) struct Source<'a> {
 }
 
 /// A failure to mark, with where its mark goes.
+#[derive(Clone)]
 struct Wanted {
     failure: ToMark,
     /// The rectangle its still frames outline.
@@ -109,8 +119,8 @@ impl Plan {
         !self.wanted.is_empty()
     }
 
-    /// Counts the frames before the failures to mark once more, one stretch after the other, and
-    /// gives the mark of every failure.
+    /// Counts the frames before the failures to mark once more, several stretches at the same time,
+    /// and gives the mark of every failure.
     pub(super) fn carry_out(
         self,
         source: &Source<'_>,
@@ -118,13 +128,45 @@ impl Plan {
         progress: &dyn Progress,
     ) -> Vec<Mark> {
         let mut marks = self.marks;
-        if !self.wanted.is_empty() {
-            progress.pass("counting the marked pixels", None, 95);
+        if self.wanted.is_empty() {
+            return marks;
         }
-        for stretch in stretches(self.wanted, source.first) {
-            for (mark, picture) in count_again(source, analysis, &stretch, progress) {
-                marks[mark].picture = Ok(picture);
-            }
+        progress.pass("counting the marked pixels", None, 95);
+        let stretches = stretches(self.wanted, source.first);
+        let most = std::env::var("SC_AT_ONCE")
+            .ok()
+            .and_then(|most| most.parse().ok())
+            .unwrap_or(STRETCHES_AT_ONCE);
+        let at_once = stretches
+            .len()
+            .min(most)
+            .min(source.threads.get());
+        let threads = source.threads.get().div_ceil(at_once);
+        let next = Mutex::new(stretches.iter());
+        let pictures = thread::scope(|scope| {
+            let workers: Vec<_> = (0..at_once)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut pictures = Vec::new();
+                        loop {
+                            let stretch = next
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .next();
+                            let Some(stretch) = stretch else {
+                                return pictures;
+                            };
+                            pictures.extend(count_again(
+                                source, analysis, stretch, threads, progress,
+                            ));
+                        }
+                    })
+                })
+                .collect();
+            workers.into_iter().flat_map(joined).collect::<Vec<_>>()
+        });
+        for (mark, picture) in pictures {
+            marks[mark].picture = Ok(picture);
         }
         marks
     }
@@ -205,33 +247,91 @@ fn ticks_at_least(seconds: Seconds, at: Timestamp) -> i64 {
     i64::try_from(ticks.div_ceil(per_second)).unwrap_or(i64::MAX)
 }
 
+/// What a thread of the second count gives. A panic in it goes on in the caller.
+fn joined<T>(thread: thread::ScopedJoinHandle<'_, T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 /// Counts the frames of `stretch` once more and gives the picture of each failure whose count
 /// came out the same, with the place of its mark. Whatever goes wrong here costs a picture and no
 /// verdict, so an error gives fewer pictures.
+///
+/// One thread decodes the frames. Each rule set counts them on its own, with its share of
+/// `threads`, because no rule set's count depends on another's.
 fn count_again(
     source: &Source<'_>,
     analysis: &Analysis,
     stretch: &Stretch,
+    threads: usize,
     progress: &dyn Progress,
+) -> Vec<(usize, MarkedPicture)> {
+    let Some(frames) = frames_from(source, stretch) else {
+        return Vec::new();
+    };
+    let rule_sets = by_rule_set(&stretch.wanted);
+    let threads = NonZeroUsize::new(threads.div_ceil(rule_sets.len())).unwrap_or(source.threads);
+    thread::scope(|scope| {
+        let (frames_to, workers): (Vec<_>, Vec<_>) = rule_sets
+            .into_iter()
+            .map(|wanted| {
+                let (frame_to, frames) = mpsc::sync_channel(FRAMES_AHEAD);
+                let worker = scope.spawn(move || mark(analysis, &wanted, &frames, threads));
+                (frame_to, worker)
+            })
+            .unzip();
+        for frame in frames.take_while(|frame| frame.timestamp().pts <= stretch.to.pts) {
+            let frame = Arc::new(frame);
+            for frame_to in &frames_to {
+                // A count that ended early has hung up.
+                let _ = frame_to.send(Arc::clone(&frame));
+            }
+            progress.frame();
+        }
+        drop(frames_to);
+        workers.into_iter().flat_map(joined).collect()
+    })
+}
+
+/// `wanted` in one list for each rule set, in the order the rule sets come first.
+fn by_rule_set(wanted: &[Wanted]) -> Vec<Vec<Wanted>> {
+    let mut lists: Vec<Vec<Wanted>> = Vec::new();
+    for wanted in wanted {
+        let id = wanted.failure.rule_set.id;
+        match lists
+            .iter_mut()
+            .find(|list| list[0].failure.rule_set.id == id)
+        {
+            Some(list) => list.push(wanted.clone()),
+            None => lists.push(vec![wanted.clone()]),
+        }
+    }
+    lists
+}
+
+/// Counts `frames` for the failures `wanted` of one rule set and gives their pictures, as
+/// [`count_again`] does.
+fn mark(
+    analysis: &Analysis,
+    wanted: &[Wanted],
+    frames: &Receiver<Arc<Frame>>,
+    threads: NonZeroUsize,
 ) -> Vec<(usize, MarkedPicture)> {
     let Ok(mut marker) = Marker::new(
         analysis.viewing_condition,
         analysis.format,
-        source.threads,
-        stretch.wanted.iter().map(|wanted| wanted.failure).collect(),
+        threads,
+        wanted.iter().map(|wanted| wanted.failure).collect(),
     ) else {
         return Vec::new();
     };
-    let Some(frames) = frames_from(source, stretch) else {
-        return Vec::new();
-    };
-    let mut pictures: Vec<Option<Scaled>> = stretch.wanted.iter().map(|_| None).collect();
-    for frame in frames.take_while(|frame| frame.timestamp().pts <= stretch.to.pts) {
+    let mut pictures: Vec<Option<Scaled>> = wanted.iter().map(|_| None).collect();
+    for frame in frames {
         if marker.push(&frame).is_err() {
             return Vec::new();
         }
-        progress.frame();
-        for (picture, wanted) in pictures.iter_mut().zip(&stretch.wanted) {
+        for (picture, wanted) in pictures.iter_mut().zip(wanted) {
             if wanted.failure.failure.start.timestamp == frame.timestamp() {
                 *picture = Some(scaled(&frame));
             }
@@ -239,8 +339,7 @@ fn count_again(
     }
     let frame_pixels = u64::from(analysis.format.width) * u64::from(analysis.format.height);
     let mut png_scratch = Vec::new();
-    stretch
-        .wanted
+    wanted
         .iter()
         .zip(marker.finish())
         .zip(pictures)

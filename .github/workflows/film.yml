@@ -2,7 +2,7 @@
 name: Film program
 on:
   push:
-    branches: [exp/film-100]
+    branches: [exp/film-100-marks]
 permissions:
   contents: read
 jobs:
@@ -23,3 +23,19 @@ jobs:
           name: film-program
           path: dist/*.tar.gz
           retention-days: 7
+  checks:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 150
+    env:
+      SEIZURECHECK_CONTAINER_ENGINE: docker
+      SEIZURECHECK_TEST_MEMORY_MB: 1800
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ci/run cargo fmt --all --check
+        if: always()
+      - run: ci/run cargo clippy --locked -p seizurecheck-cli --all-targets -- -D warnings
+        if: always()
+      - run: ci/run cargo test --locked -p seizurecheck-cli --bins --lib --test reports
+        if: always()
