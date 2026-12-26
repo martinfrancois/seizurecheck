@@ -89,6 +89,9 @@ portable_checks() {
   step openspec validate --all --strict --no-interactive
   step cargo deny --locked check
   step third_party_is_current
+  # Only a release builds the musl program, so this shows earlier that the image still compiles its
+  # allocator, see docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md.
+  step cargo build --locked --package libmimalloc-sys --target "$(uname -m)-unknown-linux-musl"
   step actionlint
   step shellcheck ci/check.sh ci/check-environment.sh ci/run ci/in-container.sh ci/issue.sh \
     ci/passed-run.sh ci/docs-only.sh ci/version-only.sh ci/check-parts.sh ci/tests/gh ci/tests/*.bats \

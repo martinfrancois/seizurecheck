@@ -71,6 +71,7 @@ RUN apt-get update \
  && apt-get install --yes --no-install-recommends \
       git \
       libclang-dev \
+      musl-dev \
       pkg-config \
       xz-utils \
  && rm -rf /var/lib/apt/lists/*
@@ -80,6 +81,21 @@ RUN apt-get update \
 # target of the image's own architecture is added: each release archive is built on a machine of
 # its architecture.
 RUN cd /opt/seizurecheck && rustup target add "$(uname -m)-unknown-linux-musl"
+
+# The allocator of the musl program is written in C
+# (docs/adr/0661-the-musl-programs-allocate-with-mimalloc.md). Rust brings musl's library but not
+# its headers, so clang takes them from Debian's musl-dev, in place of glibc's. musl has none of the
+# kernel's headers, which linux-libc-dev holds.
+RUN set -eu; \
+    machine="$(uname -m)"; \
+    headers=/usr/local/share/musl-headers; \
+    mkdir "$headers"; \
+    ln -s /usr/include/linux /usr/include/asm-generic "/usr/include/${machine}-linux-gnu/asm" "$headers"; \
+    printf '#!/bin/sh\nexec clang -nostdlibinc -isystem /usr/include/%s-linux-musl -isystem %s "$@"\n' \
+      "$machine" "$headers" > /usr/local/bin/musl-clang; \
+    chmod 755 /usr/local/bin/musl-clang
+ENV CC_x86_64_unknown_linux_musl=musl-clang \
+    CC_aarch64_unknown_linux_musl=musl-clang
 
 # Cargo's download cache and build output live outside the mounted checkout, in
 # the two named volumes ci/run attaches, so a run leaves no files behind in the

@@ -60,6 +60,18 @@ pub fn configure_allocator() {
 /// phases (such as parallel pattern replay or report rendering) do not stack their resident set on
 /// top of retained Pass-1 arenas.
 pub fn reclaim_heap() {
+    // mimalloc keeps freed memory until a thread allocates again, and between two phases none may.
+    // In a program that uses the library with another allocator this finds nothing to give back.
+    #[cfg(target_env = "musl")]
+    {
+        #[expect(
+            unsafe_code,
+            reason = "mi_collect takes no pointer, may run on any thread, and only frees unused memory"
+        )]
+        unsafe {
+            libmimalloc_sys::mi_collect(true);
+        }
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
