@@ -151,7 +151,11 @@ shared processors:
 | Clip | Threads | One pass | Small parallel pass | Starts from |
 | --- | ---: | --- | --- | ---: |
 | 120 frames per second | 4 | 85 s, 1.91 GB | 73 s, 1.83 GB | 2.38 GB |
+| the same | 24 | 60 s, 2.00 GB | 47 s, 1.93 GB | 2.38 GB |
 | 60 per second, screen of 509 by 286 mm seen from 711 mm | 4 | 48 s, 1.64 GB | 38 s, 1.65 GB | 2.18 GB |
+| the same | 24 | 29 s, 1.65 GB | 25 s, 1.70 GB | 2.18 GB |
+| the same screen seen from 500 to 711 mm | 4 | 54 s, 2.12 GB | 51 s, 2.15 GB | 3.08 GB |
+| the same | 24 | 33 s, 2.16 GB | 26 s, 2.23 GB | 3.08 GB |
 
 One rule set alone on the stripes, which hold the most, one pass and then the small one:
 
