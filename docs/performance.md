@@ -410,8 +410,10 @@ and verify byte-identical reports on a Linux machine:
 
 4. **Run Ofcom-only and all-six back to back with `/usr/bin/time -v` and `--threads 24`.** Write
    outputs to a clean temporary directory on a disk-backed filesystem with at least 12 GiB free (the
-   all-six HTML report is 5.51 GB because it embeds still frames for every failure, and the
-   temporary raw-PNG spill file in the same directory uses roughly 4.1 GB while the command runs):
+   all-six HTML report embeds still frames for every failure and had 5.51 GB before
+   [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md). The pictures in it, each
+   counted once, had 2.9 GB, and they wait in a temporary file in the same directory while the command
+   runs. Both are larger since, by estimate 5.8 to 6.1 GB and 3.1 to 3.2 GB):
 
    ```sh
    out="$(mktemp -d)"
@@ -432,7 +434,9 @@ and verify byte-identical reports on a Linux machine:
 5. **Verify bit-exact parity against a reference build.** On the same crate version and input
    basename (`Dominion_2018_1080p.mp4`), compare JSON byte for byte (`cmp`). Across crate versions
    or release tags, normalize `tool_version` in JSON and HTML as well as the ADR 0161 documentation
-   link ref (`blob/<ref>/docs/`) in HTML before comparing byte for byte.
+   link ref (`blob/<ref>/docs/`) in HTML before comparing byte for byte. The images in the HTML differ
+   on the two sides of [ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md), so
+   decode them there and compare their pixels.
 
 6. **Rapid local iteration before full-film runs.** During optimisation work, avoid running the
    full film, about 20 minutes at version 0.7.0, after every small edit. Use
@@ -2052,6 +2056,24 @@ seizurecheck --threads 8 --json report.json --html report.html long-bursts.mp4
 ```
 
 The file flashes. Check it without playing it.
+
+On 2026-12-26 the images moved to the fast level of the `png` crate
+([ADR 0670](adr/0670-the-still-frames-are-compressed-at-the-fast-level.md)). Two passages of 30
+seconds from *Dominion*, 1080p H.264 at 25 frames per second, were checked with all six rule sets, an
+HTML report and `--threads 24 --memory 20GB`: 8a4dae20 (0.7.0) and 996258cd in turn, three times each,
+both built with glibc and line tables on a machine with 24 threads.
+
+| Median of 3 | Passage A | Passage B |
+| --- | ---: | ---: |
+| Processor time, 8a4dae20 | 73.2 s | 112.4 s |
+| Processor time, 996258cd | 70.8 s | 108.3 s |
+| HTML report, 8a4dae20 | 12,688,212 bytes | 36,767,496 bytes |
+| HTML report, 996258cd | 14,038,156 bytes | 38,422,300 bytes |
+
+The load average was about 30, so elapsed times say nothing here. Most of the time beyond the
+analysis is the second count for the marks. A film has the same number of marks and far more pictures:
+by the time for one image, the 4,717 of the film report above take an estimated 430 to 630 s at the
+old level and about 20 s at the new one. No feature film was measured.
 
 ## Special ways that stay beside a general one
 
