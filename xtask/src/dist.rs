@@ -47,7 +47,9 @@ pub const TARGETS: [ReleaseTarget; 5] = [
     ReleaseTarget {
         rust: "aarch64-unknown-linux-musl",
         ffmpeg: "aarch64-unknown-linux-musl",
-        rustflags: &[],
+        // On a Neoverse N2 the plain code of SHA3-256 is almost twice as fast as the instructions the
+        // `keccak` crate would choose: docs/adr/0504-the-linux-arm64-program-computes-sha3-256-without-the-sha-3-instructions.md.
+        rustflags: &["--cfg", "keccak_backend=\"soft\""],
     },
     ReleaseTarget {
         rust: "aarch64-apple-darwin",
@@ -647,6 +649,28 @@ mod tests {
                 encoded.contains("link-arg=/Brepro"),
                 target.rust == "x86_64-pc-windows-msvc"
             );
+            assert_eq!(
+                encoded.contains("--cfg\x1fkeccak_backend=\"soft\""),
+                target.rust == "aarch64-unknown-linux-musl"
+            );
+        }
+    }
+
+    /// Somebody who builds a release again with another FFmpeg sets the flags by hand. The guide has one
+    /// recipe for every target and one more for Linux.
+    #[test]
+    fn the_release_guide_names_every_flag_of_a_target() {
+        let guide = fs::read_to_string(crate::repository().join("docs/releasing.md"))
+            .expect("the release guide exists");
+        for target in &TARGETS {
+            let recipes = if target.rust.contains("linux") { 2 } else { 1 };
+            for flag in target.rustflags.iter().filter(|&&flag| flag != "-C") {
+                assert!(
+                    guide.matches(flag).count() >= recipes,
+                    "{}: {flag}",
+                    target.rust
+                );
+            }
         }
     }
 

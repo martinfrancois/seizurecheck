@@ -1107,6 +1107,9 @@ Releases, with the steps in [Releasing](releasing.md):
   each release publishes the reference-set results from the pinned digests, narrowed by ADR 0238
 - [ADR 0238](adr/0238-release-results-name-each-video.md): release results name each video,
   narrowed by ADR 0318 and ADR 0329
+- [ADR 0504](adr/0504-the-linux-arm64-program-computes-sha3-256-without-the-sha-3-instructions.md): the
+  Linux ARM64 program computes SHA3-256 without the SHA-3 instructions, which are slower on a
+  Neoverse N2
 - [ADR 0254](adr/0254-windows-release-linking-requests-reproducible-output.md): Windows release
   linking requests reproducible output; Windows binary comparisons remain outstanding.
 
