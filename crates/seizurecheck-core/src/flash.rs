@@ -18,6 +18,7 @@ pub(crate) mod counting;
 pub(crate) mod counting_bs;
 pub(crate) mod detection;
 pub(crate) mod extended;
+mod fine_strip;
 pub(crate) mod history;
 pub(crate) mod in_view;
 pub(crate) mod map;

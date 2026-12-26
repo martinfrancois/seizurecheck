@@ -50,7 +50,7 @@ mod pattern_async;
 #[doc(hidden)]
 pub use pattern_async::SharedPatternScans;
 #[cfg(test)]
-mod plain;
+pub(crate) mod plain;
 mod red_cohorts;
 mod red_histories;
 mod rendezvous;

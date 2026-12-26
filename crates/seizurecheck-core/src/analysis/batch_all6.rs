@@ -14787,14 +14787,74 @@ mod tests {
     }
 
     #[test]
+    fn no_common_picture_size_filters_fine_patterns_pixel_by_pixel() {
+        // The left third is fine grain in grey, which changes at every frame, and the middle third
+        // fine stripes between red and dark that swap. In both, rising and falling transitions lie
+        // beside each other. 854 columns are no multiple of 64.
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        for (width, height) in [(1280, 720), (1024, 576), (854, 480)] {
+            let format = test_format(width, height);
+            let frames: Vec<_> = (0..22_i64)
+                .map(|pts| {
+                    make_ycbcr_frame(format, pts, time_base, |row, col| {
+                        let swap = pts % 2 == 1;
+                        if col < width / 3 {
+                            let grain = (row * 31 + col * 17 + row * col) % 7 < 3;
+                            (if grain == swap { 40 } else { 200 }, 128, 128)
+                        } else if col < width * 2 / 3 && (row / 2 % 2 == 0) == swap {
+                            (81, 90, 240)
+                        } else {
+                            (30, 128, 128)
+                        }
+                    })
+                })
+                .collect();
+            for threads in [1, 4] {
+                let mut analyzer = ParallelAnalyzer::new(
+                    &RULE_SETS,
+                    ViewingCondition::Default,
+                    format,
+                    NonZeroUsize::new(threads).expect("thread count"),
+                    true,
+                    1 << 22,
+                )
+                .expect("analyzer");
+                analyzer
+                    .feed(|offer| {
+                        for (index, frame) in frames.iter().enumerate() {
+                            let next = frames.get(index + 1).map(Frame::timestamp);
+                            offer(frame.clone(), next).expect("frame accepted");
+                        }
+                    })
+                    .expect("feed");
+                // At the first frame with a transition a stage has no rings for the runs yet, and
+                // its filter works alone.
+                let stages = &analyzer.primary_mut().countings;
+                for stage in stages {
+                    let by_pixel = stage.frames_filtered_by_pixel;
+                    assert!(
+                        by_pixel <= 1,
+                        "{by_pixel} frames, {:?}, {width} by {height}, {threads} threads",
+                        stage.detection
+                    );
+                }
+                assert!(
+                    stages.iter().any(|stage| stage.fine_pattern_dropped()),
+                    "{width} by {height}, {threads} threads"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn audit4b_wcag_p1b_raw_u64_lazy_binary_search_and_fine_pattern_match_direct() {
         // Exercises every Audit 4B path simultaneously:
         // - Raw `[u64; bpr]` fused `tile_hist` snapshots in Step 1 (`use_fused_tile_hist == true`)
         // - Parallel Phase B monotone binary search across `lvl 0..5` with reusable `CoarseTiles`
         //   (multiple non-failing frames simultaneously ambiguous at counts 1, 2, 3, 4, 5, 6)
         // - Phase A `lvl == 6` failures with pauses (exercising lazy `wo_ct` rebuild fallback)
-        // - `FinePatternFilter::filter_band_packed_bits_into` hoisted 3-band halo + `opened_4` skip
-        //   (both thin sparse stripes where `(u2 & (u2 >> 2)) == 0` and solid blocks)
+        // - `FinePatternFilter::filter_band_packed_bits_into` with thin sparse
+        //   stripes, which hold no solid block, and with solid blocks
         let width = 384_usize;
         let height = 256_usize;
         let format = test_format(width, height);
@@ -14804,7 +14864,7 @@ mod tests {
                 let phase = pts % 2 == 0;
                 // Burst 1 (pts 2..14): sub-threshold-count flashes climbing 1..6 across distinct regions
                 // Burst 2 (pts 18..36): full failing flash burst (>7 transitions) + pause gap
-                // Burst 3 (pts 40..58): mixed sparse stripes (skip opened_4) + dense 4x4 + localized flashes
+                // Burst 3 (pts 40..58): mixed sparse stripes (no solid block) + dense 4x4 + localized flashes
                 make_ycbcr_frame(format, pts, time_base, |x, y| {
                     if (2..14).contains(&pts) && (64..288).contains(&x) && (32..208).contains(&y) {
                         if phase {
@@ -14900,7 +14960,7 @@ mod tests {
         //   `NoneExceeds`, and `Crop` branches)
         // - Quiet sub-threshold frames where `!wcag_area.is_exceeded(totals[0], win_px)` skips
         //   `snapshot_band_hist_totals()`
-        // - Mixed fine-pattern stripes & solid 4x4 blocks exercising `POP6` + clipped `opened_4`
+        // - Mixed fine-pattern stripes & solid 4x4 blocks, which the fine pattern filter tells apart
         let width = 384_usize;
         let height = 256_usize;
         let format = test_format(width, height);
@@ -14928,7 +14988,7 @@ mod tests {
                         // Quiet gap so `hist_totals[0]` decays below threshold again.
                         (96, 124, 132)
                     } else if (40..54).contains(&pts) {
-                        // Mixed fine checkerboard (POP6 multi-pixel + single-pixel rows) and
+                        // Mixed fine checkerboard (many and few pixels in a box) and
                         // localized sub-failing flashes (eval_any_exceeds binary search).
                         if y < 64 && (x + y) % 2 == 0 {
                             if phase {
@@ -14955,7 +15015,7 @@ mod tests {
         let (expected, actual) = run_direct_and_parallel(format, &frames);
         assert_eq!(
             actual, expected,
-            "Wave 227d parallel Phase A lvl6 + eval_any_exceeds + POP6 must match direct bit-for-bit"
+            "Wave 227d parallel Phase A lvl6 + eval_any_exceeds + fine patterns must match direct bit-for-bit"
         );
     }
 
