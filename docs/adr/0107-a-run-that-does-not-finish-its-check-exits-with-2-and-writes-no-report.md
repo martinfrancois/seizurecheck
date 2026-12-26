@@ -24,6 +24,9 @@ that stops reading standard output early leaves the verdict and the reports as t
 Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
 only a refused file exits with 2, and every other run without a verdict with 3.
 
+Narrowed by [ADR 0503](0503-the-analysis-starts-beside-the-first-fingerprint.md): where the file fits
+into the memory, its blocks are hashed first and its fingerprint is taken beside the analysis.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".
@@ -92,7 +95,8 @@ last", because it makes 0 and 1 reachable from one place only, after the last wr
 `a_report_that_cannot_be_written_takes_the_verdict_away`,
 `a_report_already_in_place_is_removed_when_a_later_one_fails`, the unit test
 `a_panic_ends_the_run_with_code_2` in `crates/seizurecheck-cli/src/main.rs`, and
-`a_file_that_changed_since_its_fingerprint_gives_no_verdict` in `crates/seizurecheck-cli/src/run.rs`.
+`a_change_after_the_fingerprint_is_noticed_at_the_last_look` in
+`crates/seizurecheck-cli/src/fingerprint.rs`.
 
 ## Pros and Cons of the Options
 
