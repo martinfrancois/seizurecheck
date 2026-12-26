@@ -1148,7 +1148,7 @@ impl Analyzer {
                 capture(frame_idx, frame);
             }
         };
-        let _ = self.join_async_window(Some(pictures));
+        self.join_async_window(Some(pictures));
         if matches!(end, WindowEnd::Finished(_))
             && let Some(ledger) = self.ledger.as_mut()
         {
@@ -1208,7 +1208,7 @@ impl Analyzer {
     }
 
     pub(super) fn release_window(&mut self) {
-        let _ = self.join_async_window(None);
+        self.join_async_window(None);
         if let Some(ledger) = &mut self.ledger {
             ledger.phase = None;
             ledger.run = None;
@@ -1519,7 +1519,7 @@ impl Analyzer {
 
     /// Takes frame `number` again, for a stretch of [`Self::replay_stretches`].
     pub(super) fn replay(&mut self, number: u32, frame: &Frame) {
-        let _ = self.join_async_window(None);
+        self.join_async_window(None);
         if let Some(mut ledger) = self.ledger.take() {
             let ledger_wants = !ledger.failed
                 && !ledger.retry
@@ -3587,7 +3587,7 @@ impl Analyzer {
         &mut self,
         out: WindowOut,
         live_pictures: Option<&VecDeque<Arc<Frame>>>,
-    ) -> Vec<Arc<Frame>> {
+    ) {
         let WindowOut {
             phase,
             run,
@@ -3660,42 +3660,31 @@ impl Analyzer {
         if let (Some(pool), Some(ledger)) = (&self.async_pattern, &self.ledger) {
             pool.detailed(ledger.detailed_run());
         }
-        pictures
     }
 
-    /// Synchronously joins any in-flight async window replay job, merges its output, and returns
-    /// its snapshot frames for recycling into `PlanePool`.
-    pub(super) fn join_async_window(
-        &mut self,
-        live_pictures: Option<&VecDeque<Arc<Frame>>>,
-    ) -> Vec<Arc<Frame>> {
+    /// Synchronously joins any in-flight async window replay job and merges its output.
+    pub(super) fn join_async_window(&mut self, live_pictures: Option<&VecDeque<Arc<Frame>>>) {
         let out = self
             .async_window
             .as_mut()
             .and_then(AsyncWindowReplay::recv_blocking);
-        match out {
-            Some(out) => self.merge_async_window_out(out, live_pictures),
-            None => Vec::new(),
+        if let Some(out) = out {
+            self.merge_async_window_out(out, live_pictures);
         }
     }
 
     /// Non-blockingly polls any completed async window job, enforces eviction backpressure when
     /// needed, and dispatches the next background `roll_phase` / `read_window` job if work exists.
-    /// Returns completed snapshot frames for recycling into `PlanePool`.
     #[expect(
         clippy::too_many_lines,
         reason = "poll, eviction guard, and snapshot dispatch share window range computations"
     )]
-    pub(super) fn step_async_window(
-        &mut self,
-        window: Option<&super::parallel::ReplayWindow>,
-    ) -> Vec<Arc<Frame>> {
+    pub(super) fn step_async_window(&mut self, window: Option<&super::parallel::ReplayWindow>) {
         if !self.use_async_window() || self.ledger.is_none() || !self.pattern_bounds_resolved() {
-            return Vec::new();
+            return;
         }
         let active_window = window.filter(|w| w.budget > 0 && !w.pictures.is_empty());
         let live_pictures = active_window.map(|w| &w.pictures);
-        let mut recycled = Vec::new();
 
         // 1. Non-blocking poll for any completed background window job.
         if let Some(out) = self
@@ -3703,24 +3692,24 @@ impl Analyzer {
             .as_mut()
             .and_then(AsyncWindowReplay::try_recv)
         {
-            recycled.extend(self.merge_async_window_out(out, live_pictures));
+            self.merge_async_window_out(out, live_pictures);
         }
 
         let Some(w) = active_window else {
-            return recycled;
+            return;
         };
         let Some(timeline_frames) = self.timeline.as_ref().map(Timeline::frames) else {
-            return recycled;
+            return;
         };
         let Ok(committed) = u32::try_from(self.frames) else {
-            return recycled;
+            return;
         };
         let frames = committed.min(timeline_frames);
         let Ok(buffered) = u32::try_from(w.pictures.len()) else {
-            return recycled;
+            return;
         };
         let Some(earlier) = frames.checked_sub(buffered) else {
-            return recycled;
+            return;
         };
         let oldest = earlier + 1;
         let near_eviction = w.near_eviction();
@@ -3733,18 +3722,18 @@ impl Analyzer {
             .and_then(AsyncWindowReplay::eviction_guard_oldest)
         {
             if near_eviction && oldest >= guard_oldest {
-                recycled.extend(self.join_async_window(live_pictures));
+                self.join_async_window(live_pictures);
             } else {
-                return recycled;
+                return;
             }
         }
 
         // 3. Check whether any roll_phase or replay work is ready before cloning snapshots.
         let Some(ledger) = self.ledger.as_deref_mut() else {
-            return recycled;
+            return;
         };
         if ledger.failed {
-            return recycled;
+            return;
         }
         ledger.prune_closed_settled(timeline_frames, frames);
         if near_eviction {
@@ -3870,7 +3859,7 @@ impl Analyzer {
         };
 
         if !needs_roll && stretch0.is_none() {
-            return recycled;
+            return;
         }
 
         let mut eviction_guard_oldest = oldest.saturating_add((buffered * 7 / 8).max(64));
@@ -3898,7 +3887,7 @@ impl Analyzer {
         let Some(timeline) = self.timeline.clone() else {
             ledger.phase = phase;
             ledger.run = run;
-            return recycled;
+            return;
         };
 
         let job = Box::new(WindowJob {
@@ -3943,14 +3932,13 @@ impl Analyzer {
             if let Err(job) = worker.submit(job, meta) {
                 let no_cancel = AtomicBool::new(false);
                 let out = run_window_job(*job, &no_cancel);
-                recycled.extend(self.merge_async_window_out(out, live_pictures));
+                self.merge_async_window_out(out, live_pictures);
             }
         } else {
             let no_cancel = AtomicBool::new(false);
             let out = run_window_job(*job, &no_cancel);
-            recycled.extend(self.merge_async_window_out(out, live_pictures));
+            self.merge_async_window_out(out, live_pictures);
         }
-        recycled
     }
 }
 
@@ -8799,8 +8787,8 @@ mod tests {
 
         // Step and join the async window worker: Stretch #0 MUST be marked `window_skipped`
         // (and retained for post-Pass-1 replay), while Stretch #1 MUST be replayed and removed!
-        let _ = analyzer.step_async_window(Some(&window));
-        let _ = analyzer.join_async_window(Some(&window.pictures));
+        analyzer.step_async_window(Some(&window));
+        analyzer.join_async_window(Some(&window.pictures));
 
         let ledger = analyzer.ledger.as_deref().expect("ledger active");
         assert!(!ledger.failed);

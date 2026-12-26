@@ -55,7 +55,7 @@ const ANIMATED_IMAGE_CONTAINERS: [&str; 3] = [GIF, APNG, ANIMATED_WEBP];
 pub(crate) const AVIF_SEQUENCE_BRAND: &str = "avis";
 
 /// How a file is read.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// The index of the video stream to decode. `None` takes the stream FFmpeg picks, which is
     /// the one the ffmpeg and ffplay programs show.
@@ -81,6 +81,9 @@ pub struct Options {
     /// finds the size to read the file at. With a size given, [`VideoInfo::sample_aspect_ratio`] is
     /// `None`, because the pixels of every frame are square.
     pub picture_size: Option<PictureSize>,
+    /// Where the frames get their planes and return them to. A clone of the options shares it, so
+    /// every reader opened with the same options reuses the memory of the others.
+    pub plane_pool: PlanePool,
 }
 
 impl Default for Options {
@@ -92,6 +95,7 @@ impl Default for Options {
             decode_threads: 1,
             transfer: None,
             picture_size: None,
+            plane_pool: PlanePool::new(),
         }
     }
 }
@@ -314,8 +318,8 @@ pub struct VideoFile {
     stated_grid: Option<FrameSlots>,
     /// The time of the frame yielded last.
     last: Option<Timestamp>,
-    /// Optional reusable pool for decoded frame planes.
-    plane_pool: Option<PlanePool>,
+    /// Where the frames get their planes and return them to.
+    plane_pool: PlanePool,
     /// What the pictures read so far say about the picture size.
     sizes: Sizes,
     /// Whether a larger picture makes the frames larger in place of ending the decoding.
@@ -661,7 +665,7 @@ impl VideoFile {
             slots: None,
             stated_grid: None,
             last: None,
-            plane_pool: None,
+            plane_pool: options.plane_pool.clone(),
             sizes: Sizes::default(),
             growing: false,
         };
@@ -678,11 +682,6 @@ impl VideoFile {
         }
         file.first = file.frame(&picture, false)?;
         Ok(file)
-    }
-
-    /// Attaches a reusable sample plane pool to avoid per-frame allocations.
-    pub fn set_plane_pool(&mut self, pool: PlanePool) {
-        self.plane_pool = Some(pool);
     }
 
     /// What the file says about itself and what every frame looks like.
@@ -993,10 +992,7 @@ impl VideoFile {
             size: side_lengths(StoredSize::of(facts), position)?,
             ..self.fixed.reading
         };
-        let read = self
-            .fixed
-            .plan
-            .read(picture, reading, self.plane_pool.as_ref())?;
+        let read = self.fixed.plan.read(picture, reading, &self.plane_pool)?;
         let format = self.info.format;
         let stored = FrameFormat {
             width: facts.width,
@@ -1004,7 +1000,8 @@ impl VideoFile {
             ..format
         };
         let frame = Frame::new(stored, timestamp, read.pixels)
-            .map_err(|error| DecodeError::Frame { position, error })?;
+            .map_err(|error| DecodeError::Frame { position, error })?
+            .returning_to(&self.plane_pool);
         let frame = if stored == format {
             frame
         } else {

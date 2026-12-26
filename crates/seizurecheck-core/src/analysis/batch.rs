@@ -451,7 +451,6 @@ impl Analyzer {
             &mut Self,
             Option<&mut super::parallel::ReplayWindow>,
         ),
-        recycle_unused: &mut dyn FnMut((Arc<Frame>, Option<Timestamp>)),
     ) -> Result<(), AnalysisError> {
         type PendingAll6 = (
             super::batch_all6::All6P1Raw,
@@ -520,10 +519,7 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         });
-                        for unused in cur_iter {
-                            recycle_unused(unused);
-                        }
-                        let recycled_win = self.step_async_window(window.as_deref());
+                        self.step_async_window(window.as_deref());
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
@@ -531,13 +527,7 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
-                        for pic in recycled_win {
-                            recycle_unused((pic, None));
-                        }
                         if !self.pattern_bounds_resolved() {
-                            for unused in next_frames {
-                                recycle_unused(unused);
-                            }
                             break;
                         }
                         pending = Some((next_raw.expect("overlap ran next p1"), next_frames));
@@ -563,19 +553,13 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         });
-                        for unused in cur_iter {
-                            recycle_unused(unused);
-                        }
-                        let recycled_win = self.step_async_window(window.as_deref());
+                        self.step_async_window(window.as_deref());
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
                                 self,
                                 window.as_deref_mut(),
                             );
-                        }
-                        for pic in recycled_win {
-                            recycle_unused((pic, None));
                         }
                         if !self.pattern_bounds_resolved() {
                             break;
@@ -599,17 +583,13 @@ impl Analyzer {
                 let take_max = slice.len().min(max_step);
                 if let Some(plan) = self.plan_band_batch(&slice[..take_max]) {
                     if self.has_async_window_in_flight() {
-                        let recycled_win =
-                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        self.join_async_window(window.as_deref().map(|w| &w.pictures));
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
                                 self,
                                 window.as_deref_mut(),
                             );
-                        }
-                        for pic in recycled_win {
-                            recycle_unused((pic, None));
                         }
                     }
                     self.materialize_all_twins();
@@ -626,9 +606,6 @@ impl Analyzer {
                             window.as_deref_mut(),
                         );
                     });
-                    for job in cur_frames {
-                        recycle_unused(job);
-                    }
                     if !self.pattern_bounds_resolved() {
                         break;
                     }
@@ -639,8 +616,7 @@ impl Analyzer {
                     pending = Some((raw, cur_frames));
                 } else {
                     if self.has_async_window_in_flight() {
-                        let recycled_win =
-                            self.join_async_window(window.as_deref().map(|w| &w.pictures));
+                        self.join_async_window(window.as_deref().map(|w| &w.pictures));
                         for (frame_idx, pic) in self.take_replay_captures() {
                             on_event(
                                 StreamEvent::ReplayCapture(frame_idx, pic),
@@ -648,13 +624,9 @@ impl Analyzer {
                                 window.as_deref_mut(),
                             );
                         }
-                        for pic in recycled_win {
-                            recycle_unused((pic, None));
-                        }
                     }
                     let (frame, next) = queue.pop_front().expect("queue non-empty");
                     if self.offer(&frame, next)? == Offered::Ended {
-                        recycle_unused((frame, next));
                         break;
                     }
                     on_event(
@@ -672,24 +644,13 @@ impl Analyzer {
             }
             Ok(())
         })();
-        let recycled_win = self.join_async_window(window.as_deref().map(|w| &w.pictures));
+        self.join_async_window(window.as_deref().map(|w| &w.pictures));
         for (frame_idx, pic) in self.take_replay_captures() {
             on_event(
                 StreamEvent::ReplayCapture(frame_idx, pic),
                 self,
                 window.as_deref_mut(),
             );
-        }
-        for pic in recycled_win {
-            recycle_unused((pic, None));
-        }
-        if let Some((_, cur_frames)) = pending {
-            for job in cur_frames {
-                recycle_unused(job);
-            }
-        }
-        for job in queue {
-            recycle_unused(job);
         }
         res
     }

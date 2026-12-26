@@ -15,7 +15,7 @@ use super::{
     Analysis, AnalysisError, Analyzer, AnalyzerOptions, FrameTime, MeasurementPass, Offered,
     SharedPatternScans,
 };
-use crate::frame::{Frame, FrameFormat, Pixels, PlanePool, Timestamp};
+use crate::frame::{Frame, FrameFormat, Pixels, Timestamp};
 use crate::rule_set::{RuleSet, RuleSetId};
 use crate::time_range::TimeRange;
 use crate::viewing_condition::ViewingCondition;
@@ -286,7 +286,6 @@ pub struct ParallelAnalyzer {
     order: Vec<RuleSetId>,
     captures: BTreeMap<u64, Arc<Frame>>,
     captures_per_worker: usize,
-    plane_pool: Option<PlanePool>,
     window: ReplayWindow,
     /// Only the caller supplies frames from outside the retained window.
     /// A per-analysis key lets us check every sample without storing another copy.
@@ -302,14 +301,6 @@ struct Captures {
     recent: VecDeque<Arc<Frame>>,
     saved: BTreeMap<u64, Arc<Frame>>,
     seen_sink: HashSet<u64>,
-}
-
-fn recycle_frame(frame: Arc<Frame>, pool: Option<&PlanePool>) {
-    if let Some(pool) = pool
-        && let Ok(owned) = Arc::try_unwrap(frame)
-    {
-        pool.put_frame(owned);
-    }
 }
 
 fn find_in_window(
@@ -339,18 +330,14 @@ impl Captures {
         frame: Arc<Frame>,
         analyzer: &Analyzer,
         limit: usize,
-        pool: Option<&PlanePool>,
         sink: &mut Option<&mut PictureSink<'_>>,
     ) {
         if self.saved.len() >= limit {
-            recycle_frame(frame, pool);
             return;
         }
         self.recent.push_back(frame);
-        if self.recent.len() > RECENT
-            && let Some(evicted) = self.recent.pop_front()
-        {
-            recycle_frame(evicted, pool);
+        if self.recent.len() > RECENT {
+            self.recent.pop_front();
         }
         for edge in analyzer
             .flash_spans()
@@ -396,12 +383,6 @@ impl Captures {
             self.saved.insert(at.frame, picture);
         }
     }
-
-    fn drain_recent(&mut self, pool: Option<&PlanePool>) {
-        for evicted in self.recent.drain(..) {
-            recycle_frame(evicted, pool);
-        }
-    }
 }
 
 #[derive(Default)]
@@ -424,10 +405,10 @@ impl ReplayWindow {
         }
     }
 
-    fn save(&mut self, frame: &Arc<Frame>, pool: Option<&PlanePool>) {
+    fn save(&mut self, frame: &Arc<Frame>) {
         self.used += Self::size(frame);
         self.pictures.push_back(Arc::clone(frame));
-        self.trim(pool);
+        self.trim();
     }
 
     pub(super) fn near_eviction(&self) -> bool {
@@ -436,11 +417,10 @@ impl ReplayWindow {
             || self.used.saturating_add(frame_bytes.saturating_mul(32)) > self.budget
     }
 
-    fn trim(&mut self, pool: Option<&PlanePool>) {
+    fn trim(&mut self) {
         while self.used > self.budget || self.pictures.len() > 256 {
             if let Some(old) = self.pictures.pop_front() {
                 self.used -= Self::size(&old);
-                recycle_frame(old, pool);
             }
         }
     }
@@ -587,7 +567,6 @@ impl ParallelAnalyzer {
             order: rules.iter().map(|rule| rule.id).collect(),
             captures: BTreeMap::new(),
             captures_per_worker,
-            plane_pool: None,
             window: ReplayWindow::default(),
             replay_key: new_replay_key(),
             fingerprints: Vec::new(),
@@ -646,11 +625,6 @@ impl ParallelAnalyzer {
             .map(Analyzer::map_flashes)
             .collect();
         self
-    }
-
-    /// Attaches a plane pool so decoded sample buffers are returned to the decoder once consumed.
-    pub fn set_plane_pool(&mut self, pool: PlanePool) {
-        self.plane_pool = Some(pool);
     }
 
     /// Configured input queue capacity (number of buffered decoded frames ahead of analysis).
@@ -778,22 +752,14 @@ impl ParallelAnalyzer {
             .split_first_mut()
             .ok_or(AnalysisError::NoFrames)?;
         let window = &mut self.window;
-        let plane_pool = self.plane_pool.as_ref();
         if others.is_empty() && !first.pass.uses_bounds() {
-            return Ok(source(&mut |frame, next| {
-                let offered = first.offer(&frame, next)?;
-                if let Some(pool) = plane_pool {
-                    pool.put_frame(frame);
-                }
-                Ok(offered)
-            }));
+            return Ok(source(&mut |frame, next| first.offer(&frame, next)));
         }
         let incomplete = AtomicBool::new(false);
         thread::scope(|scope| {
             if others.is_empty() && first.pass.uses_bounds() {
                 let (sender, frames) = mpsc::sync_channel::<FrameJob>(self.queue_capacity);
                 let incomplete = &incomplete;
-                let worker_pool = plane_pool.cloned();
                 let worker = thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         let bands = Arc::clone(&first.bands);
@@ -842,14 +808,13 @@ impl ParallelAnalyzer {
                                         ran_window_in_batch,
                                     } => {
                                         if !analyzer.pattern_bounds_resolved() {
-                                            recycle_frame(frame, worker_pool.as_ref());
                                             incomplete.store(true, Ordering::Relaxed);
                                             return;
                                         }
                                         if let Some(window) = window_opt
                                             && window.budget > 0
                                         {
-                                            window.save(&frame, worker_pool.as_ref());
+                                            window.save(&frame);
                                             if analyzer.frames.is_multiple_of(16)
                                                 || window.near_eviction()
                                             {
@@ -882,29 +847,17 @@ impl ParallelAnalyzer {
                                                 );
                                             }
                                         }
-                                        captures.observe(
-                                            frame,
-                                            analyzer,
-                                            limit,
-                                            worker_pool.as_ref(),
-                                            &mut sink,
-                                        );
+                                        captures.observe(frame, analyzer, limit, &mut sink);
                                     }
                                     super::batch::StreamEvent::ReplayCapture(frame_idx, frame) => {
                                         if let Some(s) = sink.as_deref_mut() {
                                             s(frame_idx, frame);
-                                        } else {
-                                            recycle_frame(frame, worker_pool.as_ref());
                                         }
                                     }
-                                },
-                                &mut |(frame, _)| {
-                                    recycle_frame(frame, worker_pool.as_ref());
                                 },
                             )?;
                             first.flush_async_pattern_bounds();
                             captures.end(first, limit, &mut sink);
-                            captures.drain_recent(worker_pool.as_ref());
                             if !first.pattern_bounds_resolved() {
                                 incomplete.store(true, Ordering::Relaxed);
                             }
@@ -916,14 +869,11 @@ impl ParallelAnalyzer {
                 let (fp_even_send, fp_even_recv) = mpsc::sync_channel::<Arc<Frame>>(fp_cap);
                 let (fp_odd_send, fp_odd_recv) = mpsc::sync_channel::<Arc<Frame>>(fp_cap);
                 let fp_key = self.replay_key;
-                let fp_even_pool = plane_pool.cloned();
-                let fp_odd_pool = plane_pool.cloned();
                 let fp_even_worker = thread::Builder::new()
                     .spawn_scoped(scope, move || {
                         let mut fps = Vec::new();
                         for frame in fp_even_recv {
                             fps.push(fingerprint_frame(fp_key, &frame));
-                            recycle_frame(frame, fp_even_pool.as_ref());
                         }
                         fps
                     })
@@ -933,7 +883,6 @@ impl ParallelAnalyzer {
                         let mut fps = Vec::new();
                         for frame in fp_odd_recv {
                             fps.push(fingerprint_frame(fp_key, &frame));
-                            recycle_frame(frame, fp_odd_pool.as_ref());
                         }
                         fps
                     })
@@ -941,15 +890,11 @@ impl ParallelAnalyzer {
                 let mut fp_odd = false;
                 let result = source(&mut |frame, next| {
                     if incomplete.load(Ordering::Relaxed) {
-                        if let Some(pool) = plane_pool {
-                            pool.put_frame(frame);
-                        }
                         return Ok(Offered::Ended);
                     }
                     let frame = Arc::new(frame);
                     let fp_frame = Arc::clone(&frame);
                     if sender.send((frame, next)).is_err() {
-                        recycle_frame(fp_frame, plane_pool);
                         return Ok(Offered::Ended);
                     }
                     let send_res = if fp_odd {
@@ -996,7 +941,7 @@ impl ParallelAnalyzer {
                                     incomplete.store(true, Ordering::Relaxed);
                                     break;
                                 }
-                                captures.observe(frame, analyzer, limit, None, &mut None);
+                                captures.observe(frame, analyzer, limit, &mut None);
                             }
                             captures.end(analyzer, limit, &mut None);
                             Ok::<_, AnalysisError>(captures.saved)
@@ -1017,7 +962,7 @@ impl ParallelAnalyzer {
                 }
                 let offered = first.offer(&frame, next)?;
                 if first.pattern_bounds_resolved() {
-                    captures.observe(frame, first, limit, None, &mut None);
+                    captures.observe(frame, first, limit, &mut None);
                 } else {
                     // This frame was analysed. Stop the next offer so a first-frame
                     // replay still tells the decoder it read a picture.
