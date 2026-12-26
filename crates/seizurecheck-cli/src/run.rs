@@ -116,6 +116,7 @@ pub struct Checked {
     /// The bytes the process may hold in all, or `None` when nobody could say.
     most_memory: Option<u64>,
     shared_pattern_scans: SharedPatternScans,
+    frames_read_from_memory: u64,
 }
 
 /// Writes an HTML report into any writer.
@@ -174,6 +175,14 @@ impl Checked {
     #[must_use]
     pub fn shared_pattern_scans(&self) -> SharedPatternScans {
         self.shared_pattern_scans
+    }
+
+    /// How many frames the detailed pattern reading took from the latest frames in memory. The
+    /// report does not have it either.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn frames_read_from_memory(&self) -> u64 {
+        self.frames_read_from_memory
     }
 
     /// Moves the still frames from the disk into memory, for a report that could not be written, and
@@ -805,6 +814,7 @@ fn check_using(
     analyzer.replay_recent_arc(file_read.last_frame_ends, |position, frame| {
         pictures.capture_arc(position, frame);
     });
+    let frames_read_from_memory = analyzer.frames_read_from_memory();
     analyzer.allow_retry();
     let replay_handled_parallel = if let Some(workers) = replay_worker_count(check.threads.get()) {
         type StretchReq = (
@@ -1320,6 +1330,7 @@ fn check_using(
         wants_stills,
         most_memory: check.most_memory,
         shared_pattern_scans,
+        frames_read_from_memory,
     };
     Ok((checked, unchanged))
 }

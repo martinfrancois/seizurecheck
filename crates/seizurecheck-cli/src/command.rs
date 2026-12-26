@@ -136,6 +136,7 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
     }
     let exit_code = built.checked.exit_code();
     let scans = built.checked.shared_pattern_scans();
+    let from_memory = built.checked.frames_read_from_memory();
     write_everything(
         built.files,
         built.automatic,
@@ -165,6 +166,11 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
         progress.clear();
         // The release check reads this line: xtask/src/footage.rs.
         let _ = writeln!(io::stderr(), "{}", counted(scans));
+    }
+    if check.count_frames_read_from_memory {
+        progress.clear();
+        // The check on many threads reads this line: tests/cli.rs.
+        let _ = writeln!(io::stderr(), "frames read from memory: {from_memory}");
     }
     Ok(exit_code)
 }
