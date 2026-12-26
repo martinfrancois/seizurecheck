@@ -58,5 +58,5 @@ jobs:
         with:
           persist-credentials: false
       - run: cargo test --locked -p seizurecheck-core --test pattern
-      - run: cargo test --locked -p seizurecheck-core --lib pattern::
+      - run: 'cargo test --locked -p seizurecheck-core --lib pattern::'
         if: always()
