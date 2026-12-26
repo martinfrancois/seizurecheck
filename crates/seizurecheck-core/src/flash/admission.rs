@@ -5,9 +5,11 @@
 //! transition only when enough of a window changes in step with it.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 
 use super::clock::FrameNumber;
 use super::detection::{Direction, count_directions};
+use super::fine_strip::{self, FIRST_ROW, STRIP_ROWS, Strip};
 use super::window::{COARSE_TILE, CoarseTiles, Cover, Integral, TileCoverPlan, TileCoverScratch};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::rule_set::{AreaLimit, BalanceLimit};
@@ -815,39 +817,6 @@ fn restore_band_local(
     still_dropped
 }
 
-/// Open squares inside one padded strip of transitions. Every bit
-/// in the returned rows belongs to a complete square of one direction.
-#[inline]
-fn opened<const BLOCK: usize>(mut rows: [u64; 32]) -> [u64; 32] {
-    for row in &mut rows {
-        let raw = *row;
-        for shift in 1..BLOCK {
-            *row &= raw >> shift;
-        }
-    }
-    let mut starts = [0_u64; 32];
-    for i in 0..=32 - BLOCK {
-        let mut solid = rows[i];
-        for step in 1..BLOCK {
-            solid &= rows[i + step];
-        }
-        starts[i] = solid;
-    }
-    let mut opened = [0; 32];
-    for i in 0..29 {
-        let mut word = starts[i];
-        for step in 1..BLOCK {
-            word |= starts[i + step];
-        }
-        let mut out = word;
-        for step in 1..BLOCK {
-            out |= word << step;
-        }
-        opened[i + 3] = out;
-    }
-    opened
-}
-
 fn direction_words(events: &[Option<Direction>], shift: usize) -> (u64, u64) {
     let mut rise = [0u8; 64];
     let mut fall = [0u8; 64];
@@ -888,76 +857,59 @@ fn extract_window_u64(row_words: &[u64], x0: usize, x1: usize, shift: usize) -> 
     bits << shift
 }
 
-/// 64-byte popcount LUT for 6-bit windows (`0..64`), replacing 12-op SWAR `imul` popcounts on
-/// baseline x86-64 without hardware `POPCNT`.
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "popcount of a 6-bit index is at most 6"
-)]
-const POP6: [u8; 64] = {
-    let mut lut = [0_u8; 64];
-    let mut i = 0_usize;
-    while i < 64 {
-        lut[i] = i.count_ones() as u8;
-        i += 1;
-    }
-    lut
-};
-
-/// Fast specialized 4x4 morphological opening restricted to active padded rows
-/// `(min_row - 3)..=(max_row + 3)` and output rows `min_row..=max_row`, using 2-shift power-of-2
-/// horizontal erosion/dilation.
+/// Clears the bits of `gone`, whose first bit is column `left`, in a row of packed words.
 #[inline]
-fn opened_4(rows: &[u64; 32], min_row: usize, max_row: usize) -> [u64; 32] {
-    let mut h = [0_u64; 32];
-    let lo_h = min_row - 3;
-    let hi_h = (max_row + 4).min(32);
-    for i in lo_h..hi_h {
-        let r = rows[i];
-        let r2 = r & (r >> 1);
-        h[i] = r2 & (r2 >> 2);
+fn clear_columns(row_words: &mut [u64], left: usize, gone: u64) {
+    let (word, bit) = (left >> 6, left & 63);
+    row_words[word] &= !(gone << bit);
+    if bit != 0
+        && let Some(next) = row_words.get_mut(word + 1)
+    {
+        *next &= !(gone >> (64 - bit));
     }
-    let mut starts = [0_u64; 32];
-    let s_end = hi_h.saturating_sub(3);
-    for i in lo_h..s_end {
-        starts[i] = h[i] & h[i + 1] & h[i + 2] & h[i + 3];
-    }
-    let mut out_rows = [0_u64; 32];
-    for r in min_row..=max_row {
-        let word = starts[r - 3] | starts[r - 2] | starts[r - 1] | starts[r];
-        let w2 = word | (word << 1);
-        out_rows[r] = w2 | (w2 << 2);
-    }
-    out_rows
-}
-
-/// Bit-sliced 6-row vertical column sum: for each bit position `0..64`, returns `(b0, b1, b2)`
-/// such that `b0 + 2*b1 + 4*b2 == r0 + r1 + r2 + r3 + r4 + r5` in 17 bitwise ops.
-#[inline(always)]
-#[expect(
-    clippy::inline_always,
-    reason = "17-op bit-sliced 6-row column popcount"
-)]
-fn sum6_bitsliced(r0: u64, r1: u64, r2: u64, r3: u64, r4: u64, r5: u64) -> (u64, u64, u64) {
-    let ab0 = r0 ^ r1;
-    let s0 = ab0 ^ r2;
-    let c0 = (r0 & r1) | (r2 & ab0);
-    let ab1 = r3 ^ r4;
-    let s1 = ab1 ^ r5;
-    let c1 = (r3 & r4) | (r5 & ab1);
-    let b0 = s0 ^ s1;
-    let ca = s0 & s1;
-    let c01 = c0 ^ c1;
-    let b1 = c01 ^ ca;
-    let b2 = (c0 & c1) | (ca & c01);
-    (b0, b1, b2)
 }
 
 impl FinePatternFilter {
-    /// The word filters open four-pixel squares and count a six-pixel
-    /// balance box. Other viewing conditions need the general filter.
+    /// Whether the filters that test 64 columns at a time have room for the
+    /// block and the box. Under the default viewing condition that goes up to
+    /// 4096 by 2160 pixels for a wide picture. An upright one of 1440 by 2560
+    /// pixels, one of 7680 by 4320 and a screen seen from very near need the
+    /// general filter.
     pub(crate) const fn supports_word_filter(self) -> bool {
-        self.block == 4 && self.balance_box == 6
+        self.block <= fine_strip::LARGEST_BLOCK
+            && self.balance_box >= 2
+            && self.balance_box <= fine_strip::LARGEST_BOX
+    }
+
+    /// Whether a transition can be dropped at all. In a block of one pixel
+    /// every transition is a solid block.
+    const fn can_drop(self) -> bool {
+        self.block > 1
+    }
+
+    /// The columns beside a strip that the word filters load, and the
+    /// columns it tests.
+    const fn strip_columns(self) -> (usize, usize) {
+        let margin = fine_strip::margin(self.block, self.balance_box);
+        (margin, 64 - 2 * margin)
+    }
+
+    /// Whether a rising and a falling transition can lie in one box, by the
+    /// columns that hold them.
+    fn can_meet(self, rising: u64, falling: u64) -> bool {
+        fine_strip::can_meet(self.balance_box, rising, falling)
+    }
+
+    /// Marks the transitions of a strip that the filter drops, and returns
+    /// whether there is one.
+    fn dropped_in(self, strip: &Strip, rows: usize, dropped: &mut [u64; BAND_ROWS]) -> bool {
+        let sizes = [self.block, self.balance_box];
+        fine_strip::dropped_in(sizes, self.balance, strip, rows, dropped)
+    }
+
+    /// The rows above and below a band that a block or a box can reach.
+    fn strip_reach(self) -> usize {
+        (self.block as usize - 1).max(self.balance_box as usize / 2)
     }
 
     /// Filters one 16-row band of compact 2-bit transition bitsets into a reusable caller-owned
@@ -966,7 +918,7 @@ impl FinePatternFilter {
     /// exact filtered `(rise, fall)` slices; when `dropped == false`, `scratch` is untouched.
     #[expect(
         clippy::too_many_lines,
-        reason = "single-band fine-pattern balance filter with bit-sliced 6-row column sums"
+        reason = "loading the strips of one band and its neighbours, and clearing what they drop"
     )]
     pub(crate) fn filter_band_packed_bits_into(
         self,
@@ -977,8 +929,6 @@ impl FinePatternFilter {
         frame: FrameSize,
         scratch: &mut PackedBandBits,
     ) -> (bool, bool, bool) {
-        const BLOCK: usize = 4;
-        const SIDE: usize = 6;
         debug_assert!(self.supports_word_filter());
         let Some((rise_band, fall_band)) = packed[band].as_ref() else {
             return (false, false, false);
@@ -986,12 +936,13 @@ impl FinePatternFilter {
         let width = frame.width;
         let height = frame.height;
         let words_per_row = width.div_ceil(64);
-        let pad = (BLOCK - 1).max(SIDE / 2);
         let start = band * BAND_ROWS;
         let rows = BAND_ROWS.min(height - start);
         let mut dropped = false;
 
-        if both_dirs {
+        if both_dirs && self.can_drop() {
+            let pad = self.strip_reach();
+            let (margin, columns) = self.strip_columns();
             let y0 = start.saturating_sub(pad);
             let y1 = (start + rows + pad).min(height);
             let prev_rows = start - y0;
@@ -1030,208 +981,68 @@ impl FinePatternFilter {
                 }
             }
             if !use_pre_or || (any_up_band != 0 && any_down_band != 0) {
-                for left in (0..width).step_by(56) {
-                    let x0 = left.saturating_sub(4);
-                    let x1 = (left + 60).min(width);
-                    let shift = 4 + x0 - left;
+                for left in (0..width).step_by(columns) {
+                    let x0 = left.saturating_sub(margin);
+                    let x1 = (left + columns + margin).min(width);
+                    let shift = margin + x0 - left;
                     if use_pre_or {
-                        let au = extract_window_u64(&or_up[..words_per_row], x0, x1, shift);
-                        if au == 0 {
+                        let up = extract_window_u64(&or_up[..words_per_row], x0, x1, shift);
+                        if up == 0 {
                             continue;
                         }
-                        let ad = extract_window_u64(&or_down[..words_per_row], x0, x1, shift);
-                        if ad == 0 {
-                            continue;
-                        }
-                        let near_u = {
-                            let pair = au | (au << 1);
-                            (pair >> 2) | pair | (pair << 2)
-                        };
-                        if (near_u | (au >> 3)) & ad == 0 {
+                        let down = extract_window_u64(&or_down[..words_per_row], x0, x1, shift);
+                        if !self.can_meet(up, down) {
                             continue;
                         }
                     }
-                    let mut up = [0_u64; 32];
-                    let mut down = [0_u64; 32];
+                    let mut strip = Strip {
+                        rising: [0; STRIP_ROWS],
+                        falling: [0; STRIP_ROWS],
+                    };
                     let mut any_up = 0_u64;
                     let mut any_down = 0_u64;
+                    let mut load = |r_b: &[u64], f_b: &[u64], from: usize, to: Range<usize>| {
+                        let mut off = from * words_per_row;
+                        for row in to {
+                            let r =
+                                extract_window_u64(&r_b[off..off + words_per_row], x0, x1, shift);
+                            let f =
+                                extract_window_u64(&f_b[off..off + words_per_row], x0, x1, shift);
+                            strip.rising[row] = r;
+                            strip.falling[row] = f;
+                            any_up |= r;
+                            any_down |= f;
+                            off += words_per_row;
+                        }
+                    };
+                    let end = FIRST_ROW + rows;
                     if let Some((r_b, f_b)) = prev_band {
-                        let mut off = (BAND_ROWS - prev_rows) * words_per_row;
-                        for dst_row in (8 - prev_rows)..8 {
-                            let r =
-                                extract_window_u64(&r_b[off..off + words_per_row], x0, x1, shift);
-                            let f =
-                                extract_window_u64(&f_b[off..off + words_per_row], x0, x1, shift);
-                            up[dst_row] = r;
-                            down[dst_row] = f;
-                            any_up |= r;
-                            any_down |= f;
-                            off += words_per_row;
-                        }
+                        let to = FIRST_ROW - prev_rows..FIRST_ROW;
+                        load(r_b, f_b, BAND_ROWS - prev_rows, to);
                     }
-                    {
-                        let (r_b, f_b) = cur_band;
-                        let mut off = 0_usize;
-                        for dst_row in 8..(8 + rows) {
-                            let r =
-                                extract_window_u64(&r_b[off..off + words_per_row], x0, x1, shift);
-                            let f =
-                                extract_window_u64(&f_b[off..off + words_per_row], x0, x1, shift);
-                            up[dst_row] = r;
-                            down[dst_row] = f;
-                            any_up |= r;
-                            any_down |= f;
-                            off += words_per_row;
-                        }
-                    }
+                    load(cur_band.0, cur_band.1, 0, FIRST_ROW..end);
                     if let Some((r_b, f_b)) = next_band {
-                        let mut off = 0_usize;
-                        for dst_row in (8 + rows)..(8 + rows + next_rows) {
-                            let r =
-                                extract_window_u64(&r_b[off..off + words_per_row], x0, x1, shift);
-                            let f =
-                                extract_window_u64(&f_b[off..off + words_per_row], x0, x1, shift);
-                            up[dst_row] = r;
-                            down[dst_row] = f;
-                            any_up |= r;
-                            any_down |= f;
-                            off += words_per_row;
-                        }
+                        load(r_b, f_b, 0, end..end + next_rows);
                     }
-                    if any_up == 0 || any_down == 0 {
+                    if !self.can_meet(any_up, any_down) {
                         continue;
                     }
-                    let near = |x: u64| {
-                        let pair = x | (x << 1);
-                        (pair >> 2) | pair | (pair << 2)
-                    };
-                    if (near(any_up) | (any_up >> 3)) & any_down == 0 {
+                    let mut gone = [0_u64; BAND_ROWS];
+                    if !self.dropped_in(&strip, rows, &mut gone) {
                         continue;
                     }
-                    let mut possible = [0_u64; 32];
-                    let mut rel_up = 0_u64;
-                    let mut rel_down = 0_u64;
-                    let mut min_row = 32_usize;
-                    let mut max_row = 0_usize;
-                    for row in 8..8 + rows {
-                        let u_r = up[row];
-                        let d_r = down[row];
-                        if (u_r | d_r) == 0 {
-                            continue;
-                        }
-                        let span = |plane: &[u64; 32]| {
-                            near(
-                                plane[row - 3]
-                                    | plane[row - 2]
-                                    | plane[row - 1]
-                                    | plane[row]
-                                    | plane[row + 1]
-                                    | plane[row + 2],
-                            )
-                        };
-                        let au = if u_r != 0 { u_r & span(&down) } else { 0 };
-                        let ad = if d_r != 0 { d_r & span(&up) } else { 0 };
-                        let p = au | ad;
-                        possible[row] = p;
-                        if p != 0 {
-                            min_row = min_row.min(row);
-                            max_row = row;
-                        }
-                        rel_up |= au;
-                        rel_down |= ad;
+                    if !dropped {
+                        scratch.0.clear();
+                        scratch.0.extend_from_slice(rise_band);
+                        scratch.1.clear();
+                        scratch.1.extend_from_slice(fall_band);
+                        dropped = true;
                     }
-                    if (rel_up | rel_down) == 0 {
-                        continue;
-                    }
-                    let u2 = any_up & (any_up >> 1);
-                    let strong_up = if rel_up != 0 && (u2 & (u2 >> 2)) != 0 {
-                        opened_4(&up, min_row, max_row)
-                    } else {
-                        [0_u64; 32]
-                    };
-                    let d2 = any_down & (any_down >> 1);
-                    let strong_down = if rel_down != 0 && (d2 & (d2 >> 2)) != 0 {
-                        opened_4(&down, min_row, max_row)
-                    } else {
-                        [0_u64; 32]
-                    };
-                    for row in min_row..=max_row {
-                        let active = possible[row] & !(strong_up[row] | strong_down[row]);
-                        let mut todo = (active >> 4) & ((1_u64 << 56) - 1);
-                        if todo == 0 {
-                            continue;
-                        }
-                        if (todo & (todo - 1)) != 0 {
-                            // >= 2 candidate pixels in row: compute 3-bit-sliced 6-row column sums
-                            // once for all 56 columns (17 bitwise ops -> 0 loads & 6 POP6 lookups/px).
-                            let (u0, u1, u2) = sum6_bitsliced(
-                                up[row - 3],
-                                up[row - 2],
-                                up[row - 1],
-                                up[row],
-                                up[row + 1],
-                                up[row + 2],
-                            );
-                            let (d0, d1, d2) = sum6_bitsliced(
-                                down[row - 3],
-                                down[row - 2],
-                                down[row - 1],
-                                down[row],
-                                down[row + 1],
-                                down[row + 2],
-                            );
-                            while todo != 0 {
-                                let bit = todo.trailing_zeros() as usize;
-                                todo &= todo - 1;
-                                let shift = 4 + bit - SIDE / 2;
-                                let rising = u32::from(POP6[((u0 >> shift) & 63) as usize])
-                                    + (u32::from(POP6[((u1 >> shift) & 63) as usize]) << 1)
-                                    + (u32::from(POP6[((u2 >> shift) & 63) as usize]) << 2);
-                                let falling = u32::from(POP6[((d0 >> shift) & 63) as usize])
-                                    + (u32::from(POP6[((d1 >> shift) & 63) as usize]) << 1)
-                                    + (u32::from(POP6[((d2 >> shift) & 63) as usize]) << 2);
-                                if self.balance.is_balanced(rising, falling) {
-                                    if !dropped {
-                                        scratch.0.clear();
-                                        scratch.0.extend_from_slice(rise_band);
-                                        scratch.1.clear();
-                                        scratch.1.extend_from_slice(fall_band);
-                                        dropped = true;
-                                    }
-                                    let col = left + bit;
-                                    let wi = (row - 8) * words_per_row + (col >> 6);
-                                    let clear = !(1_u64 << (col & 63));
-                                    scratch.0[wi] &= clear;
-                                    scratch.1[wi] &= clear;
-                                }
-                            }
-                        } else {
-                            let bit = todo.trailing_zeros() as usize;
-                            let shift = 4 + bit - SIDE / 2;
-                            let mut rising = 0_u32;
-                            let mut falling = 0_u32;
-                            for dy in 0..SIDE {
-                                rising += u32::from(
-                                    POP6[((up[row - SIDE / 2 + dy] >> shift) & 63) as usize],
-                                );
-                                falling += u32::from(
-                                    POP6[((down[row - SIDE / 2 + dy] >> shift) & 63) as usize],
-                                );
-                            }
-                            if self.balance.is_balanced(rising, falling) {
-                                if !dropped {
-                                    scratch.0.clear();
-                                    scratch.0.extend_from_slice(rise_band);
-                                    scratch.1.clear();
-                                    scratch.1.extend_from_slice(fall_band);
-                                    dropped = true;
-                                }
-                                let col = left + bit;
-                                let wi = (row - 8) * words_per_row + (col >> 6);
-                                let clear = !(1_u64 << (col & 63));
-                                scratch.0[wi] &= clear;
-                                scratch.1[wi] &= clear;
-                            }
+                    for (row, &gone) in gone[..rows].iter().enumerate() {
+                        if gone != 0 {
+                            let words = row * words_per_row..(row + 1) * words_per_row;
+                            clear_columns(&mut scratch.0[words.clone()], left, gone);
+                            clear_columns(&mut scratch.1[words], left, gone);
                         }
                     }
                 }
@@ -1277,153 +1088,43 @@ impl FinePatternFilter {
         plan: super::counting::BandRecordPlan,
         rings: Vec<super::counting::BandRing<'_>>,
     ) -> PackedFilterOut {
-        const BLOCK: usize = 4;
-        const SIDE: usize = 6;
         debug_assert!(self.supports_word_filter());
         let width = frame.width;
         let height = frame.height;
         let words_per_row = width.div_ceil(64);
         let aligned_64 = width.is_multiple_of(64);
-        let pad = (BLOCK - 1).max(SIDE / 2);
         let jobs: Vec<_> = rings.into_iter().enumerate().collect();
         let results = bands.run_scratch(
             jobs,
-            || (Vec::<Option<Direction>>::new(), Vec::<u64>::new()),
-            |(tr_scratch, mask_scratch), (band, mut ring)| {
+            || {
+                (
+                    Vec::<Option<Direction>>::new(),
+                    Vec::<u64>::new(),
+                    PackedBandBits::default(),
+                )
+            },
+            |(tr_scratch, mask_scratch, filtered), (band, mut ring)| {
                 let Some((rise_band, fall_band)) = packed[band].as_ref() else {
                     return (false, false, false, None, None);
                 };
                 let start = band * BAND_ROWS;
                 let rows = BAND_ROWS.min(height - start);
                 let len = rows * width;
-                let mut dropped = false;
-                let mut out_pair: Option<PackedBandBits> = None;
-
-                if both_dirs {
-                    let y0 = start.saturating_sub(pad);
-                    let y1 = (start + rows + pad).min(height);
-                    for left in (0..width).step_by(56) {
-                        let x0 = left.saturating_sub(4);
-                        let x1 = (left + 60).min(width);
-                        let shift = 4 + x0 - left;
-                        let mut up = [0_u64; 32];
-                        let mut down = [0_u64; 32];
-                        let mut any_up = 0_u64;
-                        let mut any_down = 0_u64;
-                        for row in y0..y1 {
-                            let rb = row / BAND_ROWS;
-                            if let Some((r_b, f_b)) = packed[rb].as_ref() {
-                                let local_row = row - rb * BAND_ROWS;
-                                let off = local_row * words_per_row;
-                                let r = extract_window_u64(
-                                    &r_b[off..off + words_per_row],
-                                    x0,
-                                    x1,
-                                    shift,
-                                );
-                                let f = extract_window_u64(
-                                    &f_b[off..off + words_per_row],
-                                    x0,
-                                    x1,
-                                    shift,
-                                );
-                                up[row + 8 - start] = r;
-                                down[row + 8 - start] = f;
-                                any_up |= r;
-                                any_down |= f;
-                            }
-                        }
-                        if any_up == 0 || any_down == 0 {
-                            continue;
-                        }
-                        let near = |x: u64| {
-                            let pair = x | (x << 1);
-                            (pair >> 2) | pair | (pair << 2)
-                        };
-                        if (near(any_up) | (any_up >> 3)) & any_down == 0 {
-                            continue;
-                        }
-                        let mut possible = [0_u64; 32];
-                        let mut relevant = 0_u64;
-                        for row in 8..8 + rows {
-                            let here = up[row] | down[row];
-                            if here == 0 {
-                                continue;
-                            }
-                            let span = |plane: &[u64; 32]| {
-                                near(
-                                    plane[row - 3]
-                                        | plane[row - 2]
-                                        | plane[row - 1]
-                                        | plane[row]
-                                        | plane[row + 1]
-                                        | plane[row + 2],
-                                )
-                            };
-                            let active = (up[row] & span(&down)) | (down[row] & span(&up));
-                            possible[row] = active;
-                            relevant |= active;
-                        }
-                        if relevant == 0 {
-                            continue;
-                        }
-                        let strong_up = opened::<BLOCK>(up);
-                        let strong_down = opened::<BLOCK>(down);
-                        for row in 8..8 + rows {
-                            let active = possible[row] & !(strong_up[row] | strong_down[row]);
-                            let mut todo = (active >> 4) & ((1_u64 << 56) - 1);
-                            while todo != 0 {
-                                let bit = todo.trailing_zeros() as usize;
-                                todo &= todo - 1;
-                                let mask = ((1_u64 << SIDE) - 1) << (4 + bit - SIDE / 2);
-                                let mut rising = 0;
-                                let mut falling = 0;
-                                for dy in 0..SIDE {
-                                    rising += (up[row - SIDE / 2 + dy] & mask).count_ones();
-                                    falling += (down[row - SIDE / 2 + dy] & mask).count_ones();
-                                }
-                                if self.balance.is_balanced(rising, falling) {
-                                    let (or, of) = out_pair.get_or_insert_with(|| {
-                                        (rise_band.clone(), fall_band.clone())
-                                    });
-                                    dropped = true;
-                                    let col = left + bit;
-                                    let wi = (row - 8) * words_per_row + (col >> 6);
-                                    let clear = !(1_u64 << (col & 63));
-                                    or[wi] &= clear;
-                                    of[wi] &= clear;
-                                }
-                            }
-                        }
-                    }
-                }
-
+                let (dropped, band_admitted_any, band_admitted_gradual) = self
+                    .filter_band_packed_bits_into(
+                        band,
+                        packed,
+                        gradual_bits,
+                        both_dirs,
+                        frame,
+                        filtered,
+                    );
+                let out_pair = dropped.then(|| core::mem::take(filtered));
                 let (src_rise, src_fall) = match &out_pair {
                     Some((r, f)) => (r.as_slice(), f.as_slice()),
                     None => (rise_band.as_slice(), fall_band.as_slice()),
                 };
-                let mut band_admitted_any = false;
-                let mut band_admitted_gradual = false;
-                if let Some(gbits) = gradual_bits.get(band).and_then(Option::as_ref) {
-                    if dropped {
-                        for ((&r, &f), &g) in src_rise.iter().zip(src_fall).zip(gbits) {
-                            if ((r | f) & g) != 0 {
-                                band_admitted_gradual = true;
-                                break;
-                            }
-                        }
-                    } else {
-                        band_admitted_gradual = true;
-                    }
-                }
-
                 let recorded = if aligned_64 {
-                    for (&r, &f) in src_rise.iter().zip(src_fall) {
-                        if (r | f) != 0 {
-                            band_admitted_any = true;
-                            break;
-                        }
-                    }
                     if !band_admitted_any {
                         None
                     } else if let Some(rec) = ring.record_packed_bits(src_rise, src_fall, plan) {
@@ -1476,7 +1177,6 @@ impl FinePatternFilter {
                             if (r | f) == 0 {
                                 continue;
                             }
-                            band_admitted_any = true;
                             let base = p_off + (wi << 6);
                             let mut rb = r;
                             while rb != 0 {
@@ -1530,7 +1230,6 @@ impl FinePatternFilter {
     /// no solid block for the balance test.
     #[expect(
         clippy::too_many_arguments,
-        clippy::too_many_lines,
         reason = "the source, admitted plane and pre-split counting rings"
     )]
     pub(crate) fn filter_words(
@@ -1543,12 +1242,11 @@ impl FinePatternFilter {
         plan: super::counting::BandRecordPlan,
         rings: Vec<super::counting::BandRing<'_>>,
     ) -> (bool, Vec<(usize, super::counting::Recorded)>) {
-        const BLOCK: usize = 4;
-        const SIDE: usize = 6;
         debug_assert!(self.supports_word_filter());
         let width = frame.width;
         let height = frame.height;
-        let pad = (BLOCK - 1).max(SIDE / 2);
+        let pad = self.strip_reach();
+        let (margin, columns) = self.strip_columns();
         admitted.resize(transitions.len(), None);
         let jobs = bands.of_mut(admitted).zip(rings).enumerate().collect();
         let results = bands.run(jobs, |(band, (out, mut ring))| {
@@ -1562,78 +1260,40 @@ impl FinePatternFilter {
             let y0 = start.saturating_sub(pad);
             let y1 = (start + rows + pad).min(height);
             let mut dropped = false;
-            for left in (0..width).step_by(56) {
-                let x0 = left.saturating_sub(4);
-                let x1 = (left + 60).min(width);
-                let shift = 4 + x0 - left;
-                let mut up = [0_u64; 32];
-                let mut down = [0_u64; 32];
+            for left in (0..width).step_by(columns) {
+                if !self.can_drop() {
+                    break;
+                }
+                let x0 = left.saturating_sub(margin);
+                let x1 = (left + columns + margin).min(width);
+                let shift = margin + x0 - left;
+                let mut strip = Strip {
+                    rising: [0; STRIP_ROWS],
+                    falling: [0; STRIP_ROWS],
+                };
                 let mut any_up = 0;
                 let mut any_down = 0;
                 for row in y0..y1 {
                     let part = &transitions[row * width + x0..row * width + x1];
                     let (r, f) = direction_words(part, shift);
-                    up[row + 8 - start] = r;
-                    down[row + 8 - start] = f;
+                    strip.rising[row + FIRST_ROW - start] = r;
+                    strip.falling[row + FIRST_ROW - start] = f;
                     any_up |= r;
                     any_down |= f;
                 }
-                if any_up == 0 || any_down == 0 {
+                let mut gone = [0_u64; BAND_ROWS];
+                if !self.can_meet(any_up, any_down) || !self.dropped_in(&strip, rows, &mut gone) {
                     continue;
                 }
-                let near = |x: u64| {
-                    let pair = x | (x << 1);
-                    (pair >> 2) | pair | (pair << 2)
-                };
-                if (near(any_up) | (any_up >> 3)) & any_down == 0 {
-                    continue;
+                if !dropped {
+                    out.copy_from_slice(tr_band);
+                    dropped = true;
                 }
-                let mut possible = [0u64; 32];
-                let mut relevant = 0u64;
-                for row in 8..8 + rows {
-                    let here = up[row] | down[row];
-                    if here == 0 {
-                        continue;
-                    }
-                    let span = |plane: &[u64; 32]| {
-                        near(
-                            plane[row - 3]
-                                | plane[row - 2]
-                                | plane[row - 1]
-                                | plane[row]
-                                | plane[row + 1]
-                                | plane[row + 2],
-                        )
-                    };
-                    let active = (up[row] & span(&down)) | (down[row] & span(&up));
-                    possible[row] = active;
-                    relevant |= active;
-                }
-                if relevant == 0 {
-                    continue;
-                }
-                let strong_up = opened::<BLOCK>(up);
-                let strong_down = opened::<BLOCK>(down);
-                for row in 8..8 + rows {
-                    let active = possible[row] & !(strong_up[row] | strong_down[row]);
-                    let mut todo = (active >> 4) & ((1u64 << 56) - 1);
-                    while todo != 0 {
-                        let bit = todo.trailing_zeros() as usize;
-                        todo &= todo - 1;
-                        let mask = ((1_u64 << SIDE) - 1) << (4 + bit - SIDE / 2);
-                        let mut rising = 0;
-                        let mut falling = 0;
-                        for dy in 0..SIDE {
-                            rising += (up[row - SIDE / 2 + dy] & mask).count_ones();
-                            falling += (down[row - SIDE / 2 + dy] & mask).count_ones();
-                        }
-                        if self.balance.is_balanced(rising, falling) {
-                            if !dropped {
-                                out.copy_from_slice(tr_band);
-                                dropped = true;
-                            }
-                            out[(row - 8) * width + left + bit] = None;
-                        }
+                for (row, &gone) in gone.iter().enumerate() {
+                    let mut gone = gone;
+                    while gone != 0 {
+                        out[row * width + left + gone.trailing_zeros() as usize] = None;
+                        gone &= gone - 1;
                     }
                 }
             }
@@ -3686,70 +3346,96 @@ mod tests {
     use std::num::NonZeroUsize;
 
     use super::*;
+    use crate::analysis::plain::without_fine_patterns;
     use crate::flash::counting::Counter;
 
-    // Count each clipped 6 by 6 box directly. A solid 4 by 4 block protects
-    // every transition it covers, even when the surrounding box balances.
-    fn expected_admissions(
-        transitions: &[Option<Direction>],
-        frame: FrameSize,
-    ) -> Vec<Option<Direction>> {
-        let FrameSize { width, height } = frame;
-        let mut expected = transitions.to_vec();
-        for row in 0..height {
-            let top = row.saturating_sub(3);
-            let bottom = (row + 3).min(height);
-            for column in 0..width {
-                let index = row * width + column;
-                let Some(direction) = transitions[index] else {
-                    continue;
-                };
-                let left = column.saturating_sub(3);
-                let right = (column + 3).min(width);
-                let (mut rising, mut falling) = (0_u32, 0_u32);
-                for box_row in top..bottom {
-                    for box_column in left..right {
-                        match transitions[box_row * width + box_column] {
-                            Some(Direction::Rising) => rising += 1,
-                            Some(Direction::Falling) => falling += 1,
-                            None => {}
-                        }
-                    }
-                }
-                if rising.abs_diff(falling) * 4 <= rising + falling {
-                    let protected = (top..=row).any(|y| {
-                        (left..=column).any(|x| {
-                            y + 4 <= height
-                                && x + 4 <= width
-                                && (y..y + 4).all(|r| {
-                                    (x..x + 4)
-                                        .all(|c| transitions[r * width + c] == Some(direction))
-                                })
-                        })
-                    });
-                    if !protected {
-                        expected[index] = None;
-                    }
-                }
-            }
+    /// The blocks and boxes of the common pictures, and others a stated screen can give.
+    const SIZES: [[u32; 2]; 18] = [
+        [4, 6],
+        [3, 4],
+        [2, 3],
+        [2, 2],
+        [3, 5],
+        [5, 9],
+        [7, 13],
+        [1, 2],
+        [2, 4],
+        [4, 7],
+        [5, 8],
+        [5, 10],
+        [6, 10],
+        [6, 11],
+        [7, 12],
+        [8, 14],
+        [8, 15],
+        [8, 16],
+    ];
+
+    fn filter_of([block, balance_box]: [u32; 2]) -> FinePatternFilter {
+        FinePatternFilter {
+            block,
+            balance_box,
+            balance: BalanceLimit::share(1, 4),
         }
-        expected
     }
 
-    fn check_filter(transitions: &[Option<Direction>], frame: FrameSize, bands: &Bands) {
-        let filter = FinePatternFilter {
-            block: 4,
-            balance_box: 6,
-            balance: BalanceLimit::share(1, 4),
+    fn packed(transitions: &[Option<Direction>], width: usize) -> Vec<Option<PackedBandBits>> {
+        let words = width.div_ceil(64);
+        let of_band = |band: &[Option<Direction>]| {
+            let mut bits = [Direction::Rising, Direction::Falling]
+                .map(|_| vec![0_u64; band.len() / width * words]);
+            for (pixel, direction) in band.iter().enumerate() {
+                if let Some(direction) = direction {
+                    let (row, column) = (pixel / width, pixel % width);
+                    bits[direction.index()][row * words + column / 64] |= 1 << (column % 64);
+                }
+            }
+            let [rising, falling] = bits;
+            band.iter()
+                .any(Option::is_some)
+                .then_some((rising, falling))
         };
-        let expected = expected_admissions(transitions, frame);
+        transitions.chunks(BAND_ROWS * width).map(of_band).collect()
+    }
+
+    /// Holds each way to filter `transitions` against the plain one, which counts every box and
+    /// block of the picture pixel by pixel. Returns how many transitions were dropped.
+    fn check_filter(
+        sizes: [u32; 2],
+        transitions: &[Option<Direction>],
+        frame: FrameSize,
+        bands: &Bands,
+    ) -> usize {
+        let filter = filter_of(sizes);
+        assert!(filter.supports_word_filter(), "{sizes:?}");
+        let expected = without_fine_patterns(&transitions.to_vec(), frame.width, filter);
+        let any_dropped = transitions != expected;
+        let context = format!("block and box {sizes:?}, {frame:?}");
+
+        // The filter for a picture of any size.
+        let mut general = Vec::new();
+        let (dropped, same) = filter.admit_fast(
+            transitions,
+            None,
+            None,
+            frame,
+            &mut Scratch::default(),
+            &mut general,
+            bands,
+        );
+        assert_eq!(dropped, any_dropped, "the general filter, {context}");
+        assert!(same || general == expected, "the general filter, {context}");
+
         let width = u32::try_from(frame.width).unwrap();
-        let mut counter = Counter::new(width, transitions.len(), &[1], None);
+        let mut start = Counter::new(width, transitions.len(), &[1], None);
         // The fused path starts once the first frame has allocated the rings.
         let initial = vec![Some(Direction::Rising); transitions.len()];
-        counter.record(&initial, None, 1, 1, None, bands);
-        let mut separate = counter.clone();
+        start.record(&initial, None, 1, 1, None, bands);
+        let mut separate = start.clone();
         separate.record(&expected, None, 2, 1, None, bands);
+        let area = separate.flash_area(2, 1, bands);
+
+        let mut counter = start.clone();
         let (plan, rings) = counter.prepare_fused_record(2, 1, None, bands).unwrap();
         let mut admitted = Vec::new();
         let flags: Vec<_> = bands
@@ -3766,14 +3452,33 @@ mod tests {
             rings,
         );
         counter.finish_fused_record(plan, recorded);
-        if dropped {
-            assert_eq!(admitted, expected, "admissions for {frame:?}");
+        assert_eq!(dropped, any_dropped, "filter_words, {context}");
+        assert!(!dropped || admitted == expected, "filter_words, {context}");
+        assert_eq!(counter.flash_area(2, 1, bands), area, "{context}");
+
+        let source = packed(transitions, frame.width);
+        let want = packed(&expected, frame.width);
+        let gradual = vec![None; source.len()];
+        let mut counter = start;
+        let (plan, rings) = counter.prepare_fused_record(2, 1, None, bands).unwrap();
+        let out = filter.filter_packed_words(&source, &gradual, true, frame, bands, plan, rings);
+        counter.finish_fused_record(plan, out.recorded);
+        assert_eq!(out.dropped_any, any_dropped, "packed words, {context}");
+        assert_eq!(out.admitted_any, want.iter().any(Option::is_some));
+        assert_eq!(counter.flash_area(2, 1, bands), area, "{context}");
+        // The filter of the batches does one band at a time and is the same.
+        for (band, filtered) in out.filtered_bands.iter().enumerate() {
+            let got = filtered.as_ref().or(source[band].as_ref());
+            let any = |bits: &&PackedBandBits| bits.0.iter().chain(&bits.1).any(|&word| word != 0);
+            assert_eq!(
+                got.filter(any),
+                want[band].as_ref(),
+                "band {band} of the packed words, {context}"
+            );
+            assert_eq!(filtered.is_some(), source[band] != want[band]);
         }
-        assert_eq!(dropped, transitions != expected, "warning for {frame:?}");
-        assert_eq!(
-            counter.flash_area(2, 1, bands),
-            separate.flash_area(2, 1, bands)
-        );
+        let changed = transitions.iter().zip(&expected);
+        changed.filter(|(before, after)| before != after).count()
     }
 
     fn mixed(seed: u64, index: u64) -> u64 {
@@ -3786,225 +3491,156 @@ mod tests {
         mixed
     }
 
-    #[test]
-    fn packed_admission_matches_counting_at_strip_and_band_boundaries() {
-        for width in [
-            1_usize, 3, 6, 31, 32, 33, 55, 56, 57, 64, 111, 112, 113, 193,
-        ] {
-            for threads in [1, 3] {
-                let bands =
-                    Bands::with_threads(width, NonZeroUsize::new(threads).unwrap()).unwrap();
-                for height in [1, 6, 16, 17, 33] {
-                    let frame = FrameSize { width, height };
-                    let mut transitions = vec![None; width * height];
-                    for (i, event) in transitions.iter_mut().enumerate() {
-                        *event = match mixed(686, i as u64) % 4 {
-                            0 => None,
-                            1 | 2 => Some(Direction::Rising),
-                            _ => Some(Direction::Falling),
-                        };
+    /// Transitions at random. Every second pixel or every eighth has one, or solid blocks of up to
+    /// 10 pixels lie on a dense mix, some over the edges of a strip, a band and the picture.
+    fn random_transitions(seed: u64, kind: usize, frame: FrameSize) -> Vec<Option<Direction>> {
+        let FrameSize { width, height } = frame;
+        let below = |index: usize, limit: u64| mixed(seed, index as u64) % limit;
+        let mut transitions: Vec<_> = (0..width * height)
+            .map(|pixel| match (kind, below(pixel, 16)) {
+                (0, 0..4) | (1, 0) | (2, 0..7) => Some(Direction::Rising),
+                (0, 4..8) | (1, 1) | (2, 7..14) => Some(Direction::Falling),
+                _ => None,
+            })
+            .collect();
+        if kind == 2 {
+            for block in 0..(width * height).div_ceil(150) {
+                let at = |which: usize, limit: usize| {
+                    let index = usize::MAX / 2 + block * 5 + which;
+                    usize::try_from(below(index, limit as u64)).unwrap()
+                };
+                let direction = DIRECTIONS[at(0, 2)];
+                let (left, top) = (at(1, width), at(2, height));
+                for row in top..(top + 1 + at(3, 10)).min(height) {
+                    for column in left..(left + 1 + at(4, 10)).min(width) {
+                        transitions[row * width + column] = Some(direction);
                     }
-                    check_filter(&transitions, frame, &bands);
+                }
+            }
+        }
+        transitions
+    }
 
-                    // Solid blocks cross the strip edges and the boundary at row 16.
-                    // The last band is empty when the frame has 33 rows.
-                    for (i, event) in transitions.iter_mut().enumerate() {
-                        let (x, y) = (i % width, i / width);
-                        *event = if y >= 32 {
-                            None
-                        } else if (14..18).contains(&y)
-                            && [32, 56, 112]
-                                .iter()
-                                .any(|&edge| x + 2 >= edge && x < edge + 2)
-                        {
-                            Some(Direction::Rising)
-                        } else {
-                            Some(Direction::Falling)
-                        };
+    #[test]
+    fn every_way_to_filter_a_fine_pattern_agrees_with_the_plain_one() {
+        let one = NonZeroUsize::new(1).unwrap();
+        for sizes in SIZES {
+            let mut dropped = [0; 3];
+            // On both sides of a word and of the strips of 48 and of 56 columns, and narrower than
+            // a block.
+            for width in [
+                1, 3, 7, 9, 31, 47, 48, 49, 55, 56, 57, 63, 64, 65, 97, 113, 193,
+            ] {
+                let bands = Bands::with_threads(width, one).unwrap();
+                for height in [1, 7, 16, 17, 24, 35, 41] {
+                    let frame = FrameSize { width, height };
+                    for (kind, dropped) in dropped.iter_mut().enumerate() {
+                        let seed = mixed(1020, (width * 1000 + height * 3 + kind) as u64);
+                        let transitions = random_transitions(seed, kind, frame);
+                        *dropped += check_filter(sizes, &transitions, frame, &bands);
                     }
-                    check_filter(&transitions, frame, &bands);
+                }
+            }
+            // In a block of one pixel nothing is fine.
+            assert_eq!(
+                dropped.map(|count| count > 0),
+                [sizes[0] > 1; 3],
+                "{sizes:?}"
+            );
+        }
+        // Every block and box the filters have room for, on fewer pictures.
+        let every = (1..=fine_strip::LARGEST_BLOCK)
+            .flat_map(|block| (2..=fine_strip::LARGEST_BOX).map(move |side| [block, side]));
+        for sizes in every {
+            for (width, height) in [(65, 17), (113, 41)] {
+                let frame = FrameSize { width, height };
+                let bands = Bands::with_threads(width, one).unwrap();
+                for kind in 0..3 {
+                    let transitions = random_transitions(mixed(1021, kind as u64), kind, frame);
+                    check_filter(sizes, &transitions, frame, &bands);
                 }
             }
         }
     }
 
     #[test]
-    fn packed_admission_includes_exact_balance_ties() {
+    fn every_way_to_filter_agrees_on_solid_blocks_across_strips_and_bands() {
+        for threads in [1, 3] {
+            for (sizes, width) in SIZES
+                .into_iter()
+                .zip([112, 113, 128, 192, 193].iter().cycle())
+            {
+                let frame = FrameSize {
+                    width: *width,
+                    height: 49,
+                };
+                let bands =
+                    Bands::with_threads(*width, NonZeroUsize::new(threads).unwrap()).unwrap();
+                // Blocks of exactly the size that counts, and one pixel narrower, around the edges
+                // of the strips and at row 16. The band in the middle or the last one is empty.
+                for (side, empty) in [(sizes[0], 1), (sizes[0].saturating_sub(1), 3)] {
+                    let side = side as usize;
+                    let transitions: Vec<_> = (0..width * 49)
+                        .map(|pixel| {
+                            let (row, column) = (pixel / width, pixel % width);
+                            let solid = [48, 56, 96, 112]
+                                .iter()
+                                .any(|edge| (edge - 1..edge - 1 + side).contains(&column))
+                                && [15, 32]
+                                    .iter()
+                                    .any(|edge| (edge - 1..edge - 1 + side).contains(&row));
+                            if row / BAND_ROWS == empty {
+                                None
+                            } else if solid {
+                                Some(Direction::Rising)
+                            } else {
+                                [Some(Direction::Falling), Some(Direction::Rising)]
+                                    [(row + column) % 2]
+                            }
+                        })
+                        .collect();
+                    check_filter(sizes, &transitions, frame, &bands);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_at_exactly_a_quarter_is_in_balance_in_every_filter() {
         let frame = FrameSize {
             width: 113,
             height: 17,
         };
         let bands = Bands::new(frame.width);
-        // Each complete box sees one tile. A 20 to 12 split differs by
-        // exactly a quarter of 32 transitions. A 21 to 12 split exceeds it.
-        for (rising, falling) in [(18, 18), (22, 14), (23, 13), (20, 12), (21, 12)] {
-            let mut transitions = vec![None; frame.width * frame.height];
-            for (i, event) in transitions.iter_mut().enumerate() {
-                let in_tile = (i / frame.width % 6) * 6 + (i % frame.width % 6);
-                *event = if in_tile < rising {
-                    Some(Direction::Rising)
-                } else if in_tile < rising + falling {
-                    Some(Direction::Falling)
-                } else {
-                    None
-                };
+        for sizes in SIZES {
+            // In a block of one pixel nothing is fine, and a box of 2 pixels a side has too few
+            // for a difference of exactly a quarter.
+            let [block, side] = sizes.map(|side| side as usize);
+            if block == 1 || side == 2 {
+                continue;
             }
-            check_filter(&transitions, frame, &bands);
-        }
-    }
-
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "differential oracle test covering sparse opened_4 skips, dense 4x4 blocks, and band boundary halos"
-    )]
-    fn filter_band_packed_bits_into_hoisted_bands_and_opened4_skip_match_oracle() {
-        let filter = FinePatternFilter {
-            block: 4,
-            balance_box: 6,
-            balance: BalanceLimit::share(1, 4),
-        };
-        let pack_frame = |transitions: &[Option<Direction>], frame: FrameSize| {
-            let wpr = frame.width.div_ceil(64);
-            let num_bands = frame.height.div_ceil(BAND_ROWS);
-            let mut packed: Vec<Option<PackedBandBits>> = vec![None; num_bands];
-            for (b, slot) in packed.iter_mut().enumerate() {
-                let y0 = b * BAND_ROWS;
-                let rows = BAND_ROWS.min(frame.height - y0);
-                let mut rise = vec![0_u64; rows * wpr];
-                let mut fall = vec![0_u64; rows * wpr];
-                let mut any = false;
-                for r in 0..rows {
-                    for x in 0..frame.width {
-                        match transitions[(y0 + r) * frame.width + x] {
-                            Some(Direction::Rising) => {
-                                rise[r * wpr + (x >> 6)] |= 1_u64 << (x & 63);
-                                any = true;
+            // Each complete box sees one tile. A difference of a quarter of the transitions is
+            // in balance, and one more is not.
+            let eighth = (side * side / 16).max(1);
+            let dropped = [(5, 0, 3, 0), (5, 1, 3, 0), (3, 0, 5, 0), (3, 0, 5, 1)].map(
+                |(rising, one_up, falling, one_down)| {
+                    let rising = rising * eighth + one_up;
+                    let falling = falling * eighth + one_down;
+                    let transitions: Vec<_> = (0..frame.width * frame.height)
+                        .map(|pixel| {
+                            let (row, column) = (pixel / frame.width, pixel % frame.width);
+                            match row % side * side + column % side {
+                                place if place < rising => Some(Direction::Rising),
+                                place if place < rising + falling => Some(Direction::Falling),
+                                _ => None,
                             }
-                            Some(Direction::Falling) => {
-                                fall[r * wpr + (x >> 6)] |= 1_u64 << (x & 63);
-                                any = true;
-                            }
-                            None => {}
-                        }
-                    }
-                }
-                if any {
-                    *slot = Some((rise, fall));
-                }
-            }
-            packed
-        };
-
-        for &(width, height) in &[
-            (16_usize, 16_usize),
-            (64, 17),
-            (113, 35),
-            (128, 40),
-            (192, 48),
-        ] {
-            let frame = FrameSize { width, height };
-            let wpr = width.div_ceil(64);
-            let num_bands = height.div_ceil(BAND_ROWS);
-            let empty_grad: Vec<Option<Vec<u64>>> = vec![None; num_bands];
-
-            // 1. Sparse 1–3px stripes/checker (exercises `opened_4` skip when `(u2 & (u2 >> 2)) == 0`).
-            // 2. Dense 4×4 blocks crossing band boundaries at row 16 and 32 (exercises `opened_4` + hoisted halos).
-            // 3. Pseudorandom mix with empty middle band (exercises `prev_band = None` / `next_band = None`).
-            for pattern_kind in 0..3_usize {
-                let mut transitions = vec![None; width * height];
-                for y in 0..height {
-                    for x in 0..width {
-                        transitions[y * width + x] = match pattern_kind {
-                            0 => {
-                                if x % 4 == 0 {
-                                    Some(Direction::Rising)
-                                } else if x % 4 == 2 {
-                                    Some(Direction::Falling)
-                                } else {
-                                    None
-                                }
-                            }
-                            1 => {
-                                if (14..18).contains(&y) && (20..26).contains(&x) {
-                                    Some(Direction::Rising)
-                                } else if (14..20).contains(&y) && (26..32).contains(&x) {
-                                    Some(Direction::Falling)
-                                } else if (x + y).is_multiple_of(3) {
-                                    Some(Direction::Rising)
-                                } else if (x + y) % 3 == 1 {
-                                    Some(Direction::Falling)
-                                } else {
-                                    None
-                                }
-                            }
-                            _ => {
-                                if (16..32).contains(&y) && height > 32 {
-                                    None
-                                } else {
-                                    match mixed(991 + pattern_kind as u64, (y * width + x) as u64)
-                                        % 5
-                                    {
-                                        0 | 1 => Some(Direction::Rising),
-                                        2 => Some(Direction::Falling),
-                                        _ => None,
-                                    }
-                                }
-                            }
-                        };
-                    }
-                }
-                let expected = expected_admissions(&transitions, frame);
-                let packed = pack_frame(&transitions, frame);
-                let mut scratch: PackedBandBits = (Vec::new(), Vec::new());
-                for b in 0..num_bands {
-                    let (dropped, adm_any, _) = filter.filter_band_packed_bits_into(
-                        b,
-                        &packed,
-                        &empty_grad,
-                        true,
-                        frame,
-                        &mut scratch,
-                    );
-                    let y0 = b * BAND_ROWS;
-                    let rows = BAND_ROWS.min(height - y0);
-                    let mut exp_any = false;
-                    let mut exp_dropped = false;
-                    for r in 0..rows {
-                        for x in 0..width {
-                            let idx = (y0 + r) * width + x;
-                            exp_any |= expected[idx].is_some();
-                            exp_dropped |= expected[idx] != transitions[idx];
-                            let (got_r, got_f) = if dropped {
-                                let wi = r * wpr + (x >> 6);
-                                (
-                                    (scratch.0[wi] >> (x & 63)) & 1 != 0,
-                                    (scratch.1[wi] >> (x & 63)) & 1 != 0,
-                                )
-                            } else if let Some((rb, fb)) = packed[b].as_ref() {
-                                let wi = r * wpr + (x >> 6);
-                                ((rb[wi] >> (x & 63)) & 1 != 0, (fb[wi] >> (x & 63)) & 1 != 0)
-                            } else {
-                                (false, false)
-                            };
-                            let got = match (got_r, got_f) {
-                                (true, false) => Some(Direction::Rising),
-                                (false, true) => Some(Direction::Falling),
-                                (false, false) => None,
-                                (true, true) => panic!("both rise and fall set"),
-                            };
-                            assert_eq!(
-                                got,
-                                expected[idx],
-                                "mismatch w={width} h={height} kind={pattern_kind} b={b} x={x} y={}",
-                                y0 + r
-                            );
-                        }
-                    }
-                    assert_eq!(adm_any, exp_any);
-                    assert_eq!(dropped, exp_dropped);
-                }
-            }
+                        })
+                        .collect();
+                    check_filter(sizes, &transitions, frame, &bands)
+                },
+            );
+            assert!(dropped[0] > dropped[1], "{sizes:?}: {dropped:?}");
+            assert!(dropped[2] > dropped[3], "{sizes:?}: {dropped:?}");
         }
     }
 
@@ -4259,39 +3895,5 @@ mod tests {
             );
         }
         drain_sync_scratch_pool();
-    }
-
-    #[test]
-    fn wave227d_pop6_lut_and_clipped_opened4_match_reference_bit_exact() {
-        for i in 0..64_u32 {
-            assert_eq!(u32::from(POP6[i as usize]), i.count_ones(), "POP6[{i}]");
-        }
-        // Exhaustively check clipped `opened_4(&rows, min_row, max_row)` against full-band
-        // `opened_4(&rows, 8, 8 + n_rows - 1)` across partial/full bands and sparse row ranges.
-        let mut rows = [0_u64; 32];
-        for (idx, dst) in rows.iter_mut().enumerate().take(27).skip(5) {
-            // Mix dense 4x4 blocks and sparse bits across rows 5..27.
-            *dst = if (9..=13).contains(&idx) || (18..=22).contains(&idx) {
-                0x00f0_000f_f000_0ff0_u64
-            } else {
-                0x0505_00a0_1010_0101_u64
-            };
-        }
-        for n_rows in [4_usize, 8, 16] {
-            let mut masked = rows;
-            masked[(8 + n_rows)..32].fill(0);
-            let full = opened_4(&masked, 8, 8 + n_rows - 1);
-            for min_row in 8..(8 + n_rows) {
-                for max_row in min_row..(8 + n_rows) {
-                    let clipped = opened_4(&masked, min_row, max_row);
-                    for r in min_row..=max_row {
-                        assert_eq!(
-                            clipped[r], full[r],
-                            "n_rows={n_rows} min_row={min_row} max_row={max_row} r={r}"
-                        );
-                    }
-                }
-            }
-        }
     }
 }
