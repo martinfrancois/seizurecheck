@@ -1,6 +1,7 @@
 //! An open video file as an iterator of frames.
 
 use std::fmt;
+use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -562,10 +563,11 @@ impl VideoFile {
         // The profile beside the pictures comes last, so that the colours of the one in the pictures count
         // as what the pictures state.
         let profiles = [source.picture_profile(), facts.icc_profile.as_deref()];
-        let container = facts.container_colours;
-        let tags = profiles
-            .into_iter()
-            .try_fold(first.tags, |tags, profile| {
+        let in_headers = facts.header_colours.iter().copied().map(Some);
+        let tags = iter::once(facts.container_colours)
+            .chain(in_headers)
+            .flat_map(|container| profiles.map(|profile| (container, profile)))
+            .try_fold(first.tags, |tags, (container, profile)| {
                 icc::with_profile(medium, tags, first.png_gamma, container, profile)
             })
             .map_err(|reason| DecodeError::NotRead {

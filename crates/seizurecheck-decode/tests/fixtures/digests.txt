@@ -514,6 +514,9 @@ refused  jpeg2000-cinema-12.mxf
 refused  jpeg2000-icc-beside-another-in-the-track.mov
 refused  jpeg2000-icc-changes.mov
 205d172a8833616815eaf5b05c56e1204ef05d27d83d8b7cbbe482c3f5e114a2  jpeg2000-icc-display-p3.mov
+817b114bee11b616f88cc3af074de333e21b18c0043d13df9bd2b378f4ea3867  jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mkv
+205d172a8833616815eaf5b05c56e1204ef05d27d83d8b7cbbe482c3f5e114a2  jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mov
+205d172a8833616815eaf5b05c56e1204ef05d27d83d8b7cbbe482c3f5e114a2  jpeg2000-icc-in-a-sample-entry-in-the-stream-header.mp4
 205d172a8833616815eaf5b05c56e1204ef05d27d83d8b7cbbe482c3f5e114a2  jpeg2000-icc-in-the-sample-entry.mov
 refused  jpeg2000-icc-in-the-stream-header-beside-another-in-the-track.mov
 817b114bee11b616f88cc3af074de333e21b18c0043d13df9bd2b378f4ea3867  jpeg2000-icc-in-the-stream-header.mkv
@@ -547,6 +550,8 @@ refused  mjpeg-b-one-field-in-a-packet.mov
 9ef7443a20ed24a1914486dc947aae20765cc95be1091bbfab6374c9edd27793  mjpeg-field-colours-upside-down.avi
 f88af9ade8940538b751d91d103d515ba1052d0572bf1be86cbf71ceb14a3d5e  mjpeg-field-patch-bff.avi
 3e74b792339aa1581200a33fd0485e220b735cd0866ad88ac0b662236c5c443b  mjpeg-field-patch-tff.mov
+refused  mjpeg-icc-beside-tags-in-the-stream-header.mkv
+refused  mjpeg-icc-beside-tags-in-the-stream-header.mov
 refused  mjpeg-icc-changes.avi
 e6345dfeb7afb7f33c722264687bfec55462a7b711135ee682dc6419eaef7939  mjpeg-icc-display-p3.avi
 refused  mjpeg-icc-in-one-field-alone.avi
@@ -695,6 +700,13 @@ be09e4c1bc6a43c46afd19226d78577c3e403611bec00c3133b6495aec92bc7d  prores-bursts-
 f8d8d771ceeaee11b3bb521c45e8ed6eac0ffa6bd98da857e8ca17003639dcd1  prores-field-patch-bff.mov
 7c35e5afc24358684a8f4df789aa2d6ec6e6404d59e3a1058037ee822afad53c  prores-field-patch-tff.mov
 0e47b553f5858912ef389aeed9ebe26e694008340214b66ed3b332229c8cc080  prores-field-patch-two-durations.mov
+refused  qtrle-icc-beside-another-in-the-track.mov
+refused  qtrle-icc-beside-other-tags.mkv
+refused  qtrle-icc-beside-other-tags.mov
+bc2ebe73cf48b47d620e60be74f3c0e668e017cb31db3d9921c430e8e5961a73  qtrle-icc-display-p3.mkv
+b0e5578b6ae663caecec58f7165c94c1881ac8b30bb39ee414bcda040d885350  qtrle-icc-display-p3.mov
+refused  qtrle-icc-linear.mkv
+refused  qtrle-icc-linear.mov
 d79ce779e5b97e6ac296e3e22daa95d7f64333463eef383136fad4be804fd485  range-comment-twice.avi
 80a72545520ecfcf45bf43f39cab5333e23ac40f012aa5eae02cdc968dc3dcda  raw-0bgr.nut
 0546a15544f20867fe11dc934cf5abd8b9df2bfa551d839a4f336c1feda0cfe6  raw-abgr.nut
