@@ -1,4 +1,5 @@
-//! The ICC profile of a WebP, as viewers built on libwebp find it.
+//! What a WebP states that FFmpeg passes over: its ICC profile, as viewers built on libwebp find it, and the
+//! length of the file.
 //!
 //! FFmpeg hands on a profile that the header does not announce, which viewers pass over, and drops one
 //! that stands after the frames, which they apply. So this module reads the chunks itself. Why:
@@ -12,6 +13,7 @@ use crate::icc::MOST_BYTES;
 use crate::plays::{
     RIFF_CHUNK_HEADER_LENGTH, RIFF_NAME_LENGTH, WEBP_HEADER_LENGTH, filled, skipped,
 };
+use crate::stated_length::Statement;
 
 /// The flag in the first byte of a `VP8X` chunk that announces an ICC profile.
 const HAS_A_PROFILE: u8 = 0x20;
@@ -38,10 +40,9 @@ fn profile_in(mut file: impl Read) -> io::Result<Result<Option<Vec<u8>>, String>
         if !filled(&mut file, &mut chunk)? {
             return Ok(Ok(None));
         }
-        let (name, size) = chunk.split_at(RIFF_NAME_LENGTH);
-        let length = u64::from(u32::from_le_bytes([size[0], size[1], size[2], size[3]]));
+        let length = chunk_length(&chunk);
         let mut read = 0;
-        match name {
+        match &chunk[..RIFF_NAME_LENGTH] {
             b"VP8X" if length > 0 => {
                 let mut flags = [0];
                 if !filled(&mut file, &mut flags)? {
@@ -75,9 +76,69 @@ fn profile_in(mut file: impl Read) -> io::Result<Result<Option<Vec<u8>>, String>
     }
 }
 
+/// Whether the animated WebP in `file`, which has `length` bytes, is as long as its header states. Why:
+/// `docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md`.
+pub(crate) fn statement(
+    file: &mut BufReader<File>,
+    length: u64,
+    _stream: usize,
+) -> io::Result<Statement> {
+    statement_in(file, length)
+}
+
+/// What [`statement`] gives for `file`.
+fn statement_in(mut file: impl Read, length: u64) -> io::Result<Statement> {
+    let mut header = [0; WEBP_HEADER_LENGTH];
+    if !filled(&mut file, &mut header)? {
+        return Ok(Statement::Unchecked);
+    }
+    let stated = chunk_length(&header);
+    // A writer that cannot go back leaves the 0 that it starts with.
+    if stated == 0 {
+        return Ok(Statement::Unstated);
+    }
+    let stated = RIFF_CHUNK_HEADER_LENGTH as u64 + stated;
+    if stated > length {
+        return Ok(Statement::Short(format!(
+            "the WebP header states a file of {stated} bytes, and the file has {length}"
+        )));
+    }
+    if stated == length {
+        return Ok(Statement::Whole);
+    }
+    // FFmpeg also reads the frames after the stated end.
+    let mut at = WEBP_HEADER_LENGTH as u64;
+    loop {
+        let mut chunk = [0; RIFF_CHUNK_HEADER_LENGTH];
+        if !filled(&mut file, &mut chunk)? {
+            return Ok(Statement::Whole);
+        }
+        let data = chunk_length(&chunk);
+        let data = data + data % 2;
+        let end = at + RIFF_CHUNK_HEADER_LENGTH as u64 + data;
+        if chunk.starts_with(b"ANMF") && end > stated {
+            return Ok(Statement::Short(format!(
+                "the WebP header states a file of {stated} bytes, and a frame of the animation ends at \
+                 byte {end}"
+            )));
+        }
+        if !skipped(&mut file, data)? {
+            return Ok(Statement::Whole);
+        }
+        at = end;
+    }
+}
+
+/// The length that the header of a RIFF chunk states for the data after it.
+fn chunk_length(header: &[u8]) -> u64 {
+    let size = &header[RIFF_NAME_LENGTH..RIFF_CHUNK_HEADER_LENGTH];
+    u64::from(u32::from_le_bytes([size[0], size[1], size[2], size[3]]))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::profile_in;
+    use super::{profile_in, statement_in};
+    use crate::stated_length::Statement;
 
     fn chunk(name: [u8; 4], data: &[u8]) -> Vec<u8> {
         let length = u32::try_from(data.len()).expect("a short chunk");
@@ -88,6 +149,59 @@ mod tests {
     fn read(chunks: &[Vec<u8>]) -> Result<Option<Vec<u8>>, String> {
         let file = [b"RIFF\0\0\0\0WEBP".to_vec(), chunks.concat()].concat();
         profile_in(file.as_slice()).expect("a slice reads")
+    }
+
+    /// A WebP of one frame of 25 bytes and one of 27, which ends at byte 66 with its padding, and `after`
+    /// it. Its header states a file of `stated` bytes.
+    fn stating(stated: u32, after: &[u8]) -> Vec<u8> {
+        let frames = [chunk(*b"ANMF", &[0; 17]), chunk(*b"ANMF", &[0; 19])].concat();
+        let size = stated.saturating_sub(8).to_le_bytes();
+        [&b"RIFF"[..], &size, b"WEBP", &frames, after].concat()
+    }
+
+    #[test]
+    fn a_webp_is_held_against_the_length_its_header_states() {
+        let statement = |file: &[u8]| {
+            let length = u64::try_from(file.len()).expect("a short file");
+            statement_in(file, length).expect("a slice reads")
+        };
+        let short = |reason: &str| Statement::Short(reason.to_owned());
+        let whole = stating(66, b"");
+        assert_eq!(whole.len(), 66);
+        assert_eq!(statement(&whole), Statement::Whole);
+
+        for (length, reason) in [
+            (
+                65,
+                "the WebP header states a file of 66 bytes, and the file has 65",
+            ),
+            (
+                38,
+                "the WebP header states a file of 66 bytes, and the file has 38",
+            ),
+        ] {
+            assert_eq!(statement(&whole[..length]), short(reason));
+        }
+
+        // Data after the stated end that is no frame.
+        for after in [
+            &b"a"[..],
+            b"longer than the header of a chunk",
+            &chunk(*b"XMP ", b"abc"),
+        ] {
+            assert_eq!(statement(&stating(66, after)), Statement::Whole);
+        }
+        let reason = "the WebP header states a file of 66 bytes, and a frame of the animation ends at \
+                      byte 92";
+        let frame = chunk(*b"ANMF", &[0; 17]);
+        assert_eq!(statement(&stating(66, &frame)), short(reason));
+        // The stated end lies inside the last frame, before its padding.
+        let reason = "the WebP header states a file of 65 bytes, and a frame of the animation ends at \
+                      byte 66";
+        assert_eq!(statement(&stating(65, b"")), short(reason));
+
+        assert_eq!(statement(&stating(0, b"")), Statement::Unstated);
+        assert_eq!(statement(b"RIFF"), Statement::Unchecked);
     }
 
     #[test]

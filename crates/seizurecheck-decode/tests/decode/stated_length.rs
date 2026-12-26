@@ -112,6 +112,39 @@ fn a_gif_or_animated_png_without_the_mark_that_ends_it_is_damaged() {
     }
 }
 
+/// Why: `docs/adr/0615-an-animated-webp-is-held-against-the-length-its-header-states.md`.
+#[test]
+fn an_animated_webp_of_another_length_than_its_header_states_is_damaged() {
+    for (name, decoded, message) in [
+        (
+            "damaged-webp-cut-between-two-frames.webp",
+            2,
+            "the WebP header states a file of 1104 bytes, and the file has 150",
+        ),
+        // FFmpeg reads all 20 frames, and libwebp the 2 before the stated end.
+        (
+            "damaged-webp-frames-after-its-stated-end.webp",
+            20,
+            "the WebP header states a file of 150 bytes, and a frame of the animation ends at byte \
+             202",
+        ),
+    ] {
+        let (frames, error) = error_of(name);
+        let DecodeError::Damaged { message: found, .. } = error else {
+            panic!("{name} gives {error:?}");
+        };
+        assert_eq!((frames, found.as_str()), (decoded, message), "{name}");
+    }
+}
+
+/// FFmpeg reads the bytes as a chunk of the largest length there is, which it refuses.
+#[test]
+fn bytes_after_an_animated_webp_that_ffmpeg_refuses_are_damage() {
+    let (frames, error) = error_of("damaged-webp-bytes-after-its-stated-end.webp");
+    assert_eq!(frames, 20);
+    assert!(matches!(error, DecodeError::Damaged { .. }), "{error:?}");
+}
+
 #[test]
 fn a_gif_or_animated_png_cut_inside_a_frame_is_damaged_in_ffmpegs_reading() {
     for (name, said) in [
@@ -150,6 +183,8 @@ fn a_complete_file_of_a_container_that_states_its_length_reads_to_its_end_withou
         ("gif-transparent.gif", 3),
         ("apng-rgba-8.apng", 3),
         ("apng-frames-of-two-chunks.apng", 3),
+        ("untagged-flash-lossless.webp", 20),
+        ("webp-text-after-its-stated-end.webp", 20),
     ] {
         let (frames, notes) = decoded(name);
         assert_eq!(frames.len(), count, "{name}");
@@ -164,6 +199,7 @@ fn a_file_written_to_a_pipe_states_no_length() {
         "unstated-length-written-to-a-pipe.ivf",
         "unstated-length-written-to-a-pipe.flv",
         "unstated-length-written-to-a-pipe.asf",
+        "unstated-length-written-to-a-pipe.webp",
     ] {
         let (frames, notes) = decoded(name);
         assert_eq!(frames.len(), 3, "{name}");
