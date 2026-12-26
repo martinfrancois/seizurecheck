@@ -14636,7 +14636,7 @@ mod tests {
     }
 
     #[test]
-    fn no_common_picture_size_filters_fine_patterns_pixel_by_pixel() {
+    fn pictures_of_720_576_and_480_lines_do_not_filter_fine_patterns_pixel_by_pixel() {
         use super::super::counting::CountingStage;
 
         // The left third is fine grain in grey, which changes at every frame, and the middle third
@@ -14678,8 +14678,8 @@ mod tests {
                         }
                     })
                     .expect("feed");
-                // At the first frame with a transition a stage has no rings for the runs yet, and
-                // its filter works alone.
+                // Until a stage admits its first transition it has no rings for the runs, and a
+                // frame on its own goes through the general filter. Here that is one frame.
                 let stages = &analyzer.primary_mut().countings;
                 for stage in stages {
                     let by_pixel = stage.frames_filtered_by_pixel;
@@ -14695,6 +14695,62 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_filters_on_words_take_the_fine_patterns_of_every_common_picture() {
+        use super::super::counting::AdmissionRule;
+
+        let rule = &crate::rule_set::WCAG_2_3_1.luminance_flash;
+        for (width, height, sizes) in [
+            (640, 360, [2, 2]),
+            (720, 480, [2, 3]),
+            (1024, 576, [2, 3]),
+            (1280, 720, [3, 4]),
+            (1920, 1080, [4, 6]),
+            (2560, 1440, [5, 9]),
+            (3840, 2160, [7, 13]),
+            (4096, 2160, [8, 14]),
+        ] {
+            let format = test_format(width, height);
+            let rule = AdmissionRule::of(rule, ViewingCondition::Default, &format, None);
+            let AdmissionRule::FinePattern(filter) = rule else {
+                panic!("WCAG has a test for fine patterns");
+            };
+            assert_eq!([filter.block, filter.balance_box], sizes);
+            assert!(filter.supports_word_filter(), "{width} by {height}");
+        }
+    }
+
+    #[test]
+    fn a_picture_of_more_than_128_bands_filters_fine_patterns_as_one_frame_at_a_time_does() {
+        // 130 bands. From 129 on a counter records the frames of a batch one by one, as with the
+        // 135 bands of 2160 lines. The blocks and boxes are those of 3840 by 2160 pixels.
+        let format = test_format(192, 2080);
+        let time_base = TimeBase::new(1, 25).expect("25 fps");
+        let frames: Vec<_> = (0..45_i64)
+            .map(|pts| {
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    let swap = pts % 2 == 1;
+                    let grain = ((row * 31 + col * 17 + row * col) % 7 < 3) == swap;
+                    match (row / 130, col < 96) {
+                        // Blocks that all go the same way, in the first and the last band too. The
+                        // one of 650 rows is large enough to fail.
+                        (0 | 5..=9 | 15, _) if (10..30).contains(&pts) => {
+                            (if swap { 40 } else { 200 }, 128, 128)
+                        }
+                        // Fine grain in grey, and between red and dark.
+                        (1..=12, true) => (if grain { 40 } else { 200 }, 128, 128),
+                        (3..=14, false) if grain => (81, 90, 240),
+                        _ => (30, 128, 128),
+                    }
+                })
+            })
+            .collect();
+        let (direct, batches) = run_direct_and_parallel(format, &frames);
+        assert_eq!(batches, direct);
+        let wcag = direct.result(RuleSetId::Wcag2_3_1).expect("WCAG");
+        assert_eq!(wcag.verdict, Verdict::Fail);
     }
 
     #[test]

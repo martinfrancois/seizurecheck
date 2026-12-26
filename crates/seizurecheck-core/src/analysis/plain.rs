@@ -1111,7 +1111,7 @@ mod tests {
     /// WCAG's fine patterns have the sizes of a common picture. At its own size a clip this small
     /// has blocks of one pixel, and no pattern is fine.
     fn shown_at_other_sizes(seed: u64, longest: usize) -> (Clip, ViewingCondition) {
-        // The width shown for 20 pixels, for 1080, 720, 576, 360, 900, 1440 and 2160 lines.
+        // The width shown for 20 pixels, for 1080, 720, 540, 360, 900, 1440 and 2160 lines.
         const SHOWN: [u32; 7] = [20, 30, 40, 60, 24, 15, 10];
         let clip = scenes::clip(seed, longest);
         let format = clip.frames[0].format();
