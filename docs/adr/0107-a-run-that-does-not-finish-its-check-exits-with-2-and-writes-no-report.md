@@ -24,6 +24,9 @@ that stops reading standard output early leaves the verdict and the reports as t
 Narrowed by [ADR 0521](0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md):
 only a refused file exits with 2, and every other run without a verdict with 3.
 
+Narrowed by [ADR 0503](0503-the-analysis-starts-beside-the-first-fingerprint.md): where the file fits
+into the memory, its blocks are hashed first and its fingerprint is taken beside the analysis.
+
 ## Context and Problem Statement
 
 [ADR 0027](0027-command-defaults-exit-codes-and-report.md) gives exit code 2 to "no verdict".

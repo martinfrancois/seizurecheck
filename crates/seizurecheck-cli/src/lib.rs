@@ -46,6 +46,7 @@
 
 mod decoder;
 mod displays;
+mod fingerprint;
 mod mapping;
 mod marks;
 mod memory;

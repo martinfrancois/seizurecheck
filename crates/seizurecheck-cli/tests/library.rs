@@ -11,6 +11,7 @@ use seizurecheck::{
     CheckOptions, Distance, Length, NoVerdict, Progress, RequestedRange, RuleSetId, Screen,
     Verdict, ViewingCondition, check, check_with,
 };
+use sha3::{Digest as _, Sha3_256};
 use support::{
     BLACK, GREY, Picture, WHITE, alternating, fixture, scratch, seizurecheck_as_given, stderr,
     stdout, write_apng,
@@ -309,6 +310,30 @@ fn assert_changed(path: &Path, at: &'static str) {
 #[test]
 fn a_file_that_changes_during_the_check_gets_no_verdict() {
     let path = flashing(&scratch("library-changed-file"));
+
+    assert_changed(&path, "finishing analysis");
+}
+
+/// Zeros after the last chunk, which no reader of the picture looks at, make the file long enough for
+/// its blocks to be hashed first and its fingerprint to be taken beside the analysis.
+#[test]
+fn a_long_file_that_changes_during_the_check_gets_no_verdict() {
+    let path = flashing(&scratch("library-changed-long-file"));
+    let length = 17 << 20;
+    let lengthen = || {
+        let file = fs::OpenOptions::new().write(true).open(&path);
+        file.and_then(|file| file.set_len(length)).expect("longer");
+    };
+    lengthen();
+    let checked = check(&path, &CheckOptions::default()).expect("a verdict");
+    let bytes = fs::read(&path).expect("read");
+    let digest: String = Sha3_256::digest(&bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let json = checked.report.to_json();
+    assert!(json.contains(&digest), "{digest} is not in {json}");
+    assert!(json.contains(&length.to_string()), "{json}");
 
     assert_changed(&path, "finishing analysis");
 }

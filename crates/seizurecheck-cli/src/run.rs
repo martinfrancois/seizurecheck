@@ -4,11 +4,10 @@
 //! Why the command's own rules are not enough for a caller, and what stays in the command:
 //! `docs/adr/0582-one-library-function-checks-a-file.md`.
 
-use std::fs::File;
-use std::io::{self, Read as _};
+use std::io;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -25,13 +24,11 @@ use seizurecheck_decode::{
     DecodeError, Notes, Options, PictureSize, Presentation, PresentationDecodeError,
     PresentationState, PresentedVideo, VideoFile, VideoInfo,
 };
-use seizurecheck_report::{
-    self as report, InputFile, Mark, Report, ReportError, Sha3Digest, Verdict,
-};
-use sha3::{Digest as _, Sha3_256};
+use seizurecheck_report::{self as report, Mark, Report, ReportError, Verdict};
 
 use crate::decoder;
 use crate::displays;
+use crate::fingerprint::{Input, PendingUnchanged, unchanged};
 use crate::mapping::{self, Clock, Entry};
 use crate::marks;
 use crate::memory;
@@ -384,7 +381,6 @@ fn measure(
     progress: &dyn Progress,
     probe: fn() -> Option<u64>,
 ) -> Result<(Checked, PendingUnchanged), NoVerdict> {
-    // Hash the input synchronously before decoding begins (ADR 0107) and reuse across retries.
     progress.step("opening input", 0);
     // Linux charges cached input pages to the control group. Read the allowance
     // before the hash fills that cache and reuse it on retries.
@@ -395,7 +391,8 @@ fn measure(
         most_memory: [check.memory, at_start].into_iter().flatten().min(),
         ..check.clone()
     };
-    let input = input_file(&check.file)?;
+    // Every byte is hashed before decoding begins (ADR 0503). Retries use the same hashes.
+    let input = Input::read(&check.file, check.threads, at_start)?;
     let whole_file = check.time_range.is_none() && check.positions.is_none();
     let decode_threads = if whole_file && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
@@ -427,7 +424,7 @@ fn measure(
 /// the run started with: a file that is still being copied reads like a damaged one, and it must
 /// not be sent back for that. Why:
 /// `docs/adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md`.
-fn confirmed(no_verdict: NoVerdict, path: &Path, input: &InputFile) -> NoVerdict {
+fn confirmed(no_verdict: NoVerdict, path: &Path, input: &Input) -> NoVerdict {
     if !no_verdict.refuses_the_file() {
         return no_verdict;
     }
@@ -559,7 +556,7 @@ struct Decoding {
 )]
 fn check_using(
     check: &Check,
-    input: &InputFile,
+    input: &Input,
     parallel: bool,
     decoding: Decoding,
     warned_memory: &mut bool,
@@ -1201,7 +1198,7 @@ fn check_using(
     let mut report = match &fields {
         FieldMeasurement::Measured(fields) => Report::measured_both_ways(
             tool_version,
-            input.clone(),
+            input.reported(path)?,
             video,
             viewing_condition,
             not_covered,
@@ -1220,7 +1217,7 @@ fn check_using(
         ),
         _ => Report::new(
             tool_version,
-            input.clone(),
+            input.reported(path)?,
             video,
             viewing_condition,
             not_covered,
@@ -2478,155 +2475,6 @@ fn offer(
     })
 }
 
-/// What a run says of a file whose bytes changed under it.
-const CHANGED: &str = "the file changed while seizurecheck read it. Check it again once no \
-                       program writes to it";
-
-/// Reads the file again and gives no verdict when its bytes are no longer the ones the
-/// fingerprint was taken of: the analysis or the still frames may then have read another file.
-fn unchanged(path: &Path, input: &InputFile) -> Result<(), NoVerdict> {
-    let again = input_file(path)?;
-    if again.size_bytes == input.size_bytes && again.sha3_256 == input.sha3_256 {
-        Ok(())
-    } else {
-        Err(NoVerdict::unfinished(path, CHANGED))
-    }
-}
-
-/// Background SHA3-256 unchanged-file verification overlapped with cached still collection,
-/// report construction, and JSON/HTML serialization once all reads of the input file are
-/// confirmed complete.
-struct PendingUnchanged {
-    cancel: Arc<AtomicBool>,
-    handle: Option<thread::JoinHandle<Result<(), NoVerdict>>>,
-    sync_result: Option<Result<(), NoVerdict>>,
-}
-
-impl PendingUnchanged {
-    fn start(path: &Path, input: &InputFile) -> Self {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let bg_path = path.to_path_buf();
-        let expected_size = input.size_bytes;
-        let expected_digest = input.sha3_256;
-        let bg_cancel = Arc::clone(&cancel);
-        if let Ok(handle) = thread::Builder::new().spawn(move || {
-            let (name, file) = open_input_file(&bg_path)?;
-            let again = hash_open_file_cancellable(&bg_path, name, file, Some(&bg_cancel))?;
-            if again.size_bytes == expected_size && again.sha3_256 == expected_digest {
-                Ok(())
-            } else {
-                Err(NoVerdict::unfinished(&bg_path, CHANGED))
-            }
-        }) {
-            Self {
-                cancel,
-                handle: Some(handle),
-                sync_result: None,
-            }
-        } else {
-            Self {
-                cancel,
-                handle: None,
-                sync_result: Some(unchanged(path, input)),
-            }
-        }
-    }
-
-    fn finish(mut self) -> Result<(), NoVerdict> {
-        if let Some(handle) = self.handle.take() {
-            handle
-                .join()
-                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-        } else {
-            self.sync_result.take().unwrap_or(Ok(()))
-        }
-    }
-}
-
-impl Drop for PendingUnchanged {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take() {
-            self.cancel.store(true, Ordering::Relaxed);
-            let _ = handle.join();
-        }
-    }
-}
-
-fn open_input_file(path: &Path) -> Result<(String, File), NoVerdict> {
-    // Opening a named pipe waits for a writer. Follow links here so /dev/stdin
-    // still works when the shell redirected a regular file.
-    let metadata = path.metadata().map_err(|error| {
-        let reason = if error.kind() == io::ErrorKind::NotFound {
-            "the file does not exist. Check its folder and its name".to_owned()
-        } else {
-            format!("cannot check the file type: {error}")
-        };
-        NoVerdict::unfinished(path, reason)
-    })?;
-    if !metadata.is_file() {
-        return Err(NoVerdict::unfinished(
-            path,
-            "expected a regular file. seizurecheck reads the video several times and cannot \
-             use a pipe or device. Save the video to a file and check that file",
-        ));
-    }
-    let name = path
-        .file_name()
-        .ok_or_else(|| NoVerdict::unfinished(path, "the path names no file"))?
-        .to_string_lossy()
-        .into_owned();
-    Ok((name, open_video(path)?))
-}
-
-fn open_video(path: &Path) -> Result<File, NoVerdict> {
-    File::open(path)
-        .map_err(|error| NoVerdict::unfinished(path, format!("cannot open the video: {error}")))
-}
-
-fn hash_open_file(path: &Path, name: String, file: File) -> Result<InputFile, NoVerdict> {
-    hash_open_file_cancellable(path, name, file, None)
-}
-
-fn hash_open_file_cancellable(
-    path: &Path,
-    name: String,
-    mut file: File,
-    cancel: Option<&AtomicBool>,
-) -> Result<InputFile, NoVerdict> {
-    let mut hasher = Sha3_256::new();
-    let mut buffer = vec![0; 1 << 20];
-    let mut size: u64 = 0;
-    loop {
-        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
-            return Err(NoVerdict::unfinished(path, "input hashing cancelled"));
-        }
-        let read = match file.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => {
-                return Err(NoVerdict::unfinished(
-                    path,
-                    format!("cannot read the video: {error}"),
-                ));
-            }
-        };
-        hasher.update(&buffer[..read]);
-        size += u64::try_from(read).expect("a read fits in 64 bits");
-    }
-    Ok(InputFile {
-        name,
-        size_bytes: size,
-        sha3_256: Sha3Digest(hasher.finalize().into()),
-    })
-}
-
-/// The input file by its name, size and SHA3-256 fingerprint.
-fn input_file(path: &Path) -> Result<InputFile, NoVerdict> {
-    let (name, file) = open_input_file(path)?;
-    hash_open_file(path, name, file)
-}
-
 /// The still frames of the failures of `entries`: the first frame of each failure and, when it
 /// lasts more than one frame, its last frame after it, both outlined where its display focus,
 /// its window, its flash area or its pattern is. Failures found in the fields follow those
@@ -2670,7 +2518,7 @@ mod tests {
 
     use seizurecheck_decode::Backdrop;
 
-    use super::{WaitingPictures, field_memory_warning, frames_shown, input_file, unchanged};
+    use super::{WaitingPictures, field_memory_warning, frames_shown};
     use crate::memory::{Fit, GIGABYTE};
 
     /// A check of a whole file on `threads`, under the rule set `id` or under every one.
@@ -3276,22 +3124,10 @@ mod tests {
     }
 
     #[test]
-    fn a_file_that_changed_since_its_fingerprint_gives_no_verdict() {
-        let path = scratch("a_file_that_changed_since_its_fingerprint").join("video");
-        std::fs::write(&path, b"first bytes").expect("written");
-        let input = input_file(&path).expect("read");
-
-        assert!(unchanged(&path, &input).is_ok());
-        std::fs::write(&path, b"other bytes").expect("written");
-        let error = unchanged(&path, &input).expect_err("the bytes changed");
-        assert!(error.to_string().contains("changed"), "{error}");
-    }
-
-    #[test]
     fn a_file_that_is_still_being_copied_is_not_refused() {
         let path = scratch("a_file_that_is_still_being_copied").join("video");
         std::fs::write(&path, b"the first half").expect("written");
-        let input = input_file(&path).expect("read");
+        let input = super::Input::read(&path, NonZeroUsize::MIN, None).expect("read");
         let refusal = || super::NoVerdict::refused(&path, "the file is damaged");
         let out_of_memory = super::NoVerdict::unfinished(&path, "not enough memory");
 
@@ -3305,34 +3141,6 @@ mod tests {
             super::confirmed(out_of_memory, &path, &input)
                 .to_string()
                 .contains("not enough memory")
-        );
-    }
-
-    #[test]
-    fn opening_a_file_removed_after_the_type_check_names_the_failed_operation() {
-        let path = scratch("removed_after_the_type_check").join("missing.mp4");
-        let reason = std::fs::File::open(&path).expect_err("no such video");
-        assert_eq!(
-            super::open_video(&path)
-                .expect_err("opening fails")
-                .to_string(),
-            format!(
-                "{}: cannot open the video: {reason}. There is no verdict.",
-                path.display()
-            )
-        );
-    }
-
-    #[test]
-    fn a_read_failure_names_the_video_and_keeps_the_system_reason() {
-        let path = scratch("a_read_failure_names_the_video").join("write-only");
-        let file = std::fs::File::create(&path).expect("create a write-only file");
-        let error = super::hash_open_file(&path, "write-only".to_owned(), file)
-            .expect_err("reading a write-only file fails");
-        assert!(
-            error
-                .to_string()
-                .starts_with(&format!("{}: cannot read the video: ", path.display()))
         );
     }
 
@@ -3383,32 +3191,8 @@ mod tests {
     }
 
     #[test]
-    fn early_pending_unchanged_and_has_all_stills_preserve_integrity_and_exact_outputs() {
-        let directory = scratch("early_pending_unchanged_and_has_all_stills");
-        let path = directory.join("sample.bin");
-        let payload: Vec<u8> = (0_usize..(2 << 20) + 77)
-            .map(|i| u8::try_from(i % 241).expect("remainder fits in u8"))
-            .collect();
-        std::fs::write(&path, &payload).expect("payload written");
-
-        let input = input_file(&path).expect("initial hash");
-        // Unchanged file succeeds via background PendingUnchanged.
-        super::PendingUnchanged::start(&path, &input)
-            .finish()
-            .expect("unchanged file verifies ok");
-
-        // Dropping an unfinished PendingUnchanged cancels and joins cleanly.
-        let cancelled = super::PendingUnchanged::start(&path, &input);
-        drop(cancelled);
-
-        // Modifying the file before PendingUnchanged runs produces the exact same error as unchanged().
-        std::fs::write(&path, b"tampered-bytes").expect("tampered");
-        let bg_err = super::PendingUnchanged::start(&path, &input)
-            .finish()
-            .expect_err("tampered file must fail verification");
-        let sync_err = unchanged(&path, &input).expect_err("sync unchanged must fail");
-        assert_eq!(bg_err.to_string(), sync_err.to_string());
-
+    fn the_pictures_know_when_they_have_every_still() {
+        let directory = scratch("the_pictures_know_when_they_have_every_still");
         // Pictures::has_all_stills returns true for empty wanted, true once all wanted frames are
         // encoded with matching timestamps, and false on missing or mismatched frames.
         let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
