@@ -1,13 +1,13 @@
 # Experiment: counts and times of video at 30 frames per second. Never merged.
-name: Frames 30 measured again
+name: Frames 30 measured per repair
 on:
   push:
-    branches: [tmp/fps30-measure2]
+    branches: [tmp/fps30-measure3]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: fps30-measure2
+  group: fps30-measure3
   cancel-in-progress: true
 jobs:
   measure:
@@ -20,16 +20,21 @@ jobs:
         what: [count, count1, time]
         rules: [ofcom, all]
         clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4, tears-of-steel-bridge-daylight.mov]
+        include:
+          - {what: same, rules: all, clip: public}
+          - {what: same, rules: ofcom, clip: public}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; rm -f bin/xwin bin/xkeep; ls -l bin
+      - run: mkdir bin; for r in $(cat zz/run); do gh run download $r -R martinfrancois/seizurecheck -p "program-*" -D dl; done; mv dl/*/* bin/; rm -f bin/xwin bin/xkeep bin/xbound bin/xnomap; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null
           gcc -shared -fPIC -o nomallopt.so zz/nomallopt.c
           M=https://raw.githubusercontent.com/martinfrancois/pse-reference-media/8f5c995de318c056ac6cce935b03034dd3fdb193/clips
-          curl -sSfLO --retry 8 --retry-all-errors $M/${{ matrix.clip }}
+          if [ ${{ matrix.what }} = same ]; then
+            for c in big-buck-bunny-fast-cuts-1080p30.mp4 lucy-spacecraft-portrait.mp4 tears-of-steel-bridge-daylight.mov car-park-portrait-25fps.mpg big-buck-bunny-meadow-1080p60.mp4 bird-720p.webm sintel-cave-dark.mkv; do curl -sSfLO --retry 8 --retry-all-errors $M/$c; done
+          else curl -sSfLO --retry 8 --retry-all-errors $M/${{ matrix.clip }}; fi
           python3 zz/run.py ${{ matrix.what }} ${{ matrix.rules }} ${{ matrix.clip }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
