@@ -15,6 +15,7 @@ use std::thread;
 
 use scenes::Clip;
 use seizurecheck_core::rule_set::{NHK_JBA_2020, RULE_SETS};
+use stripes::{Rest, Rested};
 
 /// Compares the clips `clip` gives for `seeds` on `workers` threads and prints how many each rule
 /// set fails.
@@ -114,6 +115,59 @@ fn every_way_gives_the_same_results_on_stripes_that_pulse_while_they_move() {
     check(1..31, 4, stripes::pulsing);
 }
 
+#[test]
+fn every_way_gives_the_same_results_on_stripes_that_move_again_after_a_rest() {
+    check(1..9, 4, stripes::rested);
+}
+
+/// Stripes that move back after a rest change direction, and the lower area limit applies. A second
+/// reading that started too late for the first move passed this clip.
+#[test]
+fn stripes_that_move_back_after_a_rest_fail_in_every_way() {
+    check_rested(true, Rest::Swap(60));
+}
+
+/// The same without a change of light and dark. A second reading that started too late failed frames
+/// that keep the rule too.
+#[test]
+fn stripes_that_move_back_after_a_plain_rest_fail_in_every_way() {
+    check_rested(true, Rest::Plain);
+}
+
+/// Stripes that move on the same way after a rest never change direction. A second reading that
+/// started too late took them for pulsing ones and failed this clip.
+#[test]
+fn stripes_that_move_on_after_a_rest_pass_in_every_way() {
+    check_rested(false, Rest::Plain);
+}
+
+/// Every way of analysis: each rule set alone and all six, on one thread and on several.
+fn check_rested(returns: bool, how: Rest) {
+    let clip = Rested {
+        size: (480, 45),
+        rate: 25,
+        lumas: [40, 120],
+        bar: 8,
+        slow: 2,
+        alone: 300,
+        shares: [22, 12],
+        moving: 30,
+        rest: 420,
+        how,
+        returns,
+        last: 30,
+        later: 1,
+    }
+    .clip();
+    let compared = ways::compare(&clip.frames, &clip.ranges);
+    assert_eq!(compared.differences, [""; 0], "{}", clip.name);
+    for (rule_set, fails) in RULE_SETS.iter().zip(compared.fails) {
+        if rule_set.pattern.is_some() {
+            assert_eq!(fails, returns, "{}: {}", rule_set.short_name, clip.name);
+        }
+    }
+}
+
 /// Reads `SEIZURECHECK_SEEDS`, such as `5000..15000`.
 #[test]
 #[ignore = "the random scenes on many more clips, for a change to how frames are counted"]
@@ -161,6 +215,13 @@ fn every_way_gives_the_same_results_on_many_pulsing_stripes() {
 #[ignore = "the stripes on many more clips, for a change to how patterns are measured"]
 fn every_way_gives_the_same_results_on_many_stripes() {
     check(many_seeds(), 6, stripes::random);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "the rested stripes on many more clips, for a change to where patterns are read again"]
+fn every_way_gives_the_same_results_on_many_rested_stripes() {
+    check(many_seeds(), 6, stripes::rested);
 }
 
 fn many_seeds() -> std::ops::Range<u64> {
