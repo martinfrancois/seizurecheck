@@ -778,8 +778,8 @@ pub(crate) struct SourcePresentationProof {
 /// The formats whose field timing seizurecheck reads, in words.
 const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of MPEG-2 and H.264 \
     video in an MPEG transport stream, of MPEG-2 video in an MPEG program stream, of MPEG-2, H.264, \
-    ProRes and DNxHD video in MXF, MP4 and MOV files, and of Motion JPEG, uncompressed Avid video \
-    and Canopus HQ, HQA and HQX video in AVI, MP4 and MOV files";
+    ProRes, DNxHD and Canopus HQ, HQA and HQX video in MXF, MP4 and MOV files, of Canopus HQ, HQA \
+    and HQX video in AVI, and of Motion JPEG and uncompressed Avid video in AVI, MP4 and MOV files";
 
 /// The codecs whose pictures in an AVI file the field model measures.
 const AVI_FIELD_CODECS: [codec::Id; 6] = [
@@ -791,8 +791,7 @@ const AVI_FIELD_CODECS: [codec::Id; 6] = [
     codec::Id::HQX,
 ];
 
-/// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures, but for the exception in
-/// [`is_field_codec`]. Their decoders
+/// The codecs whose pictures in an MXF, MP4 or MOV file the field model measures. Their decoders
 /// keep row 0 of the stored picture and read each picture's field order from the stream. For Motion
 /// JPEG [`Weave`] gives the order, for Avid's `AVUI` [`avid::field_stored_first`] and for Canopus HQ, HQA and
 /// HQX [`coded_fields`].
@@ -807,12 +806,6 @@ const FIELD_CODECS: [codec::Id; 9] = [
     codec::Id::HQ_HQA,
     codec::Id::HQX,
 ];
-
-/// Whether the field model measures the pictures of `codec` in a MOV or MP4 file, or in an MXF file. Why Canopus
-/// HQ, HQA and HQX are left out in MXF: `docs/adr/0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md`.
-fn is_field_codec(codec: codec::Id, mxf: bool) -> bool {
-    FIELD_CODECS.contains(&codec) && !(mxf && matches!(codec, codec::Id::HQ_HQA | codec::Id::HQX))
-}
 
 /// The clock an MXF or MP4/MOV file states for the pictures of its video, which the field model
 /// times each picture by. Why: `docs/adr/0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md`.
@@ -846,7 +839,7 @@ fn container_clock(
             found,
         )))
     };
-    if !is_field_codec(codec, !mov) {
+    if !FIELD_CODECS.contains(&codec) {
         return Some(ContainerClock::Unread(Unproved::new(
             FieldCondition::ReadFormat,
             FIELD_FORMATS,
@@ -856,7 +849,11 @@ fn container_clock(
         return timing("the stream has no time base".to_owned());
     };
     if !mov {
-        return Some(mxf_clock(facts.frame_rate, base));
+        // FFmpeg works out an average only where it reads more than one packet to open the file, so ProRes and
+        // Canopus have none. Why:
+        // `docs/adr/0628-the-descriptor-of-an-mxf-track-states-its-frame-rate-where-ffmpeg-gives-none.md`.
+        let stated = || facts.described.and_then(|described| described.rate);
+        return Some(mxf_clock(facts.frame_rate.or_else(stated), base));
     }
     match durations {
         // The file is refused when it opens.
@@ -894,14 +891,16 @@ fn same_ratio(one: Rational, other: Rational) -> bool {
         == u64::from(other.numerator) * u64::from(one.denominator)
 }
 
-/// The clock of an MXF track whose frame rate and time base FFmpeg gives: one picture per edit
+/// The clock of an MXF track with this frame rate and FFmpeg's time base: one picture per edit
 /// unit, or why not. FFmpeg's time base is the inverse of the edit rate, and it reads a
 /// field-wrapped track as two pictures per edit unit.
 fn mxf_clock(frame_rate: Option<Rational>, base: Rational) -> ContainerClock {
     let timing =
         |found: String| ContainerClock::Unread(Unproved::new(FieldCondition::ExactTiming, found));
     let Some(rate) = frame_rate else {
-        return timing("the MXF track states no frame rate".to_owned());
+        return timing(
+            "the header of the MXF file gives no single, final frame rate for its video".to_owned(),
+        );
     };
     // One picture per edit unit: the rate times the time base is one.
     if same_ratio(
@@ -5612,15 +5611,6 @@ mod tests {
     }
 
     #[test]
-    fn canopus_fields_are_measured_in_mov_and_mp4_and_not_in_mxf() {
-        for codec in [codec::Id::HQ_HQA, codec::Id::HQX] {
-            assert!(is_field_codec(codec, false), "{codec:?}");
-            assert!(!is_field_codec(codec, true), "{codec:?}");
-        }
-        assert!(is_field_codec(codec::Id::PRORES, true));
-    }
-
-    #[test]
     fn an_mxf_track_is_timed_by_its_edit_units_only_with_one_picture_in_each() {
         let rate = |numerator, denominator| Rational {
             numerator,
@@ -5635,7 +5625,10 @@ mod tests {
             ContainerClock::Mxf
         );
         for (frame_rate, found) in [
-            (None, "the MXF track states no frame rate"),
+            (
+                None,
+                "the header of the MXF file gives no single, final frame rate for its video",
+            ),
             (
                 Some(rate(50, 1)),
                 "the MXF track has 50/1 pictures a second and edit units of 1/25 s, not one \

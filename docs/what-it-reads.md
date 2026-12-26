@@ -107,7 +107,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | HEVC | MP4, Matroska, ASF, bare |
 | AV1 | MP4 and AVIF, IVF, bare `.obu` |
 | VP8, VP9 | WebM |
-| ProRes, 4444 with alpha included | MOV |
+| ProRes, 4444 with alpha included | MOV, without alpha in MXF too |
 | DNxHD, DNxHR, both without 4:4:4 chroma | MOV, MXF, DNxHD in OP-Atom included |
 | DV, DVCPRO50, DVCPRO HD | AVI, MOV, raw DV |
 | MPEG-2 | MPEG-TS, MPEG-PS, MXF, MP4 and MOV, Matroska, ASF, bare |
@@ -118,7 +118,7 @@ hold one picture count here, since the decoder reads them; the command gives the
 | FFV1 | Matroska, AVI |
 | Uncompressed | AVI, NUT |
 | Uncompressed Avid video, `AVRn` and `AVUI` | AVI, `AVUI` in MOV too |
-| Canopus HQ | AVI, MOV |
+| Canopus HQ | AVI, MOV, MXF |
 | Apple Intermediate Codec | MOV |
 | SpeedHQ, MagicYUV | AVI |
 | Theora | Ogg |

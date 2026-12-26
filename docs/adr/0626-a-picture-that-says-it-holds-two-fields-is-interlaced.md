@@ -8,6 +8,9 @@ informed: [martinfrancois, Future maintainers and coding agents working on this 
 
 # A picture that says it holds two fields is interlaced
 
+Narrowed by [ADR 0628](0628-the-descriptor-of-an-mxf-track-states-its-frame-rate-where-ffmpeg-gives-none.md): the field
+model measures Canopus HQ, HQA and HQX in MXF too.
+
 ## Context and Problem Statement
 
 A picture in Apple Intermediate Codec, SpeedHQ, MagicYUV, Canopus HQ, HQA or HQX says itself whether it holds two

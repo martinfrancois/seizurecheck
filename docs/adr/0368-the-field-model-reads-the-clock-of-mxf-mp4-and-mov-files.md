@@ -24,6 +24,9 @@ Narrowed by [ADR 0624](0624-the-fields-of-uncompressed-avid-video-are-measured-i
 files with uncompressed Avid video.
 Narrowed by [ADR 0626](0626-a-picture-that-says-it-holds-two-fields-is-interlaced.md): so are MP4 and MOV files with
 Canopus HQ, HQA and HQX video, in the order its pictures state.
+Narrowed by [ADR 0628](0628-the-descriptor-of-an-mxf-track-states-its-frame-rate-where-ffmpeg-gives-none.md): where FFmpeg
+gives no average frame rate for an MXF track, the rate is the one its picture descriptor states, and MXF files with
+Canopus HQ, HQA and HQX video are measured too.
 
 ## Context and Problem Statement
 
