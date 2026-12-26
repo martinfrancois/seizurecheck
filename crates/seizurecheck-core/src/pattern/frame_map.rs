@@ -646,9 +646,9 @@ fn tiles_in(words: &[u64], count: usize) -> impl Iterator<Item = usize> {
         .iter()
         .enumerate()
         .flat_map(|(index, &word)| {
-            (0..64)
-                .filter(move |bit| word >> bit & 1 != 0)
-                .map(move |bit| index * 64 + bit)
+            std::iter::successors(Some(word), |&word| Some(word & word.wrapping_sub(1)))
+                .take_while(|&word| word != 0)
+                .map(move |word| index * 64 + word.trailing_zeros() as usize)
         })
         .take_while(move |&tile| tile < count)
 }
@@ -1683,7 +1683,7 @@ impl TilesInDoubt {
         let height = planes[0].len() / width;
         let fine_unit = PERIOD_UNITS / u64::from(CHAIN_PERIOD_UNITS);
         let min_period = compact_min_period(rule.finest);
-        for tile in marked(which) {
+        for tile in tiles_in(which, tiles.count()) {
             let test = &mut self.tests[tile];
             *test = TileTests::default();
             eval_compact_tile(
@@ -1701,6 +1701,18 @@ impl TilesInDoubt {
                 false,
             );
         }
+    }
+
+    /// The tested tiles that hold pixels in the band, as bits in `words` words, and how many
+    /// such pixels they hold.
+    pub(super) fn fine(&self, words: usize) -> (Vec<u64>, u64) {
+        let mut tiles = vec![0; words];
+        let mut pixels = 0;
+        for (tile, test) in self.tests.iter().enumerate() {
+            tiles[tile / 64] |= u64::from(test.fine != 0) << (tile % 64);
+            pixels += test.fine;
+        }
+        (tiles, pixels)
     }
 
     /// The pixels in the band that the tile tests drop in the tiles marked in `which`, and in
@@ -1727,7 +1739,7 @@ impl TilesInDoubt {
         stay.clear();
         stay.resize(which.len(), 0);
         let mut dropped = 0;
-        for tile in marked(which) {
+        for tile in tiles_in(which, tiles.count()) {
             let fine = self.tests[tile].fine;
             if fine == 0 {
                 continue;
@@ -1740,15 +1752,6 @@ impl TilesInDoubt {
         }
         dropped
     }
-}
-
-/// The places of the bits set in `mask`.
-fn marked(mask: &[u64]) -> impl Iterator<Item = usize> + '_ {
-    mask.iter().enumerate().flat_map(|(index, &word)| {
-        std::iter::successors(Some(word), |&word| Some(word & word.wrapping_sub(1)))
-            .take_while(|&word| word != 0)
-            .map(move |word| index * 64 + word.trailing_zeros() as usize)
-    })
 }
 
 /// Returns `true` iff `tile_index` has at least one strong fine pixel and satisfies `coherent`

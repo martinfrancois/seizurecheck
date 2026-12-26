@@ -2669,12 +2669,12 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `strong_line_ub` O(1) zero-load ALU and keep `#3B` strictly pre-probe
     at `<= 600` candidate lines.
 
-* **Another quarter of the lines before the last one, and all lines at once on the word of the
+* **Another quarter of the lines before the last one, and all lines at once where the half has many
   candidates.**
   * *Counted, not built:* On ten passages of a feature film (15,174 frames, all six rule sets, 631
     core-seconds of stripe search) half of the lines wasn't enough in 5,292 of 26,097 searches. (a)
     A tighter bound after another quarter of the lines settles 1,886 of these. (b) Whether to read
-    all lines at once was decided by the candidates of the half, before they are probed.
+    all lines at once was decided by the number of candidates in the half, before they are probed.
   * *Outcome:* (a) saves at most 13.2 core-seconds (2.1%), before the cost of a third pass. (b) saves
     at most 5.6 (0.9%): the best threshold catches 37% of the searches that need all lines, and 544
     that don't.
@@ -2682,23 +2682,6 @@ future work does not repeat dead ends unless the listed assumptions change.
     have many candidates whether they hold patterns or not.
   * *Revisit criteria:* Only with a sign that tells the two kinds of frame apart before the half is
     probed.
-
-* **Keeping the places of the long chains from the search for the marking of the stripes.**
-  * *Counted, not built:* The search finds a chain with enough pairs, and the marking then looks for
-    it again. On three cuts of a feature film (two of them busy) the marking of these chains took
-    19.4 core-seconds:
-
-    | What the marking looked at | Core-seconds |
-    | --- | ---: |
-    | Lines whose long chains the search had found | 2.2 |
-    | Lines that the search never read, because it stops once the area is over the limit | 5.1 |
-    | Very full frames, where long and short chains are marked in one pass | 10.4 |
-    | Everything else | 1.7 |
-
-  * *Outcome:* At most 2.2 core-seconds could be saved, about 0.5% of the search, before the cost of
-    writing the places down.
-  * *Root cause:* The marking costs most where the search stopped early or never ran.
-  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
 
 * **Reordering `'bucket_probe_q` / `'bucket_all4` away from descending-edge-count-first.**
   * *Tried:* Replaced descending-edge-count buckets with 4 spatial-order buckets, cheap-first order,
@@ -2729,6 +2712,22 @@ future work does not repeat dead ends unless the listed assumptions change.
 
 #### Compaction and detailed frame-map construction
 
+* **Keeping the places of the strong chains from the search for the drawing of the planes.**
+  * *Counted, not built:* The search finds a chain with enough pairs, a strong one, and the drawing
+    then looks for it again. On three cuts of a feature film (two of them busy, 196 core-seconds of
+    search) drawing the strong chains took 19.4 core-seconds:
+
+    | What was drawn | Core-seconds |
+    | --- | ---: |
+    | Lines whose strong chains the search had found | 2.2 |
+    | Lines that the search never read, because it stops once the area is over the limit | 5.1 |
+    | Very full frames, where strong and weak chains are drawn in one pass | 10.4 |
+    | Everything else | 1.7 |
+
+  * *Outcome:* At most 2.2 core-seconds (1%) could be saved, before the cost of keeping the places.
+  * *Root cause:* Drawing costs most where the search stopped early or never ran.
+  * *Revisit criteria:* If the search ever reads all lines of the frames that are over the limit.
+
 * **Splitting `single_pass_all` / `direct_all` DR/DL into 2-pass `StrongOnly` -> `WeakMasked`,
   4-stage sequential tile-scanning cascades, `exceeds(2 * sampled_lb)` handoff, `count_tile_fine_pixels`,
   and `rm_q_covers_crit_for_clone`.**
@@ -2747,8 +2746,10 @@ future work does not repeat dead ends unless the listed assumptions change.
     intersect ~70% of diagonals; splitting pays two edge passes, turns write-only weak fills into
     read-modify-write loops (`if target[p] < 32768`), and re-enables Stage-1 diagonal backfill.
   * *Revisit criteria:* Keep 1-pass `AllWithFineMask` fused across all 4 directions when
-    `single_pass_all == true`, keep `prune_weak_if_not_exceeds` strictly to O(1) `!exceeds(upper_fine)`,
-    and keep `probe_and_write_compact_chains_q <= 3 KiB`.
+    `single_pass_all == true`, and keep `probe_and_write_compact_chains_q <= 3 KiB`. The test of each
+    tile is back since #1086, outside of these frames and for another question. It asked whether all
+    stripes together stay within the limit, and they almost never do here. Now it asks which tiles
+    stay without the weak chains, and the others need none.
 
 * **Dirty-span/dirty-tile scatter-clearing, per-sample `cur_col / tile_side` tracking, and `w_len = 1`
   Boyer-Moore probing in `Chains::detailed`.**
