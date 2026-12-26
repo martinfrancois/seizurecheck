@@ -2065,6 +2065,42 @@ With all six rule sets, the warning's area ended batches only where 9 frames don
 count, as at 30 frames per second. It no longer does. In this passage, at 25 frames per second, it never did.
 What takes longer there is [issue 1030](https://github.com/martinfrancois/seizurecheck/issues/1030).
 
+### Video at 30 frames per second
+
+Frames are analysed in groups, and until now only while the counting window of one second had at most 26
+frames. At 30 frames per second it has 31, so from the second second of a video on each frame was analysed
+alone. That was so at the pinned baseline 6643b6bf too, but since then the analysis of a frame alone had
+become slower ([issue 1019](https://github.com/martinfrancois/seizurecheck/issues/1019)).
+
+Instructions of the Ofcom rule set for the first 3 seconds of two clips of the
+[public reference media](https://github.com/martinfrancois/pse-reference-media), one thread, counted with
+Callgrind on 2026-12-26, in millions:
+
+| | `big-buck-bunny-fast-cuts-1080p30.mp4`, 6643b6bf | Before this change | `lucy-spacecraft-portrait.mp4`, 6643b6bf | Before this change |
+| --- | ---: | ---: | ---: | ---: |
+| All | 75,673 | 83,873 | 70,892 | 81,204 |
+| The map of the flashes, `BandRuns::take_each` and `take_word` | 0 | 4,214 | 0 | 4,700 |
+| Changes added up by cells for flashes that move, `Analyzer::track_whole_frame` | 0 | 2,359 | 0 | 2,521 |
+| Last place of a failure, `Counter::settle_the_last_place` | 0 | 391 | 0 | 858 |
+
+"Before this change" is c6f00089. The three parts are features that came after the baseline. Leaving out
+the map and the last place takes away 4,220 and 521 million on the first clip and 4,720 and 1,280 on the
+second, so together with the cells they are about 85% of the added work.
+
+What changed:
+
+- Groups count windows of up to 48 frames in the bit slices that exist
+  ([ADR 0680](adr/0680-groups-of-frames-count-windows-of-up-to-48-frames-in-bit-slices.md)). The width of
+  the picture must be a multiple of 64.
+- The changes of a cell are counted 8 pixels at a time, read as one word. The compiler compared the pixels
+  one by one before, also where nothing changed.
+
+TODO-TABLE
+
+What stays: on a picture whose width is no multiple of 64, and with `--threads 1`, frames are still analysed
+alone. There the map of the flashes is the largest part of the difference
+([issue 1075](https://github.com/martinfrancois/seizurecheck/issues/1075)).
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure
@@ -2377,6 +2413,16 @@ future work does not repeat dead ends unless the listed assumptions change.
     live-action pixels rarely share adjacent state; struct bloat hurt cache traffic.
   * *Revisit criteria:* Largely superseded by 64-pixel bit-sliced `BitSlicedBand`; never add extra
     live GPRs or multi-KiB inline optional arrays to per-band frame outputs.
+
+* **Adding up the changes of a cell column by column in `flash::moving_count`.**
+  * *Tried:* Added 8 rows of `Option<Direction>` into one count per column, then summed each cell, in the
+    hope that the compiler works on 16 pixels at a time.
+  * *Measured outcome:* `+1.7%` to `+3.3%` processor time at 30 fps on 4 threads
+    (`1,725M -> 2,360M` instructions for the cells in the first 3 s of the fast cuts clip, Ofcom).
+  * *Root cause:* The compiler does not vectorise a comparison of `Option<Direction>` values. It took 8.7
+    instructions per pixel even where nothing changed.
+  * *Revisit criteria:* None. Mapping 8 values to the bytes they are stored as gives one load, and the
+    count takes 0.8 to 2.6 instructions per pixel.
 
 * **Deferring `over_snapshot` (`lazy_over_bpos = true`) for already-exceeding Ofcom/NHK counters.**
   * *Tried:* Skipped L2-hot Phase 1 `over_snapshot_tile` and deferred snapshots to Phase 2 even when
@@ -3003,6 +3049,16 @@ future work does not repeat dead ends unless the listed assumptions change.
     total) while also improving wall time (`21m21s -> 21m01s`).
   * *Revisit criteria:* Re-evaluate only if switching away from glibc on Linux or if a future
     unpooled hot loop allocates `>= 1 MiB` buffers per frame.
+
+* **Resting pattern workers that keep their large buffers for 128 frames.**
+  * *Tried:* `trim_cold` frees the buffers of a worker each time the queue is empty. Each worker kept them
+    until 128 frames were handed in, or until the last frame.
+  * *Measured outcome:* Alone `-3.1%` processor time and `597k -> 347k` page faults (fast cuts clip, 1080p,
+    30 fps, Ofcom, 4 threads). Together with groups at 30 fps nothing: `72.3%` against `71.8%` of the time
+    before, with `325k` and `326k` page faults. No difference with all six rule sets, on two other clips
+    or on two excerpts of *Dominion*.
+  * *Root cause:* The queue ran empty that often only while frames were analysed one by one.
+  * *Revisit criteria:* When `trim_cold` shows up in kernel time on a video that is analysed in groups.
 
 ### Compiler, target codegen and SIMD dispatch
 

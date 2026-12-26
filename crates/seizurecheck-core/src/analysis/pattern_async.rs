@@ -940,19 +940,6 @@ struct WorkerScratch {
     bands: Bands,
     prescan: PreScanScratch,
     skip_scratch: GroupSkipMasks,
-    /// The newest frame handed in when the large buffers were last freed.
-    trimmed_at: u32,
-}
-
-impl WorkerScratch {
-    fn new(width: usize) -> Self {
-        Self {
-            bands: Bands::new(width),
-            prescan: PreScanScratch::default(),
-            skip_scratch: empty_skip_masks(),
-            trimmed_at: 0,
-        }
-    }
 }
 
 /// How far the scans that serve two rule sets at once got in reading fewer lines. The verdicts
@@ -980,50 +967,6 @@ struct Work {
     idle: Vec<WorkerScratch>,
     burst_idle: Vec<WorkerScratch>,
     burst_created: usize,
-    /// The newest frame handed in.
-    newest: u32,
-    /// Whether more frames can come, so that a resting worker may keep its large buffers.
-    more_to_come: bool,
-}
-
-/// For how many frames a resting worker keeps the large buffers that only some frames need. The
-/// queue is often empty for a moment. Where each frame needs the buffers, freeing them then would
-/// ask the system for the same pages again with the next frame.
-const FRAMES_KEPT_WARM: u32 = 128;
-
-impl Work {
-    /// Notes that the frames up to `newest` were handed in.
-    fn hand_in(&mut self, newest: u32) {
-        self.newest = self.newest.max(newest);
-        self.more_to_come = true;
-    }
-
-    /// Takes a worker back once the queue is empty.
-    fn rest(&mut self, scratch: WorkerScratch) {
-        self.idle.push(scratch);
-        self.trim_resting();
-    }
-
-    /// Takes a burst worker back once the queue is empty.
-    fn rest_burst(&mut self, scratch: WorkerScratch) {
-        if self.burst_idle.len() < MAX_BURST_IDLE {
-            self.burst_idle.push(scratch);
-        } else {
-            self.burst_created = self.burst_created.saturating_sub(1);
-        }
-        self.trim_resting();
-    }
-
-    /// Frees the large buffers of every resting worker that has kept them long enough, also of
-    /// those that no later frame wakes.
-    fn trim_resting(&mut self) {
-        for scratch in self.idle.iter_mut().chain(&mut self.burst_idle) {
-            if !self.more_to_come || self.newest - scratch.trimmed_at >= FRAMES_KEPT_WARM {
-                scratch.prescan.trim_cold();
-                scratch.trimmed_at = self.newest;
-            }
-        }
-    }
 }
 
 struct SharedState {
@@ -1049,7 +992,6 @@ impl SharedState {
             .work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        work.hand_in(job.number);
         work.jobs.push_back(job);
         if let Some(scratch) = work.idle.pop() {
             return (Some(scratch), false);
@@ -1063,7 +1005,11 @@ impl SharedState {
                 Some(sc)
             } else if work.burst_created < self.max_burst {
                 work.burst_created += 1;
-                Some(WorkerScratch::new(self.width))
+                Some(WorkerScratch {
+                    bands: Bands::new(self.width),
+                    prescan: PreScanScratch::default(),
+                    skip_scratch: empty_skip_masks(),
+                })
             } else {
                 None
             };
@@ -1084,10 +1030,7 @@ impl SharedState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let added = jobs.len();
-        for job in jobs {
-            work.hand_in(job.number);
-            work.jobs.push_back(job);
-        }
+        work.jobs.extend(jobs);
         let mut normal = Vec::new();
         while normal.len() < added {
             if let Some(sc) = work.idle.pop() {
@@ -1108,7 +1051,11 @@ impl SharedState {
                     Some(sc)
                 } else if work.burst_created < self.max_burst {
                     work.burst_created += 1;
-                    Some(WorkerScratch::new(self.width))
+                    Some(WorkerScratch {
+                        bands: Bands::new(self.width),
+                        prescan: PreScanScratch::default(),
+                        skip_scratch: empty_skip_masks(),
+                    })
                 } else {
                     None
                 };
@@ -1195,12 +1142,14 @@ impl AsyncPatternBounds {
                 work: Mutex::new(Work {
                     jobs: VecDeque::with_capacity(max_in_flight),
                     idle: (0..max_concurrent)
-                        .map(|_| WorkerScratch::new(width))
+                        .map(|_| WorkerScratch {
+                            bands: Bands::new(width),
+                            prescan: PreScanScratch::default(),
+                            skip_scratch: empty_skip_masks(),
+                        })
                         .collect(),
                     burst_idle: Vec::with_capacity(flush_max_burst),
                     burst_created: 0,
-                    newest: 0,
-                    more_to_come: true,
                 }),
                 cancel: AtomicBool::new(false),
                 detailed: AtomicBool::new(false),
@@ -1211,7 +1160,11 @@ impl AsyncPatternBounds {
                 tx: done_tx,
             }),
             rx: done_rx,
-            caller_scratch: WorkerScratch::new(width),
+            caller_scratch: WorkerScratch {
+                bands: Bands::new(width),
+                prescan: PreScanScratch::default(),
+                skip_scratch: empty_skip_masks(),
+            },
             max_in_flight,
             in_flight: 0,
             next_apply: 1,
@@ -1344,18 +1297,6 @@ impl AsyncPatternBounds {
         }
     }
 
-    /// Frees the large buffers of the resting workers, and of the others once they rest, until
-    /// another frame comes.
-    pub(super) fn free_large_buffers(&self) {
-        let mut work = self
-            .shared
-            .work
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        work.more_to_come = false;
-        work.trim_resting();
-    }
-
     #[cfg(test)]
     pub(super) fn wait_workers_idle(&self) {
         loop {
@@ -1424,7 +1365,11 @@ impl AsyncPatternBounds {
                         scratches.push(sc);
                     } else if work.burst_created < burst_cap {
                         work.burst_created += 1;
-                        scratches.push(WorkerScratch::new(self.shared.width));
+                        scratches.push(WorkerScratch {
+                            bands: Bands::new(self.shared.width),
+                            prescan: PreScanScratch::default(),
+                            skip_scratch: empty_skip_masks(),
+                        });
                     } else {
                         break;
                     }
@@ -1468,7 +1413,8 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            work.rest(scratch);
+            scratch.prescan.trim_cold();
+            work.idle.push(scratch);
             return;
         };
         job
@@ -1480,7 +1426,8 @@ fn drain_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch: Work
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            work.rest(scratch);
+            scratch.prescan.trim_cold();
+            work.idle.push(scratch);
             return;
         }
         true
@@ -1504,7 +1451,12 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(job) = work.jobs.pop_front() else {
-            work.rest_burst(scratch);
+            scratch.prescan.trim_cold();
+            if work.burst_idle.len() < MAX_BURST_IDLE {
+                work.burst_idle.push(scratch);
+            } else {
+                work.burst_created = work.burst_created.saturating_sub(1);
+            }
             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
             return;
         };
@@ -1517,7 +1469,12 @@ fn drain_burst_worker(shared: &Arc<SharedState>, bands: &Arc<Bands>, mut scratch
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if work.jobs.is_empty() {
-            work.rest_burst(scratch);
+            scratch.prescan.trim_cold();
+            if work.burst_idle.len() < MAX_BURST_IDLE {
+                work.burst_idle.push(scratch);
+            } else {
+                work.burst_created = work.burst_created.saturating_sub(1);
+            }
             shared.burst_active.fetch_sub(1, Ordering::Relaxed);
             return;
         }
@@ -1540,7 +1497,6 @@ fn pre_scan_job(shared: &SharedState, job: PreScanJob, scratch: &mut WorkerScrat
         bands: local_bands,
         prescan: scratch,
         skip_scratch,
-        trimmed_at: _,
     } = scratch;
     let stage_count = job.snapshots.len();
     let mut prescanned: Vec<Option<PreScanned>> = (0..stage_count).map(|_| None).collect();
@@ -1734,9 +1690,11 @@ mod tests {
     use crate::frame::TimeBase;
     use std::sync::Arc;
 
-    /// A frame of 16 by 16 pixels without a pattern stage.
-    fn job(number: u32) -> PreScanJob {
-        PreScanJob {
+    #[test]
+    fn a_replacement_worker_reuses_the_returned_scratch() {
+        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
+        let shared = &pool.shared;
+        let job = |number| PreScanJob {
             number,
             timestamp: Timestamp {
                 pts: i64::from(number),
@@ -1751,71 +1709,7 @@ mod tests {
             needs_empty_proof: false,
             allow_sampled: false,
             prefer_direct_compact: false,
-        }
-    }
-
-    /// Workers that hold a large buffer each, for the frames `numbers`.
-    fn with_large_buffers(
-        pool: &AsyncPatternBounds,
-        numbers: core::ops::RangeInclusive<u32>,
-    ) -> Vec<super::WorkerScratch> {
-        numbers
-            .map(|number| {
-                let mut worker = pool.shared.enqueue(job(number)).0.expect("a free worker");
-                worker.prescan.dot_rows = vec![1; 100_000];
-                worker
-            })
-            .collect()
-    }
-
-    /// How many resting workers hold a large buffer.
-    fn large_buffers(pool: &AsyncPatternBounds) -> usize {
-        let work = pool.shared.work.lock().expect("no worker panicked");
-        let large = |worker: &&super::WorkerScratch| worker.prescan.dot_rows.capacity() > 65_536;
-        work.idle
-            .iter()
-            .chain(&work.burst_idle)
-            .filter(large)
-            .count()
-    }
-
-    #[test]
-    fn resting_workers_keep_their_large_buffers_for_some_frames() {
-        let pool = AsyncPatternBounds::new(3, 16, Arc::new(Bands::new(16)));
-        for worker in with_large_buffers(&pool, 1..=3) {
-            drain_worker(&pool.shared, &pool.bands, worker);
-        }
-        assert_eq!(large_buffers(&pool), 3);
-        // One worker takes every later frame. The two that no frame wakes free theirs as well.
-        for (number, kept) in [(2, 3), (127, 3), (128, 0)] {
-            let worker = pool.shared.enqueue(job(number)).0.expect("a free worker");
-            drain_worker(&pool.shared, &pool.bands, worker);
-            assert_eq!(large_buffers(&pool), kept, "frame {number}");
-        }
-    }
-
-    #[test]
-    fn no_worker_keeps_a_large_buffer_after_the_last_frame() {
-        let pool = AsyncPatternBounds::new(3, 16, Arc::new(Bands::new(16)));
-        let mut workers = with_large_buffers(&pool, 1..=3).into_iter();
-        let mut end_one = || {
-            let worker = workers.next().expect("a worker");
-            drain_worker(&pool.shared, &pool.bands, worker);
         };
-        end_one();
-        end_one();
-        assert_eq!(large_buffers(&pool), 2);
-        pool.free_large_buffers();
-        assert_eq!(large_buffers(&pool), 0);
-        // The third one comes to rest later.
-        end_one();
-        assert_eq!(large_buffers(&pool), 0);
-    }
-
-    #[test]
-    fn a_replacement_worker_reuses_the_returned_scratch() {
-        let pool = AsyncPatternBounds::new(2, 16, Arc::new(Bands::new(16)));
-        let shared = &pool.shared;
         // Hold both workers before either runs. The third job must wait.
         let mut first = shared.enqueue(job(1)).0.unwrap();
         let second = shared.enqueue(job(2)).0.unwrap();
