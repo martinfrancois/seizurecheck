@@ -15,11 +15,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {issue: apart1, what: program, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
-          - {issue: apart1, what: apart, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
-          - {issue: apart1, what: core-lib, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
-          - {issue: apart1, what: agreement, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
-          - {issue: apart1, what: lint, ref: 0a25b2a5a2465d9f9a35d6129a0878549dea378b}
+          - {issue: notes, what: texts, ref: 166b602a863f31f3b8da3405f7ddfd0c8dcfca32}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}

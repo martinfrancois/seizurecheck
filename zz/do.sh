@@ -7,6 +7,7 @@ C=crates/seizurecheck-core/src/flash/counting.rs; I=crates/seizurecheck-core/src
 mut() { cp "$1" /tmp/o; sed -i "$2" "$1"; if cmp -s "$1" /tmp/o; then echo "RES fault changed nothing"; exit 1; fi; $T --lib --no-run || { echo "RES fault does not compile"; exit 1; }; $T --lib -- flash::tier flash::counting::iso > /tmp/m.txt 2>&1; r=$?; grep -E '^test .*FAILED|^test result' /tmp/m.txt; echo "RES fault $W: tests exit $r"; [ $r != 0 ] || exit 1; }
 W=$1; case $W in
  lint) lint;;
+ texts) cargo xtask check-wording; res wording $?;;
  lint-map) lint; $T --lib -- flash::map; res map $?;;
  lib) $T --lib -- flash::; res lib $?;;
  apart) $T --lib -- bands pattern_async; res apart $?;;
