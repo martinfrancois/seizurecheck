@@ -2134,6 +2134,60 @@ mod tests {
         }
     }
 
+    /// Every pixel that is past the limit needs its run after a pause for that, so none starts a
+    /// run that counts without it. The block has one state, or a pixel that never changes.
+    #[test]
+    fn a_tier_over_the_limit_only_with_the_run_after_a_pause_starts_no_run_without_it() {
+        const WIDTH: usize = 128;
+        const PIXELS: usize = WIDTH * 16;
+        const LAST: FrameNumber = 46;
+        let limit = StrengthLimit {
+            change_cd_m2: 40,
+            comparison: Comparison::MoreThan,
+            bright_state_share: None,
+        };
+        let bands = Bands::new(WIDTH);
+        for (packed, mixed) in [(true, false), (true, true), (false, false), (false, true)] {
+            let mut counter = Counter::new(128, PIXELS, &[6, 10], None);
+            if packed {
+                counter = counter.compact(&[6, 10], false);
+            }
+            let mut strengths = RunStrengths::new(PIXELS, limit);
+            for now in 1..=LAST {
+                // One run, a pause longer than the window, and seven runs.
+                let turn = match now {
+                    1 => Some(Direction::Rising),
+                    40.. if now % 2 == 0 => Some(Direction::Rising),
+                    40.. => Some(Direction::Falling),
+                    _ => None,
+                };
+                let transitions: Vec<_> = (0..PIXELS)
+                    .map(|pixel| turn.filter(|_| !mixed || pixel % 64 != 9))
+                    .collect();
+                let from = now.saturating_sub(24).max(1);
+                counter.record(&transitions, None, now, from, None, &bands);
+                strengths.record(
+                    &transitions,
+                    None,
+                    &vec![0; PIXELS],
+                    &vec![50 * 65_536; PIXELS],
+                    &counter,
+                    now,
+                    &bands,
+                );
+            }
+            assert_eq!(counter.is_packed(), packed);
+            let (area, fast, flashing) = counter
+                .tier_frame(6, 10, LAST - 24, LAST, &strengths.strong, &bands)
+                .expect("a width of whole blocks");
+            let changing = PIXELS - if mixed { PIXELS / 64 } else { 0 };
+            assert_eq!([area.pixels, fast.pixels], [changing as u64, 0]);
+            assert_eq!(area.under[1], 0, "{packed}, {mixed}");
+            assert!(flashing.run_started, "{packed}, {mixed}");
+            assert!(!flashing.run_started_without_pauses, "{packed}, {mixed}");
+        }
+    }
+
     #[test]
     fn strength_history_keeps_origins_and_pauses_across_partial_bands() {
         // Five pixel roles do not repeat at the 112-pixel band boundary. The third block of 64

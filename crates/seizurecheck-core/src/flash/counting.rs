@@ -882,7 +882,8 @@ fn packed_tier_runs(slot: HeadSlot, from: FrameNumber, places: [u32; 2]) -> [boo
     let starts = hist & STARTS;
     let active_runs = (starts << (31 - (head_frame - from).min(31))).count_ones();
     let [entry, fast] = places.map(|place| active_runs > place);
-    // The run after the pause is the oldest one, so it counts only at the last place.
+    // The run after a pause is the oldest one. Leaving it out matters only to a place that it alone
+    // goes past.
     let oldest_place = if hist & PAUSE != 0 && entry {
         starts.count_ones() - 1
     } else {
@@ -894,8 +895,9 @@ fn packed_tier_runs(slot: HeadSlot, from: FrameNumber, places: [u32; 2]) -> [boo
 
 /// What [`Counter::tier_frame`] finds in one block of 64 pixels.
 struct TierBlock {
-    /// The pixels past the first place, past the second, and those past the first with a strong
-    /// run. Beside each the ones that stay without a run after a pause.
+    /// The pixels whose runs go past the first place of the ring, those whose runs go past the
+    /// second, and those past the first with a strong run. Beside each the ones that stay without
+    /// a run after a pause.
     marks: [[u64; 2]; 3],
     /// Whether a run of a pixel past the first place starts now, and whether one does so when no
     /// run after a pause counts.
@@ -904,8 +906,8 @@ struct TierBlock {
 }
 
 impl TierBlock {
-    /// `runs` answers for one place of the block as [`packed_tier_runs`] does. The first answers
-    /// for all pixels of a `uniform` block.
+    /// `runs` answers for one pixel of the block as [`packed_tier_runs`] does. The first pixel
+    /// answers for all of a `uniform` block.
     #[inline]
     fn of(
         heads: &[HeadSlot; RING_BLOCK],
@@ -915,8 +917,8 @@ impl TierBlock {
         strengths: &[super::tier::StrengthSlot],
         runs: impl Fn(usize) -> [bool; 4],
     ) -> Self {
-        let starts = |place: usize, [entry, without, ..]: [bool; 4]| {
-            let head = heads[place].head;
+        let starts = |pixel: usize, [entry, without, ..]: [bool; 4]| {
+            let head = heads[pixel].head;
             let started = entry & (head.frame() == now);
             (started, started & without & !head.started_after_a_pause())
         };
@@ -927,12 +929,12 @@ impl TierBlock {
         } else {
             let mut flags = [[0_u8; RING_BLOCK]; 4];
             let mut any = (false, false);
-            for place in 0..RING_BLOCK {
-                let found = runs(place);
+            for pixel in 0..RING_BLOCK {
+                let found = runs(pixel);
                 for (flags, holds) in flags.iter_mut().zip(found) {
-                    flags[place] = u8::from(holds);
+                    flags[pixel] = u8::from(holds);
                 }
-                let (started, without) = starts(place, found);
+                let (started, without) = starts(pixel, found);
                 any = (any.0 | started, any.1 | without);
             }
             let packed = flags.map(|flags| super::detection::pack_flags_64(&flags, RING_BLOCK));
@@ -942,9 +944,9 @@ impl TierBlock {
         let mut strong = [0; 2];
         if entry != 0 {
             let mut flags = [[0_u8; RING_BLOCK]; 2];
-            for (place, slot) in strengths.iter().enumerate() {
-                flags[0][place] = u8::from(slot.strong_frame() >= from);
-                flags[1][place] = u8::from(!slot.after_pause());
+            for (pixel, slot) in strengths.iter().enumerate() {
+                flags[0][pixel] = u8::from(slot.strong_frame() >= from);
+                flags[1][pixel] = u8::from(!slot.after_pause());
             }
             let [dated, unpaused] =
                 flags.map(|flags| super::detection::pack_flags_64(&flags, RING_BLOCK));

@@ -375,18 +375,12 @@ mod tests {
     const FRAMES: FrameNumber = 60;
     const WINDOW: FrameNumber = 25;
 
-    /// One start of one pixel.
-    fn start(plain: &mut Plain, pixel: usize, first: FrameNumber, date: FrameNumber, paused: bool) {
-        plain.mark(pixel, first, date, 1);
-        plain.counts[pixel] += 1;
-        if paused {
-            plain.pause[pixel] = date;
-        }
-    }
+    /// A start of a pixel: its date, the pixel, and whether it came after a pause.
+    type Start = (FrameNumber, usize, bool);
 
-    /// The starts that a packed counter holds, one pixel and one start after the other.
-    fn packed_one_by_one(counter: &Counter, from: FrameNumber) -> Plain {
-        let mut plain = Plain::new(counter.pixels, counter.ring);
+    /// The starts that a packed counter holds from `from` on, read one pixel after the other.
+    fn packed_one_by_one(counter: &Counter, from: FrameNumber) -> Vec<Start> {
+        let mut found = Vec::new();
         for pixel in 0..counter.pixels {
             let slot = counter.heads[counter.representative(pixel)];
             if slot.head.frame() < from || slot.last.0 & 1 == 0 {
@@ -399,35 +393,50 @@ mod tests {
                     break;
                 }
                 let paused = starts.is_power_of_two() && slot.last.0 & PAUSE != 0;
-                start(&mut plain, pixel, from, date, paused);
+                found.push((date, pixel, paused));
                 starts &= starts - 1;
             }
         }
-        plain
+        found
     }
 
-    /// Adds the starts of frame `now` to `plain`, one pixel after the other.
-    fn count_one_by_one(plain: &mut Plain, counter: &Counter, now: FrameNumber, from: FrameNumber) {
-        plain.expire(from, |_| true);
-        let first = plain.starts.front().map_or(now, |&(date, _)| date);
-        for pixel in 0..counter.pixels {
+    /// The starts of frame `now`, read one pixel after the other.
+    fn started_one_by_one(counter: &Counter, now: FrameNumber) -> impl Iterator<Item = Start> {
+        (0..counter.pixels).filter_map(move |pixel| {
             let run = counter.heads[counter.representative(pixel)].head;
-            if run.frame() == now {
-                start(plain, pixel, first, now, run.started_after_a_pause());
+            (run.frame() == now).then(|| (now, pixel, run.started_after_a_pause()))
+        })
+    }
+
+    /// `found` has those of the `starts`, which are in the order of their dates for each pixel,
+    /// that lie in the window from `from` on, and the last pause of all of them.
+    fn assert_same(found: &Plain, starts: &[Start], from: FrameNumber, at: &str) {
+        let mut dated = Vec::new();
+        for (date, mask) in &found.starts {
+            let pixels =
+                (0..mask.len() * 64).filter(|&pixel| mask[pixel / 64] >> (pixel % 64) & 1 == 1);
+            let before = dated.len();
+            dated.extend(pixels.map(|pixel| (*date, pixel)));
+            assert!(
+                mask.is_empty() || dated.len() > before,
+                "a mask without a start at {at}"
+            );
+        }
+        let (mut expected, mut counts) = (Vec::new(), vec![0; found.counts.len()]);
+        let mut pauses = vec![0; found.pause.len()];
+        for &(date, pixel, paused) in starts {
+            if date >= from {
+                expected.push((date, pixel));
+                counts[pixel] += 1;
+            }
+            if paused {
+                pauses[pixel] = date.max(pauses[pixel]);
             }
         }
-    }
-
-    fn assert_same(found: &Plain, expected: &Plain, at: &str) {
-        // A date without a start can be missing at the end or have an empty mask.
-        let dated = |plain: &Plain| {
-            let starts = plain.starts.iter();
-            let set = starts.filter(|(_, mask)| mask.iter().any(|&word| word != 0));
-            set.cloned().collect::<Vec<_>>()
-        };
-        assert!(dated(found) == dated(expected), "the dates at {at}");
-        assert!(found.counts == expected.counts, "the counts at {at}");
-        assert!(found.pause == expected.pause, "the pauses at {at}");
+        expected.sort_unstable();
+        assert!(dated == expected, "the dates at {at}");
+        assert!(found.counts == counts, "the counts at {at}");
+        assert!(found.pause == pauses, "the pauses at {at}");
     }
 
     /// Transitions of frame `now` where the blocks of 64 pixels differ: some turn as one, in
@@ -486,7 +495,12 @@ mod tests {
                     saved.save_packed_starts(from);
                     let found = saved.iso.as_ref().expect("the starts");
                     let expected = packed_one_by_one(&counter, from);
-                    assert_same(found, &expected, &format!("{now} from {from}, {width}"));
+                    assert_same(
+                        found,
+                        &expected,
+                        from,
+                        &format!("{now} from {from}, {width}"),
+                    );
                     paused += found.pause.iter().filter(|&&date| date > 0).count();
                 }
                 for (_, _, shared) in counter.head_blocks() {
@@ -502,16 +516,16 @@ mod tests {
     fn the_starts_of_a_frame_counted_by_blocks_are_those_of_each_pixel() {
         for width in WIDTHS {
             let (mut counter, bands) = counter(width, false);
-            let mut expected = Plain::new(counter.pixels, counter.ring);
+            let mut expected = Vec::new();
             let mut started = 0;
             for now in 1..=FRAMES {
                 let from = now.saturating_sub(WINDOW - 1).max(1);
                 let arrived = transitions(counter.pixels, now);
                 counter.record(&arrived, None, now, from, None, &bands);
                 counter.count_iso_starts(now, from, true);
-                count_one_by_one(&mut expected, &counter, now, from);
+                expected.extend(started_one_by_one(&counter, now));
                 let found = counter.iso.as_ref().expect("the starts");
-                assert_same(found, &expected, &format!("{now}, {width}"));
+                assert_same(found, &expected, from, &format!("{now}, {width}"));
                 started += found.pause.iter().filter(|&&date| date == now).count();
             }
             assert!(started > 0);
@@ -531,7 +545,8 @@ mod tests {
             assert!(!sliced.bs.is_empty(), "frame {now}");
             sliced.save_bit_sliced_starts();
             let found = sliced.iso.as_ref().expect("the starts");
-            assert_same(found, &packed_one_by_one(&counter, from), &format!("{now}"));
+            let expected = packed_one_by_one(&counter, from);
+            assert_same(found, &expected, from, &format!("{now}"));
             paused += found.pause.iter().filter(|&&date| date > 0).count();
         }
         assert!(paused > 0);
