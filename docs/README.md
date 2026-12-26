@@ -1134,6 +1134,8 @@ Evidence and publication:
   can still regenerate the decoder fixtures every week.
 - [ADR 0480](adr/0480-x265-encodes-the-fixtures-without-a-worker-pool.md): x265 encodes the
   decoder fixtures without a worker pool, so that Docker and Podman give the same bytes
+- [ADR 0627](adr/0627-x264-encodes-the-fixtures-with-the-same-instructions-everywhere.md): x264 encodes them with the
+  instructions up to AVX2, so that it uses the same functions on every processor
 - [ADR 0040](adr/0040-vendor-the-trace-center-test-definitions.md): the Trace Center's test
   definitions are vendored
 - [ADR 0041](adr/0041-render-trace-definitions-in-rust-and-check-them-against-traces-generator.md):

@@ -111,6 +111,9 @@ footage, or a picture or sound from anywhere else.
 The script turns off the worker pool of x265, except for the ASF files, which use a pool of one
 worker. A pool changes which B pictures x265 chooses, and Docker and Podman differ in whether x265
 starts one ([ADR 0480](../../../../docs/adr/0480-x265-encodes-the-fixtures-without-a-worker-pool.md)).
+It also names the instructions that x264 may use, because x264 can write other bytes when it uses others
+([ADR 0627](../../../../docs/adr/0627-x264-encodes-the-fixtures-with-the-same-instructions-everywhere.md)). The script
+therefore needs a processor with AVX2.
 
 `hevc-b-pictures.hevc` holds 24 pictures. The 20 packets that
 `cut-after-a-picture-shown-later.hevc` keeps of it include picture 21 but not pictures 18 and

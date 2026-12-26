@@ -18,6 +18,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # An encoder can write other bytes on another processor.
+      - name: Name the processor
+        run: lscpu
+
       - name: Regenerate the decoder fixtures
         env:
           SEIZURECHECK_CONTAINER_ENGINE: docker
