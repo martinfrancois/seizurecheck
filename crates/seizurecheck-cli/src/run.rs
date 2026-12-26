@@ -792,7 +792,21 @@ fn check_using(
         path,
         progress,
         close_frames: (frames_fit == memory::Fit::Enough)
-            .then(|| CloseFrames::of(measured, &info, 1, available, *warned_memory))
+            .then(|| {
+                let beside = match pass_of(
+                    measured,
+                    first.format(),
+                    &info,
+                    parallel,
+                    decode_threads,
+                    available,
+                ) {
+                    Pass::SmallParallel => small_pass_beside(info.shown_size()),
+                    // The full parallel pass has twice the second estimate.
+                    Pass::Single | Pass::Parallel => 0,
+                };
+                CloseFrames::of(measured, &info, 1, beside, available, *warned_memory)
+            })
             .flatten(),
     };
     let read = decode(
@@ -1558,11 +1572,14 @@ fn analyzer_for_with(
     let bytes = check.memory.or(available_memory).unwrap_or(0);
     let pixels = u64::from(format.width) * u64::from(format.height);
     let size = (format.width, format.height);
-    let pass = if parallel {
-        pass_within(check, &format, size, info, decode_threads, bytes)
-    } else {
-        Pass::Single
-    };
+    let pass = pass_of(
+        check,
+        &format,
+        info,
+        parallel,
+        decode_threads,
+        available_memory,
+    );
     let schedule = if pass == Pass::SmallParallel {
         small_parallel_schedule(pixels)
     } else {
@@ -1623,6 +1640,24 @@ enum Pass {
     SmallParallel,
     /// The parallel pass with the queues and batches that go fastest.
     Parallel,
+}
+
+/// The pass over pictures of `format` in this check: a single one unless `parallel`, and otherwise the
+/// one that the memory is enough for.
+fn pass_of(
+    check: &Check,
+    format: &seizurecheck_core::frame::FrameFormat,
+    info: &VideoInfo,
+    parallel: bool,
+    decode_threads: usize,
+    available_memory: Option<u64>,
+) -> Pass {
+    if !parallel {
+        return Pass::Single;
+    }
+    let bytes = check.memory.or(available_memory).unwrap_or(0);
+    let size = (format.width, format.height);
+    pass_within(check, format, size, info, decode_threads, bytes)
 }
 
 /// The pass over pictures of `format` and `size` that `bytes` of memory are enough for, beside the
@@ -1688,23 +1723,30 @@ fn parallel_reserve(
 }
 
 /// The same for the small parallel pass: the estimate for video that flashes over the whole
-/// frame, and what this pass was measured to hold above it.
+/// frame, and what this pass was measured to hold above it. No less than one pass needs for video with
+/// two close frames, because this pass must not run out of memory on it.
 fn small_parallel_reserve(
     check: &Check,
     (width, height): (u32, u32),
     info: &VideoInfo,
     decode_threads: usize,
 ) -> u64 {
-    let pixels = u64::from(width) * u64::from(height);
     let rate = frames_per_second(info, 1);
-    memory::needed_at_most(&planned(check, (width, height), rate))
-        .saturating_add(pixels.saturating_mul(SMALL_PASS_PER_PIXEL))
+    let planned = planned(check, (width, height), rate);
+    memory::needed_at_most(&planned)
+        .saturating_add(small_pass_beside((width, height)))
+        .max(memory::needed_with_close_frames(&planned))
         .saturating_add(held_in_decoding(
             check,
             (width, height),
             info,
             decode_threads,
         ))
+}
+
+/// What the small parallel pass holds above one pass.
+fn small_pass_beside((width, height): (u32, u32)) -> u64 {
+    (u64::from(width) * u64::from(height)).saturating_mul(SMALL_PASS_PER_PIXEL)
 }
 
 /// The memory for the pictures that `decode_threads` decoder threads hold in `check`.
@@ -2028,11 +2070,13 @@ struct CloseFrames<'a> {
 }
 
 impl<'a> CloseFrames<'a> {
-    /// `None` when the memory is enough for them too. `rate_factor` is that of [`memory_fit_with`].
+    /// `None` when the memory is enough for them too, with the `beside` bytes that the analysis holds
+    /// above one pass. `rate_factor` is that of [`memory_fit_with`].
     fn of(
         check: &'a Check,
         info: &VideoInfo,
         rate_factor: u64,
+        beside: u64,
         available_memory: Option<u64>,
         told: bool,
     ) -> Option<Self> {
@@ -2041,7 +2085,7 @@ impl<'a> CloseFrames<'a> {
         let planned = planned(check, info.shown_size(), rate);
         Some(Self {
             rule_sets: &check.rule_sets,
-            warning: memory::close_frames_warning(&planned, allowed, check.names)?,
+            warning: memory::close_frames_warning(&planned, beside, allowed, check.names)?,
             told,
             found: false,
         })
@@ -2500,7 +2544,7 @@ fn measure_fields_on_display(
     let container_order = video.container_field_order();
     let close_frames = match (&fields_fit, frames_fit) {
         (memory::Fit::Enough, Some(frames_fit)) => {
-            CloseFrames::of(check, info, 2, available_memory, false).map(|close| CloseFrames {
+            CloseFrames::of(check, info, 2, 0, available_memory, false).map(|close| CloseFrames {
                 told: matches!(frames_fit, memory::Fit::Perhaps(words) if *words == close.warning),
                 ..close
             })
@@ -3365,9 +3409,9 @@ mod tests {
         let (mut format, mut info) = fixture_1080p25_info();
         let mut check = whole_file(None, 4);
         for (width, height, bytes) in [
-            (1280, 720, 1_657_600_000),
-            (1920, 1080, 3_529_600_000),
-            (3840, 2160, 13_638_400_000),
+            (1280, 720, 1_768_192_000),
+            (1920, 1080, 3_778_432_000),
+            (3840, 2160, 14_633_728_000),
         ] {
             (format.width, format.height) = (width, height);
             info.format = format;
@@ -3727,14 +3771,15 @@ mod tests {
             farthest: far,
         };
         // 160 MB and 1,460 bytes for each of 128 pixels under all six rule sets with 20 for the
-        // flash maps. The small parallel pass asks for 145 bytes per pixel more, the full one for
+        // flash maps. The small parallel pass asks for 265 bytes per pixel more, what one pass
+        // needs for video with two close frames, and the full one for
         // twice the estimate plus 2,688 bytes per pixel for queued work. On a stated screen the
         // estimate counts 230 bytes more for WCAG and twice 170 for the Trace proposal, and for a
         // range of distances 3 times 230 and 5 times 170.
         for (viewing_condition, small, full) in [
-            (ViewingCondition::Default, 160_208_000, 320_722_944),
-            (seen_from(far.into()), 160_280_960, 320_868_864),
-            (seen_from(range), 160_405_120, 321_117_184),
+            (ViewingCondition::Default, 160_223_360, 320_722_944),
+            (seen_from(far.into()), 160_296_320, 320_868_864),
+            (seen_from(range), 160_420_480, 321_117_184),
         ] {
             let mut check = whole_file(None, 4);
             check.viewing_condition = viewing_condition;

@@ -194,7 +194,7 @@ pub fn needed_at_most(planned: &Planned<'_>) -> u64 {
 }
 
 /// The same with such a pair of frames.
-fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
+pub fn needed_with_close_frames(planned: &Planned<'_>) -> u64 {
     let figures = figures_at_most(planned);
     let merges = planned
         .rule_sets
@@ -458,14 +458,15 @@ pub fn fit(planned: &Planned<'_>, allowed: Allowed, names: SettingNames) -> Fit 
 
 /// The warning to print when the file turns out to have two frames so close that a rule set can merge
 /// their flashes, or `None` when the analysis `planned` fits in the memory `allowed` even then. For an
-/// analysis that [`fit`] let start with no warning. Why the start doesn't warn of it:
+/// analysis that [`fit`] let start with no warning, and that holds `beside` bytes more than one pass. Why the start doesn't warn of it:
 /// `docs/adr/0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md`.
 pub fn close_frames_warning(
     planned: &Planned<'_>,
+    beside: u64,
     allowed: Allowed,
     names: SettingNames,
 ) -> Option<String> {
-    let at_most = needed_with_close_frames(planned);
+    let at_most = needed_with_close_frames(planned).saturating_add(beside);
     (at_most > allowed.bytes()).then(|| {
         format!(
             "two frames of the video are so close in time that a rule set needs a count of its own, \

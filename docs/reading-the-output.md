@@ -1204,7 +1204,7 @@ figures and how they were measured.
 
 With a little more memory than the second estimate and at least four threads, seizurecheck checks
 patterns in a faster way that holds a few frames at once. Under all six rule sets that starts from about
-1.7 GB available at 1280 by 720, 3.6 GB at 1920 by 1080 and 13.7 GB at 3840 by 2160. Ordinary clips then
+1.8 GB available at 1280 by 720, 3.8 GB at 1920 by 1080 and 14.7 GB at 3840 by 2160. Ordinary clips then
 took a tenth to a third of the time. Red that flickers over the whole picture can take twice as long
 ([ADR 0651](adr/0651-a-parallel-pass-with-few-frames-at-once-runs-with-little-more-memory.md)).
 WCAG 2.3.1 and the Trace proposal have no rule for patterns, so alone they gain nothing from it.

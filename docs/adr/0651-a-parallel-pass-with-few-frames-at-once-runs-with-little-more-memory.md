@@ -44,19 +44,25 @@ memory than one pass and is 3 to 10 times faster on ordinary video with patterns
 It analyses at most 4 frames together, lets 4 wait for the analysis, decodes 4 ahead and lets 8 wait for
 their pattern bounds on 2 threads, and on more only while the analysis waits for them. It keeps no recent
 frames and no pictures for the HTML report in memory. It starts from the second estimate and 145 bytes per
-pixel, with the pictures of the decoder threads as in
-[ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The full parallel pass
-starts where it did. Under all six rule sets at up to 60 frames per second:
+pixel, but no lower than the estimate for video with two close frames
+([ADR 0652](0652-a-pair-of-close-frames-brings-a-memory-warning-of-its-own.md)), with the pictures of the
+decoder threads as in [ADR 0603](0603-prores-decodes-on-several-threads-when-their-pictures-fit.md). The
+full parallel pass starts where it did. Under all six rule sets at up to 60 frames per second:
 
 | Picture | Second estimate | Small parallel pass from | Full one on 4 threads from |
 | --- | ---: | ---: | ---: |
-| 1280 by 720 | 1.52 GB | 1.66 GB | 5.53 GB |
-| 1920 by 1080 | 3.23 GB | 3.53 GB | 12.03 GB |
-| 3840 by 2160 | 12.44 GB | 13.64 GB | 47.17 GB |
+| 1280 by 720 | 1.52 GB | 1.77 GB | 5.53 GB |
+| 1920 by 1080 | 3.23 GB | 3.78 GB | 12.03 GB |
+| 3840 by 2160 | 12.44 GB | 14.63 GB | 47.17 GB |
 
 The 145 follow the rule of ADR 0576: the highest peak of the small pass, 10% higher, lies at most 144
 bytes per pixel above the second estimate, and the result is rounded up to 5. All six rule sets on 12
 threads and ISO 9241-391 alone on 24 come that close.
+
+Under all six rule sets the start lies 265 bytes per pixel above the second estimate and not 145, because
+of video with two close frames. The small pass must not run out of memory on it, and there it held up to
+1,709 bytes per pixel, below the 1,745 from which it starts. When it meets such a pair with less than 145
+bytes per pixel to spare, it gives the warning of ADR 0652 with these bytes counted in.
 
 The small pass needs what the parallel pass needs: four threads, the whole file, progressive SDR or sRGB
 pictures and a rule set that measures patterns. WCAG 2.3.1 and the Trace proposal measure none, and
@@ -194,7 +200,8 @@ One rule set alone on ordinary video, four threads, seconds and peak in one pass
 | NHK/JBA | 8.6 s, 0.20 GB; 1.8 s, 0.24 GB | 16.0 s, 0.75 GB; 4.7 s, 0.91 GB |
 
 The Linux programs of a release use the allocator of musl. The one built from this change ran the clips
-below just under the start of the small pass and just above it, with the same JSON reports and exit codes.
+below in one pass and in the small one, with the same JSON reports and exit codes. The start in the last
+column is without what two close frames need.
 All in 10-bit 4:4:4, on shared processors, once each and under ISO 9241-391 alone twice:
 
 | Clip | Threads | One pass | Small parallel pass | Starts from |
@@ -216,7 +223,7 @@ video was not run on 24 threads.
 
 At 3840 by 2160 a real clip of a forest at 60 frames per second ran in the small pass on 12 threads under
 all six rule sets, with the Linux program of a release built from this change: 23 seconds and 9.10 GB, 1,078
-bytes per pixel, of the 13.64 GB from which the pass starts. The first 210 frames ran in both ways on four
+bytes per pixel, of the 14.63 GB from which the pass starts. The first 210 frames ran in both ways on four
 threads with the same JSON report and exit code: 199 seconds and 8.14 GB in one pass, 61 seconds and 8.51 GB
 in the small one. The stripes were not run at this size. By their figure at 1920 by 1080 they would hold
 12.4 GB.
@@ -226,5 +233,20 @@ sets together, runs with an HTML report, and the programs for macOS and Windows.
 pictures for the report in memory and reads them again afterwards, as one pass does.
 
 A video of 302 seconds, the fast cuts at 24 frames per second again and again, took 358 seconds in the
-small pass on four threads and peaked at 2.98 GB, below the 3.53 GB. With batches of up to 20 frames
-and longer queues in place of the short ones it took 289 seconds and 3.36 GB.
+small pass on four threads and peaked at 2.98 GB, below the 3.78 GB. With batches of up to 20 frames
+and longer queues in place of the short ones it took 289 seconds and 3.36 GB. The memory stayed level
+after the first 30 seconds. It is more than on the short clip, probably because nearly all its frames are
+analysed one by one after an early scene change, for which the counts are kept in a larger form
+([issue 1084](https://github.com/martinfrancois/seizurecheck/issues/1084)).
+
+The stripes with two close frames, all six rule sets, 1920 by 1080, 60 frames per second: the clip of 2 s
+three times in a row, whose joints bring such pairs. The JSON reports were the same.
+
+| Program | Threads | One pass | Small parallel pass |
+| --- | ---: | --- | --- |
+| built from source, glibc | 4 | 227 s, 3.34 GB | 208 s, 3.50 GB |
+| the same | 24 | 188 s, 3.45 GB | 167 s, 3.70 GB |
+| Linux program of a release, musl | 24 | 262 s, 3.25 GB | not measured |
+
+With the clip six times in a row the Linux program held 3.41 GB in the small pass on 4 threads and 3.48 GB
+on 24.

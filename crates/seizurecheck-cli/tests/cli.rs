@@ -3067,13 +3067,13 @@ fn a_pair_of_close_frames_warns_of_the_memory_it_takes_once_it_is_read() {
         20,
     );
     // Each frame is shown for 1/20 s, only the tenth for `tenth` 1/2000 s.
-    let run = |tenth: u16, memory: &str, rule_sets: &[&str]| {
+    let run_on = |threads: &str, tenth: u16, memory: &str, rule_sets: &[&str]| {
         let mut video = support::Apng::create(&path, 640, 360, 20, 20);
         for (index, picture) in pictures.iter().enumerate() {
             video.push_for(picture, (if index == 9 { tenth } else { 100 }, 2_000));
         }
         video.finish();
-        let mut args = vec!["--no-html", "--threads", "1", "--memory", memory];
+        let mut args = vec!["--no-html", "--threads", threads, "--memory", memory];
         for rule_set in rule_sets {
             args.extend(["--rule-set", rule_set]);
         }
@@ -3082,6 +3082,7 @@ fn a_pair_of_close_frames_warns_of_the_memory_it_takes_once_it_is_read() {
         assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
         (stderr(&output), stdout(&output))
     };
+    let run = |tenth, memory, rule_sets| run_on("1", tenth, memory, rule_sets);
 
     // 160 MB and 230,400 pixels at 1,460 bytes each, 496,384,000 bytes, fit in 520 MB. ISO 9241-391
     // merges flashes 1/65 s apart, which is between 30 and 31 of these ticks, and with such a pair of
@@ -3101,6 +3102,12 @@ fn a_pair_of_close_frames_warns_of_the_memory_it_takes_once_it_is_read() {
         )
     );
     assert_eq!(run(30, "558MB", &[]).0, "");
+    // With this much memory four threads take the small parallel pass. It holds up to 145 bytes per pixel
+    // more, which makes 590,848,000.
+    let small_pass = run_on("4", 30, "590MB", &[]).0;
+    assert!(small_pass.contains("now needs about 0.6 GB"), "{small_pass}");
+    assert_eq!(run_on("4", 31, "590MB", &[]).0, "");
+    assert_eq!(run_on("4", 30, "591MB", &[]).0, "");
     // A run that starts with a warning gives no second one.
     let warned = run(30, "450MB", &[]).0;
     assert_eq!(warned.matches("warning").count(), 1, "{warned}");
