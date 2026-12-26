@@ -474,25 +474,20 @@ impl CellCounts {
         first_row: usize,
         transitions: &[Option<Direction>],
     ) {
+        if self.side == CELL && first_row.is_multiple_of(CELL) {
+            let first = first_row / CELL * self.columns;
+            let counts = [&mut self.rising[first..], &mut self.falling[first..]];
+            add_rows_of_cells(width, transitions, counts);
+            return;
+        }
         for (row, line) in transitions.chunks(width).enumerate() {
             let cells = (first_row + row) / self.side * self.columns;
             let rising = &mut self.rising[cells..][..self.columns];
             let falling = &mut self.falling[cells..][..self.columns];
-            let counts = rising.iter_mut().zip(falling);
-            if self.side == CELL {
-                // A length that the compiler knows makes this several times faster.
-                let (whole, rest) = line.as_chunks::<CELL>();
-                for ((rising, falling), &pixels) in counts.zip(whole) {
-                    add_pixels_8(pixels, rising, falling);
-                }
-                if !rest.is_empty() {
-                    let last = cells + self.columns - 1;
-                    add_pixels(rest, &mut self.rising[last], &mut self.falling[last]);
-                }
-            } else {
-                for ((rising, falling), pixels) in counts.zip(line.chunks(self.side)) {
-                    add_pixels(pixels, rising, falling);
-                }
+            for ((rising, falling), pixels) in
+                rising.iter_mut().zip(falling).zip(line.chunks(self.side))
+            {
+                add_pixels(pixels, rising, falling);
             }
         }
     }
@@ -518,7 +513,6 @@ impl CellCounts {
         {
             let cell_rows_per_band = band_rows / CELL;
             let cell_band_len = cell_rows_per_band * cells.columns;
-            let columns = cells.columns;
             let jobs: Vec<_> = transitions
                 .chunks(band_pixels)
                 .zip(cells.rising.chunks_mut(cell_band_len))
@@ -540,19 +534,7 @@ impl CellCounts {
                         }
                         return;
                     }
-                    for (row, line) in rows.chunks(width).enumerate() {
-                        let cell_off = (row / CELL) * columns;
-                        let rising = &mut rising_band[cell_off..][..columns];
-                        let falling = &mut falling_band[cell_off..][..columns];
-                        let (whole, rest) = line.as_chunks::<CELL>();
-                        for ((r_out, f_out), &pixels) in rising.iter_mut().zip(falling).zip(whole) {
-                            add_pixels_8(pixels, r_out, f_out);
-                        }
-                        if !rest.is_empty() {
-                            let last = cell_off + columns - 1;
-                            add_pixels(rest, &mut rising_band[last], &mut falling_band[last]);
-                        }
-                    }
+                    add_rows_of_cells(width, rows, [rising_band, falling_band]);
                 });
             }
             return cells;
@@ -587,21 +569,36 @@ impl CellCounts {
     }
 }
 
-/// Adds how many of 8 consecutive `pixels` brighten and darken, skipping all-`None`
-/// 8-pixel runs via a single-word check.
-#[inline]
-fn add_pixels_8(pixels: [Option<Direction>; CELL], rising: &mut u8, falling: &mut u8) {
-    if pixels == [None; CELL] {
-        return;
+/// Adds how many pixels of each cell brighten and how many darken. The cells have the side
+/// [`CELL`], and `transitions` starts with the first row of a cell.
+///
+/// It adds up the 8 rows of a cell column by column first, because the compiler turns that into
+/// steps over many pixels at a time.
+fn add_rows_of_cells(
+    width: usize,
+    transitions: &[Option<Direction>],
+    [rising, falling]: [&mut [u8]; 2],
+) {
+    let columns = width.div_ceil(CELL);
+    let [mut brighter, mut darker] = [vec![0_u8; width], vec![0_u8; width]];
+    let counts = rising.chunks_mut(columns).zip(falling.chunks_mut(columns));
+    for (rows, (rising, falling)) in transitions.chunks(width * CELL).zip(counts) {
+        brighter.fill(0);
+        darker.fill(0);
+        for line in rows.chunks(width) {
+            for ((brighter, darker), &transition) in
+                brighter.iter_mut().zip(&mut darker).zip(line)
+            {
+                *brighter += u8::from(transition == Some(Direction::Rising));
+                *darker += u8::from(transition == Some(Direction::Falling));
+            }
+        }
+        for (counts, columns) in [(rising, &brighter), (falling, &darker)] {
+            for (count, columns) in counts.iter_mut().zip(columns.chunks(CELL)) {
+                *count += columns.iter().sum::<u8>();
+            }
+        }
     }
-    let mut r = 0_u8;
-    let mut f = 0_u8;
-    for transition in pixels {
-        r += u8::from(transition == Some(Direction::Rising));
-        f += u8::from(transition == Some(Direction::Falling));
-    }
-    *rising += r;
-    *falling += f;
 }
 
 /// Adds how many of `pixels` brighten and darken.
@@ -2181,6 +2178,60 @@ mod tests {
             assert_eq!(from_mixed.falling, direct.falling);
             assert_eq!(from_changed.rising, direct.rising);
             assert_eq!(from_changed.falling, direct.falling);
+        }
+    }
+
+    /// Random transitions, dense and sparse, counted pixel by pixel. The frames end within a cell
+    /// in some sizes, and the rows are also added from the middle of a cell on.
+    #[test]
+    fn each_cell_counts_the_changes_of_its_own_pixels() {
+        let mut seed = 0x1019_u64;
+        let mut below = |limit: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % limit
+        };
+        for (width, height) in [(64, 32), (132, 52), (192, 64), (270, 90), (1080, 40), (7, 21)] {
+            let threads = std::num::NonZeroUsize::new(4).expect("4 threads");
+            let alone = crate::bands::Bands::new(width);
+            let shared = crate::bands::Bands::with_threads(width, threads).expect("4 threads");
+            let bands_with_any = vec![true; height.div_ceil(crate::bands::BAND_ROWS)];
+            for none in [0, 1, 20] {
+                let changes: Vec<_> = (0..width * height)
+                    .map(|_| match below(2 + none) {
+                        0 => Some(Direction::Rising),
+                        1 => Some(Direction::Falling),
+                        _ => None,
+                    })
+                    .collect();
+                let side = cell_side(width, height);
+                for first_row in [0, side, 3] {
+                    let mut expected = CellCounts::empty(width, first_row + height, side);
+                    for (pixel, change) in changes.iter().enumerate() {
+                        let cell = (first_row + pixel / width) / side * expected.columns
+                            + pixel % width / side;
+                        match change {
+                            Some(Direction::Rising) => expected.rising[cell] += 1,
+                            Some(Direction::Falling) => expected.falling[cell] += 1,
+                            None => {}
+                        }
+                    }
+                    let mut added = CellCounts::empty(width, first_row + height, side);
+                    added.add(width, first_row, &changes);
+                    assert_eq!(added, expected, "{width} by {height} from row {first_row}");
+                    if first_row == 0 {
+                        for bands in [&alone, &shared] {
+                            let whole = CellCounts::from_transitions(
+                                width,
+                                height,
+                                &changes,
+                                &bands_with_any,
+                                bands,
+                            );
+                            assert_eq!(whole, expected, "{width} by {height}");
+                        }
+                    }
+                }
+            }
         }
     }
 

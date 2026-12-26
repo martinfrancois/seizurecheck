@@ -533,11 +533,6 @@ struct AskedPlace {
 const PAUSE: u32 = 1 << 31;
 const STARTS: u32 = (1 << 26) - 1;
 const CONTINUED: u32 = 31 << 26;
-/// The frames whose starts [`STARTS`] holds.
-pub(crate) const LONGEST_PACKED_WINDOW: usize = 26;
-/// The frames from the first of the window of a batch's first frame to its last frame that bit
-/// slices count.
-pub(crate) const LONGEST_SLICED_WINDOW: usize = 48;
 const SPILL_BASE: u32 = 24;
 const SPILL_LIMIT: u32 = SPILL_BASE + 15;
 const SPILL_LOW_MASK: u32 = (1 << SPILL_BASE) - 1;
@@ -2836,17 +2831,6 @@ impl Counter {
     /// Newest frame recorded at each ring place in `band`, or 0 where there is none.
     pub(crate) fn newest_on_band(&self, band: usize) -> &[FrameNumber] {
         self.band_newest.get(band).map_or(&[], Vec::as_slice)
-    }
-
-    /// How many frames a counting window may have for a batch to count it. The packed runs hold the
-    /// starts of 26 frames. Bit slices hold those of 64, of which the frames of the batch after its
-    /// first one take some.
-    pub(crate) fn longest_window_of_a_batch(&self) -> usize {
-        if self.can_enable_bitsliced() {
-            LONGEST_SLICED_WINDOW
-        } else {
-            LONGEST_PACKED_WINDOW
-        }
     }
 
     /// Whether this counter can participate in packed multi-frame band-persistent batching.
