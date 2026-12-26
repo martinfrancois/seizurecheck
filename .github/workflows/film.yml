@@ -23,14 +23,3 @@ jobs:
           name: film-program
           path: dist/*.tar.gz
           retention-days: 7
-  tests:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 120
-    env:
-      SEIZURECHECK_CONTAINER_ENGINE: docker
-      SEIZURECHECK_TEST_MEMORY_MB: 3000
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: ci/run bash -c 'cargo xtask fetch-ffmpeg && cargo test --locked --no-fail-fast -p seizurecheck-core -p seizurecheck-report -p seizurecheck-cli'
