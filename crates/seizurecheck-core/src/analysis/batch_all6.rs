@@ -12704,8 +12704,18 @@ mod tests {
         frames: &[Frame],
         ranges: &[std::ops::Range<usize>],
     ) -> (super::super::Analysis, Vec<usize>) {
+        run_rule_sets_in_ranges(&RULE_SETS, format, frames, ranges)
+    }
+
+    /// As [`run_in_ranges`], for `rule_sets`.
+    fn run_rule_sets_in_ranges(
+        rule_sets: &[RuleSet],
+        format: FrameFormat,
+        frames: &[Frame],
+        ranges: &[std::ops::Range<usize>],
+    ) -> (super::super::Analysis, Vec<usize>) {
         let mut parallel = ParallelAnalyzer::new(
-            &RULE_SETS,
+            rule_sets,
             ViewingCondition::Default,
             format,
             NonZeroUsize::new(4).expect("4 threads"),
@@ -13044,6 +13054,42 @@ mod tests {
             }
         }
         assert!(longest > 1, "{longest} frames in the longest batch");
+    }
+
+    /// 25 frames 1 ms apart leave the window in one step, one second after they came. The frames of
+    /// the batch that starts there take their places in the ring of the bit slices before the runs
+    /// of the 25 are taken off. ISO 9241-391 is left out, because no batch follows such frames where
+    /// its merged flashes are counted.
+    #[test]
+    fn runs_of_a_burst_of_frames_leave_the_count_when_a_batch_starts_a_second_later() {
+        let format = test_format(128, 64);
+        let time_base = TimeBase::new(1, 24_000).expect("a time base");
+        let frames: Vec<Frame> = (0..100)
+            .map(|index: i64| {
+                let pts = index.min(24) * 24 + (index - 24).max(0) * 1_000;
+                // Five changes within the burst, and six once it has left the window.
+                let changes = index.clamp(0, 5) + (index - 72).clamp(0, 18) / 3;
+                make_ycbcr_frame(format, pts, time_base, |row, col| {
+                    if row < 8 && col < 8 {
+                        // Batches begin once the video has colour.
+                        (63, 102, 240)
+                    } else if changes % 2 == 0 {
+                        (40, 128, 128)
+                    } else {
+                        (180, 128, 128)
+                    }
+                })
+            })
+            .collect();
+        let rule_sets: Vec<RuleSet> = RULE_SETS
+            .iter()
+            .filter(|rule_set| rule_set.id != RuleSetId::Iso9241_391)
+            .cloned()
+            .collect();
+        let whole = 0..frames.len();
+        let (batched, _) =
+            run_rule_sets_in_ranges(&rule_sets, format, &frames, std::slice::from_ref(&whole));
+        assert_eq!(batched, recounted(&rule_sets, format, &frames, "a burst"));
     }
 
     #[test]

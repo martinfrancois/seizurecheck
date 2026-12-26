@@ -9,6 +9,8 @@ case $1 in
  lib-*) case $1 in lib-batch) A="analysis::batch::";; lib-all6) A="analysis::batch_all6::";; lib-analysis) A="analysis:: --skip analysis::batch::  --skip analysis::batch_all6::";; lib-flash) A="flash::";; lib-rest) A="--skip analysis:: --skip flash::";; esac
   $T --lib --no-fail-fast -- $A; r=$?; echo "RES $1 $r"; exit $r;;
  agreement) $T --test agreement; r=$?; echo "RES agreement $r"; exit $r;;
+ burst) $T --lib -- runs_of_a_burst; r=$?; echo "RES burst $r"; exit $r;;
+ burst-red) sed -i '/super::counting_bs::BS_RING_W - LONGEST_SLICED_BATCH;/s/LONGEST_SLICED_BATCH/16/' crates/seizurecheck-core/src/flash/counting.rs; git diff | grep '^[+-]'; $T --lib -- runs_of_a_burst > red.log 2>&1; r=$?; tail -40 red.log; echo "RES burst-red $r"; [ $r != 0 ] && grep -q "test result: FAILED" red.log;;
  flash) $T --test flash; r=$?; echo "RES flash $r"; exit $r;;
  many) cargo test --release -p seizurecheck-core --lib -- --ignored each_rule_set_gets_its_own_result_on_many_random_clips; r=$?; echo "RES many $r"; exit $r;;
 esac
