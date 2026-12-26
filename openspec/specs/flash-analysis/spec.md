@@ -1523,6 +1523,12 @@ these rule sets count the flash area per pixel (ADR 0325).
 - **THEN** WCAG 2.3.1 and the four rule sets fail it for red flashes
 - **AND** they pass it when the last change comes one frame later
 
+#### Scenario: A red flash through four colours
+
+- **WHEN** the full frame goes through the cycle of four colours that WCAG fails, in either
+  direction
+- **THEN** the four rule sets fail it for red flashes too
+
 ### Requirement: The red rule is read under each red test apart
 
 For content with two red tests, every reading of the red rule SHALL run once under each test,

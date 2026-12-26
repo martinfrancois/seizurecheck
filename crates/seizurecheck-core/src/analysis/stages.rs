@@ -18,7 +18,7 @@ use crate::flash::detection::{
 };
 use crate::flash::history::History;
 use crate::flash::moving_count::CellCounts;
-use crate::flash::red::{self, RedPlanes, RedShares};
+use crate::flash::red::{self, Broken, ExcursionSource as _, RedPlanes, RedShares, UnbrokenFrame};
 use crate::flash::scene::SceneChanges;
 use crate::flash::tier::{RunStrengths, StrengthBand};
 use crate::frame::{BitDepth, Frame, Pixels};
@@ -29,6 +29,7 @@ use crate::rule_set::{
 };
 use crate::viewing_condition::Window;
 
+use super::red_cohorts::{Part, SparseRedEvent, add_differences, pixel_number, unbroken};
 use super::rule_state::frame_pixels;
 use super::{Analyzer, oldest_frame_compared};
 
@@ -995,6 +996,9 @@ pub(super) enum GradualRed {
         /// greyscale pixel had zero light, so `ShareExtrema::continuous_from`
         /// is exact when `states` materializes on the first non-grey frame.
         last_dark: Vec<FrameNumber>,
+        /// The pixels of each band where the unbroken reading can differ. Empty until the first
+        /// frame that `states` takes.
+        unbroken: Vec<red::Unbroken>,
     },
 }
 
@@ -1031,6 +1035,59 @@ pub(super) struct RedDetectionStage {
 }
 
 impl RedDetectionStage {
+    /// The pixels where the two readings of the red share differ at frame `number`, by their place
+    /// in the band of each list.
+    pub(super) fn differences(
+        &self,
+        number: FrameNumber,
+    ) -> impl Iterator<Item = &[red::Difference]> {
+        let bands = match &self.gradual {
+            Some(GradualRed::RedShare { unbroken, .. }) => unbroken.as_slice(),
+            Some(GradualRed::SingleChannel(_)) | None => &[],
+        };
+        bands.iter().map(move |band| band.differences(number))
+    }
+
+    pub(super) fn differs_at(&self, number: FrameNumber) -> bool {
+        self.differences(number).any(|band| !band.is_empty())
+    }
+
+    /// The transitions of the newest frame, `number`, under the unbroken reading of the red share,
+    /// for each band.
+    pub(super) fn unbroken_events(
+        &self,
+        number: FrameNumber,
+        width: usize,
+    ) -> Vec<Vec<SparseRedEvent>> {
+        let Some(GradualRed::RedShare { states, .. }) = &self.gradual else {
+            return Vec::new();
+        };
+        let size = width * crate::bands::BAND_ROWS;
+        self.differences(number)
+            .enumerate()
+            .map(|(band, differences)| {
+                let first = band * size;
+                let mut events = Vec::new();
+                if self.any_transition && self.band_any_slice().is_none_or(|any| any[band]) {
+                    let end = self.transitions.len().min(first + size);
+                    let transitions = self.transitions[first..end].iter().enumerate();
+                    events.extend(transitions.filter_map(|(place, direction)| {
+                        let pixel = first + place;
+                        Some(SparseRedEvent {
+                            pixel: pixel_number(pixel),
+                            direction: (*direction)?,
+                            origin_frame: states.origin_frame(pixel),
+                            continuous_from: states.continuous_from(pixel),
+                            part: Part::Broken,
+                        })
+                    }));
+                }
+                add_differences(&mut events, first, differences);
+                unbroken(&events).into_owned()
+            })
+            .collect()
+    }
+
     pub(super) fn record_summary(&mut self, number: FrameNumber, summary: red::Detected) {
         self.against_black |= summary.against_black;
         if let Some(pair) = summary.pair {
@@ -3164,6 +3221,7 @@ impl Analyzer {
                 origins: core::slice::ChunksMut<'a, FrameNumber>,
                 cold: core::slice::ChunksMut<'a, red::ColdShare8>,
                 min_ratio: core::slice::ChunksMut<'a, u16>,
+                unbroken: core::slice::IterMut<'a, red::Unbroken>,
             },
             Deferred,
         }
@@ -3178,6 +3236,7 @@ impl Analyzer {
                 origins: &'a mut [FrameNumber],
                 cold: &'a mut [red::ColdShare8],
                 min_ratio: &'a mut [u16],
+                unbroken: &'a mut red::Unbroken,
             },
             Deferred,
         }
@@ -3447,11 +3506,16 @@ impl Analyzer {
                                 .collect();
                         }
                     }
-                    GradualRed::RedShare { states, last_dark } => {
+                    GradualRed::RedShare {
+                        states,
+                        last_dark,
+                        unbroken,
+                    } => {
                         if deferred_ri_init != Some(ri) && states.is_empty() {
                             states.init_eight_own(pixels, last_dark);
                             *last_dark = Vec::new();
                         }
+                        unbroken.resize_with(num_bands, red::Unbroken::default);
                     }
                 }
             }
@@ -3705,7 +3769,9 @@ impl Analyzer {
                         legs: self.bands.of_mut(legs),
                         active: r.single_channel_active.iter_mut(),
                     },
-                    Some(GradualRed::RedShare { states, .. }) => match states {
+                    Some(GradualRed::RedShare {
+                        states, unbroken, ..
+                    }) => match states {
                         red::ShareStates::EightOwn {
                             hot,
                             origins,
@@ -3720,6 +3786,7 @@ impl Analyzer {
                                 origins: self.bands.of_mut(origins),
                                 cold: self.bands.of_mut(cold),
                                 min_ratio: self.bands.of_mut(min_ratio),
+                                unbroken: unbroken.iter_mut(),
                             }
                         }
                         _ => unreachable!("8-bit own-primaries red share uses EightOwn"),
@@ -3862,7 +3929,9 @@ impl Analyzer {
                         origins,
                         cold,
                         min_ratio,
+                        unbroken,
                     } => RedBandSlice::RedShare8 {
+                        unbroken: unbroken.next().expect("band exists"),
                         hot: hot.next().expect("band exists"),
                         origins: origins.next().expect("band exists"),
                         cold: cold.next().expect("band exists"),
@@ -4193,6 +4262,7 @@ impl Analyzer {
                                     origins,
                                     cold,
                                     min_ratio,
+                                    unbroken,
                                 } = stage
                                 else {
                                     return None;
@@ -4232,6 +4302,7 @@ impl Analyzer {
                                         transitions: tr,
                                         rise: None,
                                         fall: None,
+                                        restarts: unbroken.restarts_from(off),
                                     },
                                 ))
                             });
@@ -4360,6 +4431,7 @@ impl Analyzer {
                             origins,
                             cold,
                             min_ratio,
+                            unbroken,
                         } => {
                             let already =
                                 paired.and_then(|pair| pair.into_iter().find(|(id, _)| *id == ri));
@@ -4389,10 +4461,29 @@ impl Analyzer {
                                     rmeta.distance,
                                     changed_mask_opt,
                                     tr,
+                                    unbroken.restarts_from(off),
                                 )
                             } else {
                                 false
                             };
+                            if let Some(before) = s_prev_code {
+                                unbroken.advance_planes(
+                                    UnbrokenFrame {
+                                        number,
+                                        window_from,
+                                        shares: RedShares {
+                                            photometer: pmeta.photometer,
+                                            test: RedTest::Own,
+                                        },
+                                        distance: rmeta.distance,
+                                    },
+                                    off..off + slen,
+                                    before,
+                                    now_planes,
+                                    |i| Broken::of_8(hot[i], origins[i], cold[i]),
+                                    |i| tr[i - off],
+                                );
+                            }
                             red::Detected {
                                 any,
                                 ..red::Detected::default()
@@ -5503,6 +5594,7 @@ fn detect_red<C: CodeValues>(
             continue;
         }
         let from = oldest_frame_compared(clock, stage.lookback);
+        let window_from = clock.oldest_within(COUNTING_WINDOW, Edge::Outside);
         let photometry = &photometries[stage.photometry];
         let test = stage.test;
         let flags = match test {
@@ -5557,7 +5649,7 @@ fn detect_red<C: CodeValues>(
                 let no_red_now = !photometry.now_any_red(test);
                 let no_red_either = !photometry.any_red_since(test, number - 1);
                 stage.any_transition = detect_gradual_red(
-                    number,
+                    [number, window_from],
                     gradual,
                     &mut stage.single_channel_active,
                     *before,
@@ -5667,7 +5759,7 @@ fn record_grey_red_share<C: CodeValues>(
     reason = "frame number, gradual state, before/now planes, red shares, distance, output and bands"
 )]
 fn detect_gradual_red<C: CodeValues>(
-    number: FrameNumber,
+    [number, window_from]: [FrameNumber; 2],
     gradual: &mut GradualRed,
     single_channel_active: &mut Vec<Vec<u64>>,
     before: RedPlanes<'_, C>,
@@ -5714,10 +5806,15 @@ fn detect_gradual_red<C: CodeValues>(
                 )
             })
         }
-        GradualRed::RedShare { states, last_dark } => detect_red_share(
-            number,
+        GradualRed::RedShare {
             states,
             last_dark,
+            unbroken,
+        } => detect_red_share(
+            [number, window_from],
+            states,
+            last_dark,
+            unbroken,
             before,
             now,
             shares,
@@ -5732,12 +5829,14 @@ fn detect_gradual_red<C: CodeValues>(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "frame number, share state, darkness history, before/now planes, shares, distance, output and bands"
+    clippy::too_many_lines,
+    reason = "frame number, share state, darkness history, before/now planes, shares, distance, output and bands, for both widths of state"
 )]
 fn detect_red_share<C: CodeValues>(
-    number: FrameNumber,
+    [number, window_from]: [FrameNumber; 2],
     states: &mut red::ShareStates,
     last_dark: &mut Vec<FrameNumber>,
+    unbroken: &mut Vec<red::Unbroken>,
     before: RedPlanes<'_, C>,
     now: RedPlanes<'_, C>,
     shares: RedShares<'_>,
@@ -5757,6 +5856,13 @@ fn detect_red_share<C: CodeValues>(
         }
         *last_dark = Vec::new();
     }
+    unbroken.resize_with(bands.of(now.code_values).count(), red::Unbroken::default);
+    let frame = UnbrokenFrame {
+        number,
+        window_from,
+        shares,
+        distance,
+    };
     match states {
         red::ShareStates::Empty => Vec::new(),
         red::ShareStates::EightOwn {
@@ -5791,44 +5897,74 @@ fn detect_red_share<C: CodeValues>(
                 .zip(bands.of_mut(origins))
                 .zip(bands.of_mut(cold))
                 .zip(bands.of_mut(min_ratio))
-                .zip(bands.of_mut(transitions))
+                .zip(bands.of_mut(transitions).zip(unbroken))
                 .enumerate()
                 .collect();
             bands.run(
                 jobs,
-                |(band, ((((hot, origins), cold), min_ratio), transitions))| {
+                |(band, ((((hot, origins), cold), min_ratio), (transitions, unbroken)))| {
                     let first = band * band_pixels;
                     let pixels = hot.len();
-                    red::detect_share_extrema_8_own(
+                    let before = before_planes.band(first, pixels);
+                    let now = now_planes.band(first, pixels);
+                    let found = red::detect_share_extrema_8_own(
                         number,
                         hot,
                         origins,
                         cold,
                         min_ratio,
-                        before_planes.band(first, pixels),
-                        now_planes.band(first, pixels),
+                        before,
+                        now,
                         table,
                         no_red_now,
                         shares.photometer,
                         distance,
                         None,
                         transitions,
-                    )
+                        unbroken.restarts_from(0),
+                    );
+                    unbroken.advance_planes(
+                        frame,
+                        0..pixels,
+                        before.code_values,
+                        now,
+                        |i| Broken::of_8(hot[i], origins[i], cold[i]),
+                        |i| transitions[i],
+                    );
+                    found
                 },
             )
         }
         red::ShareStates::General(states) => {
-            bands.map_two(states, transitions, |first, states, transitions| {
+            let band_pixels = bands.width() * crate::bands::BAND_ROWS;
+            let jobs = bands
+                .of_mut(states)
+                .zip(bands.of_mut(transitions).zip(unbroken))
+                .enumerate()
+                .collect();
+            bands.run(jobs, |(band, (states, (transitions, unbroken)))| {
                 let pixels = states.len();
-                red::detect_share_extrema(
+                let before = before.band(band * band_pixels, pixels);
+                let now = now.band(band * band_pixels, pixels);
+                let found = red::detect_share_extrema(
                     number,
                     states,
-                    before.band(first, pixels),
-                    now.band(first, pixels),
+                    before,
+                    now,
                     shares,
                     distance,
                     transitions,
-                )
+                    unbroken.restarts_from(0),
+                );
+                unbroken.advance_planes(
+                    frame,
+                    0..pixels,
+                    before.code_values,
+                    now,
+                    |i| Broken::of(&states[i]),
+                    |i| transitions[i],
+                );
+                found
             })
         }
     }

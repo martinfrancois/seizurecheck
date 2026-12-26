@@ -1027,60 +1027,190 @@ fn a_gradual_red_flash_whose_farthest_red_is_not_its_share_peak_passes() {
     );
 }
 
+/// The first colour of [`FOUR_LEGS`] and the lowest red share of the cycle.
+const FIRST_RED: [u16; 3] = [255, 0, 90];
+const YELLOW: [u16; 3] = [143, 143, 0];
+
+/// A cycle whose red share turns four times, in legs of eight steps that are
+/// straight in linear light: from the red (255, 0, 90), share 0.907, to the
+/// magenta (255, 0, 248), 0.1876 away, to the red (255, 93, 0), share 0.901
+/// and 0.2060 from the magenta, to the yellow (143, 143, 0), 0.1650 away, and
+/// back to the first red, 0.2287 from the yellow. Neighbouring turns are red
+/// transitions in one direction only.
+const FOUR_LEGS: [[u16; 3]; 32] = [
+    FIRST_RED,
+    [255, 0, 125],
+    [255, 0, 151],
+    [255, 0, 173],
+    [255, 0, 191],
+    [255, 0, 207],
+    [255, 0, 222],
+    [255, 0, 235],
+    [255, 0, 248],
+    [255, 31, 234],
+    [255, 46, 218],
+    [255, 57, 201],
+    [255, 66, 182],
+    [255, 74, 160],
+    [255, 81, 133],
+    [255, 87, 96],
+    [255, 93, 0],
+    [245, 101, 0],
+    [233, 108, 0],
+    [222, 115, 0],
+    [209, 121, 0],
+    [195, 127, 0],
+    [180, 133, 0],
+    [163, 138, 0],
+    YELLOW,
+    [163, 135, 30],
+    [180, 125, 44],
+    [195, 115, 55],
+    [209, 104, 64],
+    [222, 90, 71],
+    [233, 74, 78],
+    [245, 52, 84],
+];
+
+/// The order in which a flash goes through [`FOUR_LEGS`].
+#[derive(Clone, Copy, Debug)]
+enum Order {
+    /// Neighbouring turns are red transitions to a red only.
+    AsListed,
+    /// Neighbouring turns are red transitions from a red only.
+    Reversed,
+}
+
+/// `legs` legs of `frames` frames each through [`FOUR_LEGS`], after ten
+/// frames of the first red and before 30 of the colour they end at.
+fn through_four_colours(order: Order, frames: usize, legs: usize) -> Vec<[u16; 3]> {
+    let held = |frame: usize| frame.clamp(10, 10 + legs * frames) - 10;
+    (0..40 + legs * frames)
+        .map(|frame| {
+            let step = (8 * held(frame) + frames / 2) / frames % 32;
+            FOUR_LEGS[match order {
+                Order::AsListed => step,
+                Order::Reversed => (32 - step) % 32,
+            }]
+        })
+        .collect()
+}
+
 #[test]
-fn a_gradual_red_flash_whose_share_turns_four_times_a_cycle_passes() {
-    // A second limit this reading keeps. The cycle goes from the red
-    // (255, 0, 90), share 0.907, to the magenta (255, 0, 248), 0.1876 away,
-    // to the red (255, 93, 0), share 0.901 and 0.2060 from the magenta, to
-    // the yellow (143, 143, 0), 0.1650 away, and back to the first red,
-    // 0.2287 from the yellow: 3.75 times a second in legs of 8 frames at 120
-    // frames per second. The share turns at all four colours. The rise from
-    // the magenta counts and makes the second red the peak to measure from,
-    // so the fall from the first red to the yellow is never measured, and
-    // rises alone do not add up.
-    const FIRST_RED: [u16; 3] = [255, 0, 90];
-    const YELLOW: [u16; 3] = [143, 143, 0];
-    let cycle = [
-        [255, 0, 125],
-        [255, 0, 151],
-        [255, 0, 173],
-        [255, 0, 191],
-        [255, 0, 207],
-        [255, 0, 222],
-        [255, 0, 235],
-        [255, 0, 248],
-        [255, 31, 234],
-        [255, 46, 218],
-        [255, 57, 201],
-        [255, 66, 182],
-        [255, 74, 160],
-        [255, 81, 133],
-        [255, 87, 96],
-        [255, 93, 0],
-        [245, 101, 0],
-        [233, 108, 0],
-        [222, 115, 0],
-        [209, 121, 0],
-        [195, 127, 0],
-        [180, 133, 0],
-        [163, 138, 0],
-        YELLOW,
-        [163, 135, 30],
-        [180, 125, 44],
-        [195, 115, 55],
-        [209, 104, 64],
-        [222, 90, 71],
-        [233, 74, 78],
-        [245, 52, 84],
-        FIRST_RED,
-    ];
-    let gradual: Vec<_> = core::iter::repeat_n(FIRST_RED, 10)
-        .chain(repeated(&cycle, 14))
-        .collect();
-    assert_eq!(gradual_kinds((120, 1), gradual), []);
+fn a_gradual_red_flash_whose_share_turns_four_times_a_cycle_fails() {
+    // 3.75 cycles a second. The first red and the yellow are a red transition
+    // apart both ways, and the turns between them are none that lead back.
+    for order in [Order::AsListed, Order::Reversed] {
+        let gradual = through_four_colours(order, 8, 56);
+        assert_eq!(gradual_kinds((120, 1), gradual.clone()), [Red], "{order:?}");
+        // The proposal keeps its 66 ms and passes.
+        assert_eq!(
+            Video::full_frame((120, 1), gradual).verdicts(),
+            ONLY_THE_PROPOSAL_PASSES,
+            "{order:?}"
+        );
+    }
     // The first red and the yellow in turn, one frame each, fail for red.
     let abrupt = toggling(YELLOW, FIRST_RED, &[2, 3, 4, 5, 6, 7, 8], 40);
     assert_eq!(gradual_kinds(THIRTY, abrupt), [Red]);
+}
+
+#[test]
+fn a_red_flash_through_four_colours_counts_when_thirteen_legs_fit_a_second() {
+    // Seven transitions are three cycles and the leg between the yellow and
+    // the first red.
+    for frame_rate in FRAME_RATES {
+        let fits = (frame_rate.one_second - 1) / 13;
+        for order in [Order::AsListed, Order::Reversed] {
+            for (frames, expected) in [(fits, vec![Red]), (fits + 1, vec![])] {
+                assert_eq!(
+                    gradual_kinds(frame_rate.pair(), through_four_colours(order, frames, 56)),
+                    expected,
+                    "legs of {frames} frames at {frame_rate:?}, {order:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn three_cycles_through_four_colours_pass() {
+    // Twelve legs make six transitions at most. In the listed order the first
+    // legs make one that starts too early, so seven inside a second take
+    // twenty legs.
+    for order in [Order::AsListed, Order::Reversed] {
+        for (legs, expected) in [(4, vec![]), (12, vec![]), (20, vec![Red])] {
+            assert_eq!(
+                gradual_kinds((120, 1), through_four_colours(order, 8, legs)),
+                expected,
+                "{legs} legs, {order:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_red_flash_through_four_colours_must_reach_0_2_between_the_first_red_and_the_yellow() {
+    // The yellow (168, 137, 0) is 0.1992 from the first red and (168, 139, 0)
+    // is 0.2015. No other pair comes to 0.2 that
+    // did not in the cycle above.
+    let near = [
+        [246, 100, 0],
+        [237, 106, 0],
+        [227, 112, 0],
+        [217, 118, 0],
+        [206, 123, 0],
+        [195, 128, 0],
+        [182, 132, 0],
+        [168, 137, 0],
+        [182, 129, 30],
+        [195, 120, 44],
+        [206, 110, 55],
+        [217, 99, 64],
+        [227, 86, 71],
+        [237, 71, 78],
+        [246, 49, 84],
+    ];
+    let far = [
+        [246, 100, 0],
+        [237, 107, 0],
+        [227, 113, 0],
+        [217, 119, 0],
+        [206, 124, 0],
+        [195, 129, 0],
+        [182, 134, 0],
+        [168, 139, 0],
+        [182, 131, 30],
+        [195, 122, 44],
+        [206, 112, 55],
+        [217, 101, 64],
+        [227, 88, 71],
+        [237, 72, 78],
+        [246, 50, 84],
+    ];
+    for (legs_of_the_yellow, expected) in [(near, vec![]), (far, vec![Red])] {
+        let mut cycle = FOUR_LEGS;
+        cycle[17..].copy_from_slice(&legs_of_the_yellow);
+        let mut colours = repeated(&cycle, 14);
+        assert_eq!(gradual_kinds((120, 1), colours.clone()), expected);
+        // The other way round the magenta follows the second red, 0.2060 from
+        // it, and has a lower share than these yellows. Those two alone make a
+        // red flash.
+        colours.reverse();
+        assert_eq!(gradual_kinds((120, 1), colours), [Red], "reversed");
+    }
+}
+
+#[test]
+fn a_frame_without_light_starts_a_flash_through_four_colours_over() {
+    // A black frame every 64 frames leaves room for four transitions.
+    for order in [Order::AsListed, Order::Reversed] {
+        let mut colours = through_four_colours(order, 8, 56);
+        for black in colours.iter_mut().skip(20).step_by(64) {
+            *black = [0; 3];
+        }
+        assert_eq!(gradual_kinds((120, 1), colours), [], "{order:?}");
+    }
 }
 
 /// A red with a red share of 0.900, above the reds the two flashes below

@@ -311,11 +311,13 @@ How flashes are measured, summed up in the [analysis model](architecture/analysi
 - [ADR 0291](adr/0291-wcag-red-transitions-run-between-turning-points-of-the-red-share.md): WCAG red
   transitions also run between turning points of the red share R/(R + G + B), without a limit of
   time and whichever components change, beside the single-channel reading; a colour passed on
-  the way to a turning point is still not compared; narrowed by ADR 0334
+  the way to a turning point is still not compared; narrowed by ADR 0334 and ADR 0500
+- [ADR 0500](adr/0500-red-transitions-are-counted-a-second-time-without-starting-again.md): red transitions
+  are counted a second time without starting again, so a red flash through four colours fails
 - [ADR 0325](adr/0325-the-broadcast-rule-sets-also-count-flash-transitions-between-turning-points.md): ITU-R, Ofcom, ISO and
   NHK/JBA also count luminance and red flash transitions between turning points without a limit
   of time, red per pixel, next to the 66 ms, and a frame fails when either count breaks the
-  limit; NHK/JBA scene changes keep the 66 ms alone; narrowed by ADR 0530
+  limit; NHK/JBA scene changes keep the 66 ms alone; narrowed by ADR 0530 and ADR 0500
 - [ADR 0071](adr/0071-a-transition-is-dated-at-the-frames-in-which-the-pixel-changes.md): a
   transition is dated at the frames in which the pixel changes
 - [ADR 0044](adr/0044-count-runs-of-transitions-in-a-half-open-second.md): runs of transitions counted in a half-open second, superseded by ADR 0157

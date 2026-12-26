@@ -105,6 +105,11 @@ fn every_way_gives_the_same_results_on_flashes_around_a_limit() {
 }
 
 #[test]
+fn every_way_gives_the_same_results_on_cycles_of_colours() {
+    check(1..61, 4, |seed| varied::turning(seed, 150));
+}
+
+#[test]
 fn every_way_gives_the_same_results_on_stripes() {
     check(1..61, 4, stripes::random);
 }
@@ -147,6 +152,13 @@ fn every_way_gives_the_same_results_on_many_quick_flashes() {
 #[ignore = "flashes around a limit on many more clips, for a change to how a limit is compared"]
 fn every_way_gives_the_same_results_on_many_flashes_around_a_limit() {
     check(many_seeds(), 6, varied::around_a_limit);
+}
+
+/// Reads `SEIZURECHECK_SEEDS` too.
+#[test]
+#[ignore = "cycles of colours on many more clips, for a change to how the red share is followed"]
+fn every_way_gives_the_same_results_on_many_cycles_of_colours() {
+    check(many_seeds(), 6, |seed| varied::turning(seed, 360));
 }
 
 /// Reads `SEIZURECHECK_SEEDS` too.
