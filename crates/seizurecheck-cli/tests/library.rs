@@ -3,8 +3,13 @@
 mod support;
 
 use std::fs;
-use std::path::Path;
+use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use seizurecheck::report::Failure;
 use seizurecheck::{
@@ -319,6 +324,101 @@ fn a_file_that_changes_before_it_is_refused_is_not_refused() {
     write_apng(&path, 20, [Picture::filled(64, 36, GREY)].iter());
 
     assert_changed(&path, "checking that the file did not change");
+}
+
+/// Where a progress panics.
+#[derive(Clone, Copy)]
+enum Panics {
+    /// When this pass starts.
+    AtPass(&'static str),
+    /// At the first frame after this pass started.
+    AtFrameOf(&'static str),
+}
+
+struct Broken {
+    panics: Panics,
+    started: AtomicBool,
+}
+
+impl Progress for Broken {
+    fn pass(&self, stage: &str, _: Option<u64>, _: u64) {
+        match self.panics {
+            Panics::AtPass(at) => assert!(stage != at, "a mistake in the front end"),
+            Panics::AtFrameOf(at) => self.started.store(stage == at, Ordering::Relaxed),
+        }
+    }
+
+    fn frame(&self) {
+        let started = self.started.load(Ordering::Relaxed);
+        assert!(!started, "a mistake in the front end");
+    }
+}
+
+/// Checks `path` on 8 threads with a progress that `panics`, and expects that panic.
+/// The check runs on a thread of its own, so that one that waits for ever fails the test after two
+/// minutes and can't hold up the test run.
+fn assert_panic_reaches_the_caller(path: PathBuf, panics: Panics) {
+    let mut options = CheckOptions::default();
+    options.threads = NonZeroUsize::new(8).expect("8 threads");
+    // With little free memory the check measures every frame in detail at once, and no replay
+    // follows.
+    options.memory = Some(1_000_000_000);
+    let (sender, ended) = mpsc::channel();
+
+    thread::spawn(move || {
+        let progress = Broken {
+            panics,
+            started: AtomicBool::new(false),
+        };
+        let check = || check_with(&path, &options, &progress, |checked| checked.exit_code());
+        let _ = sender.send(catch_unwind(AssertUnwindSafe(check)));
+    });
+
+    let panic = ended
+        .recv_timeout(Duration::from_secs(120))
+        .expect("the check waits for a thread that panicked")
+        .expect_err("the panic must reach the caller");
+    assert_eq!(
+        panic.downcast_ref(),
+        Some(&"a mistake in the front end"),
+        "the panic's own words"
+    );
+}
+
+#[test]
+fn a_panic_of_the_progress_reaches_the_caller() {
+    let path = flashing(&scratch("library-broken-progress"));
+
+    assert_panic_reaches_the_caller(path, Panics::AtFrameOf("analysing"));
+}
+
+/// The grey frames are all the same, so the replay has to read from the first frame through the
+/// second burst of stripes in one stretch. The gap between the bursts is longer than the 200 frames
+/// from which a worker tries to skip it. That worker calls the progress while the other one waits.
+#[test]
+fn a_panic_of_the_progress_in_the_replay_reaches_the_caller() {
+    let path = scratch("library-broken-progress-in-the-replay").join("stripes.apng");
+    let still = Picture::filled(128, 64, GREY);
+    let stripes: Vec<Picture> = (0..6)
+        .map(|step| {
+            (0..18).fold(Picture::filled(128, 64, WHITE), |picture, stripe| {
+                let left = (stripe * 8_u32).saturating_sub(step * 2);
+                let right = (stripe * 8 + 4).saturating_sub(step * 2).min(128);
+                picture.with_rectangle((left.min(right), 0, right - left.min(right), 64), BLACK)
+            })
+        })
+        .collect();
+    let pictures: Vec<&Picture> = (0..950)
+        .map(|frame| match frame {
+            300..355 | 875..930 => &stripes[frame % 6],
+            _ => &still,
+        })
+        .collect();
+    write_apng(&path, 24, pictures.into_iter());
+
+    let replay = "parallel replay including retries";
+    assert_panic_reaches_the_caller(path.clone(), Panics::AtPass(replay));
+    assert_panic_reaches_the_caller(path, Panics::AtFrameOf(replay));
 }
 
 #[test]
