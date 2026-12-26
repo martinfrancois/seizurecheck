@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        w: [cells, lint]
+        w: [cells, lint, lib-batch]
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
     steps:

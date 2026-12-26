@@ -1130,6 +1130,10 @@ impl Analyzer {
         };
 
         // Simulate the clock across `0..k_safe` to validate timestamps, lookbacks, and merge intervals.
+        let longest_window = batch_counts
+            .iter()
+            .map(|&ci| self.countings[ci].counter.longest_window_of_a_batch())
+            .min()?;
         let mut sim_clock = clock.clone();
         let mut expected_ts = offered_end;
         let mut frame_plans: Vec<All6FramePlan> = Vec::with_capacity(k_safe);
@@ -1162,7 +1166,7 @@ impl Analyzer {
                 break;
             }
             let hist_span = (number.checked_sub(window_from)? as usize) + 1;
-            if !(1..=26).contains(&hist_span) {
+            if !(1..=longest_window).contains(&hist_span) {
                 return None;
             }
             for &ci in &batch_counts {
@@ -6514,6 +6518,7 @@ impl Analyzer {
                     gate.pack_dense_frames(self.frame);
                 }
                 let can_bs = self.countings[tci].counter.can_enable_bitsliced();
+                let longest_window = self.countings[tci].counter.longest_window_of_a_batch();
                 let batch_hist_ok = can_bs
                     || plan
                         .frames
@@ -6524,7 +6529,7 @@ impl Analyzer {
                         gate.all_packed_and_undecided(|num, arr| {
                             let span = num.saturating_sub(arr.window_from) as usize + 1;
                             arr.merge_from.is_none_or(|m| m == num)
-                                && (1..=26).contains(&span)
+                                && (1..=longest_window).contains(&span)
                                 && (can_bs || arr.window_from == 1 || span >= 24)
                                 && max_trace_decided.saturating_sub(arr.window_from) <= 48
                         })
@@ -6556,6 +6561,7 @@ impl Analyzer {
                 gate.pack_dense_frames(self.frame);
             }
             let can_bs = self.countings[tci].counter.can_enable_bitsliced();
+            let longest_window = self.countings[tci].counter.longest_window_of_a_batch();
             let batch_hist_ok = can_bs
                 || plan
                     .frames
@@ -6566,7 +6572,7 @@ impl Analyzer {
                     gate.all_packed_and_undecided(|num, arr| {
                         let span = num.saturating_sub(arr.window_from) as usize + 1;
                         arr.merge_from.is_none_or(|m| m == num)
-                            && (1..=26).contains(&span)
+                            && (1..=longest_window).contains(&span)
                             && (can_bs || arr.window_from == 1 || span >= 24)
                             && max_trace_red_decided.saturating_sub(arr.window_from) <= 48
                     })
@@ -12740,6 +12746,14 @@ mod tests {
     /// cells of 32 pixels: cuts, fades, flashes in grey and in red, and pauses of 26 frames or
     /// more.
     fn random_clip(seed: u64) -> (FrameFormat, Vec<Frame>, Vec<std::ops::Range<usize>>, String) {
+        random_clip_at(seed, None)
+    }
+
+    /// As [`random_clip`], at `rate` frames per second where it is given.
+    fn random_clip_at(
+        seed: u64,
+        rate: Option<u32>,
+    ) -> (FrameFormat, Vec<Frame>, Vec<std::ops::Range<usize>>, String) {
         const CELL: usize = 32;
         const FRAMES: usize = 100;
         const RATES: [u32; 16] = [
@@ -12762,7 +12776,8 @@ mod tests {
             [32, 48][index(below(2))],
         );
         let format = test_format(width, height);
-        let rate = RATES[index(below(16))];
+        let drawn = RATES[index(below(16))];
+        let rate = rate.unwrap_or(drawn);
         let times = ["even", "uneven", "slower", "gaps"][index(below(4))];
         let time_base = TimeBase::new(1, rate * 12).expect("a rate");
         let columns = width.div_ceil(CELL);
@@ -13012,6 +13027,21 @@ mod tests {
             let (format, frames, ranges, clip) = random_clip(seed);
             assert_together_as_alone(format, &frames, &ranges, &clip);
         }
+    }
+
+    /// The counting window has 31 to 48 frames, which only bit slices hold.
+    #[test]
+    fn each_rule_set_gets_its_own_result_on_random_clips_with_a_window_over_26_frames() {
+        let mut longest = 0;
+        for rate in [30, 33, 40, 47] {
+            for seed in 1..=15 {
+                let (format, frames, ranges, clip) = random_clip_at(seed, Some(rate));
+                assert_together_as_alone(format, &frames, &ranges, &clip);
+                let (_, batches) = run_in_ranges(format, &frames, &[0..40, 40..100]);
+                longest = longest.max(batches[1]);
+            }
+        }
+        assert!(longest > 1, "{longest} frames in the longest batch");
     }
 
     #[test]
@@ -15447,14 +15477,17 @@ mod tests {
     /// red one longer. The batches give the same areas and times as single frames.
     #[test]
     fn all6_batches_give_the_largest_flash_area_like_single_frames() {
-        // At 30 frames a second no batch can hold a frame whose counting window is longer than 26
-        // frames. So the flashing starts early there, and the first feed ends before such a frame.
-        // The flashing is large in the view from frame 16 on, within that feed.
+        // Where the width is no multiple of 64, no batch can hold a frame whose counting window is
+        // longer than 26 frames. So the flashing starts early at 30 frames a second there, and the
+        // first feed ends before such a frame. The flashing is large in the view from frame 16 on,
+        // within that feed.
         for (width, height, rate, first, fed_first) in [
             (128_usize, 64_usize, 25, 12_usize, 64_usize),
             (100, 50, 25, 12, 64),
             (640, 40, 25, 12, 64),
-            (128, 64, 30, 4, 26),
+            (128, 64, 30, 12, 64),
+            (640, 40, 30, 12, 64),
+            (100, 50, 30, 4, 26),
         ] {
             // Batches begin after the first frame with colour, which is that of the first flash.
             let least = fed_first - first - 1;
