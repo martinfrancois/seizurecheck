@@ -31,5 +31,5 @@ W=$1; case $W in
   for r in before after; do D=.; [ $r = before ] && D=target/zz/before; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/out/$r; res "build $r" $?; done
   sha256sum target/zz/out/*
   cargo xtask real-footage --require-all --program /work/target/zz/out/after $L; res "pinned results" $?
-  cd target/zz/out && python3 ../samemap.py before after 8 1 $(for i in $L; do echo $SEIZURECHECK_FOOTAGE/$i; done) | cut -c1-900 | tee /tmp/same.txt; grep -q ' 0 differ' /tmp/same.txt; res same $?;;
+  (apt-get update && apt-get install -y python3) >/dev/null 2>&1; python3 --version; res python $?; cd target/zz/out && python3 ../samemap.py before after 8 1 $(for i in $L; do echo $SEIZURECHECK_FOOTAGE/$i; done) | cut -c1-900 | tee /tmp/same.txt; grep -q ' 0 differ' /tmp/same.txt; res same $?;;
 esac; exit $bad
