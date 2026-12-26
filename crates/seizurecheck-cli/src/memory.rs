@@ -60,6 +60,18 @@ pub fn configure_allocator() {
 /// phases (such as parallel pattern replay or report rendering) do not stack their resident set on
 /// top of retained Pass-1 arenas.
 pub fn reclaim_heap() {
+    #[cfg(target_env = "musl")]
+    if std::env::var_os("ZZ_COLLECT").is_some() {
+        #[allow(unsafe_code)]
+        unsafe {
+            libmimalloc_sys::mi_collect(true);
+        }
+    }
+    if std::env::var_os("ZZ_PHASES").is_some() {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let line: Vec<_> = status.lines().filter(|l| l.starts_with("VmHWM") || l.starts_with("RssAnon")).collect();
+        eprintln!("ZZ phase {line:?}");
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         #[expect(
