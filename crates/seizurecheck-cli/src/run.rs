@@ -17,7 +17,7 @@ use seizurecheck_core::analysis::{
 };
 use seizurecheck_core::analysis::{ParallelAnalyzer, ParallelOptions, SharedPatternScans};
 use seizurecheck_core::colour::Transfer;
-use seizurecheck_core::frame::{FieldOrder, Frame, PlanePool, Timestamp};
+use seizurecheck_core::frame::{FieldOrder, Frame, Timestamp};
 use seizurecheck_core::rule_set::{RuleSet, RuleSetId};
 use seizurecheck_core::time_range::{Margins, Seconds, TimeRange};
 use seizurecheck_core::viewing_condition::ViewingCondition;
@@ -2273,10 +2273,6 @@ fn decode(
 ) -> Result<Read, NoVerdict> {
     let mut notes_so_far = Notes::default();
     let mut presentation = video.state();
-    let plane_pool = PlanePool::new();
-    video.set_plane_pool(plane_pool.clone());
-    analyzer.set_plane_pool(plane_pool.clone());
-    pictures.set_plane_pool(plane_pool);
     let map_frame_at = pictures.map_frame_at;
     let (offered, decoding) = thread::scope(|scope| {
         let (sender, decoded) = mpsc::sync_channel(frames_ahead);

@@ -2017,6 +2017,32 @@ Instructions of `analysis_speed` with all six rule sets, 1 thread and 30 frames,
 A counter gives up its packed form at most once in an analysis, so a long video spreads that step over
 more frames than these 30.
 
+### Planes and small buffers that are used again
+
+The published Linux programs use musl, which asks the system for each block of 128 KiB or more and
+returns it at once. Every new plane of a 1080p frame then costs page faults. Since
+[ADR 0660](adr/0660-a-dropped-frame-gives-its-planes-back-to-the-decoders-of-its-file.md) a
+dropped frame returns its planes to a pool that all decoders of a file share. Each thread also keeps the
+buffers in which the analysis in one pass splits the colours for the red check, before that about 530
+new ones per picture, and those for the directions of the changes, about 380 new pairs per picture.
+
+The musl programs of 8a4dae20 and of this change checked cuts of the 1080p *Dominion* on
+2026-12-26 with 24 threads, JSON and HTML, each twice in the order before, after, after, before. The
+load average was 45 to 59, so elapsed times say nothing. The table gives the mean of the two runs.
+
+| Cut and rule sets | Page faults before | After | Difference | Most memory before | After |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 s, all six, in one pass (`--memory 8GB`) | 1.06 M | 0.64 M | -40% | 1.32 GB | 1.32 GB |
+| 120 s, all six (`--memory 24GB`) | 8.18 M | 7.33 M | -10% | 4.68 GB | 4.69 GB |
+| 120 s, Ofcom (`--memory 24GB`) | 3.79 M | 3.13 M | -17% | 3.08 GB | 3.18 GB |
+
+Under Ofcom two runs of the same program differ by 3%, as much as the two programs do. All reports of
+a row are the same byte for byte.
+
+The time was measured earlier the same day on the idle machine, with a trial version whose replay had a
+pool of its own. It is the median of three runs on the cut of 120 s: 29.0 s before and 28.3 s after
+under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed by 0.2% at most.
+
 ### Pictures of the HTML report
 
 The HTML report shows the first and the last frame of each failure

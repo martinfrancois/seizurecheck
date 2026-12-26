@@ -237,6 +237,29 @@ pub struct Frame {
     height: usize,
     timestamp: Timestamp,
     pixels: Pixels,
+    home: Home,
+}
+
+/// The pool that gets the planes of a frame back. It says nothing about the picture, so frames
+/// that differ only here are equal.
+#[derive(Clone, Debug)]
+struct Home(Option<PlanePool>);
+
+impl PartialEq for Home {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Home {}
+
+/// Whoever drops a frame last returns its planes, so no reader of a shared frame has to.
+impl Drop for Frame {
+    fn drop(&mut self) {
+        if let Some(pool) = self.home.0.take() {
+            pool.put_pixels(self.take_pixels());
+        }
+    }
 }
 
 impl Frame {
@@ -312,7 +335,15 @@ impl Frame {
             height,
             timestamp,
             pixels,
+            home: Home(None),
         })
+    }
+
+    /// The frame, whose planes go back to `pool` when it is dropped.
+    #[must_use]
+    pub fn returning_to(mut self, pool: &PlanePool) -> Self {
+        self.home = Home(Some(pool.clone()));
+        self
     }
 
     /// The size, bit depth, colour description and field order.
@@ -345,17 +376,29 @@ impl Frame {
 
     /// Consumes the frame and returns its owned sample buffers.
     #[must_use]
-    pub fn into_pixels(self) -> Pixels {
-        self.pixels
+    pub fn into_pixels(mut self) -> Pixels {
+        self.home = Home(None);
+        self.take_pixels()
+    }
+
+    fn take_pixels(&mut self) -> Pixels {
+        std::mem::replace(&mut self.pixels, Pixels::PackedRgb(Vec::new()))
     }
 }
 
-/// Bounded pool of reusable sample planes shared between a decoder and analyzer
+/// Bounded pool of reusable sample planes shared between the decoders of a file and its frames
 /// so decoded frames recycle warm virtual memory instead of triggering per-frame `mmap`/`munmap`.
-#[derive(Clone, Debug, Default)]
+/// Clones share their planes.
+#[derive(Clone, Default)]
 pub struct PlanePool {
     buffers: Arc<Mutex<Vec<Vec<u16>>>>,
     buffers_u8: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl fmt::Debug for PlanePool {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("PlanePool").finish_non_exhaustive()
+    }
 }
 
 impl PlanePool {
@@ -435,9 +478,8 @@ impl PlanePool {
         }
     }
 
-    /// Returns all sample planes of `frame` to the pool.
-    pub fn put_frame(&self, frame: Frame) {
-        match frame.into_pixels() {
+    fn put_pixels(&self, pixels: Pixels) {
+        match pixels {
             Pixels::PackedRgb(samples) => self.put(samples),
             Pixels::PlanarYCbCr { y, cb, cr, .. } => {
                 self.put(y);
@@ -577,3 +619,98 @@ impl fmt::Display for FrameError {
 }
 
 impl core::error::Error for FrameError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::colour::{Primaries, Range};
+
+    /// A frame of 2 by 2 pixels whose planes come from `pool`.
+    fn frame_from(pool: &PlanePool, bits: u8) -> Frame {
+        let format = FrameFormat {
+            width: 2,
+            height: 2,
+            bit_depth: BitDepth::new(bits).expect("a bit depth"),
+            colour: ColourDescription {
+                primaries: Primaries::Bt709,
+                transfer: Transfer::SdrVideo,
+                matrix: Matrix::Bt709,
+                range: Range::Narrow,
+            },
+            field_order: FieldOrder::Progressive,
+        };
+        let timestamp = Timestamp {
+            pts: 0,
+            time_base: TimeBase::new(1, 25).expect("a time base"),
+        };
+        let subsampling = ChromaSubsampling::Cs420;
+        let pixels = if bits == 8 {
+            let plane = |len| {
+                let mut plane = pool.take_u8(len);
+                plane.resize(len, 100);
+                plane
+            };
+            Pixels::PlanarYCbCr8 {
+                subsampling,
+                y: plane(4),
+                cb: plane(1),
+                cr: plane(1),
+            }
+        } else {
+            let plane = |len| {
+                let mut plane = pool.take(len);
+                plane.resize(len, 100);
+                plane
+            };
+            Pixels::PlanarYCbCr {
+                subsampling,
+                y: plane(4),
+                cb: plane(1),
+                cr: plane(1),
+            }
+        };
+        Frame::new(format, timestamp, pixels).expect("a frame")
+    }
+
+    /// The planes of 16 and of 8 bits that wait in `pool`.
+    fn waiting(pool: &PlanePool) -> [usize; 2] {
+        [
+            pool.buffers.lock().expect("no panic").len(),
+            pool.buffers_u8.lock().expect("no panic").len(),
+        ]
+    }
+
+    #[test]
+    fn the_last_holder_of_a_shared_frame_returns_its_planes() {
+        for (bits, returned) in [(8, [0, 3]), (10, [3, 0])] {
+            let pool = PlanePool::new();
+            let first = Arc::new(frame_from(&pool, bits).returning_to(&pool));
+            let second = Arc::clone(&first);
+            drop(first);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, one holder left");
+            drop(second);
+            assert_eq!(waiting(&pool), returned, "{bits} bits, no holder left");
+            let next = frame_from(&pool, bits);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, planes in use again");
+            drop(next);
+            assert_eq!(waiting(&pool), [0, 0], "{bits} bits, a frame of no pool");
+        }
+    }
+
+    #[test]
+    fn samples_taken_out_of_a_frame_stay_with_the_taker() {
+        let pool = PlanePool::new();
+        let pixels = frame_from(&pool, 8).returning_to(&pool).into_pixels();
+        assert_eq!(waiting(&pool), [0, 0]);
+        assert_eq!(&pixels, frame_from(&pool, 8).pixels());
+    }
+
+    #[test]
+    fn the_pool_of_a_frame_does_not_count_when_frames_are_compared() {
+        let pool = PlanePool::new();
+        assert_eq!(
+            frame_from(&pool, 8).returning_to(&pool),
+            frame_from(&pool, 8)
+        );
+    }
+}
