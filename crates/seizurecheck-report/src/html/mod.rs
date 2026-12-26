@@ -1598,6 +1598,43 @@ mod tests {
         );
     }
 
+    /// A report of a film holds thousands of still frames, and the default level takes 25 times
+    /// as long on a camera picture. The header of the compressed data names the kind of
+    /// compression, 0 for the fastest (RFC 1950, section 2.2, FLEVEL).
+    #[test]
+    fn a_still_frame_is_compressed_the_fastest_way_and_keeps_every_pixel() {
+        let (width, height) = (320_u32, 180_u32);
+        let rgb: Vec<u8> = (0..height)
+            .flat_map(|y| (0..width).map(move |x| (x, y)))
+            .flat_map(|(x, y)| {
+                let grain = (x * 7 + y * 13 + x * y) % 5;
+                [x / 2 + grain, y + grain, (x + y) / 4 + grain]
+            })
+            .map(|value| u8::try_from(value).expect("a level of 8 bits"))
+            .collect();
+        let image = StillImage {
+            width: NonZeroU32::new(width).expect("non-zero"),
+            height: NonZeroU32::new(height).expect("non-zero"),
+            rgb,
+        };
+        let mut file = Vec::new();
+        image.encode_png_into(&mut file);
+
+        let data = file
+            .windows(4)
+            .position(|name| name == b"IDAT")
+            .expect("a PNG file has image data")
+            + 4;
+        assert_eq!(file[data + 1] >> 6, 0, "the kind of compression");
+
+        let mut reader = png::Decoder::new(std::io::Cursor::new(&file))
+            .read_info()
+            .expect("a PNG file");
+        let mut pixels = vec![0; reader.output_buffer_size().expect("a small picture")];
+        reader.next_frame(&mut pixels).expect("a whole picture");
+        assert!(pixels == image.rgb, "every pixel is kept");
+    }
+
     #[test]
     fn validated_png_data_uri_matches_encoded_stills_and_rejects_invalid_input() {
         use crate::ValidatedPngDataUri;
