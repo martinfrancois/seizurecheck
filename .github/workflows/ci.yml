@@ -10,12 +10,17 @@ jobs:
   checks:
     name: ${{ matrix.issue }} ${{ matrix.what }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        issue: ['861']
-        what: [fault-both-started, fault-start-without]
+        include:
+          - {issue: '858', what: seeds, ref: 231d9d82e5191a3295b3e15412837741b5c04dd9}
+          - {issue: '861', what: footage, ref: 75a9e1c81ae716efd2b2850f60993badc83538a6}
+          - {issue: '1082', what: footage, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
+          - {issue: '1082', what: same-a, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
+          - {issue: '1082', what: same-b, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
+          - {issue: '1082', what: same-c, ref: 1e60d8203106d571853573997ab69d3e420b4ddd}
     env:
       SEIZURECHECK_CONTAINER_ENGINE: docker
       WHAT: ${{ matrix.what }}
@@ -27,15 +32,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: work
-          ref: ${{ matrix.issue == '861' && 'e48c9dd68bc3e5d309d5f04cea7dcb5b999ff93a' || '1e60d8203106d571853573997ab69d3e420b4ddd' }}
+          ref: ${{ matrix.ref }}
           fetch-depth: 0
           persist-credentials: false
       - name: Run
+        env:
+          SEIZURECHECK_FOOTAGE: ${{ runner.temp }}/footage
         run: |
           cd work
           mkdir -p target/zz/out target/zz/before
-          cp ../tools/zz/do.sh target/zz/
-          case "$WHAT" in count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; esac
+          cp ../tools/zz/do.sh ../tools/zz/samemap.py target/zz/
+          mkdir -p "$SEIZURECHECK_FOOTAGE"
+          case "$WHAT" in count-*) git archive 8154e4945b643ba042bbf3af962b5b3af105349b | tar -x -C target/zz/before;; same-*) git archive 804d4e37734a463a40693d0061be64cfae6ee5cc | tar -x -C target/zz/before;; esac
           ci/run bash target/zz/do.sh "$WHAT"
       - name: Keep the program
         if: matrix.what == 'program'

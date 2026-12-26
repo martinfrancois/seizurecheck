@@ -21,4 +21,15 @@ W=$1; case $W in
   for r in before after; do D=.; [ $r = before ] && D=target/zz/before; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo build --release --locked -p seizurecheck-core --example analysis_speed) && cp $CARGO_TARGET_DIR/release/examples/analysis_speed /tmp/$r; res "build $r" $?; done
   for r in before after; do valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file=/tmp/$r.cg /tmp/$r 'all six' --content sRGB --picture $P --threads 1 --frames 30 > /tmp/$r.log 2>&1 & done; wait
   for r in before after; do echo "RES $P $r $(grep refs /tmp/$r.log)"; done; [ $(grep -l refs /tmp/before.log /tmp/after.log | wc -l) = 2 ]; res counted $?;;
+ seeds) SEIZURECHECK_SEEDS=858000..860000 cargo test --release -p seizurecheck-core --test agreement -- --ignored many_moving_flashes; res seeds $?;;
+ footage) cargo xtask fetch-ffmpeg && cargo xtask real-footage --require-all; res footage $?;;
+ same-*) case $W in
+   same-a) L="luma-test_case_1.mp4 luma-test_case_2.mp4 luma-test_case_3.mp4 luma-test_case_4.mp4 luma-test_case_5.mp4 luma-test_case_6.mp4 luma-test_case_7.mp4 luma-test_case_8.mp4 luma-test_case_9.mp4 luma-test_case_10.mp4";;
+   same-b) L="Lightningstorm01.webm bird-720p.webm DOD_100849516-720x406-800k.mp4 iss-lab-interlaced-sd.mpg car-park-portrait-25fps.mpg arctic-ice-graphics-50fps.webm lucy-spacecraft-portrait.mp4";;
+   same-c) L="big-buck-bunny-meadow-1080p60.mp4 big-buck-bunny-fast-cuts-1080p30.mp4";; esac
+  cargo xtask fetch-ffmpeg; 
+  for r in before after; do D=.; [ $r = before ] && D=target/zz/before; (cd $D && find . -name '*.rs' -not -path './target/*' -exec touch {} + && cargo xtask fetch-ffmpeg && cargo build --release --locked -p seizurecheck-cli) && cp $CARGO_TARGET_DIR/release/seizurecheck target/zz/out/$r; res "build $r" $?; done
+  sha256sum target/zz/out/*
+  cargo xtask real-footage --require-all --program /work/target/zz/out/after $L; res "pinned results" $?
+  cd target/zz/out && python3 ../samemap.py before after 8 1 $(for i in $L; do echo $SEIZURECHECK_FOOTAGE/$i; done) | cut -c1-900 | tee /tmp/same.txt; grep -q ' 0 differ' /tmp/same.txt; res same $?;;
 esac; exit $bad
