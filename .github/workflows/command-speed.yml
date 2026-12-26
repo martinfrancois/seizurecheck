@@ -98,3 +98,4 @@ jobs:
           ci/run bash -c 'git config --global --add safe.directory "*" && exec "$@"' bash \
             cargo xtask benchmark --suite command "${against[@]}" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+# Trial with the code of 0.7.0.
