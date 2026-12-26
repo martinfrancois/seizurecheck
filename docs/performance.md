@@ -2052,11 +2052,15 @@ under all six rule sets, 16.5 s and 16.1 s under Ofcom. The most memory differed
 
 [ADR 0055](adr/0055-wcag-fine-balanced-patterns-by-a-block-and-balance-test.md) leaves transitions in
 fine patterns out of the count. The sides of its block and of its balance box, in pixels, depend on
-the picture's size. The filter that tests 64 columns at a time knew only the 4 and 6 pixels of 1080
-lines. At other sizes one thread wrote the transitions of a frame out pixel by pixel and filtered
-them, one frame after the other. The filter now takes each block of up to 8 pixels and each box of 2
-to 16, so up to 4096 by 2160 pixels under the default viewing condition
+the picture's size. The filter that works on words of 64 columns knew only the 4 and 6 pixels of
+1920 by 1080. At other sizes one thread wrote the transitions of a frame out pixel by pixel, and the
+threads then filtered that frame before the next one. The filter on words now takes each block of up
+to 8 pixels and each box of 2 to 16
 ([issue 1020](https://github.com/martinfrancois/seizurecheck/issues/1020)).
+
+Under the default viewing condition a wide picture of up to 4096 by 2160 pixels stays within that, and
+an upright one of 1080 by 1920. Upright pictures of 1440 by 2560 or 2160 by 3840 pixels and pictures of
+7680 by 4320 have larger blocks or boxes and still go through the general filter.
 
 Two scenes with all six rule sets, counted with Callgrind for each of 24 threads on 2026-12-26, in
 thousand millions of instructions:
@@ -2069,14 +2073,16 @@ thousand millions of instructions:
 | the busiest thread, whatever it did | 5.5 to 9.2 | 3.8 to 5.5 |
 | `big-buck-bunny-fast-cuts-1080p30.mp4`, 1920 by 1080, all threads | 808 | 802 |
 
-The first scene was counted three times with 0.7.0 and four times now, the second once each. The
-threads share out the work differently in each run, so the total of the busiest one varies. The
-difference at 1080p is mostly the search of idle threads for work.
+The first scene, 193 frames, was counted with `--memory 20GB`, three times with 0.7.0 and four times
+now. The second, 242 frames, was counted once each with `--memory 2600MB`, and its difference is no more
+than runs of one build differ by. The threads share out the work differently in each run, so the total
+of the busiest one varies.
 
-On 8 threads of 8 reserved processors, with the builds in turn and `--memory 20GB`, the median of seven
-runs on the first scene went from 1.35 s to 1.18 s, and its processor time from 8.0 s to 7.2 s. A clip
-of 1280 by 720 pixels, `bird-720p.webm`, took 2.6 s with both. With `--memory 2600MB`, both scenes and
-that clip took as long as before. The reports of both builds are the same.
+Both builds also ran in turn with 8 threads on 8 reserved processors. With `--memory 20GB` the first
+scene took 1.19 to 1.38 s before and 1.09 to 1.25 s now in seven runs each, with medians of 1.35 s and
+1.18 s. A clip of 1280 by 720 pixels, `bird-720p.webm`, took 2.5 to 2.7 s before and 2.4 to 2.8 s now.
+With `--memory 2600MB` neither these two nor the second scene showed a clear difference. The reports of
+both builds are the same.
 
 ### Pictures of the HTML report
 
@@ -2191,10 +2197,10 @@ helper does the job, and before you join two of these, read why they are apart.
 
 ### Fine patterns under WCAG
 
-* **The filters on words beside the general filter.** `flash/fine_strip.rs` tests a strip of 48 or 56
-  columns at once. It holds blocks of up to 8 pixels and boxes of up to 16. A stated screen seen from
-  very near can need larger ones, and those go through the general filter, whose cost doesn't grow with
-  the box.
+* **The filters on words beside the general filter.** `flash/fine_strip.rs` loads 64 columns into a word
+  and tests the 48 or 56 in the middle, so that each has its neighbours. It holds blocks of up to 8
+  pixels and boxes of up to 16. Upright pictures of 1440 by 2560 pixels, pictures of 7680 by 4320 and a
+  screen seen from very near need larger ones, and those go through the general filter.
 * **A copy of the test for each common size.** `fine_strip::sized` compiles the same code again with
   the block and the box as constants. Every other size runs it with the two as values.
 
