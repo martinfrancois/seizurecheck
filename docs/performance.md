@@ -2690,28 +2690,40 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Tried:* On top of [#1079](https://github.com/martinfrancois/seizurecheck/pull/1079), looked up the
     place of a block on the map in a table, and read the starts once for all maps that share a counter
     ([#1082](https://github.com/martinfrancois/seizurecheck/issues/1082)).
-  * *Measured outcome:* The same processor time on two passages of a feature film in HD, 818 and 542
-    frames with all six rule sets: 99.9% and 100.5%, medians of six pairs on 8 reserved processors.
-    Single pairs lay between 88.6% and 112.1%. Callgrind counted 0.30 thousand million instructions for
-    the maps, against 0.29 before.
-  * *Root cause:* The estimate came from timing that step alone. In the whole program the step is too
-    small for the difference to show.
-  * *Revisit criteria:* Only if the maps come to more than 1% of the instructions of a whole run.
+  * *Measured outcome:* No gain that stands out from the spread, on two passages of a feature film in HD
+    (818 and 542 frames), all six rule sets, both reports, 24 threads on 8 reserved processors. #1079
+    took 95.4% and 98.0% of the processor time of version 0.7.0, and with this change 95.6% and 98.4%
+    (medians of four pairs). Together with the change of the next entry it took 99.9% and 100.5% of
+    #1079 (medians of six pairs, single pairs 88.6% to 112.1%). A gain below about 1% could be hidden.
+    For 77 frames Callgrind counted 0.30 thousand million instructions for the maps, against 0.29 before.
+  * *Root cause:* The estimate came from timing that step alone, 24 ns a block against 4 to 7 ns, and
+    did not hold in the whole program. The maps need as many instructions as before.
+  * *Revisit criteria:* Only with a change that lowers the instructions of the maps in a whole run. They
+    were about 0.5% of all instructions here, and 2.4% of the processor time over ten one-minute passages.
 
 * **A function of its own for the loop that joins three colour planes into pixels.**
-  * *Tried:* Moved the loop `dst[i] = [now_r[i], now_g[i], now_b[i]]`, which keeps the last frames of a
-    batch, out of the large closure around it.
-  * *Measured outcome:* 100.4% and 100.3% of the processor time on the same two passages.
+  * *Tried:* The Callgrind totals of two programs differed by about 1 thousand million instructions, and
+    the loop `dst[i] = [now_r[i], now_g[i], now_b[i]]`, which keeps the last frames of a batch, seemed to
+    be the cause. Moved it out of the large closure around it, on top of #1079.
+  * *Measured outcome:* 100.4% and 100.3% of the processor time of #1079 on the same two passages (single
+    pairs 90.5% to 110.4%).
+  * *Root cause:* The loop did not cause the difference. With several threads the frames are grouped
+    differently from run to run, and one and the same program counted 53.5 to 55.1 thousand million.
+    Compare single functions, or totals of runs with one thread.
   * *Revisit criteria:* Only with a different layout of the kept frames that needs no such loop.
 
 * **Skipping the cells of moving flashes on frames that cannot need them.**
-  * *Examined, not built:* The search for flashes that move keeps counts per cell. On ten one-minute
-    passages of a feature film in HD it took 27.7 of 1,758.6 core-seconds. The rules on the whole frame
-    read the cells on 0.2% to 1% of the frames of calm passages and on up to 15% of the frames of others.
-  * *Why not:* Deciding that a frame does not need them takes the exact total of the changed pixels,
-    which is most of the work. A limit that costs nothing, 64 pixels for each word with a change, lets
-    54% to 100% of the frames through at the most frequent stage. The estimated saving was under 0.5% of
-    the processor time.
+  * *Tried:* Counted how often the cells are needed, and built nothing. The search for flashes that move
+    keeps counts per cell. On ten one-minute passages of a feature film in HD it took 27.7 of 1,758.6
+    core-seconds.
+  * *Measured outcome:* On four other passages, the rules on the whole frame need the cells on 0.2% to 1%
+    of the frames of the two calm ones, and on up to 15% of the frames of the others. Two counts are read
+    by rules that measure in a window. One needs the cells on 81% to 100% of the frames of all four, the
+    other on 2% and 5% of the calm frames and on over 90% of the others. The saving was estimated, not
+    measured, at under 0.5% of the processor time.
+  * *Root cause:* Only the exact total of the changed pixels shows that a frame does not need the cells,
+    and that total is most of the work. A limit that costs almost nothing, 64 pixels for each word with a
+    change, still lets 54% to 100% of the frames through for the count where it helps least.
   * *Revisit criteria:* A cheaper upper limit on the changed pixels of a frame, below the area that the
     rules ask for on most frames.
 
@@ -3361,13 +3373,16 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Measured outcome:* 35.31 s against 35.64 s (-0.9%) for the first pass of three one-minute passages
     of a feature film in HD, all six rule sets, both reports, 24 threads, in a glibc build (the released
     Linux program uses musl). The three rounds of each program overlap: 35.27, 35.96 and 35.71 s before,
-    35.74, 35.13 and 35.06 s after. Processor time rose from 690 to 694 s. The idle time of all
-    threads fell from 165.2 to 153.5 s, and the two causes aimed at from 31.8 to 26.9 s. That is 15% of
-    what they could have brought at most. The limit for going on was a third.
+    35.74, 35.13 and 35.06 s after. Processor time rose from 690 to 694 s. The idle time of all threads
+    fell from 165.2 to 153.5 s. Of that, the time a batch waited for a share held up by a search fell from
+    18.1 to 10.8 s, and the time in which the thread that puts the batches together sat in a search rose
+    from 13.7 to 16.1 s. Together that is 15% of what the two could have brought at most. The trial was to
+    go on only from a third.
   * *Root cause:* The estimate rested on the calls found on the stack below a search. Such entries can be
-    left over from earlier calls, and the changed program shows them as often as before. Under a power
-    limit a thread that gets busy is also worth less than its share of the threads, because the clock of
-    the others can fall. It is still worth something. See the paragraph on the clock in
+    left over from earlier calls, and the changed program shows them as often as before. A power limit
+    may also have taken a part of the gain: when one more thread gets busy, the clock of the others can
+    fall, so that thread brings less than its own work, but still something. The clock was not recorded in
+    this trial. See the paragraph on the clock in
     [Reproducing the full Dominion measurements](#reproducing-the-full-dominion-measurements).
   * *Revisit criteria:* A count inside the program, not from the stack, that shows how long a batch waits
     for a search. Compare the elapsed time and the instructions. Core-seconds also rise when the clock
