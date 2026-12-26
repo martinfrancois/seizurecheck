@@ -2,12 +2,12 @@
 name: Frames 30 measured per repair
 on:
   push:
-    branches: [tmp/fps30-measure5]
+    branches: [tmp/fps30-measure6]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: fps30-measure5
+  group: fps30-measure6
   cancel-in-progress: true
 jobs:
   measure:
@@ -17,18 +17,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [count1, time]
-        rules: [ofcom, all]
-        clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4, tears-of-steel-bridge-daylight.mov]
-        exclude:
-          - {what: count1, clip: tears-of-steel-bridge-daylight.mov}
+        what: [time]
+        rules: [all]
+        clip: [big-buck-bunny-fast-cuts-1080p30.mp4, lucy-spacecraft-portrait.mp4]
         include:
           - {what: same, rules: all, clip: public}
           - {what: same, rules: ofcom, clip: public}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: {persist-credentials: false}
-      - run: mkdir bin; read a b < zz/run; gh run download $a -R martinfrancois/seizurecheck -n program-base -n program-c6f -D dl; gh run download $b -R martinfrancois/seizurecheck -n program-xfinal -D dl/program-xfinal; find dl -type f -exec mv {} bin/ \;; ls -l bin
+      - run: mkdir bin; read a b c < zz/run; gh run download $a -R martinfrancois/seizurecheck -n program-c6f -D dl; gh run download $b -R martinfrancois/seizurecheck -n program-xfinal -D dl/program-xfinal; gh run download $c -R martinfrancois/seizurecheck -n program-xfinal3 -D dl/program-xfinal3; find dl -type f -exec mv {} bin/ \;; ls -l bin
         env: {GH_TOKEN: "${{ github.token }}"}
       - run: |
           chmod +x bin/*; sudo apt-get update -q >/dev/null; sudo apt-get install -yq valgrind ffmpeg gcc >/dev/null
