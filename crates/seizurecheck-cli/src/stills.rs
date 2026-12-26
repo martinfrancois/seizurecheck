@@ -205,7 +205,10 @@ impl PictureCapture {
         }
         if let Some(tx) = self.tx.as_ref() {
             // Without a worker left there is no still, and the report reads the frame again.
+            crate::times::CAPTURED.fetch_add(1, Ordering::Relaxed);
+            let since = std::time::Instant::now();
             let _ = tx.send((position, frame));
+            crate::times::add(&crate::times::SENDING_NS, since);
         } else {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
@@ -324,7 +327,10 @@ impl Pictures {
         self.ensure_started();
         if let Some(tx) = self.tx.as_ref() {
             // Without a worker left there is no still, and the report reads the frame again.
+            crate::times::CAPTURED.fetch_add(1, Ordering::Relaxed);
+            let since = std::time::Instant::now();
             let _ = tx.send((position, frame));
+            crate::times::add(&crate::times::SENDING_NS, since);
         } else {
             let timestamp = frame.timestamp();
             let scaled = scaled(&frame);
@@ -552,6 +558,12 @@ pub(super) fn read_encoded_with_cache(
                 .or_insert(still.frame.timestamp);
         }
     }
+    crate::times::at(&format!(
+        "stills: wanted {} different {} missing {}",
+        wanted.len(),
+        images.len() + missing.len(),
+        missing.len()
+    ));
     if let Some((&last, _)) = missing.last_key_value() {
         if missing.len() >= 8 {
             waiting.use_a_file();
@@ -767,9 +779,15 @@ fn encode_stored(
     png_scratch: &mut Vec<u8>,
     waiting: &WaitingPictures,
 ) -> Option<StoredStill> {
+    let since = std::time::Instant::now();
     scaled.image.encode_png_into(png_scratch);
+    crate::times::add(&crate::times::ENCODING_NS, since);
     let stored_bytes = u64::try_from(png_scratch.len()).unwrap_or(u64::MAX);
+    let since = std::time::Instant::now();
     let data = waiting.keep(png_scratch)?;
+    crate::times::add(&crate::times::KEEPING_NS, since);
+    crate::times::ENCODED.fetch_add(1, Ordering::Relaxed);
+    crate::times::BYTES.fetch_add(stored_bytes, Ordering::Relaxed);
     Some(StoredStill {
         width: scaled.image.width,
         height: scaled.image.height,

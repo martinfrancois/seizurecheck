@@ -160,6 +160,7 @@ fn check_with_progress(check: &Check, progress: &ProgressLine) -> Result<u8, NoV
         },
         check.colour,
     )?;
+    seizurecheck::times_at("reports in place");
     progress.step("complete", 100);
     if check.count_shared_pattern_scans {
         progress.clear();

@@ -348,8 +348,11 @@ pub fn check_with<T>(
     let check = Check::new(file, options);
     refuse_unusable_rule_sets(&check.rule_sets)?;
     let (checked, unchanged) = measure(&check, progress, memory::available)?;
+    crate::times::at("report built");
     let made = then(checked);
+    crate::times::at("reports written");
     unchanged.finish()?;
+    crate::times::at("last hash ended");
     Ok(made)
 }
 
@@ -395,7 +398,9 @@ fn measure(
         most_memory: [check.memory, at_start].into_iter().flatten().min(),
         ..check.clone()
     };
+    crate::times::at("start");
     let input = input_file(&check.file)?;
+    crate::times::at("first hash ended");
     let whole_file = check.time_range.is_none() && check.positions.is_none();
     let decode_threads = if whole_file && check.threads.get() >= 4 {
         (check.threads.get() / 4).clamp(2, 5)
@@ -806,6 +811,7 @@ fn check_using(
         return Err(NoVerdict::unfinished(path, reason));
     }
     progress.step("checking recent frames", 65);
+    crate::times::at("main pass ended");
     if analyzer.release_pass1_flash_buffers() {
         memory::reclaim_heap();
     }
@@ -1067,6 +1073,7 @@ fn check_using(
         }
     }
     progress.step("finishing analysis", 85);
+    crate::times::at("replay ended");
     let Some(analysis) = file_read
         .finish(analyzer)
         .map_err(|error| NoVerdict::analysis(path, &error))?
@@ -1157,7 +1164,9 @@ fn check_using(
             wants_stills = !wanted.is_empty();
             let mut pics = pictures.take().expect("pictures available once");
             let plan = marks::plan(&analysis, &frame_entries, one_display);
+            crate::times::at("analysis ended");
             let no_more_reads = pics.finish_and_check_all(&wanted) && !plan.reads_the_file();
+            crate::times::at("picture threads joined");
             if no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
@@ -1174,7 +1183,9 @@ fn check_using(
                 pics,
                 check.threads,
             )?);
+            crate::times::at("missing stills read");
             marks = plan.carry_out(&marks_source, &analysis, progress);
+            crate::times::at("marks ended");
             if !no_more_reads {
                 early_unchanged = Some(PendingUnchanged::start(path, input));
             }
