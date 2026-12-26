@@ -2386,6 +2386,26 @@ future work does not repeat dead ends unless the listed assumptions change.
     `78.1%` for ITU-R/NHK, and `95.2%` for WCAG, leaving no sparse regime to defer.
   * *Revisit criteria:* Only if a non-default mode ever omits non-failing `transition_counts`.
 
+* **Paths for 16 pixels at once where many of them change (`filter_dense_directed_*`, shipped in 0.5.0 and
+  removed after 0.7.0).**
+  * *Tried:* Where at least 3 of 16 pixels were back at their extreme or possibly reversed, or at least 5
+    went on in their direction, `flash::detection` handled all 16 in a branch-free loop that the
+    compiler turns into SSE2, before the pixel-by-pixel loop. One build compared the thresholds 3 and 5 (as
+    shipped), 16 and 16 (only when all change), and 17 (never).
+  * *Measured outcome:* On two one-minute 1080p passages of *Dominion* (24 threads, all six), never taking
+    them cut the detection from 25.3 to 22.8 and from 21.1 to 18.2 core-s. On four made clips in which
+    nearly every pixel changes (8 s each, three runs each through the program), the whole check took 0.8%
+    less on noise, 0.8% less on a brightness wave, 2.5% less on black and white flashes and 0.7% more on red
+    flashes, all within the spread between runs. The detection alone took 12%, 15% and 17% less on noise and
+    the two kinds of flashes, and 5% (0.1 core-s) more on the wave. The reports were the same.
+  * *Not covered:* `analysis_speed` checks frame by frame and doesn't contain the batch detectors, so its
+    noise and flashing pictures say nothing here. Rule sets on their own were not timed.
+  * *Root cause:* Not proven. The likely reason: such a group reads up to five values for each of its 16
+    pixels and packs up to five flags, even if only three pixels needed it, and pixels that really reversed
+    go through the loop afterwards anyway.
+  * *Revisit criteria:* When a level with 256-bit vectors becomes the baseline, or for content where nearly
+    every pixel turns in every frame and the detection leads the profile.
+
 ### Red flash and lazy red share
 
 * **Removing `min_ratio` or inserting conditional `SHARE_WAS_TURNING_BIT` writes in `RedShare8`.**
