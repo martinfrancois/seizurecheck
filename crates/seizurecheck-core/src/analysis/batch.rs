@@ -3318,7 +3318,7 @@ mod tests {
         frames: &[Frame],
         threads: usize,
         window_budget: usize,
-    ) -> (crate::analysis::Analysis, BTreeSet<u64>, bool, bool) {
+    ) -> (crate::analysis::Analysis, BTreeSet<u64>, bool, u64) {
         let format = *frames[0].format();
         let mut parallel = ParallelAnalyzer::new(
             &RULE_SETS,
@@ -3354,7 +3354,8 @@ mod tests {
                 },
             )
             .expect("feed_with_pictures");
-        let spawned_async_worker = parallel.primary_mut().async_window.is_some();
+        // Until here only the thread beside the analysis reads frames a second time.
+        let read_by_the_thread = parallel.frames_read_from_memory();
         parallel.replay_recent(None, |pos, _| {
             captured.insert(pos);
         });
@@ -3369,7 +3370,7 @@ mod tests {
             .finish(None)
             .expect("parallel finish")
             .expect("parallel resolved");
-        (analysis, captured, needed_external, spawned_async_worker)
+        (analysis, captured, needed_external, read_by_the_thread)
     }
 
     #[test]
@@ -3397,11 +3398,11 @@ mod tests {
             "test fixture must trigger pattern failures in both stretches: {expected_starts:?}"
         );
 
-        let (async_got, async_caps, async_ext, spawned) = run_all6_window_case(&frames, 4, 1 << 24);
+        let (async_got, async_caps, async_ext, read) = run_all6_window_case(&frames, 4, 1 << 24);
 
         assert!(
-            spawned,
-            "4-thread All-6 stream with ReplayWindow must offload work to AsyncWindowReplay"
+            read > 0,
+            "4-thread All-6 stream with ReplayWindow must read frames in AsyncWindowReplay"
         );
         assert!(
             !async_ext,
@@ -3445,8 +3446,11 @@ mod tests {
         );
 
         // 1. 256-frame window cap eviction (> 224 frames triggers near_eviction + roll_phase).
-        let (async_got, async_caps, async_ext, spawned) = run_all6_window_case(&frames, 4, 1 << 24);
-        assert!(spawned, "256-frame eviction run must use AsyncWindowReplay");
+        let (async_got, async_caps, async_ext, read) = run_all6_window_case(&frames, 4, 1 << 24);
+        assert!(
+            read > 0,
+            "256-frame eviction run must use AsyncWindowReplay"
+        );
         assert_eq!(async_got, expected);
         assert!(
             !async_ext,
@@ -3460,10 +3464,10 @@ mod tests {
         // 2. Tight byte budget forcing frequent eviction backpressure during async replay.
         let approx_frame_bytes = 128 * 64 * 3 / 2 + 128;
         let tight_budget = 96 * approx_frame_bytes;
-        let (tight_got, tight_caps, tight_ext, tight_spawned) =
+        let (tight_got, tight_caps, tight_ext, tight_read) =
             run_all6_window_case(&frames, 4, tight_budget);
         assert!(
-            tight_spawned,
+            tight_read > 0,
             "tight-budget eviction run must use AsyncWindowReplay"
         );
         assert_eq!(

@@ -66,6 +66,14 @@ pub fn compare(frames: &[Frame], ranges: &[Range<usize>]) -> Compared {
     for (rule_set, reference) in RULE_SETS.iter().zip(&references) {
         let alone = caught(|| in_batches(&[*rule_set], frames, ranges));
         check("alone, in batches", alone, std::slice::from_ref(reference));
+        if rule_set.pattern.is_some() {
+            let alone = caught(|| as_the_command(&[*rule_set], frames));
+            check(
+                "alone, as the command",
+                alone,
+                std::slice::from_ref(reference),
+            );
+        }
     }
     compared
 }
@@ -165,9 +173,11 @@ fn in_batches(rule_sets: &[RuleSet], frames: &[Frame], ranges: &[Range<usize>]) 
 /// for the patterns, more pattern workers, buffers given back early and stretches read again
 /// side by side.
 fn as_the_command(rule_sets: &[RuleSet], frames: &[Frame]) -> Analysis {
+    let format = frames[0].format();
+    let pixels = usize::try_from(format.width * format.height).expect("a small picture");
     let options = ParallelOptions {
         pattern_workers: Some(4),
-        recent_bytes: 16 << 20,
+        recent_bytes: pixels * 6 * 256,
         ..options(8)
     };
     let mut analyzer = parallel(rule_sets, frames, options);

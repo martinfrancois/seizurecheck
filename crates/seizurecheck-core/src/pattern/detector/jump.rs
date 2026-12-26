@@ -623,14 +623,55 @@ impl PatternDetector {
 
     // Leave one turn memory for a fresh reference and another for the old
     // readings to expire. Past this deadline, reading more cannot help.
+    // The oldest reading that still counts is of the frame before the memory. A frame is read
+    // before it can renew the reference, so the reference must be fresh one frame earlier.
     pub(crate) fn history_due(requested: u32, timeline: &Timeline) -> u32 {
         let turn = timeline.oldest_within(requested, MOTION_LOOKBACK);
-        timeline.oldest_within(turn.saturating_sub(1).max(1), MOTION_LOOKBACK)
+        timeline.oldest_within(turn.saturating_sub(2).max(1), MOTION_LOOKBACK)
     }
 
     pub(crate) fn history_settled_before(&self, deadline: u32) -> bool {
         self.trial
             .as_ref()
             .is_none_or(|trial| trial.settled.is_some_and(|k| k < deadline))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MOTION_LOOKBACK, PatternDetector, Timeline};
+    use crate::frame::TimeBase;
+    use crate::rule_set::Interval;
+
+    const GAP: Interval = Interval::fraction(1, 2);
+
+    /// 400 frames at 60 frames per second, of which frame 200 is shown for `shown` frame times.
+    fn with_a_long_frame(shown: i64) -> Timeline {
+        let mut timeline = Timeline::new(TimeBase::new(1, 60).expect("a time base"));
+        for number in 1..=400 {
+            timeline.push(number + if number > 200 { shown - 1 } else { 0 });
+        }
+        timeline
+    }
+
+    /// A late start can take another picture as its reference than a reading from the beginning.
+    /// The last start that is accepted must have renewed it before the oldest reading that counts.
+    #[test]
+    fn an_accepted_late_start_has_a_fresh_reference_in_every_reading_that_counts() {
+        for shown in [1, 20, 31, 40, 60, 90] {
+            let timeline = with_a_long_frame(shown);
+            for requested in 180..=400 {
+                let settled = PatternDetector::history_due(requested, &timeline) - 1;
+                // Every tile has been empty for a gap by then, so the reference is at least as old.
+                let Some(reference) = timeline.oldest_within(settled.max(1), GAP).checked_sub(2)
+                else {
+                    continue;
+                };
+                let oldest = timeline.oldest_within(requested, MOTION_LOOKBACK) - 1;
+                let fresh = (reference + 1..oldest)
+                    .any(|number| reference < timeline.oldest_within(number, MOTION_LOOKBACK));
+                assert!(fresh, "frame 200 shown for {shown}, frame {requested}");
+            }
+        }
     }
 }
