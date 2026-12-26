@@ -63,7 +63,8 @@ Narrowed by [ADR 0617](0617-a-video-with-an-icc-profile-is-measured-with-its-col
 video has an ICC profile, missing primaries and a missing transfer function come from the profile. The
 matrix and the range follow the rule of this record.
 [ADR 0611](0611-an-animated-webp-or-avif-with-an-icc-profile-is-measured-with-its-colours.md) does the same for an
-animated WebP or AVIF, and [ADR 0621](0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md) for a
+animated WebP or AVIF, with the matrix and the range of ADR 0562 where the pictures state none,
+[ADR 0424](0424-png-icc-profiles-are-recognised-by-their-contents.md) for an animated PNG, and [ADR 0621](0621-an-icc-profile-in-the-pictures-of-a-video-gives-its-colours.md) for a
 profile inside the pictures of a video.
 
 ## Context and Problem Statement

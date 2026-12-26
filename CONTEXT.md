@@ -77,7 +77,7 @@ _Avoid_: Gap, blind spot, skipped
 **Not read**:
 Said of a video seizurecheck cannot read correctly because of its layout or reconstruction arithmetic.
 Examples include an MPEG-2 stream that stores each field picture in a packet of its own, a
-stream whose headers describe the colours in different ways, or a file whose container states
+stream whose headers describe the colours in ways seizurecheck cannot measure together, or a file whose container states
 other colours than its stream. The file may be well
 formed, but nothing shows that the decoder gives the pictures, with their colour description,
 that another decoder shows, so there is no verdict. For MPEG-1 and

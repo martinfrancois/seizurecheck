@@ -4583,9 +4583,9 @@ not whole. Why:
 
 #### Scenario: A recognised profile
 
-- **WHEN** each picture of a Motion JPEG or TIFF video, or of a JPEG 2000 video with subsampled chroma, without colour
-  tags holds a Display P3 profile, or
-  the `jp2h` box of a JPEG 2000 track or a copy of it in the header of a MOV, Matroska, AVI or NUT stream does
+- **WHEN** a video without colour tags is Motion JPEG, TIFF, or JPEG 2000 with subsampled chroma, and a Display P3
+  profile is in each picture or, for JPEG 2000, in the `jp2h` box of the track or a copy of it in the header of a MOV,
+  Matroska, AVI or NUT stream
 - **THEN** the video is measured with the primaries of Display P3 and the sRGB curve
 
 #### Scenario: Another profile
