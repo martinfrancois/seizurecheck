@@ -61,8 +61,3 @@ pub(crate) struct Within(usize);
 pub(crate) fn within(at: usize) -> Within { let was = phase(); mark(at); Within(was) }
 impl Drop for Within { fn drop(&mut self) { mark(self.0); } }
 pub(crate) fn many(at: usize, groups: [&[bool]; 4]) { for (i, g) in groups.iter().enumerate() { add(at + i, g.iter().filter(|&&v| v).count() as u64); } }
-
-pub(crate) struct Within(usize);
-pub(crate) fn within(at: usize) -> Within { let was = phase(); mark(at); Within(was) }
-impl Drop for Within { fn drop(&mut self) { mark(self.0); } }
-pub(crate) fn many(at: usize, groups: [&[bool]; 4]) { for (i, g) in groups.iter().enumerate() { add(at + i, g.iter().filter(|&&v| v).count() as u64); } }
