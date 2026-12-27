@@ -1285,6 +1285,52 @@ Gathering a group's 16 lines a step at a time across the lines, so that one step
 next to each other, took 5.7% more instructions than the copy and the stride gather. Its cycles
 were the same, 279.4 billion at a load of 21 against 278.9 at a load of 16, so it was dropped.
 
+### The edges of eight lines are found without a branch
+
+The search for patterns takes 8 lines at once through 8 samples each. Where only one or two of them
+may cross an edge there, it follows each alone. Where three or more may, one pass over the 64
+samples now finds every edge of all 8 lines, as a mask of 64 bits, and a loop over that mask adds
+them (`find_crossings_step8_q` and `take_crossings_step8_q` in `pattern/scan_q.rs`). Before, a pass
+found the first edge of each line, and lines that might have another were followed sample by sample.
+Where the edges lie is hard to predict, so the pass has no branch. A line still leaves the eight
+where only the exact luminance decides whether a change is large enough, and where the two rules
+read the line differently.
+
+Processor time of the whole check with all six rule sets, 4 threads and `--memory 17GB`, on GitHub's
+hosted Linux runners (`ubuntu-26.04`) on 27 December 2026, against b083ce050. Each clip had 24 pairs
+of runs with the order changed from pair to pair. The JSON and HTML reports and the exit codes were
+equal in every pair:
+
+| Clip | Change | Standard error |
+| --- | ---: | ---: |
+| `big-buck-bunny-fast-cuts-1080p30.mp4` | -2.57% | 0.18 |
+| `tears-of-steel-bridge-daylight.mov` | -1.86% | 0.43 |
+| `tears-of-steel-street-pan.mov` | -2.30% | 0.09 |
+
+Instructions, counted with Valgrind, fell by 1.2% on `big-buck-bunny-fast-cuts-1080p30.mp4` and by
+1.3% on `tears-of-steel-bridge-daylight.mov`.
+
+On video with less fine detail the gain is smaller. Ten one-minute passages of a feature film in HD ran
+with each program in turn, both reports, 4 threads on 4 reserved processors of an Intel Core Ultra 9 285
+and `--memory 17GB`, on 27 December 2026. Other work disturbed the first round: two runs of one program
+differed by up to 31%, and its mean of -4.7% (standard error 1.5) says little. In the calm second round
+they differed by 0.3% in the median. There the processor time fell by 0.86% (standard error 0.22 over the
+passages) and the elapsed time by 0.75% (0.19). One passage took 0.3% more. The reports were the same in
+all 80 runs.
+
+What was tried before it:
+
+* The first pass also built the edge and the new bounds of each line: 0.6% and 0.3% fewer
+  instructions on `tears-of-steel-bridge-daylight.mov` and `big-buck-bunny-fast-cuts-1080p30.mp4`. Not
+  timed.
+* All 8 lines went through the samples together and stopped at each sample with an edge to add it:
+  2.8% and 2.0% fewer instructions on the same clips, but no gain in processor time that stood out
+  from the spread of the runs.
+* The present pass, compiled once more for rule sets without a bright limit: the compiler built that
+  copy without vector instructions, and the whole check of `tears-of-steel-bridge-daylight.mov` took
+  15.1% more instructions. The pass therefore reads the limit while it runs. After a change here or a
+  new compiler, check in the machine code that the pass is still made of vector instructions.
+
 ### Integral images are overwritten, not cleared
 
 Every integral image was cleared to 0 on the analysis thread before the bands counted it, a pass
@@ -3703,7 +3749,7 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Root cause:* Without SSSE3 `PSHUFB` or AVX2 `vpgather`/256-bit permutes, non-contiguous `i16`
     gathers lower to scalar `movzwl`+`pinsrw` chains or multi-pass L1D shuffle/store-forwarding
     copies, costing more than the 1-cycle masked `pand` they eliminated, while packing doubled active
-    lane density and increased Tier-2 crossing frequency.
+    lane density and raised how often three or more lanes of eight cross together.
   * *Revisit criteria:* Only on SSSE3/AVX2 targets, or if horizontal quantization emits
     pre-deinterleaved even/odd planes directly with zero extra pass.
 
@@ -3740,6 +3786,11 @@ future work does not repeat dead ends unless the listed assumptions change.
   * *Revisit criteria:* Keep `EdgeQ` at 8 bytes (`i16` `1/256 cd/m²`) and `HotLaneQ` compact; any
     inline edge slab must live in a separate indexed side-array, not inside `HotLaneQ` or a linked
     list.
+
+* **Other passes for the edges of eight lines (`find_crossings_step8_q`).** Two other passes, and a
+  copy of the present one for rule sets without a bright limit, are described with their figures under
+  [The edges of eight lines are found without a branch](#the-edges-of-eight-lines-are-found-without-a-branch).
+  * *Revisit criteria:* The copy, when a compiler builds it with vector instructions.
 
 #### Probing, bucketing and upper-bound tightening
 

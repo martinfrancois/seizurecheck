@@ -19,8 +19,8 @@
 //! - Let `d = hi_q.wrapping_sub(lo_q) as u16 = u(hi) - u(lo)`.
 //!   - `d <= CHANGE_Q - 1` proves `hi - lo <= CHANGE_Q * 256 - 1 < change` (no crossing).
 //!   - `d >= CHANGE_Q + 1` proves `hi - lo >= CHANGE_Q * 256 + 1 > change` (exact crossing at `at`).
-//!   - `d == CHANGE_Q` marks `lane.ambig = true`; that single line falls back to exact `u32`
-//!     rescanning so zero crossings can ever be missed or fabricated.
+//!   - `d == CHANGE_Q` proves neither, so `resolve_d_eq_change_q` decides it from the exact `u32`
+//!     luminance.
 //! - In `probe_q`, for `S = u(ext_q[k-1]) + u(ext_q[k])`, `2*u(s) >= S + 2` proves `2*s > before+after`
 //!   and `2*u(s) + 2 <= S` proves `2*s < before+after`; any `2*u(s) in {S, S+1}` tie or candidate
 //!   run returns `ProbeQ::NeedExact` to run exact `u32` refinement on that single line.
@@ -5043,17 +5043,6 @@ fn pack_i16_mask8(v: &[i16; 8]) -> u32 {
     u32::from((m2[0] | m2[1]).cast_unsigned())
 }
 
-struct Tier2Step8 {
-    init_lo: [i16; 8],
-    init_hi: [i16; 8],
-    cross_tr: [i16; 8],
-    cross_ext: [i16; 8],
-    after_min: [i16; 8],
-    after_max: [i16; 8],
-    seen_mask: u32,
-    single_mask: u32,
-}
-
 /// Scalar multi-crossing / `d == change_q` tie tail handler for a single lane in `0..8`.
 #[inline(never)]
 #[expect(
@@ -5313,131 +5302,76 @@ fn handle_crossing_scalar_one_q<const PAIR: bool>(
     (lower, upper)
 }
 
-/// Outlined `-O3` crossing handler for [`scan_step8_q`]: uses Tier-2 direct
-/// single-crossing extraction (`cross_tr`/`cross_ext`/`after_min`/`after_max`/`single_mask`)
-/// for a zero-loop, branchless >90% fast path, delegating multi-crossing lanes and `d == change_q`
-/// ties to `#[cold] handle_crossing_scalar_one_q`.
+/// Takes lane `k` alone through a strip, after the last of the crossings `taken` in it, a bit per
+/// row and lane. A lane whose line for the other rule has parted goes through the whole strip.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "outlined zero-loop single-crossing handler with cold scalar multi-crossing fallback"
+    reason = "outlined, so that the pass over eight lanes keeps its values in registers"
 )]
-fn handle_crossings_step8_q<const PAIR: bool>(
+fn take_lane_alone_step8_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
     rows: &[&[i16; 8]; 8],
-    off: usize,
-    offsets: [u8; 8],
-    t2: &Tier2Step8,
-    mut mask: u32,
-    lo8: &mut [i16; 8],
-    hi8: &mut [i16; 8],
-    watch8: &mut [u8; 8],
-    lanes: &mut [HotLaneQ],
+    k: usize,
+    idx: usize,
+    taken: u64,
+    init: (i16, i16),
+    watch: &mut u8,
+    lane: &mut HotLaneQ,
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
-) {
-    let limits = ctx.limits;
-    let change_q = limits.change_q;
-    let peer_q = limits.peer_q;
-    let single_mask = t2.single_mask;
-    while mask != 0 {
-        let k = (mask.trailing_zeros() as usize) & 7;
-        mask &= mask - 1;
-        let idx = off + usize::from(offsets[k]);
-        let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let mut lower = t2.init_lo[k];
-        let mut upper = t2.init_hi[k];
-        let plane_lane_base = ctx.plane_base + idx;
-        let at0 = ctx.at0(idx);
-        if PAIR && !lane.is_synced() {
-            let vals = rows.map(|row| row[k]);
-            lane.take_diverged_strip_step8(
-                vals,
-                at0,
-                &mut lower,
-                &mut upper,
-                &mut watch8[k],
-                peer_pool,
-                ctx.view,
-                plane_lane_base,
-                ctx.plane_stride,
-                limits,
-            );
-            lo8[k] = lower;
-            hi8[k] = upper;
-            continue;
-        }
-        // Commit Tier-2's exact first crossing inline for BOTH single- and multi-crossing lanes!
-        let mut t_start = 0_usize;
-        if ((t2.seen_mask >> k) & 1) != 0 {
-            let tr = t2.cross_tr[k];
-            let t_cross = usize::from(tr.cast_unsigned() & 7);
-            let rising = tr < 0;
-            let ext = t2.cross_ext[k];
-            let v = rows[t_cross][k];
-            let d = if rising {
-                v.wrapping_sub(ext).cast_unsigned()
-            } else {
-                ext.wrapping_sub(v).cast_unsigned()
-            };
-            let dark_end = if rising { ext } else { v };
-            if d > change_q && (!PAIR || dark_end <= peer_q) {
-                let prev = if t_cross == 0 {
-                    if at0 > 0 {
-                        ctx.view.get_q(plane_lane_base - ctx.plane_stride)
-                    } else {
-                        v
-                    }
-                } else {
-                    rows[t_cross - 1][k]
-                };
-                lane.edges.last_mut().expect("stripe").extreme = ext;
-                lane.edges.push(EdgeQ::new(at0 + t_cross, rising, v, prev));
-                if PAIR && lane.peer_idx != u32::MAX {
-                    let peer = &mut peer_pool[lane.peer_idx as usize];
-                    peer.edges.last_mut().expect("stripe").extreme = ext;
-                    peer.edges.push(EdgeQ::new(at0 + t_cross, rising, v, prev));
-                }
-                if ((single_mask >> k) & 1) != 0 {
-                    lo8[k] = if rising { i16::MAX } else { t2.after_min[k] };
-                    hi8[k] = if rising { t2.after_max[k] } else { i16::MIN };
-                    continue;
-                }
-                lower = if rising { i16::MAX } else { v };
-                upper = if rising { v } else { i16::MIN };
-                t_start = t_cross + 1;
-            }
-        }
-        let vals = rows.map(|row| row[k]);
-        let (nl, nh) = handle_crossing_scalar_one_q::<PAIR>(
-            ctx,
+) -> (i16, i16) {
+    let vals = rows.map(|row| row[k]);
+    let plane_lane_base = ctx.plane_base + idx;
+    let at0 = ctx.at0(idx);
+    let (mut lower, mut upper) = init;
+    if PAIR && !lane.is_synced() {
+        lane.take_diverged_strip_step8(
             vals,
-            plane_lane_base,
             at0,
-            t_start,
-            lower,
-            upper,
-            &mut watch8[k],
-            lane,
+            &mut lower,
+            &mut upper,
+            watch,
             peer_pool,
-            peer_used,
+            ctx.view,
+            plane_lane_base,
+            ctx.plane_stride,
+            ctx.limits,
         );
-        lo8[k] = nl;
-        hi8[k] = nh;
+        return (lower, upper);
     }
+    let from = (taken & (LANE_0 << k)).checked_ilog2().map_or(0, |last| {
+        let row = last as usize / 8;
+        let rising = lane.edges.last().expect("stripe").rising();
+        lower = if rising { i16::MAX } else { vals[row] };
+        upper = if rising { vals[row] } else { i16::MIN };
+        row + 1
+    });
+    handle_crossing_scalar_one_q::<PAIR>(
+        ctx,
+        vals,
+        plane_lane_base,
+        at0,
+        from,
+        lower,
+        upper,
+        watch,
+        lane,
+        peer_pool,
+        peer_used,
+    )
 }
 
-/// Fast 1–2-lane (and wake-only) scalar crossing handler for [`scan_step8_q`].
-/// Bypasses the 8-lane 12-array Tier-2 SIMD extractor when only 1 or 2 lanes trigger in an
-/// 8-pixel chunk (50–70% of natural-video edge chunks), touching zero quiet lanes and avoiding
-/// all Tier-2 stack spills.
+/// The bits of the first lane in a mask of eight rows of eight lanes.
+const LANE_0: u64 = 0x0101_0101_0101_0101;
+
+/// Takes the lanes in `mask` through the eight rows of a strip, each alone. Runs where at most two
+/// of the eight are marked as possibly having a crossing, as in 50 to 70% of the marked groups in
+/// natural video. Any number of the eight may be there only because their other line wakes.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    reason = "outlined 1-2-lane scalar crossing handler bypasses 8-lane Tier-2 SIMD extractor"
+    reason = "outlined, so that the pass over all lanes stays small"
 )]
 fn handle_crossings_1or2_step8_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
@@ -5454,72 +5388,116 @@ fn handle_crossings_1or2_step8_q<const PAIR: bool>(
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
 ) {
-    let limits = ctx.limits;
     while mask != 0 {
         let k = (mask.trailing_zeros() as usize) & 7;
         mask &= mask - 1;
         let idx = off + usize::from(offsets[k]);
-        let lane = &mut lanes[idx];
-        if lane.ambig {
-            continue;
-        }
-        let mut lower = init_lo[k];
-        let mut upper = init_hi[k];
-        let vals = rows.map(|row| row[k]);
-        let plane_lane_base = ctx.plane_base + idx;
-        let at0 = ctx.at0(idx);
-        if PAIR && !lane.is_synced() {
-            lane.take_diverged_strip_step8(
-                vals,
-                at0,
-                &mut lower,
-                &mut upper,
-                &mut watch8[k],
-                peer_pool,
-                ctx.view,
-                plane_lane_base,
-                ctx.plane_stride,
-                limits,
-            );
-            lo8[k] = lower;
-            hi8[k] = upper;
-            continue;
-        }
-        let (nl, nh) = handle_crossing_scalar_one_q::<PAIR>(
+        (lo8[k], hi8[k]) = take_lane_alone_step8_q::<PAIR>(
             ctx,
-            vals,
-            plane_lane_base,
-            at0,
+            rows,
+            k,
+            idx,
             0,
-            lower,
-            upper,
+            (init_lo[k], init_hi[k]),
             &mut watch8[k],
-            lane,
+            &mut lanes[idx],
             peer_pool,
             peer_used,
         );
-        lo8[k] = nl;
-        hi8[k] = nh;
     }
 }
 
-/// Outlined 8-lane Tier-2 directional SSE2 crossing extractor, shared across all sampling modes
-/// (eliminating the 20-copy L1I blowup in Tier-1) and invoked only when `>= 3` lanes trigger
-/// simultaneously in the same 8-pixel chunk.
+/// The crossings of eight lanes over the eight rows of a strip.
+///
+/// A change of exactly `change_q` counts as one here, though the exact luminance may decide against
+/// it. From there on the lane's crossings and bounds are only a guess, and so they are in a lane
+/// whose line for the other rule has parted. [`take_lane_alone_step8_q`] replaces them.
+struct Crossings {
+    /// A bit for each, eight to a row.
+    at: u64,
+    /// In each row the extreme of the stripe that ends at the lane's crossing there.
+    last: [[i16; 8]; 8],
+}
+
+/// Finds the crossings of eight lanes over a strip without a branch, because where they lie is
+/// hard to predict. Leaves the bounds of each lane after the strip in `lo8` and `hi8`.
+///
+/// `lo` and `hi` are the lowest and highest value since the last crossing. After a rising edge only
+/// a fall can end the stripe, after a falling one only a rise, so a mask for each says whether it
+/// counts.
+#[inline(always)]
+#[expect(
+    clippy::inline_always,
+    clippy::needless_bitwise_bool,
+    reason = "the first half of the pass over eight lanes, all of it vector instructions"
+)]
+fn find_crossings_step8_q(
+    limits: FastLaneLimitsQ,
+    rows: &[&[i16; 8]; 8],
+    init_lo: &[i16; 8],
+    init_hi: &[i16; 8],
+    lo8: &mut [i16; 8],
+    hi8: &mut [i16; 8],
+) -> Crossings {
+    let mask = |on: bool| if on { -1_i16 } else { 0 };
+    let c_m1 = limits.change_m1_i16;
+    // Not a `const` parameter for rule sets without a bright limit: the compiler builds that copy
+    // without vector instructions, and the whole check takes 15% more instructions.
+    let dark_q = limits.dark_q;
+    let mut lo = *init_lo;
+    let mut hi = *init_hi;
+    let mut can_rise = lo.map(|lo| mask(lo != i16::MAX));
+    let mut can_fall = hi.map(|hi| mask(hi != i16::MIN));
+    let mut hits = [[false; 16]; 4];
+    let mut last = [[0_i16; 8]; 8];
+    for t in 0..8 {
+        let row = rows[t];
+        for k in 0..8 {
+            let v = row[k];
+            let up = (v > lo[k].saturating_add(c_m1)) & (lo[k] <= dark_q);
+            let down = (hi[k].saturating_sub(c_m1) > v) & (v <= dark_q);
+            let rise = mask(up) & can_rise[k];
+            let fall = mask(down) & can_fall[k];
+            let hit = rise | fall;
+            hits[t / 2][t % 2 * 8 + k] = hit != 0;
+            last[t][k] = (lo[k] & rise) | (hi[k] & !rise);
+            // A crossing begins both bounds anew: the highest or lowest value gives way to `v`.
+            let begin = hit ^ i16::MIN;
+            lo[k] = lo[k].max(begin).min(v);
+            hi[k] = hi[k].min(!begin).max(v);
+            can_rise[k] = (can_rise[k] & !rise) | fall;
+            can_fall[k] = (can_fall[k] & !fall) | rise;
+        }
+    }
+    for k in 0..8 {
+        lo8[k] = (lo[k] & can_rise[k]) | (i16::MAX & !can_rise[k]);
+        hi8[k] = (hi[k] & can_fall[k]) | (i16::MIN & !can_fall[k]);
+    }
+    let [a, b, c, d] = hits.map(|two_rows| u64::from(pack_16_bools(two_rows)));
+    Crossings {
+        at: a | b << 16 | c << 32 | d << 48,
+        last,
+    }
+}
+
+/// Takes eight lanes at once through the eight rows of a strip. Runs only where at least three of
+/// them are marked as possibly having a crossing.
+///
+/// A lane leaves the eight for [`take_lane_alone_step8_q`] where a change is exactly `change_q`,
+/// which only the exact luminance decides, and where the other rule has a line of its own or needs
+/// one from here on.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
-    clippy::needless_bitwise_bool,
-    reason = "outlined 8-lane SSE2 Tier-2 extractor shared across all sampling modes"
+    reason = "outlined, so that the pass over all lanes stays small"
 )]
-fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
+fn take_crossings_step8_q<const PAIR: bool>(
     ctx: &Step8Ctx<'_>,
     rows: &[&[i16; 8]; 8],
     off: usize,
     offsets: [u8; 8],
     init_lo: &[i16; 8],
     init_hi: &[i16; 8],
-    raw_mask: u32,
     wake_mask: u32,
     lo8: &mut [i16; 8],
     hi8: &mut [i16; 8],
@@ -5528,87 +5506,54 @@ fn tier2_crossings_step8_q<const PAIR: bool, const NO_DARK: bool>(
     peer_pool: &mut Vec<PeerLaneQ>,
     peer_used: &mut usize,
 ) {
-    let c_m1 = ctx.limits.change_m1_i16;
-    let dark_q = ctx.limits.dark_q;
-    let mut pmin = *init_lo;
-    let mut pmax = *init_hi;
-    let mut seen = [0_i16; 8];
-    let mut after_fall = [0_i16; 8];
-    let mut after_rise = [0_i16; 8];
-    let mut cross_tr = [0_i16; 8];
-    let mut cross_ext = [0_i16; 8];
-    let mut after_min = [i16::MAX; 8];
-    let mut after_max = [i16::MIN; 8];
-    let mut not_s1 = [0_i16; 8];
-    let mut not_s2 = [0_i16; 8];
-    for k in 0..8 {
-        not_s1[k] = if init_lo[k] == i16::MAX { 0 } else { -1 };
-        not_s2[k] = if init_hi[k] == i16::MIN { 0 } else { -1 };
-    }
-    for (t, r) in rows.iter().enumerate() {
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "t in 0..8"
-        )]
-        let t_i16 = t as i16;
-        for k in 0..8 {
-            let v = r[k];
-            let f_hit = if NO_DARK {
-                pmax[k].saturating_sub(c_m1) > v
-            } else {
-                (pmax[k].saturating_sub(c_m1) > v) & (v <= dark_q)
-            };
-            let r_hit = if NO_DARK {
-                v > pmin[k].saturating_add(c_m1)
-            } else {
-                (v > pmin[k].saturating_add(c_m1)) & (pmin[k] <= dark_q)
-            };
-            let f_m = if f_hit { -1_i16 } else { 0_i16 };
-            let r_m = if r_hit { -1_i16 } else { 0_i16 };
-            let f_eff = f_m & not_s2[k];
-            let r_eff = r_m & not_s1[k];
-            let hit = f_eff | r_eff;
-            let prev_seen = seen[k];
-            let first = hit & !prev_seen;
-            let cur_seen = prev_seen | hit;
-            seen[k] = cur_seen;
-            after_fall[k] |= f_m & prev_seen;
-            after_rise[k] |= r_m & prev_seen;
-            let tr_val = t_i16 | (r_eff & i16::MIN);
-            let ext_val = (pmin[k] & r_eff) | (pmax[k] & !r_eff);
-            cross_tr[k] |= tr_val & first;
-            cross_ext[k] |= ext_val & first;
-            let v_min = (v & cur_seen) | (i16::MAX & !cur_seen);
-            let v_max = (v & cur_seen) | (i16::MIN & !cur_seen);
-            after_min[k] = after_min[k].min(v_min);
-            after_max[k] = after_max[k].max(v_max);
-            pmax[k] = pmax[k].max(v);
-            pmin[k] = pmin[k].min(v);
-        }
-    }
-    let seen_mask = pack_i16_mask8(&seen) & raw_mask;
-    let exact_mask = seen_mask | wake_mask;
-    if exact_mask != 0 {
-        let mut single_v = [0_i16; 8];
-        for k in 0..8 {
-            let is_rising_m = cross_tr[k] >> 15;
-            let maybe_second = (after_fall[k] & is_rising_m) | (after_rise[k] & !is_rising_m);
-            single_v[k] = seen[k] & !maybe_second;
-        }
-        let t2 = Tier2Step8 {
-            init_lo: *init_lo,
-            init_hi: *init_hi,
-            cross_tr,
-            cross_ext,
-            after_min,
-            after_max,
-            seen_mask,
-            single_mask: pack_i16_mask8(&single_v) & seen_mask,
-        };
-        handle_crossings_step8_q::<PAIR>(
-            ctx, rows, off, offsets, &t2, exact_mask, lo8, hi8, watch8, lanes, peer_pool, peer_used,
+    let limits = ctx.limits;
+    let found = find_crossings_step8_q(limits, rows, init_lo, init_hi, lo8, hi8);
+    let mut alone = |k: usize, taken: u64, lanes: &mut [HotLaneQ]| {
+        let idx = off + usize::from(offsets[k]);
+        (lo8[k], hi8[k]) = take_lane_alone_step8_q::<PAIR>(
+            ctx,
+            rows,
+            k,
+            idx,
+            taken,
+            (init_lo[k], init_hi[k]),
+            &mut watch8[k],
+            &mut lanes[idx],
+            peer_pool,
+            peer_used,
         );
+    };
+    let mut left = found.at;
+    if PAIR {
+        for k in (0..8).filter(|k| wake_mask >> k & 1 != 0) {
+            alone(k, 0, lanes);
+            left &= !(LANE_0 << k);
+        }
+    }
+    while left != 0 {
+        let place = left.trailing_zeros() as usize;
+        let (t, k) = (place / 8, place % 8);
+        let idx = off + usize::from(offsets[k]);
+        let lane = &mut lanes[idx];
+        let (v, last) = (rows[t][k], found.last[t][k]);
+        if v.abs_diff(last) == limits.change_q
+            || (PAIR && (lane.peer_idx != u32::MAX || v.min(last) > limits.peer_q))
+        {
+            alone(k, found.at & ((1 << place) - 1), lanes);
+            left &= !(LANE_0 << k);
+            continue;
+        }
+        left &= left - 1;
+        let at0 = ctx.at0(idx);
+        let prev = if t > 0 {
+            rows[t - 1][k]
+        } else if at0 > 0 {
+            ctx.view.get_q(ctx.plane_base + idx - ctx.plane_stride)
+        } else {
+            v
+        };
+        lane.edges.last_mut().expect("stripe").extreme = last;
+        lane.edges.push(EdgeQ::new(at0 + t, v > last, v, prev));
     }
 }
 
@@ -5645,13 +5590,13 @@ fn scan_lines_step8_q<const PAIR: bool, L: Lines>(
 }
 
 /// 8-lane 3-state SSE2 `PMINSW/PMAXSW` kernel over the eight rows of a strip, compiled once for
-/// each arrangement of the lanes. The scalar path for 1 or 2 lanes and the 8-lane Tier-2
-/// extractor are outlined, so Tier-1 fits comfortably in E-core L1I without register spilling.
+/// each arrangement of the lanes. Taking the marked lanes further is outlined, for 1 or 2 lanes and
+/// for more, so that this loop fits in the L1I of an E-core and spills no register.
 #[inline(never)]
 #[expect(
     clippy::too_many_arguments,
     clippy::too_many_lines,
-    reason = "compact SSE2 8-lane strip Tier-1 kernel with outlined crossing handlers"
+    reason = "the loop over all lanes, small enough for the L1I of an E-core"
 )]
 fn scan_step8_q<const PAIR: bool, A: Lanes>(
     ctx: &Step8Ctx<'_>,
@@ -5788,14 +5733,13 @@ fn scan_step8_q<const PAIR: bool, A: Lanes>(
                                 peer_used,
                             );
                         } else {
-                            tier2_crossings_step8_q::<PAIR, $no_dark>(
+                            take_crossings_step8_q::<PAIR>(
                                 ctx,
                                 &rows8,
                                 first + d_off,
                                 A::OFFSETS,
                                 &init_lo,
                                 &init_hi,
-                                raw_mask,
                                 wake_mask,
                                 lo8,
                                 hi8,
@@ -8847,7 +8791,7 @@ mod tests {
     )]
     fn step8_1or2_lane_fast_path_matches_reference_bit_for_bit() {
         // Exercises 0, 1, 2, 3, 4, and 8 crossing lanes per 8-pixel chunk, single & multi
-        // crossings, exact `d == change_q` ties, Tier-1 false-positive ramps, and diverged
+        // crossings, exact `d == change_q` ties, ramps marked without a crossing, and diverged
         // peer wakes across PAIR={false,true}, no_dark={false,true}, every choice of lines,
         // every start among them, and non-multiple-of-8 tail lengths.
         let width = 61_usize; // 7 full 8-pixel chunks + 5-pixel tail
@@ -8902,7 +8846,7 @@ mod tests {
                             60 << 16
                         }
                     }
-                    // Chunk 3: exactly 3 crossing lanes (lanes 0, 4, 7) -> triggers Tier-2
+                    // Chunk 3: exactly 3 crossing lanes (lanes 0, 4, 7), the fewest taken together
                     3 => {
                         if lane == 0 || lane == 4 || lane == 7 {
                             match (y + lane) % 6 {
@@ -8917,7 +8861,7 @@ mod tests {
                             50 << 16
                         }
                     }
-                    // Chunk 4: all 8 lanes crossing simultaneously + multi-crossings + Tier-1 false positives
+                    // Chunk 4: all 8 lanes crossing simultaneously + multi-crossings + a ramp marked without one
                     4 => {
                         if lane == 2 {
                             // Monotonic dip then rise in first/second half without crossing in order
@@ -8977,6 +8921,51 @@ mod tests {
             strips_match_single_samples::<OddLines>(view, width, first_line, limits);
             strips_match_single_samples::<TwoOfThree>(view, width, first_line, limits);
             strips_match_single_samples::<LastOfThree>(view, width, first_line, limits);
+        }
+    }
+
+    /// Pictures of random levels, which cross in any lane and any row of a strip, often in several
+    /// lanes at once, and often by exactly the least change or in the bright range of one rule.
+    #[test]
+    fn strips_of_random_levels_match_single_samples() {
+        // 160 less one unit is the limit of the wider rule. The lowest and highest are less than the
+        // least change from the ends of the quantized range.
+        const LEVELS: [u32; 14] = [
+            5, 20, 40, 60, 80, 145, 150, 155, 160, 165, 175, 185, 230, 250,
+        ];
+        let (width, height) = (61_usize, 41_usize);
+        let mut state = 0x2545_F491_u32;
+        let mut draw = |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            (state >> 8) % below
+        };
+        for picture in 0..60 {
+            // From rows that seldom change to rows that change every time.
+            let keep = draw(7);
+            let mut plane = vec![100_u32 << 16; width * height];
+            for at in 0..plane.len() {
+                plane[at] = if at >= width && draw(8) < keep {
+                    plane[at - width]
+                } else {
+                    let level = LEVELS[draw(14) as usize];
+                    (level << 16) - [0, 0, 1, 255, 256][draw(5) as usize]
+                };
+            }
+            let mut pq = vec![0_i16; plane.len()];
+            quantize_row(&plane, &mut pq);
+            let view = PlaneView {
+                oracle: ExactLuminance::Plane(&plane),
+                plane_q: Some(&pq),
+            };
+            let limits = |dark: u32, peer: u32| {
+                let change = 20 * LUMINANCE_UNITS_PER_CD_M2;
+                let limits = FastLaneLimits::new(change, dark, peer);
+                FastLaneLimitsQ::try_new(limits, width, height, true).unwrap()
+            };
+            strips_match_single_samples::<EveryLine>(view, width, picture % 6, limits);
+            strips_match_single_samples::<TwoOfThree>(view, width, picture % 6, limits);
         }
     }
 
@@ -10118,9 +10107,9 @@ mod tests {
     #[expect(
         clippy::too_many_lines,
         clippy::cast_possible_truncation,
-        reason = "verifies Tier-2 raw_mask gate on diverged lanes against scalar scan"
+        reason = "verifies the raw_mask gate on diverged lanes against scalar scan"
     )]
-    fn tier2_raw_mask_gate_diverged_lanes_bit_exact() {
+    fn raw_mask_gate_diverged_lanes_bit_exact() {
         // Construct a PAIR=true frame where 5..8 columns in an 8-column chunk are STATE_DIVERGED
         // (wake_mask has many bits set) while raw_mask has 0, 1, 2, 3, or 4 bits set, and verify
         // 100% bit-exactness against scalar `scan_line_pair_fast`.
