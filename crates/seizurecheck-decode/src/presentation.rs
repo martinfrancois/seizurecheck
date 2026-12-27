@@ -25,6 +25,29 @@ pub enum Presentation {
     SpatialBobRepeat,
 }
 
+/// What gives the field order of the source pictures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldOrderSource {
+    /// The decoder's flags on each picture.
+    Decoder,
+    /// The order that each picture states in its header, as in Canopus video, whose decoders flag none.
+    PictureHeader,
+    /// The order in which the fields are coded, as for Motion JPEG and uncompressed Avid video, whose decoders flag
+    /// none and whose pictures don't say which field is shown first.
+    CodedOrder,
+}
+
+impl FieldOrderSource {
+    /// The source for a codec by the name that FFmpeg gives it.
+    fn of(codec: &str) -> Self {
+        match codec {
+            "hq_hqa" | "hqx" => Self::PictureHeader,
+            "mjpeg" | "mjpegb" | "avrn" | "avui" => Self::CodedOrder,
+            _ => Self::Decoder,
+        }
+    }
+}
+
 /// A bounded snapshot describing the samples already handed to the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PresentationState {
@@ -34,9 +57,8 @@ pub struct PresentationState {
     pub analysis_format: FrameFormat,
     /// The fixed field order used by the assumption.
     pub field_order: FieldOrder,
-    /// Whether the decoder reports no order and the pictures state none, as for Motion JPEG and uncompressed Avid
-    /// video, so that the one above is the order in which the fields are coded.
-    pub in_coded_order: bool,
+    /// Where that order comes from.
+    pub field_order_source: FieldOrderSource,
     /// Independent source-picture interval provenance.
     pub interval_origin: IntervalOrigin,
     /// Number of samples handed to the caller, starting at the beginning of the source.
@@ -343,10 +365,7 @@ impl PresentedVideo {
                         ..source_format
                     },
                     field_order: metadata.field_order,
-                    in_coded_order: matches!(
-                        self.video.info().codec.as_str(),
-                        "mjpeg" | "mjpegb" | "avrn" | "avui"
-                    ),
+                    field_order_source: FieldOrderSource::of(&self.video.info().codec),
                     interval_origin: first.interval().origin,
                     samples: 0,
                     source_pictures: 0,
@@ -481,6 +500,32 @@ mod tests {
     use seizurecheck_core::frame::BitDepth;
 
     #[test]
+    fn every_codec_of_the_field_model_has_the_source_of_its_field_order() {
+        use crate::ffi::{AVI_FIELD_CODECS, FIELD_CODECS};
+        use FieldOrderSource::{CodedOrder, Decoder, PictureHeader};
+
+        let sources = [
+            ("mpeg2video", Decoder),
+            ("h264", Decoder),
+            ("prores", Decoder),
+            ("dnxhd", Decoder),
+            ("ffv1", Decoder),
+            ("hq_hqa", PictureHeader),
+            ("hqx", PictureHeader),
+            ("mjpeg", CodedOrder),
+            ("mjpegb", CodedOrder),
+            ("avrn", CodedOrder),
+            ("avui", CodedOrder),
+        ];
+        for codec in AVI_FIELD_CODECS.into_iter().chain(FIELD_CODECS) {
+            let name = codec.name();
+            let source = sources.iter().find(|(codec, _)| *codec == name);
+            let (_, source) = source.unwrap_or_else(|| panic!("{name} has no source here"));
+            assert_eq!(FieldOrderSource::of(name), *source, "{name}");
+        }
+    }
+
+    #[test]
     fn a_sample_names_its_picture_and_field_without_a_table() {
         for (field_order, even, odd) in [
             (
@@ -511,7 +556,7 @@ mod tests {
                 analysis_format: format,
                 field_order,
                 interval_origin: IntervalOrigin::CallerDeclared,
-                in_coded_order: false,
+                field_order_source: FieldOrderSource::Decoder,
                 samples: 200,
                 source_pictures: 100,
             };

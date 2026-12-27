@@ -782,7 +782,7 @@ const FIELD_FORMATS: &str = "it reads the field timing of FFV1 video in AVI, of 
     and HQX video in AVI, and of Motion JPEG and uncompressed Avid video in AVI, MP4 and MOV files";
 
 /// The codecs whose pictures in an AVI file the field model measures.
-const AVI_FIELD_CODECS: [codec::Id; 6] = [
+pub(crate) const AVI_FIELD_CODECS: [codec::Id; 6] = [
     codec::Id::FFV1,
     codec::Id::MJPEG,
     codec::Id::AVRN,
@@ -795,7 +795,7 @@ const AVI_FIELD_CODECS: [codec::Id; 6] = [
 /// keep row 0 of the stored picture and read each picture's field order from the stream. For Motion
 /// JPEG [`Weave`] gives the order, for Avid's `AVUI` [`avid::field_stored_first`] and for Canopus HQ, HQA and
 /// HQX [`coded_fields`].
-const FIELD_CODECS: [codec::Id; 9] = [
+pub(crate) const FIELD_CODECS: [codec::Id; 9] = [
     codec::Id::MPEG2VIDEO,
     codec::Id::H264,
     codec::Id::PRORES,
@@ -1960,7 +1960,7 @@ impl Source {
 
     /// The proof of a picture of an MXF or MP4/MOV file from the clock of its container: the
     /// time the container stores for the picture, which must last one picture period, and the
-    /// field order the decoder reads from the stream.
+    /// field order of the picture.
     fn container_proof(
         &self,
         clock: &ContainerClock,

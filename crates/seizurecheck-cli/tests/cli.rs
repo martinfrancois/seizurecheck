@@ -4172,7 +4172,7 @@ fn canopus_video_fails_a_flash_between_its_fields_without_an_option() {
         let presentation = &report["presentation"];
         assert_eq!(presentation["source_field_order"], order, "{name}");
         assert_eq!(
-            presentation["field_order_origin"], "decoder_output",
+            presentation["field_order_origin"], "picture_header",
             "{name}"
         );
     }

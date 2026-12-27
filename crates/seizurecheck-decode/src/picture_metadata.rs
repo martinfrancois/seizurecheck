@@ -19,7 +19,8 @@ pub struct DecodedPicture {
     pub frame: Frame,
     /// The size the picture is stored in.
     pub(crate) stored: StoredSize,
-    /// The decoder's flags for this picture, before flattening to that stream format.
+    /// The decoder's flags for this picture, before flattening to that stream format. For a codec whose decoder
+    /// flags no fields, what seizurecheck reads from the picture itself.
     pub flags: PictureFlags,
     /// Original decoder timing and the changes the clock made.
     pub timing: PictureTiming,

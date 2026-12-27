@@ -50,6 +50,9 @@ the flash where the file has what the field model needs, and names it as not che
   order. So is a Canopus picture whose tag is missing or has another value than 0 to 2.
 * **The scan in the report.** Where the picture states no order, it is the one of the container. Where the container
   states none either, the scan is `interlaced` in the JSON report and "interlaced, field order not stated" in words.
+* **The origin of the order in the report.** For Canopus video the JSON report gives `picture_header`, a value of its
+  own. `decoder_output` keeps the meaning it has in version 0.7.1, the flags of FFmpeg's decoder, as
+  [ADR 0631](0631-the-report-says-one-thing-in-one-way.md) asks for every fixed value.
 
 This narrows [ADR 0264](0264-interlaced-presentation-is-an-explicit-spatial-bob-assumption.md) and
 [ADR 0368](0368-the-field-model-reads-the-clock-of-mxf-mp4-and-mov-files.md), which take the order from the decoder's
@@ -78,6 +81,8 @@ BT.1702-3, Annex 3, asks for the fields to be taken apart and gives no method.
   `the_fields_of_canopus_video_are_shown_in_the_order_its_pictures_state` in
   `crates/seizurecheck-decode/tests/decode/presentation.rs`.
 * The unit tests of `crates/seizurecheck-decode/src/coded_fields.rs` have each value of the headers.
+* `every_codec_of_the_field_model_has_the_source_of_its_field_order` in
+  `crates/seizurecheck-decode/src/presentation.rs`.
 
 ## Pros and Cons of the Options
 

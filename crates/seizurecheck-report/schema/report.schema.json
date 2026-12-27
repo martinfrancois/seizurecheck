@@ -658,12 +658,17 @@
       "description": "Evidence behind each source picture's reported field order.",
       "oneOf": [
         {
-          "description": "The decoder's flags on each picture, or the order that each picture states in its header where the\ndecoder flags none.",
+          "description": "The decoder's retained per-picture flags.",
           "type": "string",
           "const": "decoder_output"
         },
         {
-          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures state\nnone.",
+          "description": "The order that each picture states in its header, for a codec whose decoder flags none.",
+          "type": "string",
+          "const": "picture_header"
+        },
+        {
+          "description": "The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't\nsay which field is shown first.",
           "type": "string",
           "const": "coded_order"
         }

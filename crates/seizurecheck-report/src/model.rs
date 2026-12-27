@@ -2951,11 +2951,12 @@ pub enum PresentationOrder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FieldOrderOrigin {
-    /// The decoder's flags on each picture, or the order that each picture states in its header where the
-    /// decoder flags none.
+    /// The decoder's retained per-picture flags.
     DecoderOutput,
-    /// The order in which the fields are coded, for a codec whose decoder flags none and whose pictures state
-    /// none.
+    /// The order that each picture states in its header, for a codec whose decoder flags none.
+    PictureHeader,
+    /// The order in which the fields are coded, for a codec whose decoder flags none and whose pictures don't
+    /// say which field is shown first.
     CodedOrder,
 }
 

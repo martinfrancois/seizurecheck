@@ -104,7 +104,9 @@ pub use picture::Backdrop;
 pub use picture_colours::ColourPart;
 pub use picture_metadata::{DecodedPicture, FieldCondition, PictureFlags, PictureTiming, Unproved};
 pub use picture_size::{PictureSize, PictureSizes};
-pub use presentation::{Presentation, PresentationDecodeError, PresentationState, PresentedVideo};
+pub use presentation::{
+    FieldOrderSource, Presentation, PresentationDecodeError, PresentationState, PresentedVideo,
+};
 pub use video_file::{DEFAULT_LOOP_TAIL, Options, OtherShapes, VideoFile};
 
 /// The containers this crate opens, by FFmpeg's names for their readers. A file in any other

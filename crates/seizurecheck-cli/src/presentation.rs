@@ -4,7 +4,7 @@ use seizurecheck_core::analysis::FrameTime;
 use seizurecheck_core::colour::{ColourDescription, Transfer};
 use seizurecheck_core::frame::{FieldOrder, FrameFormat};
 use seizurecheck_core::presentation::{IntervalOrigin, SourceField};
-use seizurecheck_decode::{Notes, PresentationState};
+use seizurecheck_decode::{FieldOrderSource, Notes, PresentationState};
 use seizurecheck_report::{
     FieldOrderOrigin, FieldsStopped, PresentationFailure, PresentationField,
     PresentationIntervalOrigin, PresentationModel, PresentationOrder, PresentationReport,
@@ -114,10 +114,10 @@ pub fn report(
             FieldOrder::BottomFieldFirst => PresentationOrder::BottomFieldFirst,
             FieldOrder::Progressive => PresentationOrder::Progressive,
         },
-        field_order_origin: if state.in_coded_order {
-            FieldOrderOrigin::CodedOrder
-        } else {
-            FieldOrderOrigin::DecoderOutput
+        field_order_origin: match state.field_order_source {
+            FieldOrderSource::Decoder => FieldOrderOrigin::DecoderOutput,
+            FieldOrderSource::PictureHeader => FieldOrderOrigin::PictureHeader,
+            FieldOrderSource::CodedOrder => FieldOrderOrigin::CodedOrder,
         },
         analysis_field_order: PresentationOrder::Progressive,
         source_pictures: state.source_pictures,
@@ -137,7 +137,7 @@ pub fn report(
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldOrder, IntervalOrigin, Notes, PresentationState, report};
+    use super::{FieldOrder, FieldOrderSource, IntervalOrigin, Notes, PresentationState, report};
 
     /// The fields of a file that states a display gamma of 2.8 are given the transfer function of
     /// SDR video to measure them on a television. The source picture the report describes is
@@ -160,7 +160,7 @@ mod tests {
             source_format: on_a_television,
             analysis_format: on_a_television,
             field_order: FieldOrder::TopFieldFirst,
-            in_coded_order: false,
+            field_order_source: FieldOrderSource::Decoder,
             interval_origin: IntervalOrigin::CallerDeclared,
             // Enough fields for every still of the entries.
             samples: 2_048,
@@ -198,7 +198,7 @@ mod tests {
             },
             analysis_format: format,
             field_order: FieldOrder::TopFieldFirst,
-            in_coded_order: false,
+            field_order_source: FieldOrderSource::Decoder,
             interval_origin: IntervalOrigin::CallerDeclared,
             samples: 6,
             source_pictures: 3,
