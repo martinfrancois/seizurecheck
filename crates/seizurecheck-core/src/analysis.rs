@@ -6277,36 +6277,104 @@ mod tests {
         (0..calm + seconds + calm).map(picture).collect()
     }
 
+    /// Upright stripes for two seconds, with a grey pixel at every other place of every other row.
+    /// They swap light and dark at each picture. A scan of a part of the lines reads no line that has
+    /// stripes.
+    fn stripes_with_grey_pixels(rate: u32) -> Vec<Frame> {
+        use crate::frame::ChromaSubsampling;
+
+        let (width, height) = (128_usize, 16_usize);
+        let format = narrow_format(128, 16);
+        let time_base = TimeBase::new(1, rate).expect("a rate");
+        let calm = 16;
+        let seconds = usize::try_from(rate).expect("a small rate") * 2;
+        let picture = |frame: usize| {
+            let shown = (calm..calm + seconds).contains(&frame);
+            let luma = |row: usize, column: usize| {
+                let striped = shown && row < 11 && (2..width - 6).contains(&column);
+                match (row % 2 + column % 2, ((column + 2) / 4 + frame) % 2) {
+                    _ if !striped => 90,
+                    (0, _) => 82,
+                    (_, 0) => 16,
+                    (_, _) => 235,
+                }
+            };
+            let pixels = Pixels::PlanarYCbCr8 {
+                subsampling: ChromaSubsampling::Cs420,
+                y: (0..height)
+                    .flat_map(|row| (0..width).map(move |column| luma(row, column)))
+                    .collect(),
+                cb: vec![128; width * height / 4],
+                // Groups begin once the video has colour.
+                cr: (0..width * height / 4)
+                    .map(|at| if at < width / 2 { 140 } else { 128 })
+                    .collect(),
+            };
+            let pts = i64::try_from(frame).expect("few frames");
+            Frame::new(format, Timestamp { pts, time_base }, pixels).expect("a frame")
+        };
+        (0..calm + seconds + calm).map(picture).collect()
+    }
+
     #[test]
     fn an_uncounted_pattern_is_the_same_whichever_scans_are_seen() {
+        for rate in [12, 24, 25, 30] {
+            whichever_scans_are_seen(rate, &spots(rate));
+        }
+    }
+
+    #[test]
+    fn stripes_on_lines_that_a_scan_left_out_are_an_uncounted_pattern() {
+        for rate in [24, 25, 30] {
+            whichever_scans_are_seen(rate, &stripes_with_grey_pixels(rate));
+        }
+    }
+
+    /// Compares all rule sets in groups with one frame at a time, on frames that hold an uncounted
+    /// pattern.
+    fn whichever_scans_are_seen(rate: u32, frames: &[Frame]) {
         use super::pattern_async::ScansSeen;
+        use crate::analysis::{ParallelAnalyzer, ParallelOptions};
         use crate::rule_set::RULE_SETS;
 
-        for rate in [12, 24, 25, 30] {
-            let frames = spots(rate);
-            let format = *frames[0].format();
-            let mut alone =
-                Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("an analysis");
-            for frame in &frames {
-                alone.push(frame).expect("a frame in order");
-            }
-            let expected = alone.finish().expect("an analysis");
-            assert!(
-                format!("{expected:?}").contains("UncountedPattern"),
-                "{rate} fps"
-            );
+        let format = *frames[0].format();
+        let mut alone =
+            Analyzer::new(&RULE_SETS, ViewingCondition::Default, format).expect("an analysis");
+        for frame in frames {
+            alone.push(frame).expect("a frame in order");
+        }
+        let expected = alone.finish().expect("an analysis");
+        assert!(
+            format!("{expected:?}").contains("UncountedPattern"),
+            "{rate} fps"
+        );
+        let threads = |count| std::num::NonZeroUsize::new(count).expect("some threads");
+        let full = ParallelOptions {
+            threads: threads(8),
+            pattern_bounds: true,
+            image_bytes: 1 << 22,
+            recent_bytes: 1 << 24,
+            ..ParallelOptions::default()
+        };
+        // The command with little memory: the frames kept for the exact count span several groups.
+        let small = ParallelOptions {
+            threads: threads(4),
+            pattern_bounds: true,
+            queue_capacity: 4,
+            pattern_workers: Some(2),
+            pattern_queue: Some(8),
+            batch_frames: Some(4),
+            ..ParallelOptions::default()
+        };
+        for (pass, options) in [("full", full), ("small", small)] {
             for seen in [ScansSeen::All, ScansSeen::None, ScansSeen::AsTheyEnd] {
-                let threads = std::num::NonZeroUsize::new(8).expect("8 threads");
-                let mut parallel = crate::analysis::ParallelAnalyzer::new(
+                let mut parallel = ParallelAnalyzer::with_options(
                     &RULE_SETS,
                     ViewingCondition::Default,
                     format,
-                    threads,
-                    true,
-                    1 << 22,
+                    options,
                 )
                 .expect("an analysis");
-                parallel.keep_recent(1 << 24);
                 parallel.see_scans(seen);
                 let feed = parallel.feed_with_pictures(
                     |offer| {
@@ -6324,8 +6392,22 @@ mod tests {
                         parallel.replay(at, &frames[usize::try_from(at).expect("few frames")]);
                     }
                 }
+                // Both faults were in the scans of frames that are analysed in groups.
+                let largest = parallel.primary_mut().max_committed_all6_batch;
+                let grouped = match pass {
+                    "small" => largest == 4,
+                    _ => largest > 4,
+                };
+                assert!(
+                    grouped,
+                    "{rate} fps, {pass} pass: {largest} frames in a group"
+                );
                 let found = parallel.finish(None).expect("an analysis");
-                assert_eq!(found.as_ref(), Some(&expected), "{rate} fps, {seen:?}");
+                assert_eq!(
+                    found.as_ref(),
+                    Some(&expected),
+                    "{rate} fps, {pass} pass, {seen:?}"
+                );
             }
         }
     }
