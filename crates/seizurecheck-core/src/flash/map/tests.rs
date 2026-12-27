@@ -89,7 +89,7 @@ fn count_batch(
     window: FrameNumber,
     bands: &Bands,
 ) {
-    let (grid, band_pixels) = (map.grid(), bands.width() * BAND_ROWS);
+    let (places, band_pixels) = (map.places(), bands.width() * BAND_ROWS);
     let plans: Vec<_> = (first..)
         .take(group.len())
         .map(|number| {
@@ -113,7 +113,7 @@ fn count_batch(
             let mut started = Started::of_maps(1);
             let number = first + u32::try_from(index).expect("a batch");
             ring.for_each_started(number, |block, pixels| {
-                started.add(grid, [0, band, block], pixels);
+                started.add(&places, [0, band, block], pixels);
             });
             map.add(&started, 0);
         }
@@ -226,7 +226,7 @@ fn count_twins(
     window: FrameNumber,
     bands: &Bands,
 ) {
-    let grid = maps[0].grid();
+    let places = maps[0].places();
     let mut scratch = TwinDepScratch::default();
     for (number, (of_parent, of_twin)) in (1..).zip(of_parent.iter().zip(of_twin)) {
         let ways = [Direction::Rising, Direction::Falling];
@@ -269,7 +269,7 @@ fn count_twins(
             let twin = twin.slice_tile(start * BLOCK, end * BLOCK, start, end, of_twin);
             let shared = (&parent, detached[0].as_slice(), start);
             twin.for_each_started_of_twin(shared, number, |block, pixels| {
-                started.add(grid, [0, 0, start + block], pixels);
+                started.add(&places, [0, 0, start + block], pixels);
             });
         }
         parent.finish_batch_frames(number, from);
@@ -334,6 +334,7 @@ fn the_map_of_a_twin_has_its_own_runs_where_it_left_its_parent() {
 fn a_frame_joined_from_its_bands_has_every_map() {
     let (width, height) = (128, 40);
     let grid = Grid::of(width, height);
+    let places = Places::of(grid);
     let mut frame = Started::default();
     let mut maps = [(); 2].map(|()| Tally::new(width, height));
     let mut expected = [(); 2].map(|()| Tally::new(width, height));
@@ -341,8 +342,8 @@ fn a_frame_joined_from_its_bands_has_every_map() {
     for (band, blocks) in [(0, 32), (1, 0), (2, 16)] {
         let mut started = Started::of_maps(2);
         for block in 0..blocks {
-            started.add(grid, [0, band, block], 0xF0F0 << (block % 3));
-            started.add(grid, [1, band, block], 1 << block);
+            started.add(&places, [0, band, block], 0xF0F0 << (block % 3));
+            started.add(&places, [1, band, block], 1 << block);
         }
         frame.join(grid, &started);
         for (map, expected) in expected.iter_mut().enumerate() {
@@ -375,4 +376,50 @@ fn a_frame_that_is_not_reported_starts_a_run_but_is_not_counted() {
     assert_eq!(take(1, Direction::Rising, false), [0; 16]);
     assert_eq!(take(2, Direction::Rising, true), [0; 16]);
     assert_eq!(take(3, Direction::Falling, true), [1; 16]);
+}
+
+#[test]
+fn the_table_of_places_finds_the_cell_of_every_pixel() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut random = |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        usize::try_from(state >> 40).expect("24 bits") % below
+    };
+    let named = [
+        [1920, 1080],
+        [1920, 800],
+        [1280, 720],
+        [3840, 2160],
+        [2048, 858],
+        // One block reaches over several rows, and past the band.
+        [1, 40],
+        [7, 90],
+        [65, 17],
+    ];
+    let small = (0..200).map(|_| [random(300) + 1, random(90) + 1]);
+    for [width, height] in named.into_iter().chain(small.collect::<Vec<_>>()) {
+        let grid = Grid::of(width, height);
+        let places = Places::of(grid);
+        let mut map = Tally::new(width, height);
+        let mut expected = vec![0; grid.columns * grid.rows];
+        for band in 0..height.div_ceil(BAND_ROWS) {
+            let first = band * BAND_ROWS * width;
+            let pixels = (width * height - first).min(BAND_ROWS * width);
+            let mut started = Started::of_maps(2);
+            for block in 0..pixels.div_ceil(BLOCK) {
+                let inside = u64::MAX >> (BLOCK - (pixels - block * BLOCK).min(BLOCK));
+                let starts = (random(1 << 24) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) & inside;
+                started.add(&places, [1, band, block], starts);
+                for bit in (0..BLOCK).filter(|bit| starts >> bit & 1 != 0) {
+                    let pixel = first + block * BLOCK + bit;
+                    let (row, column) = (pixel / width, pixel % width);
+                    expected[row / grid.cell * grid.columns + column / grid.cell] += 1;
+                }
+            }
+            map.add(&started, 1);
+        }
+        assert_eq!(map.counts(), expected, "{width} by {height}");
+    }
 }

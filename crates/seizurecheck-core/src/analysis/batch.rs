@@ -26,7 +26,7 @@ use crate::flash::detection::{
     Direction, ExtremaSliceMut, count_directions, detect_short_turns, detect_short_turns_bits,
     pack_bools_into_bits, pack_flags_64,
 };
-use crate::flash::map::{Grid, Started};
+use crate::flash::map::{Places, Started};
 use crate::flash::moving::Levels;
 use crate::flash::moving_count::{BandCells, cell_side};
 use crate::flash::red::{self, Broken, Excursion, RedPlanes, RedShares, UnbrokenFrame};
@@ -224,9 +224,8 @@ struct BandFrameEnd<'a> {
     width: usize,
     height: usize,
     plan: &'a BatchPlan,
-    map_grid: Grid,
-    /// The counts with a map of the flashes.
-    map_stages: &'a [usize],
+    /// The counts with a map of the flashes, and where its cells lie.
+    map_stages: &'a [(usize, Arc<Places>)],
     count_detections: &'a [Detection],
     near_count_flags: &'a [bool],
     /// For each stage, the place of the run that takes a pixel over the transition limit.
@@ -361,10 +360,12 @@ impl BandFrameEnd<'_> {
                 None => None,
             };
             if found.is_some()
-                && let Some(map) = self.map_stages.iter().position(|&stage| stage == ci)
+                && let Some((map, (_, places))) = (0..)
+                    .zip(self.map_stages)
+                    .find(|(_, (stage, _))| *stage == ci)
             {
                 ring.for_each_started(fp.number, |block, pixels| {
-                    started.add(self.map_grid, [map, band, block], pixels);
+                    started.add(places, [map, band, block], pixels);
                 });
             }
             if is_last {
@@ -1408,10 +1409,9 @@ impl Analyzer {
             red_state_iters.push(iter);
         }
 
-        let map_stages: Vec<usize> = (0..num_counts)
-            .filter(|&ci| self.countings[ci].tally.is_some())
+        let map_stages: Vec<_> = (0..num_counts)
+            .filter_map(|ci| Some((ci, self.countings[ci].tally.as_ref()?.places())))
             .collect();
-        let map_grid = Grid::of(width, height);
         let mut count_iters: Vec<std::vec::IntoIter<BandRing<'_>>> = Vec::new();
         for stage in &mut self.countings {
             count_iters.push(stage.counter.band_rings_raw(&self.bands).into_iter());
@@ -1510,7 +1510,6 @@ impl Analyzer {
             width,
             height,
             plan: &plan,
-            map_grid,
             map_stages: &map_stages,
             count_detections: &count_detections,
             near_count_flags: &near_count_flags,
@@ -2768,7 +2767,7 @@ impl Analyzer {
                 Vec::new()
             };
             let reported = self.gate.reports(at);
-            for (map, &ci) in map_stages.iter().enumerate() {
+            for (map, &(ci, _)) in map_stages.iter().enumerate() {
                 if let Some(tally) = &mut self.countings[ci].tally {
                     if reported {
                         for out in &bands_out {

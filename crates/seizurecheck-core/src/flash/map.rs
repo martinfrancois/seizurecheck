@@ -6,6 +6,8 @@
 //! `docs/adr/0591-a-map-adds-up-the-counted-transitions-of-each-part-of-the-picture.md`
 //! and `docs/adr/0608-the-map-of-the-flashes-adds-up-the-runs-the-count-starts.md`.
 
+use std::sync::Arc;
+
 use super::clock::FrameNumber;
 use super::counting::Counter;
 use crate::bands::{BAND_ROWS, Bands};
@@ -40,24 +42,71 @@ impl Grid {
         }
     }
 
-    /// Adds the pixels `started` of block `block` of band `band` to the cells of
-    /// `counts`, whose first row of cells is `first_row`.
-    fn add(self, counts: &mut [u32], first_row: usize, [band, block]: [usize; 2], started: u64) {
-        let first = band * BAND_ROWS * self.width + block * BLOCK;
-        let mut left = started;
-        while left != 0 {
-            let bit = left.trailing_zeros() as usize;
-            let (row, column) = ((first + bit) / self.width, (first + bit) % self.width);
+    /// Adds the pieces of a block whose first pixel lies in `column` to `pieces`.
+    fn cut(self, column: usize, pieces: &mut Vec<Piece>) {
+        let mut bit = 0;
+        while bit < BLOCK {
+            let (row, column) = ((column + bit) / self.width, (column + bit) % self.width);
             let cell = column / self.cell;
-            // The bits of the block that lie before the next cell or the next row.
-            let end = bit + self.width.min((cell + 1) * self.cell) - column;
-            let here = if end >= BLOCK {
-                left
-            } else {
-                left & ((1 << end) - 1)
-            };
-            counts[(row / self.cell - first_row) * self.columns + cell] += here.count_ones();
-            left ^= here;
+            // The block, the row or the cell ends first.
+            let end = self.width.min((cell + 1) * self.cell);
+            let pixels = (end - column).min(BLOCK - bit);
+            pieces.push(Piece {
+                row,
+                column: cell,
+                pixels: u64::MAX >> (BLOCK - pixels) << bit,
+            });
+            bit += pixels;
+        }
+    }
+}
+
+/// The pixels of a block that lie in one row of the frame and in one column of cells.
+#[derive(Clone, Copy, Debug)]
+struct Piece {
+    /// The row, counted from that of the first pixel of the block.
+    row: usize,
+    /// The column of cells.
+    column: usize,
+    pixels: u64,
+}
+
+/// Which cells the blocks of a band lie in. Every band is cut into blocks in the same way, so this
+/// is worked out once for a [`Tally`], and [`Started::add`], which runs for each block with a run
+/// that starts, divides nothing.
+#[derive(Debug)]
+pub(crate) struct Places {
+    grid: Grid,
+    /// The first cell of the row of cells that each row of the frame lies in.
+    first_cells: Vec<usize>,
+    /// For each block of a band the row of its first pixel, and where its `pieces` begin and end.
+    blocks: Vec<[usize; 3]>,
+    /// The pieces of blocks that begin in the same column are the same, so they are here once.
+    pieces: Vec<Piece>,
+}
+
+impl Places {
+    pub(crate) fn of(grid: Grid) -> Self {
+        let mut pieces = Vec::new();
+        let mut of_column = vec![None; grid.width];
+        let blocks = (0..(BAND_ROWS * grid.width).div_ceil(BLOCK))
+            .map(|block| {
+                let (row, column) = (block * BLOCK / grid.width, block * BLOCK % grid.width);
+                let [from, to] = *of_column[column].get_or_insert_with(|| {
+                    let from = pieces.len();
+                    grid.cut(column, &mut pieces);
+                    [from, pieces.len()]
+                });
+                [row, from, to]
+            })
+            .collect();
+        Self {
+            grid,
+            first_cells: (0..grid.height)
+                .map(|row| row / grid.cell * grid.columns)
+                .collect(),
+            blocks,
+            pieces,
         }
     }
 }
@@ -66,8 +115,10 @@ impl Grid {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Started {
     maps: usize,
-    /// The first row of cells of each map in `counts`.
-    first_row: usize,
+    /// How many cells of each map are in `counts`.
+    cells: usize,
+    /// The first cell of each map in `counts`.
+    first_cell: usize,
     /// Whole rows of cells, map after map, or nothing where no run starts.
     counts: Vec<u32>,
 }
@@ -82,23 +133,29 @@ impl Started {
 
     /// Whole rows of cells of map `map`.
     fn of_map(&self, map: usize) -> &[u32] {
-        let cells = self.counts.len() / self.maps.max(1);
-        &self.counts[map * cells..][..cells]
+        &self.counts[map * self.cells..][..self.cells]
     }
 
     /// Adds the runs of map `map` that start at `pixels` of block `block` of band `band`.
     /// The band is the same at each call.
-    pub(crate) fn add(&mut self, grid: Grid, [map, band, block]: [usize; 3], pixels: u64) {
+    pub(crate) fn add(&mut self, places: &Places, [map, band, block]: [usize; 3], pixels: u64) {
+        let first = band * BAND_ROWS;
         if self.counts.is_empty() {
-            let first = band * BAND_ROWS;
-            let last = (first + BAND_ROWS).min(grid.height) - 1;
-            self.first_row = first / grid.cell;
-            let rows = last / grid.cell + 1 - self.first_row;
-            self.counts = vec![0; self.maps * rows * grid.columns];
+            let last = (first + BAND_ROWS).min(places.grid.height) - 1;
+            self.first_cell = places.first_cells[first];
+            self.cells = places.first_cells[last] + places.grid.columns - self.first_cell;
+            self.counts = vec![0; self.maps * self.cells];
         }
-        let cells = self.counts.len() / self.maps;
-        let counts = &mut self.counts[map * cells..][..cells];
-        grid.add(counts, self.first_row, [band, block], pixels);
+        let counts = &mut self.counts[map * self.cells..][..self.cells];
+        let [row, from, to] = places.blocks[block];
+        for piece in &places.pieces[from..to] {
+            let here = pixels & piece.pixels;
+            // The last block of a band can reach past the band, but no pixel there starts a run.
+            if here != 0 {
+                let cells = places.first_cells[first + row + piece.row] - self.first_cell;
+                counts[cells + piece.column] += here.count_ones();
+            }
+        }
     }
 
     /// Adds the runs of one band to those of the whole frame. The bands are joined on the worker
@@ -111,13 +168,13 @@ impl Started {
         if self.counts.is_empty() {
             *self = Self {
                 maps: band.maps,
-                first_row: 0,
+                cells,
+                first_cell: 0,
                 counts: vec![0; band.maps * cells],
             };
         }
         for (map, counts) in self.counts.chunks_mut(cells).enumerate() {
-            let from = band.first_row * grid.columns;
-            for (count, &more) in counts[from..].iter_mut().zip(band.of_map(map)) {
+            for (count, &more) in counts[band.first_cell..].iter_mut().zip(band.of_map(map)) {
                 *count += more;
             }
         }
@@ -127,7 +184,7 @@ impl Started {
 /// How many counted transitions the pixels of each cell saw so far.
 #[derive(Clone, Debug)]
 pub(crate) struct Tally {
-    grid: Grid,
+    places: Arc<Places>,
     counts: Vec<u64>,
     /// The newest frame whose transitions the map has.
     newest: Option<FrameNumber>,
@@ -137,14 +194,19 @@ impl Tally {
     pub(crate) fn new(width: usize, height: usize) -> Self {
         let grid = Grid::of(width, height);
         Self {
-            grid,
+            places: Arc::new(Places::of(grid)),
             counts: vec![0; grid.columns * grid.rows],
             newest: None,
         }
     }
 
     pub(crate) fn grid(&self) -> Grid {
-        self.grid
+        self.places.grid
+    }
+
+    /// For a batch, which adds up what starts while it also borrows the stage of the map.
+    pub(crate) fn places(&self) -> Arc<Places> {
+        Arc::clone(&self.places)
     }
 
     pub(crate) fn counts(&self) -> &[u64] {
@@ -165,8 +227,10 @@ impl Tally {
 
     /// Adds what one band or a whole frame found for map `map` at a reported frame.
     pub(crate) fn add(&mut self, started: &Started, map: usize) {
-        let from = started.first_row * self.grid.columns;
-        for (count, &more) in self.counts[from..].iter_mut().zip(started.of_map(map)) {
+        for (count, &more) in self.counts[started.first_cell..]
+            .iter_mut()
+            .zip(started.of_map(map))
+        {
             *count += u64::from(more);
         }
     }
@@ -222,11 +286,11 @@ impl Tally {
         bands: &Bands,
         find: impl Fn(&T, &mut dyn FnMut(usize, u64)) + Sync,
     ) {
-        let grid = self.grid;
+        let places = &*self.places;
         let started = bands.run(jobs, |(band, job)| {
             let mut started = Started::of_maps(1);
             find(&job, &mut |block, pixels| {
-                started.add(grid, [0, band, block], pixels);
+                started.add(places, [0, band, block], pixels);
             });
             started
         });
