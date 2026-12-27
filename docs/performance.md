@@ -511,7 +511,9 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
   took about 40 s together here, 0.47 GB/s. By calculation, a file of 55.4 GB adds about 100 s
   before the analysis, and up to 100 s more at the end, where the second one runs beside the writing of the
   reports. The hour under Ofcom would then take about 17 to 18 minutes with version 0.7.0.
-  [Issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009) is about this time.
+  Since then most files wait less
+  ([the fingerprint beside the analysis](#the-fingerprint-beside-the-analysis)), but not one of this size on
+  a machine with less than 110 GB of free memory.
 * From the second pass on, the pictures can come from the page cache. The disk isn't the limit either way: it
   read 2.0 GB/s past the page cache, which is 28 s for 55.4 GB.
 
@@ -519,6 +521,56 @@ lists them six times, so it takes 9.24 GB instead of about 55.4 GB:
 the fast paths of the analysis
 ([#984](https://github.com/martinfrancois/seizurecheck/issues/984),
 [#985](https://github.com/martinfrancois/seizurecheck/issues/985)).
+
+### The fingerprint beside the analysis
+
+Since [issue 1009](https://github.com/martinfrancois/seizurecheck/issues/1009) the program hashes the
+blocks of the file on several threads before the analysis, takes the fingerprint of the whole file beside
+it, and hashes the blocks again at the end
+([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
+
+Measured on 2026-12-27 on the Core Ultra 9 285 with nothing else of weight running, the musl build of
+both. "Before" is 8154e494. Each run was `seizurecheck --rule-set ofcom --json r.json --html r.html` with
+the threads in the table. The film ran with `--to 10`, which checks its first ten seconds. The files were
+in memory. Two runs of each in turn, and the mean of the elapsed time in seconds:
+
+| File | Threads | Before | After | CPU time before | CPU time after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| *Dominion*, 4.6 GB, first 10 s | 24 | 14.6 | 8.5 | 20.5 | 35.9 |
+| ProRes 422, 80 MB, 5 s | 24 | 1.51 | 1.30 | 16.4 | 16.6 |
+
+The JSON and HTML reports and the exit codes are the same, and the peak memory rises by about 1%. The
+whole film was not run for this change.
+
+Where the time goes for the film, from when the program opens the file, seen with `strace`, which makes
+each run a little longer. In seconds, again the mean of two runs:
+
+| Threads | Build | Before the analysis | Analysis | Last look and reports | Whole check |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 24 | before | 6.8 | 1.3 | 6.8 | 14.9 |
+| 24 | after | 1.4 | 1.4 | 6.4 | 9.3 |
+| 4 | before | 6.9 | 1.3 | 6.8 | 15.0 |
+| 4 | after | 1.8 | 1.5 | 6.3 | 9.6 |
+
+What is left at the end is mostly the fingerprint of the whole file, which one thread takes.
+
+**More threads for the blocks** gain nothing beyond four to eight, because one thread reads for all
+of them. In a test program that only hashes, which ran first and isn't the build above, the first
+reading of the film took, two rounds each: 10.1 and 10.4 s as one fingerprint, 3.6 and 3.8 s in
+blocks on 4 threads, 3.5 and 3.5 on 8, 3.8 and 3.7 on 12, 3.8 and 4.0 on 16, and 3.6 and 3.8 on 24.
+So no more than 8 hash. These times compare the numbers of threads with each other alone.
+
+**The first reading alone** on the runners of GitHub, for a file of 1.5 GB, in seconds. The order of before is
+one fingerprint of the whole file. "From disk" means after the system had dropped its copy of the file:
+
+| Runner | Before, in memory | Blocks, in memory | Before, from disk | Blocks, from disk |
+| --- | ---: | ---: | ---: | ---: |
+| Linux ARM64, 4 threads | 3.19 | 0.82 | 3.90 | 3.53 |
+| macOS ARM64, 3 threads | 2.81 to 3.24 | 1.02 to 1.28 | 3.89 and 4.43 | 2.08 and 2.21 |
+| Windows x86-64, 4 threads | 2.77 | 1.14 to 1.29 | not measured | not measured |
+
+The reading beside the analysis hashes everything twice, the whole file and its blocks, on two threads. It
+took up to 15% longer than one fingerprint on these runners, and as long on the film.
 
 ### Checks on the packed implementation
 
@@ -2393,7 +2445,9 @@ future work does not repeat dead ends unless the listed assumptions change.
     re-engineered only where startup contract allows).
   * *Root cause:* Violated ADR 0107's guarantee that the input digest is verified synchronously
     before decoding begins.
-  * *Revisit criteria:* Only via an ADR updating the startup digest contract.
+  * *Revisit criteria:* Done since #1009 in another way: the blocks of the file are still hashed before
+    decoding begins, and only the fingerprint of the whole file is taken beside it
+    ([ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md)).
 
 * **Excess FFmpeg decode threads (`decode_threads = 8`) and `BackgroundDrop` deferred deallocation.**
   * *Tried:* Raised FFmpeg decode threads from 4 to 8 on 24 cores and deferred `Analyzer` drop onto

@@ -615,7 +615,9 @@ The program:
   of a rule set names the document and the rule and stands for the current edition, and `--rule-set` selects by it
 - [ADR 0107](adr/0107-a-run-that-does-not-finish-its-check-exits-with-2-and-writes-no-report.md):
   a run that does not finish its check exits with 2 and writes no report, narrowed by ADR 0336,
-  ADR 0356, ADR 0413, ADR 0520 and ADR 0521
+  ADR 0356, ADR 0413, ADR 0503, ADR 0520 and ADR 0521
+- [ADR 0503](adr/0503-the-analysis-starts-beside-the-first-fingerprint.md): the blocks of the file are
+  hashed before the analysis and its fingerprint is taken beside it; narrows ADR 0107
 - [ADR 0521](adr/0521-a-refused-file-and-an-unfinished-run-have-exit-codes-of-their-own.md): exit
   code 2 for a refused file and 3 for a run that could not finish
 - [ADR 0551](adr/0551-the-self-test-runs-the-program-on-encoded-reference-clips.md): the self-test

@@ -394,6 +394,16 @@ constant frame rate or the file states no timecode, and `pass`, as
 [Times of an animated image](#times-of-an-animated-image) describes, null for a file that does not
 loop. The length of a margin has none of them.
 
+To check that a file is the one a report judged, calculate its fingerprint and compare it with
+`input.sha3_256`. OpenSSL 1.1.1 or newer does that on every system:
+
+```sh
+openssl dgst -sha3-256 video.mp4
+```
+
+`sha256sum`, `shasum` on macOS and `Get-FileHash` on Windows calculate other fingerprints, so their
+value never matches.
+
 ### Reading the JSON report with a program
 
 - **`end` of a failure or a warning is its last frame**, which is part of it. `end.seconds` is the
