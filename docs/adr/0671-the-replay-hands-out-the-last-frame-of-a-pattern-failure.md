@@ -56,8 +56,9 @@ Chosen option: "The replay hands out the last frame too", because it needs no re
 * Good, because a check on 8 threads or more whose pattern failures all come from the replay normally
   doesn't read the file again for their still frames.
 * Good, because in the film above the second reading fell from 8.1 to 2.5 s and from 69 to 18 s of
-  processor time. The most memory held stayed at 8.2 GiB. Each build was
-  [measured once](../performance.md#full-dominion-before-version-100).
+  processor time. The most memory held stayed at 8.2 GiB. That is
+  [one undisturbed run of each build](../performance.md#full-dominion-before-version-100). Both allocated memory with
+  `mimalloc` 3.3.2, which no release has. With musl's own allocator the times and the memory can differ.
 * Bad, because some still frames of that film are read again all the same. Which ones was not looked
   into. Of the reasons above, only the last two can apply to that check.
 * Good, because the final look at whether the file changed can start earlier when nothing else reads
