@@ -24,8 +24,9 @@ that can change a verdict follows these rules:
   its bit-exact flags.
 
 The proof has two parts. The lookup tables are the only values of the analysis built with
-floating-point functions, and `crates/seizurecheck-core/tests/photometry_tables.rs` pins the SHA3-256 digest of each
-one, so a platform that builds a different table fails its tests. The second part is
+floating-point functions, and a test pins the SHA3-256 digest of each one, nearly all of them in
+`crates/seizurecheck-core/tests/photometry_tables.rs`, so a platform that builds a different table
+fails its tests. The second part is
 `crates/seizurecheck-core/tests/flash/result_digest.rs`. It pins, per rule set, the SHA3-256 digest
 of every verdict, failure, warning, window and interpretation on the Trace Center's test videos,
 so a platform that computes any of them differently fails its tests. The digest sits next to the
@@ -38,9 +39,11 @@ that addition left out of the digested text.
 [ADR 0158](../adr/0158-a-luminance-flash-failure-says-how-many-of-its-transitions-balance.md) gives
 the reason.
 
-A new lookup table gets its digest in that test file in the same change. Compute the digest
-outside the code base, from the table's formula in decimal arithmetic of at least 50 digits, so
-that the pinned value does not come from the code it checks.
+A new lookup table gets its digest in that test file in the same change. A table that only the
+crate itself can read gets it in a unit test, as `the_steps_have_their_pinned_digest` in
+`crates/seizurecheck-core/src/flash/code_share.rs` does. Compute the digest outside the code base,
+from the table's formula in decimal arithmetic of at least 50 digits, so that the pinned value
+does not come from the code it checks.
 
 A module whose arithmetic decides a verdict opts into Clippy's float lint at its top with
 `#![deny(clippy::float_arithmetic)]` and allows it only at the sites that follow the rules above,

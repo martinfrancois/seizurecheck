@@ -173,6 +173,43 @@ pub(super) fn build_system_gamma() -> Vec<u32> {
         .collect()
 }
 
+/// How many ratios of light have a step: every one below 4, in steps of 1/4,096.
+const CODE_STEPS: usize = 16_384;
+
+/// The ratios of 8-bit BT.1886 code values that give the ratios of light, and where black lies.
+#[derive(Clone, Debug)]
+pub(crate) struct CodeSteps {
+    /// For each ratio of light `q / 4,096`, the ratio of the code values above black that give
+    /// it, in steps of 1/8,192 and rounded up.
+    pub(crate) steps: [u16; CODE_STEPS],
+    pub(crate) black: u8,
+}
+
+impl CodeSteps {
+    /// The step of the ratio `q`, which must be below 16,384. Never falls while `q` rises.
+    #[inline]
+    pub(crate) fn of(&self, q: u16) -> u16 {
+        self.steps[usize::from(q)]
+    }
+}
+
+/// Builds the table of [`CodeSteps`].
+#[expect(
+    clippy::float_arithmetic,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "table building; the highest step is 14,597, and a test proves the steps for every colour"
+)]
+pub(super) fn build_code_steps(bit_depth: BitDepth, range: Range) -> CodeSteps {
+    CodeSteps {
+        steps: core::array::from_fn(|q| {
+            libm::ceil(8_192.0 * libm::pow(q as f64 / 4_096.0, 1.0 / BT1886_EXPONENT)) as u16
+        }),
+        black: range.black(bit_depth) as u8,
+    }
+}
+
 /// The exponent of the display a PNG states with `gamma`: 100,000 over the value of its `gAMA`
 /// chunk (PNG specification, Third Edition, 11.3.2.2 and 13.13). One IEEE 754 division.
 #[expect(

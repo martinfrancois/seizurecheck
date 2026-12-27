@@ -12,7 +12,7 @@ use crate::bands::same;
 use crate::colour::Primaries;
 use crate::conversion::CodeValues;
 use crate::photometry::{
-    ExactChromaticity, Photometer, RedTest, component_changed, is_saturated_red,
+    CodeSteps, ExactChromaticity, Photometer, RedTest, component_changed, is_saturated_red,
 };
 use crate::rule_set::ChromaticityDistance;
 
@@ -2649,6 +2649,8 @@ impl ShareExtrema {
 }
 
 const SHARE_RATIO_SCALE: u64 = 4_096;
+/// The ratio of grey light, red over green and blue, in steps of 1/4,096.
+const GREY_RATIO: u16 = 2_048;
 const SHARE_EXTREME_UV_BIT: u16 = 0x4000;
 /// Uninitialized `block_max_ratio` sentinel (unreachable by `encode_min_ratio`, since `uq <= 30`
 /// caps valid packed UV values at `0x7FEF`).
@@ -2705,6 +2707,39 @@ fn ratio_upper_bound_4096(s_r: u64, s_o: u64) -> u16 {
         q as u16
     } else {
         SHARE_RATIO_SENTINEL
+    }
+}
+
+/// How the share `s_r / s_o` of a turning point is stored: a [`CodeSteps`] step of its ratio
+/// where the light has steps, else the ratio itself.
+#[inline]
+fn stored_ratio(s_r: u64, s_o: u64, steps: Option<&CodeSteps>) -> u16 {
+    let q = ratio_upper_bound_4096(s_r, s_o);
+    match steps {
+        Some(steps) if q < SHARE_EXTREME_UV_BIT => steps.of(q),
+        _ => q,
+    }
+}
+
+/// What [`stored_ratio`] stores for grey, whose ratio is one half.
+#[inline]
+fn stored_grey(steps: Option<&CodeSteps>) -> u16 {
+    steps.map_or(GREY_RATIO, |steps| steps.of(GREY_RATIO))
+}
+
+/// Whether the share of `current` with light `s_r` and `s_o` is surely above the one stored as
+/// `stored`, which is neither 0 nor an extreme.
+#[inline]
+fn surely_above_stored(
+    current: [u8; 3],
+    s_r: u64,
+    s_o: u64,
+    stored: u16,
+    steps: Option<&CodeSteps>,
+) -> bool {
+    match steps {
+        Some(steps) => steps.surely_above(current, stored),
+        None => s_r * SHARE_RATIO_SCALE > u64::from(stored) * s_o,
     }
 }
 
@@ -2968,7 +3003,7 @@ fn strict_increasing_from_8(table: &[u32; 256]) -> u8 {
 }
 
 /// Encodes per-pixel fast-path state into `u16`:
-/// - `0x0000..0x4000` (with bit 15 = `seen == h.turning`): upper bound `ceil(R * 4096 / (G + B))`
+/// - `0x0000..0x4000` (with bit 15 = `seen == h.turning`): [`stored_ratio`] of the turning point
 ///   for idle non-red phases (`PHASE_BEFORE_ZERO_RED`, `PHASE_BEFORE_NOT_RED`, folded `PHASE_AFTER_FALLING`).
 /// - `0x4000..0x7FFF` (with bit 15 = `q5 < 31 && seen == h.turning`): packed `(q5:5, uq:5, vq:4)`
 ///   combining turning-ratio bound `q5` and quantized `(u'_e, v'_e)` of `cold.extreme` for
@@ -2982,6 +3017,7 @@ fn encode_min_ratio(
     table: &[u32; 256],
     uvd: &[[u64; 3]; 3],
     is_fifth: bool,
+    steps: Option<&CodeSteps>,
 ) -> u16 {
     let base_phase = h.phase & 7;
     if base_phase == PHASE_DARK {
@@ -2996,12 +3032,12 @@ fn encode_min_ratio(
     }
     if base_phase == PHASE_BEFORE_NOT_RED {
         let q = if h.turning[0] == h.turning[1] && h.turning[1] == h.turning[2] {
-            2048
+            stored_grey(steps)
         } else {
             let tr = u64::from(table[usize::from(h.turning[0])]);
             let to = u64::from(table[usize::from(h.turning[1])])
                 + u64::from(table[usize::from(h.turning[2])]);
-            ratio_upper_bound_4096(tr, to)
+            stored_ratio(tr, to, steps)
         };
         return if q < SHARE_EXTREME_UV_BIT && seen == h.turning {
             q | SHARE_WAS_TURNING_BIT
@@ -3967,12 +4003,17 @@ fn share_pair_slow_one(
     clamped_red_uv: &[u16; 256],
     cache: &mut BeyondCache,
 ) -> bool {
+    let steps = band.photometer.code_steps();
     let q = r_raw & !SHARE_WAS_TURNING_BIT;
     let cur_r = usize::from(current[0]);
     let s_r = u64::from(band.table[cur_r]);
     let s_o = u64::from(band.table[usize::from(current[1])])
         + u64::from(band.table[usize::from(current[2])]);
-    if !red && q != 0 && q < SHARE_EXTREME_UV_BIT && s_r * SHARE_RATIO_SCALE > u64::from(q) * s_o {
+    if !red
+        && q != 0
+        && q < SHARE_EXTREME_UV_BIT
+        && surely_above_stored(current, s_r, s_o, q, steps)
+    {
         if r_raw != q {
             band.origins[i] = number - 1;
             band.min_ratio[i] = q;
@@ -4023,9 +4064,9 @@ fn share_pair_slow_one(
         }
         if band.hot[i] != first {
             let q_base = if current[0] == current[1] && current[1] == current[2] {
-                2048
+                stored_grey(steps)
             } else {
-                ratio_upper_bound_4096(s_r, s_o)
+                stored_ratio(s_r, s_o, steps)
             };
             band.min_ratio[i] = if q_base < SHARE_EXTREME_UV_BIT {
                 q_base | SHARE_WAS_TURNING_BIT
@@ -4117,6 +4158,7 @@ fn share_pair_slow_one(
             band.table,
             uvd,
             fifth,
+            steps,
         );
     }
     emitted
@@ -4149,6 +4191,7 @@ fn try_red_jitter_fast(
     flat_low: u8,
     clamped_red_uv: &[u16; 256],
     q_far_excl: &[u16; 256],
+    grey: u16,
     fifth: bool,
     bt709: bool,
     restarts: &mut Restarts<'_>,
@@ -4170,7 +4213,7 @@ fn try_red_jitter_fast(
     let qa = ra & !SHARE_WAS_TURNING_BIT;
     if qa < SHARE_EXTREME_UV_BIT {
         let far_opt = if (is_clamped && qa < q_far_excl[usize::from(current[0])])
-            || (fast_bt709 && qa <= 2048 && {
+            || (fast_bt709 && qa <= grey && {
                 let s_r = u64::from(table[usize::from(current[0])]);
                 let s_o = u64::from(table[usize::from(current[1])])
                     + u64::from(table[usize::from(current[2])]);
@@ -4801,7 +4844,11 @@ fn compute_clamped_red_tables(
                         hi = mid - 1;
                     }
                 }
-                q_far_excl[r] = lo + 1;
+                // A step below the step of `lo + 1` belongs to a ratio below `lo + 1`.
+                q_far_excl[r] = match photometer.code_steps() {
+                    Some(steps) if lo + 1 < SHARE_EXTREME_UV_BIT => steps.of(lo + 1),
+                    _ => lo + 1,
+                };
             }
         }
     }
@@ -5628,6 +5675,10 @@ fn share_pair_slow_tables(
     let strict_b = tables.strict_b;
     let bt709_a = a.photometer.primaries() == Primaries::Bt709 && fifth_a;
     let bt709_b = b.photometer.primaries() == Primaries::Bt709 && fifth_b;
+    let steps_a = a.photometer.code_steps();
+    let steps_b = b.photometer.code_steps();
+    let grey_a = stored_grey(steps_a);
+    let grey_b = stored_grey(steps_b);
     let mut any_a = false;
     let mut any_b = false;
 
@@ -5677,7 +5728,7 @@ fn share_pair_slow_tables(
             let mut done_b = false;
             if !red_a
                 && ((qa == 0 && cur_r >= min_a)
-                    || (qa <= 2_048 && cur_gt_gb && cur_r_u8 >= strict_a))
+                    || (qa <= grey_a && cur_gt_gb && cur_r_u8 >= strict_a))
             {
                 if ra != qa {
                     a.origins[i] = number - 1;
@@ -5687,7 +5738,7 @@ fn share_pair_slow_tables(
             }
             if !red_b
                 && ((qb == 0 && cur_r >= min_b)
-                    || (qb <= 2_048 && cur_gt_gb && cur_r_u8 >= strict_b))
+                    || (qb <= grey_b && cur_gt_gb && cur_r_u8 >= strict_b))
             {
                 if rb != qb {
                     b.origins[i] = number - 1;
@@ -5707,7 +5758,7 @@ fn share_pair_slow_tables(
                 && !red_a
                 && qa != 0
                 && qa < SHARE_EXTREME_UV_BIT
-                && sra * SHARE_RATIO_SCALE > u64::from(qa) * oa
+                && surely_above_stored(current, sra, oa, qa, steps_a)
             {
                 if ra != qa {
                     a.origins[i] = number - 1;
@@ -5719,7 +5770,7 @@ fn share_pair_slow_tables(
                 && !red_b
                 && qb != 0
                 && qb < SHARE_EXTREME_UV_BIT
-                && srb * SHARE_RATIO_SCALE > u64::from(qb) * ob
+                && surely_above_stored(current, srb, ob, qb, steps_b)
             {
                 if rb != qb {
                     b.origins[i] = number - 1;
@@ -5856,8 +5907,9 @@ fn share_pair_slow_tables(
                         a.origins[i] = number - u32::from(!better_a);
                     }
                     if a.hot[i] != first || ra & SHARE_WAS_TURNING_BIT != 0 {
-                        a.min_ratio[i] =
-                            encode_min_ratio(a.hot[i], [0; 3], current, a.table, &uvd_a, fifth_a);
+                        a.min_ratio[i] = encode_min_ratio(
+                            a.hot[i], [0; 3], current, a.table, &uvd_a, fifth_a, steps_a,
+                        );
                     } else if qa < SHARE_EXTREME_UV_BIT && current == a.hot[i].turning {
                         a.min_ratio[i] = qa | SHARE_WAS_TURNING_BIT;
                     }
@@ -5881,6 +5933,7 @@ fn share_pair_slow_tables(
                             a.table,
                             &uvd_a,
                             fifth_a,
+                            steps_a,
                         );
                     }
                 }
@@ -5898,8 +5951,9 @@ fn share_pair_slow_tables(
                         b.origins[i] = number - u32::from(!better_b);
                     }
                     if b.hot[i] != second || rb & SHARE_WAS_TURNING_BIT != 0 {
-                        b.min_ratio[i] =
-                            encode_min_ratio(b.hot[i], [0; 3], current, b.table, &uvd_b, fifth_b);
+                        b.min_ratio[i] = encode_min_ratio(
+                            b.hot[i], [0; 3], current, b.table, &uvd_b, fifth_b, steps_b,
+                        );
                     } else if qb < SHARE_EXTREME_UV_BIT && current == b.hot[i].turning {
                         b.min_ratio[i] = qb | SHARE_WAS_TURNING_BIT;
                     }
@@ -5923,6 +5977,7 @@ fn share_pair_slow_tables(
                             b.table,
                             &uvd_b,
                             fifth_b,
+                            steps_b,
                         );
                     }
                 }
@@ -6151,6 +6206,29 @@ fn eval_safe_gb_soa(
     kept
 }
 
+/// The `lit` pixels of a block that may not be above their lowest share, where the light has
+/// [`CodeSteps`], and whether every pixel of the block has red light. A pixel that is above it
+/// loses its mark as the turning point.
+fn filter_lit_by_steps(
+    band: &mut ShareBand<'_>,
+    base: usize,
+    [r64, g64, b64]: [&[u8; 64]; 3],
+    lit: u64,
+    number: FrameNumber,
+    steps: &CodeSteps,
+    meta: &mut BlockMeta,
+) -> (u64, bool) {
+    let stored: &[u16; 64] = band.min_ratio[base..base + 64]
+        .try_into()
+        .expect("64-pixel block");
+    let (open, all_red) = steps.not_surely_above_64(r64, g64, b64, stored);
+    let above = lit & !open;
+    if above != 0 && (meta.bmr & SHARE_WAS_TURNING_BIT) != 0 {
+        clear_was_turning_block(band, base, above, number, meta);
+    }
+    (lit & open, all_red)
+}
+
 /// Single-detector `SoA` non-red filter with a LUT-free 16-wide SSE2 pre-pass that resolves
 /// `qa == 0`, `cur_ge_gb && qa < thresh`, `r < min_u8`, `qa >= SHARE_EXTREME_UV_BIT`, and exact
 /// grey `qa == 2048` before touching any transfer LUT.
@@ -6196,9 +6274,10 @@ fn filter_nonred_one_soa(
             let gb = g.max(bl);
             let cur_ge_gb = r >= gb;
             let cur_gt_gb = r > gb;
-            let thresh = 2048 + u16::from(cur_gt_gb && r >= strict);
+            let thresh = GREY_RATIO + u16::from(cur_gt_gb && r >= strict);
             let mut ok = r >= min_u8 && (q == 0 || (cur_ge_gb && q < thresh));
-            if !ok && q != 0 && q < SHARE_EXTREME_UV_BIT && !(q == 2048 && r == g && g == bl) {
+            if !ok && q != 0 && q < SHARE_EXTREME_UV_BIT && !(q == GREY_RATIO && r == g && g == bl)
+            {
                 let s_r = u64::from(band.table[usize::from(r)]);
                 let s_o =
                     u64::from(band.table[usize::from(g)]) + u64::from(band.table[usize::from(bl)]);
@@ -6234,11 +6313,11 @@ fn filter_nonred_one_soa(
         let cur_ge_gb = r >= gb;
         let cur_gt_gb = r > gb;
         let is_grey = (r == g) & (g == bl);
-        let thresh = 2048 + u16::from(cur_gt_gb & (r >= strict));
+        let thresh = GREY_RATIO + u16::from(cur_gt_gb & (r >= strict));
         let q_lt_uv = q < SHARE_EXTREME_UV_BIT;
         let r_ok = r >= min_u8;
         let fok = q_lt_uv & r_ok & ((q == 0) | (cur_ge_gb & (q < thresh)));
-        let df = !q_lt_uv | !r_ok | ((q == 2048) & is_grey);
+        let df = !q_lt_uv | !r_ok | ((q == GREY_RATIO) & is_grey);
         let f1 = u8::from(fok);
         let d1 = u8::from(df);
         fast_ok[k] = f1;
@@ -6376,16 +6455,16 @@ fn filter_nonred_both_soa(
             let cur_ge_gb = r >= gb;
             let cur_gt_gb = r > gb;
             let is_grey = r == g && g == bl;
-            let thresh_a = 2048 + u16::from(cur_gt_gb && r >= strict_a);
-            let thresh_b = 2048 + u16::from(cur_gt_gb && r >= strict_b);
+            let thresh_a = GREY_RATIO + u16::from(cur_gt_gb && r >= strict_a);
+            let thresh_b = GREY_RATIO + u16::from(cur_gt_gb && r >= strict_b);
             let mut ok_a = !need_a || (r >= min_a_u8 && (qa == 0 || (cur_ge_gb && qa < thresh_a)));
             let mut ok_b = !need_b || (r >= min_b_u8 && (qb == 0 || (cur_ge_gb && qb < thresh_b)));
-            if !ok_a && qa != 0 && qa < SHARE_EXTREME_UV_BIT && !(qa == 2048 && is_grey) {
+            if !ok_a && qa != 0 && qa < SHARE_EXTREME_UV_BIT && !(qa == GREY_RATIO && is_grey) {
                 let s_r = u64::from(a.table[usize::from(r)]);
                 let s_o = u64::from(a.table[usize::from(g)]) + u64::from(a.table[usize::from(bl)]);
                 ok_a = (s_r << 12) > u64::from(qa) * s_o;
             }
-            if !ok_b && qb != 0 && qb < SHARE_EXTREME_UV_BIT && !(qb == 2048 && is_grey) {
+            if !ok_b && qb != 0 && qb < SHARE_EXTREME_UV_BIT && !(qb == GREY_RATIO && is_grey) {
                 let s_r = u64::from(b.table[usize::from(r)]);
                 let s_o = u64::from(b.table[usize::from(g)]) + u64::from(b.table[usize::from(bl)]);
                 ok_b = (s_r << 12) > u64::from(qb) * s_o;
@@ -6438,16 +6517,16 @@ fn filter_nonred_both_soa(
         let is_grey = (r == g) & (g == bl);
         let qa = ra64[k] & !SHARE_WAS_TURNING_BIT;
         let qb = rb64[k] & !SHARE_WAS_TURNING_BIT;
-        let thresh_a = 2048 + u16::from(cur_gt_gb & (r >= strict_a));
-        let thresh_b = 2048 + u16::from(cur_gt_gb & (r >= strict_b));
+        let thresh_a = GREY_RATIO + u16::from(cur_gt_gb & (r >= strict_a));
+        let thresh_b = GREY_RATIO + u16::from(cur_gt_gb & (r >= strict_b));
         let qa_lt_uv = qa < SHARE_EXTREME_UV_BIT;
         let qb_lt_uv = qb < SHARE_EXTREME_UV_BIT;
         let ra_ok = r >= min_a_u8;
         let rb_ok = r >= min_b_u8;
         let fa = u8::from(qa_lt_uv & ra_ok & ((qa == 0) | (cur_ge_gb & (qa < thresh_a))));
         let fb = u8::from(qb_lt_uv & rb_ok & ((qb == 0) | (cur_ge_gb & (qb < thresh_b))));
-        let da = u8::from(!qa_lt_uv | !ra_ok | ((qa == 2048) & is_grey));
-        let db = u8::from(!qb_lt_uv | !rb_ok | ((qb == 2048) & is_grey));
+        let da = u8::from(!qa_lt_uv | !ra_ok | ((qa == GREY_RATIO) & is_grey));
+        let db = u8::from(!qb_lt_uv | !rb_ok | ((qb == GREY_RATIO) & is_grey));
         fast_ok_a[k] = fa;
         fast_ok_b[k] = fb;
         def_fail_a[k] = da;
@@ -6670,8 +6749,10 @@ fn share_pair_todo_ratio_soa(
     number: FrameNumber,
     min_u8: u8,
     strict: u8,
+    steps: Option<&CodeSteps>,
     meta: &mut BlockMeta,
 ) -> u64 {
+    let grey = stored_grey(steps);
     let mut slow_mask = 0_u64;
     while todo_ratio != 0 {
         let offset = todo_ratio.trailing_zeros() as usize;
@@ -6687,8 +6768,8 @@ fn share_pair_todo_ratio_soa(
             slow_mask |= bit;
             continue;
         }
-        // Hoist exact grey / Ofcom clamped-black (`qa == 2048`) ABOVE `table` loads.
-        if qa == 2048
+        // Hoist exact grey / Ofcom clamped-black (`qa == grey`) ABOVE `table` loads.
+        if qa == grey
             && ((r == g && g == bl) || (min_u8 == 0 && r < strict && g < strict && bl < strict))
         {
             let t = hot_blk[offset].turning;
@@ -6697,7 +6778,7 @@ fn share_pair_todo_ratio_soa(
             {
                 hot_blk[offset].turning = current;
                 orig_blk[offset] = number;
-                let target = 2048 | SHARE_WAS_TURNING_BIT;
+                let target = grey | SHARE_WAS_TURNING_BIT;
                 if ra != target {
                     mr_blk[offset] = target;
                     if (meta.bmr & SHARE_WAS_TURNING_BIT) == 0 {
@@ -6710,7 +6791,8 @@ fn share_pair_todo_ratio_soa(
         }
         let s_r = u64::from(table[usize::from(r)]);
         let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);
-        if (s_r << 12) > u64::from(qa) * s_o {
+        // With steps, the block's test has already asked this.
+        if steps.is_none() && (s_r << 12) > u64::from(qa) * s_o {
             if ra != qa {
                 orig_blk[offset] = number - 1;
                 mr_blk[offset] = qa;
@@ -6735,9 +6817,9 @@ fn share_pair_todo_ratio_soa(
             hot_blk[offset].turning = current;
             orig_blk[offset] = number;
             let q_base = if r == g && g == bl {
-                2048
+                grey
             } else {
-                ratio_upper_bound_4096(s_r, s_o)
+                stored_ratio(s_r, s_o, steps)
             };
             let q_new = if q_base < SHARE_EXTREME_UV_BIT {
                 q_base | SHARE_WAS_TURNING_BIT
@@ -6782,6 +6864,7 @@ fn share_pair_todo_dark_wake_soa(
     b64: &[u8; 64],
     number: FrameNumber,
     min_u8: u8,
+    steps: Option<&CodeSteps>,
     meta: &mut BlockMeta,
 ) -> u64 {
     let mut slow_mask = 0_u64;
@@ -6806,11 +6889,11 @@ fn share_pair_todo_dark_wake_soa(
             } else {
                 hot_blk[offset].phase = PHASE_BEFORE_NOT_RED;
                 let q_base = if r == g && g == bl {
-                    2048
+                    stored_grey(steps)
                 } else {
                     let s_r = u64::from(table[usize::from(r)]);
                     let s_o = u64::from(table[usize::from(g)]) + u64::from(table[usize::from(bl)]);
-                    ratio_upper_bound_4096(s_r, s_o)
+                    stored_ratio(s_r, s_o, steps)
                 };
                 if q_base < SHARE_EXTREME_UV_BIT {
                     q_base | SHARE_WAS_TURNING_BIT
@@ -7156,6 +7239,7 @@ fn share_pair_todo_uv_soa(
     safe_uv_gb: &[u8; 256],
     fifth: bool,
     bt709: bool,
+    steps: Option<&CodeSteps>,
     meta: &mut BlockMeta,
     restarts: &mut Restarts<'_>,
     base: usize,
@@ -7398,9 +7482,9 @@ fn share_pair_todo_uv_soa(
                     hot_blk[offset].turning = current;
                     orig_blk[offset] = number;
                     let q_base = if r == g && g == bl {
-                        2048
+                        stored_grey(steps)
                     } else {
-                        ratio_upper_bound_4096(s_r, s_o)
+                        stored_ratio(s_r, s_o, steps)
                     };
                     if q_base < SHARE_EXTREME_UV_BIT {
                         q_base | SHARE_WAS_TURNING_BIT
@@ -7412,9 +7496,9 @@ fn share_pair_todo_uv_soa(
                         orig_blk[offset] = number - 1;
                     }
                     if turn[0] == turn[1] && turn[1] == turn[2] {
-                        2048
+                        stored_grey(steps)
                     } else {
-                        ratio_upper_bound_4096(tr, to)
+                        stored_ratio(tr, to, steps)
                     }
                 }
             };
@@ -7609,6 +7693,7 @@ fn share_pair_todo_nonred_soa(
     let red_prev_mask = band.red_block_prev(base >> 6);
     {
         let table = band.table;
+        let steps = band.photometer.code_steps();
         let mr_blk: &mut [u16; 64] = (&mut band.min_ratio[base..base + 64])
             .try_into()
             .expect("64-pixel block");
@@ -7684,7 +7769,7 @@ fn share_pair_todo_nonred_soa(
             if todo_ratio != 0 {
                 slow_mask |= share_pair_todo_ratio_soa(
                     table, hot_blk, orig_blk, mr_blk, todo_ratio, pr64, pg64, pb64, r64, g64, b64,
-                    number, min_u8, strict, meta,
+                    number, min_u8, strict, steps, meta,
                 );
             }
         }
@@ -7706,6 +7791,7 @@ fn share_pair_todo_nonred_soa(
                 b64,
                 number,
                 min_u8,
+                steps,
                 meta,
             );
         }
@@ -7735,6 +7821,7 @@ fn share_pair_todo_nonred_soa(
                 safe_uv_gb,
                 fifth,
                 bt709,
+                steps,
                 meta,
                 &mut band.restarts,
                 base,
@@ -7812,6 +7899,7 @@ fn share_pair_red_one_soa(
     cache: &mut BeyondCache,
     meta: &mut BlockMeta,
 ) -> bool {
+    let grey = stored_grey(band.photometer.code_steps());
     let mut any = false;
     let mut rise_w = 0_u64;
     let mut slow_mask = 0_u64;
@@ -7848,6 +7936,7 @@ fn share_pair_red_one_soa(
                 flat_low,
                 clamped_red_uv,
                 q_far_excl,
+                grey,
                 fifth,
                 bt709,
                 &mut band.restarts,
@@ -8256,11 +8345,34 @@ pub(crate) fn share_pair_with_tables_soa(
                     wake_b |= dark_ch_b & !sd;
                 }
             }
-            let lit_a = non_uv_a & !dark_a;
-            let lit_b = non_uv_b & !dark_b;
+            let mut lit_a = non_uv_a & !dark_a;
+            let mut lit_b = non_uv_b & !dark_b;
+            // A detector whose light has steps is settled by itself, and the other one alone.
+            let mut skip_dz_a = false;
+            let mut skip_dz_b = false;
+            if lit_a != 0
+                && let Some(steps) = a.photometer.code_steps()
+            {
+                let planes = [r64, g64, b64];
+                let (open, all_red) =
+                    filter_lit_by_steps(a, base, planes, lit_a, number, steps, &mut meta_a);
+                skip_dz_a = wake_a == 0 && all_red;
+                wake_a |= open;
+                lit_a = 0;
+            }
+            if lit_b != 0
+                && let Some(steps) = b.photometer.code_steps()
+            {
+                let planes = [r64, g64, b64];
+                let (open, all_red) =
+                    filter_lit_by_steps(b, base, planes, lit_b, number, steps, &mut meta_b);
+                skip_dz_b = wake_b == 0 && all_red;
+                wake_b |= open;
+                lit_b = 0;
+            }
             let eval_safe_dispatch =
                 |lit: u64, bmr_q: u16, min_r_lim: u8, safe_gb: &[u8; 256], strict_lim: u8| -> u64 {
-                    if bmr_q == 2048 {
+                    if bmr_q == GREY_RATIO {
                         eval_gt_gb_strict_soa(r64, g64, b64, lit, strict_lim)
                     } else {
                         eval_safe_gb_soa(r64, g64, b64, lit, min_r_lim, safe_gb)
@@ -8394,8 +8506,6 @@ pub(crate) fn share_pair_with_tables_soa(
             let wt_b_now = (meta_b.bmr & SHARE_WAS_TURNING_BIT) != 0;
             let mut ma = wake_a;
             let mut mb = wake_b;
-            let mut skip_dz_a = false;
-            let mut skip_dz_b = false;
             if rem_a != 0 && rem_b != 0 {
                 let (fa, fb) = filter_nonred_both_soa(
                     a, b, base, r64, g64, b64, rem_a, rem_b, min_a_u8, min_b_u8, strict_a,
@@ -8696,6 +8806,7 @@ pub(crate) fn share_single_with_tables_soa(
     let min_u8 = tables.min_a_u8;
     let fast_ok = tables.fast_16 && tables.min_ok;
     let no_red = band.no_red_now;
+    let steps = band.photometer.code_steps();
     let mut any = false;
     let pixels = now_r.len();
     let num_blocks = pixels.div_ceil(64);
@@ -8805,7 +8916,14 @@ pub(crate) fn share_single_with_tables_soa(
                 wake |= dark_ch & !sd;
             }
             let lit = non_uv & !dark_init;
+            let mut skip_dz = false;
             let rem = if lit == 0 {
+                0
+            } else if let Some(steps) = steps {
+                let (open, all_red) =
+                    filter_lit_by_steps(band, base, [r64, g64, b64], lit, number, steps, &mut meta);
+                skip_dz = wake == 0 && all_red;
+                wake |= open;
                 0
             } else if bmr_q < SHARE_EXTREME_UV_BIT {
                 if bmr_q == 0 {
@@ -8818,7 +8936,7 @@ pub(crate) fn share_single_with_tables_soa(
                     0
                 } else {
                     let bi = q_bucket(bmr_q);
-                    let fail = if bmr_q == 2048 {
+                    let fail = if bmr_q == GREY_RATIO {
                         eval_gt_gb_strict_soa(r64, g64, b64, lit, strict.max(min_u8))
                     } else {
                         eval_safe_gb_soa(
@@ -8841,7 +8959,6 @@ pub(crate) fn share_single_with_tables_soa(
             };
             let wt_now = (meta.bmr & SHARE_WAS_TURNING_BIT) != 0;
             let mut todo = wake;
-            let mut skip_dz = false;
             if rem != 0 {
                 let (f_rem, all_r_ge) = filter_nonred_one_soa(
                     band,
@@ -8990,6 +9107,8 @@ pub(crate) fn detect_share_extrema_8_own(
     let min_nonzero = table.iter().position(|&v| v > 0).unwrap_or(256);
     let strict_inc = strict_increasing_from_8(table);
     let uvd = photometer.uvd_matrix();
+    let steps = photometer.code_steps();
+    let grey = stored_grey(steps);
     let is_fifth = distance.numerator == 1 && distance.denominator == 5;
     let mut beyond_cache = BeyondCache::new();
     let mut added = false;
@@ -9020,7 +9139,7 @@ pub(crate) fn detect_share_extrema_8_own(
                 if q < SHARE_EXTREME_UV_BIT {
                     let skip = if q == 0 {
                         usize::from(current[0]) >= min_nonzero
-                    } else if q <= 2_048
+                    } else if q <= grey
                         && current[0] >= strict_inc
                         && current[0] > current[1]
                         && current[0] > current[2]
@@ -9030,7 +9149,7 @@ pub(crate) fn detect_share_extrema_8_own(
                         let sr = u64::from(table[usize::from(current[0])]);
                         let so = u64::from(table[usize::from(current[1])])
                             + u64::from(table[usize::from(current[2])]);
-                        sr * SHARE_RATIO_SCALE > u64::from(q) * so
+                        surely_above_stored(current, sr, so, q, steps)
                     };
                     if skip {
                         if r != q {
@@ -9109,6 +9228,7 @@ pub(crate) fn detect_share_extrema_8_own(
                     0,
                     &NO_UV,
                     &NO_FAR,
+                    grey,
                     false,
                     false,
                     &mut band.restarts,
@@ -9170,6 +9290,7 @@ pub(crate) fn detect_share_extrema_8_own(
                     table,
                     &uvd,
                     is_fifth,
+                    steps,
                 );
             }
         }
@@ -9674,7 +9795,7 @@ mod tests {
     fn fast_share_extrema_8_own_matches_reference() {
         let pixels = 131;
         let mut frames = random_red_frames_8(pixels);
-        frames.extend(held_colours(pixels, 2_000, 0x9E37_79B9));
+        frames.extend(held_colours(pixels, 2_000, 16, 0x9E37_79B9));
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
         for (model, range) in [
             (PhotometricModel::Bt1886, Range::Narrow),
@@ -9793,13 +9914,14 @@ mod tests {
                     .collect::<Vec<[u8; 3]>>(),
             );
         }
-        frames.extend(held_colours(pixels, 200, 0x9E37_79B9));
+        frames.extend(held_colours(pixels, 200, 16, 0x9E37_79B9));
         frames
     }
 
     /// Pixels that hold one colour for one to three frames and then another, and come back to
-    /// the first, as in a flash, before they move on to two other colours.
-    fn held_colours(pixels: usize, frames: usize, mut state: u64) -> Vec<Vec<[u8; 3]>> {
+    /// the first, as in a flash, before they move on to two other colours. No code is below
+    /// `black`, and some are black or grey.
+    fn held_colours(pixels: usize, frames: usize, black: u8, mut state: u64) -> Vec<Vec<[u8; 3]>> {
         let mut below = move |n: u64| {
             state ^= state << 13;
             state ^= state >> 7;
@@ -9810,14 +9932,15 @@ mod tests {
         for i in 0..pixels {
             let mut at = 0;
             while at < frames {
-                let mut colour = || match below(5) {
-                    0 => [16 + below(12), 16 + below(6), 16 + below(6)],
-                    1 => [235 - below(100), 16 + below(30), 16 + below(30)],
+                let mut colour = || match below(6) {
+                    0 => [black + below(12), black + below(6), black + below(6)],
+                    1 => [235 - below(100), black + below(30), black + below(30)],
                     2 | 3 => {
-                        let g = 16 + below(80);
+                        let g = black + below(80);
                         [g + below(16), g, g + below(8)]
                     }
-                    _ => [16 + below(220), 16 + below(220), 16 + below(220)],
+                    4 => [black + below(220); 3],
+                    _ => [black + below(220), black + below(220), black + below(220)],
                 };
                 let pair = [colour(), colour()];
                 let hold = usize::from(1 + below(3));
@@ -9834,6 +9957,7 @@ mod tests {
     fn check_share_histories(frames: &[Vec<[u8; 3]>]) {
         check_share_histories_of(
             [PhotometricModel::Bt1886, PhotometricModel::OfcomTable],
+            Range::Narrow,
             Primaries::Bt709,
             frames,
         );
@@ -9930,14 +10054,14 @@ mod tests {
     )]
     fn check_share_histories_of(
         models: [PhotometricModel; 2],
+        range: Range,
         primaries: Primaries,
         frames: &[Vec<[u8; 3]>],
     ) {
         let pixels = frames[0].len();
         let distance = ITU_R_BT1702_3.red_flash.chromaticity_distance;
-        let photos = models.map(|model| {
-            Photometer::new(model, BitDepth::new(8).unwrap(), Range::Narrow, primaries)
-        });
+        let photos =
+            models.map(|model| Photometer::new(model, BitDepth::new(8).unwrap(), range, primaries));
         let tables = SharePairTables::new(
             photos[0].table().try_into().unwrap(),
             photos[1].table().try_into().unwrap(),
@@ -10146,16 +10270,22 @@ mod tests {
     #[test]
     fn a_red_change_starts_at_the_last_frame_of_a_held_colour() {
         use PhotometricModel::{Bt1886, OfcomTable, Pq, Srgb};
-        for (models, seed) in [
-            ([Bt1886, OfcomTable], 1),
-            ([OfcomTable, Bt1886], 2),
-            ([Bt1886, Srgb], 3),
-            ([Pq, Srgb], 4),
+        for (models, range, seed) in [
+            ([Bt1886, OfcomTable], Range::Narrow, 1),
+            ([OfcomTable, Bt1886], Range::Narrow, 2),
+            ([Bt1886, Srgb], Range::Narrow, 3),
+            ([Pq, Srgb], Range::Narrow, 4),
+            ([Bt1886, OfcomTable], Range::Full, 5),
+            ([Bt1886, Bt1886], Range::Full, 6),
+            ([Pq, Bt1886], Range::Narrow, 7),
+            ([Bt1886, Pq], Range::Full, 8),
         ] {
+            let black = if range == Range::Full { 0 } else { 16 };
             check_share_histories_of(
                 models,
+                range,
                 Primaries::Bt709,
-                &held_colours(2_048, 200, seed * 0x9E37_79B9),
+                &held_colours(2_048, 200, black, seed * 0x9E37_79B9),
             );
         }
     }
@@ -10251,7 +10381,7 @@ mod tests {
                 frames.push(frame);
             }
             for primaries in [Primaries::Bt709, Primaries::Bt2020, Primaries::P3D65] {
-                check_share_histories_of([Bt1886, Srgb], primaries, &frames);
+                check_share_histories_of([Bt1886, Srgb], Range::Narrow, primaries, &frames);
             }
         }
     }

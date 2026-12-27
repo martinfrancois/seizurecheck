@@ -2826,6 +2826,37 @@ enough memory for the full parallel pass, the last frame of that failure normall
 missing still frames fell from 8.1 to 2.5 s ([the steps](#full-dominion-before-version-100)). It did not go away, because some were still
 read again.
 
+### A rising red share from the code values
+
+On 8-bit video under BT.1886 the red check tells from the code values alone that the red share of a
+pixel lies above its lowest one so far
+([ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md)). On 2026-12-27 the programs
+of 7ba44d08a and b11d358b2, release builds with glibc and line tables, checked clips of the
+[real footage](reference-set/real-footage.md) on GitHub's Linux runners, each clip on one runner, in
+turn, ten times each, with `--threads 24 --memory 8GB` and both reports. Processor time is user and
+system time together. The share is the median of the ten pairs, with the lowest and the highest.
+
+| Clip | Rule sets | Before | After | After as a share of before |
+| --- | --- | ---: | ---: | ---: |
+| `sintel-cave-dark.mkv` | all six | 7.38 s | 7.02 s | 95.1% (94.3 to 95.7) |
+| `tears-of-steel-dark-interior.mov`, three times in a row | all six | 24.74 s | 23.71 s | 95.9% (95.5 to 96.5) |
+| `tears-of-steel-bridge-daylight.mov` | all six | 11.56 s | 11.17 s | 97.1% (95.2 to 98.4) |
+| `big-buck-bunny-fast-cuts-1080p30.mp4`, three times in a row | all six | 64.25 s | 62.62 s | 97.6% (97.0 to 98.7) |
+| `tears-of-steel-street-pan.mov`, three times in a row | all six | 49.76 s | 49.79 s | 100.4% (95.9 to 104.5) |
+| `tears-of-steel-street-pan.mov`, made warm (2,500 K), with noise | all six | 15.39 s | 15.11 s | 98.3% (97.4 to 99.0) |
+| | WCAG and Ofcom | 23.89 s | 24.34 s | 102.0% (101.3 to 102.5) |
+| one frame of `tears-of-steel-street-pan.mov` held for 115, with 3% of the pixels brighter in each | all six | 9.03 s | 8.91 s | 98.6% (96.5 to 100.7) |
+| | WCAG and Ofcom | 10.61 s | 10.82 s | 101.9% (92.6 to 105.3) |
+
+The warm and the still picture were made to be hard for the new test. With only WCAG and Ofcom the check
+of the warm picture takes 2% longer. The likely reason, not measured, is that two detectors that run
+side by side shared one reading of the light before, and one with steps is now tested by itself.
+The still picture shows no clear change there. Two rule sets take longer than all six on these two
+pictures, probably because only a check of all six analyses such frames in groups
+([ADR 0401](adr/0401-all-six-band-persistent-batching-and-bit-sliced-counters.md)). The
+reports and exit codes of all runs were the same byte for byte, also with 1 and 4 threads.
+The final commit differs from b11d358b2 in tests and notes only.
+
 ## Special ways that stay beside a general one
 
 The pattern scans, the flash counters and the red-share certification held many copies of the same
@@ -3316,6 +3347,11 @@ future work does not repeat dead ends unless the listed assumptions change.
     well past the 32 KiB E-core L1I cache.
   * *Revisit criteria:* Keep Tier-1 passes fused and per-block metadata minimal; outline (do not
     duplicate) hot dense filters so `share_pair_with_tables_soa` fits in 32 KiB L1I.
+  * *Since [ADR 0690](adr/0690-a-rising-red-share-is-told-from-the-code-values.md):* The two detectors
+    take their first test apart again on 8-bit BT.1886 video. That test needs neither the light tables
+    nor a de-interleaved copy for each detector, so most of the work that the split doubled is gone. A warm
+    picture under WCAG and Ofcom still takes 2% longer. The figures are under
+    [A rising red share from the code values](#a-rising-red-share-from-the-code-values).
 
 * **Two 8 KiB `RED_DIST_CLASS` (`32³ × 2-bit`) LUTs and branchy `GREY_UV_BT709` / 1-entry caches.**
   * *Tried:* Probed two 8 KiB (`16 KiB` total) 2-bit RGB-cell LUTs before register-only chromaticity

@@ -14,6 +14,8 @@
 
 mod table;
 
+pub(crate) use table::CodeSteps;
+
 use core::fmt;
 
 use crate::colour::{
@@ -640,6 +642,8 @@ pub struct Photometer {
     max_gb_excl_red8: Option<Box<[u8; 256]>>,
     /// Contributions of each channel to the exact u'v' numerators and denominator.
     chroma8: Option<Box<[[[u64; 3]; 256]; 3]>>,
+    /// See [`Self::code_steps`].
+    code_steps: Option<Box<CodeSteps>>,
 }
 
 /// Whether two codes produce different light in one component of this transfer table.
@@ -690,6 +694,8 @@ impl Photometer {
                 })
             }))
         });
+        let code_steps = (model == PhotometricModel::Bt1886 && table.len() == 256)
+            .then(|| Box::new(table::build_code_steps(bit_depth, range)));
         Self {
             model,
             bit_depth,
@@ -700,7 +706,15 @@ impl Photometer {
             weighted8,
             max_gb_excl_red8,
             chroma8,
+            code_steps,
         }
+    }
+
+    /// The steps that compare red shares on code values, for 8-bit BT.1886 light only: no other
+    /// curve here is a 2.4 power that starts at black.
+    #[inline]
+    pub(crate) fn code_steps(&self) -> Option<&CodeSteps> {
+        self.code_steps.as_deref()
     }
 
     /// Precomputed 3×3 matrix mapping linear `[R, G, B]` light to exact CIE 1976
