@@ -38,7 +38,7 @@ run just that test locally as described in [Cut a release](../releasing.md#cut-a
 
 `SEIZURECHECK_FOOTAGE=/path/to/directory ci/run` mounts the directory that keeps the real footage
 and adds `cargo xtask real-footage --offline --require-all check`. It compares the verdicts and report
-digests of the 24 harmless clips, the ten published clips and four flashing files with the pinned ones. A missing manifest
+digests of the 25 harmless clips, the ten published clips and four flashing files with the pinned ones. A missing manifest
 or selected clip fails the check. If free memory covers the test budget (at least 3,000 MB)
 plus 10,400 MB, the footage check runs alongside the tests and prints its output after the smoke
 test. A failure in an earlier step stops it. Otherwise it runs after the smoke test.
@@ -318,7 +318,7 @@ on the real footage. A run by hand chooses it with the input `footage`:
 
 ```sh
 gh workflow run ci.yml --ref <branch> -f footage=all       # every file whole, for a release candidate
-gh workflow run ci.yml --ref <branch> -f footage=harmless  # the 24 harmless clips only
+gh workflow run ci.yml --ref <branch> -f footage=harmless  # the 25 harmless clips only
 ```
 
 After its other checks, part 0 of each platform runs `cargo xtask real-footage`, in the CI

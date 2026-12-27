@@ -1,7 +1,7 @@
 # Real footage
 
 Until this page, seizurecheck had seen only generated frames and small decoder fixtures. This page
-runs real video through the `seizurecheck` command: the 24 harmless clips of the public media
+runs real video through the `seizurecheck` command: the 25 harmless clips of the public media
 repository, five openly licensed files that flash and ten test clips that the makers of another
 analyser published. It lists what seizurecheck said, compares that
 with what each clip is expected to get, and says what the footage shows about the analysis.
@@ -78,7 +78,7 @@ finding explains. It ends with a count of the results, the skipped clips and the
 fails when anything changed, failed or is unexplained.
 
 `ci/run` with `SEIZURECHECK_FOOTAGE` set adds `cargo xtask real-footage --offline --require-all check`.
-It requires the manifest, all 24 harmless clips, the ten published clips, Arm-Stroboscope, Lightningblackout1, DOD and
+It requires the manifest, all 25 harmless clips, the ten published clips, Arm-Stroboscope, Lightningblackout1, DOD and
 Lightningstorm01. It downloads nothing and fails on a missing file. An offline run by hand
 without `--require-all` still skips missing files. The release check includes all five flashing files.
 [ADR 0419](../adr/0419-require-four-flashing-files-in-the-complete-check.md) explains the selection.
@@ -308,6 +308,7 @@ shares under footage that flashes come from whole-file reports of `main` at 22d3
 | `tears-of-steel-street-pan.mov` | fail | fail | fail | fail | fail |
 | `tears-of-steel-dark-interior.mov` | pass | pass | pass | fail | pass |
 | `tears-of-steel-credits-crawl.mov` | fail | fail | fail | fail | pass |
+| `tears-of-steel-robots-bridge-1080p.mov` | pass | pass | pass | pass | pass |
 | `sintel-cave-dark.mkv` | pass | pass | pass | pass | pass |
 | `sintel-credits-slow-fade.mkv` | pass | pass | pass | pass | pass |
 | `big-buck-bunny-meadow-1080p60.mp4` | pass | pass | pass | fail | fail |
@@ -329,8 +330,8 @@ shares under footage that flashes come from whole-file reports of `main` at 22d3
 | `simple-animated-clock.webp` | pass | pass | pass | pass | pass |
 | `lucy-dinkinesh-approach.avif` | pass | pass | pass | pass | pass |
 
-Every one of the 24 clips got a verdict. Under the broadcast rule sets 22 pass and 2 fail. Under
-WCAG 16 pass and 8 fail; under the Trace proposal 18 pass and 6 fail. 15 pass every rule set.
+Every one of the 25 clips got a verdict. Under the broadcast rule sets 23 pass and 2 fail. Under
+WCAG 17 pass and 8 fail; under the Trace proposal 19 pass and 6 fail. 16 pass every rule set.
 Every fail comes from motion, not from a flash (finding 1).
 
 ### Footage that flashes

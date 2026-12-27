@@ -181,6 +181,25 @@ readings include allocator retention from earlier pictures in the same process, 
 isolate the current detector's memory. This run does not replace the field-size estimates in the
 [pattern model's cost section](architecture/pattern-model.md#cost).
 
+### The whole command on a real clip
+
+On Linux, a second comparison measures the program of the release archive against the same baseline:
+
+```sh
+export SEIZURECHECK_FOOTAGE=<directory for the clips>
+cargo xtask benchmark --suite command --against-baseline
+cargo xtask benchmark --suite command <base program> <head program>
+```
+
+It checks eight seconds of *Tears of Steel* with `--threads 24` and both reports, under all six rule
+sets and under Ofcom alone. It has a limit for the time, for the processor time and for the
+processor time of the busiest thread, or of the three busiest together under all six rule sets. The
+last one shows a loss that the other threads hide by waiting. The table also shows the busiest thread
+under all six rule sets without a limit: look at it for a loss in a single thread. The first run
+downloads the clip, 7 MB. `.github/workflows/command-speed.yml` runs it for pull requests and
+pushes to `main` that change the program, its build or this comparison, and every night
+([ADR 0607](adr/0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md)).
+
 ## Guards
 
 A change that makes the analysis faster must leave every result as it is. Two tests pin the

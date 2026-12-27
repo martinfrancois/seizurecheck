@@ -12,6 +12,9 @@ Narrowed by [ADR 0604](0604-the-pinned-baseline-is-measured-with-programs-writte
 baseline is measured with programs written for it, from a commit named beside it, and no longer with
 the head's.
 
+Narrowed by [ADR 0607](0607-the-speed-check-also-measures-the-whole-command-on-a-real-clip.md): a
+second comparison measures the whole command on a real clip, with the decoder and both reports.
+
 ## Context and Problem Statement
 
 [PR #723](https://github.com/martinfrancois/seizurecheck/pull/723) and

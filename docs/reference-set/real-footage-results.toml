@@ -386,6 +386,14 @@ ofcom = { verdict = "pass", analysis_version = 7 }
 trace = { verdict = "pass", analysis_version = 5 }
 wcag-2-3-1 = { verdict = "fail", analysis_version = 6 }
 
+[clips."tears-of-steel-robots-bridge-1080p.mov"]
+iso-9241-391 = { verdict = "pass", analysis_version = 8 }
+itu-r-bt1702 = { verdict = "pass", analysis_version = 8 }
+nhk-jba = { verdict = "pass", analysis_version = 8 }
+ofcom = { verdict = "pass", analysis_version = 8 }
+trace = { verdict = "pass", analysis_version = 6 }
+wcag-2-3-1 = { verdict = "pass", analysis_version = 7 }
+
 [clips."tears-of-steel-street-pan.mov"]
 iso-9241-391 = { verdict = "fail", analysis_version = 7 }
 itu-r-bt1702 = { verdict = "fail", analysis_version = 7 }
@@ -596,5 +604,6 @@ wcag-2-3-1 = { verdict = "fail", analysis_version = 6 }
 "tears-of-steel-bridge-daylight.mov" = "70dbba63f22523980779ea0663c2dd4707beef2723f65c59f8770cae37df4fd5"
 "tears-of-steel-credits-crawl.mov" = "2be56d3da1e84aa26e507912a99ba7cd1a2e9d8721d7de1f5ab52783494b6412"
 "tears-of-steel-dark-interior.mov" = "6d527e0db1180b659b13044828b88a3cfe0714021797a3afede0ec7fb6c94364"
+"tears-of-steel-robots-bridge-1080p.mov" = "a9ac377e6d4290d524b0637ffd5851b30a8f66ebbccdeb58e46bca4735068e59"
 "tears-of-steel-street-pan.mov" = "7fe52c347525793c5c91b8872d8f1f45b4dd36f2c0a04a00af17b24b8c58de5d"
 "tears_of_steel_720p.mov" = "57a15d247f32c8463c40e5d33683c13faa6b61d7db39e76d60998a079baa65b6"
