@@ -6,6 +6,8 @@
 //! window, and so counts on. It reads the starts the counter keeps, so its
 //! number does not depend on the frame at which it begins.
 //! A band of rows is tallied only while one of its pixels is near the limit.
+//! Bit slices hold the whole count already, so a tally of them takes it over and
+//! begins only over the limit.
 //! See `docs/adr/0532-a-failure-reports-its-highest-count.md`.
 
 use std::collections::VecDeque;
@@ -13,7 +15,7 @@ use std::collections::VecDeque;
 use super::{Counter, FrameNumber, RING_BLOCK, SPILL_BASE, SPILL_STARTS, STARTS};
 use crate::bands::{BAND_ROWS, Bands};
 use crate::flash::counting::Bounds;
-use crate::flash::counting_bs::BS_RING_W;
+use crate::flash::counting_bs::{BS_RING_W, dec_u6, for_changed_frames, ge_u6, inc_u6};
 use crate::flash::window::{COARSE_TILE, CoarseTiles, Integral};
 use crate::rule_set::{AreaLimit, ISO_UNCOUNTED_RUNS};
 use crate::viewing_condition::Window;
@@ -78,6 +80,8 @@ impl PixelsPerCount {
 struct BandTally {
     /// The newest frame taken in, or 0 while the band is not tallied.
     newest: FrameNumber,
+    /// The counts of a counter in bit slices, which then are not in `counts`.
+    taken: Option<Taken>,
     counts: Counts,
     /// The frames of the window with a start, oldest first, and the pixels
     /// that started one.
@@ -223,21 +227,39 @@ impl Counts {
         for (bit, plane) in block.iter_mut().enumerate() {
             *plane = self.planes[bit * self.blocks + index];
         }
-        let mut left = mask;
-        while left != 0 {
-            // The pixels that have as many runs as the first one left.
-            let first = left.trailing_zeros();
-            let mut same = left;
-            let mut count = 0;
-            for (bit, plane) in block.iter().enumerate() {
-                let set = plane >> first & 1;
-                count |= (set as usize) << bit;
-                same &= plane ^ set.wrapping_sub(1);
-            }
-            exactly[count] += same.count_ones();
-            left &= !same;
-        }
+        split_by_count(block, mask, exactly);
     }
+}
+
+/// Adds how many of the pixels in `mask` have each count to `exactly`. Bit `b` of the counts of the
+/// block is in `planes[b]`.
+fn split_by_count(planes: &[u64], mask: u64, exactly: &mut [u32; MOST + 1]) {
+    let mut left = mask;
+    while left != 0 {
+        // The pixels that have as many runs as the first one left.
+        let first = left.trailing_zeros();
+        let mut same = left;
+        let mut count = 0;
+        for (bit, plane) in planes.iter().enumerate() {
+            let set = plane >> first & 1;
+            count |= (set as usize) << bit;
+            same &= plane ^ set.wrapping_sub(1);
+        }
+        exactly[count] += same.count_ones();
+        left &= !same;
+    }
+}
+
+/// The counts of a band whose counter keeps them in bit slices, as they stand at the newest frame
+/// of the tally. The slices stand at the last frame of their batch, so the counts are taken over
+/// once when it begins and then stepped from frame to frame with the starts the slices name. A
+/// block that leaves the parent takes every start of the ring along, and it only comes back when
+/// all of them are the same in both, so its counts go on as they are.
+#[derive(Clone, Debug, Default)]
+struct Taken {
+    counts: Vec<[u64; 6]>,
+    /// The first frame of the window.
+    from: FrameNumber,
 }
 
 /// Fills `at_least` with the pixels that have at least 1, 2, and so on runs,
@@ -250,6 +272,15 @@ fn fill_at_least(at_least: &mut Vec<u32>, exactly: &[u32; MOST + 1]) {
     for pixels in at_least.iter_mut().rev() {
         above += *pixels;
         *pixels = above;
+    }
+}
+
+/// The pixels of a block with at least `runs` runs.
+fn at_least_u6(counts: &[u64; 6], runs: usize) -> u64 {
+    match u32::try_from(runs) {
+        Ok(0) => u64::MAX,
+        Ok(runs @ 1..=63) => ge_u6(counts, runs),
+        _ => 0,
     }
 }
 
@@ -273,6 +304,12 @@ impl BandTally {
     ) -> bool {
         if self.newest == frame {
             return false;
+        }
+        if merge_from.is_none() && source.slices_hold_the_window(frame, from) {
+            return self.advance_taken(source, frame, from, runs);
+        }
+        if self.taken.is_some() {
+            self.stop();
         }
         let next = self.newest + 1;
         let goes_on = self.newest != 0
@@ -303,6 +340,51 @@ impl BandTally {
         if changed {
             self.count_pixels(runs);
         }
+        changed
+    }
+
+    /// [`Self::advance`] for a counter whose bit slices hold every start of the window.
+    fn advance_taken(
+        &mut self,
+        source: &BandStarts<'_>,
+        frame: FrameNumber,
+        from: FrameNumber,
+        runs: usize,
+    ) -> bool {
+        let goes_on = self.taken.take().filter(|taken| {
+            self.newest < frame
+                && taken.from <= from
+                && source.slices_hold_the_window(frame, taken.from)
+        });
+        let (taken, changed) = if let Some(mut taken) = goes_on {
+            let mut changed = false;
+            // A frame that is in neither window is left out of both steps.
+            for joins in (self.newest + 1).max(from)..=frame {
+                changed |= source.step_every(&mut taken.counts, joins, true);
+            }
+            for leaves in taken.from..from.min(self.newest + 1) {
+                changed |= source.step_every(&mut taken.counts, leaves, false);
+            }
+            taken.from = from;
+            (taken, changed)
+        } else {
+            self.stop();
+            (source.take_counts(frame, from), true)
+        };
+        self.newest = frame;
+        if changed {
+            let mut exactly = [0; MOST + 1];
+            self.near.clear();
+            for (index, counts) in taken.counts.iter().enumerate() {
+                let near = at_least_u6(counts, runs);
+                if near != 0 {
+                    self.near.push(index);
+                    split_by_count(counts, near, &mut exactly);
+                }
+            }
+            fill_at_least(&mut self.at_least, &exactly);
+        }
+        self.taken = Some(taken);
         changed
     }
 
@@ -385,7 +467,9 @@ impl BandTally {
     /// The pixels of block `index` with at least `runs` runs, and with
     /// `unsure` also those that can have that many.
     fn members(&self, index: usize, runs: usize, unsure: bool) -> u64 {
-        let counted = if index < self.counts.blocks {
+        let counted = if let Some(taken) = &self.taken {
+            at_least_u6(&taken.counts[index], runs)
+        } else if index < self.counts.blocks {
             self.counts.at_least_in(index, runs)
         } else {
             0
@@ -415,6 +499,76 @@ impl<'a> BandStarts<'a> {
         self.parent
             .filter(|(_, detached)| detached[block / 64] >> (block % 64) & 1 == 0)
             .map(|(parent, _)| parent)
+    }
+
+    /// The counter, and the one that holds the starts of the blocks attached to it. The second
+    /// value says which of the two it is.
+    fn counters(&self) -> impl Iterator<Item = (&'a Counter, bool)> {
+        let parent = self.parent.map(|(parent, _)| (parent, true));
+        core::iter::once((self.counter, false)).chain(parent)
+    }
+
+    /// Whether bit slices name every start of the window from `from` to `frame`, which can then
+    /// be counted in 6 bits. Nothing is in [`super::fallen`] then, since only a counter that is
+    /// still packed goes over to slices.
+    fn slices_hold_the_window(&self, frame: FrameNumber, from: FrameNumber) -> bool {
+        debug_assert!(
+            self.counter.bs.is_empty() || self.counter.fallen.band(self.band).is_none(),
+            "a counter with slices dropped no start"
+        );
+        frame - from < 63
+            && self
+                .counters()
+                .all(|(counter, _)| counter.bs.get(self.band).is_some())
+            && self.holds_every_start_from(from)
+    }
+
+    /// Adds the runs that start at `frame` to `counts`, or takes them away: those of the blocks
+    /// whose starts `counter` holds, the parent or not. Gives whether there were any.
+    fn step(
+        &self,
+        counts: &mut [[u64; 6]],
+        (counter, is_parent): (&Counter, bool),
+        frame: FrameNumber,
+        adds: bool,
+    ) -> bool {
+        let mut changed = false;
+        counter.bs[self.band].for_each_block_with_starts(frame, |block, starts| {
+            if self.parent_of(block).is_some() == is_parent {
+                changed = true;
+                if adds {
+                    inc_u6(&mut counts[block], starts);
+                } else {
+                    dec_u6(&mut counts[block], starts);
+                }
+            }
+        });
+        changed
+    }
+
+    /// [`Self::step`] with the starts of every block.
+    fn step_every(&self, counts: &mut [[u64; 6]], frame: FrameNumber, adds: bool) -> bool {
+        self.counters().fold(false, |changed, counter| {
+            self.step(counts, counter, frame, adds) | changed
+        })
+    }
+
+    /// The counts of the window from `from` to `frame`.
+    fn take_counts(&self, frame: FrameNumber, from: FrameNumber) -> Taken {
+        let mut counts: Vec<[u64; 6]> = (0..self.blocks)
+            .map(|block| {
+                let source = self.parent_of(block).unwrap_or(self.counter);
+                source.bs[self.band].core[block].cnt
+            })
+            .collect();
+        for counter in self.counters() {
+            let band = &counter.0.bs[self.band];
+            let stands_at = (band.last_now, band.cur_wf);
+            for_changed_frames(stands_at, (frame, from), |changed, joins| {
+                self.step(&mut counts, counter, changed, joins);
+            });
+        }
+        Taken { counts, from }
     }
 
     /// Whether the counter can name every start from frame `from` on. An
@@ -857,6 +1011,7 @@ impl BandTally {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flash::counting::{BandRecordPlan, TwinBandBits, TwinDepScratch};
     use crate::flash::detection::Direction;
 
     /// The most runs the deep rings below hold.
@@ -1195,6 +1350,243 @@ mod tests {
             }
             assert!(highest > 7, "{highest}, {width}, {packed}, {sliced}");
         }
+    }
+
+    /// How many pixels have at least 1, 2 and so on runs in the window from `from` to the last of
+    /// `frames`, found pixel by pixel. A run ends where the other direction begins, or when
+    /// its last transition has left the window.
+    fn at_least_one_by_one(
+        frames: &[Vec<Option<Direction>>],
+        window_from: &[FrameNumber],
+    ) -> Vec<u64> {
+        let newest = FrameNumber::try_from(frames.len()).expect("a frame number");
+        let from = |number: FrameNumber| window_from[number as usize - 1];
+        let mut at_least = vec![0; 64];
+        for pixel in 0..frames[0].len() {
+            let mut last: Option<(FrameNumber, Direction)> = None;
+            let mut runs = 0;
+            for (number, transitions) in (1..).zip(frames) {
+                let Some(direction) = transitions[pixel] else {
+                    continue;
+                };
+                let goes_on =
+                    last.is_some_and(|(at, before)| before == direction && at >= from(number));
+                runs += usize::from(!goes_on && number >= from(newest));
+                last = Some((number, direction));
+            }
+            for pixels in &mut at_least[..runs] {
+                *pixels += 1;
+            }
+        }
+        at_least
+    }
+
+    /// Records the band of a count and of its twin in one batch. Gives how many blocks of the twin
+    /// went back to the parent before.
+    fn record_twins(
+        [parents, twins]: [&mut Counter; 2],
+        detached: &mut [u64],
+        [of_parent, of_twin]: [&[Vec<Option<Direction>>]; 2],
+        first: FrameNumber,
+        window_from: &[FrameNumber],
+        bands: &Bands,
+    ) -> usize {
+        let last = first + FrameNumber::try_from(of_parent.len()).expect("a batch") - 1;
+        let from = |number: FrameNumber| window_from[number as usize - 1];
+        let bits = |transitions: &[Option<Direction>], way: Direction| -> Vec<u64> {
+            let blocks = transitions.chunks(RING_BLOCK);
+            let word = |pixels: &[Option<Direction>]| {
+                let found = pixels.iter().map(|&found| u64::from(found == Some(way)));
+                found
+                    .enumerate()
+                    .fold(0, |word, (bit, found)| word | found << bit)
+            };
+            blocks.map(word).collect()
+        };
+        let mut scratch = TwinDepScratch::default();
+        let mut plans = Vec::new();
+        let (mut parent_rings, mut twin_rings) =
+            (parents.band_rings_raw(bands), twins.band_rings_raw(bands));
+        let (parent, twin) = (&mut parent_rings[0], &mut twin_rings[0]);
+        parent.begin_batch_frames(first, last, from(first));
+        twin.begin_batch_frames(first, last, from(first));
+        let back = parent.try_reattach_detached_blocks_bs(twin, detached, from(first));
+        for (number, (of_parent, of_twin)) in (first..).zip(of_parent.iter().zip(of_twin)) {
+            let ways = [Direction::Rising, Direction::Falling];
+            let [rise, fall] = ways.map(|way| bits(of_parent, way));
+            let [twin_rise, twin_fall] = ways.map(|way| bits(of_twin, way));
+            let length = (number - from(number)) as usize + 1;
+            let plan = BandRecordPlan::for_packed(number, from(number), length);
+            let mut recorded = [None, None];
+            parent.record_twin_group_bits_into(
+                &rise,
+                &fall,
+                true,
+                0,
+                &mut [TwinBandBits {
+                    ring: &mut *twin,
+                    rise: &twin_rise,
+                    fall: &twin_fall,
+                    any: true,
+                    nz_blocks: None,
+                    known_same_inputs: false,
+                    detached: &mut *detached,
+                }],
+                plan,
+                &mut recorded,
+                0,
+                &[1],
+                &mut scratch,
+            );
+            plans.push((plan, recorded));
+        }
+        parent.finish_batch_frames(last, from(last));
+        twin.finish_batch_frames(last, from(last));
+        drop((parent_rings, twin_rings));
+        for (plan, [of_parent, of_twin]) in plans {
+            for (counter, recorded) in [(&mut *parents, of_parent), (&mut *twins, of_twin)] {
+                counter.apply_batch_frame_record(plan, recorded.map(|found| (0, found)));
+            }
+        }
+        back
+    }
+
+    /// The transitions of a twin of `of_parent`. Its blocks leave the parent at different frames,
+    /// also in the middle of a batch, and can go back when 64 frames were the same.
+    fn with_blocks_apart(of_parent: &[Vec<Option<Direction>>]) -> Vec<Vec<Option<Direction>>> {
+        of_parent
+            .iter()
+            .enumerate()
+            .map(|(index, transitions)| {
+                let kept = |(pixel, &found): (usize, &Option<Direction>)| {
+                    let block = pixel / RING_BLOCK;
+                    let differs = block % 5 == 1 && (13 + block..20 + block).contains(&index);
+                    found.filter(|_| !(differs && pixel % 3 == 0))
+                };
+                transitions.iter().enumerate().map(kept).collect()
+            })
+            .collect()
+    }
+
+    /// The first frame of a window of up to `longest` frames at each of `frames` frames. It stands
+    /// still at some frames and goes on by several at others.
+    fn uneven_window(longest: FrameNumber, frames: usize, seed: &mut u32) -> Vec<FrameNumber> {
+        let mut window_from: Vec<FrameNumber> = Vec::new();
+        for number in 1..=FrameNumber::try_from(frames).expect("a frame number") {
+            *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let from = (number + 1).saturating_sub(longest - (*seed >> 24) % 6);
+            let before = window_from.last().copied().unwrap_or(1);
+            window_from.push(from.max(before));
+        }
+        window_from
+    }
+
+    #[test]
+    fn a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch() {
+        let (width, frames) = (192, 180);
+        let bands = Bands::new(width);
+        let of_parent = random_transitions(width, width * BAND_ROWS, frames);
+        let of_twin = with_blocks_apart(&of_parent);
+        let mut unpacked = 0;
+        let mut seed = 0x9e37_79b9_u32;
+        for (longest, batches) in [(25, [16, 1, 7]), (9, [5, 16, 3]), (44, [16, 20, 16])] {
+            let window_from = uneven_window(longest, frames, &mut seed);
+            let mut counters = [10, 6].map(|limit| {
+                let columns = u32::try_from(width).expect("a width");
+                let mut counter = Counter::new(columns, width * BAND_ROWS, &[limit], None)
+                    .compact(&[limit], false);
+                counter.ensure_allocated(&bands);
+                counter.enable_or_convert_bitsliced(&bands, 1);
+                counter
+            });
+            let mut detached = vec![vec![0]];
+            let mut tallies = [(); 2].map(|()| RunTally::default());
+            let (mut highest, mut back, mut taken_apart) = (0, 0, 0);
+            let mut check = |tally: &RunTally, frames: &[Vec<_>], what: &str| {
+                let expected = at_least_one_by_one(frames, &window_from);
+                let found = tally.pixels_per_count();
+                for (above, &pixels) in expected.iter().enumerate().skip(6) {
+                    assert_eq!(
+                        found.at_least.get(above).copied().unwrap_or(0),
+                        pixels,
+                        "{what}: more than {above} runs, frame {}, window {longest}",
+                        frames.len()
+                    );
+                    highest = highest.max(if pixels > 0 { above + 1 } else { 0 });
+                }
+            };
+            let number = |index| FrameNumber::try_from(index + 1).expect("a frame number");
+            let in_batches = frames - 12;
+            let mut done = 0;
+            for batch in batches.into_iter().cycle() {
+                let batch = done..(done + batch).min(in_batches);
+                if batch.is_empty() {
+                    break;
+                }
+                let [parent, twin] = &mut counters;
+                back += record_twins(
+                    [parent, twin],
+                    &mut detached[0],
+                    [&of_parent[batch.clone()], &of_twin[batch.clone()]],
+                    number(batch.start),
+                    &window_from,
+                    &bands,
+                );
+                let [parent, twin] = &counters;
+                let shared = Some((parent, detached.as_slice()));
+                for index in batch.clone() {
+                    let (now, from) = (number(index), window_from[index]);
+                    // One that begins at this frame. With a frame to merge from, it reads the
+                    // starts one by one.
+                    for merge_from in [None, Some(from)] {
+                        let mut begins = RunTally::default();
+                        begins.advance(twin, shared, now, from, merge_from, 7, &bands);
+                        let taken = begins.bands[0].taken.is_some();
+                        assert_eq!(taken, merge_from.is_none() && begins.bands[0].newest != 0);
+                        taken_apart +=
+                            u32::from(taken && detached[0] != [0] && index + 1 < batch.end);
+                        check(&begins, &of_twin[..=index], "begins");
+                    }
+                    // Some frames are left out, so that a tally goes on over a gap. For one window
+                    // the gap is longer than the ring, and the tally has to begin again. The others
+                    // go on while blocks go back to the parent.
+                    let long_gap = 60..130;
+                    if index % 11 == 4 || longest == 25 && long_gap.contains(&index) {
+                        continue;
+                    }
+                    let [of_itself, of_both] = &mut tallies;
+                    of_itself.advance(parent, None, now, from, None, 7, &bands);
+                    of_both.advance(twin, shared, now, from, None, 7, &bands);
+                    check(of_itself, &of_parent[..=index], "of itself");
+                    check(of_both, &of_twin[..=index], "of both");
+                    // The tallies hold counts on both sides of the long gap. Frame 59 is left out
+                    // anyway.
+                    if longest == 25 && [58, 130].contains(&index) {
+                        for tally in [&*of_itself, &*of_both] {
+                            assert!(tally.bands[0].taken.is_some(), "frame {index}");
+                        }
+                    }
+                }
+                done = batch.end;
+            }
+            // Frames on their own unpack the counter while the tally runs.
+            let ([parent, _], [tally, _]) = (&mut counters, &mut tallies);
+            assert!(tally.bands[0].taken.is_some());
+            for index in in_batches..frames {
+                let (now, from) = (number(index), window_from[index]);
+                parent.record(&of_parent[index], None, now, from, None, &bands);
+                parent.settle_the_last_place(&bands);
+                tally.advance(parent, None, now, from, None, 7, &bands);
+                check(tally, &of_parent[..=index], "single frames");
+            }
+            assert!(tally.bands[0].taken.is_none());
+            unpacked += u32::from(tally.bands[0].newest != 0);
+            assert!(
+                highest > 7 && back > 0 && taken_apart > 5,
+                "{highest} runs, {back} blocks went back, {taken_apart} begun with blocks apart"
+            );
+        }
+        assert!(unpacked > 0, "no tally went on without slices");
     }
 
     #[test]

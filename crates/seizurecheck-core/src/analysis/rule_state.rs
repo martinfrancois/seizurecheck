@@ -532,22 +532,25 @@ impl RuleState {
     }
 
     /// Whether a kind of flash that reads the counting stage `counting_idx`
-    /// has at least one transition less than its rings can tell on enough
-    /// pixels, whose number at each count is in `hist_totals`. The tally
-    /// begins there.
+    /// has as many transitions as its rings can tell on enough pixels, whose
+    /// number at each count is in `hist_totals`. Without `slices` the tally
+    /// begins one transition earlier, so that it only has to go on when its
+    /// number is read. [`CountingStage::tallied_from`] says the same of one pixel.
     pub(super) fn needs_tally(
         &self,
         counting_idx: usize,
         counting_for: &[usize],
         hist_totals: &[u64; 12],
         frame_pixels: u64,
+        slices: bool,
     ) -> bool {
         let area = &self.rule_set.luminance_flash.area;
         self.kinds.iter().any(|state| {
             counting_for[state.counting] == counting_idx
                 && self.judges(state.kind)
                 && area.is_exceeded(
-                    hist_totals[self.count_and_cap(state.kind).1 as usize - 2],
+                    hist_totals
+                        [self.count_and_cap(state.kind).1 as usize - 2 + usize::from(slices)],
                     frame_pixels,
                 )
         })
@@ -1141,8 +1144,9 @@ impl RuleState {
         let supported_at_cap =
             over_the_flash_limit.filter(|_| cap == frame.stage.transition_limit + 1);
         let count = self.largest_count(state.kind, cap, supported_at_cap, frame);
-        // The tally begins one count before the limit is passed, also in the
-        // frames read before a time range.
+        // Asks for the tally as soon as the count is one below the first count
+        // over the limit, also in the frames read before a time range.
+        // `CountingStage::tallied_from` says at which count a band begins.
         if count > 0 && count + 1 >= cap {
             frame.tally_runs();
         }

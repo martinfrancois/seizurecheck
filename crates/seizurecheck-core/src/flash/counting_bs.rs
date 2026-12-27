@@ -1470,7 +1470,7 @@ fn level_masks(c: &[u64; 6]) -> [u64; 7] {
 /// `false` for a frame that leaves on the way to window `to`, `true` for one that joins.
 /// Frames after the end of `from` are not visited. A caller whose window ends later adds them itself.
 #[inline]
-fn for_changed_frames(
+pub(crate) fn for_changed_frames(
     from: (FrameNumber, FrameNumber),
     to: (FrameNumber, FrameNumber),
     mut visit: impl FnMut(FrameNumber, bool),

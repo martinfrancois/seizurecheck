@@ -2501,6 +2501,16 @@ only on the bits in use. On the same 152 pictures of *Dominion* the tally went f
 instructions, with the same number of splits by count (502,899). In four one-minute passages, five runs of
 each build in turn under other load on 2026-12-26, its processor time went from 24.4 s to 17.1 s.
 
+In batches the tally counted something that was there already: the bit slices of the counter hold the
+count of every pixel, up to 63 runs, at the last frame of the batch. It now takes these counts over and
+steps them from frame to frame, and begins only where a pixel is over the limit. Ten one-minute passages
+of *Dominion* with all six rule sets, `--threads 8` and both reports, sampled every millisecond on
+2026-12-27 on 8 reserved processors, without the last seconds of each passage: the tally went from 12.7
+s to 7.6 s of processor time, out of 1,405 s for the whole check. The build before was 7ba44d08. The
+build after was not published. It held an earlier version of this change, before some of its steps were
+put into one function, and three others that don't touch the tally's code. Each passage ran once with
+each build, so the spread between runs isn't known.
+
 ### Planes and small buffers that are used again
 
 The published Linux programs use musl, which asks the system for each block of 128 KiB or more and

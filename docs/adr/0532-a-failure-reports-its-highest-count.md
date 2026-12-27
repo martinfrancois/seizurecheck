@@ -45,8 +45,12 @@ counting stage keeps already and leaves the counting itself alone.
   unpacked rings therefore writes down the starts it drops while they are inside the window. So the
   count does not depend on the frame at which the tally begins, nor on which rule sets run together
   or whether frames come in batches.
-* It runs only while the count of a rule set is at the limit or over it, and only for the bands of
-  rows with a pixel that near the limit. It also runs in the frames read before a time range.
+* A tally runs only while the count of a rule set is at the limit or over it, and only for the bands
+  of rows with a pixel that near the limit. It also runs in the frames read before a time range.
+* Bit slices, which batches use, hold the whole count of up to 63 runs of each pixel already, as it
+  stands at the last frame of the batch. A tally that begins there takes these counts over and then
+  steps them from frame to frame. It keeps no starts of its own. It can't miss a run by beginning
+  later, so it begins only once the count is over the limit, in the bands with a pixel over it.
 * The count is the largest number of runs that enough pixels have, in the area or the window the
   rule set asks for. That is the reading the count over the whole video has already
   ([ADR 0248](0248-whole-video-counts-require-the-rules-area.md)).
@@ -76,8 +80,9 @@ a failure as a lower bound.
 
 * Good, because twelve flashes a second read "24 transitions a second (max 6)".
 * Good, because the chart of the HTML report shows how the count rises and falls above the limit.
-* Bad, because frames near the limit take longer and keep one bit per pixel for each frame with a
-  start in the window. On stripes that flash over the whole frame, in 10 bits at 60 frames a second,
+* Bad, because frames near the limit take longer. A tally that counts for itself keeps one bit per
+  pixel for each frame with a start in the window, and one that takes the counts of bit slices keeps
+  6 bits per pixel. On stripes that flash over the whole frame, in 10 bits at 60 frames a second,
   all six rule sets peaked at 1,506 bytes per pixel with this and the other flash changes of 0.6.0,
   and at 1,266 without them. [ADR 0534](0534-the-estimate-for-flashing-video-has-a-frame-rate-term-of-its-own.md)
   raises the memory estimates for it.
@@ -91,6 +96,8 @@ a failure as a lower bound.
 rates for the six rule sets. The unit tests of
 `crates/seizurecheck-core/src/flash/counting/tally.rs` compare the tally with a counter whose rings
 are deep enough for every run, from whichever frame it begins.
+`a_tally_takes_its_counts_from_bit_slices_at_every_frame_of_a_batch` there compares a tally of bit
+slices with a count made pixel by pixel.
 `a_count_over_the_limit_does_not_depend_on_when_the_area_reaches_it` in
 `crates/seizurecheck-core/src/analysis/batch_all6.rs` compares the ways of analysing a clip whose
 areas reach the limit one after the other. `all6_batches_count_past_the_limit_like_single_frames` in

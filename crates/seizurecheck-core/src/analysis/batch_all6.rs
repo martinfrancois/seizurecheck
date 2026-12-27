@@ -199,7 +199,7 @@ use super::pattern_async::PreScanJob;
 use super::red_cohorts::{
     Part as CountedBy, SparseRedEvent, add_differences, pixel_number, put_differences_last,
 };
-use super::rule_state::{links_moving_red, runs_at, runs_over};
+use super::rule_state::{links_moving_red, runs_over};
 use super::spans::OverTheLimit;
 use super::stages::{CodeValueHistory, Detection, FrameSummary, GradualRed};
 use super::tier::{RedBand, RedHistory, RedOverlap};
@@ -7202,10 +7202,10 @@ impl Analyzer {
                     balanced = self.boxes.finalize(&snap.box_counts);
                 }
                 let over_snap = lazy_snap.or_else(|| over_from_p1.take());
-                let needs_tally = self
-                    .rules
-                    .iter()
-                    .any(|rule| rule.needs_tally(ci, &counting_for, &hist_totals, frame_px));
+                let slices = self.countings[ci].counter.is_bitsliced();
+                let needs_tally = self.rules.iter().any(|rule| {
+                    rule.needs_tally(ci, &counting_for, &hist_totals, frame_px, slices)
+                });
                 // The plan ends a batch before its counters can lose a start
                 // that a tally needs, and `p1(N+1)` may overwrite the oldest
                 // ones.
@@ -7221,7 +7221,7 @@ impl Analyzer {
                         number,
                         fp.window_from,
                         None,
-                        runs_at(stage.transition_limit),
+                        stage.tallied_from(),
                         &self.bands,
                     );
                     let tallied = tally.pixels_per_count();
@@ -9298,8 +9298,7 @@ fn run_wcag_stage_p1b(
         .iter()
         .zip(plan_frames)
         .map(|(&(count, _), fp)| {
-            // The tally begins one count before the limit is passed.
-            if count >= 6 {
+            if count as usize >= w_st.tallied_from() {
                 w_st.run_tally.drop_before(fp.number);
                 w_st.tally_runs(None, fp.number, fp.window_from, None, bands);
             }
@@ -9762,8 +9761,7 @@ fn run_trace_stage_p1b(
         .iter()
         .zip(count_d)
         .map(|((_, dec), count)| {
-            // The tally begins one count before the limit is passed.
-            if count >= 6 {
+            if count as usize >= t_st.tallied_from() {
                 t_st.run_tally.drop_before(dec.number);
                 t_st.tally_runs(None, dec.number, dec.payload.window_from, None, bands);
             }
